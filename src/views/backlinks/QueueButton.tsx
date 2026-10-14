@@ -7,51 +7,61 @@
 // ---------------------------------------------------------------------------
 
 import { Star } from "lucide-react";
-import { db } from "@/lib/db";
 import type { LinkEntity } from "@/lib/backlinks/types";
 import { useLinkActions } from "@/lib/useBacklinks";
 import { actionKeySet, queueLink, unqueueBySubject } from "@/lib/backlinks/actions";
 import { useAppState } from "@/store/appState";
-import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import { ConfirmCost } from "@/components/ui/confirm-cost";
 
 /**
- * Take a link out of the queue, after asking: it deletes the queue item(s) for that linking page (one per target page), with any notes and
- * progress on them (a disavow-review mark, a "submitted" date). Resolves false when the answer was no.
+ * Take a link out of the queue. Callers ask first (a second click, ConfirmCost): it deletes the queue item(s) for that linking page
+ * (one per target page), with any notes and progress on them (a disavow-review mark, a "submitted" date).
  */
-export async function unqueueLinkAsked(projectId: string, sourceUrlKey: string): Promise<boolean> {
-  const rows = await db.linkAction.where("[projectId+subjectKind+subjectKey]").equals([projectId, "link", sourceUrlKey]).toArray();
-  const notes = rows.filter((r) => r.notes?.trim()).length;
-  const worked = rows.filter((r) => r.status !== "todo" || r.kind !== "force-index").length;
-  const what = `${rows.length > 1 ? `its ${rows.length} queue items (every target page it links to)` : "its queue item"}${notes ? `, with your notes` : ""}${worked ? `, and what was recorded on ${worked === 1 ? "it" : "them"} (status, kind such as a disavow review)` : ""}`;
-  if (!window.confirm(`Remove this link from the queue? That deletes ${what}.`)) return false;
+export async function unqueueLink(projectId: string, sourceUrlKey: string): Promise<void> {
   await unqueueBySubject(projectId, "link", sourceUrlKey);
-  return true;
 }
 
-/** Compact star toggle: queue a link for force-indexing follow-up. */
+/** What taking a link out of the queue throws away, for the button's hover text. */
+export const UNQUEUE_WARNING = "Takes it out of the queue and deletes its notes and progress (status, a disavow mark, a submitted date).";
+
+/** Compact star toggle: queue a link for force-indexing follow-up. Taking it out asks first. */
 export function QueueButton({ entity }: { entity: LinkEntity }) {
   const { projectId } = useAppState();
   const actions = useLinkActions(projectId);
   const queued = actionKeySet(actions).has(`link:${entity.sourceUrlKey}`);
 
+  // The row's own click opens the detail sheet: nothing in here may reach it.
+  if (queued) {
+    return (
+      <span onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()} className="inline-flex">
+        <ConfirmCost
+          label="Remove"
+          variant="secondary"
+          size="xs"
+          icon={<Star className="fill-current" aria-hidden />}
+          title={`In the action queue. ${UNQUEUE_WARNING}`}
+          onConfirm={() => unqueueLink(projectId ?? "", entity.sourceUrlKey)}
+          disabled={!projectId}
+        />
+      </span>
+    );
+  }
   return (
-    <button
+    <Button
       type="button"
+      variant="outline"
+      size="icon"
       onClick={(e) => {
         e.stopPropagation();
         if (!projectId) return;
-        if (queued) void unqueueLinkAsked(projectId, entity.sourceUrlKey);
-        else void queueLink(projectId, entity);
+        void queueLink(projectId, entity);
       }}
-      title={queued ? "Remove from queue" : "Queue for indexing"}
-      className={cn(
-        "inline-flex h-7 w-7 items-center justify-center rounded-md border transition-colors",
-        queued
-          ? "border-transparent bg-amber-50 text-amber-600"
-          : "border-border bg-card text-muted-foreground hover:bg-accent hover:text-foreground",
-      )}
+      title="Queue for indexing"
+      aria-label="Queue for indexing"
+      aria-pressed={false}
     >
-      <Star className={cn("h-4 w-4", queued && "fill-current")} />
-    </button>
+      <Star aria-hidden />
+    </Button>
   );
 }

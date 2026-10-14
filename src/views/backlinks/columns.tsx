@@ -7,8 +7,9 @@
 // ---------------------------------------------------------------------------
 
 import { web2Kind } from "@/lib/backlinks/web2Hosts";
+import type * as React from "react";
 import type { ColumnDef } from "@tanstack/react-table";
-import { ExternalLink } from "lucide-react";
+import { BadgeCheck, ExternalLink } from "lucide-react";
 import type { LinkEntity, DomainEntity } from "@/lib/backlinks/types";
 import type { ColumnMetaRL } from "@/components/DataTable";
 import { BUCKET_LABEL } from "@/lib/backlinks/copy";
@@ -19,8 +20,10 @@ import { AddDomainWorkButton } from "@/components/AddDomainWorkButton";
 import { VerdictButton } from "@/components/VerdictButton";
 import { SpamToggleButton } from "@/components/SpamToggleButton";
 import { AddToSourcesButton } from "@/components/AddToSourcesButton";
-import { Badge } from "@/components/ui/badge";
+import { Chip } from "@/components/ui/chip";
 import { fmtInt } from "@/lib/utils";
+import { fmtDate } from "@/lib/ui/format";
+import { COL_W } from "@/lib/ui/sizes";
 import { safeHref } from "@/lib/safeHref";
 
 const gte = (row: { getValue: (id: string) => unknown }, id: string, value: unknown) => {
@@ -32,14 +35,19 @@ const gte = (row: { getValue: (id: string) => unknown }, id: string, value: unkn
 // https:// to a scheme-less host or key, and refuses javascript:/data: values
 // an export can carry — the cell then shows the text without a link.
 
-/** Reduce a URL (or canonical key without a scheme) to its path. */
-function urlPath(url: string): string {
-  try {
-    const u = new URL(url.includes("://") ? url : `https://${url}`);
-    return (u.pathname + u.search) || "/";
-  } catch {
-    return url.replace(/^https?:\/\/[^/]+/, "") || url;
-  }
+/**
+ * The small mark that says a number came from a paid live check (the words are in the cell's hover text). A row without it keeps the
+ * same space, so the numbers of a right-aligned column still line up.
+ */
+function LiveMark({ live }: { live: boolean }) {
+  return live ? <BadgeCheck className="h-3.5 w-3.5 shrink-0 text-good" aria-label="Live check" /> : <span className="inline-block h-3.5 w-3.5 shrink-0" aria-hidden />;
+}
+
+/** A date as stored by the tool that exported it, written the app's way; kept as it was if it cannot be read. */
+function seenDate(v: string | undefined): React.ReactNode {
+  if (!v) return <span className="text-muted-foreground">—</span>;
+  const d = fmtDate(v);
+  return <span className="tabular-nums">{d === "—" ? v : d}</span>;
 }
 
 /** How many tools cover a referring domain (sort key for its Tools column). */
@@ -63,47 +71,54 @@ export function buildLinkColumns(pageLinkCount: Map<string, number>): ColumnDef<
     id: "referring",
     accessorFn: (e) => e.displayUrl,
     header: "Referring page",
-    size: 360,
+    size: COL_W.primary,
     meta: { label: "Referring page", filterType: "text" } satisfies ColumnMetaRL,
     cell: ({ row }) => {
       const url = row.original.displayUrl;
       const href = safeHref(url);
       const count = pageLinkCount.get(row.original.sourceUrlKey) ?? 1;
+      const target = row.original.targetUrlKey;
+      // The page it points at, under the link: a row is one backlink (referring page → YOUR page), and a page that links to
+      // several of your pages looks like duplicate rows without it. Only the path: every host here is the client's own.
+      const targetPath = target ? (target.indexOf("/") >= 0 ? target.slice(target.indexOf("/")) : "/") : "";
+      const targetLine = targetPath ? `→ ${targetPath}${count > 1 ? ` · +${count - 1} more page${count === 2 ? "" : "s"}` : ""}` : "";
       return (
         // DataTable's cell wrapper is a fixed-width block (not a flex container),
         // so an inline-flex row here sizes to its full content width and anything
         // past the wrapper's edge is silently clipped, not shrunk. `flex` (block-
         // level, fills the wrapper) + `flex-1 min-w-0` on the link is what actually
-        // makes the URL shrink and leaves the badge visible.
-        <span className="flex min-w-0 items-center gap-1.5">
-          {href ? (
-            <a
-              href={href}
-              target="_blank"
-              rel="noopener noreferrer"
-              title={url}
-              onClick={(e) => e.stopPropagation()}
-              className="flex min-w-0 flex-1 items-center gap-1 text-primary hover:underline"
-            >
-              <ExternalLink className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">{url}</span>
-            </a>
-          ) : (
-            <span className="min-w-0 flex-1 truncate" title={url}>
-              {url}
-            </span>
-          )}
-          {web2Kind(url) && (
-            <span className="shrink-0 rounded-full bg-sky-100 px-1.5 py-0.5 text-[10px] font-medium text-sky-900 dark:bg-sky-500/20 dark:text-sky-100" title="Web 2.0: a free blog on a hosting platform (acme.blogspot.com). A label only: it isn't flagged as spam and is counted like any other link.">
-              Web 2.0
-            </span>
-          )}
-          {count > 1 && (
+        // makes the URL shrink and leaves the chip visible.
+        <span className="flex min-w-0 flex-col">
+          <span className="flex min-w-0 items-center gap-1.5">
+            {href ? (
+              <a
+                href={href}
+                target="_blank"
+                rel="noopener noreferrer"
+                title={url}
+                onClick={(e) => e.stopPropagation()}
+                className="flex min-w-0 flex-1 items-center gap-1 text-primary hover:underline"
+              >
+                <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{url}</span>
+              </a>
+            ) : (
+              <span className="min-w-0 flex-1 truncate" title={url}>
+                {url}
+              </span>
+            )}
+            {web2Kind(url) && (
+              <Chip variant="neutral" title="Web 2.0: a free blog on a hosting platform (acme.blogspot.com). A label only: it isn't flagged as spam and is counted like any other link.">
+                Web 2.0
+              </Chip>
+            )}
+          </span>
+          {targetLine && (
             <span
-              className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-muted-foreground"
-              title={`This page links to ${count} different pages on your site — one backlink, open the sidebar to see all ${count}`}
+              className="truncate text-xs text-muted-foreground"
+              title={count > 1 ? `${target} — this page links to ${count} different pages on your site: one backlink each, open the row to see all ${count}` : target}
             >
-              ×{count}
+              {targetLine}
             </span>
           )}
         </span>
@@ -111,14 +126,29 @@ export function buildLinkColumns(pageLinkCount: Map<string, number>): ColumnDef<
     },
   },
   {
-    // A row is one backlink: referring page → YOUR page. Without this column a
-    // page that links to six of your pages looks like six duplicate rows.
+    id: "anchor",
+    accessorKey: "anchor",
+    header: "Anchor",
+    size: COL_W.text,
+    meta: { label: "Anchor", filterType: "text" } satisfies ColumnMetaRL,
+    cell: ({ getValue }) => {
+      const a = (getValue() as string | undefined) ?? "";
+      if (!a) return <span className="text-muted-foreground">—</span>;
+      return (
+        <span className="block truncate" title={a}>
+          {a}
+        </span>
+      );
+    },
+  },
+  {
+    // The same path the referring cell shows under its link, for the export and for sorting: off by default.
     id: "target",
     accessorFn: (e) => e.targetUrlKey ?? "",
     header: "Target (your page)",
-    size: 260,
+    size: COL_W.text,
     sortUndefined: "last",
-    meta: { label: "Target (your page)", filterType: "text" } satisfies ColumnMetaRL,
+    meta: { label: "Target (your page)", filterType: "text", defaultHidden: true, exportAlways: true } satisfies ColumnMetaRL,
     cell: ({ row }) => {
       const t = row.original.targetUrlKey;
       if (!t) return <span className="text-muted-foreground">—</span>;
@@ -146,10 +176,10 @@ export function buildLinkColumns(pageLinkCount: Map<string, number>): ColumnDef<
         .filter(Boolean)
         .join(" "),
     header: "Tools",
-    size: 152, // five 20px chips + gaps + cell padding
+    size: COL_W.status, // five 20px chips + gaps + cell padding
     sortDescFirst: true, // most tools first
     sortingFn: (a, b) => linkToolCount(a.original) - linkToolCount(b.original),
-    meta: { label: "Tools", filterType: "text" } satisfies ColumnMetaRL,
+    meta: { label: "Tools", filterType: "text", defaultHidden: true } satisfies ColumnMetaRL,
     cell: ({ row }) => (
       <ToolChips
         gsc={row.original.gsc}
@@ -164,8 +194,8 @@ export function buildLinkColumns(pageLinkCount: Map<string, number>): ColumnDef<
     id: "rel",
     accessorFn: (e) => relLabel(e),
     header: "Rel",
-    size: 110,
-    meta: { label: "Rel", filterType: "text" } satisfies ColumnMetaRL,
+    size: COL_W.status,
+    meta: { label: "Rel", filterType: "text", defaultHidden: true } satisfies ColumnMetaRL,
     cell: ({ row }) => (
       <RelBadge
         nofollow={row.original.nofollow}
@@ -184,7 +214,7 @@ export function buildLinkColumns(pageLinkCount: Map<string, number>): ColumnDef<
       return `${LINK_KIND_LABEL[kind]} ${editable ? "editable" : "content"}`;
     },
     header: "Type",
-    size: 130,
+    size: COL_W.status,
     sortDescFirst: true, // editable links first
     sortingFn: (a, b) => {
       const ka = classifyLinkKind(a.original);
@@ -192,19 +222,17 @@ export function buildLinkColumns(pageLinkCount: Map<string, number>): ColumnDef<
       if (ka.editable !== kb.editable) return ka.editable ? 1 : -1;
       return LINK_KIND_LABEL[ka.kind].localeCompare(LINK_KIND_LABEL[kb.kind]);
     },
-    meta: { label: "Type (editable?)", filterType: "text" } satisfies ColumnMetaRL,
+    meta: { label: "Type (editable?)", filterType: "text", defaultHidden: true } satisfies ColumnMetaRL,
     cell: ({ row }) => {
       const { kind, editable, why } = classifyLinkKind(row.original);
-      return (
-        <span
-          title={`${editable ? "Editable — you can likely fix NAP here" : "Content — not editable"} · ${why}`}
-          className={
-            "inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium " +
-            (editable
-              ? "border-emerald-500/30 bg-emerald-50 text-emerald-700"
-              : "border-border bg-muted text-muted-foreground")
-          }
-        >
+      const title = `${editable ? "Editable — you can likely fix NAP here" : "Content — not editable"} · ${why}`;
+      // Only an editable link stands out; the rest is plain text.
+      return editable ? (
+        <Chip variant="good" title={title}>
+          {LINK_KIND_LABEL[kind]}
+        </Chip>
+      ) : (
+        <span className="truncate text-muted-foreground" title={title}>
           {LINK_KIND_LABEL[kind]}
         </span>
       );
@@ -214,16 +242,16 @@ export function buildLinkColumns(pageLinkCount: Map<string, number>): ColumnDef<
     id: "classification",
     accessorFn: (e) => BUCKET_LABEL[e.bucket],
     header: "Classification",
-    size: 190,
+    size: COL_W.text,
     meta: { label: "Classification", filterType: "text" } satisfies ColumnMetaRL,
     cell: ({ row }) => <ClassificationBadge bucket={row.original.bucket} gsc={row.original.gsc} />,
   },
   {
     id: "verification",
     header: "Verified",
-    size: 90,
+    size: COL_W.status,
     enableSorting: false,
-    meta: { label: "Verified" } satisfies ColumnMetaRL,
+    meta: { label: "Verified", defaultHidden: true } satisfies ColumnMetaRL,
     cell: ({ row }) => {
       const e = row.original;
       return (
@@ -240,16 +268,16 @@ export function buildLinkColumns(pageLinkCount: Map<string, number>): ColumnDef<
     id: "dr",
     accessorKey: "domainRating",
     header: "DR",
-    size: 90,
+    size: COL_W.number,
     filterFn: gte,
     sortDescFirst: true,
     meta: { label: "DR", align: "right", filterType: "number" } satisfies ColumnMetaRL,
     cell: ({ row, getValue }) => (
-      // inline-flex, not a bare span: DomainRatingCell renders a block-level
-      // number-over-bar stack, so an inline dot after it would wrap to its own line.
+      // flex, not a bare span: DomainRatingCell renders a block-level
+      // number-over-bar stack, so an inline mark after it would wrap to its own line.
       <span className="flex w-full items-center justify-end gap-1" title={liveMetricTitle(row.original.drLive)}>
         <DomainRatingCell value={getValue() as number | undefined} />
-        {row.original.drLive != null && <span className="shrink-0 text-[10px] text-emerald-600">●</span>}
+        <LiveMark live={row.original.drLive != null} />
       </span>
     ),
   },
@@ -257,7 +285,7 @@ export function buildLinkColumns(pageLinkCount: Map<string, number>): ColumnDef<
     id: "as",
     accessorKey: "pageAscore",
     header: "AS",
-    size: 90,
+    size: COL_W.number,
     filterFn: gte,
     sortDescFirst: true,
     meta: { label: "AS", align: "right", filterType: "number", defaultHidden: true } satisfies ColumnMetaRL,
@@ -270,10 +298,10 @@ export function buildLinkColumns(pageLinkCount: Map<string, number>): ColumnDef<
     id: "ur",
     accessorKey: "urlRating",
     header: "UR",
-    size: 90,
+    size: COL_W.number,
     filterFn: gte,
     sortDescFirst: true,
-    meta: { label: "UR", align: "right", filterType: "number" } satisfies ColumnMetaRL,
+    meta: { label: "UR", align: "right", filterType: "number", defaultHidden: true } satisfies ColumnMetaRL,
     cell: ({ getValue }) => {
       const v = getValue() as number | undefined;
       return v == null ? <span className="text-muted-foreground">—</span> : <span className="tabular-nums">{v}</span>;
@@ -283,7 +311,7 @@ export function buildLinkColumns(pageLinkCount: Map<string, number>): ColumnDef<
     id: "trustFlow",
     accessorKey: "trustFlow",
     header: "TF",
-    size: 90,
+    size: COL_W.number,
     filterFn: gte,
     sortDescFirst: true,
     meta: { label: "TF (Mangools)", align: "right", filterType: "number", defaultHidden: true } satisfies ColumnMetaRL,
@@ -296,7 +324,7 @@ export function buildLinkColumns(pageLinkCount: Map<string, number>): ColumnDef<
     id: "citationFlow",
     accessorKey: "citationFlow",
     header: "CF",
-    size: 90,
+    size: COL_W.number,
     filterFn: gte,
     sortDescFirst: true,
     meta: { label: "CF (Mangools)", align: "right", filterType: "number", defaultHidden: true } satisfies ColumnMetaRL,
@@ -309,7 +337,7 @@ export function buildLinkColumns(pageLinkCount: Map<string, number>): ColumnDef<
     id: "domainTraffic",
     accessorKey: "domainTraffic",
     header: "Traffic",
-    size: 110,
+    size: COL_W.number,
     filterFn: gte,
     sortDescFirst: true,
     meta: { label: "Domain traffic", align: "right", filterType: "number" } satisfies ColumnMetaRL,
@@ -317,9 +345,9 @@ export function buildLinkColumns(pageLinkCount: Map<string, number>): ColumnDef<
       const v = getValue() as number | undefined;
       if (v == null) return <span className="text-muted-foreground">—</span>;
       return (
-        <span className="tabular-nums" title={liveMetricTitle(row.original.trafficLive)}>
+        <span className="inline-flex items-center gap-1 tabular-nums" title={liveMetricTitle(row.original.trafficLive)}>
           {fmtInt(v)}
-          {row.original.trafficLive != null && <span className="ml-1 text-[10px] text-emerald-600">●</span>}
+          <LiveMark live={row.original.trafficLive != null} />
         </span>
       );
     },
@@ -328,7 +356,7 @@ export function buildLinkColumns(pageLinkCount: Map<string, number>): ColumnDef<
     id: "pageTraffic",
     accessorKey: "pageTraffic",
     header: "Page traffic",
-    size: 120,
+    size: COL_W.number,
     filterFn: gte,
     sortDescFirst: true,
     meta: { label: "Page traffic", align: "right", filterType: "number", defaultHidden: true } satisfies ColumnMetaRL,
@@ -341,7 +369,7 @@ export function buildLinkColumns(pageLinkCount: Map<string, number>): ColumnDef<
     id: "referringTitle",
     accessorKey: "referringTitle",
     header: "Referring title",
-    size: 240,
+    size: COL_W.text,
     meta: { label: "Referring title", filterType: "text", defaultHidden: true } satisfies ColumnMetaRL,
     cell: ({ getValue }) => {
       const t = (getValue() as string | undefined) ?? "";
@@ -358,7 +386,7 @@ export function buildLinkColumns(pageLinkCount: Map<string, number>): ColumnDef<
     id: "platform",
     accessorKey: "platform",
     header: "Platform",
-    size: 140,
+    size: COL_W.status,
     meta: { label: "Platform", filterType: "text", defaultHidden: true } satisfies ColumnMetaRL,
     cell: ({ getValue }) => {
       const p = (getValue() as string | undefined) ?? "";
@@ -375,81 +403,34 @@ export function buildLinkColumns(pageLinkCount: Map<string, number>): ColumnDef<
     id: "spam",
     accessorFn: (e) => (e.isSpam ? "spam" : ""),
     header: "Spam",
-    size: 90,
+    size: COL_W.number,
     enableSorting: false,
     meta: { label: "Spam", filterType: "text", defaultHidden: true } satisfies ColumnMetaRL,
     cell: ({ row }) =>
-      row.original.isSpam ? (
-        <Badge variant="danger">Spam</Badge>
-      ) : (
-        <span className="text-muted-foreground">—</span>
-      ),
-  },
-  {
-    // "targetPath", not "target": the Links table already has an id "target"
-    // (the full target key, ~line 109). TanStack keeps the LAST column for a
-    // duplicated id, so two columns sharing one id make columnVisibility,
-    // getValue(id) and the React keys all silently ambiguous.
-    id: "targetPath",
-    accessorFn: (e) => (e.targetUrlKey ? urlPath(e.targetUrlKey) : ""),
-    header: "Target",
-    size: 220,
-    meta: { label: "Target", filterType: "text" } satisfies ColumnMetaRL,
-    cell: ({ getValue }) => {
-      const p = getValue() as string;
-      return p ? (
-        <span className="truncate text-muted-foreground" title={p}>
-          {p}
-        </span>
-      ) : (
-        <span className="text-muted-foreground">—</span>
-      );
-    },
-  },
-  {
-    id: "anchor",
-    accessorKey: "anchor",
-    header: "Anchor",
-    size: 200,
-    meta: { label: "Anchor", filterType: "text" } satisfies ColumnMetaRL,
-    cell: ({ getValue }) => {
-      const a = (getValue() as string | undefined) ?? "";
-      if (!a) return <span className="text-muted-foreground">(none)</span>;
-      return (
-        <span className="truncate" title={a}>
-          {a.length > 30 ? `${a.slice(0, 30)}…` : a}
-        </span>
-      );
-    },
+      row.original.isSpam ? <Chip variant="bad">Spam</Chip> : <span className="text-muted-foreground">—</span>,
   },
   {
     id: "firstSeen",
     accessorKey: "firstSeen",
     header: "First seen",
-    size: 120,
+    size: COL_W.number,
     meta: { label: "First seen", defaultHidden: true } satisfies ColumnMetaRL,
-    cell: ({ getValue }) => {
-      const v = getValue() as string | undefined;
-      return v ? <span className="tabular-nums">{v}</span> : <span className="text-muted-foreground">—</span>;
-    },
+    cell: ({ getValue }) => seenDate(getValue() as string | undefined),
   },
   {
     id: "lastSeen",
     accessorKey: "lastSeen",
     header: "Last seen",
-    size: 120,
+    size: COL_W.number,
     meta: { label: "Last seen", defaultHidden: true } satisfies ColumnMetaRL,
-    cell: ({ getValue }) => {
-      const v = getValue() as string | undefined;
-      return v ? <span className="tabular-nums">{v}</span> : <span className="text-muted-foreground">—</span>;
-    },
+    cell: ({ getValue }) => seenDate(getValue() as string | undefined),
   },
   {
     // Always-on trailing column: no meta.label keeps it out of the Columns menu
     // (same idiom as the "plan" column in src/views/columns.tsx).
     id: "verdict",
     header: "Checked",
-    size: 96,
+    size: COL_W.number,
     enableSorting: false,
     meta: { label: "Your verdict", align: "right" } satisfies ColumnMetaRL,
     cell: ({ row }) => (
@@ -461,7 +442,7 @@ export function buildLinkColumns(pageLinkCount: Map<string, number>): ColumnDef<
   {
     id: "queue",
     header: "",
-    size: 64,
+    size: COL_W.number,
     enableSorting: false,
     meta: { align: "right" } satisfies ColumnMetaRL,
     cell: ({ row }) => (
@@ -482,7 +463,7 @@ function liveMetricTitle(checkedAt: number | undefined): string {
   if (checkedAt == null) return "From an imported report — not a live Ahrefs check";
   const days = Math.floor((Date.now() - checkedAt) / 86_400_000);
   const when = days <= 0 ? "today" : days === 1 ? "1 day ago" : `${days} days ago`;
-  return `Live Ahrefs check ${when} (${new Date(checkedAt).toLocaleDateString()})`;
+  return `Live Ahrefs check ${when} (${fmtDate(checkedAt)})`;
 }
 
 /**
@@ -496,7 +477,7 @@ export function buildDomainColumns(mode: "clean" | "spam" = "clean"): ColumnDef<
     id: "domain",
     accessorFn: (e) => e.displayHost || e.domainKey,
     header: "Referring domain",
-    size: 260,
+    size: COL_W.primary,
     meta: { label: "Referring domain", filterType: "text" } satisfies ColumnMetaRL,
     cell: ({ row }) => {
       const e = row.original;
@@ -509,7 +490,7 @@ export function buildDomainColumns(mode: "clean" | "spam" = "clean"): ColumnDef<
       // A link URL safeHref refuses falls back to the domain root, as a missing one does.
       const linkHref = safeHref(e.bestLinkUrl);
       const href = linkHref ?? safeHref(e.domainKey);
-      if (!href) return <span className="truncate font-medium">{host}</span>;
+      if (!href) return <span className="block truncate font-medium" title={host}>{host}</span>;
       return (
         <a
           href={href}
@@ -543,7 +524,7 @@ export function buildDomainColumns(mode: "clean" | "spam" = "clean"): ColumnDef<
     id: "backlinkUrl",
     accessorFn: (e) => e.bestLinkUrl ?? "",
     header: "Backlink URL",
-    size: 320,
+    size: COL_W.text,
     enableSorting: false,
     meta: {
       label: "Backlink URL",
@@ -589,7 +570,7 @@ export function buildDomainColumns(mode: "clean" | "spam" = "clean"): ColumnDef<
         .filter(Boolean)
         .join(" "),
     header: "Tools",
-    size: 152, // five 20px chips + gaps + cell padding
+    size: COL_W.status, // five 20px chips + gaps + cell padding
     sortDescFirst: true, // most tools first
     sortingFn: (a, b) => domainToolCount(a.original) - domainToolCount(b.original),
     meta: { label: "Tools", filterType: "text" } satisfies ColumnMetaRL,
@@ -607,7 +588,7 @@ export function buildDomainColumns(mode: "clean" | "spam" = "clean"): ColumnDef<
     id: "links",
     accessorKey: "linkCount",
     header: "Links",
-    size: 90,
+    size: COL_W.narrow,
     filterFn: gte,
     sortDescFirst: true,
     meta: { label: "Links", align: "right", filterType: "number" } satisfies ColumnMetaRL,
@@ -617,7 +598,7 @@ export function buildDomainColumns(mode: "clean" | "spam" = "clean"): ColumnDef<
     id: "dofollow",
     accessorKey: "followedLinkCount",
     header: "Dofollow",
-    size: 100,
+    size: COL_W.number,
     filterFn: gte,
     sortDescFirst: true,
     meta: { label: "Dofollow", align: "right", filterType: "number", defaultHidden: true } satisfies ColumnMetaRL,
@@ -627,7 +608,7 @@ export function buildDomainColumns(mode: "clean" | "spam" = "clean"): ColumnDef<
     id: "nofollow",
     accessorKey: "nofollowLinkCount",
     header: "Nofollow",
-    size: 100,
+    size: COL_W.number,
     filterFn: gte,
     sortDescFirst: true,
     meta: { label: "Nofollow", align: "right", filterType: "number", defaultHidden: true } satisfies ColumnMetaRL,
@@ -637,19 +618,18 @@ export function buildDomainColumns(mode: "clean" | "spam" = "clean"): ColumnDef<
     id: "dr",
     accessorKey: "bestDomainRating",
     header: "DR",
-    size: 90,
+    size: COL_W.number,
     filterFn: gte,
     sortDescFirst: true,
     meta: { label: "DR", align: "right", filterType: "number" } satisfies ColumnMetaRL,
-    // The dot marks a value that came from a PAID Ahrefs check rather than an
-    // import — same green-dot vocabulary the Marketplace table already uses for
-    // live-vs-import, so the two modules read the same way.
+    // The check mark says a value came from a PAID Ahrefs check rather than an
+    // import — the same mark the Links table uses, so the two read the same way.
     cell: ({ row, getValue }) => (
-      // inline-flex, not a bare span: DomainRatingCell renders a block-level
-      // number-over-bar stack, so an inline dot after it would wrap to its own line.
+      // flex, not a bare span: DomainRatingCell renders a block-level
+      // number-over-bar stack, so an inline mark after it would wrap to its own line.
       <span className="flex w-full items-center justify-end gap-1" title={liveMetricTitle(row.original.drLive)}>
         <DomainRatingCell value={getValue() as number | undefined} />
-        {row.original.drLive != null && <span className="shrink-0 text-[10px] text-emerald-600">●</span>}
+        <LiveMark live={row.original.drLive != null} />
       </span>
     ),
   },
@@ -666,7 +646,7 @@ export function buildDomainColumns(mode: "clean" | "spam" = "clean"): ColumnDef<
     id: "as",
     accessorKey: "bestAscore",
     header: "AS",
-    size: 90,
+    size: COL_W.number,
     filterFn: gte,
     sortDescFirst: true,
     meta: { label: "AS (Semrush)", align: "right", filterType: "number" } satisfies ColumnMetaRL,
@@ -679,7 +659,7 @@ export function buildDomainColumns(mode: "clean" | "spam" = "clean"): ColumnDef<
     id: "domainTraffic",
     accessorKey: "domainTraffic",
     header: "Traffic",
-    size: 110,
+    size: COL_W.number,
     filterFn: gte,
     sortDescFirst: true,
     meta: { label: "Domain traffic", align: "right", filterType: "number" } satisfies ColumnMetaRL,
@@ -687,9 +667,9 @@ export function buildDomainColumns(mode: "clean" | "spam" = "clean"): ColumnDef<
       const v = getValue() as number | undefined;
       if (v == null) return <span className="text-muted-foreground">—</span>;
       return (
-        <span className="tabular-nums" title={liveMetricTitle(row.original.trafficLive)}>
+        <span className="inline-flex items-center gap-1 tabular-nums" title={liveMetricTitle(row.original.trafficLive)}>
           {fmtInt(v)}
-          {row.original.trafficLive != null && <span className="ml-1 text-[10px] text-emerald-600">●</span>}
+          <LiveMark live={row.original.trafficLive != null} />
         </span>
       );
     },
@@ -698,7 +678,7 @@ export function buildDomainColumns(mode: "clean" | "spam" = "clean"): ColumnDef<
     id: "classification",
     accessorFn: (e) => BUCKET_LABEL[e.bucket],
     header: "Classification",
-    size: 190,
+    size: COL_W.text,
     meta: { label: "Classification", filterType: "text" } satisfies ColumnMetaRL,
     cell: ({ row }) => (
       <ClassificationBadge bucket={row.original.bucket} gsc={row.original.inGsc ? "domain" : "none"} />
@@ -706,29 +686,36 @@ export function buildDomainColumns(mode: "clean" | "spam" = "clean"): ColumnDef<
   },
   {
     /**
-     * Blank unless flagged, on purpose.
-     *
-     * Spam is rare and it is the eye-catch that matters: a column of "no" cells
-     * trains you to stop reading it, while a mostly-empty column makes the few
-     * red chips jump out. Shows the count when more than one link is flagged,
-     * because "3 of this domain's links" is a different problem from one.
+     * Quiet unless flagged: spam is rare and it is the eye-catch that matters, so a mostly-empty column makes the few red chips
+     * jump out. Shows the count when more than one link is flagged, because "3 of this domain's links" is a different problem from
+     * one. The button that moves a domain across the Spam divide is in the Review column, beside the verdict.
      */
     id: "spam",
     header: "Spam",
     accessorFn: (e) => e.spamLinks ?? 0,
-    size: 76,
+    size: COL_W.number,
     sortDescFirst: true,
     meta: { label: "Ahrefs spam flag", align: "right" } satisfies ColumnMetaRL,
+    cell: ({ row }) =>
+      (row.original.spamLinks ?? 0) > 0 ? (
+        <Chip variant="bad" title={`Ahrefs flagged ${row.original.spamLinks} link(s) from this domain as spam`}>
+          Spam{(row.original.spamLinks ?? 0) > 1 ? ` ${row.original.spamLinks}` : ""}
+        </Chip>
+      ) : (
+        <span className="text-muted-foreground">—</span>
+      ),
+  },
+  {
+    // What you decided about the site, and the button that moves it across the Spam divide: the judgement is what decides which
+    // action is right, so they sit together.
+    id: "verdict",
+    header: "Review",
+    size: COL_W.text,
+    enableSorting: false,
+    meta: { label: "Your verdict and spam", align: "right" } satisfies ColumnMetaRL,
     cell: ({ row }) => (
       <div className="flex items-center justify-end gap-1">
-        {(row.original.spamLinks ?? 0) > 0 && (
-          <span
-            title={`Ahrefs flagged ${row.original.spamLinks} link(s) from this domain as spam`}
-            className="rounded-md border border-red-300 bg-red-50 px-1.5 py-0.5 text-[11px] font-medium text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300"
-          >
-            Spam{(row.original.spamLinks ?? 0) > 1 ? ` ${row.original.spamLinks}` : ""}
-          </span>
-        )}
+        <VerdictButton subjectKind="domain" subjectKey={row.original.domainKey} compact />
         <SpamToggleButton
           domainKey={row.original.domainKey}
           host={row.original.displayHost || row.original.domainKey}
@@ -740,49 +727,27 @@ export function buildDomainColumns(mode: "clean" | "spam" = "clean"): ColumnDef<
     ),
   },
   {
-    // Manual verdict sits immediately left of the action, because the judgement
-    // is what decides which action is right.
-    id: "verdict",
-    header: "Checked",
-    size: 96,
-    enableSorting: false,
-    meta: { label: "Your verdict", align: "right" } satisfies ColumnMetaRL,
-    cell: ({ row }) => (
-      <div className="flex justify-end">
-        <VerdictButton subjectKind="domain" subjectKey={row.original.domainKey} compact />
-      </div>
-    ),
-  },
-  {
-    id: "source",
-    header: "Source",
-    size: 112,
-    enableSorting: false,
-    meta: { label: "In source library", align: "right" } satisfies ColumnMetaRL,
-    cell: ({ row }) => (
-      <div className="flex justify-end">
-        <AddToSourcesButton
-          domainKey={row.original.domainKey}
-          host={row.original.displayHost || row.original.domainKey}
-          exampleUrl={row.original.bestLinkUrl}
-          compact
-        />
-      </div>
-    ),
-  },
-  {
-    // Always-on trailing column, mirroring the links table's "queue" column —
-    // no meta.label so it stays out of the Columns menu.
+    // The source library and the work plan: always on, no meta.label, so it stays out of the Columns menu (like the links table's
+    // "queue" column).
     id: "plan",
     header: "",
-    size: 76,
+    size: COL_W.status,
     enableSorting: false,
     meta: { align: "right" } satisfies ColumnMetaRL,
-    cell: ({ row }) => (
-      <div className="flex justify-end">
-        <AddDomainWorkButton host={row.original.displayHost || row.original.domainKey} compact />
-      </div>
-    ),
+    cell: ({ row }) => {
+      const host = row.original.displayHost || row.original.domainKey;
+      return (
+        <div className="flex items-center justify-end gap-1">
+          <AddToSourcesButton
+            domainKey={row.original.domainKey}
+            host={host}
+            exampleUrl={row.original.bestLinkUrl}
+            compact
+          />
+          <AddDomainWorkButton host={host} compact />
+        </div>
+      );
+    },
   },
   ];
 }

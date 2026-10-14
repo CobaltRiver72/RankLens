@@ -11,6 +11,7 @@
 
 import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
+import type { ColumnDef } from "@tanstack/react-table";
 import {
   bulkAddSources,
   parseHostList,
@@ -18,12 +19,11 @@ import {
   hasCategory,
   normalizeCategoryName,
 } from "@/lib/backlinks/sourceFromDomain";
-import { Plus } from "lucide-react";
+import { Download, Landmark, Plus, Settings2, X } from "lucide-react";
 import { downloadCsv } from "@/lib/export";
 import { safeHref } from "@/lib/safeHref";
 import { db } from "@/lib/db";
 import type { SourceLibraryEntry } from "@/lib/backlinks/types";
-import { ExternalLink, Landmark, Settings2, X, Download, Search } from "lucide-react";
 import type {
   LinkActionStatus,
   SourceCategory,
@@ -38,14 +38,37 @@ import {
 } from "@/lib/useSources";
 import { useDomainEntities } from "@/lib/useBacklinks";
 import { loadStarterLibrary, setProjectIndustry } from "@/lib/backlinks/sources";
-import { TabScrollView } from "@/components/ViewContainer";
 import { EmptyState } from "@/components/EmptyState";
+import { DataTable, type ColumnMetaRL } from "@/components/DataTable";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
+import { Card } from "@/components/ui/card";
+import { Chip } from "@/components/ui/chip";
+import { Field, Select } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { Note } from "@/components/ui/note";
+import { PhoneCards } from "@/components/ui/phone-cards";
+import { Segmented } from "@/components/ui/segmented";
+import { StatCard, StatGrid } from "@/components/ui/stat-card";
+import { TableFrame } from "@/components/ui/table-frame";
+import { SearchInput, Toolbar } from "@/components/ui/toolbar";
+import { Textarea } from "@/components/ui/textarea";
+import { COL_W, TABLE_MEDIA } from "@/lib/ui/sizes";
+import { useMediaQuery } from "@/lib/useMediaQuery";
+import { fmtInt } from "@/lib/utils";
 import { SourceLibraryDialog } from "@/views/backlinks/SourceLibraryDialog";
-import { CATEGORY_LABEL, CATEGORY_ORDER, categoryLabel, SourceGapRow } from "@/views/backlinks/SourceGapRow";
-import { Tip } from "@/components/charts/BarTip";
-import { shareText } from "@/lib/charts/chartMath";
+import {
+  APPLIES_TO_LABEL,
+  CATEGORY_LABEL,
+  CATEGORY_ORDER,
+  categoryLabel,
+  LibraryRowMenu,
+  PRIORITY_LABEL as PRIORITY_WORD,
+  SourceFlags,
+  SourceName,
+  SourceSeenBy,
+  SourceStatus,
+  sourceDr,
+} from "@/views/backlinks/SourceGapRow";
 
 // --- Filter definitions ------------------------------------------------------
 
@@ -53,21 +76,21 @@ type CategoryFilter = SourceCategory | "all";
 type StatusFilter = "all" | "present" | "missing" | "plan";
 type AppliesFilter = "all" | "gmb" | "website";
 
-const STATUS_FILTERS: { key: StatusFilter; label: string }[] = [
-  { key: "all", label: "All" },
-  { key: "present", label: "Present" },
-  { key: "missing", label: "Missing" },
+const STATUS_FILTERS: { value: StatusFilter; label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "present", label: "Present" },
+  { value: "missing", label: "Missing" },
   // Queuing a source was write-only: "Add to plan" turned into a To do dropdown
   // on that one row and nothing else. With 78 sources across twelve categories,
   // finding what you queued meant scrolling the whole checklist looking for
   // dropdowns.
-  { key: "plan", label: "In my plan" },
+  { value: "plan", label: "In my plan" },
 ];
 
-const APPLIES_FILTERS: { key: AppliesFilter; label: string }[] = [
-  { key: "all", label: "All" },
-  { key: "gmb", label: "GMB" },
-  { key: "website", label: "Website" },
+const APPLIES_FILTERS: { value: AppliesFilter; label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "gmb", label: "Google profile" },
+  { value: "website", label: "Website" },
 ];
 
 /** Kebab slug from a client name, safe for a filename. */
@@ -91,7 +114,7 @@ const PRIORITY_LABEL: Record<string, string> = {
 /**
  * Where a VA should actually click for this source.
  *
- * Same fallback chain SourceGapRow uses for its own link, kept deliberately
+ * Same fallback chain the checklist row uses for its own link, kept deliberately
  * identical so the CSV and the screen never disagree about where a source lives.
  */
 function planLink(r: GapRow): string {
@@ -103,35 +126,19 @@ function planLink(r: GapRow): string {
   );
 }
 
-/** A pill-style filter chip. */
-function Chip({
-  active,
-  onClick,
-  children,
-}: {
-  active: boolean;
-  onClick: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={cn(
-        "inline-flex items-center rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
-        active
-          ? "border-transparent bg-primary text-primary-foreground"
-          : "border-input bg-card text-muted-foreground hover:bg-accent hover:text-foreground",
-      )}
-    >
-      {children}
-    </button>
-  );
+/** A checklist line: a source can sit under more than one category, so it is one line per (source, category). */
+interface Line {
+  id: string;
+  cat: string;
+  row: GapRow;
 }
+
+/** Citation status in words, for the table's own sort and export. */
+const CITATION_WORD: Partial<Record<LinkActionStatus, string>> = { todo: "To do", submitted: "Submitted", indexed: "Live" };
 
 // --- Industry editor ---------------------------------------------------------
 
-/** Editable industry-tag chips for this client (drives which niche sources apply). */
+/** Editable industry tags for this client (drives which niche sources apply). */
 function IndustryRow({ projectId }: { projectId: string }) {
   const industry = useProjectIndustry(projectId);
   const [draft, setDraft] = React.useState("");
@@ -151,39 +158,44 @@ function IndustryRow({ projectId }: { projectId: string }) {
   }
 
   return (
-    <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-card p-3 text-sm">
-      <span className="text-xs font-medium text-muted-foreground">Client industries</span>
-      {industry.map((tag) => (
-        <span
-          key={tag}
-          className="inline-flex items-center gap-1 rounded-full border border-input bg-secondary px-2 py-0.5 text-xs font-medium text-secondary-foreground"
-        >
-          {tag}
-          <button
-            type="button"
-            onClick={() => remove(tag)}
-            aria-label={`Remove ${tag}`}
-            className="text-muted-foreground hover:text-foreground"
-          >
-            <X className="h-3 w-3" />
-          </button>
-        </span>
-      ))}
-      <input
-        value={draft}
-        onChange={(e) => setDraft(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") {
-            e.preventDefault();
-            add();
-          }
-        }}
-        onBlur={add}
-        placeholder="Add industry…"
-        className="h-6 w-28 border-none bg-transparent p-0 text-xs outline-none placeholder:text-muted-foreground"
-      />
-      <span className="ml-auto text-xs text-muted-foreground">Universal sources always apply.</span>
-    </div>
+    <Card className="space-y-3 p-4">
+      <div className="flex flex-wrap items-end gap-2">
+        <Field label="Client industries" help="Universal sources always apply." className="min-w-[14rem] flex-1">
+          <Input
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                add();
+              }
+            }}
+            placeholder="Add an industry, then press Enter"
+          />
+        </Field>
+        <Button type="button" variant="outline" onClick={add} disabled={!draft.trim()}>
+          <Plus /> Add
+        </Button>
+      </div>
+      {industry.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          {industry.map((tag) => (
+            <Chip key={tag} variant="tag">
+              {tag}
+              <button
+                type="button"
+                onClick={() => remove(tag)}
+                aria-label={`Remove ${tag}`}
+                title={`Remove ${tag}`}
+                className="ml-1 inline-flex align-middle text-muted-foreground hover:text-foreground"
+              >
+                <X className="h-3 w-3" aria-hidden />
+              </button>
+            </Chip>
+          ))}
+        </div>
+      )}
+    </Card>
   );
 }
 
@@ -191,8 +203,10 @@ function IndustryRow({ projectId }: { projectId: string }) {
 
 export function Sources({ projectId }: { projectId: string }) {
   const library = useSourceLibrary();
+  const wide = useMediaQuery(TABLE_MEDIA);
   const [dialogOpen, setDialogOpen] = React.useState(false);
   const [loading, setLoading] = React.useState(false);
+  const [loadError, setLoadError] = React.useState<{ text: string; raw: string } | null>(null);
 
   const [category, setCategory] = React.useState<CategoryFilter>("all");
 
@@ -208,22 +222,13 @@ export function Sources({ projectId }: { projectId: string }) {
   const [bulkOpen, setBulkOpen] = React.useState(false);
   const [bulkText, setBulkText] = React.useState("");
   const [bulkCategory, setBulkCategory] = React.useState<SourceCategory>("pr");
-  const [bulkResult, setBulkResult] = React.useState<string | null>(null);
+  const [bulkResult, setBulkResult] = React.useState<{ tone: "good" | "bad"; text: string; raw?: string } | null>(null);
   const [bulkBusy, setBulkBusy] = React.useState(false);
   const bulkPreview = React.useMemo(() => parseHostList(bulkText), [bulkText]);
   const [newCategory, setNewCategory] = React.useState("");
   // Live-queried so a category invented here appears in the picker immediately.
   const customCats: string[] = useLiveQuery(() => customCategories(CATEGORY_ORDER), []) ?? [];
 
-  /** Built here, not at module scope: the custom ones are only known at runtime. */
-  const categoryFilters = React.useMemo(
-    () => [
-      { key: "all" as CategoryFilter, label: "All" },
-      ...CATEGORY_ORDER.map((c) => ({ key: c as CategoryFilter, label: CATEGORY_LABEL[c] })),
-      ...customCats.map((c) => ({ key: c as CategoryFilter, label: c })),
-    ],
-    [customCats],
-  );
   /** Chosen, but not yet backed by any source — so nothing else lists it. */
   const isPendingNewCategory =
     !!bulkCategory &&
@@ -234,13 +239,14 @@ export function Sources({ projectId }: { projectId: string }) {
     setBulkBusy(true);
     try {
       const res = await bulkAddSources(bulkText, bulkCategory);
-      setBulkResult(
-        `${res.added} added, ${res.updated} already in the library and updated — ${categoryLabel(bulkCategory)}.`,
-      );
+      setBulkResult({
+        tone: "good",
+        text: `${res.added} added, ${res.updated} already in the library and updated — ${categoryLabel(bulkCategory)}.`,
+      });
       setBulkText("");
     } catch (e) {
       // Said on the panel: a failed bulk add used to end silently, list intact.
-      setBulkResult(`Could not add them: ${e instanceof Error ? e.message : String(e)}`);
+      setBulkResult({ tone: "bad", text: "Couldn't add them. Your list is still here, so try again.", raw: e instanceof Error ? e.message : String(e) });
     } finally {
       setBulkBusy(false);
     }
@@ -322,8 +328,11 @@ export function Sources({ projectId }: { projectId: string }) {
 
   async function onLoadStarter() {
     setLoading(true);
+    setLoadError(null);
     try {
       await loadStarterLibrary();
+    } catch (e) {
+      setLoadError({ text: "Couldn't load the starter library. Try again.", raw: e instanceof Error ? e.message : String(e) });
     } finally {
       setLoading(false);
     }
@@ -338,7 +347,7 @@ export function Sources({ projectId }: { projectId: string }) {
 
   const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
 
-  /** Everything queued for this client, regardless of the filter chips on screen. */
+  /** Everything queued for this client, regardless of the filters on screen. */
   const planRows = React.useMemo(() => rows.filter((r) => r.queued), [rows]);
 
   /** What the VA should read in the Status column. */
@@ -352,35 +361,11 @@ export function Sources({ projectId }: { projectId: string }) {
     [citationStatus],
   );
 
-  // Empty global library → onboarding.
-  if (library.length === 0) {
-    return (
-      <TabScrollView>
-        <EmptyState
-          icon={Landmark}
-          title="Build your Source Library"
-          description="A curated, cross-client checklist of the referring domains every local business should have — citations, data aggregators, social, directories, review sites and industry sources. Load the starter set to see this client's gap."
-          action={
-            <div className="flex flex-wrap items-center justify-center gap-2">
-              <Button onClick={() => void onLoadStarter()} disabled={loading}>
-                {loading ? "Loading…" : "Load starter library"}
-              </Button>
-              <Button variant="outline" onClick={() => setDialogOpen(true)}>
-                <Settings2 className="h-4 w-4" /> Manage library
-              </Button>
-            </div>
-          }
-        />
-        <SourceLibraryDialog open={dialogOpen} onOpenChange={setDialogOpen} />
-      </TabScrollView>
-    );
-  }
-
-  // Apply filters.
-  const q = query.trim().toLowerCase();
+  // Apply the chips. The words in the search box are applied here for phone cards; the table has its own search.
+  const q = wide ? "" : query.trim().toLowerCase();
   const filtered = rows.filter((r) => {
     // Name OR domain: the library is 78+ entries across twelve category
-    // sections, and the chips can only narrow to a whole category — finding one
+    // sections, and the filters can only narrow to a whole category — finding one
     // known source still meant reading the page.
     if (q && !(r.entry.name.toLowerCase().includes(q) || r.entry.domainKey.toLowerCase().includes(q))) {
       return false;
@@ -396,92 +381,189 @@ export function Sources({ projectId }: { projectId: string }) {
     return true;
   });
 
-  // Group filtered rows by category (in display order). computeGap already sorts
-  // within, so preserving insertion order per group keeps that ordering.
-  const grouped = [...CATEGORY_ORDER, ...customCats].map((cat) => ({
-    category: cat,
-    rows: filtered.filter((r) => hasCategory(r.entry, cat)),
-  })).filter((g) => g.rows.length > 0);
+  // One line per (source, category), categories in display order. computeGap already sorts within, so keeping
+  // insertion order per category keeps that ordering.
+  const lines: Line[] = [...CATEGORY_ORDER, ...customCats].flatMap((cat) =>
+    filtered.filter((r) => hasCategory(r.entry, cat)).map((r) => ({ id: `${r.entry.id}:${cat}`, cat, row: r })),
+  );
+
+  const columns = React.useMemo<ColumnDef<Line, unknown>[]>(
+    () => [
+      {
+        id: "source",
+        accessorFn: (l) => l.row.entry.name,
+        header: "Source",
+        size: COL_W.primary,
+        meta: { label: "Source" } satisfies ColumnMetaRL,
+        cell: ({ row }) => <SourceName row={row.original.row} />,
+      },
+      {
+        id: "flags",
+        accessorFn: (l) => PRIORITY_WORD[l.row.entry.priority] + " · " + APPLIES_TO_LABEL[l.row.entry.appliesTo],
+        header: "Notes",
+        size: COL_W.status,
+        enableSorting: false,
+        meta: { label: "Notes" } satisfies ColumnMetaRL,
+        cell: ({ row }) =>
+          row.original.row.entry.priority === "must-have" || row.original.row.entry.appliesTo !== "both" ? (
+            <SourceFlags entry={row.original.row.entry} />
+          ) : (
+            <span className="text-muted-foreground">—</span>
+          ),
+      },
+      {
+        id: "dr",
+        accessorFn: (l) => sourceDr(l.row),
+        header: "DR",
+        size: COL_W.narrow,
+        sortDescFirst: true,
+        meta: { label: "DR", align: "right" } satisfies ColumnMetaRL,
+        cell: ({ row }) => {
+          const dr = sourceDr(row.original.row);
+          return dr == null ? <span className="text-muted-foreground">—</span> : <span className="tabular-nums">{dr}</span>;
+        },
+      },
+      {
+        id: "seen",
+        accessorFn: (l) => (l.row.present ? [l.row.inGsc && "GSC", l.row.inAhrefs && "Ahrefs", l.row.inSemrush && "Semrush", l.row.inMangools && "Mangools", l.row.inDataforseo && "DataForSEO"].filter(Boolean).join(", ") : ""),
+        header: "Seen by",
+        size: COL_W.status,
+        enableSorting: false,
+        meta: { label: "Seen by" } satisfies ColumnMetaRL,
+        cell: ({ row }) => (row.original.row.present ? <SourceSeenBy row={row.original.row} /> : <span className="text-muted-foreground">—</span>),
+      },
+      {
+        id: "status",
+        accessorFn: (l) => (l.row.present ? "Present" : l.row.queued ? (CITATION_WORD[citationStatus.get(l.row.entry.domainKey) ?? "todo"] ?? "To do") : "Missing"),
+        header: "Status",
+        size: COL_W.text,
+        meta: { label: "Status" } satisfies ColumnMetaRL,
+        cell: ({ row }) => {
+          const r = row.original.row;
+          return <SourceStatus row={r} projectId={projectId} citationStatus={r.queued ? citationStatus.get(r.entry.domainKey) ?? "todo" : undefined} />;
+        },
+      },
+      {
+        id: "library",
+        header: "Library",
+        size: COL_W.text,
+        enableSorting: false,
+        // No meta.label: always on, and out of the Columns menu and the export.
+        cell: ({ row }) => <LibraryRowMenu entry={row.original.row.entry} />,
+      },
+    ],
+    [projectId, citationStatus],
+  );
+
+  const categoryPick = (
+    <Select aria-label="Category" value={category} onChange={(e) => setCategory(e.target.value as CategoryFilter)} className="min-w-[10rem]">
+      <option value="all">All categories</option>
+      {CATEGORY_ORDER.map((c) => (
+        <option key={c} value={c}>
+          {CATEGORY_LABEL[c]}
+        </option>
+      ))}
+      {customCats.map((c) => (
+        <option key={c} value={c}>
+          {c}
+        </option>
+      ))}
+    </Select>
+  );
+  const filterControls = (
+    <>
+      {categoryPick}
+      <Segmented size="default" label="Status" options={STATUS_FILTERS} value={status} onChange={setStatus} />
+      <Segmented size="default" label="Applies to" options={APPLIES_FILTERS} value={applies} onChange={setApplies} />
+    </>
+  );
+
+  // Empty global library → onboarding.
+  if (library.length === 0) {
+    return (
+      <div className="space-y-6 pb-6">
+        <EmptyState
+          icon={Landmark}
+          title="Build your source library"
+          description="A checklist of the sites every local business should be listed on. Load the starter set to see this client's gaps."
+          action={
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <Button onClick={() => void onLoadStarter()} disabled={loading}>
+                {loading ? "Loading…" : "Load starter library"}
+              </Button>
+              <Button variant="outline" onClick={() => setDialogOpen(true)}>
+                <Settings2 /> Manage library
+              </Button>
+            </div>
+          }
+        />
+        {loadError && (
+          <Note tone="bad">
+            <span title={loadError.raw}>{loadError.text}</span>
+          </Note>
+        )}
+        <SourceLibraryDialog open={dialogOpen} onOpenChange={setDialogOpen} />
+      </div>
+    );
+  }
+
+  const groupHeading = (cat: string, ls: Line[]) => `${categoryLabel(cat)} · ${ls.filter((l) => l.row.present).length} of ${ls.length} present`;
 
   return (
-    <TabScrollView>
-      {/* Summary header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0">
-          <p className="text-sm text-foreground">
-            <span className="font-semibold">{stats.present}</span> of{" "}
-            <span className="font-semibold">{stats.total}</span> sources present ·{" "}
-            <span className="font-semibold">{stats.coveragePct}%</span> ·{" "}
-            <span className="font-semibold">{stats.missing}</span> missing
-            {stats.missingCore > 0 && (
-              <span className="text-amber-700"> · {stats.missingCore} must-have/core missing</span>
-            )}
-          </p>
-          <Tip
-            className="mt-1.5 h-1.5 w-64 max-w-full overflow-hidden rounded-full bg-secondary"
-            label={`${stats.present} of ${stats.total} sources present, ${stats.coveragePct}%`}
-            tip={{
-              title: "Source coverage",
-              rows: [
-                { label: "Present", value: shareText(stats.present, stats.total, "source"), swatchClass: "bg-primary", strong: true },
-                { label: "Missing", value: shareText(stats.missing, stats.total, "source") },
-                ...(stats.missingCore > 0 ? [{ label: "Must-have or core missing", value: String(stats.missingCore) }] : []),
-              ],
-            }}
-          >
-            <div
-              className="h-full rounded-full bg-primary transition-all"
-              style={{ width: `${stats.coveragePct}%` }}
-            />
-          </Tip>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button variant="outline" onClick={() => setBulkOpen((v) => !v)}>
-            <Plus className="h-4 w-4" /> Add many
-          </Button>
-          {planRows.length > 0 && (
-            <Button
-              onClick={() => exportPlan(planRows, statusLabelFor, project?.name ?? "client")}
-              title="Download only the sources you added to the plan, with a link to open for each one and where each currently stands."
-            >
-              <Download className="h-4 w-4" /> Export plan ({planRows.length})
+    <div className="space-y-6 pb-6">
+      <Toolbar
+        right={
+          <>
+            <Button variant="outline" onClick={() => setBulkOpen((v) => !v)}>
+              <Plus /> Add many
             </Button>
-          )}
-          <Button
-            variant="outline"
-            onClick={() => void exportLibrary()}
-            title="Download the whole source library as CSV — every source, for every client. For this month's VA list, use Export plan."
-          >
-            <Download className="h-4 w-4" /> Export list
-          </Button>
-          <Button variant="outline" onClick={() => setDialogOpen(true)}>
-            <Settings2 className="h-4 w-4" /> Manage library
-          </Button>
-        </div>
-      </div>
+            {planRows.length > 0 && (
+              <Button
+                variant="outline"
+                onClick={() => exportPlan(planRows, statusLabelFor, project?.name ?? "client")}
+                title="Download only the sources you added to the plan, with a link to open for each one and where each currently stands."
+              >
+                <Download /> Export my plan ({planRows.length})
+              </Button>
+            )}
+            <Button
+              variant="outline"
+              onClick={() => void exportLibrary()}
+              title="Download the whole source library as CSV: every source, for every client. For this month's VA list, use Export my plan."
+            >
+              <Download /> Export all sources
+            </Button>
+            <Button variant="outline" onClick={() => setDialogOpen(true)}>
+              <Settings2 /> Manage library
+            </Button>
+          </>
+        }
+      />
+
+      <StatGrid cols={4}>
+        <StatCard label="Present" value={fmtInt(stats.present)} meta={`of ${fmtInt(stats.total)} sources`} />
+        <StatCard label="Missing" value={fmtInt(stats.missing)} meta="not found on this client's links" />
+        <StatCard label="Coverage" value={`${stats.coveragePct}%`} meta="of the library is present" />
+        <StatCard
+          label="Must-have or core missing"
+          value={fmtInt(stats.missingCore)}
+          tone={stats.missingCore > 0 ? "warning" : "neutral"}
+          meta={stats.missingCore > 0 ? "build these first" : "none missing"}
+        />
+      </StatGrid>
 
       {/* No imported domain data → everything reads as Missing. */}
       {domains.length === 0 && (
-        <div className="flex items-center gap-2 rounded-lg border border-dashed bg-card/50 px-4 py-3 text-sm text-muted-foreground">
-          <ExternalLink className="h-4 w-4 shrink-0" />
-          No referring-domain data imported for this client yet — every source shows as Missing.
-          Import GSC, Ahrefs or Semrush reports to see what is already present.
-        </div>
+        <Note tone="info">
+          No referring-domain data imported for this client yet, so every source shows as missing. Import a Search Console, Ahrefs or Semrush report to see what is already present.
+        </Note>
       )}
 
       {bulkOpen && (
-        <div className="space-y-2 rounded-lg border bg-card p-3">
-          <div className="flex flex-wrap items-end gap-3">
-            <div className="flex flex-col gap-1">
-              <label htmlFor="bulk-cat" className="text-xs font-medium text-muted-foreground">
-                Mark all of them as
-              </label>
-              <select
-                id="bulk-cat"
-                value={bulkCategory}
-                onChange={(e) => setBulkCategory(e.target.value as SourceCategory)}
-                className="h-9 min-w-[12rem] rounded-md border bg-background px-2 text-sm"
-              >
+        <Card className="space-y-3 p-4">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Mark all of them as">
+              <Select value={bulkCategory} onChange={(e) => setBulkCategory(e.target.value as SourceCategory)} className="w-full">
                 {CATEGORY_ORDER.map((c) => (
                   <option key={c} value={c}>
                     {CATEGORY_LABEL[c]}
@@ -505,15 +587,11 @@ export function Sources({ projectId }: { projectId: string }) {
                     <option value={bulkCategory}>{bulkCategory}</option>
                   </optgroup>
                 )}
-              </select>
-            </div>
-            <div className="flex flex-col gap-1">
-              <label htmlFor="bulk-newcat" className="text-xs font-medium text-muted-foreground">
-                …or name a new one
-              </label>
-              <div className="flex items-center gap-1">
-                <input
-                  id="bulk-newcat"
+              </Select>
+            </Field>
+            <div className="flex items-end gap-2">
+              <Field label="…or name a new one" className="flex-1">
+                <Input
                   value={newCategory}
                   onChange={(e) => setNewCategory(e.target.value)}
                   onKeyDown={(e) => {
@@ -528,137 +606,124 @@ export function Sources({ projectId }: { projectId: string }) {
                     }
                   }}
                   placeholder="e.g. Podcast"
-                  className="h-9 w-40 rounded-md border bg-background px-2 text-sm"
                 />
-                <Button
-                  variant="outline"
-                  disabled={!normalizeCategoryName(newCategory)}
-                  title="Use this category for the domains below. It becomes available everywhere once one source uses it."
-                  onClick={() => {
-                    const n = normalizeCategoryName(newCategory);
-                    if (n) {
-                      setBulkCategory(n);
-                      setNewCategory("");
-                    }
-                  }}
-                >
-                  Use
-                </Button>
-              </div>
+              </Field>
+              <Button
+                variant="outline"
+                disabled={!normalizeCategoryName(newCategory)}
+                title="Use this category for the domains below. It becomes available everywhere once one source uses it."
+                onClick={() => {
+                  const n = normalizeCategoryName(newCategory);
+                  if (n) {
+                    setBulkCategory(n);
+                    setNewCategory("");
+                  }
+                }}
+              >
+                Use
+              </Button>
             </div>
+          </div>
+          <Field
+            label="Websites to add"
+            help={
+              bulkPreview.length > 0
+                ? `${bulkPreview.length} unique domain${bulkPreview.length === 1 ? "" : "s"} recognised. Full URLs are reduced to their host; anything without a dot is ignored.`
+                : "Full URLs, bare hosts, or a mix. Pasting a list you have added before updates those rows instead of duplicating them."
+            }
+          >
+            <Textarea
+              value={bulkText}
+              onChange={(e) => setBulkText(e.target.value)}
+              rows={4}
+              className="font-mono text-xs"
+              placeholder={"Paste domains or full URLs, one per line or separated by commas.\nhttps://news.example.com/story/123\nanothernewssite.com"}
+            />
+          </Field>
+          {bulkResult && (
+            <Note tone={bulkResult.tone}>
+              <span title={bulkResult.raw}>{bulkResult.text}</span>
+            </Note>
+          )}
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setBulkOpen(false);
+                setBulkResult(null);
+              }}
+            >
+              Close
+            </Button>
             <Button onClick={() => void runBulk()} disabled={bulkBusy || bulkPreview.length === 0}>
               Add {bulkPreview.length || ""} source{bulkPreview.length === 1 ? "" : "s"}
             </Button>
-            <Button variant="ghost" onClick={() => { setBulkOpen(false); setBulkResult(null); }}>
-              Close
-            </Button>
           </div>
-          <textarea
-            value={bulkText}
-            onChange={(e) => setBulkText(e.target.value)}
-            rows={4}
-            placeholder={"Paste domains or full URLs — one per line, or comma separated.\nhttps://news.example.com/story/123\nanothernewssite.com"}
-            className="w-full rounded-md border bg-background p-2 font-mono text-xs"
-          />
-          <p className="text-xs text-muted-foreground">
-            {bulkPreview.length > 0
-              ? `${bulkPreview.length} unique domain${bulkPreview.length === 1 ? "" : "s"} recognised. Full URLs are reduced to their host; anything without a dot is ignored.`
-              : "Full URLs, bare hosts, or a mix. Re-pasting a list you have added before updates those rows instead of duplicating them."}
-          </p>
-          {bulkResult && <p className="text-xs text-emerald-700">{bulkResult}</p>}
-        </div>
+        </Card>
       )}
 
       {/* Industry editor */}
       <IndustryRow projectId={projectId} />
 
-      {/* Filters */}
-      <div className="space-y-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {categoryFilters.map((f) => (
-            <Chip key={f.key} active={category === f.key} onClick={() => setCategory(f.key)}>
-              {f.label}
-            </Chip>
-          ))}
+      {/* The checklist: one table grouped by category, or cards on a narrow screen. */}
+      {lines.length === 0 ? (
+        <div className="space-y-3">
+          <Toolbar left={filterControls} />
+          <EmptyState
+            icon={Landmark}
+            title="No sources match"
+            description="Change the filters, or add sources in Manage library."
+            action={
+              <Button variant="outline" onClick={() => setDialogOpen(true)}>
+                <Settings2 /> Manage library
+              </Button>
+            }
+          />
         </div>
-        <div className="flex flex-wrap items-center gap-4">
-          <div className="flex items-center gap-1.5">
-            {STATUS_FILTERS.map((f) => (
-              <Chip key={f.key} active={status === f.key} onClick={() => setStatus(f.key)}>
-                {f.label}
-              </Chip>
-            ))}
-          </div>
-          <div className="flex items-center gap-1.5">
-            {APPLIES_FILTERS.map((f) => (
-              <Chip key={f.key} active={applies === f.key} onClick={() => setApplies(f.key)}>
-                {f.label}
-              </Chip>
-            ))}
-          </div>
-          <div className="relative ml-auto min-w-[14rem] flex-1">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-            <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Escape" && query) {
-                  e.preventDefault();
-                  setQuery("");
-                }
-              }}
-              placeholder="Search source or domain…"
-              spellCheck={false}
-              className="h-8 w-full rounded-md border bg-background pl-8 pr-7 text-sm outline-none focus:ring-1 focus:ring-ring"
-            />
-            {query && (
-              <button
-                type="button"
-                onClick={() => setQuery("")}
-                title="Clear search"
-                aria-label="Clear search"
-                className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Grouped checklist */}
-      {grouped.length === 0 ? (
-        <EmptyState
-          icon={Landmark}
-          title="No sources match"
-          description="No library sources match the current filters. Adjust the filters or manage the library to add sources."
-        />
+      ) : wide ? (
+        <TableFrame rows={lines.length} density="twoLine" groups={new Set(lines.map((l) => l.cat)).size}>
+          <DataTable<Line>
+            data={lines}
+            columns={columns}
+            getRowId={(l) => l.id}
+            searchText={(l) => `${l.row.entry.name} ${l.row.entry.domainKey}`}
+            searchPlaceholder="Search source or domain…"
+            search={query}
+            onSearchChange={setQuery}
+            exportName="ranklens-source-checklist"
+            totalCount={lines.length}
+            density="twoLine"
+            groupBy={{ key: (l) => l.cat, heading: (cat, ls) => groupHeading(cat, ls) }}
+            toolbarLeft={filterControls}
+          />
+        </TableFrame>
       ) : (
-        <div className="space-y-5">
-          {grouped.map((g) => (
-            <div key={g.category} className="overflow-hidden rounded-xl border bg-card shadow-soft">
-              <div className="flex items-center justify-between border-b bg-muted/40 px-4 py-2">
-                <h3 className="text-sm font-semibold">{categoryLabel(g.category)}</h3>
-                <span className="text-xs text-muted-foreground">
-                  {g.rows.filter((r) => r.present).length}/{g.rows.length} present
-                </span>
-              </div>
-              <div className="divide-y">
-                {g.rows.map((r) => (
-                  <SourceGapRow
-                    key={r.entry.id}
-                    row={r}
-                    projectId={projectId}
-                    citationStatus={r.queued ? citationStatus.get(r.entry.domainKey) ?? "todo" : undefined}
-                  />
-                ))}
-              </div>
-            </div>
-          ))}
+        <div className="space-y-2">
+          <Toolbar left={filterControls} />
+          <SearchInput value={query} onChange={setQuery} placeholder="Search source or domain…" label="Search sources" className="sm:max-w-none" />
+          <PhoneCards<Line>
+            rows={lines}
+            getId={(l) => l.id}
+            groupOf={(l) => categoryLabel(l.cat)}
+            title={(l) => <SourceName row={l.row} />}
+            stats={(l) => [
+              {
+                label: "Notes",
+                value: l.row.entry.priority === "must-have" || l.row.entry.appliesTo !== "both" ? <SourceFlags entry={l.row.entry} /> : null,
+              },
+              { label: "DR", value: sourceDr(l.row) ?? null },
+              { label: "Seen by", value: l.row.present ? <SourceSeenBy row={l.row} /> : null },
+              {
+                label: "Status",
+                value: <SourceStatus row={l.row} projectId={projectId} citationStatus={l.row.queued ? citationStatus.get(l.row.entry.domainKey) ?? "todo" : undefined} />,
+              },
+              { label: "Library", value: <LibraryRowMenu entry={l.row.entry} /> },
+            ]}
+          />
         </div>
       )}
 
       <SourceLibraryDialog open={dialogOpen} onOpenChange={setDialogOpen} />
-    </TabScrollView>
+    </div>
   );
 }

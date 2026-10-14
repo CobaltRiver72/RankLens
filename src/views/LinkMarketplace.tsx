@@ -4,20 +4,20 @@
 // project-scoped). Import an Ahrefs referring-domains export (the main path —
 // button or drag-and-drop, same pre-flight either way), track
 // pricing/contacts/status per domain, and check live DR/traffic via Ahrefs on
-// demand. A LinkDetective price sheet is still importable via "Import CSV".
+// demand. A LinkDetective price sheet is still importable from the Import menu.
 // Lives in the same app shell as everything else, in its own sidebar group
 // below a divider — "not entirely separate."
 //
-// EVERY path that spends LinkDetective quota goes through one confirm dialog and
-// one chunked, checkpointed runner: the file import, "Refresh from
-// LinkDetective", "Look up domains", and a retry. The last three used to have
+// EVERY path that spends LinkDetective lookups goes through one confirm dialog and
+// one chunked, checkpointed runner: the file import, "Refresh prices",
+// "Look up domains", and a retry. The last three used to have
 // their own unchunked implementation — see importRun.ts's startVendorRefresh for
 // what that cost.
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { Upload, Plus, Search, RefreshCw, Loader2, ShieldCheck, ChevronRight, ChevronDown, X, FileSpreadsheet, FileUp } from "lucide-react";
+import { Upload, Plus, Search, RefreshCw, Loader2, ShieldCheck, ChevronDown, FileSpreadsheet, FileUp, Store, X } from "lucide-react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { db, uid } from "@/lib/db";
 import type { LinkVendor, VendorStatus } from "@/lib/marketplace/types";
@@ -53,12 +53,25 @@ import { vendorRowsByHost } from "@/lib/metricsCache";
 import { matchesAnyTag, tagCounts } from "@/lib/marketplace/tags";
 import { downloadCsv, copyToClipboard } from "@/lib/export";
 import { fmtInt } from "@/lib/utils";
-import { useAppState } from "@/store/appState";
+import { useAppState, useScreenTab } from "@/store/appState";
+import { useMediaQuery } from "@/lib/useMediaQuery";
+import { TABLE_MEDIA } from "@/lib/ui/sizes";
 import { DataTable } from "@/components/DataTable";
 import { PageHeader } from "@/components/PageHeader";
-import { fillViewClass } from "@/components/ViewContainer";
-import { vendorColumns } from "@/views/marketplace/columns";
-import { KeepRowVisibleProvider } from "@/views/marketplace/VendorStar";
+import { FillView } from "@/components/ViewContainer";
+import {
+  DomainCell,
+  Metric,
+  Num,
+  Price,
+  StatusChip,
+  TagCells,
+  drOf,
+  trafficOf,
+  vendorColumns,
+} from "@/views/marketplace/columns";
+import { KeepRowVisibleProvider, VendorStarButton } from "@/views/marketplace/VendorStar";
+import { VendorRejectButton } from "@/views/marketplace/VendorReject";
 import { ImportDropOverlay } from "@/views/marketplace/ImportDropZone";
 import { ImportConfirmDialog, type ImportConfirmValues } from "@/views/marketplace/ImportConfirmDialog";
 import { ImportProgressPanel, ResumeRunBanner, RunFailureSummary } from "@/views/marketplace/ImportRunPanel";
@@ -66,7 +79,14 @@ import { TagFilterBar, tagFilterActive, type TagFilterState } from "@/views/mark
 import { VendorDetailSheet } from "@/views/marketplace/VendorDetailSheet";
 import { VerifySettings } from "@/views/backlinks/VerifySettings";
 import { Button } from "@/components/ui/button";
+import { CheckRow, Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Note } from "@/components/ui/note";
+import { PhoneCards } from "@/components/ui/phone-cards";
+import { TableFrame } from "@/components/ui/table-frame";
+import { SearchInput, Toolbar } from "@/components/ui/toolbar";
+import { Tabs } from "@/components/ui/tabs";
+import { Textarea } from "@/components/ui/textarea";
 import {
   Dialog,
   DialogContent,
@@ -106,19 +126,30 @@ import {
  */
 type MarketplaceTab = VendorStatus | "all" | "needsData";
 
-const TABS: Array<{ key: MarketplaceTab; label: string; title: string }> = [
-  {
-    key: "all",
-    label: "All",
-    title:
-      "Every vendor you've either got a price for or already made a call on. Untriaged vendors with no price aren't hidden — they're the 'Needs data' pill's count, and the two together are everything matching the current tag filter.",
-  },
-  { key: "available", label: VENDOR_STATUS_LABEL.available, title: "Priced, and you haven't made a call on it yet. (No price and untriaged? That's 'Needs data'.)" },
-  { key: "shortlisted", label: VENDOR_STATUS_LABEL.shortlisted, title: "Starred — the ones you want to reach out about, price or no price." },
-  { key: "contacted", label: VENDOR_STATUS_LABEL.contacted, title: "You've reached out. The row star goes inert here so a stray click can't knock it back to Shortlisted." },
-  { key: "purchased", label: VENDOR_STATUS_LABEL.purchased, title: "Bought. The row star goes inert here so a stray click can't knock it back to Shortlisted." },
-  { key: "rejected", label: VENDOR_STATUS_LABEL.rejected, title: "Ruled out. The row star goes inert here so a stray click can't knock it back to Shortlisted." },
+const TABS: Array<{ id: MarketplaceTab; label: string }> = [
+  { id: "all", label: "All" },
+  { id: "available", label: VENDOR_STATUS_LABEL.available },
+  { id: "shortlisted", label: VENDOR_STATUS_LABEL.shortlisted },
+  { id: "contacted", label: VENDOR_STATUS_LABEL.contacted },
+  { id: "purchased", label: VENDOR_STATUS_LABEL.purchased },
+  { id: "rejected", label: VENDOR_STATUS_LABEL.rejected },
+  { id: "needsData", label: "Needs data" },
 ];
+const TAB_IDS = TABS.map((t) => t.id);
+
+/** What each tab holds, in one plain sentence shown under the tab bar (the tabs have no tooltips of their own). */
+const TAB_HINT: Record<MarketplaceTab, string> = {
+  all: "Vendors with a price, or that you have already made a call on. Ones with no price and no call are under Needs data.",
+  available: "Priced, and you have not made a call on them yet.",
+  shortlisted: "Starred: the ones you want to reach out to, price or no price.",
+  contacted: "You have reached out. The star is locked here; change the status in the vendor's sheet.",
+  purchased: "Bought. The star is locked here; change the status in the vendor's sheet.",
+  rejected: "Ruled out. They stay out of every other tab and are never priced again.",
+  needsData: "No price yet and no call made. Shortlist or reject one and it moves to that tab.",
+};
+
+/** Cards on a phone are drawn this many at a time: the directory can be 14,000 vendors. */
+const CARDS_PER_PAGE = 50;
 
 /**
  * Everything about a running operation that has to outlive this view.
@@ -134,6 +165,10 @@ const TABS: Array<{ key: MarketplaceTab; label: string; title: string }> = [
  */
 interface ResultState {
   msg: string;
+  /** What the note looks like: a finished run is good, a failure bad, a run with problems warning. Default info. */
+  tone?: "good" | "info" | "warning" | "bad";
+  /** The raw reason behind a failure, kept for the hover title: the note itself says what to do. */
+  detail?: string;
   notFound: string[];
   notFoundLabel?: string;
   matched?: string[];
@@ -208,7 +243,7 @@ function AddVendorDialog({ open, onOpenChange, onAdded }: { open: boolean; onOpe
     // The marketplace's one domain fold, and its one "is this a domain" test.
     const clean = normalizeVendorDomain(domain);
     if (!isVendorDomain(clean)) {
-      setError(domain.trim() ? "That doesn't look like a domain — try something like example.com." : "Enter a domain.");
+      setError(domain.trim() ? "That doesn't look like a domain. Try something like example.com." : "Type a domain, like example.com.");
       return;
     }
     adding.current = true;
@@ -244,16 +279,17 @@ function AddVendorDialog({ open, onOpenChange, onAdded }: { open: boolean; onOpe
       <DialogContent className="max-w-sm">
         <DialogHeader>
           <DialogTitle>Add a vendor</DialogTitle>
-          <DialogDescription>Just the domain to start — add price, contacts, and notes in the sidebar next.</DialogDescription>
+          <DialogDescription>Just the domain to start. Add the price, contacts and notes in its sheet next.</DialogDescription>
         </DialogHeader>
-        <Input
-          value={domain}
-          onChange={(e) => setDomain(e.target.value)}
-          placeholder="example.com"
-          autoFocus
-          onKeyDown={(e) => e.key === "Enter" && void onAdd()}
-        />
-        {error && <p className="text-xs text-destructive">{error}</p>}
+        <Field label="Domain" error={error || undefined}>
+          <Input
+            value={domain}
+            onChange={(e) => setDomain(e.target.value)}
+            placeholder="example.com"
+            autoFocus
+            onKeyDown={(e) => e.key === "Enter" && void onAdd()}
+          />
+        </Field>
         <DialogFooter>
           <Button variant="ghost" onClick={() => onOpenChange(false)}>
             Cancel
@@ -267,58 +303,38 @@ function AddVendorDialog({ open, onOpenChange, onAdded }: { open: boolean; onOpe
   );
 }
 
+/** How many domains an open list shows before "and N more" (the full list is Copy list or Download). */
+const DOMAINS_SHOWN = 20;
+
 /**
  * The full not-found list (not just a truncated preview) — parity with
  * LinkDetective's own "Download list" for unmatched domains. These domains
  * ARE persisted as bare vendor rows (no fabricated pricing, status
  * "available" — so they land in the "Needs data" queue, see
- * vendorInResearchQueue()) so they're not lost the moment this banner is
+ * vendorInResearchQueue()) so they're not lost the moment this note is
  * dismissed — this is just the fast copy/export path for checking them on
  * another platform right after a run.
- */
-const BANNER_TONE = {
-  warning: {
-    border: "border-amber-200",
-    bg: "bg-amber-50",
-    text: "text-amber-800",
-    btnBorder: "border-amber-300",
-    btnHover: "hover:bg-amber-100",
-    dismiss: "text-amber-700 hover:text-amber-900",
-  },
-  success: {
-    border: "border-emerald-200",
-    bg: "bg-emerald-50",
-    text: "text-emerald-800",
-    btnBorder: "border-emerald-300",
-    btnHover: "hover:bg-emerald-100",
-    dismiss: "text-emerald-700 hover:text-emerald-900",
-  },
-} as const;
-
-/**
- * A dismissible, expandable domain list with copy/download — reused for both
- * "here's what didn't match" (warning tone, e.g. LinkDetective/Ahrefs-metrics
- * not-found lists) and "here's what DID match" (success tone, e.g. which
- * vendors a backlink-scan-log batch actually recognized) so either kind of
- * result from a bulk operation stays inspectable, not just a bare count.
+ *
+ * A dismissible note with Copy list and Download, reused for both "here's what didn't match" (warning) and "here's what DID match" (good),
+ * so either kind of result from a bulk operation stays inspectable, not just a bare count. The list itself is never drawn in a scrolling
+ * box: it shows the first few and says how many more, and the whole list is one click away.
  */
 function DomainListBanner({
   domains,
-  label = "had no LinkDetective pricing — added as prospects to check manually",
+  label = "had no LinkDetective price, so they were added as prospects to check by hand",
   tone = "warning",
   downloadName = "ranklens-domains",
 }: {
   domains: string[];
-  /** The tail of the toggle summary, right after "N domain(s) ". */
+  /** The tail of the sentence, right after "N domains ". */
   label?: string;
-  tone?: "warning" | "success";
+  tone?: "warning" | "good";
   downloadName?: string;
 }) {
   const [expanded, setExpanded] = React.useState(false);
   const [copied, setCopied] = React.useState(false);
   const [dismissed, setDismissed] = React.useState(false);
-  const listId = React.useId();
-  const c = BANNER_TONE[tone];
+  const copiedTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // A fresh list (from a new run) un-dismisses and re-collapses — otherwise
   // a dismissal from a PREVIOUS run would silently hide this one.
@@ -326,80 +342,72 @@ function DomainListBanner({
     setDismissed(false);
     setExpanded(false);
   }, [domains]);
+  // The "Copied" flash must not set state after this note is gone.
+  React.useEffect(
+    () => () => {
+      if (copiedTimer.current) clearTimeout(copiedTimer.current);
+    },
+    [],
+  );
 
   if (domains.length === 0 || dismissed) return null;
 
   async function onCopy() {
     if (await copyToClipboard(domains.join("\n"))) {
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      if (copiedTimer.current) clearTimeout(copiedTimer.current);
+      copiedTimer.current = setTimeout(() => setCopied(false), 2000);
     }
   }
 
   return (
-    <div className={`rounded-lg border ${c.border} ${c.bg} px-3 py-2 text-xs`}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <button
-          type="button"
-          onClick={() => setExpanded((v) => !v)}
-          aria-expanded={expanded}
-          aria-controls={listId}
-          className={`flex min-w-0 items-center gap-1 font-medium ${c.text} hover:underline`}
-        >
-          {expanded ? (
-            <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          ) : (
-            <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          )}
-          <span className="truncate">
-            {domains.length} domain{domains.length === 1 ? "" : "s"} {label}
-          </span>
-        </button>
-        <div className="flex shrink-0 items-center gap-3">
-          <button
+    <Note
+      tone={tone}
+      actions={
+        <>
+          <Button type="button" variant="outline" size="sm" onClick={() => setExpanded((v) => !v)} aria-expanded={expanded}>
+            {expanded ? "Hide list" : "Show list"}
+          </Button>
+          <Button type="button" variant="outline" size="sm" onClick={() => void onCopy()} aria-live="polite">
+            {copied ? "Copied" : "Copy list"}
+          </Button>
+          <Button
             type="button"
-            onClick={() => void onCopy()}
-            aria-live="polite"
-            className={`rounded border ${c.btnBorder} px-2 py-1 ${c.text} ${c.btnHover}`}
-          >
-            {copied ? "Copied!" : "Copy list"}
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              downloadCsv(downloadName, [{ key: "domain", label: "domain", value: (d: string) => d }], domains)
-            }
-            className={`rounded border ${c.btnBorder} px-2 py-1 ${c.text} ${c.btnHover}`}
+            variant="outline"
+            size="sm"
+            onClick={() => downloadCsv(downloadName, [{ key: "domain", label: "domain", value: (d: string) => d }], domains)}
           >
             Download .csv
-          </button>
-          <button type="button" onClick={() => setDismissed(true)} title="Dismiss" aria-label="Dismiss" className={c.dismiss}>
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
+          </Button>
+          <Button type="button" variant="ghost" size="icon" title="Dismiss" aria-label="Dismiss" onClick={() => setDismissed(true)}>
+            <X />
+          </Button>
+        </>
+      }
+    >
+      <div>
+        {fmtInt(domains.length)} {domains.length === 1 ? "domain" : "domains"} {label}
       </div>
       {expanded && (
-        <div
-          id={listId}
-          role="region"
-          aria-label={`${domains.length} domains — ${label}`}
-          className={`mt-2 max-h-40 overflow-auto whitespace-pre-line rounded border ${c.border} bg-white p-2 font-mono text-[11px] text-muted-foreground`}
-        >
-          {domains.join("\n")}
-        </div>
+        <p className="mt-2 text-xs [overflow-wrap:anywhere]">
+          {domains.slice(0, DOMAINS_SHOWN).join(", ")}
+          {domains.length > DOMAINS_SHOWN && ` and ${fmtInt(domains.length - DOMAINS_SHOWN)} more. Copy or download the list to see them all.`}
+        </p>
       )}
-    </div>
+    </Note>
   );
 }
 
 /**
  * Paste a list of domains (one per line, or comma/space-separated) and
- * upsert them from LinkDetective's live API — same code path as "Refresh",
+ * look them up on LinkDetective — same code path as "Refresh prices",
  * so a domain not yet in the marketplace gets added, one already here gets
- * refreshed. `force` (shared with the toolbar's toggle) controls whether
+ * refreshed. `force` (the one tick, shared with the Refresh dialog) controls whether
  * domains ALREADY in the marketplace get sent to LinkDetective at all —
- * off by default to save quota, since re-asking about something we already
+ * off by default to save lookups, since re-asking about something we already
  * have an answer for (found or not) is a deliberate choice, not automatic.
+ *
+ * Free to open and free to continue: "See the price" only builds the plan; the paid click is the Run in the next dialog (estimate first).
  */
 function LookupDomainsDialog({
   open,
@@ -442,37 +450,24 @@ function LookupDomainsDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>Look up domains on LinkDetective</DialogTitle>
-          <DialogDescription>
-            One domain per line (or comma-separated). New domains are added to the marketplace; ones already
-            priced, or already answered by LinkDetective, are skipped to save quota unless "Force re-check" is on
-            below. Rejected vendors are never re-priced. You'll see the exact quota cost and confirm it before
-            anything is sent.
-          </DialogDescription>
+          <DialogTitle>Look up domains</DialogTitle>
+          <DialogDescription>One domain per line. New ones are added; ones already priced or answered are skipped.</DialogDescription>
         </DialogHeader>
-        <textarea
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          placeholder={"example.com\nanother.org"}
-          rows={6}
-          className="w-full resize-y rounded-md border bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+        <Field label="Domains" help="You see the price before anything is sent." error={error || undefined}>
+          <Textarea value={text} onChange={(e) => setText(e.target.value)} placeholder={"example.com\nanother.org"} rows={6} />
+        </Field>
+        <CheckRow
+          checked={force}
+          onChange={onForceChange}
+          label="Include domains already priced or answered"
+          help="Uses lookups on them again. Rejected vendors are never priced again."
         />
-        <label className="flex items-center gap-2 text-xs text-muted-foreground">
-          <input
-            type="checkbox"
-            checked={force}
-            onChange={(e) => onForceChange(e.target.checked)}
-            className="h-3.5 w-3.5 rounded border-input"
-          />
-          Force re-check — also spend quota on domains already priced or already answered
-        </label>
-        {error && <p className="text-xs text-destructive">{error}</p>}
         <DialogFooter>
           <Button variant="ghost" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
           <Button onClick={onLookup} disabled={!text.trim()}>
-            <Search className="h-4 w-4" /> Continue
+            <Search /> See the price
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -481,10 +476,71 @@ function LookupDomainsDialog({
 }
 
 /**
+ * "Refresh prices" asks LinkDetective about the vendors on screen. Free to open: it shows how many vendors it covers and the one tick
+ * (include ones already priced or answered), then "See the price" opens the same price dialog as every other run.
+ */
+function RefreshPricesDialog({
+  open,
+  onOpenChange,
+  count,
+  filtered,
+  onSubmit,
+  force,
+  onForceChange,
+}: {
+  open: boolean;
+  onOpenChange: (v: boolean) => void;
+  /** How many vendors the table shows now (tab, tag filter, search and column filters applied). */
+  count: number;
+  filtered: boolean;
+  onSubmit: () => void;
+  force: boolean;
+  onForceChange: (v: boolean) => void;
+}) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>Refresh prices</DialogTitle>
+          <DialogDescription>
+            Asks LinkDetective about the {fmtInt(count)} {count === 1 ? "vendor" : "vendors"} in the table{filtered ? " (your filters applied)" : ""} that it has never been asked about.
+          </DialogDescription>
+        </DialogHeader>
+        <CheckRow
+          checked={force}
+          onChange={onForceChange}
+          label="Include domains already priced or answered"
+          help="Uses lookups on them again. Rejected vendors are never priced again."
+        />
+        <DialogFooter>
+          <Button variant="ghost" onClick={() => onOpenChange(false)}>
+            Cancel
+          </Button>
+          <Button
+            onClick={() => {
+              onOpenChange(false);
+              onSubmit();
+            }}
+            disabled={count === 0}
+          >
+            <RefreshCw /> See the price
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** "1 vendor", "3 vendors": the real plural, never "vendor(s)". */
+function plural(n: number, one: string, many: string): string {
+  return `${fmtInt(n)} ${n === 1 ? one : many}`;
+}
+
+/**
  * Result copy for a bulk run. Always states what was WRITTEN, because the whole
- * point of the checkpointed design is that spent quota is already saved — a
+ * point of the checkpointed design is that spent lookups are already saved — a
  * message that only reported "failed" after 8,000 committed domains would
- * misrepresent that badly.
+ * misrepresent that badly. One fact per sentence.
  */
 function describePricing(p: PricingPhaseResult): string {
   // `domainsDelivered`, never `domainsAttempted`. The cursor advances past a
@@ -492,27 +548,30 @@ function describePricing(p: PricingPhaseResult): string {
   // "sent to LinkDetective" counted batches that never reached the API — and
   // then the failure list below contradicted the headline number.
   const parts = [
-    `${fmtInt(p.domainsDelivered)} of ${fmtInt(p.queueLength)} domain(s) answered by LinkDetective — ${fmtInt(
-      p.priced,
-    )} priced, ${fmtInt(p.noPricing)} with no pricing`,
+    `LinkDetective answered ${fmtInt(p.domainsDelivered)} of ${plural(p.queueLength, "domain", "domains")}: ${fmtInt(p.priced)} priced, ${fmtInt(p.noPricing)} with no price`,
   ];
-  if (p.failed.length) parts.push(`${p.failed.length} batch(es) failed (see below)`);
+  if (p.failed.length) parts.push(`${plural(p.failed.length, "batch", "batches")} failed (see below)`);
   if (p.skippedAlreadyAnswered) {
     parts.push(
-      `${fmtInt(p.skippedAlreadyAnswered)} domain(s) weren't sent — another run answered them (or they were rejected) after this one started, so they cost nothing`,
+      `${plural(p.skippedAlreadyAnswered, "domain wasn't", "domains weren't")} sent, because another run answered ${p.skippedAlreadyAnswered === 1 ? "it" : "them"} (or ${p.skippedAlreadyAnswered === 1 ? "it was" : "they were"} rejected) after this one started, so ${p.skippedAlreadyAnswered === 1 ? "it cost" : "they cost"} nothing`,
     );
   }
-  if (p.cancelled) parts.push("stopped on request — everything already priced is saved, and the run can be resumed");
+  if (p.cancelled) parts.push("Stopped when you asked. Everything already priced is saved, and the run can be resumed");
   if (p.pausedReason) {
-    parts.push(`paused: ${p.pausedReason}. Nothing was charged for the refused batch — resume the run once that wait has passed`);
+    parts.push(`Paused: ${p.pausedReason}. Nothing was charged for the refused batch. Resume the run once that wait has passed`);
   }
-  if (p.abortReason) parts.push(`run aborted: ${p.abortReason}`);
-  if (p.quotaRemaining != null) parts.push(`${fmtInt(p.quotaRemaining)} quota remaining`);
+  if (p.abortReason) parts.push(`The run stopped: ${p.abortReason}`);
+  if (p.quotaRemaining != null) parts.push(`${plural(p.quotaRemaining, "lookup", "lookups")} left`);
   // The no-pricing domains are persisted as prospect rows rather than listed
   // here. A 25k run's list would be tens of thousands of strings joined into the
   // DOM, and the "Needs data" tab plus Export is the same list at any size.
-  if (p.noPricing > 0) parts.push('the no-pricing ones are in the "Needs data" tab, exportable from there');
+  if (p.noPricing > 0) parts.push('The ones with no price are in the Needs data tab, and you can export them from there');
   return parts.join(". ") + ".";
+}
+
+/** A finished pricing run reads as good news only when nothing went wrong. */
+function pricingTone(p: PricingPhaseResult): ResultState["tone"] {
+  return p.failed.length || p.cancelled || p.pausedReason || p.abortReason ? "warning" : "good";
 }
 
 function describeRun(
@@ -522,21 +581,24 @@ function describeRun(
   tags: string[],
 ): string {
   const parts = [
-    `${filename}: ${fmtInt(metrics.rowsCreated)} vendor(s) added, ${fmtInt(metrics.rowsUpdated)} updated with DR/Traffic${
-      tags.length ? ` and tagged ${tags.join(", ")}` : ""
+    `${filename}: ${plural(metrics.rowsCreated, "vendor", "vendors")} added, ${fmtInt(metrics.rowsUpdated)} updated with DR and traffic${
+      tags.length ? `, tagged ${tags.join(", ")}` : ""
     }`,
   ];
   // The mirror into the shared cache, said out loud with its one caveat: these
   // are IMPORTED values, so they show up in Backlinks but never satisfy the
   // 30-day window that stops a paid Ahrefs check.
   if (metrics.metricRowsLogged) {
-    parts.push(
-      `${fmtInt(metrics.metricRowsLogged)} DR/Traffic value(s) shared with Backlinks as imported data (they don't count as an Ahrefs check)`,
-    );
+    parts.push(`${plural(metrics.metricRowsLogged, "DR and traffic value", "DR and traffic values")} shared with Backlinks as imported data. They don't count as an Ahrefs check`);
   }
-  if (metrics.scanLoggedDomain) parts.push(`backlink scan logged for ${metrics.scanLoggedDomain}`);
-  if (!pricing) parts.push("no LinkDetective lookups — nothing spent");
+  if (metrics.scanLoggedDomain) parts.push(`Backlink scan logged for ${metrics.scanLoggedDomain}`);
+  if (!pricing) parts.push("No LinkDetective lookups, so nothing was spent");
   return parts.join(". ") + "." + (pricing ? ` ${describePricing(pricing)}` : "");
+}
+
+/** A failed action: one plain sentence saying what to do, the raw reason kept in the hover title. */
+function failResult(plain: string, err: unknown): ResultState {
+  return { msg: plain, tone: "bad", detail: err instanceof Error ? err.message : String(err), notFound: [] };
 }
 
 /** What a pending drop is holding onto between "file dropped" and "Run clicked". Nothing here has touched the database. */
@@ -594,10 +656,12 @@ function ImportMenuItem({
 
 export function LinkMarketplace() {
   const { filters, setFilter, registerNavGuard } = useAppState();
-  const saved =
-    (filters.marketplace as { search?: string; tab?: string; tags?: string[]; untagged?: boolean } | undefined) ?? {};
+  const saved = (filters.marketplace as { search?: string; tags?: string[]; untagged?: boolean } | undefined) ?? {};
   const [search, setSearch] = React.useState(saved.search ?? "");
-  const [tab, setTab] = React.useState<MarketplaceTab>((saved.tab as MarketplaceTab) ?? "all");
+  // The status tab is the screen's tab (kept on reload, followed by Back), like every other page's.
+  const [tab, setTab] = useScreenTab<MarketplaceTab>("all", TAB_IDS);
+  const wide = useMediaQuery(TABLE_MEDIA);
+  const [cardLimit, setCardLimit] = React.useState(CARDS_PER_PAGE);
   const [tagFilter, setTagFilter] = React.useState<TagFilterState>({
     tags: Array.isArray(saved.tags) ? saved.tags : [],
     untagged: saved.untagged === true,
@@ -646,10 +710,11 @@ export function LinkMarketplace() {
   const setLastPricing = (p: PricingPhaseResult | null) => setOp({ lastPricing: p });
   const setQuota = (q: ObservedQuota | null) => setOp({ quota: q });
   const [lookupOpen, setLookupOpen] = React.useState(false);
+  const [refreshOpen, setRefreshOpen] = React.useState(false);
   const [refreshing, setRefreshing] = React.useState(false);
   const [settingsOpen, setSettingsOpen] = React.useState(false);
-  // Shared by both LinkDetective entry points (Refresh + the Look up dialog)
-  // — off by default so neither one automatically re-spends quota on a
+  // Shared by both LinkDetective entry points (the Refresh and Look up dialogs)
+  // — off by default so neither one automatically re-spends lookups on a
   // domain already in the database, whatever its source.
   const [forceRecheck, setForceRecheck] = React.useState(false);
   // The rows actually on screen, after the table's own search and column
@@ -705,11 +770,11 @@ export function LinkMarketplace() {
   );
 
   React.useEffect(() => {
-    // The tag filter persists alongside search/tab. `filters` lives in
+    // The tag filter persists alongside search. `filters` lives in
     // viewState, which syncTables() already excludes — so it stays per-browser,
-    // which is correct for a view cursor.
-    setFilter("marketplace", { search, tab, tags: tagFilter.tags, untagged: tagFilter.untagged });
-  }, [search, tab, tagFilter, setFilter]);
+    // which is correct for a view cursor. (The tab is the screen's tab.)
+    setFilter("marketplace", { search, tags: tagFilter.tags, untagged: tagFilter.untagged });
+  }, [search, tagFilter, setFilter]);
 
   /**
    * Rows matching the tag filter — the set EVERYTHING downstream is computed
@@ -845,6 +910,24 @@ export function LinkMarketplace() {
   // that window rather than patching each result handler individually.
   const busy = importing || refreshing;
 
+  // Below 1100 px the table is phone cards (PhoneCards), so the table's own search and sort are not there to say which rows are on
+  // screen: the cards filter with the same search box, in the table's own default order of most traffic first, and they are drawn
+  // CARDS_PER_PAGE at a time (the directory can be 14,000 vendors).
+  const cardRows = React.useMemo(() => {
+    if (wide) return [];
+    const q = search.trim().toLowerCase();
+    const found = q ? data.filter((v) => `${v.domain} ${v.notes ?? ""}`.toLowerCase().includes(q)) : data;
+    const traffic = (v: LinkVendor) => v.liveTraffic ?? v.importTraffic ?? -1;
+    return [...found].sort((a, b) => traffic(b) - traffic(a));
+  }, [wide, data, search]);
+  React.useEffect(() => setCardLimit(CARDS_PER_PAGE), [search, tab, tagFilter]);
+  // The rows on screen now, wherever they are drawn: what "Refresh prices" asks about.
+  const shownRows: LinkVendor[] = wide ? (visibleRows ?? data) : cardRows;
+  const columns = React.useMemo(
+    () => vendorColumns({ showStatus: tab === "all", showNoPrice: tab !== "needsData" }),
+    [tab],
+  );
+
   // --- unified ref-domains import ------------------------------------------
 
   /**
@@ -900,7 +983,8 @@ export function LinkMarketplace() {
       const parsed = parseRefDomainsCsv(await readCsvFile(file), file.name);
       if (parsed.rows.length === 0) {
         setResult({
-          msg: `"${file.name}" had no usable domain rows (${parsed.totalRows} row(s) read, ${parsed.unusableRows} unusable). Nothing imported.`,
+          msg: `"${file.name}" had no usable domain rows (${plural(parsed.totalRows, "row", "rows")} read, ${fmtInt(parsed.unusableRows)} with no domain). Nothing was imported.`,
+          tone: "warning",
           notFound: [],
         });
         return;
@@ -909,7 +993,7 @@ export function LinkMarketplace() {
       setConfirmValues({ tags: [], skipPricing: false, includeAlreadyAsked: false });
       setPending({ file, parsed });
     } catch (err) {
-      setResult({ msg: err instanceof Error ? err.message : String(err), notFound: [] });
+      setResult(failResult("That file couldn't be read. Check it is an Ahrefs referring-domains CSV and drop it again.", err));
     }
   }
 
@@ -956,8 +1040,9 @@ export function LinkMarketplace() {
           msg:
             describePricing(pricing) +
             (queue.skipped
-              ? ` ${fmtInt(queue.skipped)} domain(s) already priced, already answered or rejected were left out and cost nothing.`
+              ? ` ${plural(queue.skipped, "domain", "domains")} already priced, already answered or rejected ${queue.skipped === 1 ? "was" : "were"} left out and cost nothing.`
               : ""),
+          tone: pricingTone(pricing),
           notFound: [],
         });
       } else {
@@ -971,10 +1056,10 @@ export function LinkMarketplace() {
           onProgress: setProgress,
         });
         setLastPricing(res.pricing ?? null);
-        setResult({ msg: describeRun(filename, res.metrics, res.pricing, tags), notFound: [] });
+        setResult({ msg: describeRun(filename, res.metrics, res.pricing, tags), tone: res.pricing ? pricingTone(res.pricing) : "good", notFound: [] });
       }
     } catch (err) {
-      setResult({ msg: `Import failed: ${err instanceof Error ? err.message : String(err)}`, notFound: [] });
+      setResult(failResult("The import didn't finish. Everything already saved is kept. Try again.", err));
     } finally {
       // Always, on every exit path: the observed quota was just updated by every
       // chunk that succeeded, and a figure the dialog shows as current while an
@@ -1018,9 +1103,9 @@ export function LinkMarketplace() {
     try {
       const pricing = await resumePricingRun(run.id, setProgress);
       setLastPricing(pricing);
-      setResult({ msg: describePricing(pricing), notFound: [] });
+      setResult({ msg: describePricing(pricing), tone: pricingTone(pricing), notFound: [] });
     } catch (err) {
-      setResult({ msg: `Resume failed: ${err instanceof Error ? err.message : String(err)}`, notFound: [] });
+      setResult(failResult("The run couldn't be resumed. Everything already saved is kept. Try again.", err));
     } finally {
       setQuota(getObservedQuota());
       setResumable(await findResumableRun());
@@ -1092,12 +1177,13 @@ export function LinkMarketplace() {
       }
       setResult({
         msg:
-          (files.length > 1 ? `${files.length} sheet(s) — ` : "") +
-          `${added} added, ${updated} updated${skipped ? `, ${skipped} row(s) skipped (no domain)` : ""}.`,
+          (files.length > 1 ? `${files.length} price sheets: ` : "") +
+          `${plural(added, "vendor", "vendors")} added, ${fmtInt(updated)} updated${skipped ? `, ${plural(skipped, "row", "rows")} skipped because they had no domain` : ""}.`,
+        tone: "good",
         notFound: [],
       });
     } catch (err) {
-      setResult({ msg: `Import failed: ${err instanceof Error ? err.message : String(err)}`, notFound: [] });
+      setResult(failResult("That price sheet couldn't be imported. Check it is a CSV and try again.", err));
     } finally {
       setImporting(false);
       setActiveImport(null);
@@ -1124,27 +1210,28 @@ export function LinkMarketplace() {
       const res = await importAhrefsFiles(files);
       setResult({
         msg:
-          `${res.totalFiles} file(s) processed — ${res.scanLogUpdated} backlink-scan date(s) logged` +
+          `${plural(res.totalFiles, "file", "files")} read. ${plural(res.scanLogUpdated, "backlink scan date", "backlink scan dates")} logged` +
           (res.metricsFilesRecognized
-            ? `, ${res.metricsFilesRecognized} file(s) had metrics content — ${res.metricsUpdated} vendor(s) got DR/Traffic updated` +
+            ? `. ${plural(res.metricsFilesRecognized, "file", "files")} had DR and traffic, so ${plural(res.metricsUpdated, "vendor", "vendors")} ${res.metricsUpdated === 1 ? "was" : "were"} updated` +
               // Imported numbers are shared with the Backlinks module but never
               // count as a check, so this is worth naming rather than implying.
               (res.metricRowsLogged
-                ? ` (${fmtInt(res.metricRowsLogged)} shared with Backlinks as imported values — they don't count as an Ahrefs check)`
+                ? ` (${fmtInt(res.metricRowsLogged)} shared with Backlinks as imported values; they don't count as an Ahrefs check)`
                 : "")
             : "") +
           (res.notInMarketplace.length
-            ? `, ${res.notInMarketplace.length} domain(s) recognized but not in your marketplace — not added`
+            ? `. ${plural(res.notInMarketplace.length, "domain", "domains")} recognized but not in your marketplace, so not added`
             : "") +
-          (res.unrecognized.length ? `, ${res.unrecognized.length} file(s) not recognized as Ahrefs exports` : "") +
+          (res.unrecognized.length ? `. ${plural(res.unrecognized.length, "file", "files")} not recognized as Ahrefs exports` : "") +
           ".",
+        tone: res.unrecognized.length ? "warning" : "good",
         notFound: res.notInMarketplace,
-        notFoundLabel: "recognized but not in your marketplace — not added",
+        notFoundLabel: "recognized but not in your marketplace, so not added",
         matched: res.matchedDomains,
         matchedLabel: "recognized and processed",
       });
     } catch (err) {
-      setResult({ msg: `Import failed: ${err instanceof Error ? err.message : String(err)}`, notFound: [] });
+      setResult(failResult("Those files couldn't be read. Check they are Ahrefs exports and try again.", err));
     } finally {
       setImporting(false);
       setActiveImport(null);
@@ -1170,10 +1257,10 @@ export function LinkMarketplace() {
       // What was pasted but isn't a domain is said out loud, not silently
       // dropped — and never sent (each one used to be billed and saved as a row).
       const junk = notDomains.length
-        ? { notFound: notDomains, notFoundLabel: "weren't domain-shaped and were left out — nothing was sent for them" }
+        ? { notFound: notDomains, notFoundLabel: "weren't domains, so they were left out and nothing was sent for them" }
         : { notFound: [] };
       if (requested === 0) {
-        setResult({ msg: "No domain-shaped values in that list — nothing to look up.", ...junk });
+        setResult({ msg: "None of those look like domains, so there is nothing to look up.", tone: "warning", ...junk });
         return;
       }
       if (queue.length === 0) {
@@ -1181,8 +1268,8 @@ export function LinkMarketplace() {
         // run over entirely already-answered domains genuinely has nothing to do.
         setResult({
           msg:
-            `Nothing to check — all ${fmtInt(skipped)} domain(s) are already priced, already answered by LinkDetective, or rejected.` +
-            (skipped > rejected ? ` Tick "Force re-check" to ask LinkDetective about the priced and answered ones again.` : ""),
+            `Nothing to check. ${skipped === 1 ? "That domain is" : `All ${fmtInt(skipped)} domains are`} already priced, already answered by LinkDetective, or rejected.` +
+            (skipped > rejected ? ` Tick "Include domains already priced or answered" to ask about those again.` : ""),
           ...junk,
         });
         return;
@@ -1192,67 +1279,80 @@ export function LinkMarketplace() {
       setConfirmValues({ tags: [], skipPricing: false, includeAlreadyAsked: false });
       setDirectQueue({ kind, domains: queue, label, skipped });
     } catch (err) {
-      setResult({ msg: err instanceof Error ? err.message : String(err), notFound: [] });
+      setResult(failResult("The price couldn't be worked out. Try again in a minute.", err));
     }
   }
 
   /**
    * Refreshes exactly what the table currently shows — tab, tag filter, search
    * box and column filters all applied — so narrowing the view first is how
-   * the agency controls how much LinkDetective quota one refresh spends. It
+   * the agency controls how many LinkDetective lookups one refresh uses. It
    * used to send the whole tab whatever the search box said, while its label
    * promised "filtered". Without forceRecheck it only calls the API for vendors
    * LinkDetective has never been asked about; priced, already-answered and
    * rejected ones are skipped.
    */
   async function onRefreshFromLinkDetective() {
-    const shown = visibleRows ?? data;
+    const shown = shownRows;
     if (shown.length === 0) return;
     setRefreshing(true);
     try {
       await openLiveLookupConfirm(
         "refresh",
         shown.map((v) => v.domain),
-        `Refresh from LinkDetective${tab !== "all" ? ` (${tab})` : ""}${shown.length < data.length ? " — filtered" : ""}`,
+        `Refresh prices${tab !== "all" ? ` (${TABS.find((t) => t.id === tab)?.label ?? tab})` : ""}${shown.length < data.length ? ", filtered" : ""}`,
       );
     } finally {
       setRefreshing(false);
     }
   }
 
+  const shownCount = shownRows.length;
+  const tabLabel = TABS.find((t) => t.id === tab)?.label ?? "";
+  const tagFilterBar = (
+    <TagFilterBar
+      value={tagFilter}
+      onChange={setTagFilter}
+      options={tagOptions}
+      untaggedCount={untaggedCount}
+      matched={tagMatched.length}
+      total={all.length}
+    />
+  );
+  const openVendor = (v: LinkVendor) => {
+    setSelectedId(v.id);
+    setSheetOpen(true);
+  };
+
   return (
     // Both stars (table cell + sheet header) get the row-hold callback through
     // here, so neither one can drop a row out from under the cursor mid-triage.
     <KeepRowVisibleProvider value={keepRowVisible}>
-    {/* Renders nothing until files are dragged over the window. ONE target now
-        (see ImportDropZone.tsx's header for why unification became safe); the
-        toolbar pickers below stay exactly as they were. */}
-    <ImportDropOverlay
-      onRefDomainsFile={(file) => void onRefDomainsFile(file)}
-      onRejected={(msg) => setResult({ msg, notFound: [] })}
-      busy={busy}
-    />
-    <div className={fillViewClass}>
-      {/* The standard page header, like every other page. The title stood alone
-          here once the standing description and the drag tip were cut (they cost
-          ~9 lines above the fold); one line of subtitle is what the other pages
-          carry, and the drag tip still lives on the importer itself. The three
-          importers are one menu: seven buttons in a row wrapped the header onto
-          three lines on anything but a very wide screen. */}
-      <PageHeader
-        title="Link Marketplace"
-        subtitle="Link vendors, prices and metrics, shared by every client."
-        actions={
-          <>
-            <Button variant="outline" size="icon" title="Verify settings" aria-label="Verify settings" onClick={() => setSettingsOpen(true)}>
-              <ShieldCheck className="h-4 w-4" />
-            </Button>
-            {/* The ref-domains importer's KEYBOARD path. It was drag-and-drop
-                only, which put the confirm dialog, the bucket plan, the tags, the
-                pricing run and the whole resume mechanism behind an OS drag
-                gesture — unreachable by keyboard, screen reader, or switch control
-                (WCAG 2.1.1 / 2.5.7). The drop overlay is the shortcut, not the only
-                door; the menu below opens these same inputs. */}
+      {/* Renders nothing until files are dragged over the window. ONE target now
+          (see ImportDropZone.tsx's header for why unification became safe); the
+          Import menu below opens the same file pickers. */}
+      <ImportDropOverlay
+        onRefDomainsFile={(file) => void onRefDomainsFile(file)}
+        onRejected={(msg) => setResult({ msg, tone: "warning", notFound: [] })}
+        busy={busy}
+      />
+      <FillView>
+        {/* The standard page header, like every other page. One line of subtitle; the drag tip lives on the importer itself. The three
+            importers are one menu: seven buttons in a row wrapped the header onto three lines on anything but a very wide screen. */}
+        <PageHeader
+          title="Link Marketplace"
+          subtitle="Link vendors, prices and metrics, shared by every client."
+          actions={
+            <>
+              <Button variant="outline" size="icon" title="Verify settings" aria-label="Verify settings" onClick={() => setSettingsOpen(true)}>
+                <ShieldCheck />
+              </Button>
+              {/* The ref-domains importer's KEYBOARD path. It was drag-and-drop
+                  only, which put the confirm dialog, the bucket plan, the tags, the
+                  pricing run and the whole resume mechanism behind an OS drag
+                  gesture — unreachable by keyboard, screen reader, or switch control
+                  (WCAG 2.1.1 / 2.5.7). The drop overlay is the shortcut, not the only
+                  door; the menu below opens these same inputs. */}
               <input
                 ref={refDomainsInputRef}
                 type="file"
@@ -1287,256 +1387,276 @@ export function LinkMarketplace() {
                   void onImportAhrefsFiles(files);
                 }}
               />
-            <DropdownMenu.Root>
-              <DropdownMenu.Trigger asChild>
-                <Button variant="outline" disabled={busy}>
-                  {activeImport ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-                  {activeImport ? "Importing…" : "Import"}
-                  <ChevronDown className="h-4 w-4 opacity-60" />
-                </Button>
-              </DropdownMenu.Trigger>
-              <DropdownMenu.Portal>
-                <DropdownMenu.Content
-                  align="end"
-                  sideOffset={6}
-                  className="z-50 w-80 rounded-lg border bg-popover p-1 text-popover-foreground shadow-md"
-                >
-                  <ImportMenuItem
-                    icon={FileUp}
-                    label="Referring domains (Ahrefs CSV)"
-                    hint="Or drop one anywhere on this page. Either way you see exactly what it would add, update and spend before anything is written."
-                    onSelect={() => refDomainsInputRef.current?.click()}
-                  />
-                  <ImportMenuItem
-                    icon={Upload}
-                    label="Price sheets (CSV)"
-                    hint="A seller's list of domains, prices and contacts. Several files at once is fine."
-                    onSelect={() => fileInputRef.current?.click()}
-                  />
-                  <ImportMenuItem
-                    icon={FileSpreadsheet}
-                    label="Ahrefs data for your vendors"
-                    hint="Any Ahrefs export: its DR/Traffic and its filename's target domain (for backlink-scan logging) are used, whichever apply. Never adds new vendors."
-                    onSelect={() => ahrefsFilesInputRef.current?.click()}
-                  />
-                </DropdownMenu.Content>
-              </DropdownMenu.Portal>
-            </DropdownMenu.Root>
-            <Button variant="outline" onClick={() => setLookupOpen(true)} disabled={busy}>
-              <Search className="h-4 w-4" /> Look up domains
-            </Button>
-            <Button
-              variant="outline"
-              onClick={() => void onRefreshFromLinkDetective()}
-              disabled={busy || (visibleRows ?? data).length === 0}
-              title={
-                forceRecheck
-                  ? "Re-check every vendor shown below against LinkDetective (search and filters applied), spending quota even on ones already priced or answered. Rejected vendors are never re-priced."
-                  : "Check the vendors shown below (search and filters applied) that LinkDetective has never been asked about — priced, already-answered and rejected ones are skipped to save quota"
+              <DropdownMenu.Root>
+                <DropdownMenu.Trigger asChild>
+                  <Button variant="outline" disabled={busy}>
+                    {activeImport ? <Loader2 className="animate-spin" /> : <Upload />}
+                    {activeImport ? "Importing…" : "Import"}
+                    <ChevronDown className="opacity-60" />
+                  </Button>
+                </DropdownMenu.Trigger>
+                <DropdownMenu.Portal>
+                  <DropdownMenu.Content
+                    align="end"
+                    sideOffset={6}
+                    className="z-50 w-80 rounded-lg border bg-popover p-1 text-popover-foreground shadow-md"
+                  >
+                    <ImportMenuItem
+                      icon={FileUp}
+                      label="Referring domains (Ahrefs CSV)"
+                      hint="Or drop one anywhere on this page. You see what it would add, update and spend before anything is written."
+                      onSelect={() => refDomainsInputRef.current?.click()}
+                    />
+                    <ImportMenuItem
+                      icon={Upload}
+                      label="Price sheets (CSV)"
+                      hint="A seller's list of domains, prices and contacts. Several files at once is fine."
+                      onSelect={() => fileInputRef.current?.click()}
+                    />
+                    <ImportMenuItem
+                      icon={FileSpreadsheet}
+                      label="Ahrefs data for your vendors"
+                      hint="Any Ahrefs export. Its DR and traffic are used, and its filename's domain gets a backlink scan date. Never adds vendors."
+                      onSelect={() => ahrefsFilesInputRef.current?.click()}
+                    />
+                  </DropdownMenu.Content>
+                </DropdownMenu.Portal>
+              </DropdownMenu.Root>
+              {/* Both of these are free to open: they show the price first, and the paid click is the Run in the dialog that follows. */}
+              <Button variant="outline" onClick={() => setLookupOpen(true)} disabled={busy}>
+                <Search /> Look up domains
+              </Button>
+              <Button
+                variant="outline"
+                onClick={() => setRefreshOpen(true)}
+                disabled={busy || shownCount === 0}
+                title="Ask LinkDetective about the vendors shown below (your search and filters applied). You see the price first."
+              >
+                {refreshing ? <Loader2 className="animate-spin" /> : <RefreshCw />}
+                {refreshing ? "Working…" : "Refresh prices"}
+              </Button>
+              <Button onClick={() => setAddOpen(true)}>
+                <Plus /> Add vendor
+              </Button>
+            </>
+          }
+        />
+
+        <div className="min-w-0 space-y-3">
+          <Tabs
+            label="Link Marketplace"
+            tabs={TABS.map((t) => ({ id: t.id, label: t.label, count: tabCounts[t.id] }))}
+            value={tab}
+            onChange={setTab}
+          />
+          <p className="text-sm text-muted-foreground">{TAB_HINT[tab]}</p>
+
+          {/* Progress, resume offer, and failure report all live in the result area under the tabs. */}
+          {progress && (
+            <ImportProgressPanel
+              progress={progress}
+              stopping={stopping}
+              onStopAfterBatch={() => {
+                setStopping(true);
+                requestCancel();
+              }}
+            />
+          )}
+          {!progress && resumable && (
+            <ResumeRunBanner
+              resumable={resumable}
+              busy={busy}
+              onResume={() => void onResumeRun()}
+              onDiscard={() => {
+                const id = resumable.run.id;
+                setResumable(null);
+                void discardRun(id);
+              }}
+            />
+          )}
+          {/* A Note is announced when it appears, which is what a 40-minute run's finished report needs: it lands at the exact moment
+              the progress panel is torn out of the page. */}
+          {result?.msg && (
+            <Note tone={result.tone ?? "info"}>
+              <span title={result.detail}>{result.msg}</span>
+            </Note>
+          )}
+          {!progress && lastPricing && lastPricing.failed.length > 0 && (
+            <RunFailureSummary
+              failures={lastPricing.failed}
+              busy={busy}
+              onRetry={
+                lastPricing.failedDomains.length > 0
+                  ? () => {
+                      // Straight back through the confirm dialog: a retry spends
+                      // lookups like any other run and gets gated like one.
+                      setPending(null);
+                      setConfirmValues({ tags: [], skipPricing: false, includeAlreadyAsked: false });
+                      setDirectQueue({
+                        kind: "retry",
+                        domains: lastPricing.failedDomains,
+                        label: "Retry of failed domains",
+                        skipped: 0,
+                        incomingMetricsWin: lastPricing.incomingMetricsWin,
+                        tags: lastPricing.tags,
+                      });
+                    }
+                  : undefined
+              }
+            />
+          )}
+          {result?.matched && (
+            <DomainListBanner domains={result.matched} label={result.matchedLabel} tone="good" downloadName="ranklens-matched" />
+          )}
+          <DomainListBanner domains={result?.notFound ?? []} label={result?.notFoundLabel} downloadName="ranklens-not-found" />
+
+          {wide ? (
+            // As tall as its rows (up to 12), then it scrolls inside; the page itself scrolls. Loading is a skeleton, not an empty table.
+            <TableFrame
+              rows={data.length === 0 ? 0 : Math.max(1, shownCount)}
+              density="standard"
+              loading={liveRows === undefined}
+              // Not while a tag filter is on: the filter lives in the table's toolbar, and the table says "No rows match" itself.
+              empty={
+                tagFilterActive(tagFilter) && all.length > 0
+                  ? undefined
+                  : {
+                      icon: Store,
+                      title: all.length === 0 ? "No vendors yet" : `Nothing in ${tabLabel} yet`,
+                      description: all.length === 0 ? "Import an Ahrefs referring-domains export, or add a vendor by hand." : TAB_HINT[tab],
+                      action:
+                        all.length === 0 ? (
+                          <Button onClick={() => refDomainsInputRef.current?.click()}>
+                            <FileUp /> Import referring domains
+                          </Button>
+                        ) : undefined,
+                    }
               }
             >
-              {refreshing ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
-              {refreshing
-                ? "Refreshing…"
-                : `Refresh${tab !== "all" || (visibleRows != null && visibleRows.length < data.length) ? " filtered" : ""} from LinkDetective`}
-            </Button>
-            <Button onClick={() => setAddOpen(true)}>
-              <Plus className="h-4 w-4" /> Add vendor
-            </Button>
-          </>
-        }
-      />
-
-      <label className="flex w-fit items-center gap-2 text-xs text-muted-foreground" title="Applies to both 'Look up domains' and 'Refresh from LinkDetective'">
-        <input
-          type="checkbox"
-          checked={forceRecheck}
-          onChange={(e) => setForceRecheck(e.target.checked)}
-          className="h-3.5 w-3.5 rounded border-input"
-        />
-        Force re-check — also spend quota on domains already priced or already answered
-      </label>
-
-      {/* Progress, resume offer, and failure report all live in the existing
-          result-banner area — the app has no toast system and this isn't the
-          place to invent one. */}
-      {progress && (
-        <ImportProgressPanel
-          progress={progress}
-          stopping={stopping}
-          onStopAfterBatch={() => {
-            setStopping(true);
-            requestCancel();
-          }}
-        />
-      )}
-      {!progress && resumable && (
-        <ResumeRunBanner
-          resumable={resumable}
-          busy={busy}
-          onResume={() => void onResumeRun()}
-          onDiscard={() => {
-            const id = resumable.run.id;
-            setResumable(null);
-            void discardRun(id);
-          }}
-        />
-      )}
-      {/* role="alert" rather than a bare div: this is where a 40-minute run's
-          completion report lands — quota spent, rows written, cancellation,
-          abort reason — and it appears at the exact moment setProgress(null)
-          tears the progress panel out of the DOM. A live region is only
-          announced when its CONTENT changes, never on insertion; an alert is
-          announced on insertion, which is the only thing that works here. */}
-      {result?.msg && (
-        <div role="alert" className="rounded-lg border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
-          {result.msg}
+              <DataTable<LinkVendor>
+                data={data}
+                columns={columns}
+                getRowId={(v) => v.id}
+                searchText={(v) => `${v.domain} ${v.notes ?? ""}`}
+                search={search}
+                onSearchChange={setSearch}
+                searchPlaceholder="Search vendors by domain or notes…"
+                exportName="ranklens-link-marketplace"
+                totalCount={all.length}
+                density="standard"
+                toolbarLeft={tagFilterBar}
+                onRowClick={openVendor}
+                onVisibleRowsChange={setVisibleRows}
+              />
+            </TableFrame>
+          ) : liveRows === undefined ? (
+            <TableFrame rows={0} loading>
+              <span />
+            </TableFrame>
+          ) : (
+            <div className="space-y-3">
+              <Toolbar left={tagFilterBar} />
+              <SearchInput value={search} onChange={setSearch} placeholder="Search vendors by domain or notes…" label="Search vendors" className="sm:max-w-none" />
+              <PhoneCards
+                rows={cardRows.slice(0, cardLimit)}
+                getId={(v) => v.id}
+                title={(v) => (
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <VendorStarButton vendor={v} className="-ml-1 shrink-0" />
+                    <VendorRejectButton vendor={v} className="shrink-0" />
+                    <DomainCell v={v} showNoPrice={tab !== "needsData"} />
+                  </div>
+                )}
+                stats={(v) => {
+                  const dr = drOf(v);
+                  const traffic = trafficOf(v);
+                  return [
+                    ...(tab === "all" ? [{ label: "Status", value: <StatusChip status={v.status} /> }] : []),
+                    { label: "Min price", value: <Price n={v.minPrice} currency={v.priceCurrency} /> },
+                    { label: "Avg price", value: <Price n={v.avgPrice} currency={v.priceCurrency} /> },
+                    { label: "DR", value: <Metric val={dr.val} live={dr.live} checkedAt={dr.at} /> },
+                    { label: "Traffic", value: <Metric val={traffic.val} live={traffic.live} checkedAt={traffic.at} /> },
+                    { label: "Contacts", value: <Num n={v.contacts.length || undefined} /> },
+                    { label: "Tags", value: <TagCells tags={v.tags} /> },
+                  ];
+                }}
+                onOpen={openVendor}
+                empty={search.trim() ? `No vendor matches "${search.trim()}".` : all.length === 0 ? "No vendors yet. Import a referring-domains export, or add a vendor." : "Nothing here yet."}
+              />
+              {cardRows.length > cardLimit && (
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="text-xs text-muted-foreground">
+                    Showing {fmtInt(cardLimit)} of {fmtInt(cardRows.length)}
+                  </span>
+                  <Button variant="outline" size="sm" onClick={() => setCardLimit((n) => n + CARDS_PER_PAGE)}>
+                    Show {fmtInt(Math.min(CARDS_PER_PAGE, cardRows.length - cardLimit))} more
+                  </Button>
+                </div>
+              )}
+            </div>
+          )}
+          <p className="text-xs text-muted-foreground">
+            {wide ? "Click a row to open it. " : ""}A green dot on DR or traffic means it was checked live with Ahrefs; with no dot it is from an import.
+          </p>
         </div>
-      )}
-      {!progress && lastPricing && lastPricing.failed.length > 0 && (
-        <RunFailureSummary
-          failures={lastPricing.failed}
-          busy={busy}
-          onRetry={
-            lastPricing.failedDomains.length > 0
-              ? () => {
-                  // Straight back through the confirm dialog: a retry spends
-                  // quota like any other run and gets gated like one.
-                  setPending(null);
-                  setConfirmValues({ tags: [], skipPricing: false, includeAlreadyAsked: false });
-                  setDirectQueue({
-                    kind: "retry",
-                    domains: lastPricing.failedDomains,
-                    label: `retry-${new Date().toISOString().slice(0, 10)}`,
-                    skipped: 0,
-                    incomingMetricsWin: lastPricing.incomingMetricsWin,
-                    tags: lastPricing.tags,
-                  });
-                }
-              : undefined
-          }
-        />
-      )}
-      {result?.matched && (
-        <DomainListBanner
-          domains={result.matched}
-          label={result.matchedLabel}
-          tone="success"
-          downloadName="ranklens-matched"
-        />
-      )}
-      <DomainListBanner domains={result?.notFound ?? []} label={result?.notFoundLabel} downloadName="ranklens-not-found" />
 
-      <div className="flex flex-wrap items-center gap-1.5">
-        {TABS.map((t) => (
-          <button
-            key={t.key}
-            type="button"
-            onClick={() => setTab(t.key)}
-            title={t.title}
-            className={
-              "rounded-full border px-3 py-1 text-xs font-medium transition-colors " +
-              (tab === t.key
-                ? "border-primary bg-primary text-primary-foreground"
-                : "border-border bg-card text-muted-foreground hover:bg-accent hover:text-foreground")
-            }
-          >
-            {t.label} ({fmtInt(tabCounts[t.key])})
-          </button>
-        ))}
-        <button
-          type="button"
-          onClick={() => setTab("needsData")}
-          title="Your to-research queue: no price on file AND you haven't triaged it yet, even if DR/traffic is already known. Shortlisting one — or moving it to any other status — takes it out of here and into that status's tab, price or no price; watch this count and that tab's count move together."
-          className={
-            "ml-1 rounded-full border px-3 py-1 text-xs font-medium transition-colors " +
-            (tab === "needsData"
-              ? "border-amber-400 bg-amber-100 text-amber-800"
-              : "border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100")
-          }
-        >
-          Needs data ({fmtInt(tabCounts.needsData)})
-        </button>
-        {/* On the status row rather than a row of its own beneath it: one
-            filter bar, the way every other table's filters sit together. */}
-        <span aria-hidden className="mx-1 h-5 w-px bg-border" />
-        <TagFilterBar
-          value={tagFilter}
-          onChange={setTagFilter}
-          options={tagOptions}
-          untaggedCount={untaggedCount}
-          matched={tagMatched.length}
-          total={all.length}
+        <VendorDetailSheet
+          open={sheetOpen}
+          onOpenChange={setSheetOpen}
+          vendor={selected}
+          tagSuggestions={tagSuggestions}
         />
-      </div>
-
-      <div className="min-h-0 flex-1">
-        <DataTable<LinkVendor>
-          data={data}
-          columns={vendorColumns}
-          getRowId={(v) => v.id}
-          searchText={(v) => `${v.domain} ${v.notes ?? ""}`}
-          search={search}
-          onSearchChange={setSearch}
-          searchPlaceholder="Search vendors by domain or notes…"
-          exportName="ranklens-link-marketplace"
-          totalCount={all.length}
-          onRowClick={(v) => {
-            setSelectedId(v.id);
+        {plan && (
+          <ImportConfirmDialog
+            // Remounts when the SOURCE changes, which is what re-arms both
+            // one-shot guards inside it. Dropping a second file replaces `pending`
+            // in place, so the dialog never unmounted: `forcedOnce` stayed true and
+            // the 25,000-domain file inherited the 400-domain file's already-spent
+            // overdraw protection, while a coincidentally equal cost also carried
+            // the acknowledgement across.
+            key={confirmKey}
+            open
+            onOpenChange={(v) => !v && closeConfirm()}
+            filename={pending?.file.name ?? directQueue?.label ?? "domains"}
+            targetDomain={pending?.parsed.targetDomain}
+            plan={plan}
+            values={confirmValues}
+            onValuesChange={setConfirmValues}
+            quota={quota}
+            existingVendorCount={all.length}
+            tagSuggestions={tagSuggestions}
+            busy={busy}
+            onRun={() => void onRunImport()}
+            directKind={directQueue?.kind}
+            skippedAlreadyKnown={directQueue?.skipped ?? 0}
+          />
+        )}
+        <LookupDomainsDialog
+          open={lookupOpen}
+          onOpenChange={setLookupOpen}
+          onSubmit={(domains) => void openLiveLookupConfirm("lookup", domains, "Look up domains")}
+          force={forceRecheck}
+          onForceChange={setForceRecheck}
+        />
+        <RefreshPricesDialog
+          open={refreshOpen}
+          onOpenChange={setRefreshOpen}
+          count={shownCount}
+          filtered={shownCount < data.length}
+          onSubmit={() => void onRefreshFromLinkDetective()}
+          force={forceRecheck}
+          onForceChange={setForceRecheck}
+        />
+        <VerifySettings open={settingsOpen} onOpenChange={setSettingsOpen} />
+        <AddVendorDialog
+          open={addOpen}
+          onOpenChange={setAddOpen}
+          onAdded={(id) => {
+            setSelectedId(id);
             setSheetOpen(true);
           }}
-          onVisibleRowsChange={setVisibleRows}
         />
-      </div>
-
-      <VendorDetailSheet
-        open={sheetOpen}
-        onOpenChange={setSheetOpen}
-        vendor={selected}
-        tagSuggestions={tagSuggestions}
-      />
-      {plan && (
-        <ImportConfirmDialog
-          // Remounts when the SOURCE changes, which is what re-arms both
-          // one-shot guards inside it. Dropping a second file replaces `pending`
-          // in place, so the dialog never unmounted: `forcedOnce` stayed true and
-          // the 25,000-domain file inherited the 400-domain file's already-spent
-          // overdraw protection, while a coincidentally equal cost also carried
-          // the acknowledgement across.
-          key={confirmKey}
-          open
-          onOpenChange={(v) => !v && closeConfirm()}
-          filename={pending?.file.name ?? directQueue?.label ?? "domains"}
-          targetDomain={pending?.parsed.targetDomain}
-          plan={plan}
-          values={confirmValues}
-          onValuesChange={setConfirmValues}
-          quota={quota}
-          existingVendorCount={all.length}
-          tagSuggestions={tagSuggestions}
-          busy={busy}
-          onRun={() => void onRunImport()}
-          directKind={directQueue?.kind}
-          skippedAlreadyKnown={directQueue?.skipped ?? 0}
-        />
-      )}
-      <LookupDomainsDialog
-        open={lookupOpen}
-        onOpenChange={setLookupOpen}
-        onSubmit={(domains) => void openLiveLookupConfirm("lookup", domains, "Look up domains")}
-        force={forceRecheck}
-        onForceChange={setForceRecheck}
-      />
-      <VerifySettings open={settingsOpen} onOpenChange={setSettingsOpen} />
-      <AddVendorDialog
-        open={addOpen}
-        onOpenChange={setAddOpen}
-        onAdded={(id) => {
-          setSelectedId(id);
-          setSheetOpen(true);
-        }}
-      />
-    </div>
+      </FillView>
     </KeepRowVisibleProvider>
   );
 }

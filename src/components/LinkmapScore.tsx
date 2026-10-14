@@ -17,6 +17,10 @@ import { lmPageResult, lmPlacementResult, lmRequest, lmResults, type LmFactor, t
 import { decisionsFromResults, type Decision } from "@/lib/linkmap/decisions";
 import { DecisionActions } from "@/components/DecisionActions";
 import { Button } from "@/components/ui/button";
+import { Chip } from "@/components/ui/chip";
+import { Note } from "@/components/ui/note";
+import { fmtAgo } from "@/lib/ui/format";
+import { ICON } from "@/lib/ui/sizes";
 import { cn } from "@/lib/utils";
 
 const FACTOR_LABEL: Record<string, string> = {
@@ -30,16 +34,9 @@ const FACTOR_LABEL: Record<string, string> = {
   independence: "Independent source",
 };
 const VERDICT_TEXT = { buy: "Worth buying", "improve-first": "Improve first", skip: "Skip" } as const;
-const VERDICT_TONE = {
-  buy: "bg-emerald-100 text-emerald-900 dark:bg-emerald-500/20 dark:text-emerald-100",
-  "improve-first": "bg-amber-100 text-amber-900 dark:bg-amber-500/20 dark:text-amber-100",
-  skip: "bg-rose-100 text-rose-900 dark:bg-rose-500/20 dark:text-rose-100",
-} as const;
+/** One meaning each (docs/DESIGN-SYSTEM.md §5): worth buying is good, improve first needs a look, skip is bad. */
+const VERDICT_CHIP = { buy: "good", "improve-first": "warning", skip: "bad" } as const;
 
-const ago = (ms: number) => {
-  const m = Math.round((Date.now() - ms) / 60_000);
-  return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`;
-};
 // A result is another program's output: whatever it holds, a bad type must never take a screen down. Numbers are shown only when they
 // are numbers; texts are made into text; lists are lists.
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
@@ -124,12 +121,16 @@ function useSubject<P>(load: () => Promise<SubjectState<P>>, key: string) {
 function Header({ title, result, pending }: { title: string; result: LmResult<{ estimate?: boolean }> | null; pending: boolean }) {
   return (
     <div className="flex flex-wrap items-baseline gap-x-2">
-      <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</h4>
-      {result && <span className="text-[11px] text-muted-foreground">scored {ago(result.scoredAt)}{text(result.linkmapVersion) ? ` · LinkMap ${text(result.linkmapVersion)}` : ""}</span>}
-      {result?.stale && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900 dark:bg-amber-500/20 dark:text-amber-100">Out of date: it changed since this was scored</span>}
+      <h3 className="text-base font-semibold tracking-tight">{title}</h3>
+      {result && <span className="text-xs text-muted-foreground">scored {fmtAgo(result.scoredAt)}{text(result.linkmapVersion) ? ` · LinkMap ${text(result.linkmapVersion)}` : ""}</span>}
+      {result?.stale && (
+        <Chip variant="warning" title="It changed since this was scored.">
+          Out of date
+        </Chip>
+      )}
       {pending && (
-        <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
-          <Loader2 className="h-3 w-3 animate-spin" aria-hidden /> waiting for LinkMap
+        <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+          <Loader2 className={cn(ICON.chip, "animate-spin")} aria-hidden /> waiting for LinkMap
         </span>
       )}
     </div>
@@ -137,7 +138,7 @@ function Header({ title, result, pending }: { title: string; result: LmResult<{ 
 }
 
 function Withheld({ n }: { n: number }) {
-  return n ? <p className="text-[11px] text-amber-700">{n} text{n === 1 ? "" : "s"} withheld: they broke one of RankLens's rules.</p> : null;
+  return n ? <Note tone="warning">{n} text{n === 1 ? "" : "s"} withheld: they broke one of RankLens's rules.</Note> : null;
 }
 
 /** The result of a planned or live link: separated from the fetching so it can be rendered (and tested) on its own. Never throws on a strange payload. */
@@ -146,12 +147,12 @@ export function PlacementScoreResult({ p, withheld, failed, decisions }: { p: Pl
   return (
         <div className="space-y-2 text-sm">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span className="text-lg font-semibold tabular-nums">{valueText(p)}</span>
-            {p.verdict && p.verdict in VERDICT_TEXT ? <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-semibold", VERDICT_TONE[p.verdict])}>{VERDICT_TEXT[p.verdict]}</span> : <span className="text-xs text-muted-foreground">no verdict</span>}
+            <span className="text-2xl font-semibold tabular-nums">{valueText(p)}</span>
+            {p.verdict && p.verdict in VERDICT_TEXT ? <Chip variant={VERDICT_CHIP[p.verdict]}>{VERDICT_TEXT[p.verdict]}</Chip> : <span className="text-xs text-muted-foreground">no verdict</span>}
             {roiText(p) && <span className="text-xs text-muted-foreground">ROI {roiText(p)}{isNum(rec(p.roi).priceUsd) ? ` on $${rec(p.roi).priceUsd}` : ""}</span>}
             <Caveats p={p} />
           </div>
-          {rec(p.jev).run === false && <p className="text-xs text-amber-700">Jev not run{text(rec(p.jev).reason) ? `: ${text(rec(p.jev).reason)}` : ""}: the numbers are upper bounds and there is no verdict until it is.</p>}
+          {rec(p.jev).run === false && <Note tone="warning">Jev not run{text(rec(p.jev).reason) ? `: ${text(rec(p.jev).reason)}` : ""}: the numbers are upper bounds and there is no verdict until it is.</Note>}
           {p.factors && <Factors factors={p.factors} />}
           {list(p.reasons).length > 0 && (
             <ul className="list-disc space-y-0.5 pl-4 text-xs text-muted-foreground">
@@ -169,7 +170,7 @@ export function PlacementScoreResult({ p, withheld, failed, decisions }: { p: Pl
                 {list(p.suggestions).map((s0, i) => {
                   const s = rec(s0);
                   return (
-                    <li key={i} className="rounded-md border bg-muted/30 p-2 [overflow-wrap:anywhere]">
+                    <li key={i} className="rounded-lg border bg-muted/30 p-2 [overflow-wrap:anywhere]">
                       <span className="font-medium">{text(s.what)}</span>
                       {text(s.why) ? <span className="text-muted-foreground"> — {text(s.why)}</span> : null}
                       {decisions?.find((d) => d.what === text(s.what).trim()) && <DecisionActions d={decisions.find((d) => d.what === text(s.what).trim())!} />}
@@ -180,7 +181,11 @@ export function PlacementScoreResult({ p, withheld, failed, decisions }: { p: Pl
             </div>
           )}
           <Withheld n={withheld} />
-          {state.failed && <p className="text-xs text-rose-600">The latest attempt failed: {text(state.failed.error)}</p>}
+          {state.failed && (
+            <Note tone="bad">
+              <span title={text(state.failed.error) || undefined}>LinkMap couldn't finish the last try. Score it again in a minute.</span>
+            </Note>
+          )}
         </div>
   );
 }
@@ -201,19 +206,19 @@ function RedirectLine({ r }: { r: NonNullable<Decision["redirect"]> }) {
 /** LinkMap's draft of the fix (contract §13.6), shown as plain text: never rendered as HTML and never applied to the site by RankLens. */
 function DraftBlock({ x }: { x: NonNullable<Decision["draft"]> }) {
   return (
-    <details className="mt-1 rounded border bg-background p-1.5 text-[11px]">
+    <details className="mt-1 rounded-lg border bg-background p-2 text-xs">
       <summary className="cursor-pointer font-medium">
         Draft: {x.for.replace(/_/g, " ")} ({x.format}){x.gate ? ` · ${x.gate}` : ""}
       </summary>
       {x.before && (
         <div className="mt-1">
           <span className="text-muted-foreground">Now on the page:</span>
-          <pre className="max-h-40 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere] font-sans">{x.before}</pre>
+          <pre className="whitespace-pre-wrap [overflow-wrap:anywhere] font-sans">{x.before}</pre>
         </div>
       )}
       <div className="mt-1">
         <span className="text-muted-foreground">Draft:</span>
-        <pre className="max-h-60 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere] font-sans">{x.text}</pre>
+        <pre className="whitespace-pre-wrap [overflow-wrap:anywhere] font-sans">{x.text}</pre>
         {x.truncated && <span className="text-muted-foreground">Cut at 20,000 characters.</span>}
       </div>
       {x.factsUsed?.length ? (
@@ -247,8 +252,12 @@ export function PageChangesResult({ p, withheld, decisions }: { p: PageScore; wi
                 const same = (decisions ?? []).filter((d) => d.what === text(c.what).trim() && (d.changeType ?? "") === text(c.type).trim().toLowerCase());
                 const dec = same.find((d) => (d.subject ?? "") === text(c.subject).trim()) ?? same[0];
                 return (
-                  <li key={i} className="rounded-md border bg-muted/30 p-2 [overflow-wrap:anywhere]">
-                    {text(c.type) && <span className="mr-1.5 rounded bg-background px-1.5 py-0.5 text-[10px] font-medium uppercase text-muted-foreground">{text(c.type)}</span>}
+                  <li key={i} className="rounded-lg border bg-muted/30 p-2 [overflow-wrap:anywhere]">
+                    {text(c.type) && (
+                      <Chip variant="tag" className="mr-1.5">
+                        {text(c.type)}
+                      </Chip>
+                    )}
                     <span className="font-medium">{text(c.what)}</span>
                     {text(c.why) ? <span className="text-muted-foreground"> — {text(c.why)}</span> : null}
                     {ev.length > 0 && <span className="mt-0.5 block text-[11px] text-muted-foreground">Seen on: {ev.slice(0, 3).join(", ")}</span>}
@@ -313,21 +322,30 @@ export function PlacementScoreCard({ projectId, itemId, live }: { projectId: str
   return (
     <section className="space-y-2" aria-label="LinkMap score">
       <Header title={`LinkMap score (${stage === "live" ? "the live link" : "the planned link"})`} result={r ?? null} pending={!!state?.pending} />
-      {error && <p className="text-xs text-rose-600">{error}</p>}
+      {error && (
+        <Note tone="bad">
+          <span title={error}>LinkMap's results couldn't be read. Reload the page to try again.</span>
+        </Note>
+      )}
       {!state ? null : !state.on && !r ? (
         <p className="text-xs text-muted-foreground">Send to LinkMap is off for this client (Link Plan → LinkMap). Turn it on to have LinkMap score this link.</p>
       ) : !r ? (
-        <p className="text-xs text-muted-foreground">{state.pending ? "Queued: LinkMap will score it when your Mac picks the job up." : state.failed ? `LinkMap couldn't score it: ${text(state.failed.error) || "failed"}` : "Not scored yet."}</p>
+        <p className="text-xs text-muted-foreground">{state.pending ? "Queued: LinkMap will score it when your Mac picks the job up." : state.failed ? "LinkMap couldn't score it. Score it again in a minute." : "Not scored yet."}</p>
       ) : (
         <PlacementScoreResult p={p!} withheld={withheld} failed={state.failed} decisions={decisionsOf(projectId, r!, domain)} />
       )}
       {state?.on && (
         <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" variant="outline" onClick={() => void again()} disabled={busy || !!state.pending}>
-            {busy && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}
+            {busy && <Loader2 className="animate-spin" aria-hidden />}
             {r ? "Score again" : "Score with LinkMap"}
           </Button>
-          {err && <span className="text-xs text-rose-600">{err}</span>}
+          <span className="text-xs text-muted-foreground">{state.pending ? "Waiting for LinkMap." : "LinkMap does this on the Mac."}</span>
+          {err && (
+            <Note tone="bad" className="w-full">
+              <span title={err}>LinkMap couldn't take that request. Try again.</span>
+            </Note>
+          )}
         </div>
       )}
     </section>
@@ -358,21 +376,30 @@ export function PageChangesCard({ projectId, pageUrl, keyword }: { projectId: st
   return (
     <section className="space-y-2" aria-label="Page changes">
       <Header title="Page changes (LinkMap)" result={r ?? null} pending={!!state?.pending} />
-      {error && <p className="text-xs text-rose-600">{error}</p>}
+      {error && (
+        <Note tone="bad">
+          <span title={error}>LinkMap's results couldn't be read. Reload the page to try again.</span>
+        </Note>
+      )}
       {!state ? null : !state.on && !r ? (
         <p className="text-xs text-muted-foreground">Send to LinkMap is off for this client (Link Plan → LinkMap). Turn it on to have LinkMap compare this page with the top competitors' pages.</p>
       ) : !r ? (
-        <p className="text-xs text-muted-foreground">{state.pending ? "Queued: LinkMap will read the page when your Mac picks the job up." : state.failed ? `LinkMap couldn't read the page: ${text(state.failed.error) || "failed"}` : "Not looked at yet."}</p>
+        <p className="text-xs text-muted-foreground">{state.pending ? "Queued: LinkMap will read the page when your Mac picks the job up." : state.failed ? "LinkMap couldn't read the page. Look again in a minute." : "Not looked at yet."}</p>
       ) : (
         <PageChangesResult p={p!} withheld={withheld} decisions={decisionsOf(projectId, r!, domain)} />
       )}
       {state?.on && (
         <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" variant="outline" onClick={() => void again()} disabled={busy || !!state.pending}>
-            {busy && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}
+            {busy && <Loader2 className="animate-spin" aria-hidden />}
             {r ? "Look again" : "Ask LinkMap"}
           </Button>
-          {err && <span className="text-xs text-rose-600">{err}</span>}
+          <span className="text-xs text-muted-foreground">{state.pending ? "Waiting for LinkMap." : "LinkMap does this on the Mac."}</span>
+          {err && (
+            <Note tone="bad" className="w-full">
+              <span title={err}>LinkMap couldn't take that request. Try again.</span>
+            </Note>
+          )}
         </div>
       )}
     </section>
@@ -423,7 +450,7 @@ export function ScoreCell({ p, scoring, stale }: { p: PlacementScore | undefined
       <div className="text-muted-foreground">{roiText(p) ?? (p.verdict && p.verdict in VERDICT_TEXT ? VERDICT_TEXT[p.verdict] : "")}</div>
       <div className="whitespace-normal">
         <Caveats p={p} />
-        {stale ? <span className="ml-1 text-[11px] font-medium text-amber-700">out of date</span> : null}
+        {stale ? <span className="ml-1 text-[11px] font-medium text-warning">out of date</span> : null}
       </div>
     </div>
   );

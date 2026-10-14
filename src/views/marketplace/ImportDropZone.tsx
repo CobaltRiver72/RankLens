@@ -30,6 +30,7 @@
 
 import * as React from "react";
 import { FileSpreadsheet } from "lucide-react";
+import { ICON } from "@/lib/ui/sizes";
 
 /**
  * True while a drag carrying FILES is anywhere over the window.
@@ -150,18 +151,16 @@ export function ImportDropOverlay({
       // to return silently: the overlay vanished and nothing happened at all,
       // while the comment at the drop site claimed "the rejection message covers
       // it." There was no message.
-      onRejected("Nothing usable in that drop — if it was a folder, drop the .csv file inside it instead.");
+      onRejected("Nothing usable in that drop. If it was a folder, drop the .csv file inside it instead.");
       return;
     }
     if (files.length > 1) {
-      onRejected(
-        `Drop one CSV at a time (got ${files.length}). Each import gets its own pre-flight with its own quota cost, and each file's own target domain is logged separately.`,
-      );
+      onRejected(`Drop one CSV at a time. You dropped ${files.length}. Each file shows its own price first.`);
       return;
     }
     const file = files[0];
     if (!file.name.toLowerCase().endsWith(".csv")) {
-      onRejected(`"${file.name}" isn't a .csv — this importer reads an Ahrefs referring-domains export.`);
+      onRejected(`"${file.name}" isn't a .csv file. Drop an Ahrefs referring-domains export.`);
       return;
     }
     onRefDomainsFile(file);
@@ -177,7 +176,7 @@ export function ImportDropOverlay({
           <p className="mt-1 text-xs text-muted-foreground">
             {busy
               ? "Wait for it to finish, then drop again."
-              : "Nothing is imported on drop — you'll see exactly what it would add, update, and spend before anything is written."}
+              : "Nothing is imported yet. You see what it would add and spend first."}
           </p>
         </div>
         <div
@@ -218,18 +217,14 @@ export function ImportDropOverlay({
           }
         >
           <div className={over && !busy ? "text-primary" : "text-muted-foreground"}>
-            <FileSpreadsheet className="h-8 w-8" />
+            <FileSpreadsheet className={ICON.empty} aria-hidden />
           </div>
           <div className="text-sm font-medium">Referring domains CSV</div>
           <div className="max-w-[30rem] text-xs text-muted-foreground">
-            One file. Every domain gets the file's DR/Traffic and your tags; ones with no price on file can be priced
-            via LinkDetective in the same run, or skipped entirely for free. The file's own target domain gets its
-            backlink-scan date logged.
+            One file at a time. Every domain gets its DR and traffic, and your tags. Ones with no price can be priced in the same run.
           </div>
           {fileCount > 1 && !busy && (
-            <div className="text-xs font-medium text-amber-700">
-              {fileCount} files selected — this importer takes one at a time.
-            </div>
+            <div className="text-xs font-medium text-warning">{fileCount} files selected. This takes one at a time.</div>
           )}
         </div>
       </div>

@@ -11,6 +11,7 @@
 // "not indexed" is used only for a verified page-index check.
 // ---------------------------------------------------------------------------
 
+import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { FileDown, Printer } from "lucide-react";
 import { db } from "@/lib/db";
@@ -27,7 +28,9 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { fmtInt } from "@/lib/utils";
+import { Note } from "@/components/ui/note";
+import { fmtDate } from "@/lib/ui/format";
+import { fmtInt, fmtPct } from "@/lib/utils";
 
 /** yyyy-mm-dd for filenames and the printable header. */
 function today(): string {
@@ -127,6 +130,8 @@ export function ReportModal({
   const linksLive = useLiveQuery(() => db.linkEntity.where("projectId").equals(projectId).toArray(), [projectId]);
   const links = linksLive ?? NO_LINKS;
   const stats = useBacklinkStats(projectId);
+  // The browser can block the report tab: said here, in the dialog.
+  const [blocked, setBlocked] = React.useState(false);
 
   const projectName = project?.name ?? "Project";
   const clientName = project?.client;
@@ -142,9 +147,10 @@ export function ReportModal({
     // returned here on every click and the report never opened. The opener is
     // cut by hand instead, which isolates the tab just the same and keeps a
     // handle to write into.
+    setBlocked(false);
     const w = window.open("", "_blank");
     if (!w) {
-      window.alert("Your browser blocked the report tab — allow pop-ups for this site and try again.");
+      setBlocked(true);
       return;
     }
     try {
@@ -154,8 +160,7 @@ export function ReportModal({
     }
 
     const date = today();
-    const coverage =
-      stats.gscCoverageOfDofollow == null ? "—" : `${Math.round(stats.gscCoverageOfDofollow * 100)}%`;
+    const coverage = fmtPct(stats.gscCoverageOfDofollow, 0);
     const confirmed = stats.bucketCounts["confirmed"] ?? 0;
 
     const kpiRows = [
@@ -165,10 +170,10 @@ export function ReportModal({
       [`${TOOL_SHORT.semrush} links`, fmtInt(stats.toolCounts.semrush)],
       ...(stats.hasMangools ? [[`${TOOL_SHORT.mangools} links`, fmtInt(stats.toolCounts.mangools)]] : []),
       ...(stats.hasDataforseo ? [[`${TOOL_SHORT.dataforseo} links`, fmtInt(stats.toolCounts.dataforseo)]] : []),
-      ["Confirmed (in GSC + a crawler)", fmtInt(confirmed)],
-      ["Referring domains", fmtInt(stats.totalDomains)],
-      ["Matched across 2+ tools", fmtInt(stats.matchedMultiTool)],
-      ["GSC coverage of dofollow crawler links", coverage],
+      ["Confirmed (in Search Console and another tool)", fmtInt(confirmed)],
+      ["Referring sites", fmtInt(stats.totalDomains)],
+      ["Found by 2 or more tools", fmtInt(stats.matchedMultiTool)],
+      ["Search Console coverage of dofollow links found by other tools", coverage],
     ]
       .map(
         ([label, val]) =>
@@ -199,7 +204,7 @@ export function ReportModal({
               )}</td><td class="num">${le.domainRating != null ? escapeHtml(String(le.domainRating)) : "—"}</td></tr>`,
           )
           .join("")
-      : `<tr><td colspan="3" class="empty">No confirmed links yet — a link is "confirmed" once it appears in a GSC export and a crawler tool.</td></tr>`;
+      : `<tr><td colspan="3" class="empty">No confirmed links yet. A link is confirmed once it appears in a Search Console export and in another tool.</td></tr>`;
 
     const notIndexed = stats.bucketCounts["crawler-not-indexed"] ?? 0;
     const unverified = stats.bucketCounts["crawler-unverified"] ?? 0;
@@ -253,18 +258,18 @@ export function ReportModal({
 </head>
 <body>
   <header>
-    <h1>Backlink reconciliation report</h1>
-    <div class="meta">${escapeHtml(reportName)} · ${escapeHtml(date)}</div>
+    <h1>Backlink report</h1>
+    <div class="meta">${escapeHtml(reportName)} · ${escapeHtml(fmtDate(date))}</div>
   </header>
 
   <section>
-    <h2>Portfolio at a glance</h2>
+    <h2>At a glance</h2>
     <table class="kpi"><tbody>${kpiRows}</tbody></table>
   </section>
 
   <section>
     <h2>Classification breakdown</h2>
-    ${breakdownRows ? `<ul class="breakdown">${breakdownRows}</ul>` : `<p class="meta">No links reconciled yet.</p>`}
+    ${breakdownRows ? `<ul class="breakdown">${breakdownRows}</ul>` : `<p class="meta">No links yet.</p>`}
     <p class="footnote">${escapeHtml(SAMPLING_FOOTNOTE)}</p>
   </section>
 
@@ -279,17 +284,17 @@ export function ReportModal({
   <section class="actions">
     <h2>Gaps &amp; actions</h2>
     <p>${notIndexed > 0
-        ? `<strong>${fmtInt(notIndexed)}</strong> link(s) sit on pages verified as not indexed by Google — these are the highest-priority gaps. Consider force-indexing or outreach.`
+        ? `<strong>${fmtInt(notIndexed)}</strong> link(s) sit on pages verified as not indexed by Google. These are the first to fix: ask Google to index them, or contact the site.`
         : `No links are currently on pages verified as not indexed.`}</p>
     <p>${unverified > 0
-        ? `<strong>${fmtInt(unverified)}</strong> crawler link(s) are not in the GSC export and have not been verified. Absence from GSC is not proof Google ignores them — run verification to confirm index status.`
-        : `Every crawler link has either been confirmed in GSC or verified.`}</p>
+        ? `<strong>${fmtInt(unverified)}</strong> link(s) found by other tools are not in the Search Console export and have not been checked. Not being in the export is not proof Google ignores them. Run a check to confirm whether the pages are indexed.`
+        : `Every link found by other tools is either confirmed in Search Console or has been checked.`}</p>
     <p>${gscOnly > 0
-        ? `<strong>${fmtInt(gscOnly)}</strong> link(s) appear in GSC but not in any crawler export — Ahrefs/Semrush simply haven't crawled them.`
-        : `No GSC-only links — the crawler tools cover everything GSC reported.`}</p>
+        ? `<strong>${fmtInt(gscOnly)}</strong> link(s) appear in Search Console but in none of the other tools' exports. Ahrefs and Semrush simply haven't found them yet.`
+        : `No Search Console-only links. The other tools cover everything Search Console reported.`}</p>
   </section>
 
-  <footer>Generated locally by RankLens — no data left this device.</footer>
+  <footer>Made on this computer by RankLens. No data left it.</footer>
 </body>
 </html>`;
 
@@ -306,54 +311,49 @@ export function ReportModal({
         <DialogHeader>
           <DialogTitle>Client report</DialogTitle>
           <DialogDescription>
-            Two local-only deliverables from your reconciled backlinks. Nothing is uploaded — files
-            are built on this device.
+            Two files for your client, made from the links you have imported. Nothing is uploaded: they are built on this computer.
           </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-3">
-          <button
+          <Button
             type="button"
+            variant="outline"
             onClick={onDownloadCsv}
             disabled={!hasLinks}
-            className="flex w-full items-start gap-3 rounded-lg border bg-card p-4 text-left shadow-soft transition-colors hover:border-primary/50 disabled:cursor-not-allowed disabled:opacity-50"
+            className="h-auto w-full justify-start gap-3 whitespace-normal p-4 text-left"
           >
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent text-primary">
-              <FileDown className="h-5 w-5" />
-            </div>
-            <div className="min-w-0">
-              <div className="font-medium">Download CSV</div>
-              <p className="text-sm text-muted-foreground">
-                One row per reconciled link — presence per tool, DR/AS, classification, and
-                verification. Opens in Sheets or Excel.
-              </p>
-            </div>
-          </button>
+            <FileDown aria-hidden />
+            <span className="min-w-0">
+              <span className="block">Download CSV</span>
+              <span className="block text-sm font-normal text-muted-foreground">
+                One row per link: which tools found it, DR and AS, its classification and whether it was checked. Opens in Sheets or Excel.
+              </span>
+            </span>
+          </Button>
 
-          <button
+          <Button
             type="button"
+            variant="outline"
             onClick={onPrintable}
             disabled={!hasLinks}
-            className="flex w-full items-start gap-3 rounded-lg border bg-card p-4 text-left shadow-soft transition-colors hover:border-primary/50 disabled:cursor-not-allowed disabled:opacity-50"
+            className="h-auto w-full justify-start gap-3 whitespace-normal p-4 text-left"
           >
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent text-primary">
-              <Printer className="h-5 w-5" />
-            </div>
-            <div className="min-w-0">
-              <div className="font-medium">Printable summary</div>
-              <p className="text-sm text-muted-foreground">
-                A one-page KPI + classification overview with the top confirmed links. Opens in a new
-                tab — print or save as PDF.
-              </p>
-            </div>
-          </button>
+            <Printer aria-hidden />
+            <span className="min-w-0">
+              <span className="block">Printable summary</span>
+              <span className="block text-sm font-normal text-muted-foreground">
+                A one-page overview with the top confirmed links. Opens in a new tab: print it or save it as a PDF.
+              </span>
+            </span>
+          </Button>
         </div>
 
+        {linksLive === undefined && <p className="text-sm text-muted-foreground">Loading links…</p>}
         {!hasLinks && linksLive !== undefined && (
-          <p className="text-sm text-muted-foreground">
-            Import backlink exports first — there's nothing to report on yet.
-          </p>
+          <p className="text-sm text-muted-foreground">Import backlink exports first. There is nothing to report on yet.</p>
         )}
+        {blocked && <Note tone="warning">Your browser blocked the report tab. Allow pop-ups for this site, then click Printable summary again.</Note>}
 
         <DialogFooter>
           <Button variant="ghost" onClick={() => onOpenChange(false)}>

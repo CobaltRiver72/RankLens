@@ -1,7 +1,7 @@
 // ---------------------------------------------------------------------------
 // Backlink module — "Overview" tab. Portfolio KPIs + a classification-breakdown
 // bar. The GSC-sampling footnote is ALWAYS visible; when no GSC export exists we
-// surface the amber "no GSC" notice. Copy comes from "@/lib/backlinks/copy".
+// surface the "no GSC" note. Copy comes from "@/lib/backlinks/copy".
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
@@ -10,13 +10,14 @@ import type { LinkBucket } from "@/lib/backlinks/types";
 import { useBacklinkImports, useBacklinkStats } from "@/lib/useBacklinks";
 import { latestImportDiff, type ImportDiff } from "@/lib/backlinks/diff";
 import { currentImportIds, deleteBacklinkImport } from "@/lib/backlinks/importer";
-import { TabScrollView } from "@/components/ViewContainer";
-import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { ClassificationBadge } from "./badges";
+import { ConfirmCost } from "@/components/ui/confirm-cost";
+import { Note } from "@/components/ui/note";
+import { StatCard, StatGrid } from "@/components/ui/stat-card";
 import { ToolOverlap } from "./Overlap";
-import { BUCKET_LABEL, NO_GSC_NOTICE, SAMPLING_FOOTNOTE, TOOL_SHORT } from "@/lib/backlinks/copy";
-import { fmtInt, fmtPct } from "@/lib/utils";
+import { BUCKET_LABEL, NO_GSC_NOTICE, SAMPLING_FOOTNOTE, TOOL_SHORT, bucketTooltip } from "@/lib/backlinks/copy";
+import { fmtDate } from "@/lib/ui/format";
+import { cn, fmtInt, fmtPct } from "@/lib/utils";
 import { StackedBar } from "@/components/charts/BarTip";
 
 /** Severity-ordered buckets for the stacked bar + legend. */
@@ -28,13 +29,13 @@ const BUCKET_ORDER: LinkBucket[] = [
   "crawler-not-indexed",
 ];
 
-/** Solid bar fill per bucket (mirrors the badge variant hues). */
+/** Solid bar fill per bucket: the meaning tokens (good, primary, warning, info, bad). */
 const BUCKET_BAR_CLASS: Record<LinkBucket, string> = {
-  confirmed: "bg-emerald-500",
+  confirmed: "bg-good",
   "gsc-only": "bg-primary",
-  "crawler-unverified": "bg-amber-500",
-  "crawler-indexed": "bg-blue-500",
-  "crawler-not-indexed": "bg-red-500",
+  "crawler-unverified": "bg-warning",
+  "crawler-indexed": "bg-info",
+  "crawler-not-indexed": "bg-bad",
 };
 
 /** Load the newest import-over-import diff for a project (async + Dexie).
@@ -85,9 +86,9 @@ function ChangeRow({
 }) {
   const removedLabel = isGsc ? `${fmtInt(removed)} dropped out of export` : `${fmtInt(removed)} not in newer export`;
   return (
-    <div className="flex items-center gap-2 text-sm">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
       <span className="w-16 text-muted-foreground">{label}</span>
-      <span className="font-medium tabular-nums text-emerald-600">+{fmtInt(added)} new</span>
+      <span className="font-medium tabular-nums text-good">+{fmtInt(added)} new</span>
       <span
         className="font-medium tabular-nums text-muted-foreground"
         title={
@@ -99,21 +100,11 @@ function ChangeRow({
         {removedLabel}
       </span>
       {reportedLost > 0 && (
-        <span className="font-medium tabular-nums text-red-600" title="Rows in the newer export that the tool itself flags as lost.">
+        <span className="font-medium tabular-nums text-bad" title="Rows in the newer export that the tool itself flags as lost.">
           {fmtInt(reportedLost)} reported lost
         </span>
       )}
     </div>
-  );
-}
-
-function StatTile({ label, value, hint }: { label: string; value: string; hint?: string }) {
-  return (
-    <Card className="p-5">
-      <div className="text-sm font-medium text-muted-foreground">{label}</div>
-      <div className="mt-1 text-2xl font-semibold tabular-nums">{value}</div>
-      {hint && <div className="mt-0.5 text-xs text-muted-foreground">{hint}</div>}
-    </Card>
   );
 }
 
@@ -129,60 +120,50 @@ function StatTile({ label, value, hint }: { label: string; value: string; hint?:
 function ImportsCard({ projectId }: { projectId: string }) {
   const imports = useBacklinkImports(projectId);
   const current = React.useMemo(() => currentImportIds(imports), [imports]);
-  const [confirmId, setConfirmId] = React.useState<string | null>(null);
-  const [busy, setBusy] = React.useState(false);
+  const [busyId, setBusyId] = React.useState<string | null>(null);
   const [error, setError] = React.useState("");
 
   async function remove(id: string) {
-    setBusy(true);
+    setBusyId(id);
     setError("");
     try {
       await deleteBacklinkImport(id);
-      setConfirmId(null);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+    } catch {
+      setError("Couldn't delete that import. Try again.");
     } finally {
-      setBusy(false);
+      setBusyId(null);
     }
   }
 
   if (imports.length === 0) return null;
   return (
-    <Card className="p-5">
-      <h3 className="mb-3 font-semibold tracking-tight">Imports</h3>
+    <Card className="space-y-3 p-4">
+      <h3 className="text-sm font-semibold">Imports</h3>
       <ul className="divide-y">
         {imports.map((imp) => (
-          <li key={imp.id} className="flex items-center justify-between gap-3 py-2 text-sm">
-            <div className="min-w-0">
+          <li key={imp.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 py-3 text-sm">
+            <div className="min-w-0 flex-1">
               <div className="truncate font-medium" title={imp.label}>
                 {imp.label}
               </div>
               <div className="truncate text-xs text-muted-foreground" title={imp.fileName}>
                 {imp.fileName ?? "—"} · {fmtInt(imp.rowCount)} rows
-                {!current.has(imp.id) && " · not in use — a newer import of this report replaced it"}
+                {!current.has(imp.id) && " · not in use, a newer import of this report replaced it"}
               </div>
             </div>
-            {confirmId === imp.id ? (
-              <div className="flex shrink-0 items-center gap-2">
-                <span className="text-xs text-muted-foreground">
-                  Delete “{imp.label}” and its {fmtInt(imp.rowCount)} rows?
-                </span>
-                <Button variant="destructive" size="sm" disabled={busy} onClick={() => void remove(imp.id)}>
-                  Delete
-                </Button>
-                <Button variant="ghost" size="sm" disabled={busy} onClick={() => setConfirmId(null)}>
-                  Cancel
-                </Button>
-              </div>
-            ) : (
-              <Button variant="ghost" size="sm" className="shrink-0" onClick={() => setConfirmId(imp.id)}>
-                Delete…
-              </Button>
-            )}
+            <ConfirmCost
+              label="Delete"
+              variant="destructive"
+              size="sm"
+              busy={busyId === imp.id}
+              disabled={busyId != null}
+              title={`Delete “${imp.label}” and its ${fmtInt(imp.rowCount)} rows`}
+              onConfirm={() => remove(imp.id)}
+            />
           </li>
         ))}
       </ul>
-      {error && <p className="mt-2 text-xs text-destructive">{error}</p>}
+      {error && <Note tone="bad">{error}</Note>}
     </Card>
   );
 }
@@ -206,75 +187,63 @@ export function Overview({ projectId }: { projectId: string }) {
   );
 
   return (
-    <TabScrollView>
-      {!stats.hasGsc && (
-        <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-          <Info className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>{NO_GSC_NOTICE}</span>
-        </div>
-      )}
+    <div className="space-y-6">
+      {!stats.hasGsc && <Note tone="warning">{NO_GSC_NOTICE}</Note>}
 
-      {!stats.hasLinkData && (
-        <div className="flex items-start gap-2 rounded-lg border border-blue-500/30 bg-blue-50 px-4 py-3 text-sm text-blue-800">
-          <Info className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>{DOMAIN_ONLY_NOTICE}</span>
-        </div>
-      )}
+      {!stats.hasLinkData && <Note tone="info">{DOMAIN_ONLY_NOTICE}</Note>}
 
-      <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-5">
-        <StatTile label="GSC ref. domains" value={fmtInt(stats.domainCounts.gsc)} />
-        <StatTile label="Ahrefs ref. domains" value={fmtInt(stats.domainCounts.ahrefs)} />
-        <StatTile label="Semrush ref. domains" value={fmtInt(stats.domainCounts.semrush)} />
-        {stats.hasMangools && (
-          <StatTile label="Mangools ref. domains" value={fmtInt(stats.domainCounts.mangools)} />
+      <div className="space-y-2">
+        <p className="text-xs font-medium text-muted-foreground">Linking sites found by each tool</p>
+        <StatGrid cols={5}>
+          <StatCard label="Search Console" value={fmtInt(stats.domainCounts.gsc)} />
+          <StatCard label="Ahrefs" value={fmtInt(stats.domainCounts.ahrefs)} />
+          <StatCard label="Semrush" value={fmtInt(stats.domainCounts.semrush)} />
+          {stats.hasMangools && <StatCard label="Mangools" value={fmtInt(stats.domainCounts.mangools)} />}
+          {stats.hasDataforseo && <StatCard label="DataForSEO" value={fmtInt(stats.domainCounts.dataforseo)} />}
+          <StatCard label="In 2 or more tools" value={fmtInt(stats.domainsMultiTool)} meta="sites" />
+          <StatCard label="Search Console coverage" value={fmtPct(stats.gscDomainCoverage)} meta="of Ahrefs sites" />
+        </StatGrid>
+        {stats.spamDomains > 0 && (
+          <p className="text-xs text-muted-foreground">
+            {fmtInt(stats.spamDomains)} spam domain{stats.spamDomains === 1 ? "" : "s"} in quarantine (the Spam tab) left out of these counts.
+          </p>
         )}
-        {stats.hasDataforseo && (
-          <StatTile label="DataForSEO ref. domains" value={fmtInt(stats.domainCounts.dataforseo)} />
-        )}
-        <StatTile label="In 2+ tools" value={fmtInt(stats.domainsMultiTool)} hint="domains" />
-        <StatTile
-          label="GSC coverage"
-          value={fmtPct(stats.gscDomainCoverage)}
-          hint="of Ahrefs domains"
-        />
       </div>
-      {stats.spamDomains > 0 && <p className="-mt-2 text-xs text-muted-foreground">{fmtInt(stats.spamDomains)} spam domain{stats.spamDomains === 1 ? "" : "s"} in quarantine (the Spam tab) left out of these counts.</p>}
 
       {stats.hasLinkData && (
         <p className="text-sm text-muted-foreground">
-          {fmtInt(stats.totalLinks)} individual links · {fmtInt(stats.bucketCounts.confirmed ?? 0)}{" "}
-          confirmed · {fmtPct(stats.gscCoverageOfDofollow)} link coverage
+          {fmtInt(stats.totalLinks)} individual links · {fmtInt(stats.bucketCounts.confirmed ?? 0)} confirmed ·{" "}
+          {fmtPct(stats.gscCoverageOfDofollow)} of followed links are in Search Console
         </p>
       )}
 
-      <Card className="p-5">
-        <h3 className="mb-3 font-semibold tracking-tight">Tool overlap</h3>
+      <Card className="space-y-3 p-4">
+        <h3 className="text-sm font-semibold">Tool overlap</h3>
         <ToolOverlap projectId={projectId} />
       </Card>
 
-      <Card className="p-5">
-        <div className="mb-3 flex items-baseline justify-between">
-          <h3 className="font-semibold tracking-tight">
-            Classification breakdown (referring domains)
-          </h3>
-          <span className="text-sm text-muted-foreground">{fmtInt(total)} domains</span>
+      <Card className="space-y-3 p-4">
+        <div className="flex items-baseline justify-between gap-3">
+          <h3 className="text-sm font-semibold">Linking sites by status</h3>
+          <span className="text-sm text-muted-foreground">{fmtInt(total)} sites</span>
         </div>
 
         {total === 0 ? (
-          <p className="text-sm text-muted-foreground">No referring domains yet.</p>
+          <p className="text-sm text-muted-foreground">No linking sites yet.</p>
         ) : (
           <>
             <StackedBar
               className="flex h-4 w-full overflow-hidden rounded-full bg-secondary"
-              title="Referring domains by classification"
-              unit="domain"
+              title="Linking sites by status"
+              unit="site"
               total={total}
               segments={segments.map((s) => ({ key: s.bucket, label: BUCKET_LABEL[s.bucket], value: s.count, className: BUCKET_BAR_CLASS[s.bucket] }))}
             />
-            <div className="mt-4 flex flex-wrap gap-x-6 gap-y-2">
+            <div className="flex flex-wrap gap-x-6 gap-y-2">
               {BUCKET_ORDER.map((b) => (
-                <div key={b} className="flex items-center gap-2 text-sm">
-                  <ClassificationBadge bucket={b} gsc="none" />
+                <div key={b} className="flex items-center gap-2 text-sm" title={bucketTooltip(b, "none")}>
+                  <span className={cn("h-2.5 w-2.5 shrink-0 rounded-full", BUCKET_BAR_CLASS[b])} aria-hidden />
+                  <span>{BUCKET_LABEL[b]}</span>
                   <span className="tabular-nums text-muted-foreground">{fmtInt(stats.domainBucketCounts[b] ?? 0)}</span>
                 </div>
               ))}
@@ -283,18 +252,16 @@ export function Overview({ projectId }: { projectId: string }) {
         )}
       </Card>
 
-      <Card className="p-5">
-        <h3 className="mb-3 font-semibold tracking-tight">Changes since previous import</h3>
+      <Card className="space-y-3 p-4">
+        <h3 className="text-sm font-semibold">Changes since previous import</h3>
         {diff === undefined ? (
-          <p className="text-sm text-muted-foreground">Loading…</p>
+          <div className="h-4 w-1/3 animate-pulse rounded bg-muted" role="status" aria-label="Loading" />
         ) : diff === null ? (
-          <p className="text-sm text-muted-foreground">
-            Import the same tool twice to see what changed between exports.
-          </p>
+          <p className="text-sm text-muted-foreground">Import the same tool twice to see what changed between exports.</p>
         ) : (
           <>
-            <div className="mb-3 text-sm text-muted-foreground">
-              {diffTitle(diff)}: {diff.prevAsOf} → {diff.curAsOf}
+            <div className="text-sm text-muted-foreground">
+              {diffTitle(diff)}: {fmtDate(diff.prevAsOf)} to {fmtDate(diff.curAsOf)}
             </div>
             <div className="space-y-1.5">
               <ChangeRow
@@ -321,6 +288,6 @@ export function Overview({ projectId }: { projectId: string }) {
         <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
         <span>{SAMPLING_FOOTNOTE}</span>
       </p>
-    </TabScrollView>
+    </div>
   );
 }

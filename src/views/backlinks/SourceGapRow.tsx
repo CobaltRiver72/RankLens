@@ -1,16 +1,15 @@
 // ---------------------------------------------------------------------------
-// Backlink module — one row of the per-client Source Library gap checklist.
+// Backlink module — the pieces of the per-client Source Library gap checklist.
 //
-// Presentational + light action wiring. Present rows show the tool-presence
+// The Sources tab draws these as table columns (and as phone cards); SourceGapRow
+// below is the same pieces in one wrapping row. Present rows show the tool-presence
 // chips (who saw this source); missing rows offer "Add to plan" or, once queued,
 // an inline citation-status control (To do / Submitted / Live) + a remove.
 // Citations are tracked as LinkActions (kind "citation"); "indexed" is reused to
 // mean "live/listed" — see sources.ts.
 // ---------------------------------------------------------------------------
 
-import * as React from "react";
-import * as Select from "@radix-ui/react-select";
-import { Archive, Check, ChevronDown, ExternalLink, Plus, Trash2 } from "lucide-react";
+import { Archive, ExternalLink, Plus, Trash2 } from "lucide-react";
 import type {
   LinkActionStatus,
   SourceAppliesTo,
@@ -25,9 +24,11 @@ import {
   setSourceActive,
   unqueueCitation,
 } from "@/lib/backlinks/sources";
-import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Chip } from "@/components/ui/chip";
+import { ConfirmCost } from "@/components/ui/confirm-cost";
+import { Select } from "@/components/ui/field";
 import { ToolChips } from "@/views/backlinks/badges";
-import { cn } from "@/lib/utils";
 import { safeHref } from "@/lib/safeHref";
 
 // --- Labels (local; Source Library wording is not backlink-link copy) --------
@@ -63,24 +64,18 @@ export const CATEGORY_ORDER: BuiltinSourceCategory[] = [
   "other",
 ];
 
-const APPLIES_TO_LABEL: Record<SourceAppliesTo, string> = {
-  gmb: "GMB",
+/** What a source applies to, in words a shop owner uses. */
+export const APPLIES_TO_LABEL: Record<SourceAppliesTo, string> = {
+  gmb: "Google profile",
   website: "Website",
-  both: "GMB + Website",
+  both: "Google profile + website",
 };
 
-const PRIORITY_LABEL: Record<SourcePriority, string> = {
-  "must-have": "Must-have",
+export const PRIORITY_LABEL: Record<SourcePriority, string> = {
+  "must-have": "Must have",
   core: "Core",
   recommended: "Recommended",
   optional: "Optional",
-};
-
-const PRIORITY_VARIANT: Record<SourcePriority, "default" | "secondary" | "muted" | "danger"> = {
-  "must-have": "danger", // pre-launch baseline — stands out when missing
-  core: "default",
-  recommended: "secondary",
-  optional: "muted",
 };
 
 // --- Citation status control (todo / submitted / live) -----------------------
@@ -94,13 +89,7 @@ const CITATION_STATUS_LABEL: Partial<Record<LinkActionStatus, string>> = {
   indexed: "Live",
 };
 
-const CITATION_STATUS_BADGE: Partial<Record<LinkActionStatus, string>> = {
-  todo: "border-transparent bg-secondary text-secondary-foreground",
-  submitted: "border-transparent bg-primary/10 text-primary",
-  indexed: "border-transparent bg-emerald-50 text-emerald-700",
-};
-
-/** Inline citation-status Select styled as a badge (mirrors the Action Queue). */
+/** Inline citation-status picker (the shared Select, h-8 inside a row). */
 function CitationStatusSelect({
   value,
   onChange,
@@ -108,43 +97,149 @@ function CitationStatusSelect({
   value: LinkActionStatus;
   onChange: (s: LinkActionStatus) => void;
 }) {
-  const known = value in CITATION_STATUS_BADGE ? value : "todo";
+  const known = value in CITATION_STATUS_LABEL ? value : "todo";
   return (
-    <Select.Root value={known} onValueChange={(v) => onChange(v as LinkActionStatus)}>
-      <Select.Trigger
-        className={cn(
-          "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring",
-          CITATION_STATUS_BADGE[known],
-        )}
-      >
-        <Select.Value />
-        <Select.Icon>
-          <ChevronDown className="h-3 w-3" />
-        </Select.Icon>
-      </Select.Trigger>
-      <Select.Portal>
-        <Select.Content
-          position="popper"
-          sideOffset={4}
-          className="z-50 overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-md"
+    <Select size="sm" className="w-32" value={known} aria-label="Citation status" onChange={(e) => onChange(e.target.value as LinkActionStatus)}>
+      {CITATION_STATUS_ORDER.map((s) => (
+        <option key={s} value={s}>
+          {CITATION_STATUS_LABEL[s]}
+        </option>
+      ))}
+    </Select>
+  );
+}
+
+// --- Pieces of a row ----------------------------------------------------------
+
+/** Where a row's name should open: the client's listing if there is one, else where to submit, else the homepage, else the bare domain. */
+function sourceHref(row: GapRow): { href: string | undefined; subtitle: string } {
+  const { entry } = row;
+  // Present + link-level import → link to the client's actual listing page from
+  // the imported data. Otherwise (missing, or domain-only import) fall back to
+  // the source's submit/homepage so the link still goes somewhere useful. Each
+  // candidate through safeHref: the listing comes from an import and submit /
+  // homepage are free text (synced to every teammate), and a "javascript:" one
+  // would run on click — a refused candidate is skipped like a missing one.
+  const listingUrl = safeHref(row.matchedUrl);
+  const href = listingUrl ?? safeHref(entry.submitUrl) ?? safeHref(entry.homepageUrl) ?? safeHref(entry.domainKey);
+  // Subtitle: show the real listing URL when we have one, else the source domain.
+  const subtitle = listingUrl ? listingUrl.replace(/^https?:\/\//i, "") : entry.domainKey;
+  return { href, subtitle };
+}
+
+/** The name (a link) and, under it, the listing URL or the source's domain. */
+export function SourceName({ row }: { row: GapRow }) {
+  const { href, subtitle } = sourceHref(row);
+  const name = row.entry.name;
+  return (
+    <div className="min-w-0">
+      {href ? (
+        <a
+          href={href}
+          target="_blank"
+          rel="noopener noreferrer"
+          title={name}
+          className="flex min-w-0 items-center gap-1 font-medium text-foreground hover:text-primary hover:underline"
         >
-          <Select.Viewport className="p-1">
-            {CITATION_STATUS_ORDER.map((s) => (
-              <Select.Item
-                key={s}
-                value={s}
-                className="relative flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 pr-8 text-sm outline-none data-[highlighted]:bg-accent"
-              >
-                <Select.ItemText>{CITATION_STATUS_LABEL[s]}</Select.ItemText>
-                <Select.ItemIndicator className="absolute right-2">
-                  <Check className="h-3.5 w-3.5 text-primary" />
-                </Select.ItemIndicator>
-              </Select.Item>
-            ))}
-          </Select.Viewport>
-        </Select.Content>
-      </Select.Portal>
-    </Select.Root>
+          <span className="truncate">{name}</span>
+          <ExternalLink className="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden />
+        </a>
+      ) : (
+        <span className="block truncate font-medium" title={name}>
+          {name}
+        </span>
+      )}
+      <div className="truncate text-xs text-muted-foreground" title={subtitle}>
+        {subtitle}
+      </div>
+    </div>
+  );
+}
+
+/** Only what differs: "Must have" when it is, and who it applies to when that is not both. Null when there is nothing to say. */
+export function SourceFlags({ entry }: { entry: GapRow["entry"] }) {
+  const must = entry.priority === "must-have";
+  const only = entry.appliesTo !== "both";
+  if (!must && !only) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-1">
+      {must && <Chip variant="warning">{PRIORITY_LABEL["must-have"]}</Chip>}
+      {only && <Chip variant="neutral">{APPLIES_TO_LABEL[entry.appliesTo]}</Chip>}
+    </div>
+  );
+}
+
+/** "DR 45", or nothing. */
+export function sourceDr(row: GapRow): number | undefined {
+  const dr = row.domainRating ?? row.entry.defaultDr;
+  return dr != null && !Number.isNaN(dr) ? Math.round(dr) : undefined;
+}
+
+/** Which tools saw this source on the client's site. */
+export function SourceSeenBy({ row }: { row: GapRow }) {
+  if (!row.present) return null;
+  return (
+    <ToolChips
+      gsc={row.inGsc ? "domain" : "none"}
+      inAhrefs={row.inAhrefs}
+      inSemrush={row.inSemrush}
+      inMangools={row.inMangools}
+      inDataforseo={row.inDataforseo}
+    />
+  );
+}
+
+/**
+ * Present / Missing, and what to do about it: "Add to plan" for a missing source; once queued, its citation status and a remove.
+ * Present used to win outright, which stranded the citation: the moment a queued source was detected, its status control and its
+ * remove button both disappeared while the action stayed in the database. The plan could only ever grow — you could not retire a
+ * source once the link you asked for actually landed.
+ */
+export function SourceStatus({
+  row,
+  projectId,
+  citationStatus,
+}: {
+  row: GapRow;
+  projectId: string;
+  /** Current citation status when queued (undefined = not queued). */
+  citationStatus?: LinkActionStatus;
+}) {
+  const { entry, present } = row;
+  const removeFromPlan = (label: string) => (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon"
+      className="h-8 w-8 shrink-0"
+      title={label}
+      aria-label="Remove from plan"
+      onClick={() => void unqueueCitation(projectId, entry.domainKey)}
+    >
+      <Trash2 aria-hidden />
+    </Button>
+  );
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      {present ? (
+        <>
+          <Chip variant="good">Present</Chip>
+          {citationStatus !== undefined && removeFromPlan("Done — remove from plan")}
+        </>
+      ) : citationStatus !== undefined ? (
+        <>
+          <CitationStatusSelect value={citationStatus} onChange={(s) => void setCitationStatus(projectId, entry.domainKey, s)} />
+          {removeFromPlan("Remove from plan")}
+        </>
+      ) : (
+        <>
+          <Chip variant="warning">Missing</Chip>
+          <Button type="button" variant="outline" size="sm" onClick={() => void queueCitation(projectId, entry)}>
+            <Plus aria-hidden /> Add to plan
+          </Button>
+        </>
+      )}
+    </div>
   );
 }
 
@@ -160,115 +255,20 @@ export function SourceGapRow({
   /** Current citation status when queued (undefined = not queued). */
   citationStatus?: LinkActionStatus;
 }) {
-  const { entry, present } = row;
-  const dr = row.domainRating ?? entry.defaultDr;
-
-  // Present + link-level import → link to the client's actual listing page from
-  // the imported data. Otherwise (missing, or domain-only import) fall back to
-  // the source's submit/homepage so the link still goes somewhere useful. Each
-  // candidate through safeHref: the listing comes from an import and submit /
-  // homepage are free text (synced to every teammate), and a "javascript:" one
-  // would run on click — a refused candidate is skipped like a missing one.
-  const listingUrl = safeHref(row.matchedUrl);
-  const href =
-    listingUrl ?? safeHref(entry.submitUrl) ?? safeHref(entry.homepageUrl) ?? safeHref(entry.domainKey);
-  // Subtitle: show the real listing URL when we have one, else the source domain.
-  const subtitle = listingUrl ? listingUrl.replace(/^https?:\/\//i, "") : entry.domainKey;
-
+  const { entry } = row;
+  const dr = sourceDr(row);
   return (
-    <div className="flex items-center gap-3 px-4 py-2.5 text-sm">
-      {/* Name + link */}
-      <div className="min-w-0 flex-1">
-        {href ? (
-          <a
-            href={href}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 font-medium text-foreground hover:text-primary hover:underline"
-          >
-            <span className="truncate">{entry.name}</span>
-            <ExternalLink className="h-3 w-3 shrink-0 text-muted-foreground" />
-          </a>
-        ) : (
-          <span className="block truncate font-medium">{entry.name}</span>
-        )}
-        <div className="truncate text-xs text-muted-foreground" title={subtitle}>{subtitle}</div>
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 text-sm">
+      <div className="min-w-0 flex-1 basis-56">
+        <SourceName row={row} />
       </div>
-
-      {/* Meta badges */}
-      <div className="hidden items-center gap-1.5 sm:flex">
-        <Badge variant="outline">{categoryLabel(entry.category)}</Badge>
-        <Badge variant="muted">{APPLIES_TO_LABEL[entry.appliesTo]}</Badge>
-        <Badge variant={PRIORITY_VARIANT[entry.priority]}>{PRIORITY_LABEL[entry.priority]}</Badge>
-      </div>
-
+      <SourceFlags entry={entry} />
       {/* Library actions — distinct from the plan actions on the right, which are
           about THIS client's citation queue rather than the shared library. */}
       <LibraryRowMenu entry={entry} />
-
-      {/* DR */}
-      <div className="w-12 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
-        {dr != null && !Number.isNaN(dr) ? `DR ${Math.round(dr)}` : ""}
-      </div>
-
-      {/* Status */}
-      <div className="flex w-[17rem] shrink-0 items-center justify-end gap-2">
-        {present ? (
-          <>
-            <Badge variant="success">Present ✓</Badge>
-            <ToolChips
-              gsc={row.inGsc ? "domain" : "none"}
-              inAhrefs={row.inAhrefs}
-              inSemrush={row.inSemrush}
-              inMangools={row.inMangools}
-              inDataforseo={row.inDataforseo}
-            />
-            {/* Present used to win outright, which stranded the citation: the
-                moment a queued source was detected, its status control and its
-                remove button both disappeared while the action stayed in the
-                database. The plan could only ever grow — you could not retire a
-                source once the link you asked for actually landed. */}
-            {citationStatus !== undefined && (
-              <button
-                type="button"
-                title="Done — remove from plan"
-                aria-label="Remove from plan"
-                onClick={() => void unqueueCitation(projectId, entry.domainKey)}
-                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </>
-        ) : citationStatus !== undefined ? (
-          <>
-            <CitationStatusSelect
-              value={citationStatus}
-              onChange={(s) => void setCitationStatus(projectId, entry.domainKey, s)}
-            />
-            <button
-              type="button"
-              title="Remove from plan"
-              aria-label="Remove from plan"
-              onClick={() => void unqueueCitation(projectId, entry.domainKey)}
-              className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </button>
-          </>
-        ) : (
-          <>
-            <Badge variant="warning">Missing</Badge>
-            <button
-              type="button"
-              onClick={() => void queueCitation(projectId, entry)}
-              className="inline-flex h-7 items-center gap-1 rounded-md border border-input bg-card px-2.5 text-xs font-medium transition-colors hover:bg-accent hover:text-accent-foreground"
-            >
-              <Plus className="h-3.5 w-3.5" /> Add to plan
-            </button>
-          </>
-        )}
-      </div>
+      {dr != null && <span className="shrink-0 text-xs tabular-nums text-muted-foreground">DR {dr}</span>}
+      <SourceSeenBy row={row} />
+      <SourceStatus row={row} projectId={projectId} citationStatus={citationStatus} />
     </div>
   );
 }
@@ -296,21 +296,24 @@ export const CATEGORY_SHORT: Record<BuiltinSourceCategory, string> = {
   other: "Other",
 };
 
-/** Per-category chip colours. PR is deliberately distinct: it is the one the
- *  operator scans for, across 300+ syndicated news domains. */
+/**
+ * One quiet look for every category (the words carry the meaning; twelve colours made the Domains table a rainbow). Kept as a
+ * per-category map because other screens import it; they all read the same.
+ */
+const TAG_TONE = "border-border bg-muted text-foreground";
 export const CATEGORY_TONE: Record<BuiltinSourceCategory, string> = {
-  pr: "border-fuchsia-300 bg-fuchsia-50 text-fuchsia-700 dark:border-fuchsia-900 dark:bg-fuchsia-950/40 dark:text-fuchsia-300",
-  news: "border-blue-400 bg-blue-50 text-blue-800 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-300",
-  citation: "border-sky-300 bg-sky-50 text-sky-700 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-300",
-  "guest-post": "border-teal-300 bg-teal-50 text-teal-700 dark:border-teal-900 dark:bg-teal-950/40 dark:text-teal-300",
-  social: "border-indigo-300 bg-indigo-50 text-indigo-700 dark:border-indigo-900 dark:bg-indigo-950/40 dark:text-indigo-300",
-  bio: "border-violet-300 bg-violet-50 text-violet-700 dark:border-violet-900 dark:bg-violet-950/40 dark:text-violet-300",
-  directory: "border-slate-300 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-900/60 dark:text-slate-300",
-  review: "border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300",
-  industry: "border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300",
-  maps: "border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300",
-  "data-aggregator": "border-cyan-300 bg-cyan-50 text-cyan-700 dark:border-cyan-900 dark:bg-cyan-950/40 dark:text-cyan-300",
-  other: "border-zinc-300 bg-zinc-50 text-zinc-600 dark:border-zinc-700 dark:bg-zinc-900/60 dark:text-zinc-400",
+  pr: TAG_TONE,
+  news: TAG_TONE,
+  citation: TAG_TONE,
+  "guest-post": TAG_TONE,
+  social: TAG_TONE,
+  bio: TAG_TONE,
+  directory: TAG_TONE,
+  review: TAG_TONE,
+  industry: TAG_TONE,
+  maps: TAG_TONE,
+  "data-aggregator": TAG_TONE,
+  other: TAG_TONE,
 };
 
 // --- resolving a category that may be operator-defined ----------------------
@@ -336,32 +339,9 @@ export function categoryShort(cat: string): string {
   return first.length > 11 ? `${first.slice(0, 10)}…` : first;
 }
 
-/**
- * Ten interchangeable palettes, picked by a hash of the name.
- *
- * Deterministic on purpose: a category must keep the same colour between
- * sessions and across clients, or the colour stops being a recognition cue and
- * becomes noise. Cycling a counter would give a different colour depending on
- * what order the library happened to load in.
- */
-const CUSTOM_TONES = [
-  "border-lime-300 bg-lime-50 text-lime-800 dark:border-lime-900 dark:bg-lime-950/40 dark:text-lime-300",
-  "border-orange-300 bg-orange-50 text-orange-800 dark:border-orange-900 dark:bg-orange-950/40 dark:text-orange-300",
-  "border-purple-300 bg-purple-50 text-purple-700 dark:border-purple-900 dark:bg-purple-950/40 dark:text-purple-300",
-  "border-blue-300 bg-blue-50 text-blue-700 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-300",
-  "border-pink-300 bg-pink-50 text-pink-700 dark:border-pink-900 dark:bg-pink-950/40 dark:text-pink-300",
-  "border-yellow-300 bg-yellow-50 text-yellow-800 dark:border-yellow-900 dark:bg-yellow-950/40 dark:text-yellow-300",
-  "border-green-300 bg-green-50 text-green-700 dark:border-green-900 dark:bg-green-950/40 dark:text-green-300",
-  "border-red-300 bg-red-50 text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300",
-  "border-stone-300 bg-stone-50 text-stone-700 dark:border-stone-700 dark:bg-stone-900/60 dark:text-stone-300",
-  "border-cyan-300 bg-cyan-50 text-cyan-800 dark:border-cyan-900 dark:bg-cyan-950/40 dark:text-cyan-300",
-];
-
+/** The look of a category chip: the same quiet one for every category, built-in or the operator's own. */
 export function categoryTone(cat: string): string {
-  if (isBuiltinCategory(cat)) return CATEGORY_TONE[cat];
-  let h = 0;
-  for (let i = 0; i < cat.length; i++) h = (h * 31 + cat.charCodeAt(i)) >>> 0;
-  return CUSTOM_TONES[h % CUSTOM_TONES.length];
+  return isBuiltinCategory(cat) ? CATEGORY_TONE[cat] : TAG_TONE;
 }
 
 /**
@@ -373,44 +353,17 @@ export function categoryTone(cat: string): string {
  * could not be done — the action existed only inside the Manage library dialog,
  * which is not where the hand is.
  *
- * Delete is two-step and states the blast radius, because the library is global:
+ * Delete asks first and states the blast radius, because the library is global:
  * one click here would remove a source for all 35 clients.
  */
-function LibraryRowMenu({ entry }: { entry: GapRow["entry"] }) {
-  const [confirming, setConfirming] = React.useState(false);
-
-  React.useEffect(() => {
-    if (!confirming) return;
-    const t = setTimeout(() => setConfirming(false), 4000);
-    return () => clearTimeout(t);
-  }, [confirming]);
-
-  if (confirming) {
-    return (
-      <div className="flex shrink-0 items-center gap-1">
-        <button
-          type="button"
-          onClick={() => void deleteSource(entry.id)}
-          className="rounded-md border border-destructive px-1.5 py-0.5 text-[10px] font-medium text-destructive transition-colors hover:bg-destructive/10"
-          title="Removes this source for every client"
-        >
-          Delete for all
-        </button>
-        <button
-          type="button"
-          onClick={() => setConfirming(false)}
-          className="rounded-md px-1.5 py-0.5 text-[10px] text-muted-foreground hover:bg-accent"
-        >
-          Cancel
-        </button>
-      </div>
-    );
-  }
-
+export function LibraryRowMenu({ entry }: { entry: GapRow["entry"] }) {
   return (
-    <div className="flex shrink-0 items-center gap-0.5">
-      <button
+    <div className="flex shrink-0 flex-wrap items-center gap-1">
+      <Button
         type="button"
+        variant="ghost"
+        size="icon"
+        className="h-8 w-8"
         onClick={() => void setSourceActive(entry.id, !entry.active)}
         title={
           entry.active
@@ -418,19 +371,18 @@ function LibraryRowMenu({ entry }: { entry: GapRow["entry"] }) {
             : `Restore ${entry.name} to the checklist`
         }
         aria-label={entry.active ? `Archive ${entry.name}` : `Restore ${entry.name}`}
-        className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
       >
-        <Archive className="h-3.5 w-3.5" />
-      </button>
-      <button
-        type="button"
-        onClick={() => setConfirming(true)}
-        title={`Remove ${entry.name} from the source library (asks first)`}
-        aria-label={`Remove ${entry.name} from the library`}
-        className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
-      >
-        <Trash2 className="h-3.5 w-3.5" />
-      </button>
+        <Archive aria-hidden />
+      </Button>
+      <ConfirmCost
+        label="Delete for all"
+        variant="ghost"
+        size="xs"
+        className="text-bad hover:text-bad"
+        icon={<Trash2 aria-hidden />}
+        title={`Remove ${entry.name} from the source library, for every client`}
+        onConfirm={() => void deleteSource(entry.id)}
+      />
     </div>
   );
 }

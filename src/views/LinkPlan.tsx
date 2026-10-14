@@ -8,6 +8,10 @@
 // at the planned page, with the planned anchor. Most rows arrive from Claude
 // (create_link_plan_item, verify_link_placement); they can all be edited here.
 // Nothing is deleted: a link that is not going ahead is "cancelled".
+//
+// Two tabs: "Planned links" (the month's budget and the table; a row opens the
+// placement kit) and "LinkMap" (the Send to LinkMap switch and the site plan).
+// Below 1100 px the table is a list of cards (no sideways page scroll).
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
@@ -29,7 +33,7 @@ import {
 import { addLinkPlanItem, setLinkBudget, updateLinkPlanItem } from "@/lib/linkplan/store";
 import { horizonMonths, monthKey, monthLabel } from "@/lib/work/store";
 import { safeHref } from "@/lib/safeHref";
-import { useAppState } from "@/store/appState";
+import { useAppState, useScreenTab } from "@/store/appState";
 import { FOCUS_RING, useFocusRecord, useOpenRecord } from "@/lib/recordNav";
 import { ByFilterSwitch, ClaudeBadge, EvidenceLine, matchesBy, type ByFilter } from "@/components/Provenance";
 import { DataTable, type ColumnMetaRL } from "@/components/DataTable";
@@ -39,13 +43,26 @@ import { LinkmapWithSitePlan } from "@/components/LinkmapPanel";
 import { ScoreCell, useItemScores } from "@/components/LinkmapScore";
 import { FillView } from "@/components/ViewContainer";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { CheckRow, Field, Select } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Note } from "@/components/ui/note";
+import { PhoneCards } from "@/components/ui/phone-cards";
+import { TableFrame } from "@/components/ui/table-frame";
+import { Tabs, type TabItem } from "@/components/ui/tabs";
+import { SearchInput, Toolbar } from "@/components/ui/toolbar";
+import { COL_W, ICON, TABLE_MEDIA } from "@/lib/ui/sizes";
+import { fmtDate, fmtMoney } from "@/lib/ui/format";
+import { useMediaQuery } from "@/lib/useMediaQuery";
 import { cn } from "@/lib/utils";
 import { useOpenLinksToPage } from "@/views/backlinks/openLinksToPage";
 import { KitPanel } from "@/views/linkplan/KitPanel";
 import { orderBlockReason, orderWarning } from "@/views/linkplan/KitData";
 import { Tip } from "@/components/charts/BarTip";
 import { pctText } from "@/lib/charts/chartMath";
+
+type Tab = "links" | "linkmap";
+const TAB_IDS: readonly Tab[] = ["links", "linkmap"];
 
 const STATUS_LABEL: Record<LinkPlanStatus, string> = {
   planned: "Planned",
@@ -57,14 +74,15 @@ const STATUS_LABEL: Record<LinkPlanStatus, string> = {
   cancelled: "Cancelled",
 };
 
+/** One meaning per status, as the text colour of its menu (docs/DESIGN-SYSTEM.md §1.1): quiet, never a filled pill. */
 const STATUS_TONE: Record<LinkPlanStatus, string> = {
-  planned: "bg-muted text-muted-foreground",
-  ordered: "bg-sky-100 text-sky-900 dark:bg-sky-950/60 dark:text-sky-200",
-  live: "bg-indigo-100 text-indigo-900 dark:bg-indigo-950/60 dark:text-indigo-200",
-  verified: "bg-emerald-100 text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200",
-  "wrong-target": "bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200",
-  lost: "bg-rose-100 text-rose-900 dark:bg-rose-950/60 dark:text-rose-200",
-  cancelled: "bg-muted text-muted-foreground line-through",
+  planned: "",
+  ordered: "text-info",
+  live: "text-info",
+  verified: "text-good",
+  "wrong-target": "text-warning",
+  lost: "text-bad",
+  cancelled: "text-muted-foreground",
 };
 
 const ANCHOR_LABEL: Record<PlanAnchorType, string> = {
@@ -78,30 +96,112 @@ const ANCHOR_LABEL: Record<PlanAnchorType, string> = {
 const pathOf = (url: string) => url.replace(/^https?:\/\/[^/]+/i, "") || "/";
 /** Checks stored before entities were decoded carry "&amp;" in their URLs and anchors. */
 const clean = (s: string | undefined) => (s ?? "").replace(/&amp;/g, "&");
-const money = (n: number | null | undefined, cur = "USD") =>
-  n == null ? "—" : n.toLocaleString(undefined, { style: "currency", currency: cur, maximumFractionDigits: n % 1 ? 2 : 0 });
+/** Money in the budget's own currency: dollars read as "$1,200", any other currency as "1,200 EUR". */
+const money = (n: number | null | undefined, cur = "USD") => (n == null ? "—" : cur === "USD" ? fmtMoney(n) : `${fmtMoney(n).replace("$", "")} ${cur}`);
+const searchTextOf = (r: LinkPlanItem) => `${r.targetPage} ${r.anchorText ?? ""} ${r.vendorDomain ?? ""} ${r.liveUrl ?? ""}`;
 
 function LastCheck({ item }: { item: LinkPlanItem }) {
   const c = item.lastCheck;
   if (!c) return <span className="text-muted-foreground">Not checked</span>;
-  const when = new Date(c.checkedAt).toLocaleDateString();
-  if (c.outcome === "unreachable" || c.statusCode === null) return <span className="text-amber-700">Page unreachable · {when}</span>;
-  if (!c.found) return <span className="text-rose-700">No link to the client · HTTP {c.statusCode} · {when}</span>;
+  const when = fmtDate(c.checkedAt);
+  if (c.outcome === "unreachable" || c.statusCode === null) {
+    return (
+      <div className="min-w-0 text-xs">
+        <div className="truncate text-warning">Page unreachable</div>
+        <div className="truncate text-[11px] text-muted-foreground">{when}</div>
+      </div>
+    );
+  }
+  if (!c.found) {
+    return (
+      <div className="min-w-0 text-xs">
+        <div className="truncate text-bad">No link to the client</div>
+        <div className="truncate text-[11px] text-muted-foreground">
+          HTTP {c.statusCode} · {when}
+        </div>
+      </div>
+    );
+  }
   const lands = clean(c.resolvedUrl ?? c.linkUrl);
   return (
-    <div className="min-w-0 space-y-0.5 text-xs" title={`${c.rel} link to ${lands}, checked ${when}${c.anchor ? `\nAnchor: ${clean(c.anchor)}` : ""}`}>
+    <div className="min-w-0 text-xs" title={`${c.rel} link to ${lands}, checked ${when}${c.anchor ? `\nAnchor: ${clean(c.anchor)}` : ""}`}>
       <div className="truncate">
-        <span className={c.rel === "dofollow" ? "text-emerald-700" : "text-rose-700"}>{c.rel}</span>{" "}
-        <span className={c.pointsToTarget === false ? "text-amber-700" : "text-muted-foreground"}>
+        <span className={c.rel === "dofollow" ? "text-good" : "text-bad"}>{c.rel}</span>{" "}
+        <span className={c.pointsToTarget === false ? "text-warning" : "text-muted-foreground"}>
           → {lands ? pathOf(lands) : "?"}
           {c.pointsToTarget === false ? " (not the target)" : ""}
         </span>
       </div>
-      <div className="truncate text-muted-foreground">
+      <div className="truncate text-[11px] text-muted-foreground">
         {c.anchor ? `“${clean(c.anchor)}”` : "no anchor text"}
         {c.anchorMatch && c.anchorMatch !== "not-planned" ? ` · anchor ${c.anchorMatch === "exact" ? "matches" : c.anchorMatch}` : ""} · {when}
       </div>
     </div>
+  );
+}
+
+/** The target page's path (a click lists every backlink to it), Claude's mark and the evidence line under it. */
+function TargetCell({ item, onLinks }: { item: LinkPlanItem; onLinks: (page: string) => void }) {
+  return (
+    <div className="min-w-0">
+      <div className="flex items-center gap-1.5">
+        <button
+          type="button"
+          className="truncate text-left font-medium hover:text-primary hover:underline"
+          title={`${item.targetPage}: see every backlink to this page`}
+          onClick={(e) => {
+            e.stopPropagation();
+            onLinks(item.targetPage);
+          }}
+        >
+          {pathOf(item.targetPage)}
+        </button>
+        <ClaudeBadge row={item} />
+      </div>
+      <EvidenceLine evidence={item.evidence} />
+    </div>
+  );
+}
+
+function AnchorCell({ item }: { item: LinkPlanItem }) {
+  return (
+    <div className="min-w-0">
+      <div className="truncate" title={item.anchorText || undefined}>
+        {item.anchorText || <span className="text-muted-foreground">—</span>}
+      </div>
+      <div className="truncate text-[11px] text-muted-foreground">{ANCHOR_LABEL[item.anchorType]}</div>
+    </div>
+  );
+}
+
+function LiveUrlCell({ item }: { item: LinkPlanItem }) {
+  const href = safeHref(item.liveUrl);
+  return href ? (
+    <a href={href} target="_blank" rel="noreferrer" className="inline-flex max-w-full items-center gap-1 truncate text-primary hover:underline" title={item.liveUrl ?? undefined} onClick={(e) => e.stopPropagation()}>
+      <span className="truncate">{item.liveUrl!.replace(/^https?:\/\//, "")}</span>
+      <ExternalLink className={cn(ICON.inline, "shrink-0")} aria-hidden />
+    </a>
+  ) : (
+    <span className="text-muted-foreground">—</span>
+  );
+}
+
+function StatusSelect({ item, onChange }: { item: LinkPlanItem; onChange: (item: LinkPlanItem, next: LinkPlanStatus) => void }) {
+  return (
+    <Select
+      size="sm"
+      value={item.status}
+      onClick={(e) => e.stopPropagation()}
+      onChange={(e) => onChange(item, e.target.value as LinkPlanStatus)}
+      aria-label="Status"
+      className={cn("w-full font-medium", STATUS_TONE[item.status])}
+    >
+      {LINK_PLAN_STATUSES.map((s) => (
+        <option key={s} value={s}>
+          {STATUS_LABEL[s]}
+        </option>
+      ))}
+    </Select>
   );
 }
 
@@ -110,10 +210,13 @@ export function LinkPlan() {
   const openRecord = useOpenRecord();
   const openLinksToPage = useOpenLinksToPage();
   const { focusId, isFocus } = useFocusRecord();
+  const wide = useMediaQuery(TABLE_MEDIA);
+  const [tab, setTab] = useScreenTab<Tab>("links", TAB_IDS);
   const [month, setMonth] = React.useState(monthKey(new Date()));
   const [by, setBy] = React.useState<ByFilter>("all");
   const [showCancelled, setShowCancelled] = React.useState(false);
   const [adding, setAdding] = React.useState(false);
+  const [cardSearch, setCardSearch] = React.useState("");
   // Round 7: the placement kit for one planned link, and a refusal to order without a clean kit.
   const [kitFor, setKitFor] = React.useState<string | null>(null);
   const [orderMsg, setOrderMsg] = React.useState<{ tone: "block" | "warn"; text: string } | null>(null);
@@ -134,7 +237,12 @@ export function LinkPlan() {
     setMonth(withLinks.find((m) => m > now) ?? withLinks[withLinks.length - 1]);
   }, [items, projectId, focusId]);
 
-  // A deep link to a planned link (or a budget) opens its month.
+  // A deep link to a planned link (or a budget) opens its month, on the tab that shows it.
+  React.useEffect(() => {
+    if (!focusId) return;
+    setTab("links", { quiet: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusId]);
   React.useEffect(() => {
     if (!focusId || !items) return;
     const hit = items.find((i) => i.id === focusId);
@@ -155,6 +263,23 @@ export function LinkPlan() {
     () => inMonth.filter((i) => (showCancelled || i.status !== "cancelled") && matchesBy(i, by)).sort((a, b) => a.createdAt - b.createdAt),
     [inMonth, showCancelled, by],
   );
+  const cardRows = React.useMemo(() => {
+    const q = cardSearch.trim().toLowerCase();
+    return q ? rows.filter((r) => searchTextOf(r).toLowerCase().includes(q)) : rows;
+  }, [rows, cardSearch]);
+
+  // A status change: a refusal (no clean kit) stops it, a warning lets it through and says so.
+  const changeStatus = React.useCallback(async (item: LinkPlanItem, next: LinkPlanStatus) => {
+    const why = await orderBlockReason(item, next);
+    if (why) {
+      setOrderMsg({ tone: "block", text: why });
+      return;
+    }
+    // Vendor-written links exist, so a missing kit is a warning, not a block.
+    const warn = await orderWarning(item, next);
+    setOrderMsg(warn ? { tone: "warn", text: warn } : null);
+    void updateLinkPlanItem(item.id, { status: next });
+  }, []);
 
   const scores = useItemScores(projectId ?? "");
   const columns = React.useMemo<ColumnDef<LinkPlanItem, unknown>[]>(
@@ -162,54 +287,35 @@ export function LinkPlan() {
       {
         id: "target",
         header: "Target page",
-        size: 270,
+        size: COL_W.primary,
         accessorFn: (r) => r.targetPage,
-        cell: ({ row }) => (
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                className="truncate text-left font-medium hover:text-primary hover:underline"
-                title={`${row.original.targetPage}: see every backlink to this page`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  openLinksToPage(row.original.targetPage);
-                }}
-              >
-                {pathOf(row.original.targetPage)}
-              </button>
-              <ClaudeBadge row={row.original} />
-            </div>
-            <EvidenceLine evidence={row.original.evidence} />
-          </div>
-        ),
+        cell: ({ row }) => <TargetCell item={row.original} onLinks={openLinksToPage} />,
         meta: { label: "Target page", filterType: "text" } satisfies ColumnMetaRL,
       },
       {
         id: "anchor",
         header: "Anchor",
-        size: 200,
+        size: COL_W.text,
         accessorFn: (r) => r.anchorText ?? "",
-        cell: ({ row }) => (
-          <div className="min-w-0 text-xs">
-            <div className="truncate">{row.original.anchorText || <span className="text-muted-foreground">—</span>}</div>
-            <div className="text-muted-foreground">{ANCHOR_LABEL[row.original.anchorType]}</div>
-          </div>
-        ),
+        cell: ({ row }) => <AnchorCell item={row.original} />,
         meta: { label: "Anchor", filterType: "text" } satisfies ColumnMetaRL,
       },
       {
         id: "vendor",
         header: "Vendor",
-        size: 150,
+        size: COL_W.text,
         accessorFn: (r) => r.vendorDomain ?? "",
-        cell: ({ row }) => <span className="truncate">{row.original.vendorDomain ?? "—"}</span>,
+        cell: ({ row }) => (
+          <span className="block truncate" title={row.original.vendorDomain ?? undefined}>
+            {row.original.vendorDomain ?? "—"}
+          </span>
+        ),
         meta: { label: "Vendor", filterType: "text" } satisfies ColumnMetaRL,
       },
       {
         id: "price",
         header: "Price",
-        size: 90,
+        size: COL_W.number,
         accessorFn: (r) => r.price ?? 0,
         cell: ({ row }) => money(row.original.price, row.original.currency),
         meta: { label: "Price", align: "right" } satisfies ColumnMetaRL,
@@ -217,58 +323,23 @@ export function LinkPlan() {
       {
         id: "status",
         header: "Status",
-        size: 140,
+        size: COL_W.status,
         accessorFn: (r) => STATUS_LABEL[r.status],
-        cell: ({ row }) => (
-          <select
-            value={row.original.status}
-            onClick={(e) => e.stopPropagation()}
-            onChange={async (e) => {
-              const next = e.target.value as LinkPlanStatus;
-              const why = await orderBlockReason(row.original, next);
-              if (why) {
-                setOrderMsg({ tone: "block", text: why });
-                return;
-              }
-              // Vendor-written links exist, so a missing kit is a warning, not a block.
-              const warn = await orderWarning(row.original, next);
-              setOrderMsg(warn ? { tone: "warn", text: warn } : null);
-              void updateLinkPlanItem(row.original.id, { status: next });
-            }}
-            aria-label="Status"
-            className={cn("h-7 rounded-md border px-1.5 text-xs font-medium", STATUS_TONE[row.original.status])}
-          >
-            {LINK_PLAN_STATUSES.map((s) => (
-              <option key={s} value={s}>
-                {STATUS_LABEL[s]}
-              </option>
-            ))}
-          </select>
-        ),
+        cell: ({ row }) => <StatusSelect item={row.original} onChange={(it, next) => void changeStatus(it, next)} />,
         meta: { label: "Status", filterType: "text" } satisfies ColumnMetaRL,
       },
       {
         id: "live",
         header: "Live URL",
-        size: 170,
+        size: COL_W.text,
         accessorFn: (r) => r.liveUrl ?? "",
-        cell: ({ row }) => {
-          const href = safeHref(row.original.liveUrl);
-          return href ? (
-            <a href={href} target="_blank" rel="noreferrer" className="inline-flex max-w-full items-center gap-1 truncate text-primary hover:underline" onClick={(e) => e.stopPropagation()}>
-              <span className="truncate">{row.original.liveUrl!.replace(/^https?:\/\//, "")}</span>
-              <ExternalLink className="h-3 w-3 shrink-0" />
-            </a>
-          ) : (
-            <span className="text-muted-foreground">—</span>
-          );
-        },
+        cell: ({ row }) => <LiveUrlCell item={row.original} />,
         meta: { label: "Live URL", filterType: "text" } satisfies ColumnMetaRL,
       },
       {
         id: "check",
         header: "Last check",
-        size: 260,
+        size: COL_W.text,
         accessorFn: (r) => r.lastCheck?.checkedAt ?? 0,
         cell: ({ row }) => <LastCheck item={row.original} />,
         meta: { label: "Last check" } satisfies ColumnMetaRL,
@@ -276,52 +347,35 @@ export function LinkPlan() {
       {
         id: "linkmap",
         header: "LinkMap",
-        size: 190,
+        size: COL_W.status,
         accessorFn: (r) => scores.scores.get(r.id)?.value ?? -1,
         cell: ({ row }) => <ScoreCell p={scores.scores.get(row.original.id)} scoring={scores.scoring.has(row.original.id)} stale={scores.stale.get(row.original.id)} />,
         meta: { label: "LinkMap value / ROI (estimate)", align: "right" } satisfies ColumnMetaRL,
       },
       {
-        id: "kit",
-        header: "Kit",
-        size: 90,
-        accessorFn: (r) => r.id,
-        cell: ({ row }) => (
-          <button
-            className="text-xs text-primary hover:underline"
-            onClick={(e) => {
-              e.stopPropagation();
-              setKitFor(row.original.id);
-            }}
-          >
-            Open kit
-          </button>
-        ),
-        meta: { label: "Placement kit" } satisfies ColumnMetaRL,
-      },
-      {
         id: "work",
         header: "Work item",
-        size: 100,
+        size: COL_W.number,
         accessorFn: (r) => r.workItemId ?? "",
         cell: ({ row }) =>
           row.original.workItemId ? (
-            <button
-              className="text-xs text-primary hover:underline"
+            <Button
+              variant="ghost"
+              size="xs"
               onClick={(e) => {
                 e.stopPropagation();
                 openRecord({ table: "workItem", key: row.original.workItemId!, projectId: row.original.projectId });
               }}
             >
               Open
-            </button>
+            </Button>
           ) : (
             <span className="text-muted-foreground">—</span>
           ),
         meta: { label: "Work item" } satisfies ColumnMetaRL,
       },
     ],
-    [openRecord, openLinksToPage, scores],
+    [openRecord, openLinksToPage, scores, changeStatus],
   );
 
   if (!projectId) {
@@ -333,6 +387,17 @@ export function LinkPlan() {
   }
 
   const claudeCount = inMonth.filter((i) => i.createdBy === "claude").length;
+  const tabItems: TabItem<Tab>[] = [
+    { id: "links", label: "Planned links", count: inMonth.length },
+    { id: "linkmap", label: "LinkMap" },
+  ];
+  const filters = (
+    <>
+      <ByFilterSwitch value={by} onChange={setBy} counts={{ claude: claudeCount, total: inMonth.length }} size="default" />
+      <CheckRow checked={showCancelled} onChange={setShowCancelled} label="Show cancelled" />
+    </>
+  );
+  const kitItem = kitFor ? items?.find((i) => i.id === kitFor) : undefined;
 
   return (
     <FillView>
@@ -341,80 +406,127 @@ export function LinkPlan() {
         subtitle="Links planned and bought for this client, month by month, against the month's budget."
         actions={
           <>
-            <select
-              value={month}
-              onChange={(e) => setMonth(e.target.value)}
-              aria-label="Month"
-              className="h-9 rounded-md border bg-background px-2 text-sm"
-            >
+            <Select value={month} onChange={(e) => setMonth(e.target.value)} aria-label="Month">
               {months.map((m) => (
                 <option key={m} value={m}>
                   {monthLabel(m)}
                 </option>
               ))}
-            </select>
-            <Button onClick={() => setAdding((v) => !v)}>
-              <Plus className="h-4 w-4" /> Plan a link
+            </Select>
+            <Button
+              onClick={() => {
+                setTab("links");
+                setAdding((v) => !v);
+              }}
+            >
+              <Plus aria-hidden /> Plan a link
             </Button>
           </>
         }
       />
 
-      <BudgetCard
-        projectId={projectId}
-        month={month}
-        amount={budget?.amount}
-        currency={budgetCurrency}
-        committed={totals.committed}
-        planned={totals.planned}
-        otherCurrencies={totals.otherCurrencies ?? []}
-        byClaude={budget?.updatedBy === "claude"}
-        highlight={isFocus(linkBudgetId(projectId, month))}
-      />
+      <Tabs label="Link Plan" tabs={tabItems} value={tab} onChange={setTab} />
 
-      <LinkmapWithSitePlan projectId={projectId} />
+      {tab === "linkmap" ? (
+        <LinkmapWithSitePlan projectId={projectId} />
+      ) : (
+        <>
+          <BudgetCard
+            projectId={projectId}
+            month={month}
+            amount={budget?.amount}
+            currency={budgetCurrency}
+            committed={totals.committed}
+            planned={totals.planned}
+            otherCurrencies={totals.otherCurrencies ?? []}
+            byClaude={budget?.updatedBy === "claude"}
+            highlight={isFocus(linkBudgetId(projectId, month))}
+          />
 
-      {orderMsg && (
-        <div role="alert" className={cn("flex items-start justify-between gap-3 rounded-md border p-2 text-xs", orderMsg.tone === "block" ? "border-rose-300 bg-rose-50 text-rose-900 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-100" : "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100")}>
-          <span>{orderMsg.text}</span>
-          <button className="underline" onClick={() => setOrderMsg(null)}>
-            Dismiss
-          </button>
-        </div>
+          {orderMsg && (
+            <Note
+              tone={orderMsg.tone === "block" ? "bad" : "warning"}
+              actions={
+                <Button size="sm" variant="ghost" onClick={() => setOrderMsg(null)}>
+                  Dismiss
+                </Button>
+              }
+            >
+              {orderMsg.text}
+            </Note>
+          )}
+
+          {adding && <AddLinkForm projectId={projectId} month={month} currency={budgetCurrency} onDone={() => setAdding(false)} />}
+
+          {!items ? (
+            <TableFrame rows={0} loading>
+              {null}
+            </TableFrame>
+          ) : inMonth.length === 0 ? (
+            <EmptyState
+              icon={Coins}
+              title={`No links planned for ${monthLabel(month)}`}
+              description="Plan one here, or ask Claude (create_link_plan_item). Checks of the live page land on each row."
+              action={
+                <Button onClick={() => setAdding(true)}>
+                  <Plus aria-hidden /> Plan a link
+                </Button>
+              }
+            />
+          ) : wide ? (
+            <>
+              {/* Sized to the rows (up to 12), then it scrolls inside. */}
+              <TableFrame rows={rows.length} density="twoLine">
+                <DataTable<LinkPlanItem>
+                  data={rows}
+                  columns={columns}
+                  getRowId={(r) => r.id}
+                  searchText={searchTextOf}
+                  searchPlaceholder="Search planned links…"
+                  exportName={`ranklens-link-plan-${month}`}
+                  totalCount={inMonth.length}
+                  density="twoLine"
+                  highlightRowId={focusId}
+                  onRowClick={(r) => setKitFor(r.id)}
+                  toolbarLeft={filters}
+                />
+              </TableFrame>
+              <p className="text-xs text-muted-foreground">Click a row to open its placement kit.</p>
+            </>
+          ) : (
+            <div className="space-y-2">
+              <Toolbar left={filters} />
+              <SearchInput value={cardSearch} onChange={setCardSearch} placeholder="Search planned links…" label="Search planned links" className="sm:max-w-none" />
+              <PhoneCards
+                rows={cardRows}
+                getId={(r) => r.id}
+                title={(r) => <TargetCell item={r} onLinks={openLinksToPage} />}
+                stats={(r) => [
+                  { label: "Anchor", value: <AnchorCell item={r} /> },
+                  { label: "Vendor", value: <span className="block truncate">{r.vendorDomain ?? "—"}</span> },
+                  { label: "Price", value: money(r.price, r.currency) },
+                  { label: "Status", value: <StatusSelect item={r} onChange={(it, next) => void changeStatus(it, next)} /> },
+                  { label: "Live URL", value: <LiveUrlCell item={r} /> },
+                  { label: "Last check", value: <LastCheck item={r} /> },
+                  { label: "LinkMap", value: <ScoreCell p={scores.scores.get(r.id)} scoring={scores.scoring.has(r.id)} stale={scores.stale.get(r.id)} /> },
+                  {
+                    label: "Work item",
+                    value: r.workItemId ? (
+                      <Button variant="link" size="xs" className="h-auto p-0" onClick={() => openRecord({ table: "workItem", key: r.workItemId!, projectId: r.projectId })}>
+                        Open
+                      </Button>
+                    ) : null,
+                  },
+                ]}
+                onOpen={(r) => setKitFor(r.id)}
+                openLabel="Open kit"
+                empty={cardSearch.trim() ? `No planned link matches “${cardSearch}”.` : "No links match the filters."}
+              />
+            </div>
+          )}
+        </>
       )}
-
-      {adding && <AddLinkForm projectId={projectId} month={month} currency={budgetCurrency} onDone={() => setAdding(false)} />}
-
-      <div className="flex flex-wrap items-center gap-3">
-        <ByFilterSwitch value={by} onChange={setBy} counts={{ claude: claudeCount, total: inMonth.length }} size="sm" />
-        <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          <input type="checkbox" checked={showCancelled} onChange={(e) => setShowCancelled(e.target.checked)} className="h-3.5 w-3.5" />
-          Show cancelled
-        </label>
-      </div>
-
-      <div className="min-h-0 flex-1">
-        {inMonth.length === 0 ? (
-          <EmptyState
-            icon={Coins}
-            title={`No links planned for ${monthLabel(month)}`}
-            description="Plan one here, or ask Claude (create_link_plan_item). Checks of the live page land on each row."
-          />
-        ) : (
-          <DataTable<LinkPlanItem>
-            data={rows}
-            columns={columns}
-            getRowId={(r) => r.id}
-            searchText={(r) => `${r.targetPage} ${r.anchorText ?? ""} ${r.vendorDomain ?? ""} ${r.liveUrl ?? ""}`}
-            searchPlaceholder="Search planned links…"
-            exportName={`ranklens-link-plan-${month}`}
-            totalCount={inMonth.length}
-            rowHeight={60}
-            highlightRowId={focusId}
-          />
-        )}
-      </div>
-      {kitFor && items?.find((i) => i.id === kitFor) && <KitPanel item={items.find((i) => i.id === kitFor)!} onClose={() => setKitFor(null)} />}
+      {kitItem && <KitPanel item={kitItem} onClose={() => setKitFor(null)} />}
     </FillView>
   );
 }
@@ -446,39 +558,23 @@ function BudgetCard({
   const pct = amount ? Math.min(100, (committed / amount) * 100) : 0;
   const over = amount != null && planned > amount;
   return (
-    <div className={cn("flex flex-wrap items-end gap-4 rounded-lg border bg-card p-4 shadow-soft", highlight && FOCUS_RING)}>
-      <div className="flex flex-col gap-1">
-        <label htmlFor="lp-budget" className="text-xs font-medium text-muted-foreground">
-          Budget for {monthLabel(month)}
-        </label>
-        <div className="flex items-center gap-2">
-          <Input
-            id="lp-budget"
-            type="number"
-            min={0}
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            placeholder="Not set"
-            className="w-32"
-          />
-          <span className="text-sm text-muted-foreground">{currency}</span>
-          {dirty && (
-            <Button size="sm" onClick={() => void setLinkBudget(projectId, month, Math.max(0, Number(draft) || 0), currency)}>
-              Save
-            </Button>
-          )}
-          {byClaude && <ClaudeBadge row={{ updatedBy: "claude" }} />}
-        </div>
+    <Card className={cn("flex flex-wrap items-end gap-4 p-4", highlight && FOCUS_RING)}>
+      <div className="flex items-end gap-2">
+        <Field label={`Budget for ${monthLabel(month)} (${currency})`} className="w-56">
+          <Input id="lp-budget" type="number" min={0} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Not set" />
+        </Field>
+        {dirty && <Button onClick={() => void setLinkBudget(projectId, month, Math.max(0, Number(draft) || 0), currency)}>Save</Button>}
+        {byClaude && <ClaudeBadge row={{ updatedBy: "claude" }} className="pb-2" />}
       </div>
       <div className="min-w-[14rem] flex-1 space-y-1">
-        <div className="flex justify-between text-xs text-muted-foreground">
+        <div className="flex flex-wrap justify-between gap-x-3 text-xs text-muted-foreground">
           <span>
             Committed <span className="font-semibold text-foreground">{money(committed, currency)}</span> (ordered or later, with fees)
           </span>
           <span>
             {amount != null ? (
               <>
-                Left <span className={cn("font-semibold", amount - committed < 0 ? "text-rose-600" : "text-foreground")}>{money(amount - committed, currency)}</span>
+                Left <span className={cn("font-semibold", amount - committed < 0 ? "text-bad" : "text-foreground")}>{money(amount - committed, currency)}</span>
               </>
             ) : (
               "No budget set"
@@ -491,22 +587,22 @@ function BudgetCard({
           tip={{
             title: "Link budget this month",
             rows: [
-              { label: "Committed", value: amount != null ? `${money(committed, currency)} of ${money(amount, currency)} · ${pctText(committed, amount)}` : money(committed, currency), swatchClass: pct >= 100 ? "bg-rose-500" : "bg-primary", strong: true },
+              { label: "Committed", value: amount != null ? `${money(committed, currency)} of ${money(amount, currency)} · ${pctText(committed, amount)}` : money(committed, currency), swatchClass: pct >= 100 ? "bg-bad" : "bg-primary", strong: true },
               ...(amount != null ? [{ label: "Left", value: money(amount - committed, currency) }] : []),
               { label: "Everything planned", value: money(planned, currency) },
             ],
             footer: amount == null ? "No budget set for this month." : undefined,
           }}
         >
-          <div className={cn("h-full rounded-full", pct >= 100 ? "bg-rose-500" : "bg-primary")} style={{ width: `${pct}%` }} />
+          <div className={cn("h-full rounded-full", pct >= 100 ? "bg-bad" : "bg-primary")} style={{ width: `${pct}%` }} />
         </Tip>
-        <div className={cn("text-[11px]", over ? "text-amber-700" : "text-muted-foreground")}>
+        <div className={cn("text-xs", over ? "text-warning" : "text-muted-foreground")}>
           Everything planned this month: {money(planned, currency)}
           {over ? " — more than the budget" : ""}
           {otherCurrencies.length > 0 && ` · links priced in ${otherCurrencies.join(", ")} aren't in these ${currency} totals`}
         </div>
       </div>
-    </div>
+    </Card>
   );
 }
 
@@ -520,66 +616,69 @@ function AddLinkForm({ projectId, month, currency: defaultCurrency, onDone }: { 
   const [currency, setCurrency] = React.useState(defaultCurrency);
   // One add per click: a double click used to plan the same link twice.
   const [saving, setSaving] = React.useState(false);
+  const [err, setErr] = React.useState<string | null>(null);
   return (
-    <div className="flex flex-wrap items-end gap-3 rounded-lg border bg-card p-4">
-      <label className="flex flex-col gap-1">
-        <span className="text-xs font-medium text-muted-foreground">Target page</span>
-        <Input value={target} onChange={(e) => setTarget(e.target.value)} placeholder="https://client.com/service/" className="w-72" />
-      </label>
-      <label className="flex flex-col gap-1">
-        <span className="text-xs font-medium text-muted-foreground">Anchor type</span>
-        <select value={anchorType} onChange={(e) => setAnchorType(e.target.value as PlanAnchorType)} className="h-9 rounded-md border bg-background px-2 text-sm">
-          {PLAN_ANCHOR_TYPES.map((t) => (
-            <option key={t} value={t}>
-              {ANCHOR_LABEL[t]}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="flex flex-col gap-1">
-        <span className="text-xs font-medium text-muted-foreground">Anchor text</span>
-        <Input value={anchorText} onChange={(e) => setAnchorText(e.target.value)} className="w-56" />
-      </label>
-      <label className="flex flex-col gap-1">
-        <span className="text-xs font-medium text-muted-foreground">Planned placement</span>
-        <select value={placement} onChange={(e) => setPlacement(e.target.value as PlannedPlacement | "")} className="h-9 rounded-md border bg-background px-2 text-sm" aria-label="Where on the page the link is planned">
-          <option value="">Not decided</option>
-          {PLANNED_PLACEMENTS.map((t) => (
-            <option key={t} value={t}>
-              {PLACEMENT_LABEL[t]}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="flex flex-col gap-1">
-        <span className="text-xs font-medium text-muted-foreground">Vendor domain</span>
-        <Input value={vendor} onChange={(e) => setVendor(e.target.value)} placeholder="blog.example.com" className="w-48" />
-      </label>
-      <label className="flex flex-col gap-1">
-        <span className="text-xs font-medium text-muted-foreground">Price</span>
-        <Input type="number" min={0} value={price} onChange={(e) => setPrice(e.target.value)} placeholder="vendor's" className="w-24" />
-      </label>
-      <label className="flex flex-col gap-1">
-        <span className="text-xs font-medium text-muted-foreground">Currency</span>
-        <Input value={currency} maxLength={3} onChange={(e) => setCurrency(e.target.value.toUpperCase())} className="w-16" aria-label="Currency of the price" />
-      </label>
-      <Button
-        disabled={saving || !target.trim() || !/^[A-Z]{3}$/.test(currency)}
-        onClick={async () => {
-          setSaving(true);
-          try {
-            await addLinkPlanItem({ projectId, month, targetPage: target, anchorType, anchorText, plannedPlacement: placement || undefined, vendorDomain: vendor || undefined, price: price ? Number(price) : undefined, currency });
-            onDone();
-          } finally {
-            setSaving(false);
-          }
-        }}
-      >
-        Add
-      </Button>
-      <Button variant="outline" onClick={onDone}>
-        Cancel
-      </Button>
-    </div>
+    <Card className="space-y-3 p-4">
+      <h3 className="text-sm font-semibold">Plan a link</h3>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="Target page" className="sm:col-span-2">
+          <Input value={target} onChange={(e) => setTarget(e.target.value)} placeholder="https://client.com/service/" />
+        </Field>
+        <Field label="Anchor type">
+          <Select value={anchorType} onChange={(e) => setAnchorType(e.target.value as PlanAnchorType)} className="w-full">
+            {PLAN_ANCHOR_TYPES.map((t) => (
+              <option key={t} value={t}>
+                {ANCHOR_LABEL[t]}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Field label="Anchor text">
+          <Input value={anchorText} onChange={(e) => setAnchorText(e.target.value)} />
+        </Field>
+        <Field label="Planned placement" help="Where on the page the link is planned.">
+          <Select value={placement} onChange={(e) => setPlacement(e.target.value as PlannedPlacement | "")} className="w-full">
+            <option value="">Not decided</option>
+            {PLANNED_PLACEMENTS.map((t) => (
+              <option key={t} value={t}>
+                {PLACEMENT_LABEL[t]}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Field label="Vendor domain">
+          <Input value={vendor} onChange={(e) => setVendor(e.target.value)} placeholder="blog.example.com" />
+        </Field>
+        <Field label="Price">
+          <Input type="number" min={0} value={price} onChange={(e) => setPrice(e.target.value)} placeholder="Vendor's price" />
+        </Field>
+        <Field label="Currency" help="A 3-letter code, like USD.">
+          <Input value={currency} maxLength={3} onChange={(e) => setCurrency(e.target.value.toUpperCase())} />
+        </Field>
+      </div>
+      {err && <Note tone="bad">{err}</Note>}
+      <div className="flex items-center justify-end gap-2 border-t pt-3">
+        <Button variant="ghost" onClick={onDone}>
+          Cancel
+        </Button>
+        <Button
+          disabled={saving || !target.trim() || !/^[A-Z]{3}$/.test(currency)}
+          onClick={async () => {
+            setSaving(true);
+            setErr(null);
+            try {
+              await addLinkPlanItem({ projectId, month, targetPage: target, anchorType, anchorText, plannedPlacement: placement || undefined, vendorDomain: vendor || undefined, price: price ? Number(price) : undefined, currency });
+              onDone();
+            } catch (e) {
+              setErr(`The link wasn't added (${e instanceof Error ? e.message : String(e)}). Check the target page and try again.`);
+            } finally {
+              setSaving(false);
+            }
+          }}
+        >
+          Add
+        </Button>
+      </div>
+    </Card>
   );
 }

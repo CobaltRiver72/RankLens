@@ -4,12 +4,12 @@
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
-import { cn } from "@/lib/utils";
+import { fmtInt } from "@/lib/utils";
 import { useLiveQuery } from "dexie-react-hooks";
 import { primaryLinkMap } from "@/lib/backlinks/primaryLink";
 import { verdictMap } from "@/lib/backlinks/verdict";
 import { domainFlagMap, isQuarantined } from "@/lib/backlinks/quarantine";
-import { Loader2, Gauge, TrendingUp } from "lucide-react";
+import { ExternalLink, Gauge, Link2, Loader2, ShieldCheck, TrendingUp } from "lucide-react";
 import { db } from "@/lib/db";
 import type { DomainEntity } from "@/lib/backlinks/types";
 import { fillMetricGaps, indexMetricRows } from "@/lib/metricsCache";
@@ -20,7 +20,23 @@ import { FilterChipRow, FilterControls, type FilterUi } from "@/components/filte
 import { useAppState } from "@/store/appState";
 import { DataTable } from "@/components/DataTable";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { ConfirmCost } from "@/components/ui/confirm-cost";
+import { Field, Select } from "@/components/ui/field";
+import { Note } from "@/components/ui/note";
+import { PhoneCards } from "@/components/ui/phone-cards";
 import { Progress } from "@/components/ui/progress";
+import { TableFrame } from "@/components/ui/table-frame";
+import { SearchInput, Toolbar } from "@/components/ui/toolbar";
+import { EmptyState } from "@/components/EmptyState";
+import { useMediaQuery } from "@/lib/useMediaQuery";
+import { TABLE_MEDIA } from "@/lib/ui/sizes";
+import { safeHref } from "@/lib/safeHref";
+import { AddDomainWorkButton } from "@/components/AddDomainWorkButton";
+import { AddToSourcesButton } from "@/components/AddToSourcesButton";
+import { SpamToggleButton } from "@/components/SpamToggleButton";
+import { VerdictButton } from "@/components/VerdictButton";
+import { ClassificationBadge, ToolChips } from "./badges";
 import { buildDomainColumns } from "./columns";
 import { DetailSheet } from "./DetailSheet";
 import { VerifySettings } from "./VerifySettings";
@@ -62,7 +78,7 @@ type TrafficPhase = "idle" | "estimating" | "confirm" | "running" | "done" | "er
 function JobNotices({ inFlight, notices }: { inFlight?: number; notices?: string[] }) {
   if (!inFlight && !notices?.length) return null;
   return (
-    <div className="space-y-0.5 text-xs text-amber-700">
+    <Note tone="warning">
       {!!inFlight && (
         <p>
           {inFlight} domain{inFlight === 1 ? " is" : "s are"} left out — an earlier check is still buying{" "}
@@ -72,28 +88,44 @@ function JobNotices({ inFlight, notices }: { inFlight?: number; notices?: string
       {notices?.map((n) => (
         <p key={n}>{n}</p>
       ))}
-    </div>
+    </Note>
   );
 }
 
+/** A failure in a sentence a shop owner reads; the reason the call gave stays in the hover text. */
+interface Said {
+  text: string;
+  detail: string;
+}
+function said(text: string, e: unknown): Said {
+  return { text, detail: e instanceof Error ? e.message : String(e) };
+}
+
+const TRAFFIC_MODES = [
+  { key: "new" as const, label: "Only domains never checked", hint: "Skips any domain a live check already covers, in any client or from the Link Marketplace." },
+  { key: "noImport" as const, label: "Also skip domains with an imported figure", hint: "Also skips domains that already have a traffic number from a report. Cheapest, but an imported number's age is unknown." },
+  { key: "force" as const, label: "Check every domain again", hint: "Ignores earlier checks and pays for every domain again." },
+];
+
 /**
  * Live Ahrefs domain metrics bar. Two independent actions:
- *   • DR check — free (0 units), runs immediately on click.
+ *   • Domain rating check — free (0 units), runs immediately on click.
  *   • Traffic check — 10 units/domain from the account's shared monthly pool,
- *     so it follows an estimate → confirm → run flow (same shape as the
- *     DataForSEO index-check bar in AllLinks.tsx) rather than firing blind.
+ *     so it follows a free price look → one confirm with the price → run flow
+ *     (same shape as the DataForSEO index-check bar in AllLinks.tsx) rather than
+ *     firing blind.
  */
 function AhrefsMetricsBar({ projectId, domains }: { projectId: string; domains: DomainEntity[] }) {
   const [drBusy, setDrBusy] = React.useState(false);
   const [drResult, setDrResult] = React.useState<DomainMetricsRunResult | null>(null);
-  const [drError, setDrError] = React.useState("");
+  const [drError, setDrError] = React.useState<Said | null>(null);
 
   const [trafficPhase, setTrafficPhase] = React.useState<TrafficPhase>("idle");
   const [estimate, setEstimate] = React.useState<TrafficEstimate | null>(null);
   const [pct, setPct] = React.useState(0);
   const [msg, setMsg] = React.useState("");
   const [trafficResult, setTrafficResult] = React.useState<DomainMetricsRunResult | null>(null);
-  const [trafficError, setTrafficError] = React.useState("");
+  const [trafficError, setTrafficError] = React.useState<Said | null>(null);
   const [stopping, setStopping] = React.useState(false);
   const [settingsOpen, setSettingsOpen] = React.useState(false);
 
@@ -135,12 +167,12 @@ function AhrefsMetricsBar({ projectId, domains }: { projectId: string; domains: 
 
   async function onCheckDr() {
     setDrBusy(true);
-    setDrError("");
+    setDrError(null);
     setDrResult(null);
     try {
       setDrResult(await checkDomainRatingFree(projectId, domains));
     } catch (e) {
-      setDrError(e instanceof Error ? e.message : String(e));
+      setDrError(said("Couldn't check the domain ratings. Try again in a minute.", e));
     } finally {
       setDrBusy(false);
     }
@@ -148,14 +180,14 @@ function AhrefsMetricsBar({ projectId, domains }: { projectId: string; domains: 
 
   async function onStartTraffic() {
     setTrafficPhase("estimating");
-    setTrafficError("");
+    setTrafficError(null);
     try {
       // Estimated with the CURRENT mode; changing mode in the confirm panel
       // re-estimates, so the number shown is always the number that will be spent.
       setEstimate(await estimateDomainTraffic(projectId, domains, optsFor(mode)));
       setTrafficPhase("confirm");
     } catch (e) {
-      setTrafficError(e instanceof Error ? e.message : String(e));
+      setTrafficError(said("Couldn't work out the price. Check the Ahrefs settings and try again.", e));
       setTrafficPhase("error");
     }
   }
@@ -165,7 +197,7 @@ function AhrefsMetricsBar({ projectId, domains }: { projectId: string; domains: 
     try {
       setEstimate(await estimateDomainTraffic(projectId, domains, optsFor(next)));
     } catch (e) {
-      setTrafficError(e instanceof Error ? e.message : String(e));
+      setTrafficError(said("Couldn't work out the price. Check the Ahrefs settings and try again.", e));
       setTrafficPhase("error");
     }
   }
@@ -190,111 +222,107 @@ function AhrefsMetricsBar({ projectId, domains }: { projectId: string; domains: 
       setTrafficResult(res);
       setTrafficPhase("done");
     } catch (e) {
-      setTrafficError(e instanceof Error ? e.message : String(e));
+      setTrafficError(said("The traffic check stopped. What was already checked is kept. Try again.", e));
       setTrafficPhase("error");
     }
   }
 
   const trafficBusy = trafficPhase === "estimating" || trafficPhase === "running";
+  const modeHint = TRAFFIC_MODES.find((o) => o.key === mode)?.hint;
 
   return (
-    <div className="mb-3 space-y-2 rounded-lg border bg-card px-3 py-2 text-sm shadow-soft">
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-        <span className="min-w-0 truncate text-muted-foreground">
-          {domains.length} referring domain{domains.length === 1 ? "" : "s"} · live Ahrefs data
-        </span>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="ghost" size="sm" onClick={() => void onCheckDr()} disabled={drBusy}>
-            {drBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Gauge className="h-4 w-4" />}
-            {drBusy ? "Checking DR…" : "Check DR (free)"}
-          </Button>
-          {(trafficPhase === "idle" || trafficPhase === "estimating") && !background && (
-            <Button variant="outline" size="sm" onClick={() => void onStartTraffic()} disabled={trafficBusy}>
-              {trafficPhase === "estimating" ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <TrendingUp className="h-4 w-4" />
-              )}
-              {trafficPhase === "estimating" ? "Estimating…" : "Check traffic (paid)"}
+    <div className="space-y-3">
+      <Toolbar
+        left={
+          <span className="min-w-0 text-sm text-muted-foreground">
+            {fmtInt(domains.length)} linking site{domains.length === 1 ? "" : "s"} · live Ahrefs data
+          </span>
+        }
+        right={
+          <>
+            <Button variant="outline" size="sm" onClick={() => void onCheckDr()} disabled={drBusy}>
+              {drBusy ? <Loader2 className="animate-spin" /> : <Gauge />}
+              {drBusy ? "Checking domain ratings…" : "Check domain rating · free"}
             </Button>
-          )}
-          <Button variant="outline" size="sm" onClick={() => setSettingsOpen(true)}>
-            Verify settings
-          </Button>
-        </div>
-      </div>
+            {(trafficPhase === "idle" || trafficPhase === "estimating") && !background && (
+              <Button variant="outline" size="sm" onClick={() => void onStartTraffic()} disabled={trafficBusy}>
+                {trafficPhase === "estimating" ? <Loader2 className="animate-spin" /> : <TrendingUp />}
+                {trafficPhase === "estimating" ? "Working out the price…" : "See the traffic price"}
+              </Button>
+            )}
+            <Button variant="ghost" size="sm" onClick={() => setSettingsOpen(true)}>
+              <ShieldCheck /> Verification settings
+            </Button>
+          </>
+        }
+      />
 
-      {drError && <p className="text-xs text-amber-700">{drError}</p>}
+      {drError && (
+        <Note tone="bad">
+          <span title={drError.detail}>{drError.text}</span>
+        </Note>
+      )}
       {drResult && (
-        <p className="text-xs text-muted-foreground">
+        <Note tone="good">
           {drResult.checked === 0
             ? `Nothing to check — ${reuseNote(drResult.reused, drResult.unitsSaved) || "no usable domains"}.`
-            : `DR checked for ${drResult.checked} domain${drResult.checked === 1 ? "" : "s"}${drResult.errors ? ` · ${drResult.errors} error${drResult.errors === 1 ? "" : "s"}` : ""}${drResult.reused ? ` · ${reuseNote(drResult.reused, drResult.unitsSaved)}` : ""}.`}
+            : `Domain rating checked for ${drResult.checked} domain${drResult.checked === 1 ? "" : "s"}${drResult.errors ? ` · ${drResult.errors} error${drResult.errors === 1 ? "" : "s"}` : ""}${drResult.reused ? ` · ${reuseNote(drResult.reused, drResult.unitsSaved)}` : ""}.`}
           {drResult.vendorsSynced > 0 &&
-            ` ${drResult.vendorsSynced} marketplace vendor${drResult.vendorsSynced === 1 ? "" : "s"} updated from the same check.`}
-        </p>
+            ` ${drResult.vendorsSynced} Link Marketplace vendor${drResult.vendorsSynced === 1 ? "" : "s"} updated from the same check.`}
+        </Note>
       )}
       {drResult && <JobNotices inFlight={drResult.inFlight} notices={drResult.notices} />}
 
       {trafficPhase === "confirm" && estimate && (
-        <div className="space-y-2 rounded-md border bg-muted/30 px-3 py-2">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {(
-              [
-                { key: "new" as const, label: "Only never checked", hint: "Skip any host a live check already covers, in any project or from the Marketplace." },
-                { key: "noImport" as const, label: "Also skip imported figures", hint: "Additionally skip hosts that already have a traffic number from a report. Cheapest — but an imported number's age is unknown and it is not proof of a check." },
-                { key: "force" as const, label: "Force re-check all", hint: "Ignore the cache and pay for every host again." },
-              ]
-            ).map((o) => (
-              <button
-                key={o.key}
-                onClick={() => void reEstimate(o.key)}
-                title={o.hint}
-                className={cn(
-                  "rounded-md border px-2 py-1 text-xs transition-colors",
-                  mode === o.key ? "border-primary bg-primary/10 font-medium text-primary" : "bg-card hover:bg-accent",
-                )}
-              >
-                {o.label}
-              </button>
-            ))}
-          </div>
-          <div className="flex items-center justify-between gap-3">
-            <span className="min-w-0 text-xs text-muted-foreground">
-              <span className="font-medium text-foreground">
-                {estimate.toCheck} domain{estimate.toCheck === 1 ? "" : "s"}
-              </span>{" "}
-              to check · {estimate.estUnits} Ahrefs units
-              {estimate.cachedFresh > 0 ? ` · ${reuseNote(estimate.cachedFresh, estimate.unitsSaved)}` : ""}
-              {mode !== "force" && estimate.importOnly > 0 && (
-                <>
-                  {" · "}
-                  <span className={mode === "noImport" ? "text-emerald-700" : "text-amber-700"}>
-                    {estimate.importOnly} {mode === "noImport" ? "skipped — imported figure only" : "have an imported figure only"}
-                  </span>
-                </>
-              )}
-            </span>
-            <div className="flex shrink-0 items-center gap-2">
-              <Button variant="ghost" size="sm" onClick={() => setTrafficPhase("idle")}>
-                Cancel
-              </Button>
-              <Button size="sm" onClick={() => void onRunTraffic()} disabled={estimate.toCheck === 0}>
-                <TrendingUp className="h-4 w-4" /> Run check
-              </Button>
-            </div>
+        <Card className="space-y-3 p-4">
+          <Field label="Which domains to check" help={modeHint}>
+            <Select size="sm" value={mode} onChange={(e) => void reEstimate(e.target.value as "new" | "noImport" | "force")}>
+              {TRAFFIC_MODES.map((o) => (
+                <option key={o.key} value={o.key}>
+                  {o.label}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <p className="text-sm text-muted-foreground">
+            <span className="font-medium text-foreground">
+              {estimate.toCheck} domain{estimate.toCheck === 1 ? "" : "s"}
+            </span>{" "}
+            to check · about {estimate.estUnits} Ahrefs units
+            {estimate.cachedFresh > 0 ? ` · ${reuseNote(estimate.cachedFresh, estimate.unitsSaved)}` : ""}
+            {mode !== "force" && estimate.importOnly > 0 && (
+              <>
+                {" · "}
+                <span className={mode === "noImport" ? "text-good" : "text-warning"}>
+                  {estimate.importOnly} {mode === "noImport" ? "skipped — imported figure only" : "have an imported figure only"}
+                </span>
+              </>
+            )}
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <ConfirmCost
+              label="Check traffic"
+              cost={`about ${estimate.estUnits} Ahrefs units`}
+              size="sm"
+              icon={<TrendingUp />}
+              disabled={estimate.toCheck === 0}
+              onConfirm={() => onRunTraffic()}
+            />
+            <Button variant="ghost" size="sm" onClick={() => setTrafficPhase("idle")}>
+              Close
+            </Button>
           </div>
           {arrivedSinceEstimate > 0 && (
-            <p className="text-xs text-amber-700">
-              {arrivedSinceEstimate} domain{arrivedSinceEstimate === 1 ? "" : "s"} arrived after this estimate (an import
-              finished) and {arrivedSinceEstimate === 1 ? "isn't" : "aren't"} included — Run checks only what is shown above.{" "}
-              <button className="font-medium underline underline-offset-2" onClick={() => void reEstimate(mode)}>
-                Re-estimate
+            <p className="text-xs text-warning">
+              {arrivedSinceEstimate} domain{arrivedSinceEstimate === 1 ? "" : "s"} arrived after this price (an import
+              finished) and {arrivedSinceEstimate === 1 ? "isn't" : "aren't"} included — the check covers only what is counted above.{" "}
+              <button type="button" className="font-medium underline underline-offset-2" onClick={() => void reEstimate(mode)}>
+                Work out the price again
               </button>
             </p>
           )}
           <JobNotices inFlight={estimate.inFlight} notices={estimate.notices} />
-        </div>
+        </Card>
       )}
 
       {/* A check started before this tab was left and re-opened: still
@@ -331,7 +359,7 @@ function AhrefsMetricsBar({ projectId, domains }: { projectId: string; domains: 
                 disabled={stopping}
                 onClick={() => {
                   setStopping(true);
-                  // Traffic only: a free DR check running beside it carries on.
+                  // Traffic only: a free domain-rating check running beside it carries on.
                   stopDomainMetricsJobs("traffic");
                 }}
               >
@@ -344,33 +372,39 @@ function AhrefsMetricsBar({ projectId, domains }: { projectId: string; domains: 
       )}
 
       {trafficPhase === "done" && trafficResult && (
-        <div className="flex items-center justify-between gap-3">
-          <span className="text-xs text-emerald-700">
-            {trafficResult.checked === 0
-              ? `Nothing to check — ${reuseNote(trafficResult.reused, trafficResult.unitsSaved) || "no usable domains"}.`
-              : `Checked traffic for ${trafficResult.checked} domain${trafficResult.checked === 1 ? "" : "s"}${trafficResult.errors ? ` · ${trafficResult.errors} error${trafficResult.errors === 1 ? "" : "s"}` : ""}${trafficResult.reused ? ` · ${reuseNote(trafficResult.reused, trafficResult.unitsSaved)}` : ""}.`}
-            {trafficResult.vendorsSynced > 0 &&
-              ` ${trafficResult.vendorsSynced} marketplace vendor${trafficResult.vendorsSynced === 1 ? "" : "s"} updated from the same check.`}
-            {stopping && " Stopped early — the rest were not bought."}
-            {!!trafficResult.notConfirmed &&
-              ` ${trafficResult.notConfirmed} domain${trafficResult.notConfirmed === 1 ? "" : "s"} arrived after the estimate and ${trafficResult.notConfirmed === 1 ? "was" : "were"} not bought — run the check again to add ${trafficResult.notConfirmed === 1 ? "it" : "them"}.`}
-          </span>
-          <Button variant="ghost" size="sm" onClick={() => setTrafficPhase("idle")}>
-            Done
-          </Button>
-        </div>
+        <Note
+          tone="good"
+          actions={
+            <Button variant="ghost" size="sm" onClick={() => setTrafficPhase("idle")}>
+              Done
+            </Button>
+          }
+        >
+          {trafficResult.checked === 0
+            ? `Nothing to check — ${reuseNote(trafficResult.reused, trafficResult.unitsSaved) || "no usable domains"}.`
+            : `Checked traffic for ${trafficResult.checked} domain${trafficResult.checked === 1 ? "" : "s"}${trafficResult.errors ? ` · ${trafficResult.errors} error${trafficResult.errors === 1 ? "" : "s"}` : ""}${trafficResult.reused ? ` · ${reuseNote(trafficResult.reused, trafficResult.unitsSaved)}` : ""}.`}
+          {trafficResult.vendorsSynced > 0 &&
+            ` ${trafficResult.vendorsSynced} Link Marketplace vendor${trafficResult.vendorsSynced === 1 ? "" : "s"} updated from the same check.`}
+          {stopping && " Stopped early — the rest were not bought."}
+          {!!trafficResult.notConfirmed &&
+            ` ${trafficResult.notConfirmed} domain${trafficResult.notConfirmed === 1 ? "" : "s"} arrived after the price was shown and ${trafficResult.notConfirmed === 1 ? "was" : "were"} not bought — check again to add ${trafficResult.notConfirmed === 1 ? "it" : "them"}.`}
+        </Note>
       )}
       {trafficPhase === "done" && trafficResult && (
         <JobNotices inFlight={trafficResult.inFlight} notices={trafficResult.notices} />
       )}
 
-      {trafficPhase === "error" && (
-        <div className="flex items-center justify-between gap-3">
-          <span className="min-w-0 text-xs text-amber-700">{trafficError}</span>
-          <Button variant="ghost" size="sm" onClick={() => setTrafficPhase("idle")}>
-            Dismiss
-          </Button>
-        </div>
+      {trafficPhase === "error" && trafficError && (
+        <Note
+          tone="bad"
+          actions={
+            <Button variant="ghost" size="sm" onClick={() => setTrafficPhase("idle")}>
+              Dismiss
+            </Button>
+          }
+        >
+          <span title={trafficError.detail}>{trafficError.text}</span>
+        </Note>
       )}
 
       <VerifySettings open={settingsOpen} onOpenChange={setSettingsOpen} />
@@ -574,32 +608,112 @@ export function Domains({ projectId, mode = "clean" }: { projectId: string; mode
     [links, selected],
   );
 
+  const wide = useMediaQuery(TABLE_MEDIA);
+  const loading = flags === undefined;
+  const empty = {
+    icon: mode === "spam" ? ShieldCheck : Link2,
+    title: mode === "spam" ? "No spam domains" : "No linking sites yet",
+    description:
+      mode === "spam"
+        ? "Nothing has been set aside as spam for this client."
+        : "Import a backlink export to fill this list, one row for each site that links to this client.",
+  };
+  const open = (d: DomainEntity) => {
+    setSelected(d);
+    setSheetOpen(true);
+  };
+  // The phone form has no table search: a plain match on the domain name.
+  const cardRows = React.useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return q ? tf.filtered.filter((d) => (d.displayHost ?? d.domainKey).toLowerCase().includes(q)) : tf.filtered;
+  }, [tf.filtered, search]);
+
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div className="space-y-3">
       {/* Filtered, not all: the bar buys metrics for the rows on screen, so
           "DR source: No DR yet" + "Check DR" is an exact, quota-minimal pass.
           It can only ever shrink the purchase, never grow it. */}
       <AhrefsMetricsBar projectId={projectId} domains={tf.filtered} />
-      <div className="min-h-0 flex-1">
-        <DataTable<DomainEntity>
-          data={tf.filtered}
-          columns={columns}
-          getRowId={(d) => d.id}
-          searchText={(d) => d.displayHost ?? d.domainKey}
-          search={search}
-          onSearchChange={setSearch}
-          searchPlaceholder="Search referring domains…"
-          exportName="ranklens-referring-domains"
-          totalCount={visibleDomains.length}
-          toolbarLeft={<div className="flex shrink-0 items-center gap-2"><FilterControls ui={filterUi} /></div>}
-          filterBar={<FilterChipRow ui={filterUi} />}
-          onRowClick={(d) => {
-            setSelected(d);
-            setSheetOpen(true);
-          }}
-        />
-      </div>
+      {wide ? (
+        <>
+          {/* Sized to the rows (up to 12): two domains do not sit in a tall empty box. */}
+          <TableFrame rows={tf.filtered.length} density="standard" loading={loading} empty={visibleDomains.length === 0 ? empty : undefined}>
+            <DataTable<DomainEntity>
+              data={tf.filtered}
+              columns={columns}
+              getRowId={(d) => d.id}
+              searchText={(d) => d.displayHost ?? d.domainKey}
+              search={search}
+              onSearchChange={setSearch}
+              searchPlaceholder="Search linking sites…"
+              exportName="ranklens-referring-domains"
+              totalCount={visibleDomains.length}
+              density="standard"
+              toolbarLeft={<div className="flex shrink-0 items-center gap-2"><FilterControls ui={filterUi} /></div>}
+              filterBar={<FilterChipRow ui={filterUi} />}
+              onRowClick={open}
+            />
+          </TableFrame>
+          {visibleDomains.length > 0 && <p className="text-xs text-muted-foreground">Click a row to open it.</p>}
+        </>
+      ) : loading ? (
+        <div className="space-y-2" role="status" aria-label="Loading">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="h-24 animate-pulse rounded-xl bg-muted" />
+          ))}
+        </div>
+      ) : visibleDomains.length === 0 ? (
+        <EmptyState {...empty} />
+      ) : (
+        <div className="space-y-2">
+          <Toolbar left={<FilterControls ui={filterUi} />} />
+          <FilterChipRow ui={filterUi} />
+          <SearchInput value={search} onChange={setSearch} placeholder="Search linking sites…" label="Search linking sites" className="sm:max-w-none" />
+          <PhoneCards
+            rows={cardRows}
+            getId={(d) => d.id}
+            title={(d) => <DomainTitle d={d} />}
+            stats={(d) => [
+              { label: "Found by", value: <ToolChips gsc={d.inGsc ? "domain" : "none"} inAhrefs={d.inAhrefs} inSemrush={d.inSemrush} inMangools={d.inMangools} inDataforseo={d.inDataforseo} /> },
+              { label: "Links", value: <span className="tabular-nums">{fmtInt(d.linkCount)}</span> },
+              { label: "Domain rating", value: d.bestDomainRating != null ? <span className="tabular-nums">{fmtInt(d.bestDomainRating)}</span> : "—" },
+              { label: "Authority score", value: d.bestAscore != null ? <span className="tabular-nums">{fmtInt(d.bestAscore)}</span> : "—" },
+              { label: "Traffic", value: d.domainTraffic != null ? <span className="tabular-nums">{fmtInt(d.domainTraffic)}</span> : "—" },
+              { label: "Status", value: <ClassificationBadge bucket={d.bucket} gsc={d.inGsc ? "domain" : "none"} /> },
+              { label: "Your verdict", value: <VerdictButton subjectKind="domain" subjectKey={d.domainKey} /> },
+              { label: "Source library", value: <AddToSourcesButton domainKey={d.domainKey} host={d.displayHost || d.domainKey} exampleUrl={d.bestLinkUrl} /> },
+              { label: "Work Plan", value: <AddDomainWorkButton host={d.displayHost || d.domainKey} /> },
+              {
+                label: mode === "spam" ? "Spam" : "Mark as spam",
+                value: <SpamToggleButton domainKey={d.domainKey} host={d.displayHost || d.domainKey} spamLinks={d.spamLinks} verdict={d.verdict} mode={mode} />,
+              },
+            ]}
+            onOpen={open}
+            empty="No linking site matches."
+          />
+        </div>
+      )}
       <DetailSheet open={sheetOpen} onOpenChange={setSheetOpen} domain={selected} domainLinks={domainLinks} />
     </div>
+  );
+}
+
+/** The domain's name in a phone card: it opens the actual backlink when one is known (the same choice the table makes). */
+function DomainTitle({ d }: { d: DomainEntity }) {
+  const host = d.displayHost || d.domainKey;
+  const linkHref = safeHref(d.bestLinkUrl);
+  const href = linkHref ?? safeHref(d.domainKey);
+  if (!href) return <span className="block truncate font-medium">{host}</span>;
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      title={linkHref ? `Opens ${d.bestLinkUrl}` : `No link URL on file — opens ${host}`}
+      className="inline-flex max-w-full min-w-0 items-center gap-1 font-medium text-primary hover:underline"
+    >
+      <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden />
+      <span className="truncate">{host}</span>
+    </a>
   );
 }

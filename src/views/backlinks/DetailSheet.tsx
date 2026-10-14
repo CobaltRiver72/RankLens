@@ -14,14 +14,19 @@ import type { BacklinkRow, DomainEntity, LinkEntity } from "@/lib/backlinks/type
 import { db } from "@/lib/db";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
+import { Chip } from "@/components/ui/chip";
+import { ConfirmCost } from "@/components/ui/confirm-cost";
+import { Note } from "@/components/ui/note";
 import { Progress } from "@/components/ui/progress";
+import { Section } from "@/components/ui/section";
+import { Textarea } from "@/components/ui/textarea";
 import { ClassificationBadge, RelBadge, ToolChips, VerificationBadge } from "./badges";
 import { BUCKET_LABEL } from "@/lib/backlinks/copy";
 import { useLinkActions } from "@/lib/useBacklinks";
 import { actionKeySet, queueLink } from "@/lib/backlinks/actions";
-import { unqueueLinkAsked } from "@/views/backlinks/QueueButton";
-import { checkCompanion, verifyLinks } from "@/lib/backlinks/verify";
+import { UNQUEUE_WARNING, unqueueLink } from "@/views/backlinks/QueueButton";
+import { checkCompanion, estimateVerify, verifyLinks } from "@/lib/backlinks/verify";
+import type { VerifyEstimate } from "@/lib/backlinks/verify";
 import {
   checkDomainRatingFree,
   runDomainTraffic,
@@ -37,22 +42,23 @@ import { AddToSourcesButton } from "@/components/AddToSourcesButton";
 import { VerdictButton } from "@/components/VerdictButton";
 import { verdictId, type VerdictValue } from "@/lib/backlinks/verdict";
 import { cn, fmtInt } from "@/lib/utils";
+import { fmtAgo, fmtDate, fmtMoney } from "@/lib/ui/format";
 
-/** A labelled field row (label left, value right). */
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
+/** A read-only fact: the label on the left, the value on the right (a list of facts may; a form puts the label above). */
+function DetailRow({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="flex items-start justify-between gap-4 py-2">
+    <div className="flex items-start justify-between gap-4">
       <span className="shrink-0 text-xs font-medium text-muted-foreground">{label}</span>
       <div className="min-w-0 text-right text-sm">{children}</div>
     </div>
   );
 }
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+/** A titled part of the sheet: the shared section title, with a divider between parts. */
+function DetailSection({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <div className="border-t px-6 py-3 first:border-t-0">
-      <h4 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</h4>
-      {children}
+    <div className="border-t px-4 py-4 first:border-t-0">
+      <Section title={title}>{children}</Section>
     </div>
   );
 }
@@ -74,6 +80,13 @@ function text(v: string | undefined): React.ReactNode {
   return v ? <span className="break-words">{v}</span> : <span className="text-muted-foreground">—</span>;
 }
 
+/** A date as the exporting tool wrote it, in the app's way; kept as it was if it cannot be read. */
+function dateText(v: string | undefined): React.ReactNode {
+  if (!v) return <span className="text-muted-foreground">—</span>;
+  const d = fmtDate(v);
+  return <span className="tabular-nums">{d === "—" ? v : d}</span>;
+}
+
 /**
  * Raw exported rows behind a link entity (same projectId + sourceUrlKey). Lets
  * the drawer surface every column the tools provided — including ones the
@@ -93,24 +106,36 @@ function useRawRowsForLink(projectId: string | null, sourceUrlKey: string): Back
   );
 }
 
-/** Full-width toggle to queue/unqueue this link for indexing follow-up. */
+/** Full-width toggle to queue/unqueue this link for indexing follow-up. Taking it out asks first: it deletes the queue item and its notes. */
 function LinkQueueControl({ link }: { link: LinkEntity }) {
   const { projectId } = useAppState();
   const actions = useLinkActions(projectId);
   const queued = actionKeySet(actions).has(`link:${link.sourceUrlKey}`);
 
+  if (queued) {
+    return (
+      <ConfirmCost
+        label="Remove from queue"
+        variant="secondary"
+        icon={<Star className="fill-current" aria-hidden />}
+        className="w-full"
+        title={UNQUEUE_WARNING}
+        disabled={!projectId}
+        onConfirm={() => unqueueLink(projectId ?? "", link.sourceUrlKey)}
+      />
+    );
+  }
   return (
     <Button
-      variant={queued ? "secondary" : "default"}
       className="w-full"
+      disabled={!projectId}
       onClick={() => {
         if (!projectId) return;
-        if (queued) void unqueueLinkAsked(projectId, link.sourceUrlKey);
-        else void queueLink(projectId, link);
+        void queueLink(projectId, link);
       }}
     >
-      <Star className={cn("h-4 w-4", queued && "fill-current")} />
-      {queued ? "Remove from queue" : "Queue for indexing"}
+      <Star aria-hidden />
+      Queue for indexing
     </Button>
   );
 }
@@ -119,15 +144,19 @@ function LinkQueueControl({ link }: { link: LinkEntity }) {
  * "Verify this link" control: runs an index check + live check for this single
  * link via the companion, then recomputes buckets. Companion availability is
  * probed on mount; the button is disabled (with a hint) when it is offline.
+ * The index check is the paid DataForSEO step, so its price is looked up when the control appears and sits on the button.
  */
 function LinkVerifyControl({ link }: { link: LinkEntity }) {
   const { projectId } = useAppState();
   const [available, setAvailable] = React.useState<boolean | null>(null);
+  // undefined = still working it out; null = it could not be worked out.
+  const [estimate, setEstimate] = React.useState<VerifyEstimate | null | undefined>(undefined);
   const [running, setRunning] = React.useState(false);
   const [pct, setPct] = React.useState(0);
   const [msg, setMsg] = React.useState("");
-  const [result, setResult] = React.useState<{ checked: number; errors: number } | null>(null);
+  const [result, setResult] = React.useState<{ checked: number; errors: number; firstError?: string } | null>(null);
   const [error, setError] = React.useState("");
+  const [errorRaw, setErrorRaw] = React.useState("");
 
   React.useEffect(() => {
     let alive = true;
@@ -139,10 +168,26 @@ function LinkVerifyControl({ link }: { link: LinkEntity }) {
     };
   }, []);
 
+  // The price, from the free preview: re-read when the link changes and after a run (a checked page is then kept for 30 days).
+  const verifiedAt = link.verifiedAt;
+  React.useEffect(() => {
+    if (!projectId) return;
+    let alive = true;
+    setEstimate(undefined);
+    estimateVerify(projectId, [link], "index")
+      .then((e) => alive && setEstimate(e))
+      .catch(() => alive && setEstimate(null));
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId, link.sourceUrlKey, verifiedAt]);
+
   async function onVerify() {
     if (!projectId) return;
     setRunning(true);
     setError("");
+    setErrorRaw("");
     setResult(null);
     setPct(0);
     setMsg("");
@@ -153,29 +198,46 @@ function LinkVerifyControl({ link }: { link: LinkEntity }) {
       });
       setResult(res);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError("The check didn't finish. Try again.");
+      setErrorRaw(e instanceof Error ? e.message : String(e));
     } finally {
       setRunning(false);
     }
   }
 
+  const blocked = running || available === false || !projectId;
+  // Nothing to pay for when the page was checked lately (the free "is the link live" check still runs).
+  const paid = estimate != null && estimate.estUsd > 0;
+
   return (
     <div className="space-y-2">
-      <Button
-        variant="outline"
-        className="w-full"
-        disabled={running || available === false || !projectId}
-        onClick={onVerify}
-      >
-        {running ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
-        {running ? "Verifying…" : "Verify this link"}
-      </Button>
-
-      {available === false && (
-        <p className="text-xs text-muted-foreground">
-          Companion offline — start it and configure it in Verify settings to check this link.
-        </p>
+      {(estimate === undefined && projectId) || estimate === null ? (
+        <Button variant="outline" className="w-full" disabled>
+          <ShieldCheck aria-hidden /> Verify this link · {estimate === null ? "cost unknown" : "working out the cost…"}
+        </Button>
+      ) : paid && estimate ? (
+        <ConfirmCost
+          label="Verify this link"
+          cost={`about ${fmtMoney(estimate.estUsd)}`}
+          variant="outline"
+          className="w-full"
+          icon={running ? <Loader2 className="animate-spin" aria-hidden /> : <ShieldCheck aria-hidden />}
+          disabled={blocked}
+          busy={running}
+          onConfirm={onVerify}
+        />
+      ) : (
+        <Button variant="outline" className="w-full" disabled={blocked} onClick={() => void onVerify()}>
+          {running ? <Loader2 className="animate-spin" aria-hidden /> : <ShieldCheck aria-hidden />}
+          {running ? "Verifying…" : "Verify this link · free"}
+        </Button>
       )}
+
+      {estimate === null && (
+        <p className="text-xs text-muted-foreground">Couldn't work out the cost, so checking is off for now. Reopen this link to try again.</p>
+      )}
+
+      {available === false && <p className="text-xs text-muted-foreground">The checker isn't running. Start it (Verify settings has the steps), then try again.</p>}
 
       {running && (
         <div className="space-y-1">
@@ -185,13 +247,19 @@ function LinkVerifyControl({ link }: { link: LinkEntity }) {
       )}
 
       {result && !running && !error && (
-        <p className="text-xs text-muted-foreground">
-          Checked {result.checked} page{result.checked === 1 ? "" : "s"}
-          {result.errors > 0 ? ` · ${result.errors} error${result.errors === 1 ? "" : "s"}` : ""}.
-        </p>
+        <Note tone={result.errors > 0 && result.errors >= result.checked ? "warning" : "good"}>
+          <span title={result.firstError}>
+            Checked {result.checked} page{result.checked === 1 ? "" : "s"}
+            {result.errors > 0 ? ` · ${result.errors} didn't finish` : ""}.
+          </span>
+        </Note>
       )}
 
-      {error && <p className="text-xs text-destructive">{error}</p>}
+      {error && (
+        <Note tone="bad">
+          <span title={errorRaw || undefined}>{error}</span>
+        </Note>
+      )}
     </div>
   );
 }
@@ -223,7 +291,7 @@ function UrlLink({ url }: { url: string }) {
 function AlsoLinksTo({ siblings }: { siblings: LinkEntity[] }) {
   if (siblings.length === 0) return null;
   return (
-    <Section title={`Also links to (${siblings.length})`}>
+    <DetailSection title={`Also links to (${siblings.length})`}>
       <ul className="space-y-2">
         {siblings.map((l) => (
           <li key={l.id} className="flex min-w-0 flex-col gap-1 rounded-lg border p-2">
@@ -237,7 +305,7 @@ function AlsoLinksTo({ siblings }: { siblings: LinkEntity[] }) {
           </li>
         ))}
       </ul>
-    </Section>
+    </DetailSection>
   );
 }
 
@@ -257,79 +325,79 @@ function LinkDetail({ link, siblings }: { link: LinkEntity; siblings: LinkEntity
 
   return (
     <>
-      <Section title="Action">
+      <DetailSection title="Action">
         <div className="space-y-3">
           <LinkQueueControl link={link} />
           <LinkVerifyControl link={link} />
         </div>
-      </Section>
+      </DetailSection>
 
-      <Section title="Source">
+      <DetailSection title="Source">
         <UrlLink url={link.displayUrl} />
-      </Section>
+      </DetailSection>
 
       {link.targetUrlKey && (
-        <Section title="Target">
+        <DetailSection title="Target">
           <UrlLink url={link.targetUrlKey} />
-        </Section>
+        </DetailSection>
       )}
 
       <AlsoLinksTo siblings={siblings} />
 
-      <Section title="Presence">
+      <DetailSection title="Presence">
         <div className="flex items-center justify-between">
           <ToolChips gsc={link.gsc} inAhrefs={link.inAhrefs} inSemrush={link.inSemrush} inMangools={link.inMangools} inDataforseo={link.inDataforseo} />
           <ClassificationBadge bucket={link.bucket} gsc={link.gsc} />
         </div>
-      </Section>
+      </DetailSection>
 
-      <Section title="Verification">
+      <DetailSection title="Verification">
         <VerificationBadge
           pageIndexed={link.pageIndexed}
           pageNoindex={link.pageNoindex}
           linkLive={link.linkLive}
           verifiedAt={link.verifiedAt}
         />
-      </Section>
+      </DetailSection>
 
       {link.reasons.length > 0 && (
-        <Section title="Why this classification">
+        <DetailSection title="Why this classification">
           <ul className="list-disc space-y-1 pl-4 text-sm text-muted-foreground">
             {link.reasons.map((r, i) => (
               <li key={i}>{r}</li>
             ))}
           </ul>
-        </Section>
+        </DetailSection>
       )}
 
-      <Section title="Attributes">
-        <Field label="Rel">
+      <DetailSection title="Attributes">
+        <DetailRow label="Rel">
           <RelBadge nofollow={link.nofollow} ugc={link.ugc} sponsored={link.sponsored} mixed={link.relDisagreement} />
-        </Field>
-        <Field label="Anchor">{text(link.anchor)}</Field>
-        <Field label="Link type">{text(linkType)}</Field>
-        <Field label="Spam">
-          {link.isSpam ? <Badge variant="danger">Spam</Badge> : <span className="text-muted-foreground">—</span>}
-        </Field>
-        <Field label="Referring title">{text(link.referringTitle)}</Field>
-        <Field label="Platform">{text(link.platform)}</Field>
-      </Section>
+        </DetailRow>
+        <DetailRow label="Anchor">{text(link.anchor)}</DetailRow>
+        <DetailRow label="Link type">{text(linkType)}</DetailRow>
+        <DetailRow label="Spam">
+          {link.isSpam ? <Chip variant="bad">Spam</Chip> : <span className="text-muted-foreground">—</span>}
+        </DetailRow>
+        <DetailRow label="Referring title">{text(link.referringTitle)}</DetailRow>
+        <DetailRow label="Platform">{text(link.platform)}</DetailRow>
+      </DetailSection>
 
-      <Section title="Metrics">
-        <Field label="Domain Rating (DR)">{num(link.domainRating)}</Field>
-        <Field label="URL Rating (UR)">{num(link.urlRating)}</Field>
-        <Field label="Page Authority Score (AS)">{num(link.pageAscore)}</Field>
-        <Field label="Domain traffic">{intVal(link.domainTraffic)}</Field>
-        <Field label="Page traffic">{intVal(link.pageTraffic)}</Field>
-      </Section>
+      <DetailSection title="Metrics">
+        <DetailRow label="Domain Rating (DR)">{num(link.domainRating)}</DetailRow>
+        <DetailRow label="URL Rating (UR)">{num(link.urlRating)}</DetailRow>
+        <DetailRow label="Page Authority Score (AS)">{num(link.pageAscore)}</DetailRow>
+        <DetailRow label="Domain traffic">{intVal(link.domainTraffic)}</DetailRow>
+        <DetailRow label="Page traffic">{intVal(link.pageTraffic)}</DetailRow>
+      </DetailSection>
 
-      <Section title="Timeline">
-        <Field label="First seen">{text(link.firstSeen)}</Field>
-        <Field label="Last seen">{text(link.lastSeen)}</Field>
-      </Section>
+      <DetailSection title="Timeline">
+        <DetailRow label="First seen">{dateText(link.firstSeen)}</DetailRow>
+        <DetailRow label="Last seen">{dateText(link.lastSeen)}</DetailRow>
+      </DetailSection>
 
       {extraEntries.length > 0 && (
-        <Section title="All exported columns">
+        <DetailSection title="All exported columns">
           <details className="text-sm">
             <summary className="cursor-pointer text-xs text-muted-foreground hover:text-foreground">
               {extraEntries.length} more column{extraEntries.length === 1 ? "" : "s"} from the export
@@ -343,23 +411,10 @@ function LinkDetail({ link, siblings }: { link: LinkEntity; siblings: LinkEntity
               ))}
             </dl>
           </details>
-        </Section>
+        </DetailSection>
       )}
     </>
   );
-}
-
-/** Format a checked-at timestamp (epoch ms) as a short local date. */
-function checkedAtLabel(checkedAt: number): string {
-  return new Date(checkedAt).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
-}
-
-/** "3 days ago" / "today" — the unit a re-check decision is actually made in. */
-function agoLabel(ms: number): string {
-  const days = Math.floor((Date.now() - ms) / 86_400_000);
-  if (days <= 0) return "today";
-  if (days === 1) return "1 day ago";
-  return `${days} days ago`;
 }
 
 /**
@@ -390,18 +445,37 @@ function MetricRow({
   onReuse: () => void;
   onCheck: () => void;
 }) {
-  const cost = units > 0 ? `${units} units` : "free";
+  // A paid check (Ahrefs units) asks first and says what it costs; the free one just runs.
+  const cost = units > 0 ? `${units} units` : undefined;
   // For the free DR endpoint there is no saving to claim — both paths cost
   // nothing — so the reason to prefer reuse is that the number is already known.
-  const reuseWhy = units > 0 ? "reusing it costs nothing" : "no need to ask again";
+  const reuseWhy = units > 0 ? "using it costs nothing" : "no need to ask again";
+  const check = (name: string, variant: "outline" | "ghost") =>
+    cost ? (
+      <ConfirmCost
+        label={busy === "check" ? "Checking…" : name}
+        cost={busy === "check" ? undefined : cost}
+        variant={variant}
+        size="sm"
+        busy={busy === "check"}
+        disabled={disabled}
+        title={`${name} ${label} with a new Ahrefs call`}
+        onConfirm={onCheck}
+      />
+    ) : (
+      <Button variant={variant} size="sm" onClick={onCheck} disabled={disabled} aria-busy={busy === "check"} title={`${name} ${label}`}>
+        {busy === "check" && <Loader2 className="animate-spin" aria-hidden />}
+        {busy === "check" ? "Checking…" : `${name} · free`}
+      </Button>
+    );
   return (
-    <div className="flex items-start justify-between gap-3">
+    <div className="flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0">
         <div className="text-xs font-medium text-muted-foreground">{label}</div>
         {body}
         {fresh && checkedAt != null && (
-          <div className="text-[11px] text-emerald-700">
-            Checked {agoLabel(checkedAt)} — already on file, {reuseWhy}.
+          <div className="text-xs text-good">
+            Checked {fmtAgo(checkedAt)}. Already on file, {reuseWhy}.
           </div>
         )}
       </div>
@@ -413,36 +487,16 @@ function MetricRow({
               size="sm"
               onClick={onReuse}
               disabled={disabled}
-              aria-label={`Reuse the ${label} already on file — 0 units`}
+              aria-label={`Use the ${label} already on file`}
               aria-busy={busy === "reuse"}
             >
-              {busy === "reuse" && <Loader2 className="h-4 w-4 animate-spin" />}
-              {busy === "reuse" ? "Working…" : "Reuse (0 units)"}
+              {busy === "reuse" && <Loader2 className="animate-spin" aria-hidden />}
+              {busy === "reuse" ? "Working…" : "Use saved result"}
             </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={onCheck}
-              disabled={disabled}
-              aria-label={`Re-check ${label} with a new Ahrefs call — ${cost}`}
-              aria-busy={busy === "check"}
-            >
-              {busy === "check" && <Loader2 className="h-4 w-4 animate-spin" />}
-              {busy === "check" ? "Checking…" : `Re-check (${cost})`}
-            </Button>
+            {check("Check again", "ghost")}
           </>
         ) : (
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={onCheck}
-            disabled={disabled}
-            aria-label={`Check ${label} — ${cost}`}
-            aria-busy={busy != null}
-          >
-            {busy && <Loader2 className="h-4 w-4 animate-spin" />}
-            {busy ? "Checking…" : `Check (${cost})`}
-          </Button>
+          check("Check", "outline")
         )}
       </div>
     </div>
@@ -508,19 +562,19 @@ function LiveAhrefsSection({ domain }: { domain: DomainEntity }) {
   const loading = metrics === undefined;
 
   return (
-    <Section title="Live Ahrefs data">
+    <DetailSection title="Live Ahrefs data">
       <div className="space-y-3">
         <MetricRow
           label="Domain Rating"
           body={
             drFree?.error ? (
-              <div className="truncate text-xs text-amber-700" title={drFree.error}>
+              <div className="truncate text-xs text-warning" title={drFree.error}>
                 Check failed
               </div>
             ) : drFree?.domainRating != null ? (
               <div className="text-sm">
                 {drFree.domainRating}{" "}
-                <span className="text-xs text-muted-foreground">· {checkedAtLabel(drFree.checkedAt)}</span>
+                <span className="text-xs text-muted-foreground">· {fmtDate(drFree.checkedAt)}</span>
               </div>
             ) : (
               <div className="text-xs text-muted-foreground">Not checked yet</div>
@@ -539,7 +593,7 @@ function LiveAhrefsSection({ domain }: { domain: DomainEntity }) {
           label="Organic traffic"
           body={
             traffic?.error ? (
-              <div className="truncate text-xs text-amber-700" title={traffic.error}>
+              <div className="truncate text-xs text-warning" title={traffic.error}>
                 Check failed
               </div>
             ) : traffic?.orgTraffic != null ? (
@@ -548,7 +602,7 @@ function LiveAhrefsSection({ domain }: { domain: DomainEntity }) {
                 {traffic.orgKeywords != null && (
                   <span className="text-xs text-muted-foreground"> · {fmtInt(traffic.orgKeywords)} keywords</span>
                 )}
-                <span className="block text-xs text-muted-foreground">{checkedAtLabel(traffic.checkedAt)}</span>
+                <span className="block text-xs text-muted-foreground">{fmtDate(traffic.checkedAt)}</span>
               </div>
             ) : (
               <div className="text-xs text-muted-foreground">Not checked yet</div>
@@ -563,18 +617,14 @@ function LiveAhrefsSection({ domain }: { domain: DomainEntity }) {
           onCheck={() => void run("traffic", true)}
         />
 
-        {note && (
-          <p role="status" className="text-xs text-emerald-700">
-            {note}
-          </p>
-        )}
+        {note && <Note tone="good">{note}</Note>}
         {error && (
-          <p role="alert" className="text-xs text-amber-700">
-            {error}
-          </p>
+          <Note tone="warning">
+            <span title={error}>The check didn't finish. Try again.</span>
+          </Note>
         )}
       </div>
-    </Section>
+    </DetailSection>
   );
 }
 
@@ -593,21 +643,21 @@ function AddLinksBox({ host }: { host: string }) {
   const [open, setOpen] = React.useState(false);
   const [text, setText] = React.useState("");
   const [busy, setBusy] = React.useState(false);
-  const [note, setNote] = React.useState("");
+  const [note, setNote] = React.useState<{ tone: "good" | "bad"; text: string; raw?: string } | null>(null);
 
   async function save() {
     if (!projectId || !text.trim()) return;
     setBusy(true);
-    setNote("");
+    setNote(null);
     try {
       const r = await addManualLinks(projectId, text);
       const bits = [`${r.added} added`];
       if (r.alreadyPresent) bits.push(`${r.alreadyPresent} already here`);
       if (r.rejected.length) bits.push(`${r.rejected.length} not a URL`);
-      setNote(bits.join(" · "));
+      setNote({ tone: "good", text: bits.join(" · ") });
       if (r.added) setText("");
     } catch (e) {
-      setNote(e instanceof Error ? e.message : "Could not add those.");
+      setNote({ tone: "bad", text: "Couldn't add those. Check the links and try again.", raw: e instanceof Error ? e.message : String(e) });
     } finally {
       setBusy(false);
     }
@@ -615,34 +665,37 @@ function AddLinksBox({ host }: { host: string }) {
 
   if (!open) {
     return (
-      <Button variant="outline" size="sm" className="mt-2 w-full" onClick={() => setOpen(true)}>
-        <Plus className="mr-1 h-3.5 w-3.5" />
+      <Button variant="outline" size="sm" className="w-full" onClick={() => setOpen(true)}>
+        <Plus aria-hidden />
         Add links
       </Button>
     );
   }
 
   return (
-    <div className="mt-2 space-y-2 rounded-lg border p-2">
-      <textarea
+    <div className="space-y-2">
+      <Textarea
         value={text}
         onChange={(e) => setText(e.target.value)}
         rows={3}
         spellCheck={false}
-        placeholder={`One URL per line — e.g. https://${host}/your-listing`}
-        className="w-full resize-y rounded-md border bg-background px-2 py-1.5 text-xs outline-none focus:ring-1 focus:ring-ring"
+        aria-label={`Links from ${host}, one per line`}
+        className="font-mono text-xs"
+        placeholder={`One URL per line, like https://${host}/your-listing`}
       />
-      <div className="flex items-center justify-between gap-2">
-        <span className="truncate text-xs text-muted-foreground">{note}</span>
-        <div className="flex shrink-0 items-center gap-2">
-          <Button variant="ghost" size="sm" onClick={() => setOpen(false)}>
-            Close
-          </Button>
-          <Button size="sm" disabled={busy || !text.trim()} onClick={save}>
-            {busy && <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />}
-            Add
-          </Button>
-        </div>
+      {note && (
+        <Note tone={note.tone}>
+          <span title={note.raw}>{note.text}</span>
+        </Note>
+      )}
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <Button variant="ghost" size="sm" onClick={() => setOpen(false)}>
+          Close
+        </Button>
+        <Button size="sm" disabled={busy || !text.trim()} onClick={() => void save()}>
+          {busy && <Loader2 className="animate-spin" aria-hidden />}
+          Add
+        </Button>
       </div>
     </div>
   );
@@ -675,9 +728,8 @@ function DomainDetail({ domain, links }: { domain: DomainEntity; links: LinkEnti
     <>
       {/* Sending a domain somewhere actionable was the missing step: the links
           table could queue a URL, but "claim this listing" had nowhere to go. */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-3 py-2">
-        <span className="text-xs text-muted-foreground">Track work for this domain</span>
-        <div className="flex items-center gap-2">
+      <DetailSection title="Track work for this domain">
+        <div className="flex flex-wrap items-center gap-2">
           <AddToSourcesButton
             domainKey={domain.domainKey}
             host={host}
@@ -685,25 +737,25 @@ function DomainDetail({ domain, links }: { domain: DomainEntity; links: LinkEnti
           />
           <AddDomainWorkButton host={host} />
         </div>
-      </div>
+      </DetailSection>
       <LiveAhrefsSection domain={domain} />
 
-      <Section title="Presence">
+      <DetailSection title="Presence">
         <div className="flex items-center justify-between">
           <ToolChips gsc={domain.inGsc ? "domain" : "none"} inAhrefs={domain.inAhrefs} inSemrush={domain.inSemrush} inMangools={domain.inMangools} inDataforseo={domain.inDataforseo} />
           <ClassificationBadge bucket={domain.bucket} gsc={domain.inGsc ? "domain" : "none"} />
         </div>
-      </Section>
+      </DetailSection>
 
-      <Section title="Counts">
-        <Field label="Total links">{fmtInt(domain.linkCount)}</Field>
-        <Field label="Dofollow">{fmtInt(domain.followedLinkCount)}</Field>
-        <Field label="Nofollow">{fmtInt(domain.nofollowLinkCount)}</Field>
-        <Field label="Best DR">{num(domain.bestDomainRating)}</Field>
-        <Field label="Best AS">{num(domain.bestAscore)}</Field>
-      </Section>
+      <DetailSection title="Counts">
+        <DetailRow label="Total links">{fmtInt(domain.linkCount)}</DetailRow>
+        <DetailRow label="Dofollow">{fmtInt(domain.followedLinkCount)}</DetailRow>
+        <DetailRow label="Nofollow">{fmtInt(domain.nofollowLinkCount)}</DetailRow>
+        <DetailRow label="Best DR">{num(domain.bestDomainRating)}</DetailRow>
+        <DetailRow label="Best AS">{num(domain.bestAscore)}</DetailRow>
+      </DetailSection>
 
-      <Section title={`Links (${fmtInt(links.length)})`}>
+      <DetailSection title={`Links (${fmtInt(links.length)})`}>
         {links.length === 0 ? (
           <p className="text-sm text-muted-foreground">No reconciled links under this domain.</p>
         ) : (
@@ -742,22 +794,23 @@ function DomainDetail({ domain, links }: { domain: DomainEntity; links: LinkEnti
                       with thirteen city pages is arbitrary. Clicking the pin
                       again removes it and hands the choice back to the
                       derivation, so this never silently freezes a stale URL. */}
-                  <button
+                  <Button
                     type="button"
+                    variant="ghost"
+                    size="icon"
+                    className={cn("h-8 w-8 shrink-0", pinnedUrl === l.displayUrl ? "text-primary" : "text-muted-foreground")}
                     onClick={() => void togglePin(l.displayUrl)}
                     disabled={!l.displayUrl}
+                    aria-pressed={pinnedUrl === l.displayUrl}
+                    aria-label="Open this one from the domain row"
                     title={
                       pinnedUrl === l.displayUrl
                         ? "Opens from the domain row — click to unpin"
                         : "Open this one from the domain row"
                     }
-                    className={
-                      "shrink-0 rounded p-1 hover:bg-muted disabled:opacity-40 " +
-                      (pinnedUrl === l.displayUrl ? "text-primary" : "text-muted-foreground")
-                    }
                   >
-                    <Pin className={"h-3.5 w-3.5" + (pinnedUrl === l.displayUrl ? " fill-current" : "")} />
-                  </button>
+                    <Pin className={cn(pinnedUrl === l.displayUrl && "fill-current")} aria-hidden />
+                  </Button>
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   <ToolChips gsc={l.gsc} inAhrefs={l.inAhrefs} inSemrush={l.inSemrush} inMangools={l.inMangools} inDataforseo={l.inDataforseo} />
@@ -779,7 +832,7 @@ function DomainDetail({ domain, links }: { domain: DomainEntity; links: LinkEnti
           </ul>
         )}
         <AddLinksBox host={host} />
-      </Section>
+      </DetailSection>
     </>
   );
 }
@@ -806,7 +859,7 @@ export function DetailSheet({
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent width="max-w-lg">
-        <div className="border-b px-6 py-4 pr-12">
+        <div className="border-b p-4 pr-12">
           <h3 className="truncate text-base font-semibold" title={title}>
             {title}
           </h3>

@@ -23,14 +23,27 @@ import { LINKS_TO_PAGE_FILTER } from "./openLinksToPage";
 import { DataTable, type ColumnMetaRL } from "@/components/DataTable";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Chip, type ChipProps } from "@/components/ui/chip";
+import { CheckRow } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Note } from "@/components/ui/note";
+import { PhoneCards } from "@/components/ui/phone-cards";
+import { Section } from "@/components/ui/section";
 import { Segmented } from "@/components/ui/segmented";
-import { cn, fmtInt } from "@/lib/utils";
+import { StatCard, StatGrid } from "@/components/ui/stat-card";
+import { TableFrame } from "@/components/ui/table-frame";
+import { SearchInput } from "@/components/ui/toolbar";
+import { COL_W, TABLE_MEDIA } from "@/lib/ui/sizes";
+import { fmtDate } from "@/lib/ui/format";
+import { useMediaQuery } from "@/lib/useMediaQuery";
+import { cn, fmtInt, fmtPct } from "@/lib/utils";
 import { DomainRatingCell, RelBadge, ToolChips } from "./badges";
 import { TYPE_COLOR, useClassifier, useReportLinks, type ReportLink } from "./Anchors";
 import { StackedBar } from "@/components/charts/BarTip";
 
 type Row = PageLink<ReportLink>;
+type TopPage = ReturnType<typeof linkedPages>[number];
 const FILTER_KEY = LINKS_TO_PAGE_FILTER;
 
 const pathOf = (url: string) => url.replace(/^(https?:\/\/)?[^/]+/i, "") || "/";
@@ -54,6 +67,7 @@ export function PageLinks({ projectId }: { projectId: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [saved.page]);
 
+  const wide = useMediaQuery(TABLE_MEDIA);
   const all = useReportLinks(projectId);
   const { classify, ready } = useClassifier(projectId);
   const project = useLiveQuery(() => db.project.get(projectId), [projectId]);
@@ -90,13 +104,19 @@ export function PageLinks({ projectId }: { projectId: string }) {
     save({ page: v });
   }
 
-  if (!all || !ready) return <div className="p-6 text-sm text-muted-foreground">Reading links…</div>;
+  if (!all || !ready) {
+    return (
+      <TableFrame rows={0} loading>
+        {null}
+      </TableFrame>
+    );
+  }
   if (all.length === 0) {
     return <EmptyState icon={Info} title="No backlinks yet" description="Import an Ahrefs, Semrush, Mangools or Search Console links export (or pull DataForSEO) to see the links to each page." />;
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-3 overflow-y-auto scrollbar-thin">
+    <div className="space-y-3">
       <form
         className="flex flex-wrap items-center gap-2"
         onSubmit={(e) => {
@@ -105,7 +125,7 @@ export function PageLinks({ projectId }: { projectId: string }) {
         }}
       >
         <div className="relative min-w-[16rem] flex-1">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
           <Input
             value={text}
             onChange={(e) => setText(e.target.value)}
@@ -117,7 +137,7 @@ export function PageLinks({ projectId }: { projectId: string }) {
           <datalist id="page-links-suggestions">
             {suggestions.slice(0, 200).map((s) => (
               <option key={s.pageKey} value={s.url}>
-                {`${s.domains} domains · ${s.links} links`}
+                {`${s.domains} sites · ${s.links} links`}
               </option>
             ))}
           </datalist>
@@ -126,62 +146,93 @@ export function PageLinks({ projectId }: { projectId: string }) {
           Show links
         </Button>
         {page && (
-          <Button type="button" variant="ghost" onClick={() => go("")} aria-label="Clear the page">
-            <X className="h-4 w-4" />
+          <Button type="button" variant="ghost" size="icon" onClick={() => go("")} aria-label="Clear the page" title="Clear the page">
+            <X />
           </Button>
         )}
-        <label className="flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap text-sm text-muted-foreground">
-          <input type="checkbox" className="h-4 w-4 accent-primary" checked={includeSpam} onChange={(e) => save({ includeSpam: e.target.checked })} />
-          Include spam
-        </label>
+        <CheckRow checked={includeSpam} onChange={(v) => save({ includeSpam: v })} label="Include spam" className="shrink-0 whitespace-nowrap" />
       </form>
 
       {!page ? (
-        <TopPages pages={suggestions} onPick={go} />
+        <TopPages pages={suggestions} onPick={go} wide={wide} />
       ) : !pageKey ? (
-        <p className="rounded-lg border bg-card p-4 text-sm text-amber-700">
+        <Note tone="warning">
           {page.startsWith("/") && !site ? "A path needs the client's domain, and this client has none set. Paste the full URL instead." : `"${page}" is not a web address RankLens can read.`}
-        </p>
+        </Note>
       ) : result ? (
-        <PageResult result={result} view={view} onView={(v) => save({ view: v })} gscAsOf={gscTargets?.asOf} onOpen={go} />
+        <PageResult result={result} view={view} onView={(v) => save({ view: v })} gscAsOf={gscTargets?.asOf} onOpen={go} wide={wide} />
       ) : (
-        <p className="text-sm text-muted-foreground">Reading links…</p>
+        <div className="h-24 animate-pulse rounded-xl bg-muted" role="status" aria-label="Loading" />
       )}
     </div>
   );
 }
 
-function TopPages({ pages, onPick }: { pages: ReturnType<typeof linkedPages>; onPick: (url: string) => void }) {
-  if (!pages.length) return <p className="text-sm text-muted-foreground">No links name a target page yet (domain-level exports do not).</p>;
-  return (
-    <div className="rounded-xl border bg-card p-4 shadow-soft">
-      <h3 className="text-sm font-semibold">Most-linked pages</h3>
-      <p className="mt-0.5 text-xs text-muted-foreground">Pick one, or paste any URL above: a page with no links says so.</p>
-      <ul className="mt-2 divide-y">
-        {pages.slice(0, 12).map((p) => (
-          <li key={p.pageKey}>
-            <button type="button" onClick={() => onPick(p.url)} className="flex w-full items-center justify-between gap-3 py-1.5 text-left text-sm hover:text-primary">
-              <span className="min-w-0 truncate" title={p.url}>
-                {pathOf(p.url)}
-              </span>
-              <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                {fmtInt(p.domains)} domains · {fmtInt(p.links)} links
-                {p.viaRedirect ? ` · ${fmtInt(p.viaRedirect)} via redirect` : ""}
-              </span>
-            </button>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
+const TOP_COLUMNS: ColumnDef<TopPage, unknown>[] = [
+  {
+    id: "page",
+    header: "Page",
+    accessorFn: (p) => pathOf(p.url),
+    size: COL_W.primary,
+    cell: ({ row }) => (
+      <span className="block truncate" title={row.original.url}>
+        {pathOf(row.original.url)}
+      </span>
+    ),
+    meta: { label: "Page" } satisfies ColumnMetaRL,
+  },
+  { id: "sites", header: "Linking sites", accessorFn: (p) => p.domains, size: COL_W.number, cell: ({ getValue }) => fmtInt(getValue() as number), meta: { label: "Linking sites", align: "right" } satisfies ColumnMetaRL },
+  { id: "links", header: "Links", accessorFn: (p) => p.links, size: COL_W.narrow, cell: ({ getValue }) => fmtInt(getValue() as number), meta: { label: "Links", align: "right" } satisfies ColumnMetaRL },
+  {
+    id: "via",
+    header: "Via redirect",
+    accessorFn: (p) => p.viaRedirect,
+    size: COL_W.number,
+    cell: ({ getValue }) => ((getValue() as number) ? fmtInt(getValue() as number) : "—"),
+    meta: { label: "Via redirect", align: "right" } satisfies ColumnMetaRL,
+  },
+];
 
-function Stat({ label, value, hint, tone }: { label: string; value: React.ReactNode; hint?: string; tone?: "warn" }) {
+function TopPages({ pages, onPick, wide }: { pages: TopPage[]; onPick: (url: string) => void; wide: boolean }) {
+  if (!pages.length) return <p className="text-sm text-muted-foreground">No links name a target page yet (domain-level exports do not).</p>;
+  const shown = pages.slice(0, 12);
   return (
-    <div className="rounded-lg border bg-card p-3" title={hint}>
-      <div className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{label}</div>
-      <div className={cn("mt-0.5 text-xl font-semibold tabular-nums", tone === "warn" && "text-amber-700 dark:text-amber-400")}>{value}</div>
-    </div>
+    <Section title="Most-linked pages" description="Pick one, or paste any URL above: a page with no links says so.">
+      {wide ? (
+        <>
+          <TableFrame rows={shown.length} density="compact">
+            <DataTable<TopPage>
+              data={shown}
+              columns={TOP_COLUMNS}
+              getRowId={(p) => p.pageKey}
+              searchText={(p) => p.url}
+              searchPlaceholder="Search pages…"
+              exportName="ranklens-most-linked-pages"
+              density="compact"
+              onRowClick={(p) => onPick(p.url)}
+            />
+          </TableFrame>
+          <p className="text-xs text-muted-foreground">Click a row to see its links.</p>
+        </>
+      ) : (
+        <PhoneCards
+          rows={shown}
+          getId={(p) => p.pageKey}
+          title={(p) => (
+            <span className="block truncate font-medium" title={p.url}>
+              {pathOf(p.url)}
+            </span>
+          )}
+          stats={(p) => [
+            { label: "Linking sites", value: <span className="tabular-nums">{fmtInt(p.domains)}</span> },
+            { label: "Links", value: <span className="tabular-nums">{fmtInt(p.links)}</span> },
+            { label: "Via redirect", value: p.viaRedirect ? <span className="tabular-nums">{fmtInt(p.viaRedirect)}</span> : null },
+          ]}
+          onOpen={(p) => onPick(p.url)}
+          openLabel="See the links"
+        />
+      )}
+    </Section>
   );
 }
 
@@ -191,34 +242,42 @@ function PageResult({
   onView,
   gscAsOf,
   onOpen,
+  wide,
 }: {
   result: ReturnType<typeof linksToPage<ReportLink>>;
   view: "domains" | "links";
   onView: (v: "domains" | "links") => void;
   gscAsOf?: string;
   onOpen: (page: string) => void;
+  wide: boolean;
 }) {
   const s = result.summary;
   const url = hrefOf(result.pageKey);
+  const [cardSearch, setCardSearch] = React.useState("");
+  const q = cardSearch.trim().toLowerCase();
+  const domainCards = q ? result.domains.filter((d) => `${d.domain} ${d.anchors.join(" ")}`.toLowerCase().includes(q)) : result.domains;
+  const linkCards = q ? result.links.filter((l) => `${l.displayUrl} ${l.anchor ?? ""}`.toLowerCase().includes(q)) : result.links;
   return (
     <>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <a href={url} target="_blank" rel="noreferrer" className="inline-flex min-w-0 items-center gap-1.5 text-base font-semibold [overflow-wrap:anywhere] hover:underline">
-          {result.pageKey} <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+          {result.pageKey} <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden />
         </a>
         {s.quarantinedHidden > 0 && <span className="text-xs text-muted-foreground">{fmtInt(s.quarantinedHidden)} spam links hidden</span>}
       </div>
 
       {result.redirectsTo && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
-          <span className="min-w-0">
-            This URL redirects to <span className="break-all font-medium">{result.redirectsTo.key}</span>
-            {result.redirectsTo.status ? ` (ends ${result.redirectsTo.status})` : ""}, so the links below now count for that page.
-          </span>
-          <Button size="sm" variant="outline" onClick={() => onOpen(result.redirectsTo!.url)}>
-            Open that page
-          </Button>
-        </div>
+        <Note
+          tone="warning"
+          actions={
+            <Button size="sm" variant="outline" onClick={() => onOpen(result.redirectsTo!.url)}>
+              Open that page
+            </Button>
+          }
+        >
+          This URL redirects to <span className="font-medium [overflow-wrap:anywhere]">{result.redirectsTo.key}</span>
+          {result.redirectsTo.status ? ` (ends ${result.redirectsTo.status})` : ""}, so the links below now count for that page.
+        </Note>
       )}
 
       {s.links === 0 ? (
@@ -229,34 +288,41 @@ function PageResult({
         />
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
-            <Stat label="Referring domains" value={fmtInt(s.referringDomains)} />
-            <Stat label="Links" value={fmtInt(s.links)} />
-            <Stat label="Dofollow domains" value={fmtInt(s.dofollowDomains)} hint={`${fmtInt(s.dofollowLinks)} dofollow links`} />
-            <Stat label="New, 90 days" value={fmtInt(s.newLast90Days)} hint="First seen in the last 90 days" />
-            <Stat label="Lost" value={fmtInt(s.lost)} tone={s.lost ? "warn" : undefined} hint={`Checked and gone. ${fmtInt(s.reportedLost)} more reported lost by a crawler.`} />
-            <Stat
+          <StatGrid cols={3}>
+            <StatCard label="Linking sites" value={fmtInt(s.referringDomains)} />
+            <StatCard label="Links" value={fmtInt(s.links)} />
+            <StatCard label="Sites that follow" value={fmtInt(s.dofollowDomains)} meta={`${fmtInt(s.dofollowLinks)} followed links`} title={`${fmtInt(s.dofollowLinks)} followed links`} />
+            <StatCard label="New in 90 days" value={fmtInt(s.newLast90Days)} meta="first seen in that time" />
+            <StatCard
+              label="Lost"
+              value={fmtInt(s.lost)}
+              tone={s.lost ? "warning" : "neutral"}
+              meta="checked and gone"
+              title={`Checked and gone. ${fmtInt(s.reportedLost)} more reported lost by a crawler.`}
+            />
+            <StatCard
               label="Google counts"
               value={s.gscIncomingLinks == null ? "—" : fmtInt(s.gscIncomingLinks)}
-              hint={s.gscIncomingLinks == null ? "Import Search Console's Top target pages export to see Google's own count." : `Incoming links in Search Console's Top target pages${gscAsOf ? `, as of ${gscAsOf}` : ""}`}
+              meta={s.gscIncomingLinks == null ? "import Top target pages to see it" : `in Search Console${gscAsOf ? `, ${fmtDate(gscAsOf)}` : ""}`}
+              title={s.gscIncomingLinks == null ? "Import Search Console's Top target pages export to see Google's own count." : `Incoming links in Search Console's Top target pages${gscAsOf ? `, as of ${fmtDate(gscAsOf)}` : ""}`}
             />
-          </div>
+          </StatGrid>
 
           {result.otherForms.length > 0 && (
-            <div className="rounded-lg border bg-card p-3 text-xs">
-              <p className="font-medium">Also counted as this page</p>
-              <ul className="mt-1 space-y-0.5 text-muted-foreground">
+            <Card className="space-y-2 p-4">
+              <h3 className="text-sm font-semibold">Also counted as this page</h3>
+              <ul className="space-y-1 text-xs text-muted-foreground">
                 {result.otherForms.slice(0, 8).map((f) => (
                   <li key={f.url} className="flex flex-wrap items-center gap-1.5">
-                    <span className="break-all">{f.url}</span>
-                    <ArrowRight className="h-3 w-3 shrink-0" />
+                    <span className="[overflow-wrap:anywhere]">{f.url}</span>
+                    <ArrowRight className="h-3 w-3 shrink-0" aria-hidden />
                     <span>
                       {f.match === "redirect" ? `redirects here${f.redirectStatus ? ` (ends ${f.redirectStatus})` : ""}` : "same page, written differently"} · {fmtInt(f.links)} link{f.links === 1 ? "" : "s"}
                     </span>
                   </li>
                 ))}
               </ul>
-            </div>
+            </Card>
           )}
 
           {result.anchors && <AnchorBar profile={result.anchors} />}
@@ -265,31 +331,82 @@ function PageResult({
 
       {result.planned.length > 0 && <Planned items={result.planned} />}
 
-      {s.links > 0 && (
-        <div className="min-h-[20rem] flex-1">
-          {view === "domains" ? (
-            <DataTable<PageDomain>
-              data={result.domains}
-              columns={DOMAIN_COLUMNS}
-              getRowId={(d) => d.domain}
-              searchText={(d) => `${d.domain} ${d.anchors.join(" ")}`}
-              searchPlaceholder="Search domains or anchors…"
-              exportName="ranklens-links-to-page-domains"
-              toolbarLeft={<ViewSwitch view={view} onView={onView} />}
-            />
-          ) : (
-            <DataTable<Row>
-              data={result.links}
-              columns={LINK_COLUMNS}
-              getRowId={(l) => `${l.sourceUrlKey} ${l.targetUrlKey}`}
-              searchText={(l) => `${l.displayUrl} ${l.anchor ?? ""}`}
-              searchPlaceholder="Search linking pages or anchors…"
-              exportName="ranklens-links-to-page"
-              toolbarLeft={<ViewSwitch view={view} onView={onView} />}
-            />
-          )}
-        </div>
-      )}
+      {s.links > 0 &&
+        (wide ? (
+          <>
+            {/* Sized to the rows (up to 12), so a few links do not sit in a tall empty box. */}
+            <TableFrame rows={view === "domains" ? result.domains.length : result.links.length} density={view === "domains" ? "standard" : "twoLine"}>
+              {view === "domains" ? (
+                <DataTable<PageDomain>
+                  data={result.domains}
+                  columns={DOMAIN_COLUMNS}
+                  getRowId={(d) => d.domain}
+                  searchText={(d) => `${d.domain} ${d.anchors.join(" ")}`}
+                  searchPlaceholder="Search sites or anchors…"
+                  exportName="ranklens-links-to-page-domains"
+                  density="standard"
+                  toolbarLeft={<ViewSwitch view={view} onView={onView} />}
+                />
+              ) : (
+                <DataTable<Row>
+                  data={result.links}
+                  columns={LINK_COLUMNS}
+                  getRowId={(l) => `${l.sourceUrlKey} ${l.targetUrlKey}`}
+                  searchText={(l) => `${l.displayUrl} ${l.anchor ?? ""}`}
+                  searchPlaceholder="Search linking pages or anchors…"
+                  exportName="ranklens-links-to-page"
+                  density="twoLine"
+                  toolbarLeft={<ViewSwitch view={view} onView={onView} />}
+                />
+              )}
+            </TableFrame>
+          </>
+        ) : (
+          <div className="space-y-2">
+            <ViewSwitch view={view} onView={onView} />
+            <SearchInput value={cardSearch} onChange={setCardSearch} placeholder={view === "domains" ? "Search sites or anchors…" : "Search linking pages or anchors…"} className="sm:max-w-none" />
+            {view === "domains" ? (
+              <PhoneCards
+                rows={domainCards}
+                getId={(d) => d.domain}
+                title={(d) => (
+                  <a href={hrefOf(d.domain)} target="_blank" rel="noreferrer" className="block truncate font-medium text-primary hover:underline" title={d.domain}>
+                    {d.domain}
+                  </a>
+                )}
+                stats={(d) => [
+                  { label: "Domain rating", value: d.bestDr == null ? "—" : <span className="tabular-nums">{d.bestDr}</span> },
+                  { label: "Links", value: <span className="tabular-nums">{fmtInt(d.links)}</span> },
+                  { label: "Followed", value: <span className="tabular-nums">{fmtInt(d.dofollow)}</span> },
+                  { label: "First seen", value: fmtDate(d.firstSeen) },
+                  { label: "Status", value: <DomainStatus d={d} /> },
+                  { label: "Anchors", value: <span className="block truncate" title={d.anchors.join(" · ")}>{d.anchors.join(" · ") || "—"}</span> },
+                ]}
+                empty="No site matches."
+              />
+            ) : (
+              <PhoneCards
+                rows={linkCards}
+                getId={(l) => `${l.sourceUrlKey} ${l.targetUrlKey}`}
+                title={(l) => (
+                  <a href={hrefOf(l.displayUrl)} target="_blank" rel="noreferrer" className="block truncate font-medium text-primary hover:underline" title={l.referringTitle ?? l.displayUrl}>
+                    {l.displayUrl}
+                  </a>
+                )}
+                stats={(l) => [
+                  { label: "Anchor", value: l.anchor ? <span className="block truncate" title={l.anchor}>{l.anchor}</span> : <span className="italic text-muted-foreground">(no text)</span> },
+                  { label: "Domain rating", value: l.domainRating == null ? "—" : <span className="tabular-nums">{l.domainRating}</span> },
+                  { label: "Link type", value: <RelBadge nofollow={l.nofollow} ugc={l.ugc} sponsored={l.sponsored} mixed={l.relDisagreement} /> },
+                  { label: "Found by", value: <ToolChips gsc={l.gsc} inAhrefs={l.inAhrefs} inSemrush={l.inSemrush} inMangools={l.inMangools} inDataforseo={l.inDataforseo} /> },
+                  { label: "First seen", value: fmtDate(l.firstSeen) },
+                  { label: "Reaches it", value: MATCH_LABEL[l.match] },
+                  { label: "Status", value: <LinkStatus l={l} /> },
+                ]}
+                empty="No link matches."
+              />
+            )}
+          </div>
+        ))}
     </>
   );
 }
@@ -298,7 +415,7 @@ function ViewSwitch({ view, onView }: { view: "domains" | "links"; onView: (v: "
   return (
     <Segmented
       options={[
-        { value: "domains", label: "By domain" },
+        { value: "domains", label: "By site" },
         { value: "links", label: "Every link" },
       ]}
       value={view}
@@ -310,91 +427,121 @@ function ViewSwitch({ view, onView }: { view: "domains" | "links"; onView: (v: "
 }
 
 function AnchorBar({ profile }: { profile: NonNullable<ReturnType<typeof linksToPage>["anchors"]> }) {
-  const pct = (n: number) => (profile.links ? (n / profile.links) * 100 : 0);
+  const pct = (n: number) => fmtPct(profile.links ? n / profile.links : 0, 0);
   const shown = ANCHOR_TYPES.filter(({ type }) => profile.byType[type].links > 0);
   return (
-    <div className="rounded-lg border bg-card p-3">
-      <p className="text-xs font-medium">Anchors to this page</p>
+    <Card className="space-y-2 p-4">
+      <h3 className="text-sm font-semibold">Anchors to this page</h3>
       <StackedBar
-        className="mt-2 flex h-2.5 w-full overflow-hidden rounded-full bg-muted"
+        className="flex h-2.5 w-full overflow-hidden rounded-full bg-muted"
         title="Anchors to this page"
         unit="link"
         total={profile.links}
-        segments={shown.map(({ type }) => ({ key: type, label: ANCHOR_LABEL[type], value: profile.byType[type].links, className: TYPE_COLOR[type], note: `${profile.byType[type].domains} domain${profile.byType[type].domains === 1 ? "" : "s"}` }))}
+        segments={shown.map(({ type }) => ({ key: type, label: ANCHOR_LABEL[type], value: profile.byType[type].links, className: TYPE_COLOR[type], note: `${profile.byType[type].domains} site${profile.byType[type].domains === 1 ? "" : "s"}` }))}
       />
-      <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+      <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
         {shown.map(({ type, label }) => (
           <span key={type} className="inline-flex items-center gap-1.5">
-            <span className={cn("h-2 w-2 rounded-full", TYPE_COLOR[type])} />
-            {label} {pct(profile.byType[type].links).toFixed(0)}%
+            <span className={cn("h-2 w-2 rounded-full", TYPE_COLOR[type])} aria-hidden />
+            {label} {pct(profile.byType[type].links)}
           </span>
         ))}
       </div>
-    </div>
+    </Card>
   );
 }
 
-const PLAN_TONE: Record<string, string> = {
-  verified: "text-emerald-700 dark:text-emerald-400",
-  "wrong-target": "text-amber-700 dark:text-amber-400",
-  lost: "text-rose-700 dark:text-rose-400",
-  cancelled: "text-muted-foreground line-through",
+/** A planned link's status in plain words, as one quiet chip. */
+const PLAN_CHIP: Record<string, { label: string; variant: NonNullable<ChipProps["variant"]> }> = {
+  planned: { label: "Planned", variant: "neutral" },
+  ordered: { label: "Ordered", variant: "info" },
+  live: { label: "Live", variant: "good" },
+  verified: { label: "Verified", variant: "good" },
+  "wrong-target": { label: "Wrong page", variant: "warning" },
+  lost: { label: "Lost", variant: "bad" },
+  cancelled: { label: "Cancelled", variant: "neutral" },
 };
 
 function Planned({ items }: { items: ReturnType<typeof linksToPage>["planned"] }) {
   const { setView } = useAppState();
   return (
-    <div className="rounded-lg border bg-card p-3">
+    <Card className="space-y-2 p-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <p className="text-xs font-medium">Planned and bought links for this page ({items.length})</p>
-        <button type="button" onClick={() => setView("linkplan")} className="text-xs text-primary hover:underline">
+        <h3 className="text-sm font-semibold">Planned and bought links for this page ({items.length})</h3>
+        <Button type="button" variant="link" size="sm" className="h-auto p-0" onClick={() => setView("linkplan")}>
           Open the Link Plan
-        </button>
+        </Button>
       </div>
-      <ul className="mt-1 divide-y text-xs">
-        {items.slice(0, 12).map((p) => (
-          <li key={p.id} className="flex flex-wrap items-center justify-between gap-2 py-1">
-            <span className="min-w-0">
-              <span className="tabular-nums text-muted-foreground">{p.month}</span> · {p.vendorDomain ?? "no vendor yet"}
-              {p.anchorText ? ` · "${p.anchorText}"` : p.anchorType ? ` · ${p.anchorType}` : ""}
-            </span>
-            <span className={cn("shrink-0 font-medium", PLAN_TONE[p.status])}>{p.status}</span>
-          </li>
-        ))}
+      <ul className="divide-y text-sm">
+        {items.slice(0, 12).map((p) => {
+          const chip = PLAN_CHIP[p.status] ?? { label: p.status, variant: "neutral" as const };
+          return (
+            <li key={p.id} className="flex min-h-11 flex-wrap items-center justify-between gap-2 py-2">
+              <span className="min-w-0 [overflow-wrap:anywhere]">
+                <span className="tabular-nums text-muted-foreground">{p.month}</span> · {p.vendorDomain ?? "no vendor yet"}
+                {p.anchorText ? ` · "${p.anchorText}"` : p.anchorType ? ` · ${p.anchorType}` : ""}
+              </span>
+              <Chip variant={chip.variant}>{chip.label}</Chip>
+            </li>
+          );
+        })}
       </ul>
-    </div>
+    </Card>
   );
 }
 
 const meta = (m: ColumnMetaRL) => m;
 const MATCH_LABEL = { exact: "This URL", variant: "Another spelling", redirect: "Via redirect" } as const;
 
+/** One site's status for this page: lost, or how its links reach it. */
+function DomainStatus({ d }: { d: PageDomain }) {
+  return d.allLost ? <Chip variant="bad">Lost</Chip> : <span className="text-xs text-muted-foreground">{d.matches.map((m) => MATCH_LABEL[m]).join(", ")}</span>;
+}
+
+/** One link's status: lost, reported lost, live, or not checked: the same size and place in both tables. */
+function LinkStatus({ l }: { l: Row }) {
+  if (l.linkLive === "lost") return <Chip variant="bad">Lost</Chip>;
+  if (l.reportedLost) return <Chip variant="warning">Reported lost</Chip>;
+  if (l.linkLive === "live") return <Chip variant="good">Live</Chip>;
+  return <span className="text-xs text-muted-foreground">Not checked</span>;
+}
+
 const DOMAIN_COLUMNS: ColumnDef<PageDomain, unknown>[] = [
   {
     id: "domain",
-    header: "Referring domain",
+    header: "Linking site",
     accessorFn: (d) => d.domain,
-    size: 240,
+    size: COL_W.primary,
     cell: ({ row }) => (
-      <a href={hrefOf(row.original.domain)} target="_blank" rel="noreferrer" className="break-all hover:underline" onClick={(e) => e.stopPropagation()}>
+      <a href={hrefOf(row.original.domain)} target="_blank" rel="noreferrer" className="block truncate hover:underline" title={row.original.domain} onClick={(e) => e.stopPropagation()}>
         {row.original.domain}
       </a>
     ),
-    meta: meta({ label: "Referring domain" }),
+    meta: meta({ label: "Linking site" }),
   },
-  { id: "dr", header: "DR", accessorFn: (d) => d.bestDr ?? -1, size: 90, cell: ({ row }) => <DomainRatingCell value={row.original.bestDr ?? undefined} />, meta: meta({ label: "Best DR", align: "right" }) },
-  { id: "links", header: "Links", accessorFn: (d) => d.links, size: 70, cell: ({ getValue }) => fmtInt(getValue() as number), meta: meta({ label: "Links", align: "right" }) },
-  { id: "dofollow", header: "Dofollow", accessorFn: (d) => d.dofollow, size: 80, cell: ({ getValue }) => fmtInt(getValue() as number), meta: meta({ label: "Dofollow", align: "right" }) },
-  { id: "anchors", header: "Anchors", accessorFn: (d) => d.anchors.join(" · "), size: 260, cell: ({ row }) => <span className="line-clamp-2 break-words">{row.original.anchors.join(" · ") || "—"}</span>, meta: meta({ label: "Anchors" }) },
-  { id: "firstSeen", header: "First seen", accessorFn: (d) => d.firstSeen ?? "", size: 100, meta: meta({ label: "First seen" }) },
+  { id: "dr", header: "Domain rating", accessorFn: (d) => d.bestDr ?? -1, size: COL_W.number, cell: ({ row }) => <DomainRatingCell value={row.original.bestDr ?? undefined} />, meta: meta({ label: "Best domain rating", align: "right" }) },
+  { id: "links", header: "Links", accessorFn: (d) => d.links, size: COL_W.narrow, cell: ({ getValue }) => fmtInt(getValue() as number), meta: meta({ label: "Links", align: "right" }) },
+  { id: "dofollow", header: "Followed", accessorFn: (d) => d.dofollow, size: COL_W.narrow, cell: ({ getValue }) => fmtInt(getValue() as number), meta: meta({ label: "Followed links", align: "right" }) },
+  {
+    id: "anchors",
+    header: "Anchors",
+    accessorFn: (d) => d.anchors.join(" · "),
+    size: COL_W.text,
+    cell: ({ row }) => (
+      <span className="block truncate" title={row.original.anchors.join(" · ")}>
+        {row.original.anchors.join(" · ") || "—"}
+      </span>
+    ),
+    meta: meta({ label: "Anchors" }),
+  },
+  { id: "firstSeen", header: "First seen", accessorFn: (d) => d.firstSeen ?? "", size: COL_W.number, cell: ({ row }) => fmtDate(row.original.firstSeen), meta: meta({ label: "First seen", align: "right", exportValue: (d: PageDomain) => d.firstSeen ?? "" }) },
   {
     id: "state",
-    header: "State",
+    header: "Status",
     accessorFn: (d) => (d.allLost ? "lost" : d.matches.map((m) => MATCH_LABEL[m]).join(", ")),
-    size: 150,
-    cell: ({ row }) =>
-      row.original.allLost ? <span className="text-rose-700 dark:text-rose-400">Lost</span> : <span className="text-xs text-muted-foreground">{row.original.matches.map((m) => MATCH_LABEL[m]).join(", ")}</span>,
-    meta: meta({ label: "State" }),
+    size: COL_W.status,
+    cell: ({ row }) => <DomainStatus d={row.original} />,
+    meta: meta({ label: "Status" }),
   },
 ];
 
@@ -403,26 +550,33 @@ const LINK_COLUMNS: ColumnDef<Row, unknown>[] = [
     id: "source",
     header: "Linking page",
     accessorFn: (l) => l.displayUrl,
-    size: 320,
+    size: COL_W.text,
     cell: ({ row }) => (
-      <a href={hrefOf(row.original.displayUrl)} target="_blank" rel="noreferrer" className="line-clamp-2 break-all hover:underline" title={row.original.referringTitle ?? row.original.displayUrl}>
+      <a href={hrefOf(row.original.displayUrl)} target="_blank" rel="noreferrer" className="block truncate hover:underline" title={row.original.referringTitle ?? row.original.displayUrl}>
         {row.original.displayUrl}
       </a>
     ),
     meta: meta({ label: "Linking page" }),
   },
-  { id: "dr", header: "DR", accessorFn: (l) => l.domainRating ?? -1, size: 80, cell: ({ row }) => <DomainRatingCell value={row.original.domainRating} />, meta: meta({ label: "DR", align: "right" }) },
-  { id: "anchor", header: "Anchor", accessorFn: (l) => l.anchor ?? "", size: 200, cell: ({ row }) => (row.original.anchor ? <span className="line-clamp-2 break-words">{row.original.anchor}</span> : <span className="italic text-muted-foreground">(no text)</span>), meta: meta({ label: "Anchor" }) },
-  { id: "rel", header: "Rel", accessorFn: (l) => (l.nofollow ? "nofollow" : "dofollow"), size: 100, cell: ({ row }) => <RelBadge nofollow={row.original.nofollow} ugc={row.original.ugc} sponsored={row.original.sponsored} mixed={row.original.relDisagreement} />, meta: meta({ label: "Rel" }) },
-  { id: "tools", header: "Found by", accessorFn: (l) => [l.gsc !== "none" && "gsc", l.inAhrefs && "ahrefs", l.inSemrush && "semrush", l.inMangools && "mangools", l.inDataforseo && "dataforseo"].filter(Boolean).join(" "), size: 120, cell: ({ row }) => <ToolChips gsc={row.original.gsc} inAhrefs={row.original.inAhrefs} inSemrush={row.original.inSemrush} inMangools={row.original.inMangools} inDataforseo={row.original.inDataforseo} />, meta: meta({ label: "Found by" }) },
-  { id: "firstSeen", header: "First seen", accessorFn: (l) => l.firstSeen ?? "", size: 100, meta: meta({ label: "First seen" }) },
+  { id: "dr", header: "Rating", accessorFn: (l) => l.domainRating ?? -1, size: COL_W.narrow, cell: ({ row }) => <DomainRatingCell value={row.original.domainRating} />, meta: meta({ label: "Domain rating", align: "right" }) },
+  {
+    id: "anchor",
+    header: "Anchor",
+    accessorFn: (l) => l.anchor ?? "",
+    size: COL_W.text,
+    cell: ({ row }) => (row.original.anchor ? <span className="block truncate" title={row.original.anchor}>{row.original.anchor}</span> : <span className="italic text-muted-foreground">(no text)</span>),
+    meta: meta({ label: "Anchor" }),
+  },
+  { id: "rel", header: "Link type", accessorFn: (l) => (l.nofollow ? "nofollow" : "dofollow"), size: COL_W.status, cell: ({ row }) => <RelBadge nofollow={row.original.nofollow} ugc={row.original.ugc} sponsored={row.original.sponsored} mixed={row.original.relDisagreement} />, meta: meta({ label: "Link type" }) },
+  { id: "tools", header: "Found by", accessorFn: (l) => [l.gsc !== "none" && "gsc", l.inAhrefs && "ahrefs", l.inSemrush && "semrush", l.inMangools && "mangools", l.inDataforseo && "dataforseo"].filter(Boolean).join(" "), size: COL_W.status, cell: ({ row }) => <ToolChips gsc={row.original.gsc} inAhrefs={row.original.inAhrefs} inSemrush={row.original.inSemrush} inMangools={row.original.inMangools} inDataforseo={row.original.inDataforseo} />, meta: meta({ label: "Found by" }) },
+  { id: "firstSeen", header: "First seen", accessorFn: (l) => l.firstSeen ?? "", size: COL_W.number, cell: ({ row }) => fmtDate(row.original.firstSeen), meta: meta({ label: "First seen", align: "right", exportValue: (l: Row) => l.firstSeen ?? "" }) },
   {
     id: "match",
     header: "Reaches it",
     accessorFn: (l) => MATCH_LABEL[l.match],
-    size: 170,
+    size: COL_W.status,
     cell: ({ row }) => (
-      <span className="text-xs" title={row.original.via}>
+      <span className="block min-w-0 text-xs" title={row.original.via}>
         {MATCH_LABEL[row.original.match]}
         {row.original.via ? <span className="block truncate text-muted-foreground">{pathOf(row.original.via)}</span> : null}
       </span>
@@ -433,17 +587,8 @@ const LINK_COLUMNS: ColumnDef<Row, unknown>[] = [
     id: "live",
     header: "Status",
     accessorFn: (l) => (l.linkLive === "lost" ? "lost" : l.reportedLost ? "reported lost" : l.linkLive),
-    size: 110,
-    cell: ({ row }) =>
-      row.original.linkLive === "lost" ? (
-        <span className="text-rose-700 dark:text-rose-400">Lost</span>
-      ) : row.original.reportedLost ? (
-        <span className="text-amber-700 dark:text-amber-400">Reported lost</span>
-      ) : row.original.linkLive === "live" ? (
-        <span className="text-emerald-700 dark:text-emerald-400">Live</span>
-      ) : (
-        <span className="text-muted-foreground">Not checked</span>
-      ),
+    size: COL_W.status,
+    cell: ({ row }) => <LinkStatus l={row.original} />,
     meta: meta({ label: "Status" }),
   },
 ];

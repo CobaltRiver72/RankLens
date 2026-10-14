@@ -16,7 +16,14 @@ import { lmDecideRevision, type LmRevision } from "@/lib/linkmap/client";
 import type { PlacementKit } from "@/lib/placement/types";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
+import { ConfirmCost } from "@/components/ui/confirm-cost";
+import { Field, Select } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Note } from "@/components/ui/note";
+import { Section } from "@/components/ui/section";
+import { Textarea } from "@/components/ui/textarea";
+import { useAppState } from "@/store/appState";
+import { monthLabel } from "@/lib/work/store";
 import { useClassifier, useReportLinks } from "@/views/backlinks/Anchors";
 import { ChecksList } from "./ChecksList";
 import { LinkCosts } from "./LinkCosts";
@@ -28,13 +35,30 @@ import { KitCopyFields } from "./KitCopy";
 import { LinkmapRevisions } from "./LinkmapRevisions";
 import { advanceKit, blankKit, fileUrl, loadCheckInput, pendingImage, saveKit, type DraftImage } from "./KitData";
 
+const LEAVE = "Unsaved changes. Leave without saving?";
+const cap = (t: string) => (t === "naked" ? "Naked URL" : t.charAt(0).toUpperCase() + t.slice(1));
+
 export function KitPanel({ item, onClose }: { item: LinkPlanItem; onClose: () => void }) {
+  const { registerNavGuard } = useAppState();
+  // The kit's draft is not saved until Save kit: closing the sheet or leaving the page asks first.
+  const [unsaved, setUnsaved] = React.useState(false);
+  React.useEffect(() => {
+    if (!unsaved) return;
+    return registerNavGuard(() => window.confirm(LEAVE));
+  }, [unsaved, registerNavGuard]);
   return (
-    <Sheet open onOpenChange={(o) => !o && onClose()}>
+    <Sheet
+      open
+      onOpenChange={(o) => {
+        if (o) return;
+        if (unsaved && !window.confirm(LEAVE)) return;
+        onClose();
+      }}
+    >
       <SheetContent width="max-w-2xl" aria-describedby={undefined}>
-        <div className="flex-1 overflow-y-auto p-5">
-          <KitEditor item={item} />
-          <div className="mt-6 space-y-6 border-t pr-4 pt-5">
+        <div className="flex-1 overflow-y-auto p-4">
+          <KitEditor item={item} onUnsaved={setUnsaved} />
+          <div className="mt-6 space-y-6 border-t pt-4">
             <PlannedPlacementField item={item} />
             <LinkCosts item={item} />
             <PlacementScoreCard projectId={item.projectId} itemId={item.id} live={item.status === "live" || item.status === "verified"} />
@@ -48,7 +72,7 @@ export function KitPanel({ item, onClose }: { item: LinkPlanItem; onClose: () =>
 
 const NONE = "";
 
-function KitEditor({ item }: { item: LinkPlanItem }) {
+function KitEditor({ item, onUnsaved }: { item: LinkPlanItem; onUnsaved: (unsaved: boolean) => void }) {
   const stored = useLiveQuery(() => db.placementKit.get(kitId(item.id)), [item.id]);
   const loaded = stored !== undefined || false;
   const authors = useAuthors(item.projectId);
@@ -64,6 +88,7 @@ function KitEditor({ item }: { item: LinkPlanItem }) {
   const [images, setImages] = React.useState<DraftImage[]>([]);
   const [anchorType, setAnchorType] = React.useState<string>(item.anchorType);
   const [msg, setMsg] = React.useState<{ tone: "ok" | "bad"; text: string } | null>(null);
+  const fileRef = React.useRef<HTMLInputElement>(null);
   const seeded = React.useRef<string | null>(null);
 
   // Load the stored kit into the draft once per kit (not on each live update, which would wipe typing).
@@ -96,9 +121,13 @@ function KitEditor({ item }: { item: LinkPlanItem }) {
     }
   }, [stored, item, title, html, anchor, anchorType, target, images, authorId, byline]);
 
-  // Picked files are previewed from memory until the kit is saved.
-  const previews = React.useMemo(() => new Map(images.filter((i) => i.pending).map((i) => [i, URL.createObjectURL(i.pending!)])), [images]);
-  React.useEffect(() => () => previews.forEach((u) => URL.revokeObjectURL(u)), [previews]);
+  // Picked files are previewed from memory until the kit is saved: made and given back in one effect, so a preview never outlives its images.
+  const [previews, setPreviews] = React.useState<Map<DraftImage, string>>(new Map());
+  React.useEffect(() => {
+    const made = new Map<DraftImage, string>(images.filter((i) => i.pending).map((i) => [i, URL.createObjectURL(i.pending!)] as [DraftImage, string]));
+    setPreviews(made);
+    return () => made.forEach((u) => URL.revokeObjectURL(u));
+  }, [images]);
 
   // Backlink picture of the target page, for the exact-match rule.
   const links = useReportLinks(item.projectId);
@@ -187,48 +216,68 @@ function KitEditor({ item }: { item: LinkPlanItem }) {
   const fields = React.useMemo(() => copyFields(draft, profile), [draft, profile]);
   const dirty = !stored || JSON.stringify([stored.title, stored.copyHtml, stored.link.anchorText, stored.link.targetUrl, stored.authorProfileId ?? "", stored.byline ?? "", stored.images]) !== JSON.stringify([title, draft.copyHtml, anchor, target, authorId, byline, images]);
   const cantSave = !title.trim() || !html.trim() || !anchor.trim() || (result ? storageBlocks(result).length > 0 : true) || locked;
+  const noAlt = images.some((i) => !i.alt.trim());
+  // A stored kit is unsaved when it differs from what is stored; a new one only once something has been typed.
+  const unsaved = stored ? dirty : !!(title.trim() || html.trim() || byline.trim() || authorId || images.length);
+  React.useEffect(() => {
+    onUnsaved(unsaved);
+    return () => onUnsaved(false);
+  }, [unsaved, onUnsaved]);
+  // Why Save is off, in words beside it (a disabled button's title does not show).
+  const hint = locked
+    ? "This kit was sent, so it can't change."
+    : !title.trim()
+      ? "Add a title to save."
+      : !html.trim()
+        ? "Add the article to save."
+        : !anchor.trim()
+          ? "Add the anchor text to save."
+          : noAlt
+            ? "Every image needs alt text."
+            : result && storageBlocks(result).length > 0
+              ? "A check blocks saving: see Before you order."
+              : null;
 
   return (
-    <div className="space-y-5 pr-4 text-sm">
-      <header>
-        <h2 className="text-base font-semibold">Placement kit</h2>
+    <div className="space-y-6 text-sm">
+      <header className="pr-8">
+        <h2 className="text-base font-semibold tracking-tight">Placement kit</h2>
         <p className="text-xs text-muted-foreground">
-          {item.vendorDomain ?? "No vendor yet"} → {item.targetPage.replace(/^https?:\/\//, "")} · {item.month}
-          {stored ? ` · ${stored.status}` : " · not started"}
+          {item.vendorDomain ?? "No vendor yet"} → {item.targetPage.replace(/^https?:\/\//, "")} · {monthLabel(item.month)}
+          {stored ? ` · ${cap(stored.status)}` : " · Not started"}
         </p>
-        {locked && <p className="mt-1 text-xs text-amber-700">This kit was sent. What was sent is a record and can't be edited; make a new kit for a changed version.</p>}
+        {locked && (
+          <Note tone="warning" className="mt-2">
+            This kit was sent. What was sent is a record and can't be edited; make a new kit for a changed version.
+          </Note>
+        )}
       </header>
 
       <LinkmapRevisions projectId={item.projectId} itemId={item.id} targetUrl={target} currentAnchor={anchor} currentWords={draft.wordCount} locked={locked} onUse={applyRevision} />
 
       <div className="space-y-3">
-        <label className="block space-y-1">
-          <span className="text-xs font-medium text-muted-foreground">Title</span>
+        <Field label="Title">
           <Input value={title} onChange={(e) => setTitle(e.target.value)} disabled={locked} />
-        </label>
-        <label className="block space-y-1">
-          <span className="text-xs font-medium text-muted-foreground">Article (HTML, with the link in it)</span>
-          <textarea value={html} onChange={(e) => setHtml(e.target.value)} disabled={locked} rows={10} className="w-full rounded-md border bg-background p-2 font-mono text-xs" spellCheck={false} />
-        </label>
+        </Field>
+        <Field label="Article" help="HTML, with the link in it.">
+          <Textarea value={html} onChange={(e) => setHtml(e.target.value)} disabled={locked} rows={10} className="font-mono text-xs" spellCheck={false} />
+        </Field>
         <div className="grid gap-3 sm:grid-cols-3">
-          <label className="block space-y-1">
-            <span className="text-xs font-medium text-muted-foreground">Anchor type</span>
-            <select value={anchorType} onChange={(e) => setAnchorType(e.target.value)} disabled={locked} className="h-9 w-full rounded-md border bg-background px-2 text-sm" aria-label="Anchor type">
+          <Field label="Anchor type">
+            <Select value={anchorType} onChange={(e) => setAnchorType(e.target.value)} disabled={locked} className="w-full">
               {PLAN_ANCHOR_TYPES.map((t) => (
                 <option key={t} value={t}>
-                  {t}
+                  {cap(t)}
                 </option>
               ))}
-            </select>
-          </label>
-          <label className="block space-y-1">
-            <span className="text-xs font-medium text-muted-foreground">Anchor text</span>
+            </Select>
+          </Field>
+          <Field label="Anchor text">
             <Input value={anchor} onChange={(e) => setAnchor(e.target.value)} disabled={locked} />
-          </label>
-          <label className="block space-y-1">
-            <span className="text-xs font-medium text-muted-foreground">Target URL</span>
+          </Field>
+          <Field label="Target URL">
             <Input value={target} onChange={(e) => setTarget(e.target.value)} disabled={locked} />
-          </label>
+          </Field>
         </div>
         {draft.link.paragraph != null && (
           <p className="text-xs text-muted-foreground">
@@ -237,26 +286,24 @@ function KitEditor({ item }: { item: LinkPlanItem }) {
         )}
       </div>
 
-      <section className="space-y-2" aria-label="Author">
+      <Section title="Author">
         <div className="grid gap-3 sm:grid-cols-2">
-          <label className="block space-y-1">
-            <span className="text-xs font-medium text-muted-foreground">Author (a saved profile)</span>
-            <select value={authorId} onChange={(e) => setAuthorId(e.target.value)} disabled={locked} className="h-9 w-full rounded-md border bg-background px-2 text-sm" aria-label="Author">
+          <Field label="Author" help="Pick one of the client's saved profiles.">
+            <Select value={authorId} onChange={(e) => setAuthorId(e.target.value)} disabled={locked} className="w-full">
               <option value={NONE}>— pick an author —</option>
               {authors.map((a) => (
                 <option key={a.id} value={a.id}>
                   {a.name}
                 </option>
               ))}
-            </select>
-          </label>
-          <label className="block space-y-1">
-            <span className="text-xs font-medium text-muted-foreground">Byline (only if it differs from the profile's name)</span>
+            </Select>
+          </Field>
+          <Field label="Byline" help="Only if it differs from the profile's name.">
             <Input value={byline} onChange={(e) => setByline(e.target.value)} placeholder={profile?.name ?? ""} disabled={locked} />
-          </label>
+          </Field>
         </div>
         {profile && <p className="text-xs text-muted-foreground">Bio used on every placement: {profile.bio}</p>}
-        {authors.length === 0 && !addingAuthor && <p className="text-xs text-amber-700">This client has no saved author yet. Add the real person below; a link can't be ordered without one.</p>}
+        {authors.length === 0 && !addingAuthor && <Note tone="warning">This client has no saved author yet. Add the real person below; a link can't be ordered without one.</Note>}
         {addingAuthor ? (
           <AuthorForm
             projectId={item.projectId}
@@ -270,14 +317,13 @@ function KitEditor({ item }: { item: LinkPlanItem }) {
             Add an author
           </Button>
         )}
-      </section>
+      </Section>
 
-      <section className="space-y-2" aria-label="Images">
-        <h3 className="text-sm font-semibold">Images</h3>
+      <Section title="Images">
         {images.map((im, i) => (
-          <div key={im.file.sha256 + i} className="grid gap-1.5 rounded-md border p-2 sm:grid-cols-[4rem_1fr_auto]">
-            {im.file.contentType.startsWith("image/") ? <img src={previews.get(im) ?? fileUrl(im.file)} alt="" className="h-16 w-16 rounded object-cover" /> : <div className="h-16 w-16" />}
-            <div className="space-y-1">
+          <div key={im.file.sha256 + i} className="grid gap-2 rounded-lg border p-3 sm:grid-cols-[4rem_1fr_auto]">
+            {im.file.contentType.startsWith("image/") ? <img src={previews.get(im) ?? fileUrl(im.file)} alt="" className="h-16 w-16 rounded-md object-cover" /> : <div className="h-16 w-16" />}
+            <div className="space-y-2">
               <Input value={im.alt} onChange={(e) => setImages(images.map((x, j) => (j === i ? { ...x, alt: e.target.value } : x)))} placeholder="Alt text (required)" aria-label="Alt text" disabled={locked} />
               <Input value={im.caption ?? ""} onChange={(e) => setImages(images.map((x, j) => (j === i ? { ...x, caption: e.target.value || undefined } : x)))} placeholder="Caption" aria-label="Caption" disabled={locked} />
               <Input value={im.source ?? ""} onChange={(e) => setImages(images.map((x, j) => (j === i ? { ...x, source: e.target.value || undefined } : x)))} placeholder="Source or credit" aria-label="Source" disabled={locked} />
@@ -288,12 +334,15 @@ function KitEditor({ item }: { item: LinkPlanItem }) {
             </Button>
           </div>
         ))}
-        <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1 text-xs hover:bg-muted">
-          <ImagePlus className="h-3.5 w-3.5" /> Add an image
+        <div>
+          <Button size="sm" variant="outline" disabled={locked} onClick={() => fileRef.current?.click()}>
+            <ImagePlus aria-hidden /> Add an image
+          </Button>
           <input
+            ref={fileRef}
             type="file"
             accept="image/png,image/jpeg,image/webp,image/gif"
-            className="sr-only"
+            className="hidden"
             disabled={locked}
             onChange={async (e) => {
               const f = e.target.files?.[0];
@@ -302,27 +351,27 @@ function KitEditor({ item }: { item: LinkPlanItem }) {
               setImages((cur) => [...cur, pendingImage(f)]);
             }}
           />
-        </label>
-        {images.some((i) => !i.alt.trim()) && <p className="text-xs text-amber-700">Every image needs alt text.</p>}
-      </section>
+        </div>
+        {noAlt && <Note tone="warning">Every image needs alt text.</Note>}
+      </Section>
 
       {result ? <ChecksList result={result} stale={dirty} /> : <p className="text-xs text-muted-foreground">Checking…</p>}
 
-      <div className="flex flex-wrap items-center gap-2">
-        <Button disabled={cantSave || images.some((i) => !i.alt.trim())} onClick={() => void save()}>
-          Save kit
-        </Button>
-        <Button variant="outline" disabled={!stored || dirty || stored.status !== "draft" || !result?.canOrder} onClick={() => void advance("ready")}>
-          Mark ready
-        </Button>
-        <Button variant="outline" disabled={!stored || dirty || stored.status === "sent" || stored.status === "draft" || !result?.canOrder} onClick={() => void advance("sent")}>
-          Mark sent
-        </Button>
-        {msg && (
-          <span role="status" className={msg.tone === "ok" ? "text-xs text-emerald-700" : "text-xs text-rose-700"}>
-            {msg.text}
-          </span>
-        )}
+      {/* The form's one Save bar: it stays at the foot of the sheet while the form is long. */}
+      <div className="sticky bottom-0 z-10 -mx-4 space-y-2 border-t bg-card p-3">
+        {msg && <Note tone={msg.tone === "ok" ? "good" : "bad"}>{msg.text}</Note>}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs text-muted-foreground">{[unsaved ? "Unsaved changes" : null, hint].filter(Boolean).join(" · ")}</span>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" disabled={!stored || dirty || stored.status !== "draft" || !result?.canOrder} onClick={() => void advance("ready")}>
+              Mark ready
+            </Button>
+            <ConfirmCost label="Mark sent" variant="outline" disabled={!stored || dirty || stored.status === "sent" || stored.status === "draft" || !result?.canOrder} onConfirm={() => advance("sent")} />
+            <Button disabled={cantSave || noAlt} onClick={() => void save()}>
+              Save kit
+            </Button>
+          </div>
+        </div>
       </div>
 
       <KitCopyFields fields={fields} />
@@ -330,4 +379,3 @@ function KitEditor({ item }: { item: LinkPlanItem }) {
     </div>
   );
 }
-

@@ -1,14 +1,15 @@
 // ---------------------------------------------------------------------------
 // Link Marketplace — vendor detail sidebar. Status/notes editing, contacts
 // CRUD, and the live Ahrefs DR/traffic checks (see vendorMetrics.ts). Mirrors
-// the structure of backlinks/DetailSheet.tsx (Section/Field helpers, the
+// the structure of backlinks/DetailSheet.tsx (shared Sections, the
 // "Live Ahrefs data" block) but for a global vendor row instead of a
-// project-scoped domain.
+// project-scoped domain. Everything here saves as you go, so each part says
+// "Saved." (a Note that clears itself) rather than having a Save button.
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { ExternalLink, Loader2, Plus, Trash2 } from "lucide-react";
+import { ExternalLink, Loader2, Plus } from "lucide-react";
 import { db, uid } from "@/lib/db";
 import type { LinkVendor, VendorStatus } from "@/lib/marketplace/types";
 import { VENDOR_STATUS_LABEL, vendorNeedsData } from "@/lib/marketplace/types";
@@ -27,26 +28,22 @@ import { VendorPricingEditor } from "@/views/marketplace/VendorPricingEditor";
 import { TagPicker } from "@/views/marketplace/TagPicker";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
+import { Chip } from "@/components/ui/chip";
+import { ConfirmCost } from "@/components/ui/confirm-cost";
+import { Field, Select } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Note } from "@/components/ui/note";
+import { Section } from "@/components/ui/section";
+import { Textarea } from "@/components/ui/textarea";
+import { fmtAgo, fmtDate } from "@/lib/ui/format";
 import { fmtInt } from "@/lib/utils";
 
-const selectClass =
-  "h-9 w-full rounded-md border border-input bg-card px-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
-
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+/** One read-only fact: the label on the left, the value on the right (design guide §13: a list of facts may put the label on the left). */
+function Fact({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="border-t px-6 py-3 first:border-t-0">
-      <h4 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</h4>
-      {children}
-    </div>
-  );
-}
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="flex items-start justify-between gap-4 py-2">
-      <span className="shrink-0 text-xs font-medium text-muted-foreground">{label}</span>
-      <div className="min-w-0 text-right text-sm">{children}</div>
+    <div className="flex items-baseline justify-between gap-4 py-1.5 text-sm">
+      <span className="shrink-0 text-muted-foreground">{label}</span>
+      <div className="min-w-0 text-right">{children}</div>
     </div>
   );
 }
@@ -55,20 +52,18 @@ function num(v: number | undefined) {
   return v == null || Number.isNaN(v) ? <span className="text-muted-foreground">—</span> : <span className="tabular-nums">{fmtInt(v)}</span>;
 }
 
-
-function checkedAtLabel(ms: number): string {
-  return new Date(ms).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+/** A "Saved." note for a setting that saves as you go (design guide §13): it shows for two seconds, then clears itself. */
+function useSavedFlash(): [boolean, () => void] {
+  const [saved, setSaved] = React.useState(false);
+  React.useEffect(() => {
+    if (!saved) return;
+    const id = setTimeout(() => setSaved(false), 2000);
+    return () => clearTimeout(id);
+  }, [saved]);
+  return [saved, () => setSaved(true)];
 }
 
-/** "3 days ago" / "today" — the unit the decision is actually made in. */
-function agoLabel(ms: number): string {
-  const days = Math.floor((Date.now() - ms) / 86_400_000);
-  if (days <= 0) return "today";
-  if (days === 1) return "1 day ago";
-  return `${days} days ago`;
-}
-
-/** One row of the section: the value, its provenance line, and the buttons that can change it. */
+/** One row of the section: the value, when it was read, and the buttons that can change it. */
 function MetricRow({
   label,
   /** The live value on file, already formatted — from the vendor row or from the shared cache. */
@@ -95,69 +90,40 @@ function MetricRow({
   onReuse: () => void;
   onCheck: () => void;
 }) {
-  const cost = units > 0 ? `${units} units` : "free";
-  // Only the paid metric can honestly claim a saving. "Reusing it costs
-  // nothing" sitting above a "Re-check (free)" button was describing an
-  // advantage that doesn't exist — both DR paths are 0 units, and the real
-  // reason to prefer reuse there is that the answer is already known.
-  const reuseWhy = units > 0 ? "reusing it costs nothing" : "no need to ask again";
+  // Ahrefs bills in units from a monthly pool, not in dollars, so the cost is worded as units (design guide §7.3).
+  const cost = units > 0 ? `${units} units` : undefined;
+  const hint = `Check ${label} with a new Ahrefs call${cost ? `, ${cost}` : ", free"}`;
   return (
-    <div className="flex items-start justify-between gap-3">
+    <div className="space-y-2">
       <div className="min-w-0">
-        <div className="text-xs font-medium text-muted-foreground">{label}</div>
-        {value ?? <div className="text-xs text-muted-foreground">{fallback}</div>}
-        {/* Says WHY the button is going to be cheap, so a reused number reads as
-            a saving rather than as the button having silently done nothing. */}
-        {fresh && checkedAt != null && (
-          <div className="text-[11px] text-emerald-700">
-            Checked {agoLabel(checkedAt)} — already on file, {reuseWhy}.
-          </div>
-        )}
+        <div className="text-sm font-medium">{label}</div>
+        {value ?? <div className="text-sm text-muted-foreground">{fallback}</div>}
+        {fresh && checkedAt != null && <div className="text-xs text-muted-foreground">Checked {fmtAgo(checkedAt)}. Already on file.</div>}
       </div>
-      <div className="flex shrink-0 flex-col items-end gap-1">
-        {/* The accessible name carries BOTH the cost and the metric. The label
-            lives in a sibling div, so without this a screen reader hears
-            "Reuse (0 units)" twice on this panel with no way to tell which row's
-            "Re-check" is the one that costs 10 units. */}
+      <div className="flex flex-wrap items-center gap-2">
         {fresh ? (
           <>
             {/* Primary is the FREE path when the cache can answer. */}
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={onReuse}
-              disabled={disabled}
-              aria-label={`Reuse the ${label} already on file — 0 units`}
-              aria-busy={busy === "reuse"}
-            >
-              {busy === "reuse" && <Loader2 className="h-4 w-4 animate-spin" />}
-              {busy === "reuse" ? "Working…" : "Reuse (0 units)"}
+            <Button variant="outline" size="sm" onClick={onReuse} disabled={disabled} aria-busy={busy === "reuse"}>
+              {busy === "reuse" && <Loader2 className="animate-spin" aria-hidden />}
+              {busy === "reuse" ? "Working…" : "Use saved value"}
             </Button>
-            {/* The explicit force path — a genuinely stale number can still be
-                refreshed on demand, it just can't happen by accident. */}
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={onCheck}
-              disabled={disabled}
-              aria-label={`Re-check ${label} with a new Ahrefs call — ${cost}`}
-              aria-busy={busy === "check"}
-            >
-              {busy === "check" && <Loader2 className="h-4 w-4 animate-spin" />}
-              {busy === "check" ? "Checking…" : `Re-check (${cost})`}
-            </Button>
+            {/* The explicit force path — a genuinely stale number can still be refreshed on demand, it just can't happen by accident. */}
+            {cost ? (
+              <ConfirmCost label="Check again" cost={cost} variant="ghost" size="sm" busy={busy === "check"} disabled={disabled} title={hint} onConfirm={onCheck} />
+            ) : (
+              <Button variant="ghost" size="sm" onClick={onCheck} disabled={disabled} title={hint} aria-busy={busy === "check"}>
+                {busy === "check" && <Loader2 className="animate-spin" aria-hidden />}
+                {busy === "check" ? "Checking…" : "Check again"}
+              </Button>
+            )}
           </>
+        ) : cost ? (
+          <ConfirmCost label="Check" cost={cost} variant="outline" size="sm" busy={busy != null} disabled={disabled} title={hint} onConfirm={onCheck} />
         ) : (
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={onCheck}
-            disabled={disabled}
-            aria-label={`Check ${label} — ${cost}`}
-            aria-busy={busy != null}
-          >
-            {busy && <Loader2 className="h-4 w-4 animate-spin" />}
-            {busy ? "Checking…" : `Check (${cost})`}
+          <Button variant="outline" size="sm" onClick={onCheck} disabled={disabled} title={hint} aria-busy={busy != null}>
+            {busy && <Loader2 className="animate-spin" aria-hidden />}
+            {busy ? "Checking…" : "Check"}
           </Button>
         )}
       </div>
@@ -176,7 +142,8 @@ function MetricRow({
 function LiveMetricsSection({ vendor }: { vendor: LinkVendor }) {
   const [drBusy, setDrBusy] = React.useState<"reuse" | "check" | null>(null);
   const [trafficBusy, setTrafficBusy] = React.useState<"reuse" | "check" | null>(null);
-  const [error, setError] = React.useState("");
+  // The reason a check failed stays in the tooltip; the note says what to do.
+  const [error, setError] = React.useState<{ reason: string } | null>(null);
   const [note, setNote] = React.useState("");
 
   // Re-runs whenever domainMetricsResult OR the vendor row changes — it reads
@@ -187,16 +154,15 @@ function LiveMetricsSection({ vendor }: { vendor: LinkVendor }) {
   function describe(res: VendorMetricCheck): string {
     const what = res.kind === "dr-free" ? "Domain Rating" : "Organic traffic";
     if (res.outcome === "cache") {
-      const saved = res.unitsSaved > 0 ? ` — ${res.unitsSaved} units saved` : "";
-      return `${what} reused from the check on ${checkedAtLabel(res.checkedAt)}${saved}. Nothing spent.`;
+      return `${what} reused from the check on ${fmtDate(res.checkedAt)}. Nothing spent${res.unitsSaved > 0 ? `, ${res.unitsSaved} units saved` : ""}.`;
     }
-    return `${what} checked${res.unitsSpent > 0 ? ` — ${res.unitsSpent} units spent` : " (free)"}.`;
+    return `${what} checked${res.unitsSpent > 0 ? `. ${res.unitsSpent} units used.` : ", free."}`;
   }
 
   async function run(kind: "dr" | "traffic", force: boolean) {
     const setBusy = kind === "dr" ? setDrBusy : setTrafficBusy;
     setBusy(force ? "check" : "reuse");
-    setError("");
+    setError(null);
     setNote("");
     try {
       const res =
@@ -205,7 +171,7 @@ function LiveMetricsSection({ vendor }: { vendor: LinkVendor }) {
           : await checkVendorTraffic(vendor, undefined, { force });
       setNote(describe(res));
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError({ reason: e instanceof Error ? e.message : String(e) });
     } finally {
       setBusy(null);
     }
@@ -230,7 +196,7 @@ function LiveMetricsSection({ vendor }: { vendor: LinkVendor }) {
     if (own != null && ownAt != null) {
       return (
         <div className="text-sm">
-          {fmt(own)} <span className="text-xs text-muted-foreground">· {checkedAtLabel(ownAt)}</span>
+          {fmt(own)} <span className="text-xs text-muted-foreground">· {fmtDate(ownAt)}</span>
         </div>
       );
     }
@@ -238,7 +204,7 @@ function LiveMetricsSection({ vendor }: { vendor: LinkVendor }) {
       return (
         <div className="text-sm">
           {fmt(cached.value)}{" "}
-          <span className="text-xs text-muted-foreground">· {checkedAtLabel(cached.checkedAt)} (shared check)</span>
+          <span className="text-xs text-muted-foreground">· {fmtDate(cached.checkedAt)} (shared check)</span>
         </div>
       );
     }
@@ -253,50 +219,43 @@ function LiveMetricsSection({ vendor }: { vendor: LinkVendor }) {
 
   return (
     <Section title="Live Ahrefs data">
-      <div className="space-y-3">
-        <MetricRow
-          label="Domain Rating"
-          value={liveValue(vendor.liveDomainRating, vendor.liveDrCheckedAt, freshness?.dr, (n) => n)}
-          fallback={vendor.importDomainRating != null ? `${vendor.importDomainRating} (from import)` : "Not checked yet"}
-          fresh={!!freshness?.dr.fresh}
-          checkedAt={freshness?.dr.checkedAt}
-          units={0}
-          busy={drBusy}
-          disabled={drBusy != null || loading}
-          onReuse={() => void run("dr", false)}
-          // force:false. The cache gate produces the identical spend when the
-          // value is genuinely stale, and refuses it when it isn't — so forcing
-          // here could only ever buy something already owned. force:true belongs
-          // on "Re-check" alone, where the user asked for it by name.
-          onCheck={() => void run("dr", !!freshness?.dr.fresh)}
-        />
+      <MetricRow
+        label="Domain Rating"
+        value={liveValue(vendor.liveDomainRating, vendor.liveDrCheckedAt, freshness?.dr, (n) => n)}
+        fallback={vendor.importDomainRating != null ? `${vendor.importDomainRating} (from import)` : "Not checked yet"}
+        fresh={!!freshness?.dr.fresh}
+        checkedAt={freshness?.dr.checkedAt}
+        units={0}
+        busy={drBusy}
+        disabled={drBusy != null || loading}
+        onReuse={() => void run("dr", false)}
+        // force:false. The cache gate produces the identical spend when the
+        // value is genuinely stale, and refuses it when it isn't — so forcing
+        // here could only ever buy something already owned. force:true belongs
+        // on "Check again" alone, where the user asked for it by name.
+        onCheck={() => void run("dr", !!freshness?.dr.fresh)}
+      />
 
-        <MetricRow
-          label="Organic traffic"
-          value={liveValue(vendor.liveTraffic, vendor.liveTrafficCheckedAt, freshness?.traffic, (n) => `${fmtInt(n)}/mo`)}
-          fallback={vendor.importTraffic != null ? `${fmtInt(vendor.importTraffic)} (from import)` : "Not checked yet"}
-          fresh={!!freshness?.traffic.fresh}
-          checkedAt={freshness?.traffic.checkedAt}
-          units={UNITS_PER_TRAFFIC_CALL}
-          busy={trafficBusy}
-          disabled={trafficBusy != null || loading}
-          onReuse={() => void run("traffic", false)}
-          onCheck={() => void run("traffic", !!freshness?.traffic.fresh)}
-        />
+      <MetricRow
+        label="Organic traffic"
+        value={liveValue(vendor.liveTraffic, vendor.liveTrafficCheckedAt, freshness?.traffic, (n) => `${fmtInt(n)}/mo`)}
+        fallback={vendor.importTraffic != null ? `${fmtInt(vendor.importTraffic)} (from import)` : "Not checked yet"}
+        fresh={!!freshness?.traffic.fresh}
+        checkedAt={freshness?.traffic.checkedAt}
+        units={UNITS_PER_TRAFFIC_CALL}
+        busy={trafficBusy}
+        disabled={trafficBusy != null || loading}
+        onReuse={() => void run("traffic", false)}
+        onCheck={() => void run("traffic", !!freshness?.traffic.fresh)}
+      />
 
-        {/* The only feedback that a check or a reuse completed — announced, not
-            just drawn, or it never reaches a screen-reader user at all. */}
-        {note && (
-          <p role="status" className="text-xs text-emerald-700">
-            {note}
-          </p>
-        )}
-        {error && (
-          <p role="alert" className="text-xs text-amber-700">
-            {error}
-          </p>
-        )}
-      </div>
+      {/* The only feedback that a check or a reuse completed (a Note is announced, not just drawn). */}
+      {note && <Note tone="good">{note}</Note>}
+      {error && (
+        <Note tone="bad">
+          <span title={error.reason}>Ahrefs didn't answer. Try again in a minute.</span>
+        </Note>
+      )}
     </Section>
   );
 }
@@ -309,11 +268,12 @@ function LiveMetricsSection({ vendor }: { vendor: LinkVendor }) {
  * re-render from what actually landed.
  */
 function TagsSection({ vendor, suggestions }: { vendor: LinkVendor; suggestions: string[] }) {
-  const [error, setError] = React.useState("");
+  const [error, setError] = React.useState<{ reason: string } | null>(null);
+  const [saved, flash] = useSavedFlash();
   const tags = vendor.tags ?? [];
 
   async function save(next: string[]) {
-    setError("");
+    setError(null);
     // Applied as a CHANGE (these added, those removed) to the row as stored,
     // inside one transaction — not as a whole list computed from the prop. The
     // prop can lag the database (an import run merging its tags into this very
@@ -330,18 +290,24 @@ function TagsSection({ vendor, suggestions }: { vendor: LinkVendor; suggestions:
         const kept = (cur.tags ?? []).filter((t) => !removed.has(key(t)));
         await db.linkVendor.update(vendor.id, { tags: normalizeTags([...kept, ...added]), updatedAt: Date.now() });
       });
+      flash();
     } catch (e) {
       // Dexie can genuinely reject here (a version upgrade in another tab, a
       // full origin). Silently losing a tag edit is the class of quiet loss
       // this module keeps designing out.
-      setError(e instanceof Error ? e.message : String(e));
+      setError({ reason: e instanceof Error ? e.message : String(e) });
     }
   }
 
   return (
     <Section title={`Tags (${tags.length})`}>
       <TagPicker value={tags} onChange={(next) => void save(next)} suggestions={suggestions} />
-      {error && <p className="mt-1 text-xs text-destructive">Couldn't save tags — {error}</p>}
+      {saved && <Note tone="good">Saved.</Note>}
+      {error && (
+        <Note tone="bad">
+          <span title={error.reason}>Couldn't save the tags. Try again.</span>
+        </Note>
+      )}
     </Section>
   );
 }
@@ -379,25 +345,22 @@ function ContactsSection({ vendor }: { vendor: LinkVendor }) {
   return (
     <Section title={`Contacts (${vendor.contacts.length})`}>
       {vendor.contacts.length > 0 && (
-        <ul className="mb-3 space-y-1.5">
+        <ul className="space-y-2">
           {vendor.contacts.map((c) => (
-            <li key={c.id} className="flex items-center justify-between gap-2 rounded-lg border p-2 text-sm">
-              <div className="min-w-0">
+            <li key={c.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-sm">
+              <div className="min-w-0 flex-1">
                 {(c.label || c.badge) && (
                   <div className="flex items-center gap-1.5 truncate text-xs text-muted-foreground">
                     {c.label && <span className="truncate">{c.label}</span>}
                     {c.badge && (
-                      <span
-                        title={c.badgeReason}
-                        className="shrink-0 rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700"
-                      >
+                      <Chip variant="good" title={c.badgeReason}>
                         {c.badge}
-                      </span>
+                      </Chip>
                     )}
                   </div>
                 )}
                 {c.email && (
-                  <a href={`mailto:${c.email}`} className="truncate text-primary hover:underline" onClick={(e) => e.stopPropagation()}>
+                  <a href={`mailto:${c.email}`} className="block truncate text-primary hover:underline" onClick={(e) => e.stopPropagation()}>
                     {c.email}
                   </a>
                 )}
@@ -409,56 +372,34 @@ function ContactsSection({ vendor }: { vendor: LinkVendor }) {
                     className="flex items-center gap-1 truncate text-primary hover:underline"
                     onClick={(e) => e.stopPropagation()}
                   >
-                    <ExternalLink className="h-3 w-3 shrink-0" /> {c.url}
+                    <ExternalLink className="h-3 w-3 shrink-0" aria-hidden /> {c.url}
                   </a>
                 )}
-                {c.priceUpdatedAt && (
-                  <div className="truncate text-[11px] text-muted-foreground">Price updated {c.priceUpdatedAt}</div>
-                )}
+                {c.priceUpdatedAt && <div className="truncate text-xs text-muted-foreground">Price updated {c.priceUpdatedAt}</div>}
               </div>
-              <button
-                type="button"
-                onClick={() => void removeContact(c.id)}
-                className="shrink-0 text-muted-foreground hover:text-destructive"
-                title="Remove contact"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
+              <ConfirmCost label="Remove" variant="ghost" size="xs" className="text-bad hover:text-bad" onConfirm={() => removeContact(c.id)} />
             </li>
           ))}
         </ul>
       )}
-      <div className="flex items-center gap-2">
-        <Input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Label (optional)" className="w-28 shrink-0" />
-        <Input
-          value={value}
-          onChange={(e) => setValue(e.target.value)}
-          placeholder="Email or website"
-          onKeyDown={(e) => e.key === "Enter" && void addContact()}
-        />
-        <Button variant="outline" size="sm" onClick={() => void addContact()} disabled={!value.trim()}>
-          <Plus className="h-4 w-4" />
-        </Button>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="Label" help="Optional, like a person's name.">
+          <Input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Sales team" />
+        </Field>
+        <Field label="Email or website">
+          <Input
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            placeholder="name@example.com"
+            onKeyDown={(e) => e.key === "Enter" && void addContact()}
+          />
+        </Field>
       </div>
+      <Button variant="outline" onClick={() => void addContact()} disabled={!value.trim()}>
+        <Plus aria-hidden /> Add contact
+      </Button>
     </Section>
   );
-}
-
-/**
- * Where this no-price vendor currently sits relative to the "Needs data"
- * queue — which depends on its STATUS, so the sentence has to as well.
- *
- * One flat sentence ("shortlisting it moves it out of the Needs data queue")
- * was wrong two ways: it told someone looking at a Purchased vendor about
- * leaving a queue it left long ago, and it described setting the status to
- * Available — the one status that puts an unpriced vendor back INTO the queue —
- * as moving it out.
- */
-function needsDataBucketNote(v: LinkVendor): string {
-  if (v.status === "available") {
-    return 'With no price and no call made on it, it currently sits in the "Needs data" queue and nowhere else. Give it any other status — starring it for Shortlisted, say — and it moves into that status\'s tab instead, this note along with it.';
-  }
-  return `It's already triaged (${VENDOR_STATUS_LABEL[v.status]}), so it lives under that tab rather than in the "Needs data" queue — this note just travels with it. Setting it back to Available returns it to the queue.`;
 }
 
 export function VendorDetailSheet({
@@ -474,6 +415,8 @@ export function VendorDetailSheet({
   tagSuggestions?: string[];
 }) {
   const [notes, setNotes] = React.useState(vendor?.notes ?? "");
+  const [statusSaved, flashStatus] = useSavedFlash();
+  const [notesSaved, flashNotes] = useSavedFlash();
   // Notes saved only on blur, and closing with Escape (or opening another
   // vendor) never blurs the box — the typed text was dropped. The draft is
   // tracked against the vendor it belongs to, and flushed whenever the sheet
@@ -501,10 +444,14 @@ export function VendorDetailSheet({
   async function setStatus(status: VendorStatus) {
     if (!vendor) return;
     await db.linkVendor.update(vendor.id, { status, updatedAt: Date.now() });
+    flashStatus();
   }
 
   async function saveNotes() {
+    const d = draft.current;
+    const changed = !!d && d.text !== d.saved;
     await flushNotes();
+    if (changed) flashNotes();
   }
 
   return (
@@ -516,8 +463,8 @@ export function VendorDetailSheet({
       }}
     >
       <SheetContent width="max-w-lg">
-        <div className="border-b px-6 py-4 pr-12">
-          {/* Same star as the table's leading column, same component — the two
+        <div className="border-b p-4 pr-12">
+          {/* Same star as the table's column, same component — the two
               entry points are one behaviour, and both are just `status`. */}
           <div className="flex min-w-0 items-center gap-1.5">
             <VendorStarButton vendor={vendor} className="-ml-1 shrink-0" />
@@ -525,36 +472,36 @@ export function VendorDetailSheet({
                 the same two decisions in the same order. */}
             <VendorRejectButton vendor={vendor} className="shrink-0" />
             {/* An IDN reads as its name, not its punycode wire form. */}
-            <h3 className="truncate text-base font-semibold">{unicodeHost(vendor.domain)}</h3>
+            <h3 className="truncate text-base font-semibold" title={unicodeHost(vendor.domain)}>
+              {unicodeHost(vendor.domain)}
+            </h3>
           </div>
           <p className="mt-0.5 truncate text-xs text-muted-foreground">
-            Added {new Date(vendor.createdAt).toLocaleDateString()} · {vendor.source}
+            Added {fmtDate(vendor.createdAt)} · {vendor.source}
           </p>
-          {vendorNeedsData(vendor) && (
-            <p className="mt-1.5 text-xs font-medium text-amber-700">
-              No price on file for this domain yet — nothing to outreach on until one turns up, even if DR/traffic
-              is already known below. {needsDataBucketNote(vendor)}
-            </p>
-          )}
         </div>
-        <div className="min-h-0 flex-1 overflow-auto scrollbar-thin py-1">
+        <div className="min-h-0 flex-1 space-y-6 overflow-y-auto p-4 scrollbar-thin">
+          {vendorNeedsData(vendor) && <Note tone="warning">No price on file yet. Type one under Pricing when you get it.</Note>}
+
           <Section title="Status">
-            <select
+            <Select
+              aria-label="Status"
+              className="w-full"
               value={vendor.status}
               onChange={(e) => void setStatus(e.target.value as VendorStatus)}
-              className={selectClass}
             >
               {(Object.keys(VENDOR_STATUS_LABEL) as VendorStatus[]).map((s) => (
                 <option key={s} value={s}>
                   {VENDOR_STATUS_LABEL[s]}
                 </option>
               ))}
-            </select>
+            </Select>
+            {statusSaved && <Note tone="good">Saved.</Note>}
           </Section>
 
           <TagsSection vendor={vendor} suggestions={tagSuggestions} />
 
-          {/* Keyed by vendor: its busy spinner and its "10 units spent" note
+          {/* Keyed by vendor: its busy spinner and its "10 units used" note
               belong to the vendor they were for, not to whichever one is open
               next. (A check still in flight joins, never repeats — see
               vendorMetrics' in-flight map.) */}
@@ -572,44 +519,40 @@ export function VendorDetailSheet({
             {/* "Never asked" and "asked, no pricing" are different facts, and a
                 bulk import spends quota on only one of them — so the sheet has
                 to be able to say which this vendor is. */}
-            <Field label="LinkDetective checked">
+            <Fact label="LinkDetective checked">
               {vendor.lastLinkDetectiveCheckAt != null ? (
-                <span>{checkedAtLabel(vendor.lastLinkDetectiveCheckAt)}</span>
+                <span>{fmtDate(vendor.lastLinkDetectiveCheckAt)}</span>
               ) : (
                 <span className="text-muted-foreground">Never asked</span>
               )}
-            </Field>
+            </Fact>
           </Section>
 
           <Section title="Link profile (from import)">
-            <Field label="Last backlink scan">
-              {vendor.lastBacklinkScanAt != null ? (
-                <span title={vendor.lastBacklinkScanFile}>{checkedAtLabel(vendor.lastBacklinkScanAt)}</span>
-              ) : (
-                <span className="text-muted-foreground">Not logged yet</span>
-              )}
-            </Field>
-            <Field label="Ref. domains">{num(vendor.refDomains)}</Field>
-            <Field label="Backlinks">{num(vendor.backlinksCount)}</Field>
-            <Field label="Keywords">{num(vendor.keywordsCount)}</Field>
-            {vendor.topTrafficCountry && <Field label="Top traffic country">{vendor.topTrafficCountry}</Field>}
+            <div className="divide-y">
+              <Fact label="Last backlink scan">
+                {vendor.lastBacklinkScanAt != null ? (
+                  <span title={vendor.lastBacklinkScanFile}>{fmtDate(vendor.lastBacklinkScanAt)}</span>
+                ) : (
+                  <span className="text-muted-foreground">Not logged yet</span>
+                )}
+              </Fact>
+              <Fact label="Ref domains">{num(vendor.refDomains)}</Fact>
+              <Fact label="Backlinks">{num(vendor.backlinksCount)}</Fact>
+              <Fact label="Keywords">{num(vendor.keywordsCount)}</Fact>
+              {vendor.topTrafficCountry && <Fact label="Top traffic country">{vendor.topTrafficCountry}</Fact>}
+            </div>
             {(vendor.dnsError || vendor.googleNews) && (
-              <div className="flex flex-wrap gap-1.5 pt-1">
+              <div className="flex flex-wrap gap-1.5">
                 {vendor.dnsError && (
-                  <span
-                    title="LinkDetective flagged a DNS issue on this domain — worth checking before buying a link here."
-                    className="rounded-full bg-red-50 px-2 py-0.5 text-[11px] font-medium text-red-700"
-                  >
+                  <Chip variant="bad" title="LinkDetective flagged a DNS issue on this domain. Worth checking before buying a link here.">
                     DNS error
-                  </span>
+                  </Chip>
                 )}
                 {vendor.googleNews && (
-                  <span
-                    title="This domain is included in Google News."
-                    className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700"
-                  >
+                  <Chip variant="neutral" title="This domain is included in Google News.">
                     Google News
-                  </span>
+                  </Chip>
                 )}
               </div>
             )}
@@ -618,7 +561,7 @@ export function VendorDetailSheet({
           <ContactsSection vendor={vendor} />
 
           <Section title="Notes">
-            <textarea
+            <Textarea
               value={notes}
               onChange={(e) => {
                 setNotes(e.target.value);
@@ -626,9 +569,10 @@ export function VendorDetailSheet({
               }}
               onBlur={() => void saveNotes()}
               rows={4}
+              aria-label="Notes"
               placeholder="Anything worth remembering about this vendor…"
-              className="w-full resize-none rounded-md border border-input bg-card px-3 py-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             />
+            {notesSaved && <Note tone="good">Saved.</Note>}
           </Section>
         </div>
       </SheetContent>
