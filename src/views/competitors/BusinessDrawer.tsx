@@ -4,6 +4,7 @@
 // reply to.
 
 import * as React from "react";
+import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { ExternalLink } from "lucide-react";
 import type { Project } from "@/lib/db";
 import { changeLog } from "@/lib/market/client";
@@ -11,22 +12,17 @@ import { gbpHistory, gbpReviews } from "@/lib/gbp/client";
 import type { GbpRow } from "@/lib/gbp/compare";
 import type { GbpProfile, GbpReview, GbpTracking, ReviewStats } from "@/lib/gbp/types";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
-import { cn } from "@/lib/utils";
+import { Chip } from "@/components/ui/chip";
+import { Note } from "@/components/ui/note";
+import { Section } from "@/components/ui/section";
+import { fmtDate } from "@/lib/ui/format";
+import { cn, fmtInt, fmtPct } from "@/lib/utils";
 import { Tip } from "@/components/charts/BarTip";
 import { columnAt, monthWords, shareText } from "@/lib/charts/chartMath";
 import { ChartTooltipBox, FloatingTooltip } from "@/components/charts/ChartTooltip";
 import { useChartPointer } from "@/components/charts/useChartPointer";
 
-const day = (ms: number | null | undefined) => (ms ? new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "—");
-
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <div className="border-t px-6 py-3 first:border-t-0">
-      <h4 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</h4>
-      {children}
-    </div>
-  );
-}
+const day = (ms: number | null | undefined) => (ms ? fmtDate(ms) : "—");
 
 function Spread({ dist }: { dist: Record<string, number> }) {
   const max = Math.max(1, ...Object.values(dist));
@@ -40,11 +36,11 @@ function Spread({ dist }: { dist: Record<string, number> }) {
             as="span"
             className="h-2 min-w-0 flex-1 overflow-hidden rounded bg-muted"
             label={`${s} stars: ${shareText(dist[String(s)] ?? 0, all, "review")}`}
-            tip={{ title: `${s} ★`, rows: [{ label: "Reviews", value: shareText(dist[String(s)] ?? 0, all, "review"), swatchClass: "bg-amber-400", strong: true }] }}
+            tip={{ title: `${s} ★`, rows: [{ label: "Reviews", value: shareText(dist[String(s)] ?? 0, all, "review"), swatchClass: "bg-warning", strong: true }] }}
           >
-            <span className="block h-full bg-amber-400" style={{ width: `${((dist[String(s)] ?? 0) / max) * 100}%` }} />
+            <span className="block h-full bg-warning" style={{ width: `${((dist[String(s)] ?? 0) / max) * 100}%` }} />
           </Tip>
-          <span className="w-10 shrink-0 text-right tabular-nums">{(dist[String(s)] ?? 0).toLocaleString()}</span>
+          <span className="w-10 shrink-0 text-right tabular-nums">{fmtInt(dist[String(s)] ?? 0)}</span>
         </li>
       ))}
     </ul>
@@ -82,9 +78,11 @@ function ByMonth({ stats }: { stats: ReviewStats }) {
     >
       {months.map(([m, n], i) => (
         <div key={m} className={`flex min-w-0 flex-1 flex-col items-center gap-0.5 transition-opacity ${ptr.active != null && ptr.active !== i ? "opacity-50" : ""}`}>
-          <span className="text-[10px] tabular-nums text-muted-foreground">{n}</span>
-          <span className="w-full rounded-t bg-primary/70" style={{ height: `${Math.max(3, (n / max) * 48)}px` }} />
-          <span className="text-[9px] text-muted-foreground">{m.slice(5)}</span>
+          <span className="text-[11px] tabular-nums text-muted-foreground">{n}</span>
+          <div className="flex h-12 w-full items-end">
+            <span className="block w-full rounded-t bg-primary/70" style={{ height: `${Math.max(6, (n / max) * 100)}%` }} />
+          </div>
+          <span className="text-[11px] text-muted-foreground">{m.slice(5)}</span>
         </div>
       ))}
     </div>
@@ -129,25 +127,29 @@ export function BusinessDrawer({ project, row, you, tracking, onClose }: { proje
   const mapsUrl = cid && /^\d+$/.test(cid) ? `https://www.google.com/maps?cid=${cid}` : null;
   const src = row.source === "profile" ? `daily profile snapshot of ${row.asOf}` : `map check of ${day(row.checkedAt)}`;
   const topics = row.topics ?? snaps[snaps.length - 1]?.profile.topics ?? [];
+  const recent = [...snaps].reverse().slice(0, 10);
   return (
     <Sheet open={!!row} onOpenChange={(v) => !v && onClose()}>
       <SheetContent width="max-w-lg">
-        <div className="border-b px-6 py-4 pr-12">
-          <h3 className="truncate text-base font-semibold">{row.name}{row.isYou ? " (you)" : ""}</h3>
-          <p className="mt-0.5 truncate text-xs text-muted-foreground">{[row.primaryCategory, row.address].filter(Boolean).join(" · ") || "Google Business Profile"}</p>
+        <div className="border-b p-4 pr-12">
+          <DialogPrimitive.Title className="truncate text-base font-semibold">
+            {row.name}
+            {row.isYou ? " (you)" : ""}
+          </DialogPrimitive.Title>
+          <DialogPrimitive.Description className="mt-0.5 truncate text-xs text-muted-foreground">{[row.primaryCategory, row.address].filter(Boolean).join(" · ") || "Google Business Profile"}</DialogPrimitive.Description>
           {mapsUrl && (
             <a href={mapsUrl} target="_blank" rel="noreferrer noopener" className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-primary underline-offset-4 hover:underline">
-              Open on Google Maps <ExternalLink className="h-3 w-3" aria-hidden />
+              Open on Google Maps <ExternalLink className="h-3.5 w-3.5" aria-hidden />
             </a>
           )}
         </div>
-        <div className="min-h-0 flex-1 overflow-auto scrollbar-thin py-1">
+        <div className="min-h-0 flex-1 space-y-6 overflow-auto p-4 scrollbar-thin">
           <Section title="Profile">
             <dl className="grid grid-cols-[auto,1fr] gap-x-4 gap-y-1 text-sm">
               <dt className="text-muted-foreground">Categories</dt>
               <dd className="[overflow-wrap:anywhere]">{[row.primaryCategory, ...row.categories].filter(Boolean).join(", ") || "—"}</dd>
               <dt className="text-muted-foreground">Rating</dt>
-              <dd>{row.rating != null ? `${row.rating.toFixed(1)} from ${row.reviews?.toLocaleString() ?? "?"} reviews` : "—"}</dd>
+              <dd>{row.rating != null ? `${row.rating.toFixed(1)} from ${row.reviews != null ? fmtInt(row.reviews) : "?"} reviews` : "—"}</dd>
               <dt className="text-muted-foreground">Photos</dt>
               <dd>{row.photos ?? "—"}</dd>
               <dt className="text-muted-foreground">Hours</dt>
@@ -157,57 +159,63 @@ export function BusinessDrawer({ project, row, you, tracking, onClose }: { proje
               <dt className="text-muted-foreground">Google Maps</dt>
               <dd>{row.mapKeywords ? `top 10 for ${row.mapKeywords} keyword${row.mapKeywords === 1 ? "" : "s"}, best #${row.bestMaps}` : "not in the top 10"}</dd>
             </dl>
-            {row.distribution && Object.keys(row.distribution).length > 0 && <div className="mt-2"><Spread dist={row.distribution} /></div>}
-            <p className="mt-1.5 text-[11px] text-muted-foreground">Source: {src}.</p>
+            {row.distribution && Object.keys(row.distribution).length > 0 && <Spread dist={row.distribution} />}
+            <p className="text-xs text-muted-foreground">Source: {src}.</p>
           </Section>
 
           <Section title="Reviews">
             {error ? (
-              <p className="text-sm text-destructive">{error}</p>
+              <Note tone="bad">The reviews couldn't be read. Try again in a minute. ({error})</Note>
             ) : !reviews ? (
               <p className="text-sm text-muted-foreground">Reading…</p>
             ) : st && st.stored > 0 ? (
-              <div className="space-y-2 text-sm">
+              <div className="space-y-3 text-sm">
                 <p>
-                  <strong>{st.last30}</strong> in the last 30 days, <strong>{st.last90}</strong> in 90. Replied to <strong>{st.replyRate != null ? Math.round(st.replyRate * 100) : "—"}%</strong>
+                  <strong>{st.last30}</strong> in the last 30 days, <strong>{st.last90}</strong> in 90. Replied to <strong>{fmtPct(st.replyRate, 0)}</strong>
                   {st.medianReplyHours != null ? `, usually within ${st.medianReplyHours < 48 ? `${st.medianReplyHours} hours` : `${Math.round(st.medianReplyHours / 24)} days`}` : ""}. {st.unanswered} without a reply.
                 </p>
                 <ByMonth stats={st} />
-                <p className="text-[11px] text-muted-foreground">From the {st.stored} reviews read ({day(st.oldestAt)} to {day(st.newestAt)}); older ones aren't in these numbers.</p>
-                <ul className="space-y-1.5">
+                <p className="text-xs text-muted-foreground">From the {st.stored} reviews read ({day(st.oldestAt)} to {day(st.newestAt)}); older ones aren't in these numbers.</p>
+                <ul className="space-y-2">
                   {reviews.reviews.slice(0, 12).map((r) => (
-                    <li key={r.reviewId} className={cn("rounded-md border p-2 text-xs", !r.ownerAnswer && row.isYou && "border-amber-300 bg-amber-50 dark:border-amber-700 dark:bg-amber-950/40")}>
-                      <div className="flex flex-wrap items-baseline gap-x-2">
+                    <li key={r.reviewId} className={cn("rounded-lg border p-3 text-sm", !r.ownerAnswer && row.isYou && "border-warning/30 bg-warning-soft")}>
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                         <span className="font-medium">{r.rating != null ? `${"★".repeat(Math.round(r.rating))}` : "—"}</span>
-                        <span className="text-muted-foreground">{day(r.at)}{r.reviewer ? ` · ${r.reviewer}` : ""}</span>
-                        <span className={cn("ml-auto shrink-0 rounded-full px-1.5 py-px text-[10px] font-semibold", r.ownerAnswer ? "bg-muted text-muted-foreground" : "bg-amber-200 text-amber-950")}>{r.ownerAnswer ? "Replied" : "No reply"}</span>
+                        <span className="text-xs text-muted-foreground">
+                          {day(r.at)}
+                          {r.reviewer ? ` · ${r.reviewer}` : ""}
+                        </span>
+                        {!r.ownerAnswer && <Chip variant="warning" className="ml-auto">No reply</Chip>}
                       </div>
-                      {r.text && <p className="mt-0.5 [overflow-wrap:anywhere]">{r.text.length > 260 ? `${r.text.slice(0, 260)}…` : r.text}</p>}
-                      {r.ownerAnswer && <p className="mt-0.5 border-l-2 pl-2 text-muted-foreground [overflow-wrap:anywhere]">Owner: {r.ownerAnswer.length > 200 ? `${r.ownerAnswer.slice(0, 200)}…` : r.ownerAnswer}</p>}
+                      {r.text && <p className="mt-1 [overflow-wrap:anywhere]">{r.text.length > 260 ? `${r.text.slice(0, 260)}…` : r.text}</p>}
+                      {r.ownerAnswer && <p className="mt-1 border-l-2 pl-2 text-muted-foreground [overflow-wrap:anywhere]">Owner: {r.ownerAnswer.length > 200 ? `${r.ownerAnswer.slice(0, 200)}…` : r.ownerAnswer}</p>}
                     </li>
                   ))}
                 </ul>
                 {row.isYou && st.unanswered > 0 && mapsUrl && (
                   <a href={mapsUrl} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1 text-xs font-medium text-primary underline-offset-4 hover:underline">
-                    Reply on Google (open your listing) <ExternalLink className="h-3 w-3" aria-hidden />
+                    Reply on Google (open your listing) <ExternalLink className="h-3.5 w-3.5" aria-hidden />
                   </a>
                 )}
               </div>
             ) : (
               <p className="text-sm text-muted-foreground">
-                No reviews are stored for this business. {tracking.on ? "GBP tracking hasn't read them yet: the first read happens within about 15 minutes of switching it on, or press Read now." : "GBP tracking is off. Switching it on (below the table) reads each business's newest reviews weekly, with the owner's replies."}
+                No reviews are stored for this business. {tracking.on ? "GBP tracking hasn't read them yet: the first read happens within about 15 minutes of switching it on, or press Check now." : "GBP tracking is off. Switching it on (below the table) reads each business's newest reviews weekly, with the owner's replies."}
               </p>
             )}
           </Section>
 
           {topics.length > 0 && (
-            <Section title="What reviewers mention">
-              <ul className="flex flex-wrap gap-1.5 text-xs">
+            <Section title="What reviewers mention" description="Google's own review keywords. They are good page and service ideas.">
+              <ul className="flex flex-wrap gap-2">
                 {topics.slice(0, 14).map((t) => (
-                  <li key={t.topic} className="rounded-full bg-muted px-2 py-0.5">{t.topic} <span className="text-muted-foreground">{t.count}</span></li>
+                  <li key={t.topic}>
+                    <Chip variant="neutral">
+                      {t.topic} {t.count}
+                    </Chip>
+                  </li>
                 ))}
               </ul>
-              <p className="mt-1 text-[11px] text-muted-foreground">Google's own review keywords. They are good page and service ideas.</p>
             </Section>
           )}
 
@@ -215,28 +223,48 @@ export function BusinessDrawer({ project, row, you, tracking, onClose }: { proje
             {changes.length ? (
               <ul className="space-y-1 text-sm">
                 {changes.map((c) => (
-                  <li key={`${c.day}|${c.summary}`}><span className="text-xs text-muted-foreground">{c.day}</span> {c.summary}</li>
+                  <li key={`${c.day}|${c.summary}`}>
+                    <span className="text-xs text-muted-foreground">{fmtDate(c.day)}</span> {c.summary}
+                  </li>
                 ))}
               </ul>
             ) : (
               <p className="text-sm text-muted-foreground">{snaps.length > 1 ? "Nothing in this profile has changed since the first snapshot." : snaps.length === 1 ? "One snapshot so far: changes show from the second one on." : tracking.on ? "No snapshot yet." : "Needs GBP tracking: a daily snapshot is compared with the day before."}</p>
             )}
             {snaps.length > 1 && (
-              <div className="mt-2 max-h-40 overflow-auto rounded-md border">
-                <table className="w-full min-w-[20rem] text-xs">
-                  <thead className="bg-muted text-left text-muted-foreground"><tr><th className="px-2 py-1 font-medium">Day</th><th className="px-2 py-1 text-right font-medium">Rating</th><th className="px-2 py-1 text-right font-medium">Reviews</th><th className="px-2 py-1 text-right font-medium">Photos</th></tr></thead>
+              // A short fixed grid (docs/DESIGN-SYSTEM.md §3, case 1): the latest 10 days, 4 columns, no sorting.
+              <div className="overflow-hidden rounded-lg border">
+                <table className="w-full text-sm">
+                  <caption className="sr-only">The profile, day by day</caption>
+                  <thead className="bg-muted/40 text-xs text-muted-foreground">
+                    <tr className="h-9">
+                      <th scope="col" className="px-3 text-left font-medium">Day</th>
+                      <th scope="col" className="px-3 text-right font-medium">Rating</th>
+                      <th scope="col" className="px-3 text-right font-medium">Reviews</th>
+                      <th scope="col" className="px-3 text-right font-medium">Photos</th>
+                    </tr>
+                  </thead>
                   <tbody>
-                    {[...snaps].reverse().slice(0, 30).map((s) => (
-                      <tr key={s.day} className="border-t tabular-nums"><td className="px-2 py-1">{s.day}</td><td className="px-2 py-1 text-right">{s.profile.rating?.toFixed(1) ?? "—"}</td><td className="px-2 py-1 text-right">{s.profile.reviews ?? "—"}</td><td className="px-2 py-1 text-right">{s.profile.totalPhotos ?? "—"}</td></tr>
+                    {recent.map((s) => (
+                      <tr key={s.day} className="h-11 border-t tabular-nums">
+                        <td className="px-3">{fmtDate(s.day)}</td>
+                        <td className="px-3 text-right">{s.profile.rating != null ? s.profile.rating.toFixed(1) : "—"}</td>
+                        <td className="px-3 text-right">{s.profile.reviews != null ? fmtInt(s.profile.reviews) : "—"}</td>
+                        <td className="px-3 text-right">{s.profile.totalPhotos != null ? fmtInt(s.profile.totalPhotos) : "—"}</td>
+                      </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
             )}
+            {snaps.length > 10 && <p className="text-xs text-muted-foreground">The latest 10 of {snaps.length} days.</p>}
           </Section>
           {!row.isYou && you && row.reviews != null && you.reviews != null && (
             <Section title="Against you">
-              <p className="text-sm">{row.name} has {row.reviews.toLocaleString()} reviews to your {you.reviews.toLocaleString()}{row.rating != null && you.rating != null ? `, rated ${row.rating.toFixed(1)} to your ${you.rating.toFixed(1)}` : ""}.</p>
+              <p className="text-sm">
+                {row.name} has {fmtInt(row.reviews)} reviews to your {fmtInt(you.reviews)}
+                {row.rating != null && you.rating != null ? `, rated ${row.rating.toFixed(1)} to your ${you.rating.toFixed(1)}` : ""}.
+              </p>
             </Section>
           )}
         </div>

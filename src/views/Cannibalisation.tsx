@@ -12,6 +12,7 @@
 import * as React from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { useLiveQuery } from "dexie-react-hooks";
+import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { Check, ExternalLink, GitCompareArrows, Link2, ShieldAlert } from "lucide-react";
 import { db, uid } from "@/lib/db";
 import { rulesFor } from "@/lib/rules";
@@ -20,33 +21,45 @@ import { makeExcluder } from "@/lib/exclude";
 import { isRangeId, keywordHistory, rangeLabel, resolveRange, useLiveGsc, useRows } from "@/lib/gsc/live";
 import { cannibalIssueKey, findCannibalisation, type CannibalKeyword, type CannibalSeverity, type PagePair } from "@/lib/rank/cannibalisation";
 import { pageKey, summarizeTracked } from "@/lib/rank/trackedPositions";
-import { buildIssue, issueId } from "@/lib/issues/model";
+import { buildIssue, issueId, STATUS_LABEL } from "@/lib/issues/model";
 import { useAppState } from "@/store/appState";
 import { useDetail } from "@/store/detail";
 import { useOpenLinksToPage } from "@/views/backlinks/openLinksToPage";
 import { DataTable, type ColumnMetaRL } from "@/components/DataTable";
 import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
-import { FillView } from "@/components/ViewContainer";
+import { ScrollView } from "@/components/ViewContainer";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Chip } from "@/components/ui/chip";
+import { CheckRow } from "@/components/ui/field";
+import { Note } from "@/components/ui/note";
+import { PhoneCards } from "@/components/ui/phone-cards";
+import { Section } from "@/components/ui/section";
 import { Segmented } from "@/components/ui/segmented";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
-import { cn, fmtInt } from "@/lib/utils";
+import { StatCard, StatGrid } from "@/components/ui/stat-card";
+import { TableFrame } from "@/components/ui/table-frame";
+import { SearchInput, Toolbar } from "@/components/ui/toolbar";
+import { useMediaQuery } from "@/lib/useMediaQuery";
+import { COL_W, ICON, TABLE_MEDIA } from "@/lib/ui/sizes";
+import { fmtInt, fmtPct, fmtPos } from "@/lib/utils";
 import { Tip } from "@/components/charts/BarTip";
 
 const FILTER_KEY = "cannibalisation";
 const pathOf = (url: string) => url.replace(/^https?:\/\/[^/]+/i, "") || "/";
-const pct = (n: number) => `${Math.round(n * 100)}%`;
 
-const SEVERITY_TONE: Record<CannibalSeverity, string> = {
-  high: "bg-rose-100 text-rose-900 dark:bg-rose-950/60 dark:text-rose-200",
-  medium: "bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200",
-  low: "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300",
-};
+const SEVERITY_VARIANT = { high: "bad", medium: "warning", low: "neutral" } as const satisfies Record<CannibalSeverity, "bad" | "warning" | "neutral">;
 const SEVERITY_LABEL: Record<CannibalSeverity, string> = { high: "High", medium: "Medium", low: "Low" };
 
-function SeverityBadge({ s }: { s: CannibalSeverity }) {
-  return <span className={cn("rounded px-1.5 py-px text-[11px] font-semibold", SEVERITY_TONE[s])}>{SEVERITY_LABEL[s]}</span>;
+function SeverityChip({ s }: { s: CannibalSeverity }) {
+  return <Chip variant={SEVERITY_VARIANT[s]}>{SEVERITY_LABEL[s]}</Chip>;
+}
+
+/** The page that leads a keyword, and how much of the impressions it has: the line a row and a card show. */
+function leadLine(k: CannibalKeyword): string {
+  const p = k.pages[0];
+  return p ? `${fmtPct(p.share, 0)} of impressions · #${fmtPos(p.position)}` : "—";
 }
 
 interface Saved {
@@ -62,8 +75,10 @@ export function Cannibalisation() {
   const save = (patch: Saved) => setFilter(FILTER_KEY, { ...saved, ...patch });
   const view = saved.view ?? "keywords";
   const severity = saved.severity ?? "all";
+  const wide = useMediaQuery(TABLE_MEDIA);
   const [pair, setPair] = React.useState<PagePair | null>(null);
   const [selected, setSelected] = React.useState<CannibalKeyword | null>(null);
+  const [cardSearch, setCardSearch] = React.useState("");
 
   const live = useLiveGsc(projectId);
   const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
@@ -106,153 +121,203 @@ export function Cannibalisation() {
 
   if (!projectId) {
     return (
-      <FillView>
+      <ScrollView>
         <EmptyState icon={GitCompareArrows} title="No project selected" description="Pick a client from the sidebar." />
-      </FillView>
+      </ScrollView>
     );
   }
 
-  const header = (
-    <PageHeader
-      title="Cannibalisation"
-      subtitle={`Keywords where two or more of this client's pages compete for the same search${
-        activeSnapshotId && isRangeId(activeSnapshotId) ? `, over ${rangeLabel(activeSnapshotId).toLowerCase()}` : ""
-      }. Google splits the impressions between them instead of ranking one page well.`}
-    />
-  );
+  const header = <PageHeader title="Cannibalisation" subtitle="Keywords where two or more of this client's pages compete, so Google splits the impressions between them." />;
 
   if (live.mode === "legacy" || (rows && rows.length === 0 && !isRangeId(activeSnapshotId))) {
     return (
-      <FillView>
+      <ScrollView>
         {header}
         <EmptyState
           icon={GitCompareArrows}
-          title="Needs Search Console's keyword × page data"
-          description="A standard Search Console export has no link between keywords and pages. This report reads the lifetime store, which has it for the clients synced into it."
-          action={<Button variant="outline" onClick={() => setView("client")}>Open the client settings</Button>}
+          title="Needs Search Console's keyword-by-page data"
+          description="A standard Search Console export has no link between keywords and pages. This report reads the stored history, which has it for the clients synced into it."
+          action={
+            <Button variant="outline" onClick={() => setView("client")}>
+              Open the client settings
+            </Button>
+          }
         />
-      </FillView>
+      </ScrollView>
     );
   }
 
   if (!report) {
     return (
-      <FillView>
+      <ScrollView>
         {header}
-        <p className="text-sm text-muted-foreground">Reading keyword × page rows…</p>
-      </FillView>
+        <TableFrame rows={0} loading>
+          {null}
+        </TableFrame>
+      </ScrollView>
     );
   }
 
   const t = report.totals;
+  const range = activeSnapshotId && isRangeId(activeSnapshotId) ? rangeLabel(activeSnapshotId).toLowerCase() : null;
+  const q = cardSearch.trim().toLowerCase();
+  const keywordCards = q ? shown.filter((k) => `${k.query} ${k.pages.map((p) => p.page).join(" ")}`.toLowerCase().includes(q)) : shown;
+  const pairCards = q ? report.pairs.filter((p) => `${p.a} ${p.b} ${p.topKeywords.join(" ")}`.toLowerCase().includes(q)) : report.pairs;
+  const openPair = (p: PagePair) => {
+    setPair(p);
+    save({ view: "keywords", severity: "all" });
+  };
+
   return (
-    <FillView>
+    <ScrollView>
       {header}
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <Stat label="Keywords checked" value={fmtInt(t.keywordsChecked)} hint={`At least 20 impressions in the range${t.brandedSkipped && !saved.includeBranded ? `; ${t.brandedSkipped} branded left out` : ""}`} />
-        <Stat label="Cannibalised" value={fmtInt(t.cannibalised)} hint="Two or more pages each with 10%+ of the impressions, in the top 30" />
-        <Stat label="High / medium / low" value={`${t.bySeverity.high} / ${t.bySeverity.medium} / ${t.bySeverity.low}`} />
-        <Stat label="Impressions split off" value={fmtInt(t.splitImpressions)} hint="Impressions that went to a competing page other than the leading one" />
-      </div>
+      <StatGrid cols={4}>
+        <StatCard label="Keywords checked" value={fmtInt(t.keywordsChecked)} meta={`At least 20 impressions${range ? `, ${range}` : ""}`} title={`At least 20 impressions in the range${t.brandedSkipped && !saved.includeBranded ? `; ${t.brandedSkipped} branded left out` : ""}`} />
+        <StatCard label="Cannibalised" value={fmtInt(t.cannibalised)} meta="Two pages with 10%+ each" title="Two or more pages each with 10%+ of the impressions, in the top 30" />
+        <StatCard label="High / medium / low" value={`${t.bySeverity.high} / ${t.bySeverity.medium} / ${t.bySeverity.low}`} meta="How bad the split is" tone={t.bySeverity.high > 0 ? "bad" : "neutral"} />
+        <StatCard label="Impressions split off" value={fmtInt(t.splitImpressions)} meta="Went to a page that is not leading" title="Impressions that went to a competing page other than the leading one" />
+      </StatGrid>
 
-      <div className="flex flex-wrap items-center gap-3">
-        <Segmented
-          size="default"
-          label="Group"
-          value={view}
-          onChange={(v) => save({ view: v })}
-          options={[
-            { value: "keywords", label: "By keyword" },
-            { value: "pairs", label: `Page pairs (${report.pairs.length})` },
-          ]}
+      <Section>
+        <Toolbar
+          left={
+            <>
+              <Segmented
+                size="default"
+                label="Group"
+                value={view}
+                onChange={(v) => save({ view: v })}
+                options={[
+                  { value: "keywords", label: "By keyword" },
+                  { value: "pairs", label: `Page pairs (${report.pairs.length})` },
+                ]}
+              />
+              {view === "keywords" && (
+                <Segmented
+                  size="default"
+                  label="Severity"
+                  value={severity}
+                  onChange={(v) => save({ severity: v })}
+                  options={[
+                    { value: "all", label: "All" },
+                    { value: "high", label: `High (${t.bySeverity.high})` },
+                    { value: "medium", label: `Medium (${t.bySeverity.medium})` },
+                    { value: "low", label: `Low (${t.bySeverity.low})` },
+                  ]}
+                />
+              )}
+              <span title="A brand search reaching several pages is normal, so branded keywords are left out by default.">
+                <CheckRow checked={!!saved.includeBranded} onChange={(v) => save({ includeBranded: v })} label="Include branded" />
+              </span>
+              <span title="The Business Profile's website link (tagged ?utm_source=GBP etc.) is the map-pack listing, not an organic page: showing in both is not cannibalisation, so it is left out by default.">
+                <CheckRow checked={!!saved.includeProfile} onChange={(v) => save({ includeProfile: v })} label="Count the Business Profile link" />
+              </span>
+            </>
+          }
         />
-        {view === "keywords" && (
-          <Segmented
-            size="sm"
-            label="Severity"
-            value={severity}
-            onChange={(v) => save({ severity: v })}
-            options={[
-              { value: "all", label: "All" },
-              { value: "high", label: `High (${t.bySeverity.high})` },
-              { value: "medium", label: `Medium (${t.bySeverity.medium})` },
-              { value: "low", label: `Low (${t.bySeverity.low})` },
-            ]}
-          />
-        )}
-        <label className="flex cursor-pointer items-center gap-1.5 whitespace-nowrap text-sm text-muted-foreground" title="A brand search reaching several pages is normal, so branded keywords are left out by default.">
-          <input type="checkbox" className="h-4 w-4 accent-primary" checked={!!saved.includeBranded} onChange={(e) => save({ includeBranded: e.target.checked })} />
-          Include branded
-        </label>
-        <label
-          className="flex cursor-pointer items-center gap-1.5 whitespace-nowrap text-sm text-muted-foreground"
-          title="The Business Profile's website link (tagged ?utm_source=GBP etc.) is the map-pack listing, not an organic page: showing in both is not cannibalisation, so it is left out by default."
-        >
-          <input type="checkbox" className="h-4 w-4 accent-primary" checked={!!saved.includeProfile} onChange={(e) => save({ includeProfile: e.target.checked })} />
-          Count the Business Profile link
-        </label>
-      </div>
 
-      {pair && view === "keywords" && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-3 py-2 text-sm">
-          <span className="min-w-0 [overflow-wrap:anywhere]">
+        {pair && view === "keywords" && (
+          <Note
+            tone="info"
+            actions={
+              <Button size="sm" variant="outline" onClick={() => setPair(null)}>
+                Show all
+              </Button>
+            }
+          >
             Keywords where <b>{pathOf(pair.a)}</b> and <b>{pathOf(pair.b)}</b> compete
-          </span>
-          <Button size="sm" variant="ghost" onClick={() => setPair(null)}>
-            Show all
-          </Button>
-        </div>
-      )}
+          </Note>
+        )}
 
-      <div className="min-h-[18rem] flex-1">
         {t.cannibalised === 0 ? (
           <EmptyState icon={Check} title="No cannibalisation found" description="No keyword in this range has two of this client's pages each taking a real share of its impressions." />
         ) : view === "keywords" ? (
-          <DataTable<CannibalKeyword>
-            data={shown}
-            columns={KEYWORD_COLUMNS}
-            getRowId={(k) => k.query}
-            searchText={(k) => `${k.query} ${k.pages.map((p) => p.page).join(" ")}`}
-            searchPlaceholder="Search keywords or pages…"
-            exportName="ranklens-cannibalisation"
-            totalCount={report.keywords.length}
-            rowHeight={62}
-            onRowClick={setSelected}
-          />
+          wide ? (
+            <TableFrame rows={shown.length} density="twoLine" empty={{ icon: Check, title: "No keyword matches", description: "Try another severity." }}>
+              <DataTable<CannibalKeyword>
+                data={shown}
+                columns={KEYWORD_COLUMNS}
+                getRowId={(k) => k.query}
+                searchText={(k) => `${k.query} ${k.pages.map((p) => p.page).join(" ")}`}
+                searchPlaceholder="Search keywords or pages…"
+                exportName="ranklens-cannibalisation"
+                totalCount={report.keywords.length}
+                density="twoLine"
+                onRowClick={setSelected}
+              />
+            </TableFrame>
+          ) : (
+            <div className="space-y-2">
+              <SearchInput value={cardSearch} onChange={setCardSearch} placeholder="Search keywords or pages…" className="sm:max-w-none" />
+              <PhoneCards
+                rows={keywordCards}
+                getId={(k) => k.query}
+                title={(k) => (
+                  <>
+                    <div className="truncate font-medium" title={k.query}>
+                      {k.query}
+                    </div>
+                    <div className="truncate text-xs text-muted-foreground">{k.pages.length} pages compete</div>
+                  </>
+                )}
+                stats={(k) => [
+                  { label: "Severity", value: <SeverityChip s={k.severity} /> },
+                  { label: "Impressions", value: fmtInt(k.impressions) },
+                  { label: "Leading page", value: <span className="block truncate" title={k.pages[0]?.page}>{k.pages[0] ? pathOf(k.pages[0].page) : "—"}</span> },
+                  { label: "Its share", value: leadLine(k) },
+                  { label: "Split off", value: fmtInt(k.splitImpressions) },
+                  { label: "Target", value: k.target ? (k.targetLeads ? <Chip variant="good">Leads</Chip> : <Chip variant="bad">Not leading</Chip>) : "—" },
+                ]}
+                onOpen={setSelected}
+                empty={q ? `No keyword matches “${cardSearch}”.` : "No keyword matches."}
+              />
+            </div>
+          )
+        ) : wide ? (
+          <TableFrame rows={report.pairs.length} density="twoLine">
+            <DataTable<PagePair>
+              data={report.pairs}
+              columns={PAIR_COLUMNS}
+              getRowId={(p) => `${p.a} ${p.b}`}
+              searchText={(p) => `${p.a} ${p.b} ${p.topKeywords.join(" ")}`}
+              searchPlaceholder="Search pages or keywords…"
+              exportName="ranklens-cannibalisation-pairs"
+              density="twoLine"
+              onRowClick={openPair}
+            />
+          </TableFrame>
         ) : (
-          <DataTable<PagePair>
-            data={report.pairs}
-            columns={PAIR_COLUMNS}
-            getRowId={(p) => `${p.a} ${p.b}`}
-            searchText={(p) => `${p.a} ${p.b} ${p.topKeywords.join(" ")}`}
-            searchPlaceholder="Search pages or keywords…"
-            exportName="ranklens-cannibalisation-pairs"
-            rowHeight={48}
-            onRowClick={(p) => {
-              setPair(p);
-              save({ view: "keywords", severity: "all" });
-            }}
-          />
+          <div className="space-y-2">
+            <SearchInput value={cardSearch} onChange={setCardSearch} placeholder="Search pages or keywords…" className="sm:max-w-none" />
+            <PhoneCards
+              rows={pairCards}
+              getId={(p) => `${p.a} ${p.b}`}
+              title={(p) => (
+                <>
+                  <div className="truncate font-medium" title={p.a}>
+                    {pathOf(p.a)}
+                  </div>
+                  <div className="truncate font-medium" title={p.b}>
+                    {pathOf(p.b)}
+                  </div>
+                </>
+              )}
+              stats={(p) => [
+                { label: "Shared keywords", value: fmtInt(p.keywords) },
+                { label: "Impressions", value: fmtInt(p.impressions) },
+                { label: "Biggest shared keywords", value: <span className="block truncate" title={p.topKeywords.join(", ")}>{p.topKeywords.join(", ") || "—"}</span> },
+              ]}
+              onOpen={openPair}
+              openLabel="Show these keywords"
+              empty={q ? `No pair matches “${cardSearch}”.` : "No pairs."}
+            />
+          </div>
         )}
-      </div>
+        <p className="text-xs text-muted-foreground">{view === "keywords" ? "Click a keyword to see the pages that compete for it." : "Click a pair to see the keywords they compete for."}</p>
+      </Section>
 
-      <KeywordSheet
-        projectId={projectId}
-        row={selected}
-        client={live.client}
-        range={activeSnapshotId && isRangeId(activeSnapshotId) ? resolveRange(activeSnapshotId) : null}
-        onClose={() => setSelected(null)}
-      />
-    </FillView>
-  );
-}
-
-function Stat({ label, value, hint }: { label: string; value: React.ReactNode; hint?: string }) {
-  return (
-    <div className="rounded-lg border bg-card p-3" title={hint}>
-      <div className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{label}</div>
-      <div className="mt-0.5 text-xl font-semibold tabular-nums">{value}</div>
-    </div>
+      <KeywordSheet projectId={projectId} row={selected} client={live.client} range={activeSnapshotId && isRangeId(activeSnapshotId) ? resolveRange(activeSnapshotId) : null} onClose={() => setSelected(null)} />
+    </ScrollView>
   );
 }
 
@@ -276,10 +341,12 @@ function KeywordSheet({
   const issueKey = row ? issueId(projectId, cannibalIssueKey(row.query), uid) : null;
   const existing = useLiveQuery(() => (issueKey ? db.issue.get(issueKey) : undefined), [issueKey]);
   const [recording, setRecording] = React.useState(false);
+  const [recordError, setRecordError] = React.useState<string | null>(null);
 
   // How often the top page changed day to day: the clearest sign two pages trade places.
   React.useEffect(() => {
     setSwaps(undefined);
+    setRecordError(null);
     if (!row || !client || !range) return setSwaps(null);
     let live = true;
     keywordHistory(client, row.query, range.start, range.end)
@@ -297,6 +364,7 @@ function KeywordSheet({
   async function record() {
     if (!row || !issueKey) return;
     setRecording(true);
+    setRecordError(null);
     try {
       if (await db.issue.get(issueKey)) return;
       const lead = row.pages[0];
@@ -310,12 +378,14 @@ function KeywordSheet({
           subject: row.query,
           sourceTool: "gsc",
           dedupeKey: cannibalIssueKey(row.query),
-          evidence: `${row.reason} ${row.pages.map((p) => `${pathOf(p.page)} ${pct(p.share)} at #${p.position.toFixed(1)}`).join("; ")}${range ? ` (${range.start} → ${range.end})` : ""}.`,
+          evidence: `${row.reason} ${row.pages.map((p) => `${pathOf(p.page)} ${fmtPct(p.share, 0)} at #${fmtPos(p.position)}`).join("; ")}${range ? ` (${range.start} → ${range.end})` : ""}.`,
           createdBy: "operator",
         },
         { now: Date.now(), today: new Date().toISOString().slice(0, 10), random: uid },
       );
       await db.issue.put(issue);
+    } catch (e) {
+      setRecordError(e instanceof Error ? e.message : String(e));
     } finally {
       setRecording(false);
     }
@@ -326,90 +396,94 @@ function KeywordSheet({
       <SheetContent width="max-w-xl">
         {row && (
           <div className="flex h-full min-h-0 flex-col">
-            <div className="border-b p-5 pr-12">
+            <div className="border-b p-4 pr-12">
               <div className="flex items-center gap-2">
-                <SeverityBadge s={row.severity} />
+                <SeverityChip s={row.severity} />
                 <span className="text-xs text-muted-foreground">
                   {fmtInt(row.impressions)} impressions · {fmtInt(row.clicks)} clicks
                 </span>
               </div>
-              <h2 className="mt-1 text-lg font-semibold [overflow-wrap:anywhere]">{row.query}</h2>
-              <p className="mt-1 text-sm text-muted-foreground">{row.reason}</p>
+              <DialogPrimitive.Title className="mt-1 text-base font-semibold [overflow-wrap:anywhere]">{row.query}</DialogPrimitive.Title>
+              <DialogPrimitive.Description className="mt-1 text-sm text-muted-foreground">{row.reason}</DialogPrimitive.Description>
             </div>
-            <div className="min-h-0 flex-1 space-y-4 overflow-auto p-5 scrollbar-thin">
-              <div>
-                <h3 className="text-sm font-semibold">Competing pages</h3>
-                <ul className="mt-2 space-y-2">
+            <div className="min-h-0 flex-1 space-y-6 overflow-auto p-4 scrollbar-thin">
+              <Section title="Competing pages">
+                <ul className="space-y-2">
                   {row.pages.map((p) => (
-                    <li key={p.key} className="rounded-lg border p-2.5">
+                    <li key={p.key} className="rounded-lg border p-3">
                       <div className="flex items-start justify-between gap-2">
                         <a href={p.page} target="_blank" rel="noreferrer" className="min-w-0 text-sm font-medium [overflow-wrap:anywhere] hover:underline">
-                          {pathOf(p.page)} <ExternalLink className="inline h-3 w-3" />
+                          {pathOf(p.page)} <ExternalLink className={`inline ${ICON.inline}`} aria-hidden />
                         </a>
-                        {p.isTarget && <span className="shrink-0 rounded bg-emerald-100 px-1.5 text-[11px] font-semibold text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200">Target</span>}
+                        {p.isTarget && <Chip variant="good">Target</Chip>}
                       </div>
                       <Tip
-                        className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted"
-                        label={`${pathOf(p.page)}: ${pct(p.share)} of the impressions`}
+                        className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted"
+                        label={`${pathOf(p.page)}: ${fmtPct(p.share, 0)} of the impressions`}
                         tip={{
                           title: pathOf(p.page),
                           rows: [
-                            { label: "Share of impressions", value: pct(p.share), swatchClass: "bg-primary", strong: true },
-                            { label: "Avg. position", value: `#${p.position.toFixed(1)}` },
+                            { label: "Share of impressions", value: fmtPct(p.share, 0), swatchClass: "bg-primary", strong: true },
+                            { label: "Avg. position", value: `#${fmtPos(p.position)}` },
                             { label: "Clicks", value: fmtInt(p.clicks) },
                           ],
                           footer: p.isTarget ? "The target page." : undefined,
                         }}
                       >
-                        <div className="h-full bg-primary" style={{ width: pct(p.share) }} />
+                        <div className="h-full bg-primary" style={{ width: fmtPct(p.share, 0) }} />
                       </Tip>
                       <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
                         <span className="tabular-nums">
-                          {pct(p.share)} of impressions · #{p.position.toFixed(1)} · {fmtInt(p.clicks)} clicks
+                          {fmtPct(p.share, 0)} of impressions · #{fmtPos(p.position)} · {fmtInt(p.clicks)} clicks
                         </span>
-                        <button type="button" className="inline-flex items-center gap-1 text-primary hover:underline" onClick={() => openLinksToPage(p.page)}>
-                          <Link2 className="h-3 w-3" /> Backlinks
-                        </button>
+                        <Button type="button" variant="link" size="sm" className="h-auto p-0 text-xs" onClick={() => openLinksToPage(p.page)}>
+                          <Link2 className={ICON.inline} aria-hidden /> Backlinks
+                        </Button>
                       </div>
                     </li>
                   ))}
                 </ul>
                 {row.mapPackShare ? (
-                  <p className="mt-2 text-xs text-muted-foreground">
-                    The Business Profile link also showed for this keyword ({pct(row.mapPackShare)} of impressions): the map pack, not counted as competing.
+                  <p className="text-xs text-muted-foreground">
+                    The Business Profile link also showed for this keyword ({fmtPct(row.mapPackShare, 0)} of impressions): the map pack, not counted as competing.
                   </p>
                 ) : null}
-                {row.minorPages > 0 && <p className="mt-1 text-xs text-muted-foreground">{row.minorPages} more page{row.minorPages === 1 ? "" : "s"} had a few impressions.</p>}
-              </div>
+                {row.minorPages > 0 && (
+                  <p className="text-xs text-muted-foreground">
+                    {row.minorPages} more page{row.minorPages === 1 ? "" : "s"} had a few impressions.
+                  </p>
+                )}
+              </Section>
 
-              <div className="rounded-lg border p-3 text-sm">
+              <Card className="space-y-1 p-4 text-sm">
                 {row.target ? (
                   <p>
                     Target page: <b className="[overflow-wrap:anywhere]">{pathOf(row.target)}</b> —{" "}
-                    {row.targetLeads ? <span className="text-emerald-700 dark:text-emerald-400">it leads.</span> : <span className="text-rose-700 dark:text-rose-400">it is not the page winning.</span>}
+                    {row.targetLeads ? <span className="text-good">it leads.</span> : <span className="text-bad">it is not the page winning.</span>}
                   </p>
                 ) : (
                   <p className="text-muted-foreground">No target page set for this keyword. Set one in the SERP Tracker or the Game Plan and this report says whether it is the page winning.</p>
                 )}
-                <p className="mt-1 text-muted-foreground">
+                <p className="text-muted-foreground">
                   {swaps === undefined
                     ? "Reading the daily top page…"
                     : swaps === null
-                      ? "Day-by-day history needs the lifetime store."
+                      ? "Day-by-day history needs the stored history."
                       : swaps.n === 0
                         ? `The same page led on every one of ${swaps.days} days.`
                         : `The top page changed ${swaps.n} time${swaps.n === 1 ? "" : "s"} over ${swaps.days} days.`}
                 </p>
-              </div>
+              </Card>
+              {recordError && <Note tone="bad">Couldn't record that. Try again. ({recordError})</Note>}
             </div>
             <div className="flex flex-wrap items-center gap-2 border-t p-4">
               {existing ? (
                 <span className="inline-flex items-center gap-1.5 text-sm text-muted-foreground">
-                  <ShieldAlert className="h-4 w-4" /> Recorded in Issues ({existing.status})
+                  <ShieldAlert className="h-4 w-4" aria-hidden /> Recorded in Issues ({STATUS_LABEL[existing.status] ?? existing.status})
                 </span>
               ) : (
                 <Button onClick={() => void record()} disabled={recording}>
-                  <ShieldAlert className="h-4 w-4" /> Record as an issue
+                  <ShieldAlert aria-hidden /> Record as an issue
                 </Button>
               )}
               <Button
@@ -429,47 +503,81 @@ function KeywordSheet({
   );
 }
 
-const meta = (m: ColumnMetaRL) => m;
-
 const KEYWORD_COLUMNS: ColumnDef<CannibalKeyword, unknown>[] = [
-  { id: "query", header: "Keyword", accessorFn: (k) => k.query, size: 240, cell: ({ row }) => <span className="font-medium [overflow-wrap:anywhere]">{row.original.query}</span>, meta: meta({ label: "Keyword" }) },
-  { id: "severity", header: "Severity", accessorFn: (k) => ({ high: 0, medium: 1, low: 2 })[k.severity], size: 90, cell: ({ row }) => <SeverityBadge s={row.original.severity} />, meta: meta({ label: "Severity", exportValue: (k: CannibalKeyword) => k.severity }) },
-  { id: "impressions", header: "Impr.", accessorFn: (k) => k.impressions, size: 80, cell: ({ getValue }) => fmtInt(getValue() as number), meta: meta({ label: "Impressions", align: "right" }) },
-  { id: "clicks", header: "Clicks", accessorFn: (k) => k.clicks, size: 70, cell: ({ getValue }) => fmtInt(getValue() as number), meta: meta({ label: "Clicks", align: "right" }) },
   {
-    id: "pages",
-    header: "Competing pages",
-    accessorFn: (k) => k.pages.map((p) => pathOf(p.page)).join(" · "),
-    size: 360,
+    id: "query",
+    header: "Keyword",
+    accessorFn: (k) => k.query,
+    size: COL_W.primary,
     cell: ({ row }) => (
-      <div className="min-w-0 text-xs leading-4">
-        {row.original.pages.slice(0, row.original.pages.length > 3 ? 2 : 3).map((p) => (
-          <div key={p.key} className="flex items-center gap-2">
-            <span className="w-9 shrink-0 text-right tabular-nums text-muted-foreground">{pct(p.share)}</span>
-            <span className={cn("truncate", p.isTarget && "font-semibold text-emerald-700 dark:text-emerald-400")} title={p.page}>
-              {pathOf(p.page)}
-            </span>
-            <span className="shrink-0 tabular-nums text-muted-foreground">#{p.position.toFixed(1)}</span>
-          </div>
-        ))}
-        {row.original.pages.length > 3 && <div className="pl-11 text-muted-foreground">+{row.original.pages.length - 2} more</div>}
+      <div className="min-w-0">
+        <div className="truncate font-medium" title={row.original.query}>
+          {row.original.query}
+        </div>
+        <div className="truncate text-xs text-muted-foreground">{row.original.pages.length} pages compete</div>
       </div>
     ),
-    meta: meta({ label: "Competing pages" }),
+    meta: { label: "Keyword" } satisfies ColumnMetaRL,
   },
-  { id: "split", header: "Split off", accessorFn: (k) => k.splitImpressions, size: 90, cell: ({ getValue }) => fmtInt(getValue() as number), meta: meta({ label: "Impressions split off", align: "right" }) },
+  {
+    id: "severity",
+    header: "Severity",
+    accessorFn: (k) => ({ high: 0, medium: 1, low: 2 })[k.severity],
+    size: COL_W.status,
+    cell: ({ row }) => <SeverityChip s={row.original.severity} />,
+    meta: { label: "Severity", exportValue: (k: CannibalKeyword) => k.severity } satisfies ColumnMetaRL,
+  },
+  {
+    id: "lead",
+    header: "Leading page",
+    accessorFn: (k) => k.pages[0]?.page ?? "",
+    size: COL_W.text,
+    cell: ({ row }) => {
+      const p = row.original.pages[0];
+      return p ? (
+        <div className="min-w-0">
+          <div className={`truncate ${p.isTarget ? "font-medium text-good" : ""}`} title={p.page}>
+            {pathOf(p.page)}
+          </div>
+          <div className="truncate text-xs text-muted-foreground">{leadLine(row.original)}</div>
+        </div>
+      ) : (
+        "—"
+      );
+    },
+    meta: { label: "Leading page", exportValue: (k: CannibalKeyword) => (k.pages[0] ? pathOf(k.pages[0].page) : undefined) } satisfies ColumnMetaRL,
+  },
+  {
+    id: "impressions",
+    header: "Impressions",
+    accessorFn: (k) => k.impressions,
+    size: COL_W.number,
+    cell: ({ getValue }) => fmtInt(getValue() as number),
+    meta: { label: "Impressions", align: "right" } satisfies ColumnMetaRL,
+  },
+  {
+    id: "clicks",
+    header: "Clicks",
+    accessorFn: (k) => k.clicks,
+    size: COL_W.number,
+    cell: ({ getValue }) => fmtInt(getValue() as number),
+    meta: { label: "Clicks", align: "right", defaultHidden: true } satisfies ColumnMetaRL,
+  },
+  {
+    id: "split",
+    header: "Split off",
+    accessorFn: (k) => k.splitImpressions,
+    size: COL_W.number,
+    cell: ({ getValue }) => fmtInt(getValue() as number),
+    meta: { label: "Impressions split off", align: "right" } satisfies ColumnMetaRL,
+  },
   {
     id: "target",
     header: "Target",
     accessorFn: (k) => (k.target ? (k.targetLeads ? "leads" : "not leading") : ""),
-    size: 110,
-    cell: ({ row }) =>
-      row.original.target ? (
-        row.original.targetLeads ? <span className="text-xs text-emerald-700 dark:text-emerald-400">Leads</span> : <span className="text-xs font-medium text-rose-700 dark:text-rose-400">Not leading</span>
-      ) : (
-        <span className="text-xs text-muted-foreground">—</span>
-      ),
-    meta: meta({ label: "Target page" }),
+    size: COL_W.status,
+    cell: ({ row }) => (row.original.target ? row.original.targetLeads ? <Chip variant="good">Leads</Chip> : <Chip variant="bad">Not leading</Chip> : <span className="text-muted-foreground">—</span>),
+    meta: { label: "Target page" } satisfies ColumnMetaRL,
   },
 ];
 
@@ -478,16 +586,45 @@ const PAIR_COLUMNS: ColumnDef<PagePair, unknown>[] = [
     id: "pages",
     header: "Pages",
     accessorFn: (p) => `${p.a} ${p.b}`,
-    size: 380,
+    size: COL_W.primary,
     cell: ({ row }) => (
-      <div className="min-w-0 text-xs">
-        <div className="truncate font-medium" title={row.original.a}>{pathOf(row.original.a)}</div>
-        <div className="truncate font-medium" title={row.original.b}>{pathOf(row.original.b)}</div>
+      <div className="min-w-0">
+        <div className="truncate font-medium" title={row.original.a}>
+          {pathOf(row.original.a)}
+        </div>
+        <div className="truncate font-medium" title={row.original.b}>
+          {pathOf(row.original.b)}
+        </div>
       </div>
     ),
-    meta: meta({ label: "Pages" }),
+    meta: { label: "Pages" } satisfies ColumnMetaRL,
   },
-  { id: "keywords", header: "Shared keywords", accessorFn: (p) => p.keywords, size: 120, cell: ({ getValue }) => fmtInt(getValue() as number), meta: meta({ label: "Shared keywords", align: "right" }) },
-  { id: "impressions", header: "Impr.", accessorFn: (p) => p.impressions, size: 90, cell: ({ getValue }) => fmtInt(getValue() as number), meta: meta({ label: "Impressions", align: "right" }) },
-  { id: "top", header: "Biggest shared keywords", accessorFn: (p) => p.topKeywords.join(", "), size: 320, cell: ({ row }) => <span className="line-clamp-2 text-xs">{row.original.topKeywords.join(", ")}</span>, meta: meta({ label: "Biggest shared keywords" }) },
+  {
+    id: "keywords",
+    header: "Shared keywords",
+    accessorFn: (p) => p.keywords,
+    size: COL_W.status,
+    cell: ({ getValue }) => fmtInt(getValue() as number),
+    meta: { label: "Shared keywords", align: "right" } satisfies ColumnMetaRL,
+  },
+  {
+    id: "impressions",
+    header: "Impressions",
+    accessorFn: (p) => p.impressions,
+    size: COL_W.number,
+    cell: ({ getValue }) => fmtInt(getValue() as number),
+    meta: { label: "Impressions", align: "right" } satisfies ColumnMetaRL,
+  },
+  {
+    id: "top",
+    header: "Biggest shared keywords",
+    accessorFn: (p) => p.topKeywords.join(", "),
+    size: COL_W.text,
+    cell: ({ row }) => (
+      <span className="block truncate" title={row.original.topKeywords.join(", ")}>
+        {row.original.topKeywords.join(", ") || "—"}
+      </span>
+    ),
+    meta: { label: "Biggest shared keywords" } satisfies ColumnMetaRL,
+  },
 ];
