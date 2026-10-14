@@ -29,8 +29,8 @@ export function ClaudeBadge({ row, className }: { row: Provenance | undefined | 
       role="img"
       tabIndex={0}
       className={cn(
-        "inline-flex shrink-0 cursor-help select-none items-center text-[13px] leading-none outline-none focus-visible:ring-2 focus-visible:ring-ring",
-        created ? "text-violet-500/70 dark:text-violet-300/70" : "text-muted-foreground/60",
+        "inline-flex shrink-0 cursor-help select-none items-center text-sm leading-none outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        created ? "text-claude/70" : "text-muted-foreground/60",
         className,
       )}
     >

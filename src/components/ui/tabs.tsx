@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils";
 export interface TabItem<T extends string> {
   id: T;
   label: React.ReactNode;
-  /** A count after the label, "Open work 4". Left off when 0 or missing. */
+  /** A count after the label, "Open work 4". Left off when 0 or missing (a zero is not news). */
   count?: number;
   disabled?: boolean;
 }
@@ -46,7 +46,7 @@ export function Tabs<T extends string>({
           className={cn(tabsTriggerClass, "disabled:cursor-not-allowed disabled:opacity-50")}
         >
           {t.label}
-          {t.count ? <span className="tabular-nums opacity-80">({t.count})</span> : null}
+          {t.count ? <span className="tabular-nums opacity-70">{t.count}</span> : null}
         </button>
       ))}
     </div>

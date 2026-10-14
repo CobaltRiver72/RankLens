@@ -2,6 +2,7 @@ import * as React from "react";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
+/** Kept while pages move to `Chip` (docs/DESIGN-SYSTEM.md §5): new code uses Chip. Its colours are the meaning tokens, so a Badge and a Chip agree. */
 const badgeVariants = cva(
   "inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors focus:outline-none",
   {
@@ -10,9 +11,9 @@ const badgeVariants = cva(
         default: "border-transparent bg-primary/10 text-primary",
         secondary: "border-transparent bg-secondary text-secondary-foreground",
         outline: "text-foreground",
-        success: "border-transparent bg-emerald-50 text-emerald-700",
-        warning: "border-transparent bg-amber-50 text-amber-700",
-        danger: "border-transparent bg-red-50 text-red-700",
+        success: "border-transparent bg-good-soft text-good",
+        warning: "border-transparent bg-warning-soft text-warning",
+        danger: "border-transparent bg-bad-soft text-bad",
         muted: "border-transparent bg-muted text-muted-foreground",
       },
     },

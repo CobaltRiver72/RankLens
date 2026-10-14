@@ -32,7 +32,7 @@ export function KpiCard({
   const fromZero = !lowerIsBetter && prev === 0 && Number.isFinite(value) && value > 0;
 
   return (
-    <Card className="p-5">
+    <Card className="p-4">
       <div className="flex items-start justify-between">
         <span className="text-sm font-medium text-muted-foreground">{label}</span>
         {fromZero && (

@@ -45,6 +45,7 @@ import { dateWords, posText } from "@/lib/charts/chartMath";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { Button } from "@/components/ui/button";
 import { Chip, chipVariants } from "@/components/ui/chip";
+import { MoveMark } from "@/components/ui/move";
 import { Note } from "@/components/ui/note";
 import { PhoneCards } from "@/components/ui/phone-cards";
 import { StatCard, StatGrid } from "@/components/ui/stat-card";
@@ -103,7 +104,7 @@ function Moved({ now, before, depth }: { now: number | null; before: number | nu
   return (
     <span className="tabular-nums">
       {now == null ? `>${depth}` : `#${now}`}
-      {d ? <span className={cn("ml-0.5 text-[11px]", d > 0 ? "text-good" : "text-bad")}>{d > 0 ? `▲${d}` : `▼${-d}`}</span> : null}
+      <MoveMark places={d} />
     </span>
   );
 }

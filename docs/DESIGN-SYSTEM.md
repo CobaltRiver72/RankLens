@@ -85,7 +85,9 @@ Do not draw your own `<h1>`, and do not repeat the title as a card heading under
 
 One tab component: `<Tabs>` (`src/components/ui/tabs.tsx`), always with `useScreenTab` so the open tab survives a reload and the back
 button. A page with one view has no tab bar. Tabs switch **views of the same client**; filters are not tabs (use `Segmented`, §2.6).
-A tab label is one to three words; a count goes in `count`. When `setView()` is called to land on a tab, write
+A tab label is one to three words; a count goes in `count`. Tabs inside a `Sheet` use the same `Tabs` with local state (no
+`useScreenTab`). A child that must switch its page's tab calls the page's own tab setter, passed down as a prop. A tab body is plain
+content: it never adds its own `overflow-auto` (`TabScrollView` is being retired). When `setView()` is called to land on a tab, write
 `setView(x) && setScreenTab(y)` (setView returns false when an unsaved-form guard keeps the screen).
 
 ### 2.3 The page width
@@ -121,8 +123,16 @@ Content is centred and never wider than **1280 px** (`max-w-7xl`), from the view
 ## 3. Tables
 
 One table component: **`DataTable`**, inside **`TableFrame`**. There is no second table component. A hand-written `<table>` is allowed
-only for a short, fixed grid with no sorting or filtering (a 3-column key/value list, a price grid of 10 rows or fewer); it uses the
-same row height, header style and cell padding below.
+in **three** cases only, and each uses the same row height, header style and cell padding below:
+
+1. **A short fixed grid:** at most 10 rows and 6 columns, no sorting or filtering (a key/value list, a price grid).
+2. **A pivot or matrix** (dates or services as columns, "Who moved when"): it may scroll **sideways inside its own bordered box**, the one
+   sideways scroll the app allows; the first column is sticky; on a phone it keeps that box (it cannot be cards). `TableFrame` still
+   gives it the height rule.
+3. **An editable grid** (inputs in the cells, Client profiles): rows are `ROW_H.standard`; below 1100 px each row becomes a stacked card of
+   `Field`s, never a scrolling table of inputs.
+
+Any other `<table>` is converted to `DataTable`. A list of shops, links or competitors, however short today, is a `DataTable`.
 
 ### 3.1 Table height
 
@@ -135,18 +145,18 @@ window. Do not write `style={{ height }}`, `h-[…]`, `max-h-[…]` or `calc(100
 | Preset | px | Use |
 |---|---|---|
 | `ROW_H.compact` | 44 | one line of text (a name, a number) |
-| `ROW_H.standard` | 56 | one line with room; the default for tables with a badge or a button in the row |
+| `ROW_H.standard` | 56 | one line with room; use it when a row has a chip or a button in it |
 | `ROW_H.twoLine` | 74 | a name with a line under it (a keyword and its page, a business and its address) |
 
-Pass it as `rowHeight={ROW_H.twoLine}` **and** `density="twoLine"` to the frame. Rows are never tighter than 44: no `py-1` rows.
+Pass the same `density="twoLine"` to the `DataTable` and to the `TableFrame` around it (DataTable defaults to `compact`, the frame too). Rows are never tighter than 44: no `py-1` rows.
 Header row: 36 px (`HEAD_H`). Group heading row: 34 px (`GROUP_HEAD_H`).
 
 ### 3.3 Column widths
 
 `COL_W`: **narrow 72** (a rank, a count, a tick), **number 110** (a metric, a date, a price), **status 140** (a chip, a status), **text 240**
 (a name, a place), **primary 360** (the one main column). Set `size: COL_W.number` on the column. A table has at most one `primary`
-column and it is first. Do not invent `size: 130` or `size: 95`. A column with no `size` takes the free space (`minmax(180px, 1.5fr)`);
-use that only for the primary column.
+column and it is first. Do not invent `size: 130` or `size: 95`. **Always set `size`**: a column with none is 150 px (TanStack's default),
+not free space. A short table (6 columns or fewer) is simply as wide as its columns.
 
 ### 3.4 Content and the toolbar
 
@@ -158,13 +168,17 @@ use that only for the primary column.
   does with the shared place) and let a row speak only when it differs.
 - **Toolbar order:** filters and switches on the **left**; search, Columns and Export on the **right** (`Toolbar`; DataTable's own
   toolbar already puts search, Columns and Export on the right, and `toolbarLeft` is the left).
-- A row that opens something is clickable with `cursor-pointer` and a hover tint (DataTable does this) and says so in a hint under the
-  table ("Click a row to open it").
+- A row that opens something is clickable with `cursor-pointer`, a hover tint and keyboard access (Enter or Space) (DataTable does all
+  three) and says so in a hint under the table ("Click a row to open it"). A row never expands in place: it opens a drawer (`Sheet`), or
+  its group heading does the grouping.
+- **A rank move** ("▲3" / "▼2") is `MoveMark` (good and bad tokens), never hand-written. A move in percent is a `KpiCard` delta.
+- **A checklist or a queue** (rows with a status and a note) is a table too: `DataTable`, `groupBy` for its groups.
 - Empty cells show `—`, never blank, never `0` for "no data".
 
 ### 3.5 Quick filters
 
-Presets above a table are `PresetChips`; "All" is first. One filter bar per table.
+Presets above a table are `PresetChips`; "All" is first. One filter bar per table. A filter that needs live counts ("Available 12")
+uses `PresetChips` with the counts in the label.
 
 ### 3.6 Narrow screens
 
@@ -230,10 +244,13 @@ One component: **`Chip`** (`src/components/ui/chip.tsx`), quiet by design: a sof
 
 - **Label above** the control (`Field`), help text under it in grey, the error under that in red. One field, one label. Required
   marks a `*`; say so in the label only if most fields are optional.
-- **Choosing:** 2-5 short options side by side → `Segmented`; a longer list → `Select`; yes/no → a checkbox with its label on
-  the right; free text → `Input` (h-9). Never a bare `<select>` or `<input>` styled by hand.
+- **Choosing:** 2-5 short options side by side → `Segmented`; a longer list → `Select`; yes/no → `CheckRow` (the label on the
+  right); one line of text → `Input` (h-9); several lines → `Textarea`; a file → a `Button` that clicks a hidden `<input type="file">`.
+  Never a bare `<select>`, `<textarea>` or `<input>` styled by hand.
+- **Help text** is `text-xs` grey (not 11 px); 11 px is for chips, the label over a stat and a row's second line.
 - **Width:** a field is full width of its column; two fields side by side use `grid sm:grid-cols-2 gap-3`; on a phone they stack.
-- **Save:** one Save per form, in a bar at the foot (§2.4). While the form has unsaved changes the bar says "Unsaved changes", Save is
+- **Save:** one Save per form, in a bar at the foot of that form (§2.4). On a tabbed page each tab with a form has its own bar at the
+  foot of the tab; a tab with no form has none. While the form has unsaved changes the bar says "Unsaved changes", Save is
   enabled and leaving asks first (`registerNavGuard`). Save disables while saving and shows a spinner. Never save on blur with no
   signal.
 - **Errors say what to do:** "Pick a date in the past" not "Invalid date".
@@ -256,7 +273,9 @@ One component: **`Chip`** (`src/components/ui/chip.tsx`), quiet by design: a sof
 
 ### 7.2 Sizes and icons
 
-`size="default"` (h-9) in a page header, a form and a toolbar; `size="sm"` (h-8) in a card header, a row, a bar. `icon` (h-9 w-9) only
+`size="default"` (h-9) in a page header, a form and a toolbar (a `DataTable` toolbar too); `size="sm"` (h-8) in a card header or a bar;
+`size="xs"` (h-7) for the button inside a table row ("Plan", "Source"). Not `lg`. A disabled button says why in the grey line beside it
+(its `title` does not show). While it works it shows a spinner (`Loader2 animate-spin`) and is disabled. `icon` (h-9 w-9) only
 with an `aria-label`. An icon goes **before** the label at 16 px (the Button sizes it); an arrow or chevron after the label means
 "opens". A button with an icon and no label has `title` too. Never two primary buttons side by side.
 
@@ -267,11 +286,20 @@ the button and asks once more, **the same way everywhere** (`ConfirmCost`):
 
 > `[ Run · about $0.03 ]` → `[ Yes, run · about $0.03 ]  [ Cancel ]`
 
-- The cost is on the first button (words after a dot: "about $0.03", "$0.12 a month"), and again on the confirm.
+- The cost is on the first button (words after a dot: "about $0.03", "$0.12 a month"), and again on the confirm. When the price has to
+  be looked up (a count of keywords, a balance), look it up when the control **appears**, not on the click; until it arrives the button
+  says "Run · working out the cost…" and is disabled.
 - The first click only asks; nothing is spent until the second. Escape or Cancel puts it back.
 - A scheduled or recurring spend shows the **monthly** total change, before → after.
 - A free action that cannot be undone (delete a client, discard an import) uses the same two clicks with `variant="destructive"`.
-- `window.confirm` is for one thing only: "You have unsaved changes. Leave without saving?" (the navigation guard).
+- `window.confirm` is for one thing only: the navigation guard ("Unsaved changes. Leave without saving?", "An import is still running.")
+  registered with `registerNavGuard`. Everything else asks with `ConfirmCost`.
+- **Which actions ask:** anything that spends money, and anything that cannot be undone: Delete, Discard, Revoke a token, Remove an API
+  key, Void a cost line, Approve a release (it locks the copy), Mark sent. Everything else just runs.
+- **A cost that is not dollars** is worded as what it is: "about 12 lookups", "3 units · about $0.15". A paid action done by another app
+  (LinkMap scoring on the Mac) spends nothing in RankLens: its hint says "LinkMap does this on the Mac" and it needs no cost.
+- **Estimate first:** where the price comes from a free preview, the first button is the free one ("See the price"), and the paid button
+  that appears after it is the `ConfirmCost` carrying the price.
 - Existing guards (cost checks, "Yes, scan for $0.12") keep working; a page moves to `ConfirmCost` when it is touched.
 
 ---
@@ -283,10 +311,14 @@ replaced. This guide only fixes the frame around it.
 
 - **Heights** (`CHART_H`): in a card or panel **220**; in a section **280**; the chart that is the page's subject **360**. Width is the
   container's. Never `style={{ height: 300 }}`.
+- **Maps** (`MAP_H`): **260** in a panel or sheet, **320** as a section's picture. Tiny bars inside a drawer (64 px or less) are exempt.
 - **Every chart:** a tooltip on hover and focus (`ChartTooltip`/`BarTip`), a legend that toggles series (`ChartLegend`), range buttons
   when the data spans more than 60 days (`RangeButtons`), keyboard arrows (`useChartPointer`).
 - **Axes and grid:** axis text `text-[11px] text-muted-foreground`; a light grid (`stroke` = the border token); no chart border; the
   y axis starts at 0 for counts and money, and a rank axis is inverted (1 at the top) and starts at 1.
+- **Sparklines** are 24-32 px tall and bars inside a drawer 64 px or less; neither needs a size preset.
+- **Many series** (a client and five places): the client is `hsl(var(--primary))`, the others are `--info`, `--good`, `--warning`, `--bad`, then
+  `--muted-foreground`, and every line is also named in the legend. "One of N kinds" (anchor types, tools) is one colour plus words, not a rainbow.
 - **Series colours:** the first series `hsl(var(--primary))`; a second `hsl(var(--info))`; good/bad follow §1.1; a client against its
   competitors: client = primary, competitors = grey (`hsl(var(--muted-foreground))`) in steps. Never a rainbow.
 - A chart with no data is an `EmptyState` in a box the chart's height, not an empty axis.
@@ -299,6 +331,7 @@ replaced. This guide only fixes the frame around it.
   one sentence, and it clears on the next action. A failure uses the `bad` tone and says what to do.
 - **Loading:** a spinner inside the button that was clicked (`Loader2 animate-spin`) and the button disables; a list or table shows
   the `TableFrame` skeleton. Never a blank area.
+- **A crash** (an error boundary) is a card in the page's place with a plain sentence and a "Reload" button; never `window.alert`, never a stack.
 - **Errors** are one line, in words a shop owner understands ("Google didn't answer. Try again in a minute."), never a stack or a code.
 - **Confirm:** §7.3 for money and removal; `window.confirm` only for the unsaved-changes guard.
 - **Empty:** `EmptyState` with an icon, a title ("No checks yet"), one sentence, and the next action as a button.
@@ -311,10 +344,14 @@ replaced. This guide only fixes the frame around it.
 - **One name for one thing** (use these exactly): **SERP Tracker**, **SERP Explorer**, **Google check**, **Map pack**, **Local Finder**,
   **Map grid**, **Search Console** (in a tight column header "GSC"), **AI Visibility**, **LinkMap**, **Work Plan**, **Game Plan**,
   **Link Plan**, **Link Marketplace**, **Monthly PR**. The page's title is its sidebar name.
+- **One verb for one action:** **Check now** (a read from Google, Maps, an AI engine), **Sync** (Search Console), **Import** (a file),
+  **Add**, **Save**, **Remove** (takes it off a list), **Delete** (cannot be undone). Not "Pull", "Read now", "Fetch" or "Run" for the same thing.
+- Write **Google Business Profile** the first time on a page and **GBP** after; "GBP" alone is fine in a tight column header.
 - Short and plain: no jargon, no "leverage", no "utilize". A label is one to three words; a hint is one sentence.
 - **Formatting uses the shared helpers:** counts `fmtInt`, percent `fmtPct`, rank `fmtPos`, money `fmtMoney`, dates `fmtDate`, "5 min
   ago" `fmtAgo` (all in `src/lib/utils.ts` / `src/lib/ui/format.ts`), long chart dates `dateWords`. Never `toFixed` or
   `toLocaleString` in a view for money, dates or counts.
+- **A range of days** is `fmtRange(start, end)` ("1 Sep – 28 Sep 2026"), never two ISO dates with an arrow.
 - Dashes: an empty value is `—`. Ranges use an en dash (`1–3`).
 
 ---
@@ -325,13 +362,14 @@ Owned by the design-system session. Fix sessions use them and never change them;
 
 | Part | File | Rule |
 |---|---|---|
-| Size presets (`ROW_H`, `COL_W`, `CHART_H`, `ICON`, `tableHeight`) | `src/lib/ui/sizes.ts` | §1.4, §3, §8 |
+| Size presets (`ROW_H`, `COL_W`, `CHART_H`, `MAP_H`, `ICON`, `tableHeight`) | `src/lib/ui/sizes.ts` | §1.4, §3, §8 |
 | `Tabs` | `src/components/ui/tabs.tsx` | §2.2 |
 | `Section` | `src/components/ui/section.tsx` | §2.4 |
 | `StatCard`, `StatGrid` | `src/components/ui/stat-card.tsx` | §4.1 |
 | `Toolbar`, `SearchInput` | `src/components/ui/toolbar.tsx` | §3.4 |
 | `Chip` | `src/components/ui/chip.tsx` | §5 |
-| `Field`, `Select` | `src/components/ui/field.tsx` | §6 |
+| `Field`, `Select`, `CheckRow` | `src/components/ui/field.tsx` | §6 |
+| `Textarea` | `src/components/ui/textarea.tsx` | §6 |
 | `ConfirmCost` | `src/components/ui/confirm-cost.tsx` | §7.3 |
 | `Note` | `src/components/ui/note.tsx` | §9 |
 | `TableFrame` | `src/components/ui/table-frame.tsx` | §3.1, §3.7 |
@@ -355,6 +393,7 @@ No existing token value was changed.
 | `bare-select` | §6 | a `<select>` (use `Select`) |
 | `old-claude-badge` | §1.1 | "by Claude" / "added by Claude" text, `violet-…` classes (use `ClaudeBadge`) |
 | `palette-colour` | §1.1 | `bg-emerald-50`, `text-red-700`… instead of a meaning token |
+| `dark-variant` | §1.1 | any `dark:` class |
 | `off-scale-text` | §1.2 | `text-[10px]`, `text-lg`, `text-3xl`, `font-bold` |
 
 Today's known breaks are counted per file and kind in `test/ui_consistency_allowlist.json` (generated from the audit's state: `--init`).
@@ -363,3 +402,15 @@ page that gets worse fails the check. A comment line is never a break. `--report
 
 If a break is truly right (a dialog that must cap its height, a chart bar), say why in a comment on that line and keep its allowance;
 do not raise the allowlist by hand.
+
+---
+
+## 13. Smaller rules the audit turned up
+
+- **Dialog:** `DialogContent` scrolls its own body and keeps 16 px from the screen edge on a phone; the title is `text-base`. Do not add `max-h-[…] overflow-y-auto` inside it.
+- **Sheet (a side drawer):** the body is `p-4` and scrolls once. Its parts are `Section`s with the normal section-title style (no uppercase headings of its own). A read-only list of facts may put the label on the left; a form inside a sheet still puts it above.
+- **Save on change** (a setting that saves as you go): show a small "Saved" `Note tone="good"` that clears itself; no Save button.
+- **A star you set by hand** (shortlist, daily) is the same `★` in `text-main` as the main keyword. A "live" or "found by" marker is a small dot in `text-good` with its words beside it.
+- **Generated documents** (the printable report) have their own print styles and are not scanned by the guard.
+- **Inputs inside a dialog or a menu** are h-9 too, not h-8.
+- **Page names for these** (used exactly): **Link spend**, **Costs**, **Imports**, **Client**, **Portfolio**, **Today's Focus**, **Reports**.

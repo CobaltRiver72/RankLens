@@ -21,7 +21,7 @@ export function ChartLegend({ items, onToggle, children, className }: { items: r
           aria-pressed={!it.hidden}
           title={it.hidden ? "Show this line" : "Hide this line"}
           onClick={() => onToggle(it.key)}
-          className={cn("inline-flex items-center gap-1.5 rounded px-0.5 text-left outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring", it.hidden && "opacity-50 line-through")}
+          className={cn("inline-flex items-center gap-1.5 rounded-md px-0.5 text-left outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring", it.hidden && "opacity-50 line-through")}
         >
           {it.swatch}
           {it.label}

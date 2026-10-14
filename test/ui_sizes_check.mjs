@@ -17,7 +17,7 @@ import {
   tableHeight,
   tableHeightPx,
 } from "../src/lib/ui/sizes.ts";
-import { confirmLabel, fmtAgo, fmtDate, fmtMoney } from "../src/lib/ui/format.ts";
+import { confirmLabel, fmtAgo, fmtDate, fmtMoney, fmtRange } from "../src/lib/ui/format.ts";
 
 const ok = (m) => console.log(`  ✓ ${m}`);
 
@@ -79,6 +79,13 @@ ok("'5 min ago', '3 h ago', '4 days ago', then the date");
 assert.equal(confirmLabel("Run"), "Yes, run");
 assert.equal(confirmLabel("Scan for $0.12"), "Yes, scan for $0.12");
 assert.equal(confirmLabel(""), "Yes");
+assert.equal(confirmLabel("AI check"), "Yes, AI check");
+assert.equal(confirmLabel("SERP check"), "Yes, SERP check");
+assert.equal(confirmLabel("Delete"), "Yes, delete");
+assert.equal(fmtRange("2026-09-01", "2026-09-28"), "1 Sep – 28 Sep 2026");
+assert.equal(fmtRange("2025-12-28", "2026-01-03"), "28 Dec 2025 – 3 Jan 2026");
+assert.equal(fmtRange(null, null), "—");
+assert.equal(fmtRange("2026-09-01", null), "1 Sep 2026");
 ok("the confirm label is 'Yes, ' + the action in lower case");
 
 console.log("ui_sizes_check: all passed");

@@ -15,6 +15,8 @@ import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { Search, Regex, SlidersHorizontal, Columns3, ArrowUp, ArrowDown, X, Check, Download } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { Chip } from "@/components/ui/chip";
+import { GROUP_HEAD_H, ROW_H, type RowDensity } from "@/lib/ui/sizes";
 import { cn, fmtInt } from "@/lib/utils";
 import { rankStrings, regexSearch } from "@/lib/engine/search";
 import { downloadCsv, type CsvColumn } from "@/lib/export";
@@ -164,7 +166,10 @@ interface DataTableProps<T> {
   onRowClick?: (row: T) => void;
   searchPlaceholder?: string;
   toolbarLeft?: React.ReactNode;
+  /** The row height in px; prefer `density` (docs/DESIGN-SYSTEM.md §3.2). */
   rowHeight?: number;
+  /** The row height by name: compact 44, standard 56, twoLine 74. Default compact. Give the same `density` to the TableFrame around it. */
+  density?: RowDensity;
   /** Controlled search text (e.g. from the command bar / deep links). */
   search?: string;
   onSearchChange?: (v: string) => void;
@@ -222,18 +227,16 @@ interface DataTableProps<T> {
   groupBy?: { key: (row: T) => string; heading: (key: string, rows: T[]) => React.ReactNode };
 }
 
-/** The height of a group heading row. */
-const GROUP_HEAD_H = 34;
-
 export function DataTable<T>({
   data,
   columns,
   getRowId,
   searchText,
   onRowClick,
-  searchPlaceholder = "Search… (exact + close matches)",
+  searchPlaceholder = "Search…",
   toolbarLeft,
-  rowHeight = 44,
+  rowHeight: rowHeightProp,
+  density,
   search: controlledSearch,
   onSearchChange,
   exportName,
@@ -246,6 +249,7 @@ export function DataTable<T>({
   highlightRowId,
   groupBy,
 }: DataTableProps<T>) {
+  const rowHeight = rowHeightProp ?? ROW_H[density ?? "compact"];
   // An external filter bar owns filtering for this table; the in-header inputs
   // would be a second, competing filter state. See the prop's doc comment.
   const headerFilterUi = !filterBar;
@@ -497,6 +501,7 @@ export function DataTable<T>({
             {search && (
               <button
                 onClick={() => setSearch("")}
+                aria-label="Clear search"
                 className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
               >
                 <X className="h-4 w-4" />
@@ -512,7 +517,9 @@ export function DataTable<T>({
             <Button
               variant={regexMode ? "default" : "outline"}
               size="icon"
-              title="Toggle regex search"
+              title="Search with a regular expression"
+              aria-label="Search with a regular expression"
+              aria-pressed={regexMode}
               onClick={() => setRegexMode((v) => !v)}
             >
               <Regex className="h-4 w-4" />
@@ -521,7 +528,6 @@ export function DataTable<T>({
             {anyFilterable && headerFilterUi && (
               <Button
                 variant={filtersOpen ? "default" : "outline"}
-                size="sm"
                 onClick={() => setFiltersOpen((v) => !v)}
               >
                 <SlidersHorizontal className="h-4 w-4" /> Filters
@@ -530,7 +536,7 @@ export function DataTable<T>({
 
             <DropdownMenu.Root>
               <DropdownMenu.Trigger asChild>
-                <Button variant="outline" size="sm">
+                <Button variant="outline">
                   <Columns3 className="h-4 w-4" /> Columns
                 </Button>
               </DropdownMenu.Trigger>
@@ -562,7 +568,7 @@ export function DataTable<T>({
               </DropdownMenu.Portal>
             </DropdownMenu.Root>
 
-            <Button variant="outline" size="sm" onClick={exportCsv} title="Export current rows to CSV">
+            <Button variant="outline" onClick={exportCsv} title="Export current rows to CSV">
               <Download className="h-4 w-4" /> Export
             </Button>
           </div>
@@ -576,12 +582,12 @@ export function DataTable<T>({
         {/* aria-live: the row count is the only feedback a filter change gives. */}
         <span aria-live="polite">
           {fmtInt(rows.length)}
-          {totalCount != null && totalCount !== rows.length ? ` of ${fmtInt(totalCount)}` : ""} rows
+          {totalCount != null && totalCount !== rows.length ? ` of ${fmtInt(totalCount)}` : ""} {rows.length === 1 ? "row" : "rows"}
         </span>
         {totalCount != null && totalCount !== rows.length && (
-          <span className="rounded-full bg-amber-50 px-1.5 py-0.5 text-amber-700">filtered</span>
+          <Chip variant="warning">filtered</Chip>
         )}
-        {search && !regexMode && <span>· ranked by closeness to “{search}”</span>}
+        {search && !regexMode && <span>· best matches for “{search}” first</span>}
         {regexMode && regex?.error && <span className="text-destructive">· {regex.error}</span>}
         {regexMode && regex?.re && regexCurrent && regexRun?.error && (
           <span className="text-destructive">· {regexRun.error}</span>
@@ -666,6 +672,19 @@ export function DataTable<T>({
                 <div
                   key={row.id}
                   onClick={() => onRowClick?.(row.original)}
+                  // A row that opens something is a button for the keyboard too.
+                  {...(onRowClick
+                    ? {
+                        role: "button",
+                        tabIndex: 0,
+                        onKeyDown: (e: React.KeyboardEvent<HTMLDivElement>) => {
+                          if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+                            e.preventDefault();
+                            onRowClick(row.original);
+                          }
+                        },
+                      }
+                    : {})}
                   className={cn(
                     // width:max-content (inline below), NOT w-full — w-full resolved
                     // to the viewport width, so row borders/hover/background ended

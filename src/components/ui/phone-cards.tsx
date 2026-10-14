@@ -1,4 +1,5 @@
 import * as React from "react";
+import { Button } from "@/components/ui/button";
 
 /**
  * The phone form of a table (docs/DESIGN-SYSTEM.md §3.6): below 1100 px a table does not scroll sideways, it becomes a list of
@@ -8,7 +9,8 @@ import * as React from "react";
  *   a 2-column grid of labelled stats (the same columns the table had, in the same order)
  *   one full-width action at the foot, if the row opens something
  *
- * Group headings stay (`groupOf`), and the list wraps in a `<ul>`.
+ * Group headings stay (`groupOf`), and the list wraps in a `<ul>`. Search and filters are the caller's: give the cards the same `SearchInput` and
+ * filters the table had, and pass the rows already filtered.
  *
  *   {wide ? <TableFrame>…</TableFrame> : <PhoneCards rows={rows} getId={…} title={(r) => …} stats={(r) => […]} onOpen={…} />}
  */
@@ -55,13 +57,9 @@ export function PhoneCards<T>({
                   ))}
               </div>
               {onOpen && (
-                <button
-                  type="button"
-                  onClick={() => onOpen(r)}
-                  className="mt-3 inline-flex h-8 w-full items-center justify-center rounded-md border border-input bg-card text-xs font-medium shadow-sm hover:bg-accent hover:text-accent-foreground"
-                >
+                <Button type="button" variant="outline" size="sm" className="mt-3 w-full" onClick={() => onOpen(r)}>
                   {openLabel}
-                </button>
+                </Button>
               )}
             </li>
           </React.Fragment>

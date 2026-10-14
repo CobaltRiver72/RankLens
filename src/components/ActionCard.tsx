@@ -33,7 +33,7 @@ export function ActionCard({
   viewAllLabel?: string;
 }) {
   return (
-    <Card className="flex flex-col p-5">
+    <Card className="flex flex-col p-4">
       <div className="flex items-start gap-3">
         <div className={cn("flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-accent", accent)}>
           <Icon className="h-5 w-5" />

@@ -18,7 +18,7 @@ export function TabScrollView({ children }: { children: React.ReactNode }) {
 /** Scrollable view: page-level scroll inside, centered max-width content. */
 export function ScrollView({ children }: { children: React.ReactNode }) {
   return (
-    <div className="h-full overflow-auto scrollbar-thin">
+    <div className="h-full overflow-y-auto overflow-x-hidden scrollbar-thin">
       <div className="mx-auto max-w-7xl space-y-6 p-4 sm:p-6">{children}</div>
     </div>
   );
@@ -37,7 +37,7 @@ export function ScrollView({ children }: { children: React.ReactNode }) {
  */
 // overflow-y-auto: when the header and cards above the table are taller than
 // the window, the page scrolls instead of squeezing the table to nothing.
-export const fillViewClass = "mx-auto flex h-full w-full min-w-0 max-w-7xl flex-col gap-4 overflow-y-auto p-4 scrollbar-thin sm:p-6";
+export const fillViewClass = "mx-auto flex h-full w-full min-w-0 max-w-7xl flex-col gap-6 overflow-y-auto p-4 scrollbar-thin sm:p-6";
 
 export function FillView({ children }: { children: React.ReactNode }) {
   return <div className={fillViewClass}>{children}</div>;

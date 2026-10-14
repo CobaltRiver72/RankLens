@@ -42,8 +42,25 @@ export function fmtAgo(ms: number | null | undefined, now: number = Date.now()):
   return fmtDate(ms);
 }
 
-/** "Run" → "Yes, run": the label of a confirm button, from the action's own label. */
+/**
+ * "Run" → "Yes, run": the label of a confirm button, from the action's own label. The first letter is lower-cased only when the word is
+ * ordinary ("Run", "Scan for $0.12"); a name or an acronym keeps its capitals ("AI check" → "Yes, AI check", "SERP check" → "Yes, SERP check").
+ */
 export function confirmLabel(label: string): string {
   const t = label.trim();
-  return t ? `Yes, ${t.charAt(0).toLowerCase()}${t.slice(1)}` : "Yes";
+  if (!t) return "Yes";
+  const firstWord = t.split(/\s/)[0];
+  const ordinary = /^[A-Z][a-z]*$/.test(firstWord) || /^[a-z]/.test(firstWord);
+  return `Yes, ${ordinary ? t.charAt(0).toLowerCase() + t.slice(1) : t}`;
+}
+
+/** A range of days: "1 Sep – 28 Sep 2026" (the year once, when both ends share it), "28 Dec 2025 – 3 Jan 2026" across a year. */
+export function fmtRange(start: string | null | undefined, end: string | null | undefined): string {
+  if (!start && !end) return "—";
+  if (!start || !end) return fmtDate(start ?? end);
+  const a = fmtDate(start);
+  const b = fmtDate(end);
+  if (a === "—" || b === "—") return a === "—" ? b : a;
+  const ya = a.slice(-4);
+  return ya === b.slice(-4) ? `${a.slice(0, -5)} – ${b}` : `${a} – ${b}`;
 }

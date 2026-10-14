@@ -51,7 +51,7 @@ export function StatCard({
   );
 }
 
-/** A row of stat cards: 2 across on a phone, `cols` across from 640 px; the cards stretch to one height. */
+/** A row of stat cards: one under another on a phone, 2 from 640 px, `cols` across from 1024 px; the cards stretch to one height. */
 export function StatGrid({ children, cols = 4, className }: { children: React.ReactNode; cols?: 2 | 3 | 4 | 5; className?: string }) {
   const lg = { 2: "sm:grid-cols-2", 3: "sm:grid-cols-3", 4: "sm:grid-cols-2 lg:grid-cols-4", 5: "sm:grid-cols-3 lg:grid-cols-5" }[cols];
   return <div className={cn("grid grid-cols-1 items-stretch gap-3", lg, className)}>{children}</div>;

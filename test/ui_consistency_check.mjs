@@ -1,6 +1,6 @@
 // The guard that keeps the app consistent (docs/DESIGN-SYSTEM.md §12). Scans src/views and fails on a NEW break of the guide:
 // a raw height around a table, an inline height, a second table component, a bare <select>, the old Claude badge, a palette colour
-// instead of a meaning token, a font size off the scale. Today's known breaks are in test/ui_consistency_allowlist.json (per file and
+// instead of a meaning token, a dark: variant, a font size off the scale. Today's known breaks are in test/ui_consistency_allowlist.json (per file and
 // kind, a count); it only shrinks: a fix session lowers it with `--shrink` after fixing a page.
 //
 // Run: node test/ui_consistency_check.mjs            check (fails on a new break)
@@ -31,6 +31,7 @@ const ALLOW_PATH = join(here, "ui_consistency_allowlist.json");
   assert.deepEqual(s("a.tsx", `// added by Claude in a comment`), {}, "a comment is not a break");
   assert.deepEqual(s("a.tsx", `<div className="bg-emerald-50 text-red-700">`), { "palette-colour": [1] });
   assert.deepEqual(s("a.tsx", `<div className="bg-good-soft text-bad">`), {}, "meaning tokens are the rule");
+  assert.deepEqual(s("a.tsx", `<p className="bg-good-soft dark:bg-good/10">`), { "dark-variant": [1] });
   assert.deepEqual(s("a.tsx", `<p className="text-[10px] font-bold">`), { "off-scale-text": [1] });
   assert.deepEqual(s("a.tsx", `<p className="text-[11px]">`), {}, "11 px is the micro size");
   const counts = countAll({ "x.tsx": `<select>\n<select>\n<table>` });

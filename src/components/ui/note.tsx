@@ -11,7 +11,7 @@ const TONE = {
 
 /**
  * An inline note (docs/DESIGN-SYSTEM.md §9): the result of an action, or a heads-up, in the place it belongs. The app has no toasts.
- * One or two sentences; a failure says what to do. `bad` and `warning` are announced to assistive technology at once.
+ * One or two sentences; a failure says what to do. `bad` and `warning` are announced to assistive technology at once (role="alert"); the rest are role="status".
  */
 export function Note({
   tone = "info",

@@ -35,6 +35,9 @@ export const TABLE_MEDIA = `(min-width: ${TABLE_MIN_PX}px)`;
 export const CHART_H = { panel: 220, section: 280, page: 360 } as const;
 export type ChartSize = keyof typeof CHART_H;
 
+/** A map (PinMap, the map grid) by where it sits: in a panel or sheet, or as a section's own picture. A small in-sheet bar (≤ 64 px) is exempt. */
+export const MAP_H = { panel: 260, section: 320 } as const;
+
 /** Icon size by context, as the Tailwind class (the px in the comment). A Button sizes its own icon (16). */
 export const ICON = {
   chip: "h-3 w-3", // 12 — inside a chip, a badge or a small meta line

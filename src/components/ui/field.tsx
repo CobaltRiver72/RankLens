@@ -20,18 +20,23 @@ export function Field({
   label: React.ReactNode;
   help?: React.ReactNode;
   error?: React.ReactNode;
+  /** The id of the control, when the child is not one element (a group of controls). Otherwise the child gets an id and the label points at it. */
   htmlFor?: string;
   required?: boolean;
   children: React.ReactNode;
   className?: string;
 }) {
+  // The label is tied to the control: the child gets the id the label points at (unless it already has one).
+  const auto = React.useId();
+  const only = React.isValidElement(children) ? (children as React.ReactElement<{ id?: string }>) : null;
+  const id = htmlFor ?? only?.props.id ?? auto;
   return (
     <div className={cn("min-w-0 space-y-1.5", className)}>
-      <label htmlFor={htmlFor} className="block text-sm font-medium">
+      <label htmlFor={id} className="block text-sm font-medium">
         {label}
         {required && <span className="ml-0.5 text-bad">*</span>}
       </label>
-      {children}
+      {only && !only.props.id ? React.cloneElement(only, { id }) : children}
       {help && !error && <p className="text-xs text-muted-foreground">{help}</p>}
       {error && (
         <p className="text-xs text-bad" role="alert">
@@ -67,3 +72,35 @@ export const Select = React.forwardRef<HTMLSelectElement, Omit<React.SelectHTMLA
     );
   },
 );
+
+/**
+ * A checkbox or radio with its label on the RIGHT and the control in the brand colour (docs/DESIGN-SYSTEM.md §6). The text is the
+ * label (clicking it ticks the box); `help` is the grey line under it. Do not write `<label><input type="checkbox" …/> …</label>` by hand.
+ */
+export function CheckRow({
+  checked,
+  onChange,
+  label,
+  help,
+  type = "checkbox",
+  disabled,
+  className,
+}: {
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  label: React.ReactNode;
+  help?: React.ReactNode;
+  type?: "checkbox" | "radio";
+  disabled?: boolean;
+  className?: string;
+}) {
+  return (
+    <label className={cn("flex min-w-0 items-start gap-2 text-sm", disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer", className)}>
+      <input type={type} checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0" />
+      <span className="min-w-0">
+        <span className="block">{label}</span>
+        {help && <span className="block text-xs text-muted-foreground">{help}</span>}
+      </span>
+    </label>
+  );
+}

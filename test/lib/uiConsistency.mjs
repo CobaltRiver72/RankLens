@@ -35,6 +35,11 @@ export const KINDS = {
     why: "a palette colour instead of a meaning token (good / warning / bad / info / muted)",
     test: (line) => /\b(?:bg|text|border|ring|from|to|fill|stroke)-(?:emerald|green|red|rose|amber|orange|yellow|sky|blue|cyan|teal|indigo|violet|purple|pink|lime|fuchsia)-\d{2,3}\b/.test(line),
   },
+  "dark-variant": {
+    rule: "§1.1",
+    why: "a dark: variant (the app has no dark theme; it will be added once, at the tokens)",
+    test: (line) => /\bdark:[a-z]/.test(line),
+  },
   "off-scale-text": {
     rule: "§1.2",
     why: "a font size or weight off the type scale (text-[10px], text-lg, text-3xl, font-bold)",
