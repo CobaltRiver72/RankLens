@@ -11,51 +11,79 @@
 // sites, so Claude's add_syndication_urls does the checking.
 // ---------------------------------------------------------------------------
 import * as React from "react";
+import type { ColumnDef } from "@tanstack/react-table";
 import { useLiveQuery } from "dexie-react-hooks";
-import { Check, ExternalLink, Lock, Newspaper, Plus } from "lucide-react";
+import { Check, ExternalLink, Loader2, Lock, Newspaper, Plus } from "lucide-react";
 import { db } from "@/lib/db";
 import type { PrRelease } from "@/lib/placement/types";
 import { addPlacements, approve, createRelease, markStatus, recordFactCheck, saveRelease } from "@/lib/pr/store";
 import { currentRelease, isHttpUrl, isLocked, releasesOfMonth, reviewForApproval } from "@/lib/pr/release";
-import { monthSyndicationReport, type SyndicationRecord } from "@/lib/pr/syndicationRows";
+import { monthSyndicationReport, type RowView, type SyndicationRecord } from "@/lib/pr/syndicationRows";
 import type { ControlVerdict } from "@/lib/pr/syndication";
 import { horizonMonths, monthKey, monthLabel } from "@/lib/work/store";
 import { safeHref } from "@/lib/safeHref";
 import { useAppState } from "@/store/appState";
+import { DataTable, type ColumnMetaRL } from "@/components/DataTable";
 import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
+import { ClaudeBadge } from "@/components/Provenance";
 import { ScrollView } from "@/components/ViewContainer";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Chip, type ChipProps } from "@/components/ui/chip";
+import { ConfirmCost } from "@/components/ui/confirm-cost";
+import { CheckRow, Field, Select } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { cn } from "@/lib/utils";
+import { Note } from "@/components/ui/note";
+import { PhoneCards } from "@/components/ui/phone-cards";
+import { Section } from "@/components/ui/section";
+import { StatCard, StatGrid } from "@/components/ui/stat-card";
+import { TableFrame } from "@/components/ui/table-frame";
+import { Tabs } from "@/components/ui/tabs";
+import { Textarea } from "@/components/ui/textarea";
+import { SearchInput } from "@/components/ui/toolbar";
+import { fmtDate } from "@/lib/ui/format";
+import { COL_W, ICON, TABLE_MEDIA } from "@/lib/ui/sizes";
+import { useMediaQuery } from "@/lib/useMediaQuery";
+import { cn, fmtInt } from "@/lib/utils";
 
-const STATUS_TONE: Record<PrRelease["status"], string> = {
-  draft: "bg-muted text-muted-foreground",
-  approved: "bg-emerald-100 text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200",
-  sent: "bg-sky-100 text-sky-900 dark:bg-sky-950/60 dark:text-sky-200",
-  published: "bg-indigo-100 text-indigo-900 dark:bg-indigo-950/60 dark:text-indigo-200",
-  superseded: "bg-muted text-muted-foreground line-through",
+type ChipVariant = NonNullable<ChipProps["variant"]>;
+
+const STATUS_CHIP: Record<PrRelease["status"], { label: string; variant: ChipVariant }> = {
+  draft: { label: "Draft", variant: "neutral" },
+  approved: { label: "Approved", variant: "good" },
+  sent: { label: "Sent", variant: "info" },
+  published: { label: "Published", variant: "good" },
+  superseded: { label: "Replaced", variant: "neutral" },
 };
 
-const STATE_LABEL: Record<string, { text: string; tone: string }> = {
-  live: { text: "Live", tone: "text-emerald-700" },
-  "live-unverified": { text: "Link there · host can't be verified", tone: "text-amber-700" },
-  "link-missing": { text: "Page up, no link", tone: "text-rose-700" },
-  "suspect-soft-404": { text: "No link · may be gone", tone: "text-amber-700" },
-  gone: { text: "Gone (404)", tone: "text-rose-700" },
-  blocked: { text: "Blocked the check", tone: "text-amber-700" },
-  unreachable: { text: "Unreachable", tone: "text-amber-700" },
-  unchecked: { text: "Not checked", tone: "text-muted-foreground" },
+const STATE_LABEL: Record<string, { text: string; variant: ChipVariant }> = {
+  live: { text: "Live", variant: "good" },
+  "live-unverified": { text: "Can't verify host", variant: "warning" },
+  "link-missing": { text: "Page up, no link", variant: "bad" },
+  "suspect-soft-404": { text: "May be gone", variant: "warning" },
+  gone: { text: "Gone (404)", variant: "bad" },
+  blocked: { text: "Blocked the check", variant: "warning" },
+  unreachable: { text: "Unreachable", variant: "warning" },
+  unchecked: { text: "Not checked", variant: "neutral" },
 };
 
+/** What the fake-page check found: it asks the site for a page that does not exist. */
 const CONTROL_LABEL: Record<ControlVerdict, string> = {
-  "honest-404": "404s are honest",
-  "soft-200": "answers 200 to anything",
-  "soft-redirect": "redirects missing pages",
-  blocked: "refused the test",
-  error: "test inconclusive",
-  unreachable: "unreachable",
+  "honest-404": "Honest 404s",
+  "soft-200": "Says yes to fake pages",
+  "soft-redirect": "Redirects fake pages",
+  blocked: "Refused the check",
+  error: "Check was unclear",
+  unreachable: "Unreachable",
 };
+
+const controlText = (c: ControlVerdict | null) => (c ? CONTROL_LABEL[c] : "Not run");
+const controlIsBad = (c: ControlVerdict | null) => c === "soft-200" || c === "soft-redirect";
+const INDEXED_LABEL: Record<RowView["indexed"], string> = { indexed: "Indexed", "not-indexed": "Not indexed", unknown: "Not checked" };
+const networkText = (r: RowView) => (r.networkSize > 1 ? `${fmtInt(r.networkSize)} in one network` : "Independent");
+const linkText = (r: RowView) => (r.state === "live" || r.state === "live-unverified" ? `${r.rel ?? "link"}${r.anchor ? ` · “${r.anchor}”` : ""}` : "—");
+const targetText = (r: RowView) => (r.target ? r.target.replace(/^https?:\/\//, "") : "—");
 
 const linesToLinks = (s: string) =>
   s
@@ -67,8 +95,7 @@ const linesToLinks = (s: string) =>
       return { url: url.trim(), anchor: rest.join("|").trim() };
     });
 const linksToLines = (links: PrRelease["links"]) => links.map((l) => `${l.url} | ${l.anchor}`).join("\n");
-const label = (t: string) => <span className="text-xs font-medium text-muted-foreground">{t}</span>;
-const field = "w-full rounded-md border border-input bg-card px-3 py-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-70";
+const errorText = (e: unknown) => String((e as { message?: unknown } | null)?.message ?? e);
 
 export function PrReleases() {
   const { projectId } = useAppState();
@@ -107,13 +134,13 @@ export function PrReleases() {
         title="Monthly PR"
         subtitle="The month's press release, version by version, and where it was published."
         actions={
-          <select value={month} onChange={(e) => setMonth(e.target.value)} aria-label="Month" className="h-9 rounded-md border bg-background px-2 text-sm">
+          <Select value={month} onChange={(e) => setMonth(e.target.value)} aria-label="Month">
             {months.map((m) => (
               <option key={m} value={m}>
                 {monthLabel(m)}
               </option>
             ))}
-          </select>
+          </Select>
         }
       />
 
@@ -121,23 +148,14 @@ export function PrReleases() {
         <NewRelease projectId={projectId} month={month} onCreated={setPickedId} />
       ) : (
         <>
-          <div className="flex flex-wrap items-center gap-2">
-            {versions.map((v) => (
-              <button
-                key={v.id}
-                type="button"
-                onClick={() => setPickedId(v.id)}
-                className={cn("flex items-center gap-2 rounded-md border px-3 py-1.5 text-sm", v.id === selected?.id ? "border-primary bg-primary/5" : "bg-card hover:bg-muted")}
-              >
-                Version {v.version}
-                <span className={cn("rounded px-1.5 py-0.5 text-xs font-medium", STATUS_TONE[v.status])}>{v.status}</span>
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center gap-3">
+            {/* The open version is local to the page (it resets with the month and the client), so these tabs do not use useScreenTab. */}
+            <Tabs label="Versions" tabs={versions.map((v) => ({ id: v.id, label: `Version ${v.version}` }))} value={selected?.id ?? ""} onChange={setPickedId} />
             {versions[versions.length - 1].status !== "draft" && <NewVersionButton projectId={projectId} month={month} onCreated={setPickedId} />}
           </div>
 
           {selected && <ReleaseCard key={selected.id} release={selected} />}
-          {selected && <Placements release={selected} report={report} />}
+          {selected && <Placements key={`p-${selected.id}`} release={selected} report={report} />}
         </>
       )}
     </ScrollView>
@@ -148,53 +166,61 @@ function NewRelease({ projectId, month, onCreated }: { projectId: string; month:
   const [headline, setHeadline] = React.useState("");
   const [body, setBody] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
+  const [busy, setBusy] = React.useState(false);
   return (
-    <div className="space-y-3 rounded-lg border bg-card p-4">
-      <p className="text-sm text-muted-foreground">No release for {monthLabel(month)} yet. Write it here, or ask Claude (create_pr_release).</p>
-      <label className="flex flex-col gap-1">
-        {label("Headline")}
+    <Card className="space-y-3 p-4">
+      <p className="text-sm text-muted-foreground">No release for {monthLabel(month)} yet. Write it here, or ask Claude to draft it.</p>
+      <Field label="Headline">
         <Input value={headline} onChange={(e) => setHeadline(e.target.value)} />
-      </label>
-      <label className="flex flex-col gap-1">
-        {label("Body")}
-        <textarea value={body} onChange={(e) => setBody(e.target.value)} rows={8} className={field} />
-      </label>
-      {error && <p className="text-sm text-rose-700">{error}</p>}
-      <Button
-        onClick={() =>
-          createRelease(projectId, month, { headline, body })
-            .then(onCreated)
-            .catch((e) => setError(String(e?.message ?? e)))
-        }
-      >
-        <Plus className="h-4 w-4" /> Start the release
-      </Button>
-    </div>
+      </Field>
+      <Field label="Body">
+        <Textarea value={body} onChange={(e) => setBody(e.target.value)} rows={8} />
+      </Field>
+      {error && <Note tone="bad">{error}</Note>}
+      <div>
+        <Button
+          disabled={busy}
+          onClick={() => {
+            setBusy(true);
+            createRelease(projectId, month, { headline, body })
+              .then(onCreated)
+              .catch((e) => setError(errorText(e)))
+              .finally(() => setBusy(false));
+          }}
+        >
+          {busy ? <Loader2 className="animate-spin" /> : <Plus />} Start the release
+        </Button>
+      </div>
+    </Card>
   );
 }
 
 function NewVersionButton({ projectId, month, onCreated }: { projectId: string; month: string; onCreated: (id: string) => void }) {
   const [error, setError] = React.useState<string | null>(null);
+  const [busy, setBusy] = React.useState(false);
   return (
     <>
       <Button
         variant="outline"
-        size="sm"
+        disabled={busy}
         title="The copy is locked, so a change is a new version: it starts as a draft with its own fact check and approval."
-        onClick={() =>
+        onClick={() => {
+          setBusy(true);
           createRelease(projectId, month, {})
             .then(onCreated)
-            .catch((e) => setError(String(e?.message ?? e)))
-        }
+            .catch((e) => setError(errorText(e)))
+            .finally(() => setBusy(false));
+        }}
       >
-        <Plus className="h-4 w-4" /> New version
+        {busy ? <Loader2 className="animate-spin" /> : <Plus />} New version
       </Button>
-      {error && <span className="text-sm text-rose-700">{error}</span>}
+      {error && <Note tone="bad">{error}</Note>}
     </>
   );
 }
 
 function ReleaseCard({ release }: { release: PrRelease }) {
+  const { registerNavGuard } = useAppState();
   const locked = isLocked(release.status);
   const [headline, setHeadline] = React.useState(release.headline);
   const [body, setBody] = React.useState(release.body);
@@ -202,44 +228,54 @@ function ReleaseCard({ release }: { release: PrRelease }) {
   const [links, setLinks] = React.useState(linksToLines(release.links));
   const [error, setError] = React.useState<string | null>(null);
   const [approver, setApprover] = React.useState("");
+  const [factDirty, setFactDirty] = React.useState(false);
+  const [distDirty, setDistDirty] = React.useState(false);
   const dirty = headline !== release.headline || body !== release.body || boilerplate !== (release.boilerplate ?? "") || links !== linksToLines(release.links);
   const review = reviewForApproval(release);
-  const run = (p: Promise<unknown>) => p.then(() => setError(null)).catch((e) => setError(String(e?.message ?? e)));
+  const run = (p: Promise<unknown>) => p.then(() => setError(null)).catch((e) => setError(errorText(e)));
+  const status = STATUS_CHIP[release.status];
+
+  // Three parts of this card save on their own (the copy, the fact check, the distribution), so leaving with any of them unsaved asks first.
+  const anyDirty = dirty || factDirty || distDirty;
+  React.useEffect(() => {
+    if (!anyDirty) return;
+    return registerNavGuard(() => window.confirm("Unsaved changes. Leave without saving?"));
+  }, [anyDirty, registerNavGuard]);
 
   return (
-    <div className="space-y-4 rounded-lg border bg-card p-4 shadow-soft">
+    <Card className="space-y-4 p-4">
       <div className="flex flex-wrap items-center gap-2">
-        <span className={cn("rounded px-2 py-0.5 text-xs font-medium", STATUS_TONE[release.status])}>{release.status}</span>
+        <Chip variant={status.variant}>{status.label}</Chip>
         {locked && (
           <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-            <Lock className="h-3 w-3" /> Copy locked{release.approvedBy ? ` · approved by ${release.approvedBy}` : ""}
-            {release.approvedAt ? ` on ${new Date(release.approvedAt).toLocaleDateString()}` : ""}
+            <Lock className={ICON.chip} /> Copy locked{release.approvedBy ? ` · approved by ${release.approvedBy}` : ""}
+            {release.approvedAt ? ` on ${fmtDate(release.approvedAt)}` : ""}
           </span>
         )}
-        {release.createdBy === "claude" && <span className="text-xs text-muted-foreground">written by Claude</span>}
+        <ClaudeBadge row={release} />
       </div>
 
-      <label className="flex flex-col gap-1">
-        {label("Headline")}
+      <Field label="Headline">
         <Input value={headline} onChange={(e) => setHeadline(e.target.value)} disabled={locked} />
-      </label>
-      <label className="flex flex-col gap-1">
-        {label("Body")}
-        <textarea value={body} onChange={(e) => setBody(e.target.value)} rows={10} disabled={locked} className={field} />
-      </label>
+      </Field>
+      <Field label="Body">
+        <Textarea value={body} onChange={(e) => setBody(e.target.value)} rows={10} disabled={locked} />
+      </Field>
       <div className="grid gap-3 md:grid-cols-2">
-        <label className="flex flex-col gap-1">
-          {label("Boilerplate")}
-          <textarea value={boilerplate} onChange={(e) => setBoilerplate(e.target.value)} rows={3} disabled={locked} className={field} />
-        </label>
-        <label className="flex flex-col gap-1">
-          {label("Links (one per line: url | anchor)")}
-          <textarea value={links} onChange={(e) => setLinks(e.target.value)} rows={3} disabled={locked} className={field} />
-        </label>
+        <Field label="Boilerplate">
+          <Textarea value={boilerplate} onChange={(e) => setBoilerplate(e.target.value)} rows={3} disabled={locked} />
+        </Field>
+        <Field label="Links" help="One per line: url | anchor">
+          <Textarea value={links} onChange={(e) => setLinks(e.target.value)} rows={3} disabled={locked} />
+        </Field>
       </div>
 
       {!locked && dirty && (
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3">
+          <div className="min-w-0 text-xs">
+            <span className="text-muted-foreground">Unsaved changes</span>
+            {release.factCheck && <span className="text-warning"> · Saving changes the copy: its fact check is dropped.</span>}
+          </div>
           <Button
             onClick={() =>
               void run(
@@ -255,43 +291,47 @@ function ReleaseCard({ release }: { release: PrRelease }) {
           >
             Save draft
           </Button>
-          {release.factCheck && <span className="text-xs text-amber-700">Saving changes the copy: its fact check is dropped.</span>}
         </div>
       )}
 
-      <FactCheck release={release} onError={setError} />
+      <FactCheck release={release} onError={setError} onDirty={setFactDirty} />
 
-      <div className="flex flex-wrap items-end gap-3 border-t pt-3">
-        <Distribution release={release} onError={setError} />
-        {release.status === "draft" && (
-          <div className="flex flex-wrap items-end gap-2">
-            <label className="flex flex-col gap-1">
-              {label("Approved by")}
-              <Input value={approver} onChange={(e) => setApprover(e.target.value)} placeholder="Your name" className="w-44" />
-            </label>
-            <Button
-              disabled={!review.ok || dirty || !approver.trim()}
-              title={review.ok ? "Locks the copy: a change after this is a new version." : review.blockers.join(" ")}
-              onClick={() => {
-                const warn = review.warnings.length ? `\n\n${review.warnings.join("\n")}` : "";
-                if (window.confirm(`Approve version ${release.version}? Its copy is locked from then on.${warn}`)) void run(approve(release.id, approver));
-              }}
-            >
-              <Check className="h-4 w-4" /> Approve
+      <Distribution release={release} onError={setError} onDirty={setDistDirty} />
+
+      {release.status === "draft" && !review.ok && <Note tone="bad">{review.blockers.join(" ")}</Note>}
+      {release.status === "draft" && review.ok && review.warnings.length > 0 && <Note tone="warning">{review.warnings.join(" ")}</Note>}
+
+      {(release.status === "draft" || release.status === "approved" || release.status === "sent") && (
+        <div className="flex flex-wrap items-end gap-3 border-t pt-3">
+          {release.status === "draft" && (
+            <>
+              <Field label="Approved by" className="w-full sm:w-48">
+                <Input value={approver} onChange={(e) => setApprover(e.target.value)} placeholder="Your name" />
+              </Field>
+              <ConfirmCost
+                label="Approve"
+                icon={<Check />}
+                disabled={!review.ok || dirty || !approver.trim()}
+                title={review.ok ? "Locks the copy: a change after this is a new version." : review.blockers.join(" ")}
+                onConfirm={() => run(approve(release.id, approver))}
+              />
+              <p className="basis-full text-xs text-muted-foreground">Approving locks the copy: a change after that is a new version.</p>
+            </>
+          )}
+          {release.status === "approved" && <ConfirmCost label="Mark sent" variant="outline" onConfirm={() => run(markStatus(release.id, "sent"))} />}
+          {(release.status === "approved" || release.status === "sent") && (
+            <Button variant="outline" onClick={() => void run(markStatus(release.id, "published"))}>
+              Mark published
             </Button>
-          </div>
-        )}
-        {release.status === "approved" && <Button variant="outline" onClick={() => void run(markStatus(release.id, "sent"))}>Mark sent</Button>}
-        {(release.status === "approved" || release.status === "sent") && <Button variant="outline" onClick={() => void run(markStatus(release.id, "published"))}>Mark published</Button>}
-      </div>
-      {release.status === "draft" && !review.ok && <p className="text-xs text-rose-700">{review.blockers.join(" ")}</p>}
-      {release.status === "draft" && review.ok && review.warnings.length > 0 && <p className="text-xs text-amber-700">{review.warnings.join(" ")}</p>}
-      {error && <p className="text-sm text-rose-700">{error}</p>}
-    </div>
+          )}
+        </div>
+      )}
+      {error && <Note tone="bad">{error}</Note>}
+    </Card>
   );
 }
 
-function FactCheck({ release, onError }: { release: PrRelease; onError: (m: string | null) => void }) {
+function FactCheck({ release, onError, onDirty }: { release: PrRelease; onError: (m: string | null) => void; onDirty: (d: boolean) => void }) {
   const [rows, setRows] = React.useState(release.factCheck?.facts ?? []);
   const [draft, setDraft] = React.useState("");
   const [evidence, setEvidence] = React.useState("");
@@ -300,14 +340,20 @@ function FactCheck({ release, onError }: { release: PrRelease; onError: (m: stri
   const locked = isLocked(release.status);
   const fc = release.factCheck;
   const evidenceOk = !pass || isHttpUrl(evidence.trim());
+  const dirty = JSON.stringify(rows) !== JSON.stringify(fc?.facts ?? []);
+  React.useEffect(() => {
+    onDirty(dirty);
+    return () => onDirty(false);
+  }, [dirty, onDirty]);
   return (
-    <div className="space-y-2 border-t pt-3">
-      <div className="flex items-center gap-2">
+    <div className="space-y-3 border-t pt-3">
+      <div className="flex flex-wrap items-center gap-2">
         <h3 className="text-sm font-semibold">Fact check</h3>
         {fc ? (
-          <span className={cn("text-xs font-medium", fc.result === "pass" ? "text-emerald-700" : "text-rose-700")}>
-            {fc.result === "pass" ? "Passed" : "Failed"} · {new Date(fc.checkedAt).toLocaleDateString()}
-          </span>
+          <>
+            <Chip variant={fc.result === "pass" ? "good" : "bad"}>{fc.result === "pass" ? "Passed" : "Failed"}</Chip>
+            <span className="text-xs text-muted-foreground">{fmtDate(fc.checkedAt)}</span>
+          </>
         ) : (
           <span className="text-xs text-muted-foreground">Not recorded</span>
         )}
@@ -315,238 +361,336 @@ function FactCheck({ release, onError }: { release: PrRelease; onError: (m: stri
       {rows.map((f, i) => (
         <div key={i} className="flex flex-wrap items-center gap-2 text-sm">
           <input type="checkbox" checked={f.pass} disabled={locked} onChange={(e) => setRows(rows.map((r, j) => (j === i ? { ...r, pass: e.target.checked } : r)))} className="h-4 w-4" aria-label={`${f.fact}: passes`} />
-          <span className={f.pass ? "" : "text-rose-700"}>{f.fact}</span>
+          <span className={cn("min-w-0 [overflow-wrap:anywhere]", !f.pass && "text-bad")}>{f.fact}</span>
           {f.evidenceUrl && safeHref(f.evidenceUrl) ? (
             <a href={safeHref(f.evidenceUrl)!} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-primary hover:underline">
-              evidence <ExternalLink className="h-3 w-3" />
+              Evidence <ExternalLink className={ICON.inline} />
             </a>
           ) : (
-            f.pass && <span className="text-xs text-rose-700">no evidence URL</span>
+            f.pass && <span className="text-xs text-bad">No evidence URL</span>
           )}
           {f.note && <span className="text-xs text-muted-foreground">{f.note}</span>}
           {!locked && (
-            <button type="button" className="text-xs text-muted-foreground hover:text-foreground" onClick={() => setRows(rows.filter((_, j) => j !== i))}>
-              remove
-            </button>
+            <Button type="button" variant="ghost" size="xs" onClick={() => setRows(rows.filter((_, j) => j !== i))}>
+              Remove
+            </Button>
           )}
         </div>
       ))}
       {!locked && (
-        <div className="flex flex-wrap items-center gap-2">
-          <Input value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="A fact in the release (name, address, year, claim…)" className="max-w-xs" />
-          <Input value={evidence} onChange={(e) => setEvidence(e.target.value)} placeholder="Evidence URL: where you checked it" className="max-w-xs" aria-label="Evidence URL" />
-          <label className="flex items-center gap-1 text-xs text-muted-foreground">
-            <input type="checkbox" checked={pass} onChange={(e) => setPass(e.target.checked)} className="h-3.5 w-3.5" /> passes
-          </label>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={!draft.trim() || !evidenceOk}
-            title={evidenceOk ? undefined : "A passing fact needs an http(s) evidence URL."}
-            onClick={() => {
-              setRows([...rows, { fact: draft.trim(), pass, ...(evidence.trim() ? { evidenceUrl: evidence.trim() } : {}) }]);
-              setDraft("");
-              setEvidence("");
-            }}
-          >
-            Add fact
-          </Button>
-          <Button size="sm" disabled={!rows.length} onClick={() => recordFactCheck(release.id, rows).then(() => onError(null)).catch((e) => onError(String(e?.message ?? e)))}>
-            Save fact check
-          </Button>
-        </div>
+        <>
+          <div className="flex flex-wrap items-end gap-3">
+            <Field label="A fact in the release" help="A name, address, year or claim" className="w-full sm:w-64">
+              <Input value={draft} onChange={(e) => setDraft(e.target.value)} />
+            </Field>
+            <Field label="Evidence URL" help="Where you checked it" className="w-full sm:w-64">
+              <Input value={evidence} onChange={(e) => setEvidence(e.target.value)} />
+            </Field>
+            <CheckRow checked={pass} onChange={setPass} label="Passes" className="h-9 items-center" />
+            <Button
+              variant="outline"
+              disabled={!draft.trim() || !evidenceOk}
+              title={evidenceOk ? undefined : "A passing fact needs an http(s) evidence URL."}
+              onClick={() => {
+                setRows([...rows, { fact: draft.trim(), pass, ...(evidence.trim() ? { evidenceUrl: evidence.trim() } : {}) }]);
+                setDraft("");
+                setEvidence("");
+              }}
+            >
+              Add fact
+            </Button>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3">
+            <span className="text-xs text-muted-foreground">{dirty ? "Unsaved changes" : ""}</span>
+            <Button disabled={!rows.length} onClick={() => recordFactCheck(release.id, rows).then(() => onError(null)).catch((e) => onError(errorText(e)))}>
+              Save fact check
+            </Button>
+          </div>
+        </>
       )}
     </div>
   );
 }
 
-function Distribution({ release, onError }: { release: PrRelease; onError: (m: string | null) => void }) {
+function Distribution({ release, onError, onDirty }: { release: PrRelease; onError: (m: string | null) => void; onDirty: (d: boolean) => void }) {
   const d = release.distribution;
   const [service, setService] = React.useState(d?.service ?? "");
   const [cost, setCost] = React.useState(d?.cost == null ? "" : String(d.cost));
   const [sentAt, setSentAt] = React.useState(d?.sentAt ?? "");
   const dirty = service !== (d?.service ?? "") || cost !== (d?.cost == null ? "" : String(d.cost)) || sentAt !== (d?.sentAt ?? "");
+  React.useEffect(() => {
+    onDirty(dirty);
+    return () => onDirty(false);
+  }, [dirty, onDirty]);
   return (
-    <div className="flex flex-wrap items-end gap-2">
-      <label className="flex flex-col gap-1">
-        {label("Distribution service")}
-        <Input value={service} onChange={(e) => setService(e.target.value)} placeholder="EIN Presswire" className="w-44" />
-      </label>
-      <label className="flex flex-col gap-1">
-        {label("Cost")}
-        <Input value={cost} onChange={(e) => setCost(e.target.value)} inputMode="decimal" className="w-24" />
-      </label>
-      <label className="flex flex-col gap-1">
-        {label("Sent")}
-        <Input type="date" value={sentAt} onChange={(e) => setSentAt(e.target.value)} className="w-40" />
-      </label>
+    <div className="space-y-3 border-t pt-3">
+      <h3 className="text-sm font-semibold">Distribution</h3>
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Field label="Distribution service">
+          <Input value={service} onChange={(e) => setService(e.target.value)} placeholder="EIN Presswire" />
+        </Field>
+        <Field label="Cost">
+          <Input value={cost} onChange={(e) => setCost(e.target.value)} inputMode="decimal" />
+        </Field>
+        <Field label="Sent">
+          <Input type="date" value={sentAt} onChange={(e) => setSentAt(e.target.value)} />
+        </Field>
+      </div>
       {dirty && (
-        <Button
-          variant="outline"
-          onClick={() =>
-            saveRelease(release.id, { distribution: { ...(service.trim() ? { service: service.trim() } : {}), ...(cost.trim() && Number.isFinite(Number(cost)) ? { cost: Number(cost), currency: d?.currency ?? "USD" } : {}), ...(sentAt ? { sentAt } : {}) } as NonNullable<PrRelease["distribution"]> })
-              .then(() => onError(null))
-              .catch((e) => onError(String(e?.message ?? e)))
-          }
-        >
-          Save
-        </Button>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3">
+          <span className="text-xs text-muted-foreground">Unsaved changes</span>
+          <Button
+            variant="outline"
+            onClick={() =>
+              saveRelease(release.id, { distribution: { ...(service.trim() ? { service: service.trim() } : {}), ...(cost.trim() && Number.isFinite(Number(cost)) ? { cost: Number(cost), currency: d?.currency ?? "USD" } : {}), ...(sentAt ? { sentAt } : {}) } as NonNullable<PrRelease["distribution"]> })
+                .then(() => onError(null))
+                .catch((e) => onError(errorText(e)))
+            }
+          >
+            Save
+          </Button>
+        </div>
       )}
     </div>
   );
 }
 
+/** The value a column has on every row, or null when the rows differ (or there is only one): said once above the table, not on every row. */
+function sameOnEvery(rows: readonly RowView[], pick: (r: RowView) => string): string | null {
+  if (rows.length < 2) return null;
+  const first = pick(rows[0]);
+  return rows.every((r) => pick(r) === first) ? first : null;
+}
+
+function PageLink({ r }: { r: RowView }) {
+  const href = safeHref(r.url);
+  const shown = r.url.replace(/^https?:\/\//, "");
+  return href ? (
+    <a href={href} target="_blank" rel="noreferrer" className="inline-flex max-w-full items-center gap-1 text-primary hover:underline" title={r.url}>
+      <span className="truncate">{shown}</span>
+      <ExternalLink className={cn(ICON.inline, "shrink-0")} />
+    </a>
+  ) : (
+    <span className="block truncate" title={r.url}>
+      {r.url}
+    </span>
+  );
+}
+
+function StatusCell({ r }: { r: RowView }) {
+  const st = STATE_LABEL[r.state] ?? STATE_LABEL.unchecked;
+  return (
+    <div className="min-w-0">
+      <Chip variant={st.variant}>{st.text}</Chip>
+      {r.lostAt ? <div className="text-xs text-muted-foreground">Lost {fmtDate(r.lostAt)}</div> : null}
+    </div>
+  );
+}
+
+function ControlCell({ control }: { control: ControlVerdict | null }) {
+  return controlIsBad(control) ? (
+    <Chip variant="warning">{controlText(control)}</Chip>
+  ) : (
+    <span className="block truncate text-muted-foreground" title={controlText(control)}>
+      {controlText(control)}
+    </span>
+  );
+}
+
+const textCol = (id: string, header: string, size: number, accessorFn: (r: RowView) => string, hidden = false): ColumnDef<RowView, unknown> => ({
+  id,
+  header,
+  size,
+  accessorFn,
+  cell: ({ row }) => (
+    <span className="block truncate" title={accessorFn(row.original)}>
+      {accessorFn(row.original)}
+    </span>
+  ),
+  meta: { label: header, ...(hidden ? { defaultHidden: true } : {}) } satisfies ColumnMetaRL,
+});
+
+const day = (id: string, header: string, pick: (r: RowView) => number | null, hidden = false): ColumnDef<RowView, unknown> => ({
+  id,
+  header,
+  size: COL_W.number,
+  accessorFn: (r) => pick(r) ?? 0,
+  cell: ({ row }) => <span className="tabular-nums text-muted-foreground">{fmtDate(pick(row.original))}</span>,
+  meta: { label: header, align: "right", ...(hidden ? { defaultHidden: true } : {}) } satisfies ColumnMetaRL,
+});
+
+/** A column that says the same on every row is hidden at first and said once above the table; the Columns menu brings it back. */
+function placementColumns(hideControl: boolean, hideNetwork: boolean): ColumnDef<RowView, unknown>[] {
+  return [
+    {
+      id: "page",
+      header: "Page",
+      size: COL_W.primary,
+      accessorFn: (r) => r.url,
+      cell: ({ row }) => <PageLink r={row.original} />,
+      meta: { label: "Page", filterType: "text" } satisfies ColumnMetaRL,
+    },
+    {
+      id: "status",
+      header: "Status",
+      size: COL_W.status,
+      accessorFn: (r) => (STATE_LABEL[r.state] ?? STATE_LABEL.unchecked).text,
+      cell: ({ row }) => <StatusCell r={row.original} />,
+      meta: { label: "Status" } satisfies ColumnMetaRL,
+    },
+    {
+      id: "reply",
+      header: "Reply code",
+      size: COL_W.narrow,
+      accessorFn: (r) => r.statusCode ?? 0,
+      cell: ({ row }) => <span className="tabular-nums">{row.original.statusCode ?? "—"}</span>,
+      meta: { label: "Reply code", align: "right", defaultHidden: true } satisfies ColumnMetaRL,
+    },
+    textCol("link", "Link", COL_W.text, linkText),
+    textCol("target", "Points to", COL_W.text, targetText, true),
+    {
+      id: "control",
+      header: "Fake-page check",
+      size: COL_W.text,
+      accessorFn: (r) => controlText(r.control),
+      cell: ({ row }) => <ControlCell control={row.original.control} />,
+      meta: { label: "Fake-page check", ...(hideControl ? { defaultHidden: true } : {}) } satisfies ColumnMetaRL,
+    },
+    textCol("indexed", "Indexed", COL_W.status, (r) => INDEXED_LABEL[r.indexed], true),
+    day("first", "First seen", (r) => r.firstSeenAt, true),
+    day("last", "Last checked", (r) => r.lastCheckedAt),
+    textCol("network", "Network", COL_W.status, networkText, hideNetwork),
+  ];
+}
+
 function Placements({ release, report }: { release: PrRelease; report: ReturnType<typeof monthSyndicationReport> }) {
   const s = report.summary;
+  const wide = useMediaQuery(TABLE_MEDIA);
+  const [cardSearch, setCardSearch] = React.useState("");
   const [text, setText] = React.useState("");
   const [organic, setOrganic] = React.useState(false);
   const [publishedAt, setPublishedAt] = React.useState("");
-  const [note, setNote] = React.useState<string | null>(null);
+  const [note, setNote] = React.useState<{ tone: "good" | "bad"; text: string; warn?: string } | null>(null);
   const canAdd = release.status !== "draft" && release.status !== "superseded";
+  const rows = report.rows;
+
+  const controlAll = sameOnEvery(rows, (r) => controlText(r.control));
+  const networkAll = sameOnEvery(rows, networkText);
+  const indexedAll = sameOnEvery(rows, (r) => INDEXED_LABEL[r.indexed]);
+  const columns = React.useMemo(() => placementColumns(controlAll != null, networkAll != null), [controlAll, networkAll]);
+  const sameLine = [controlAll && `Fake-page check: ${controlAll.toLowerCase()}`, networkAll && networkAll.toLowerCase(), indexedAll && `indexed: ${indexedAll.toLowerCase()}`].filter(Boolean).join(" · ");
+  const cardRows = React.useMemo(() => {
+    const q = cardSearch.trim().toLowerCase();
+    return q ? rows.filter((r) => r.url.toLowerCase().includes(q)) : rows;
+  }, [rows, cardSearch]);
+
+  const empty = {
+    icon: Newspaper,
+    title: "No placements yet",
+    description: canAdd ? "Add the pages where it was published, below." : "Placements attach to an approved, sent or published version.",
+  };
+
   return (
-    <div className="space-y-3 rounded-lg border bg-card p-4 shadow-soft">
-      <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1">
-        <h3 className="text-sm font-semibold">Where it was published</h3>
-        <span className="text-sm">
-          <b>{s.totalPlacements}</b> placements · <b>{s.live}</b> live · <b>{s.independentSources}</b> independent {s.independentSources === 1 ? "source" : "sources"}
-          {s.independentLive !== s.independentSources ? ` (${s.independentLive} with a live link)` : ""}
-          {s.liveUnverified ? ` · ${s.liveUnverified} can't be verified` : ""}
-        </span>
-      </div>
+    <Section title="Where it was published">
+      <StatGrid cols={3}>
+        <StatCard label="Placements" value={fmtInt(s.totalPlacements)} />
+        <StatCard label="Live" value={fmtInt(s.live)} meta={s.liveUnverified ? `${fmtInt(s.liveUnverified)} can't be verified` : undefined} />
+        <StatCard
+          label={s.independentSources === 1 ? "Independent source" : "Independent sources"}
+          value={fmtInt(s.independentSources)}
+          meta={s.independentLive !== s.independentSources ? `${fmtInt(s.independentLive)} with a live link` : undefined}
+        />
+      </StatGrid>
       {s.warnings.map((w) => (
-        <p key={w} className="text-xs text-amber-700">
+        <Note key={w} tone="warning">
           {w}
-        </p>
+        </Note>
       ))}
-      {s.unreliableHosts.length > 0 && <p className="text-xs text-amber-700">These hosts answer 200 to pages that don't exist, so nothing on them counts as live: {s.unreliableHosts.join(", ")}.</p>}
+      {s.unreliableHosts.length > 0 && <Note tone="warning">These hosts answer yes to pages that don't exist, so nothing on them counts as live: {s.unreliableHosts.join(", ")}.</Note>}
 
-      {report.rows.length > 0 && (
-        <ul className="space-y-2 md:hidden" aria-label="Placements">
-          {report.rows.map((r) => {
-            const st = STATE_LABEL[r.state] ?? STATE_LABEL.unchecked;
-            const href = safeHref(r.url);
-            const dash = (v: string | number | null | undefined) => (v === null || v === undefined || v === "" ? "—" : v);
-            return (
-              <li key={r.id} className="rounded-md border bg-background p-2.5 text-sm">
-                {href ? (
-                  <a href={href} target="_blank" rel="noreferrer" className="inline-flex max-w-full items-center gap-1 text-primary hover:underline">
-                    <span className="truncate">{r.url.replace(/^https?:\/\//, "")}</span>
-                    <ExternalLink className="h-3 w-3 shrink-0" />
-                  </a>
-                ) : (
-                  <span className="break-all">{r.url}</span>
-                )}
-                <div className={cn("mt-0.5 text-sm", st.tone)}>
-                  {st.text}
-                  {r.lostAt ? <span className="text-xs"> · lost {new Date(r.lostAt).toLocaleDateString()}</span> : null}
-                </div>
-                <dl className="mt-1.5 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs">
-                  <dt className="text-muted-foreground">HTTP</dt>
-                  <dd>{dash(r.statusCode)}</dd>
-                  <dt className="text-muted-foreground">Link</dt>
-                  <dd className="min-w-0 break-words">{r.state === "live" || r.state === "live-unverified" ? `${r.rel ?? "link"}${r.anchor ? ` · “${r.anchor}”` : ""}` : "—"}</dd>
-                  <dt className="text-muted-foreground">Target</dt>
-                  <dd className="min-w-0 break-all">{r.target ? r.target.replace(/^https?:\/\//, "") : "—"}</dd>
-                  <dt className="text-muted-foreground">Control test</dt>
-                  <dd className={cn(r.control === "soft-200" || r.control === "soft-redirect" ? "text-amber-700" : "text-muted-foreground")}>{r.control ? CONTROL_LABEL[r.control] : "not run"}</dd>
-                  <dt className="text-muted-foreground">Indexed</dt>
-                  <dd className={cn(r.indexed === "indexed" ? "text-emerald-700" : "text-muted-foreground")}>{r.indexed}</dd>
-                  <dt className="text-muted-foreground">First seen</dt>
-                  <dd>{r.firstSeenAt ? new Date(r.firstSeenAt).toLocaleDateString() : "—"}</dd>
-                  <dt className="text-muted-foreground">Last checked</dt>
-                  <dd>{r.lastCheckedAt ? new Date(r.lastCheckedAt).toLocaleDateString() : "—"}</dd>
-                  <dt className="text-muted-foreground">Network</dt>
-                  <dd>{r.networkSize > 1 ? `${r.networkSize} in one network` : "independent"}</dd>
-                </dl>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      {report.rows.length > 0 && (
-        <div className="hidden overflow-x-auto md:block">
-          <table className="w-full min-w-[64rem] text-left text-sm">
-            <thead className="text-xs text-muted-foreground">
-              <tr>
-                <th className="py-1 pr-3 font-medium">Page</th>
-                <th className="pr-3 font-medium">Status</th>
-                <th className="pr-3 font-medium">HTTP</th>
-                <th className="pr-3 font-medium">Link</th>
-                <th className="pr-3 font-medium">Target</th>
-                <th className="pr-3 font-medium">Control test</th>
-                <th className="pr-3 font-medium">Indexed</th>
-                <th className="pr-3 font-medium">First seen</th>
-                <th className="pr-3 font-medium">Last checked</th>
-                <th className="font-medium">Network</th>
-              </tr>
-            </thead>
-            <tbody>
-              {report.rows.map((r) => {
-                const st = STATE_LABEL[r.state] ?? STATE_LABEL.unchecked;
-                const href = safeHref(r.url);
-                return (
-                  <tr key={r.id} className="border-t align-top">
-                    <td className="max-w-[20rem] py-1.5 pr-3">
-                      {href ? (
-                        <a href={href} target="_blank" rel="noreferrer" className="inline-flex max-w-full items-center gap-1 text-primary hover:underline">
-                          <span className="truncate">{r.url.replace(/^https?:\/\//, "")}</span>
-                          <ExternalLink className="h-3 w-3 shrink-0" />
-                        </a>
-                      ) : (
-                        r.url
-                      )}
-                    </td>
-                    <td className={cn("pr-3", st.tone)}>
-                      {st.text}
-                      {r.lostAt ? <div className="text-xs">lost {new Date(r.lostAt).toLocaleDateString()}</div> : null}
-                    </td>
-                    <td className="pr-3 text-xs">{r.statusCode ?? "—"}</td>
-                    <td className="pr-3 text-xs">{r.state === "live" || r.state === "live-unverified" ? `${r.rel ?? "link"}${r.anchor ? ` · “${r.anchor}”` : ""}` : "—"}</td>
-                    <td className="max-w-[12rem] truncate pr-3 text-xs" title={r.target ?? undefined}>{r.target ? r.target.replace(/^https?:\/\//, "") : "—"}</td>
-                    <td className={cn("pr-3 text-xs", r.control === "soft-200" || r.control === "soft-redirect" ? "text-amber-700" : "text-muted-foreground")}>{r.control ? CONTROL_LABEL[r.control] : "not run"}</td>
-                    <td className={cn("pr-3 text-xs", r.indexed === "indexed" ? "text-emerald-700" : "text-muted-foreground")}>{r.indexed}</td>
-                    <td className="pr-3 text-xs text-muted-foreground">{r.firstSeenAt ? new Date(r.firstSeenAt).toLocaleDateString() : "—"}</td>
-                    <td className="pr-3 text-xs text-muted-foreground">{r.lastCheckedAt ? new Date(r.lastCheckedAt).toLocaleDateString() : "—"}</td>
-                    <td className="text-xs text-muted-foreground">{r.networkSize > 1 ? `${r.networkSize} in one network` : "independent"}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+      {rows.length === 0 ? (
+        <TableFrame rows={0} empty={empty}>
+          {null}
+        </TableFrame>
+      ) : (
+        <>
+          {sameLine && <p className="text-xs text-muted-foreground">Same on every page: {sameLine}.</p>}
+          {wide ? (
+            <TableFrame rows={rows.length} density="standard">
+              <DataTable<RowView>
+                data={rows}
+                columns={columns}
+                getRowId={(r) => r.id}
+                searchText={(r) => r.url}
+                density="standard"
+                searchPlaceholder="Search pages…"
+                exportName={`ranklens-pr-placements-v${release.version}`}
+              />
+            </TableFrame>
+          ) : (
+            <div className="space-y-3">
+              <SearchInput value={cardSearch} onChange={setCardSearch} placeholder="Search pages…" className="sm:max-w-none" />
+              <PhoneCards
+                rows={cardRows}
+                getId={(r) => r.id}
+                title={(r) => <PageLink r={r} />}
+                stats={(r) => [
+                  { label: "Status", value: <StatusCell r={r} /> },
+                  { label: "Reply code", value: r.statusCode ?? "—" },
+                  { label: "Link", value: <span className="[overflow-wrap:anywhere]">{linkText(r)}</span> },
+                  { label: "Points to", value: <span className="[overflow-wrap:anywhere]">{targetText(r)}</span> },
+                  { label: "Fake-page check", value: <ControlCell control={r.control} /> },
+                  { label: "Indexed", value: INDEXED_LABEL[r.indexed] },
+                  { label: "First seen", value: fmtDate(r.firstSeenAt) },
+                  { label: "Last checked", value: fmtDate(r.lastCheckedAt) },
+                  { label: "Network", value: networkText(r) },
+                ]}
+                empty={`No page matches “${cardSearch}”.`}
+              />
+            </div>
+          )}
+          {!canAdd && <p className="text-xs text-muted-foreground">Placements attach to an approved, sent or published version.</p>}
+        </>
       )}
 
-      {canAdd ? (
-        <div className="space-y-2 border-t pt-3">
-          {label("Add URLs (one per line)")}
-          <textarea value={text} onChange={(e) => setText(e.target.value)} rows={4} className={field} placeholder="https://news-site.example/story" />
-          <div className="flex flex-wrap items-center gap-3">
-            <label className="flex items-center gap-1.5 text-xs text-muted-foreground" title="Picked up on its own, not distributed by the release's service">
-              <input type="checkbox" checked={organic} onChange={(e) => setOrganic(e.target.checked)} className="h-3.5 w-3.5" /> Organic pickup (not through {release.distribution?.service || "the distribution service"})
-            </label>
-            <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              Published <Input type="date" value={publishedAt} onChange={(e) => setPublishedAt(e.target.value)} className="h-8 w-40" />
-            </label>
+      {canAdd && (
+        <Card className="space-y-3 p-4">
+          <Field label="Add URLs" help="One per line">
+            <Textarea value={text} onChange={(e) => setText(e.target.value)} rows={4} placeholder="https://news-site.example/story" />
+          </Field>
+          <div className="flex flex-wrap items-end gap-3">
+            <CheckRow
+              checked={organic}
+              onChange={setOrganic}
+              label={`Organic pickup (not through ${release.distribution?.service || "the distribution service"})`}
+              help="Picked up on its own, not distributed by the release's service"
+              className="sm:max-w-sm"
+            />
+            <Field label="Published" className="w-full sm:w-44">
+              <Input type="date" value={publishedAt} onChange={(e) => setPublishedAt(e.target.value)} />
+            </Field>
             <Button
-              size="sm"
               disabled={!text.trim()}
               onClick={() =>
                 addPlacements(release, text, { organic, publishedAt: publishedAt || undefined })
                   .then((r) => {
-                    setNote(`Recorded ${r.added} URL${r.added === 1 ? "" : "s"}${r.existing ? `, ${r.existing} already there` : ""}${r.rejected.length ? `, ${r.rejected.length} not web addresses` : ""}. Not checked yet: ask Claude to run add_syndication_urls for the control test and link check.${r.noPartner ? " No distribution partner is recorded and these aren't marked organic, so they count as ONE source until you say where they came from." : ""}`);
+                    setNote({
+                      tone: "good",
+                      text: `Recorded ${fmtInt(r.added)} URL${r.added === 1 ? "" : "s"}${r.existing ? `, ${fmtInt(r.existing)} already there` : ""}${r.rejected.length ? `, ${fmtInt(r.rejected.length)} not web addresses` : ""}. Not checked yet: ask Claude to run add_syndication_urls for the link check.`,
+                      warn: r.noPartner ? "No distribution partner is recorded and these aren't marked organic, so they count as one source until you say where they came from." : undefined,
+                    });
                     setText("");
                   })
-                  .catch((e) => setNote(String(e?.message ?? e)))
+                  .catch((e) => setNote({ tone: "bad", text: errorText(e) }))
               }
             >
               Record
             </Button>
           </div>
-          {note && <p className="text-xs text-muted-foreground">{note}</p>}
-        </div>
-      ) : (
-        <p className="text-xs text-muted-foreground">Placements attach to an approved, sent or published version.</p>
+          {note && <Note tone={note.tone}>{note.text}</Note>}
+          {note?.warn && <Note tone="warning">{note.warn}</Note>}
+        </Card>
       )}
-    </div>
+    </Section>
   );
 }
