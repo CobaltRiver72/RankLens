@@ -4,6 +4,8 @@
 import * as React from "react";
 import { Check, Copy } from "lucide-react";
 import type { CopyField } from "@/lib/placement/kit";
+import { Button } from "@/components/ui/button";
+import { Section } from "@/components/ui/section";
 import { cn } from "@/lib/utils";
 
 export function CopyButton({ value, label, className }: { value: string; label: string; className?: string }) {
@@ -11,8 +13,10 @@ export function CopyButton({ value, label, className }: { value: string; label: 
   const timer = React.useRef<number>();
   React.useEffect(() => () => window.clearTimeout(timer.current), []);
   return (
-    <button
+    <Button
       type="button"
+      variant="ghost"
+      size="sm"
       title={`Copy ${label.toLowerCase()}`}
       aria-label={`Copy ${label}`}
       disabled={!value}
@@ -32,11 +36,11 @@ export function CopyButton({ value, label, className }: { value: string; label: 
         window.clearTimeout(timer.current);
         timer.current = window.setTimeout(() => setDone(false), 1500);
       }}
-      className={cn("inline-flex h-6 items-center gap-1 rounded border px-1.5 text-[11px] text-muted-foreground hover:bg-muted disabled:opacity-40", done && "border-emerald-400 text-emerald-700", className)}
+      className={cn("text-muted-foreground", done && "text-good", className)}
     >
-      {done ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+      {done ? <Check aria-hidden /> : <Copy aria-hidden />}
       {done ? "Copied" : "Copy"}
-    </button>
+    </Button>
   );
 }
 
@@ -44,19 +48,18 @@ export function CopyButton({ value, label, className }: { value: string; label: 
 export function KitCopyFields({ fields }: { fields: CopyField[] }) {
   if (!fields.length) return null;
   return (
-    <section aria-label="Copy fields" className="space-y-1.5">
-      <h3 className="text-sm font-semibold">Copy for the order form</h3>
-      <ul className="divide-y rounded-md border">
+    <Section title="Copy for the order form">
+      <ul className="divide-y rounded-lg border">
         {fields.map((f) => (
-          <li key={f.key} className="flex items-start gap-2 p-2 text-xs">
+          <li key={f.key} className="flex items-start gap-2 p-3 text-sm">
             <div className="min-w-0 flex-1">
-              <div className="font-medium text-muted-foreground">{f.label}</div>
+              <div className="text-xs font-medium text-muted-foreground">{f.label}</div>
               <div className="line-clamp-3 whitespace-pre-wrap break-words">{f.value}</div>
             </div>
             <CopyButton value={f.value} label={f.label} />
           </li>
         ))}
       </ul>
-    </section>
+    </Section>
   );
 }

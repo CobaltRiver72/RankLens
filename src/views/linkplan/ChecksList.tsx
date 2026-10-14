@@ -2,9 +2,14 @@
 // blocks first (nothing overrides these), then warnings with their numbers,
 // then what passed and what could not be checked. Warnings never stop an order.
 
+import type { ReactNode } from "react";
 import { AlertTriangle, Ban, CheckCircle2, CircleHelp } from "lucide-react";
 import type { PlacementCheckResult } from "@/lib/placement/checks";
 import { checksSummary } from "@/lib/placement/checks";
+import { Chip } from "@/components/ui/chip";
+import { Note } from "@/components/ui/note";
+import { Section } from "@/components/ui/section";
+import { ICON } from "@/lib/ui/sizes";
 import { cn } from "@/lib/utils";
 
 const LABEL: Record<string, string> = {
@@ -18,46 +23,47 @@ const LABEL: Record<string, string> = {
   disavow: "Disavow",
 };
 
+/** One finding: its mark, then the sentence. */
+function Finding({ icon, children }: { icon: ReactNode; children: ReactNode }) {
+  return (
+    <span className="flex items-start gap-2">
+      <span className="mt-0.5 shrink-0">{icon}</span>
+      <span className="min-w-0">{children}</span>
+    </span>
+  );
+}
+
 export function ChecksList({ result, stale }: { result: PlacementCheckResult; stale?: boolean }) {
   return (
-    <section aria-label="Pre-order checks" className="space-y-2">
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold">Before you order</h3>
-        <span className={cn("rounded px-1.5 py-0.5 text-[11px] font-medium", result.canOrder ? "bg-emerald-100 text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200" : "bg-rose-100 text-rose-900 dark:bg-rose-950/60 dark:text-rose-200")}>
-          {checksSummary(result)}
-        </span>
-      </div>
-      {stale && <p className="text-[11px] text-muted-foreground">Shown for the text as it is now; save to store the result with the kit.</p>}
+    <Section title="Before you order" actions={<Chip variant={result.canOrder ? "good" : "bad"}>{checksSummary(result)}</Chip>}>
+      {stale && <p className="text-xs text-muted-foreground">Shown for the text as it is now; save to store the result with the kit.</p>}
       {result.blocks.map((f, i) => (
-        <div key={`b${i}`} role="alert" className="flex gap-2 rounded-md border border-rose-300 bg-rose-50 p-2 text-xs text-rose-900 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-100">
-          <Ban className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-          <div>
+        <Note key={`b${i}`} tone="bad">
+          <Finding icon={<Ban className={ICON.inline} aria-hidden />}>
             <span className="font-semibold">{LABEL[f.check] ?? f.check} — can't be ordered.</span> {f.message}
-          </div>
-        </div>
+          </Finding>
+        </Note>
       ))}
       {result.warnings.map((f, i) => (
-        <div key={`w${i}`} className="flex gap-2 rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100">
-          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-          <div>
+        <Note key={`w${i}`} tone="warning">
+          <Finding icon={<AlertTriangle className={ICON.inline} aria-hidden />}>
             <span className="font-semibold">{LABEL[f.check] ?? f.check}.</span> {f.message}
-          </div>
-        </div>
+          </Finding>
+        </Note>
       ))}
       {result.notChecked.map((n) => (
-        <div key={n.check} className="flex gap-2 rounded-md border bg-muted/40 p-2 text-xs text-muted-foreground">
-          <CircleHelp className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-          <div>
+        <Note key={n.check} tone="neutral">
+          <Finding icon={<CircleHelp className={ICON.inline} aria-hidden />}>
             <span className="font-semibold">{LABEL[n.check] ?? n.check}: not checked.</span> {n.reason}.
-          </div>
-        </div>
+          </Finding>
+        </Note>
       ))}
       {result.passed.length > 0 && (
-        <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
-          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+        <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+          <CheckCircle2 className={cn(ICON.inline, "text-good")} aria-hidden />
           {result.passed.map((c) => LABEL[c] ?? c).join(" · ")}
         </p>
       )}
-    </section>
+    </Section>
   );
 }

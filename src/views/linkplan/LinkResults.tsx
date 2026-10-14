@@ -13,7 +13,11 @@ import { db, type LinkPlanItem } from "@/lib/db";
 import { allGoogleUpdates } from "@/lib/placement/googleUpdates";
 import { RESULT_LABEL_TEXT, RESULT_WINDOWS, addDays, isoDay, overlapsFor, resultLabel, windowResult, type DayPoint, type WindowResult } from "@/lib/placement/results";
 import { pageKey } from "@/lib/rank/trackedPositions";
-import { cn } from "@/lib/utils";
+import { Note } from "@/components/ui/note";
+import { Section } from "@/components/ui/section";
+import { fmtDate, fmtRange } from "@/lib/ui/format";
+import { ICON } from "@/lib/ui/sizes";
+import { cn, fmtInt, fmtPos } from "@/lib/utils";
 
 /** The spellings Search Console may have stored a page under. */
 export function pageVariants(u: string): string[] {
@@ -40,39 +44,51 @@ export async function series(projectId: string, start: string, end: string, filt
   return ((await res.json()) as { rows?: DayPoint[] }).rows ?? [];
 }
 
-const fmtPct = (v: number | null) => (v === null ? "—" : `${v > 0 ? "+" : ""}${v}%`);
-const fmtPos = (v: number | null) => (v === null ? "—" : `${v > 0 ? "+" : ""}${v}`);
+/** A change as a signed percent ("+40%") or signed places ("-2.1"): these are changes, not the shared percent and rank formats. */
+const signedPct = (v: number | null) => (v === null ? "—" : `${v > 0 ? "+" : ""}${v}%`);
+const signedPos = (v: number | null) => (v === null ? "—" : `${v > 0 ? "+" : ""}${v}`);
 
+/** A before → after cell: the two numbers on the first line, the change under it (right-aligned like the column). */
+function Change({ now, change, tone }: { now: string; change: string; tone?: "good" | "bad" }) {
+  return (
+    <>
+      <div>{now}</div>
+      <div className={cn("text-[11px]", tone === "good" ? "text-good" : tone === "bad" ? "text-bad" : "text-muted-foreground")}>{change}</div>
+    </>
+  );
+}
+
+/** A short fixed grid (the guide allows a hand-written table for it): 44 px rows, two lines in a cell so it stays narrow on a phone. */
 export function WindowsTable({ windows }: { windows: WindowResult[] }) {
   return (
-    <div className="overflow-x-auto rounded-md border">
+    <div className="overflow-x-auto rounded-lg border">
       <table className="w-full text-xs">
         <thead className="bg-muted/40 text-muted-foreground">
-          <tr>
-            <th className="px-2 py-1.5 text-left font-medium">Window</th>
-            <th className="px-2 py-1.5 text-right font-medium">Clicks</th>
-            <th className="px-2 py-1.5 text-right font-medium">Impressions</th>
-            <th className="px-2 py-1.5 text-right font-medium">Position</th>
+          <tr className="h-9">
+            <th className="px-3 text-left font-medium">Window</th>
+            <th className="px-3 text-right font-medium">Clicks</th>
+            <th className="px-3 text-right font-medium">Impressions</th>
+            <th className="px-3 text-right font-medium">Position</th>
           </tr>
         </thead>
         <tbody>
           {windows.map((w) => (
-            <tr key={w.days} className="border-t">
-              <td className="px-2 py-1.5">{w.days} days</td>
+            <tr key={w.days} className="h-14 border-t">
+              <td className="px-3">{w.days} days</td>
               {w.ready && w.after && w.change ? (
                 <>
-                  <td className="px-2 py-1.5 text-right tabular-nums">
-                    {w.before.clicks} → {w.after.clicks} <span className={cn(w.change.clicks !== null && w.change.clicks > 0 && "text-emerald-600", w.change.clicks !== null && w.change.clicks < 0 && "text-rose-600")}>({fmtPct(w.change.clicks)})</span>
+                  <td className="px-3 text-right tabular-nums">
+                    <Change now={`${fmtInt(w.before.clicks)} → ${fmtInt(w.after.clicks)}`} change={signedPct(w.change.clicks)} tone={w.change.clicks !== null && w.change.clicks > 0 ? "good" : w.change.clicks !== null && w.change.clicks < 0 ? "bad" : undefined} />
                   </td>
-                  <td className="px-2 py-1.5 text-right tabular-nums">
-                    {w.before.impressions} → {w.after.impressions} ({fmtPct(w.change.impressions)})
+                  <td className="px-3 text-right tabular-nums">
+                    <Change now={`${fmtInt(w.before.impressions)} → ${fmtInt(w.after.impressions)}`} change={signedPct(w.change.impressions)} />
                   </td>
-                  <td className="px-2 py-1.5 text-right tabular-nums">
-                    {w.before.position ?? "—"} → {w.after.position ?? "—"} <span className={cn(w.change.position !== null && w.change.position < 0 && "text-emerald-600", w.change.position !== null && w.change.position > 0 && "text-rose-600")}>({fmtPos(w.change.position)})</span>
+                  <td className="px-3 text-right tabular-nums">
+                    <Change now={`${fmtPos(w.before.position)} → ${fmtPos(w.after.position)}`} change={signedPos(w.change.position)} tone={w.change.position !== null && w.change.position < 0 ? "good" : w.change.position !== null && w.change.position > 0 ? "bad" : undefined} />
                   </td>
                 </>
               ) : (
-                <td colSpan={3} className="px-2 py-1.5 text-right text-muted-foreground">
+                <td colSpan={3} className="px-3 text-right text-muted-foreground">
                   Too soon — not settled in Search Console yet
                 </td>
               )}
@@ -131,10 +147,9 @@ export function LinkResults({ item }: { item: LinkPlanItem }) {
 
   if (!liveAt) {
     return (
-      <section className="space-y-1">
-        <h3 className="text-sm font-semibold">Results</h3>
+      <Section title="Results">
         <p className="text-xs text-muted-foreground">{RESULT_LABEL_TEXT["not-live"]} The live date is set the first time the link is marked live or verified.</p>
-      </section>
+      </Section>
     );
   }
 
@@ -142,20 +157,16 @@ export function LinkResults({ item }: { item: LinkPlanItem }) {
   const label = data ? resultLabel(data.windows, overlaps) : null;
 
   return (
-    <section className="space-y-3">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 className="text-sm font-semibold">Results</h3>
-        <span className="text-xs text-muted-foreground">Live since {liveAt}</span>
-      </div>
-      {error && <div className="text-xs text-rose-600">{error}</div>}
+    <Section title="Results" actions={<span className="text-xs text-muted-foreground">Live since {fmtDate(liveAt)}</span>}>
+      {error && <Note tone="bad">{error}</Note>}
       {!data && !error && (
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          <Loader2 className="h-3 w-3 animate-spin" /> Reading the stored Search Console history…
+          <Loader2 className={cn(ICON.inline, "animate-spin")} aria-hidden /> Reading the stored Search Console history…
         </div>
       )}
       {data && (
         <>
-          {label && <div className={cn("rounded-md px-2.5 py-1.5 text-xs", label === "indicative-not-proof" ? "bg-amber-50 text-amber-900 dark:bg-amber-950/40 dark:text-amber-200" : "bg-muted text-muted-foreground")}>{RESULT_LABEL_TEXT[label]}</div>}
+          {label && <Note tone={label === "indicative-not-proof" ? "warning" : "neutral"}>{RESULT_LABEL_TEXT[label]}</Note>}
           <div className="text-xs text-muted-foreground">{data.page ? <>Target page as Search Console stores it: {data.page}</> : "No stored Search Console rows for this page in the window."}</div>
           <WindowsTable windows={data.windows} />
           {data.keywords.map((k) => (
@@ -168,28 +179,28 @@ export function LinkResults({ item }: { item: LinkPlanItem }) {
       )}
       {overlaps && (
         <div className="space-y-1 text-xs">
-          <div className="font-medium">Also in the window ({start} to {end})</div>
+          <div className="font-medium">Also in the window ({fmtRange(start, end)})</div>
           {!overlaps.googleUpdates.length && !overlaps.annotations.length && !overlaps.workDone.length && <div className="text-muted-foreground">Nothing else on record.</div>}
           <ul className="space-y-0.5">
             {overlaps.googleUpdates.map((u) => (
               <li key={u.id}>
-                Google: <a className="text-primary underline-offset-4 hover:underline" href={u.sourceUrl} target="_blank" rel="noreferrer">{u.name}</a> ({u.date}
-                {u.endDate ? ` → ${u.endDate}` : ", still rolling out"})
+                Google: <a className="text-primary underline-offset-4 hover:underline" href={u.sourceUrl} target="_blank" rel="noreferrer">{u.name}</a> ({fmtDate(u.date)}
+                {u.endDate ? ` – ${fmtDate(u.endDate)}` : ", still rolling out"})
               </li>
             ))}
             {overlaps.annotations.map((a, i) => (
               <li key={`a${i}`}>
-                {a.date}: {a.label} <span className="text-muted-foreground">({a.kind})</span>
+                {fmtDate(a.date)}: {a.label} <span className="text-muted-foreground">({a.kind})</span>
               </li>
             ))}
             {overlaps.workDone.map((w, i) => (
               <li key={`w${i}`}>
-                {w.doneOn}: work done — {w.title}
+                {fmtDate(w.doneOn)}: work done — {w.title}
               </li>
             ))}
           </ul>
         </div>
       )}
-    </section>
+    </Section>
   );
 }

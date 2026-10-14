@@ -8,29 +8,34 @@
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
+import type { ColumnDef } from "@tanstack/react-table";
 import { useLiveQuery } from "dexie-react-hooks";
 import { Loader2, Send } from "lucide-react";
 import { db } from "@/lib/db";
 import { JOB_LABEL, STATUS_LABEL, lmCancel, lmQueue, lmRetry, lmScanNow, type LmJob } from "@/lib/linkmap/client";
+import { DataTable, type ColumnMetaRL } from "@/components/DataTable";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Chip } from "@/components/ui/chip";
+import { CheckRow } from "@/components/ui/field";
+import { Note } from "@/components/ui/note";
+import { PhoneCards } from "@/components/ui/phone-cards";
+import { TableFrame } from "@/components/ui/table-frame";
 import { SitePlan } from "@/components/SitePlan";
+import { COL_W, ICON, TABLE_MEDIA } from "@/lib/ui/sizes";
+import { fmtAgo } from "@/lib/ui/format";
+import { useMediaQuery } from "@/lib/useMediaQuery";
 import { cn } from "@/lib/utils";
 
-const ago = (ms: number) => {
-  const m = Math.round((Date.now() - ms) / 60_000);
-  return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`;
-};
-const TONE: Record<LmJob["status"], string> = {
-  queued: "bg-muted text-muted-foreground",
-  claimed: "bg-sky-100 text-sky-900 dark:bg-sky-500/20 dark:text-sky-100",
-  done: "bg-emerald-100 text-emerald-900 dark:bg-emerald-500/20 dark:text-emerald-100",
-  failed: "bg-rose-100 text-rose-900 dark:bg-rose-500/20 dark:text-rose-100",
-  cancelled: "bg-muted text-muted-foreground",
-};
+/** A job's status: a failure is the one that gets a mark of its own. */
+function JobState({ j }: { j: LmJob }) {
+  return j.status === "failed" ? <Chip variant="bad">{STATUS_LABEL[j.status]}</Chip> : <span className="text-xs text-muted-foreground">{STATUS_LABEL[j.status]}</span>;
+}
 
 export function LinkmapPanel({ projectId }: { projectId: string }) {
   const project = useLiveQuery(() => db.project.get(projectId), [projectId]);
   const items = useLiveQuery(() => db.linkPlanItem.where("projectId").equals(projectId).toArray(), [projectId]);
+  const wide = useMediaQuery(TABLE_MEDIA);
   const [queue, setQueue] = React.useState<Awaited<ReturnType<typeof lmQueue>> | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [confirm, setConfirm] = React.useState(false);
@@ -83,90 +88,160 @@ export function LinkmapPanel({ projectId }: { projectId: string }) {
       setBusy(null);
     }
   }
-  const label = (j: LmJob) => {
-    if (j.kind === "score_page") return j.subject.pageUrl ?? "";
-    if (j.kind === "gbp_decide") return `Keyword: ${j.subject.keyword ?? ""}`;
-    const it = items?.find((i) => i.id === j.subject.itemId);
-    return it ? `${it.anchorText || "(no anchor)"} → ${it.targetPage}${j.subject.stage ? ` (${j.subject.stage})` : ""}` : (j.subject.itemId ?? "");
-  };
+  const label = React.useCallback(
+    (j: LmJob) => {
+      if (j.kind === "score_page") return j.subject.pageUrl ?? "";
+      if (j.kind === "gbp_decide") return `Keyword: ${j.subject.keyword ?? ""}`;
+      const it = items?.find((i) => i.id === j.subject.itemId);
+      return it ? `${it.anchorText || "(no anchor)"} → ${it.targetPage}${j.subject.stage ? ` (${j.subject.stage})` : ""}` : (j.subject.itemId ?? "");
+    },
+    [items],
+  );
+  /** The line under a job's name: why it failed, when it will be tried again, or what it is about. */
+  const detail = React.useCallback(
+    (j: LmJob) => {
+      if (j.error && j.status === "failed") return "LinkMap couldn't finish this. Retry it, or look at LinkMap on the Mac.";
+      if (j.status === "queued" && j.notBefore && j.notBefore > Date.now()) return `Trying again in ${Math.max(1, Math.round((j.notBefore - Date.now()) / 60_000))} min (attempt ${j.attempts} failed).`;
+      return label(j);
+    },
+    [label],
+  );
   const counts = queue?.counts;
   const jobs = queue?.jobs ?? [];
+  const shownJobs = jobs.slice(0, 20);
+  const showQueue = (open || (!on && jobs.length > 0)) && jobs.length > 0;
+  // "3 done, 1 waiting"; only a failure gets a mark of its own.
+  const summary = counts ? (["queued", "claimed", "done"] as const).filter((s) => counts[s] > 0).map((s) => `${counts[s]} ${STATUS_LABEL[s].toLowerCase()}`).join(", ") : "";
+
+  const actionOf = (j: LmJob) =>
+    j.status === "queued" || j.status === "claimed" ? (
+      <Button size="xs" variant="outline" disabled={busy === j.id} onClick={() => void act("cancel", j.id)}>
+        Cancel
+      </Button>
+    ) : j.status === "failed" || j.status === "cancelled" ? (
+      <Button size="xs" variant="outline" disabled={busy === j.id} onClick={() => void act("retry", j.id)}>
+        Retry
+      </Button>
+    ) : null;
+
+  const columns = React.useMemo<ColumnDef<LmJob, unknown>[]>(
+    () => [
+      {
+        id: "job",
+        header: "Job",
+        size: COL_W.primary,
+        accessorFn: (j) => JOB_LABEL[j.kind],
+        cell: ({ row }) => (
+          <div className="min-w-0">
+            <div className="truncate font-medium">{JOB_LABEL[row.original.kind]}</div>
+            <div className="truncate text-[11px] text-muted-foreground" title={label(row.original)}>
+              {detail(row.original)}
+            </div>
+          </div>
+        ),
+        meta: { label: "Job" } satisfies ColumnMetaRL,
+      },
+      {
+        id: "status",
+        header: "Status",
+        size: COL_W.status,
+        accessorFn: (j) => STATUS_LABEL[j.status],
+        cell: ({ row }) => <JobState j={row.original} />,
+        meta: { label: "Status" } satisfies ColumnMetaRL,
+      },
+      {
+        id: "when",
+        header: "When",
+        size: COL_W.number,
+        accessorFn: (j) => j.finishedAt ?? j.createdAt,
+        cell: ({ row }) => <span className="text-xs text-muted-foreground">{fmtAgo(row.original.finishedAt ?? row.original.createdAt)}</span>,
+        meta: { label: "When", align: "right" } satisfies ColumnMetaRL,
+      },
+      {
+        id: "action",
+        header: "",
+        size: COL_W.status,
+        enableSorting: false,
+        accessorFn: (j) => j.id,
+        cell: ({ row }) => actionOf(row.original) ?? <span className="text-muted-foreground">—</span>,
+        meta: { label: "Action", exportSkip: true } satisfies ColumnMetaRL,
+      },
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [label, detail, busy, projectId],
+  );
 
   return (
-    <section className="space-y-2 rounded-xl border bg-card p-4 shadow-soft" aria-label="LinkMap">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <Send className="h-4 w-4 text-muted-foreground" aria-hidden />
-        <h3 className="text-sm font-semibold">LinkMap</h3>
-        <label className="flex items-center gap-1.5 text-xs">
-          <input type="checkbox" className="h-4 w-4" checked={on || confirm} disabled={!project} onChange={(e) => void setSwitch(e.target.checked)} aria-label="Send to LinkMap" />
-          <span className="font-medium">Send to LinkMap</span>
-        </label>
-        {confirm && (
-          <>
-            <Button size="sm" onClick={() => void setSwitch(true)}>
-              Yes, turn it on
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>
-              Cancel
-            </Button>
-          </>
-        )}
-        {counts && (
-          <span className="ml-auto flex flex-wrap gap-1.5 text-[11px]">
-            {(["queued", "claimed", "done", "failed"] as const).map((s) => (
-              <span key={s} className={cn("rounded-full px-2 py-0.5 font-medium", TONE[s])}>
-                {counts[s]} {STATUS_LABEL[s].toLowerCase()}
-              </span>
-            ))}
-          </span>
-        )}
-      </div>
-      <p className="text-xs text-muted-foreground">
-        {on
-          ? "On: when a kit's article or anchor is saved, a link goes live or changes, or a target page is set, RankLens queues a job. LinkMap, on your Mac, picks it up, scores it and posts the result here. Jobs wait while the Mac is off. RankLens spends nothing on this."
-          : "Off: nothing is queued for this client. Turn it on to have LinkMap score its planned links, live links and target pages. It starts from what changes after you turn it on, not the client's history."}
-      </p>
-      {error && <p className="text-xs text-rose-600">{error}</p>}
-      {note && <p className="text-xs text-emerald-700 dark:text-emerald-300">{note}</p>}
-      {on && (
-        <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" variant="outline" onClick={() => void act("scan")} disabled={busy === "scan"}>
-            {busy === "scan" && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}Check for changes now
-          </Button>
-          {jobs.length > 0 && (
-            <button type="button" className="text-xs underline-offset-2 hover:underline" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
-              {open ? "Hide the queue" : `Show the queue (${jobs.length})`}
-            </button>
+    <>
+      <Card className="space-y-3 p-4" role="region" aria-label="LinkMap">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <Send className={cn(ICON.card, "text-muted-foreground")} aria-hidden />
+          <h3 className="text-sm font-semibold">LinkMap</h3>
+          <CheckRow checked={on || confirm} disabled={!project} onChange={(v) => void setSwitch(v)} label="Send to LinkMap" />
+          {confirm && (
+            <>
+              <Button size="sm" onClick={() => void setSwitch(true)}>
+                Yes, turn it on
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>
+                Cancel
+              </Button>
+            </>
+          )}
+          {counts && (
+            <span className="ml-auto flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              {summary || (counts.failed > 0 ? "" : "No jobs yet")}
+              {counts.failed > 0 && <Chip variant="bad">{counts.failed} failed</Chip>}
+            </span>
           )}
         </div>
-      )}
-      {(open || (!on && jobs.length > 0)) && jobs.length > 0 && (
-        <ul className="space-y-1.5">
-          {jobs.slice(0, 20).map((j) => (
-            <li key={j.id} className="rounded-md border p-2 text-xs">
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                <span className={cn("shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium", TONE[j.status])}>{STATUS_LABEL[j.status]}</span>
-                <span className="min-w-0 flex-1 font-medium">{JOB_LABEL[j.kind]}</span>
-                <span className="shrink-0 text-muted-foreground">{ago(j.finishedAt ?? j.createdAt)}</span>
-                {(j.status === "queued" || j.status === "claimed") && (
-                  <Button size="sm" variant="outline" disabled={busy === j.id} onClick={() => void act("cancel", j.id)}>
-                    Cancel
-                  </Button>
-                )}
-                {(j.status === "failed" || j.status === "cancelled") && (
-                  <Button size="sm" variant="outline" disabled={busy === j.id} onClick={() => void act("retry", j.id)}>
-                    Retry
-                  </Button>
-                )}
+        <p className="text-xs text-muted-foreground">
+          {on
+            ? "On. LinkMap does this on the Mac: it scores what changes and posts the result here. Jobs wait while the Mac is off. RankLens spends nothing."
+            : "Off: nothing is queued for this client. Turn it on and LinkMap scores its planned links, live links and target pages, starting from what changes after that."}
+        </p>
+        {error && (
+          <Note tone="bad">
+            <span title={error}>LinkMap didn't answer. Try again in a minute.</span>
+          </Note>
+        )}
+        {note && <Note tone="good">{note}</Note>}
+        {on && (
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="outline" onClick={() => void act("scan")} disabled={busy === "scan"}>
+              {busy === "scan" && <Loader2 className="animate-spin" aria-hidden />}Check for changes now
+            </Button>
+            {jobs.length > 0 && (
+              <Button type="button" size="sm" variant="link" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+                {open ? "Hide the queue" : `Show the queue (${jobs.length})`}
+              </Button>
+            )}
+          </div>
+        )}
+      </Card>
+      {showQueue &&
+        (wide ? (
+          <TableFrame rows={shownJobs.length} density="twoLine">
+            <DataTable<LmJob> data={shownJobs} columns={columns} getRowId={(j) => j.id} searchText={(j) => `${JOB_LABEL[j.kind]} ${STATUS_LABEL[j.status]} ${label(j)}`} searchPlaceholder="Search the queue…" density="twoLine" />
+          </TableFrame>
+        ) : (
+          <PhoneCards
+            rows={shownJobs}
+            getId={(j) => j.id}
+            title={(j) => (
+              <div className="min-w-0">
+                <div className="font-medium">{JOB_LABEL[j.kind]}</div>
+                <div className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{detail(j)}</div>
               </div>
-              <p className="mt-1 text-muted-foreground [overflow-wrap:anywhere]">{label(j)}</p>
-              {j.error && j.status !== "done" && <p className="mt-1 text-rose-700 [overflow-wrap:anywhere] dark:text-rose-300">{j.error}</p>}
-              {j.status === "queued" && j.notBefore && j.notBefore > Date.now() && <p className="mt-1 text-muted-foreground">Retrying after {new Date(j.notBefore).toLocaleTimeString()} (attempt {j.attempts} failed).</p>}
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
+            )}
+            stats={(j) => [
+              { label: "Status", value: <JobState j={j} /> },
+              { label: "When", value: fmtAgo(j.finishedAt ?? j.createdAt) },
+              { label: "Action", value: actionOf(j) },
+            ]}
+          />
+        ))}
+    </>
   );
 }
 
@@ -174,8 +249,10 @@ export function LinkmapPanel({ projectId }: { projectId: string }) {
 export function LinkmapWithSitePlan({ projectId }: { projectId: string }) {
   const project = useLiveQuery(() => db.project.get(projectId), [projectId]);
   return (
-    <div className="space-y-3">
-      <LinkmapPanel projectId={projectId} />
+    <div className="space-y-6">
+      <div className="space-y-3">
+        <LinkmapPanel projectId={projectId} />
+      </div>
       <SitePlan projectId={projectId} on={!!project?.linkmapSync?.on} />
     </div>
   );
