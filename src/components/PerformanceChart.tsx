@@ -16,8 +16,11 @@ import { addAnnotation, removeAnnotation } from "@/lib/annotations";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { fmtInt, fmtPos } from "@/lib/utils";
 import { Segmented } from "@/components/ui/segmented";
+import { rechartsTip } from "@/components/charts/ChartTooltip";
+import { useTouchDismiss } from "@/components/charts/useChartPointer";
+import { RangeButtons, shownRange, useChartRange } from "@/components/charts/RangeButtons";
+import { dateWords, filterByRange, numText, posText, rangeOptions, spanDays } from "@/lib/charts/chartMath";
 
 type Metric = "clicks" | "impressions" | "position";
 const METRICS: { key: Metric; label: string; color: string }[] = [
@@ -26,7 +29,11 @@ const METRICS: { key: Metric; label: string; color: string }[] = [
   { key: "position", label: "Position", color: "hsl(38 92% 50%)" },
 ];
 
-/** Daily performance line chart with project annotations as reference lines. */
+/**
+ * Daily performance line chart with project annotations as reference lines. Interactive (docs/PROMPT-INTERACTIVE-CHARTS.md): the tooltip
+ * gives the day in words, the metric's exact value and the day's other two numbers, and any annotation on that day; the arrow keys move
+ * day by day; a history longer than 60 days gets range buttons, kept while the page is open.
+ */
 export function PerformanceChart({ projectId, dates }: { projectId: string | null; dates: DateRow[] }) {
   const [metric, setMetric] = React.useState<Metric>("clicks");
   const [adding, setAdding] = React.useState(false);
@@ -37,13 +44,30 @@ export function PerformanceChart({ projectId, dates }: { projectId: string | nul
     useLiveQuery(() => (projectId ? db.annotation.where("projectId").equals(projectId).toArray() : []), [projectId]) ??
     [];
 
-  const data = React.useMemo(() => [...dates].sort((a, b) => a.date.localeCompare(b.date)), [dates]);
+  const all = React.useMemo(() => [...dates].sort((a, b) => a.date.localeCompare(b.date)), [dates]);
+  const [range, setRange] = useChartRange("performance-over-time", "all");
+  const touch = useTouchDismiss();
+  const dayMs = (d: string) => Date.parse(`${d}T12:00:00Z`);
+  const options = rangeOptions(spanDays(all.map((d) => dayMs(d.date))));
+  const data = React.useMemo(() => filterByRange(all, shownRange(range, options), (d) => dayMs(d.date)), [all, range, options.join(",")]); // eslint-disable-line react-hooks/exhaustive-deps
   if (data.length < 2) return null;
 
   const minDate = data[0].date;
   const maxDate = data[data.length - 1].date;
   const inRange = annotations.filter((a) => a.date >= minDate && a.date <= maxDate);
   const color = METRICS.find((m) => m.key === metric)!.color;
+  const metricLabel = METRICS.find((m) => m.key === metric)!.label;
+  const tipContent = rechartsTip((label) => {
+    const d = data.find((x) => x.date === label);
+    if (!d) return null;
+    const notes = annotations.filter((a) => a.date === d.date).map((a) => a.label);
+    const others = METRICS.filter((m) => m.key !== metric).map((m) => (m.key === "position" ? `pos ${posText(d.position)}` : `${numText(d[m.key])} ${m.label.toLowerCase()}`));
+    return {
+      title: dateWords(d.date),
+      rows: [{ label: metricLabel, value: metric === "position" ? posText(d.position) : numText(d[metric]), color, note: others.join(" · ") }],
+      footer: notes.length ? `Annotated: ${notes.join("; ")}` : undefined,
+    };
+  });
 
   async function submit() {
     // Enter reaches here even while the Add button is disabled. addAnnotation
@@ -60,7 +84,8 @@ export function PerformanceChart({ projectId, dates }: { projectId: string | nul
     <Card className="p-5">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-semibold">Performance over time</h3>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <RangeButtons options={options} value={range} onChange={setRange} label="Performance over time: how far back" />
           <Segmented
             options={METRICS.map((m) => ({ value: m.key, label: m.label }))}
             value={metric}
@@ -77,7 +102,7 @@ export function PerformanceChart({ projectId, dates }: { projectId: string | nul
         <div className="mb-3 flex flex-wrap items-end gap-2 rounded-lg border bg-background p-3">
           <label className="space-y-1">
             <span className="text-[11px] text-muted-foreground">Date</span>
-            <Input type="date" min={minDate} max={maxDate} value={annDate} onChange={(e) => setAnnDate(e.target.value)} className="h-8 text-xs" />
+            <Input type="date" min={all[0].date} max={all[all.length - 1].date} value={annDate} onChange={(e) => setAnnDate(e.target.value)} className="h-8 text-xs" />
           </label>
           <label className="flex-1 space-y-1">
             <span className="text-[11px] text-muted-foreground">What changed?</span>
@@ -95,8 +120,9 @@ export function PerformanceChart({ projectId, dates }: { projectId: string | nul
         </div>
       )}
 
+      <div {...touch.containerProps} className="touch-pan-y">
       <ResponsiveContainer width="100%" height={240}>
-        <LineChart data={data} margin={{ top: 8, right: 12, bottom: 0, left: -12 }}>
+        <LineChart data={data} margin={{ top: 8, right: 12, bottom: 0, left: -12 }} accessibilityLayer>
           <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
           <XAxis dataKey="date" tick={{ fontSize: 10 }} stroke="hsl(var(--muted-foreground))" minTickGap={32} />
           <YAxis
@@ -106,10 +132,7 @@ export function PerformanceChart({ projectId, dates }: { projectId: string | nul
             domain={metric === "position" ? [1, "dataMax"] : [0, "auto"]}
             allowDecimals={false}
           />
-          <Tooltip
-            formatter={(v: number) => (metric === "position" ? fmtPos(v) : fmtInt(v))}
-            contentStyle={{ fontSize: 12, borderRadius: 8, border: "1px solid hsl(var(--border))" }}
-          />
+          <Tooltip content={tipContent} active={touch.tooltipActive} cursor={{ stroke: "hsl(var(--muted-foreground))", strokeDasharray: "3 3" }} isAnimationActive={false} />
           {inRange.map((a) => (
             <ReferenceLine
               key={a.id}
@@ -119,9 +142,10 @@ export function PerformanceChart({ projectId, dates }: { projectId: string | nul
               label={{ value: a.label, position: "top", fontSize: 10, fill: "hsl(243 60% 45%)" }}
             />
           ))}
-          <Line type="monotone" dataKey={metric} stroke={color} strokeWidth={2} dot={false} isAnimationActive={false} />
+          <Line type="monotone" dataKey={metric} stroke={color} strokeWidth={2} dot={false} activeDot={{ r: 4 }} isAnimationActive={false} />
         </LineChart>
       </ResponsiveContainer>
+      </div>
 
       {inRange.length > 0 && (
         <div className="mt-2 flex flex-wrap gap-1.5">

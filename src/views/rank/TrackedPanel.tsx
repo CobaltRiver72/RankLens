@@ -41,6 +41,7 @@ import { mapsIdentity, mapsPositionRead, type MapsRead } from "@/lib/rank/mapsPo
 import { matchDomainInItems } from "@/lib/serp/serpCheck";
 import type { SerpResultItem } from "@/lib/serp/types";
 import { MiniSpark } from "@/views/rank/columns";
+import { dateWords, posText } from "@/lib/charts/chartMath";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { Button } from "@/components/ui/button";
 import { lsaOf } from "@/lib/serp/lsa";
@@ -73,8 +74,9 @@ interface Row {
   vol?: VolumeRow;
   /** For where the keyword is checked from (the shop's pin, its own point). */
   project?: Project;
-  /** The client's positions in this keyword's stored Google checks, oldest first (the trend line). */
+  /** The client's positions in this keyword's stored Google checks, oldest first (the trend line), and when each check ran. */
   trend?: number[];
+  trendAt?: number[];
   /** The latest map check for this keyword (Map pack top 10, Google Maps read 100 deep) and the client's own place in it. */
   mc?: MarketCheck | null;
   mp?: MapsRead | null;
@@ -187,7 +189,7 @@ function GoogleCell({ r }: { r: Row }) {
     <div className="text-xs" title={`${g.location} · ${g.device === "mobile" ? "phone" : "computer"} · ${new Date(g.checkedAt).toLocaleString()} (${g.source})`}>
       <div className="flex items-center gap-2">
         <Moved now={now} before={before} depth={g.depth} />
-        {r.trend && r.trend.length > 1 && <MiniSpark values={r.trend} />}
+        {r.trend && r.trend.length > 1 && <MiniSpark values={r.trend} labels={r.trendAt?.map((t) => dateWords(t, { time: true }))} name="Google check" format={(v) => posText(v, 0)} />}
       </div>
       <div className="text-[11px] text-muted-foreground">checked {fmtDay(g.checkedAt)}</div>
       {lsa.shown && (
@@ -691,23 +693,17 @@ export function TrackedPanel({ projectId, onOpenSetup }: { projectId: string; on
 
   // The trend lines: the client's position in each keyword's stored Google checks (one small read per keyword, from the server's market store).
   const own = project ? projectDomain(project) : undefined;
-  const [trends, setTrends] = React.useState<Map<string, number[]>>(new Map());
+  const [trends, setTrends] = React.useState<Map<string, { values: number[]; at: number[] }>>(new Map());
   React.useEffect(() => {
     if (!tracked || !own || checks === null) return;
     let live = true;
     void (async () => {
-      const next = new Map<string, number[]>();
+      const next = new Map<string, { values: number[]; at: number[] }>();
       await Promise.all(
         tracked.map(async (k) => {
           try {
-            const pts = await competitorPositions(projectId, k.query, [own], 60);
-            next.set(
-              k.id,
-              pts
-                .map((pt) => pt.positions[own])
-                .filter((p): p is number => typeof p === "number")
-                .slice(-14),
-            );
+            const pts = (await competitorPositions(projectId, k.query, [own], 60)).filter((pt) => typeof pt.positions[own] === "number").slice(-14);
+            next.set(k.id, { values: pts.map((pt) => pt.positions[own] as number), at: pts.map((pt) => pt.checkedAt) });
           } catch {
             // No trend for this keyword: the row simply shows none.
           }
@@ -735,7 +731,8 @@ export function TrackedPanel({ projectId, onOpenSetup }: { projectId: string; on
           project,
           f: finder.length ? checkFor(finder, k, project?.rankSchedule?.device) : null,
           vol: volumeFor(volumes?.volumes, k),
-          trend: trends.get(k.id),
+          trend: trends.get(k.id)?.values,
+          trendAt: trends.get(k.id)?.at,
           mc,
           mp: id ? mapsPositionRead(mc, id) : null,
         };

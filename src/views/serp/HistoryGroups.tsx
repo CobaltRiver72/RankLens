@@ -9,6 +9,7 @@ import * as React from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { CheckAgain } from "@/views/serp/CheckAgain";
 import { MiniSpark } from "@/views/rank/columns";
+import { dateWords, posText } from "@/lib/charts/chartMath";
 import { checkCost, fmtUsd } from "@/lib/serp/balance";
 import { groupChecks, type GroupableCheck, type SerpGroup } from "@/lib/serp/groups";
 import { localPackLabel, organicLabel, type SerpRunOutcome } from "@/lib/serp/serpCheck";
@@ -75,7 +76,7 @@ function GroupCard({ g, open, onToggle, onOpenCheck, onRan }: { g: SerpGroup; op
           </Stat>
           <Stat label="Map pack">{mapText(g)}</Stat>
           <Stat label="Trend">
-            <MiniSpark values={g.trend} />
+            <MiniSpark values={g.trend} labels={g.trendAt.map((t) => dateWords(t, { time: true }))} name="Google check" format={(v) => posText(v, 0)} />
           </Stat>
           <Stat label="Last checked">
             <span className="text-muted-foreground">{fmtWhen(g.newest.checkedAt)}</span>

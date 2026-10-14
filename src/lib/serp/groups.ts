@@ -30,6 +30,8 @@ export interface SerpGroup {
   moved: number | null;
   /** Positions oldest to newest (checks with a position only), for the trend line. */
   trend: number[];
+  /** When each of those checks ran (ms), for the trend line's tooltip. */
+  trendAt: number[];
   count: number;
   failed: number;
   usd: number;
@@ -78,6 +80,7 @@ export function groupChecks(rows: readonly GroupableCheck[]): SerpGroup[] {
       packShown: !!latestGood?.itemTypes.includes("local_pack"),
       moved: now != null && was != null ? was - now : null,
       trend: good.map(positionOf).filter((p): p is number => p != null).reverse().slice(-14),
+      trendAt: good.filter((c) => positionOf(c) != null).map((c) => c.checkedAt).reverse().slice(-14),
       count: checks.length,
       failed: checks.length - good.length,
       usd,

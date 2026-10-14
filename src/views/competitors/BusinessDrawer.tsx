@@ -12,6 +12,10 @@ import type { GbpRow } from "@/lib/gbp/compare";
 import type { GbpProfile, GbpReview, GbpTracking, ReviewStats } from "@/lib/gbp/types";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
+import { Tip } from "@/components/charts/BarTip";
+import { columnAt, monthWords, shareText } from "@/lib/charts/chartMath";
+import { ChartTooltipBox, FloatingTooltip } from "@/components/charts/ChartTooltip";
+import { useChartPointer } from "@/components/charts/useChartPointer";
 
 const day = (ms: number | null | undefined) => (ms ? new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "—");
 
@@ -26,12 +30,20 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 
 function Spread({ dist }: { dist: Record<string, number> }) {
   const max = Math.max(1, ...Object.values(dist));
+  const all = Object.values(dist).reduce((n, v) => n + v, 0);
   return (
     <ul className="space-y-0.5 text-xs" aria-label="Reviews by star rating">
       {[5, 4, 3, 2, 1].map((s) => (
         <li key={s} className="flex items-center gap-2">
           <span className="w-6 shrink-0 tabular-nums text-muted-foreground">{s} ★</span>
-          <span className="h-2 min-w-0 flex-1 overflow-hidden rounded bg-muted"><span className="block h-full bg-amber-400" style={{ width: `${((dist[String(s)] ?? 0) / max) * 100}%` }} /></span>
+          <Tip
+            as="span"
+            className="h-2 min-w-0 flex-1 overflow-hidden rounded bg-muted"
+            label={`${s} stars: ${shareText(dist[String(s)] ?? 0, all, "review")}`}
+            tip={{ title: `${s} ★`, rows: [{ label: "Reviews", value: shareText(dist[String(s)] ?? 0, all, "review"), swatchClass: "bg-amber-400", strong: true }] }}
+          >
+            <span className="block h-full bg-amber-400" style={{ width: `${((dist[String(s)] ?? 0) / max) * 100}%` }} />
+          </Tip>
           <span className="w-10 shrink-0 text-right tabular-nums">{(dist[String(s)] ?? 0).toLocaleString()}</span>
         </li>
       ))}
@@ -42,17 +54,46 @@ function Spread({ dist }: { dist: Record<string, number> }) {
 function ByMonth({ stats }: { stats: ReviewStats }) {
   const months = stats.byMonth.slice(-12);
   const max = Math.max(1, ...months.map(([, n]) => n));
+  const all = months.reduce((s, [, n]) => s + n, 0);
+  // Interactive (docs/PROMPT-INTERACTIVE-CHARTS.md): hover, tap or the arrow keys pick a month and give its count and share.
+  const ptr = useChartPointer<HTMLDivElement>({
+    count: months.length,
+    pick: (cx, _cy, el) => {
+      const b = el.getBoundingClientRect();
+      return columnAt(months.length, b.width ? (cx - b.left) / b.width : 0);
+    },
+  });
   if (!months.length) return null;
+  const act = ptr.active != null ? months[ptr.active] : null;
+  const anchor = (() => {
+    if (ptr.active == null || !ptr.ref.current) return null;
+    const b = ptr.ref.current.getBoundingClientRect();
+    return { x: b.left + ((ptr.active + 0.5) / months.length) * b.width, y: b.top };
+  })();
   return (
-    <div className="flex items-end gap-1" role="img" aria-label={`Reviews written per month: ${months.map(([m, n]) => `${m} ${n}`).join(", ")}`}>
-      {months.map(([m, n]) => (
-        <div key={m} className="flex min-w-0 flex-1 flex-col items-center gap-0.5" title={`${m}: ${n}`}>
+    <>
+    <div
+      ref={ptr.ref}
+      tabIndex={0}
+      {...ptr.handlers}
+      className="flex touch-pan-y items-end gap-1 rounded outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      role="img"
+      aria-label={`Reviews written per month: ${months.map(([m, n]) => `${m} ${n}`).join(", ")}`}
+    >
+      {months.map(([m, n], i) => (
+        <div key={m} className={`flex min-w-0 flex-1 flex-col items-center gap-0.5 transition-opacity ${ptr.active != null && ptr.active !== i ? "opacity-50" : ""}`}>
           <span className="text-[10px] tabular-nums text-muted-foreground">{n}</span>
           <span className="w-full rounded-t bg-primary/70" style={{ height: `${Math.max(3, (n / max) * 48)}px` }} />
           <span className="text-[9px] text-muted-foreground">{m.slice(5)}</span>
         </div>
       ))}
     </div>
+    {act && (
+      <FloatingTooltip anchor={anchor}>
+        <ChartTooltipBox title={monthWords(act[0])} rows={[{ label: "Reviews written", value: shareText(act[1], all, "review"), swatchClass: "bg-primary/70", strong: true }]} footer="Of the reviews in the last 12 months shown." />
+      </FloatingTooltip>
+    )}
+    </>
   );
 }
 

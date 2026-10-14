@@ -89,6 +89,8 @@ export interface KeywordCompare {
   bestAfter: number | null;
   /** Positions across the after-window in date order, for the row sparkline. */
   series: number[];
+  /** The day of each of those positions (yyyy-mm-dd), for the sparkline's tooltip. */
+  seriesDays: string[];
 }
 
 // Note there is deliberately no per-row "mix-adjusted position". Mix adjustment
@@ -152,7 +154,9 @@ export function buildComparison(
     else if (ab) onlyBefore += 1;
     else onlyAfter += 1;
 
-    const series = aa ? [...aa.byDate.entries()].sort((x, y) => x[0].localeCompare(y[0])).map(([, v]) => v) : [];
+    const byDay = aa ? [...aa.byDate.entries()].sort((x, y) => x[0].localeCompare(y[0])) : [];
+    const series = byDay.map(([, v]) => v);
+    const seriesDays = byDay.map(([d]) => d);
 
     if (ab && aa && bp !== null && ap !== null && ab.imprSum > 0) {
       mixW += ab.imprSum;
@@ -175,6 +179,7 @@ export function buildComparison(
       afterDays: aa?.days ?? 0,
       bestAfter: aa && Number.isFinite(aa.best) ? aa.best : null,
       series,
+      seriesDays,
     });
   }
 

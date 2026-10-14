@@ -37,6 +37,7 @@ import { useDomainEntities } from "@/lib/useBacklinks";
 import { Button } from "@/components/ui/button";
 import { cn, fmtInt } from "@/lib/utils";
 import { TYPE_COLOR, useClassifier, useReportLinks } from "./Anchors";
+import { StackedBar } from "@/components/charts/BarTip";
 
 type Mix = Record<AnchorType, number>;
 interface SiteRow {
@@ -59,9 +60,13 @@ function MixBar({ mix }: { mix: Mix | null }) {
   if (!total) return <span className="text-[11px] text-muted-foreground">no anchors</span>;
   return (
     <div className="space-y-1">
-      <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-muted" role="img" aria-label={ANCHOR_TYPES.map((t) => `${t.label} ${Math.round((mix[t.type] / total) * 100)}%`).join(", ")}>
-        {ANCHOR_TYPES.map((t) => (mix[t.type] ? <div key={t.type} className={TYPE_COLOR[t.type]} style={{ width: `${(mix[t.type] / total) * 100}%` }} title={`${t.label}: ${Math.round((mix[t.type] / total) * 100)}%`} /> : null))}
-      </div>
+      <StackedBar
+        className="flex h-2.5 w-full overflow-hidden rounded-full bg-muted"
+        title="Anchor mix"
+        unit="link"
+        total={total}
+        segments={ANCHOR_TYPES.map((t) => ({ key: t.type, label: t.label, value: mix[t.type], className: TYPE_COLOR[t.type] }))}
+      />
       <div className="flex flex-wrap gap-x-2 text-[10px] text-muted-foreground">
         {ANCHOR_TYPES.filter((t) => mix[t.type] / total >= 0.05).map((t) => (
           <span key={t.type}>

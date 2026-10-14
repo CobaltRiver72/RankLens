@@ -21,6 +21,7 @@ import { Progress } from "@/components/ui/progress";
 import { cn } from "@/lib/utils";
 import { ByFilterSwitch, ClaudeBadge, EvidenceLine, matchesBy, type ByFilter } from "@/components/Provenance";
 import { FOCUS_RING, useFocusRecord } from "@/lib/recordNav";
+import { shareText } from "@/lib/charts/chartMath";
 
 /** Kebab slug from a client name, safe for a filename. */
 function slugify(name: string): string {
@@ -193,7 +194,18 @@ export function GamePlan() {
               </div>
               <span className="text-muted-foreground">{Math.round(donePct)}% complete</span>
             </div>
-            <Progress value={donePct} />
+            <Progress
+              value={donePct}
+              label={`${counts.done} of ${totalCount} done`}
+              tip={{
+                title: "Game plan",
+                rows: [
+                  { label: "Done", value: shareText(counts.done, totalCount, "item"), swatchClass: "bg-primary", strong: true },
+                  { label: "Doing", value: String(counts.doing) },
+                  { label: "To do", value: String(counts.todo) },
+                ],
+              }}
+            />
           </div>
 
           <SourcePlanSection

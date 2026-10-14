@@ -8,6 +8,7 @@ export function KpiCard({
   value,
   prev,
   spark,
+  sparkLabels,
   /** Lower is better (e.g. average position) — flips the trend color. */
   lowerIsBetter = false,
   format,
@@ -16,6 +17,8 @@ export function KpiCard({
   value: number;
   prev?: number | null;
   spark?: (number | null)[];
+  /** The day of each spark value (yyyy-mm-dd), for its tooltip. */
+  sparkLabels?: readonly string[];
   lowerIsBetter?: boolean;
   format: (n: number) => string;
 }) {
@@ -58,7 +61,7 @@ export function KpiCard({
       )}
       {spark && spark.length > 1 && (
         <div className="mt-3">
-          <Sparkline data={spark} color={improved ? "hsl(142 71% 45%)" : "hsl(217 91% 60%)"} />
+          <Sparkline data={spark} labels={sparkLabels} name={label} format={format} color={improved ? "hsl(142 71% 45%)" : "hsl(217 91% 60%)"} />
         </div>
       )}
     </Card>

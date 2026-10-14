@@ -17,6 +17,7 @@ import { ClassificationBadge } from "./badges";
 import { ToolOverlap } from "./Overlap";
 import { BUCKET_LABEL, NO_GSC_NOTICE, SAMPLING_FOOTNOTE, TOOL_SHORT } from "@/lib/backlinks/copy";
 import { fmtInt, fmtPct } from "@/lib/utils";
+import { StackedBar } from "@/components/charts/BarTip";
 
 /** Severity-ordered buckets for the stacked bar + legend. */
 const BUCKET_ORDER: LinkBucket[] = [
@@ -263,16 +264,13 @@ export function Overview({ projectId }: { projectId: string }) {
           <p className="text-sm text-muted-foreground">No referring domains yet.</p>
         ) : (
           <>
-            <div className="flex h-4 w-full overflow-hidden rounded-full bg-secondary">
-              {segments.map((s) => (
-                <div
-                  key={s.bucket}
-                  className={BUCKET_BAR_CLASS[s.bucket]}
-                  style={{ width: `${(s.count / total) * 100}%` }}
-                  title={`${BUCKET_LABEL[s.bucket]}: ${fmtInt(s.count)}`}
-                />
-              ))}
-            </div>
+            <StackedBar
+              className="flex h-4 w-full overflow-hidden rounded-full bg-secondary"
+              title="Referring domains by classification"
+              unit="domain"
+              total={total}
+              segments={segments.map((s) => ({ key: s.bucket, label: BUCKET_LABEL[s.bucket], value: s.count, className: BUCKET_BAR_CLASS[s.bucket] }))}
+            />
             <div className="mt-4 flex flex-wrap gap-x-6 gap-y-2">
               {BUCKET_ORDER.map((b) => (
                 <div key={b} className="flex items-center gap-2 text-sm">

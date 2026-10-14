@@ -4,6 +4,9 @@ import { PositionBadge } from "@/components/PositionBadge";
 import type { ColumnMetaRL } from "@/components/DataTable";
 import type { KeywordCompare } from "@/lib/rank/series";
 import { cn, fmtPos } from "@/lib/utils";
+import { ChartTooltipBox, FloatingTooltip } from "@/components/charts/ChartTooltip";
+import { useChartPointer } from "@/components/charts/useChartPointer";
+import { dateWords, nearestIndex, posText, toViewX } from "@/lib/charts/chartMath";
 
 /**
  * A dependency-free sparkline.
@@ -13,33 +16,67 @@ import { cn, fmtPos } from "@/lib/utils";
  * destroyed as rows scroll, so every recycle pays a measure-and-layout pass —
  * enough to make a long table stutter. A static polyline needs no measurement
  * because the viewBox does the scaling.
+ *
+ * Interactive (docs/PROMPT-INTERACTIVE-CHARTS.md): hover, tap or the arrow keys show one point's position and its day (`labels`) with
+ * a dot on it. It stays small: no axes, no range. A tap in a table row shows the tooltip without opening the row.
  */
-export function MiniSpark({ values }: { values: number[] }) {
-  if (values.length < 2) return <span className="text-muted-foreground">—</span>;
+export function MiniSpark({ values, labels, name = "Position", format = (v: number) => posText(v) }: { values: number[]; labels?: readonly string[]; name?: string; format?: (v: number) => string }) {
+  const n = values.length;
+  const xOf = (i: number) => (n > 1 ? (i / (n - 1)) * 60 : 30);
+  const p = useChartPointer<SVGSVGElement>({
+    count: n,
+    pick: (clientX, _y, el) => {
+      const r = el.getBoundingClientRect();
+      return nearestIndex(
+        values.map((_, i) => xOf(i)),
+        toViewX(clientX, r.left, r.width, 60),
+      );
+    },
+  });
+  if (n < 2) return <span className="text-muted-foreground">—</span>;
   const min = Math.min(...values);
   const max = Math.max(...values);
   const span = max - min || 1;
   // Positions are "lower is better", so the y axis is inverted: a rising line
   // means an improving rank, matching how everyone reads a trend line.
-  const pts = values
-    .map((v, i) => {
-      const x = (i / (values.length - 1)) * 60;
-      const y = 16 - ((max - v) / span) * 14 - 1;
-      return `${x.toFixed(1)},${y.toFixed(1)}`;
-    })
-    .join(" ");
-  const improved = values[values.length - 1] <= values[0];
+  const yOf = (v: number) => 16 - ((max - v) / span) * 14 - 1;
+  const pts = values.map((v, i) => `${xOf(i).toFixed(1)},${yOf(v).toFixed(1)}`).join(" ");
+  const improved = values[n - 1] <= values[0];
+  const a = p.active;
+  const anchor = (() => {
+    if (a == null || !p.ref.current) return null;
+    const r = p.ref.current.getBoundingClientRect();
+    return { x: r.left + (xOf(a) / 60) * r.width, y: r.top + (yOf(values[a]) / 18) * r.height };
+  })();
   return (
-    <svg width="60" height="18" viewBox="0 0 60 18" aria-hidden="true" className="overflow-visible">
-      <polyline
-        points={pts}
-        fill="none"
-        strokeWidth="1.5"
-        className={improved ? "stroke-emerald-500" : "stroke-red-500"}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
+    <>
+      <svg
+        ref={p.ref}
+        width="60"
+        height="18"
+        viewBox="0 0 60 18"
+        role="img"
+        tabIndex={0}
+        aria-label={`${name} trend: ${format(values[0])} to ${format(values[n - 1])} over ${n} points`}
+        className="touch-pan-y overflow-visible rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        {...p.handlers}
+      >
+        <polyline
+          points={pts}
+          fill="none"
+          strokeWidth="1.5"
+          className={improved ? "stroke-emerald-500" : "stroke-red-500"}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        {a != null && <circle cx={xOf(a)} cy={yOf(values[a])} r="2.5" className={improved ? "fill-emerald-500" : "fill-red-500"} />}
+      </svg>
+      {a != null && (
+        <FloatingTooltip anchor={anchor}>
+          <ChartTooltipBox title={labels?.[a] ? (/^\d{4}-\d{2}-\d{2}$/.test(labels[a]) ? dateWords(labels[a]) : labels[a]) : `Point ${a + 1} of ${n}`} rows={[{ label: name, value: format(values[a]), swatchClass: improved ? "bg-emerald-500" : "bg-red-500" }]} />
+        </FloatingTooltip>
+      )}
+    </>
   );
 }
 
@@ -179,7 +216,7 @@ export function rankColumns(
       size: 76,
       enableSorting: false,
       meta: { label: "Trend (after window)" } satisfies ColumnMetaRL,
-      cell: ({ row }) => <MiniSpark values={row.original.series} />,
+      cell: ({ row }) => <MiniSpark values={row.original.series} labels={row.original.seriesDays} name="Search Console avg" />,
     },
     {
       id: "deltaClicks",

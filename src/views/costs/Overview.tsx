@@ -7,6 +7,9 @@ import { formatMoney } from "@/lib/costs/model";
 import type { CostReport } from "@/lib/costs/report";
 import { costSettings, costSettingsSave, type CostClient } from "@/lib/costs/client";
 import { Section, SourceChip, Stat, TableBox, monthLong, monthShort, td, tdn, th, thn } from "./ui";
+import { ChartTooltipBox, FloatingTooltip } from "@/components/charts/ChartTooltip";
+import { useChartPointer } from "@/components/charts/useChartPointer";
+import { columnAt } from "@/lib/charts/chartMath";
 
 function againstLast(r: CostReport): { text: string; sub: string } {
   // A month that is not over, set against a whole one, read as a big saving ("-78% on September" on the 9th). Not a comparison until it is complete.
@@ -26,16 +29,40 @@ function Trend({ r }: { r: CostReport }) {
   const cur = present.has("USD") || !present.size ? "USD" : ([...present].sort()[0] as string);
   const peak = Math.max(0, ...r.trend.map((t) => t.total[cur] ?? 0));
   const others = r.trend.some((t) => Object.keys(t.total).some((c) => c !== cur));
+  // Interactive (docs/PROMPT-INTERACTIVE-CHARTS.md): hover, tap or the arrow keys pick a month: its column stands out and the tooltip gives
+  // its total, measured and entered.
+  const ptr = useChartPointer<HTMLDivElement>({
+    count: r.trend.length,
+    pick: (cx, _cy, el) => {
+      const b = el.getBoundingClientRect();
+      return columnAt(r.trend.length, b.width ? (cx - b.left) / b.width : 0);
+    },
+  });
+  const act = ptr.active != null ? r.trend[ptr.active] : null;
+  const anchor = (() => {
+    if (ptr.active == null || !ptr.ref.current) return null;
+    const b = ptr.ref.current.getBoundingClientRect();
+    const t = r.trend[ptr.active];
+    const h = peak ? Math.max((t.total[cur] ?? 0) ? 3 : 0, Math.round(((t.total[cur] ?? 0) / peak) * 100)) : 0;
+    return { x: b.left + ((ptr.active + 0.5) / r.trend.length) * b.width, y: b.bottom - (h / 100) * (b.height - 16) - 16 };
+  })();
   return (
     <div className="space-y-1">
-      <div className="flex h-28 items-end gap-1" role="img" aria-label={`Spending in ${cur} over the last 12 months`}>
-        {r.trend.map((t) => {
+      <div
+        ref={ptr.ref}
+        tabIndex={0}
+        {...ptr.handlers}
+        className="flex h-28 touch-pan-y items-end gap-1 rounded outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        role="img"
+        aria-label={`Spending in ${cur} over the last 12 months. Use the arrow keys to read each month.`}
+      >
+        {r.trend.map((t, i) => {
           const total = t.total[cur] ?? 0;
           const measured = t.measured[cur] ?? 0;
           const h = peak ? Math.max(total ? 3 : 0, Math.round((total / peak) * 100)) : 0;
           const mh = total ? (measured / total) * 100 : 0;
           return (
-            <div key={t.month} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1" title={`${monthLong(t.month)}: ${formatMoney(t.total)} (measured ${formatMoney(t.measured)}, entered ${formatMoney(t.entered)})`}>
+            <div key={t.month} className={`flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1 transition-opacity ${ptr.active != null && ptr.active !== i ? "opacity-50" : ""}`}>
               <div className={`flex w-full max-w-10 flex-col justify-end overflow-hidden rounded-t ${t.month === r.month ? "ring-2 ring-ring" : ""}`} style={{ height: `${h}%` }}>
                 <div className="bg-amber-400/70" style={{ height: `${100 - mh}%` }} />
                 <div className="bg-sky-500/80" style={{ height: `${mh}%` }} />
@@ -45,6 +72,19 @@ function Trend({ r }: { r: CostReport }) {
           );
         })}
       </div>
+      {act && (
+        <FloatingTooltip anchor={anchor}>
+          <ChartTooltipBox
+            title={monthLong(act.month)}
+            rows={[
+              { label: "Total", value: formatMoney(act.total), strong: true },
+              { label: "Measured", value: formatMoney(act.measured), swatchClass: "bg-sky-500/80" },
+              { label: "Entered", value: formatMoney(act.entered), swatchClass: "bg-amber-400/70" },
+            ]}
+            footer={act.month === r.month ? "The month shown above." : undefined}
+          />
+        </FloatingTooltip>
+      )}
       <p className="text-xs text-muted-foreground">
         <span className="mr-3 inline-flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-sm bg-sky-500/80" /> measured</span>
         <span className="inline-flex items-center gap-1"><span className="inline-block h-2 w-2 rounded-sm bg-amber-400/70" /> entered</span>

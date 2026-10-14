@@ -54,6 +54,7 @@ import { cn, fmtInt } from "@/lib/utils";
 import { RelBadge, ToolChips } from "./badges";
 import { Segmented } from "@/components/ui/segmented";
 import { useOpenLinksToPage } from "./openLinksToPage";
+import { StackedBar } from "@/components/charts/BarTip";
 
 export const TYPE_COLOR: Record<AnchorType, string> = {
   branded: "bg-emerald-500",
@@ -287,13 +288,14 @@ function ProfileCard({
           {profile.noAnchorData ? ` · ${fmtInt(profile.noAnchorData)} Search Console links left out (no anchor text reported)` : ""}
         </p>
       </div>
-      <div className="mt-3 flex h-3 w-full overflow-hidden rounded-full bg-muted" role="img" aria-label="Share of links by anchor type">
-        {ANCHOR_TYPES.map(({ type }) =>
-          profile.byType[type].links ? (
-            <div key={type} className={TYPE_COLOR[type]} style={{ width: pct(profile.byType[type].links) }} title={`${ANCHOR_LABEL[type]}: ${pct(profile.byType[type].links)}`} />
-          ) : null,
-        )}
-      </div>
+      <StackedBar
+        className="mt-3 flex h-3 w-full overflow-hidden rounded-full bg-muted"
+        title="Share of links by anchor type"
+        unit="link"
+        total={profile.links}
+        segments={ANCHOR_TYPES.map(({ type }) => ({ key: type, label: ANCHOR_LABEL[type], value: profile.byType[type].links, className: TYPE_COLOR[type], note: `${fmtInt(profile.byType[type].domains)} domains · ${fmtInt(profile.byType[type].anchors)} anchors · click to show only these` }))}
+        onPick={(k) => onType(typeFilter === k ? "all" : (k as AnchorType))}
+      />
       <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
         {ANCHOR_TYPES.map(({ type, label, hint }) => {
           const t = profile.byType[type];
@@ -423,11 +425,13 @@ const TARGET_COLUMNS: ColumnDef<TargetRow, unknown>[] = [
     accessorFn: (r) => r.mix.branded / Math.max(1, r.links),
     size: 180,
     cell: ({ row }) => (
-      <div className="flex h-2.5 w-40 overflow-hidden rounded-full bg-muted" title={ANCHOR_TYPES.filter((t) => row.original.mix[t.type]).map((t) => `${t.label} ${row.original.mix[t.type]}`).join(" · ")}>
-        {ANCHOR_TYPES.map(({ type }) =>
-          row.original.mix[type] ? <div key={type} className={TYPE_COLOR[type]} style={{ width: `${(row.original.mix[type] / row.original.links) * 100}%` }} /> : null,
-        )}
-      </div>
+      <StackedBar
+        className="flex h-2.5 w-40 overflow-hidden rounded-full bg-muted"
+        title="Anchor mix"
+        unit="link"
+        total={row.original.links}
+        segments={ANCHOR_TYPES.map(({ type, label }) => ({ key: type, label, value: row.original.mix[type] ?? 0, className: TYPE_COLOR[type] }))}
+      />
     ),
     meta: meta({ label: "Anchor mix", exportValue: (r: TargetRow) => ANCHOR_TYPES.map((t) => `${t.label} ${r.mix[t.type]}`).join("; ") }),
   },

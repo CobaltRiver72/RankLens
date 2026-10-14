@@ -16,6 +16,10 @@ import * as React from "react";
 import { useDomainEntities } from "@/lib/useBacklinks";
 import { TOOL_SHORT } from "@/lib/backlinks/copy";
 import { fmtInt } from "@/lib/utils";
+import { Tip } from "@/components/charts/BarTip";
+import { ChartTooltipBox, FloatingTooltip } from "@/components/charts/ChartTooltip";
+import { useChartPointer } from "@/components/charts/useChartPointer";
+import { shareText } from "@/lib/charts/chartMath";
 
 /** Ratio above which a schematic Venn misleads and we switch to the matrix. */
 const SKEW_RATIO = 25;
@@ -92,15 +96,60 @@ function matrixRows(r: OverlapRegions): Array<{ label: string; count: number }> 
 
 /** Schematic 3-circle Venn. Overlapping semi-transparent fills stack to read as
  *  intersections; counts are placed at each region's centroid. */
+/** Where each region's count is drawn, in the order of matrixRows: what the pointer and the arrow keys move between. */
+const VENN_SPOTS: readonly [number, number][] = [
+  [160, 140],
+  [160, 98],
+  [118, 168],
+  [202, 168],
+  [92, 110],
+  [228, 110],
+  [160, 215],
+];
+
 function VennDiagram({ r }: { r: OverlapRegions }) {
+  // Interactive (docs/PROMPT-INTERACTIVE-CHARTS.md): hover, tap or the arrow keys name the region under the pointer with its count and
+  // its share of every referring domain the three tools found.
+  const rows = matrixRows(r);
+  const all = rows.reduce((n, x) => n + x.count, 0);
+  const p = useChartPointer<SVGSVGElement>({
+    count: rows.length,
+    focusAt: "first",
+    pick: (cx, cy, el) => {
+      const b = el.getBoundingClientRect();
+      if (!b.width || !b.height) return null;
+      const vx = ((cx - b.left) / b.width) * 320;
+      const vy = ((cy - b.top) / b.height) * 300;
+      let best = -1;
+      let gap = Infinity;
+      VENN_SPOTS.forEach(([x, y], i) => {
+        const d = Math.hypot(x - vx, y - vy);
+        if (d < gap) {
+          gap = d;
+          best = i;
+        }
+      });
+      return gap < 70 ? best : null;
+    },
+  });
+  const act = p.active;
+  const anchor = (() => {
+    if (act == null || !p.ref.current) return null;
+    const b = p.ref.current.getBoundingClientRect();
+    return { x: b.left + (VENN_SPOTS[act][0] / 320) * b.width, y: b.top + ((VENN_SPOTS[act][1] - 14) / 300) * b.height };
+  })();
   const G = TOOL_SHORT.gsc;
   const A = TOOL_SHORT.ahrefs;
   const S = TOOL_SHORT.semrush;
   const fill = "hsl(var(--primary) / 0.15)";
   return (
+    <>
     <svg
+      ref={p.ref}
+      tabIndex={0}
+      {...p.handlers}
       viewBox="0 0 320 300"
-      className="h-auto w-full max-w-[380px] text-foreground"
+      className="h-auto w-full max-w-[380px] touch-pan-y rounded text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
       role="img"
       aria-label={`Referring-domain tool overlap Venn diagram. ${G} plus ${A} plus ${S}: ${fmtInt(r.gas)}. ${G} plus ${A}: ${fmtInt(
         r.ga,
@@ -163,7 +212,14 @@ function VennDiagram({ r }: { r: OverlapRegions }) {
           {fmtInt(r.gas)}
         </text>
       </g>
+      {act != null && <circle cx={VENN_SPOTS[act][0]} cy={VENN_SPOTS[act][1] - 5} r={20} fill="none" stroke="hsl(var(--primary))" strokeWidth={2} />}
     </svg>
+    {act != null && (
+      <FloatingTooltip anchor={anchor}>
+        <ChartTooltipBox title={rows[act].label} rows={[{ label: "Referring domains", value: shareText(rows[act].count, all, "domain"), strong: true }]} footer="Of every referring domain the three tools found." />
+      </FloatingTooltip>
+    )}
+    </>
   );
 }
 
@@ -246,12 +302,22 @@ function MultiToolOverlap({ stats }: { stats: MultiToolStats }) {
         {stats.perTool.map((t) => (
           <div key={t.key} className="flex items-center gap-2 text-sm">
             <span className="w-20 shrink-0 text-muted-foreground">{t.label}</span>
-            <div className="h-4 flex-1 overflow-hidden rounded bg-muted">
+            <Tip
+              className="h-4 flex-1 overflow-hidden rounded bg-muted"
+              label={`${t.label}: ${fmtInt(t.count)} referring domains`}
+              tip={{
+                title: t.label,
+                rows: [
+                  { label: "Referring domains", value: fmtInt(t.count), swatchClass: TOOL_BAR_CLASS[t.key], strong: true },
+                  { label: "Against the largest tool", value: shareText(t.count, stats.maxSet, "domain") },
+                ],
+              }}
+            >
               <div
                 className={TOOL_BAR_CLASS[t.key]}
                 style={{ width: `${Math.round((t.count / stats.maxSet) * 100)}%`, height: "100%" }}
               />
-            </div>
+            </Tip>
             <span className="w-12 shrink-0 text-right font-medium tabular-nums">{fmtInt(t.count)}</span>
           </div>
         ))}

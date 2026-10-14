@@ -26,6 +26,11 @@ import { cn } from "@/lib/utils";
 import { footprintFor } from "@/lib/market/competitorMap";
 import { useCompetitorMap } from "@/lib/market/useCompetitorMap";
 import { CompetitorChips } from "@/views/market/Chips";
+import { Tip } from "@/components/charts/BarTip";
+import { ChartTooltipBox, FloatingTooltip } from "@/components/charts/ChartTooltip";
+import { useChartPointer } from "@/components/charts/useChartPointer";
+import { dateWords, nearestIndex, shareText, toViewX } from "@/lib/charts/chartMath";
+import { whereFromShop } from "@/lib/grid/where";
 
 const money = (n: number) => (n > 0 && n < 0.1 ? `$${n.toFixed(3)}` : `$${n.toFixed(2)}`);
 const when = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" });
@@ -49,23 +54,60 @@ function Card({ label, value, hint, delta, good, unit }: { label: string; value:
   );
 }
 
-function Trend({ scans, metric }: { scans: GridScanRow[]; metric: "shareTop3" | "avgTotalRank" }) {
+function Trend({ scans, metric, onPick, picked }: { scans: GridScanRow[]; metric: "shareTop3" | "avgTotalRank"; onPick?: (id: string) => void; picked?: string }) {
+  // Interactive (docs/PROMPT-INTERACTIVE-CHARTS.md): hover, tap or the arrow keys give a scan's date and its number; a click (Enter, or a
+  // second tap) shows that scan on the map.
   const pts = scans.filter((s) => s.metrics && (s.metrics[metric] != null)).slice().reverse();
-  if (pts.length < 2) return <p className="text-xs text-muted-foreground">The trend shows from the second scan.</p>;
   const vals = pts.map((s) => s.metrics![metric] as number);
+  const xs = vals.map((_, i) => 8 + (i / Math.max(1, vals.length - 1)) * 284);
+  const ptr = useChartPointer<SVGSVGElement>({
+    count: pts.length,
+    pick: (cx, _cy, el) => {
+      const b = el.getBoundingClientRect();
+      return nearestIndex(xs, toViewX(cx, b.left, b.width, 300));
+    },
+    onActivate: onPick ? (i) => onPick(pts[i].id) : undefined,
+  });
+  if (pts.length < 2) return <p className="text-xs text-muted-foreground">The trend shows from the second scan.</p>;
   const lo = Math.min(...vals);
   const hi = Math.max(...vals);
   const span = hi - lo || 1;
-  const xy = vals.map((v, i) => [8 + (i / (vals.length - 1)) * 284, metric === "shareTop3" ? 42 - ((v - lo) / span) * 34 : 8 + ((v - lo) / span) * 34]);
+  const xy = vals.map((v, i) => [xs[i], metric === "shareTop3" ? 42 - ((v - lo) / span) * 34 : 8 + ((v - lo) / span) * 34]);
+  const name = metric === "shareTop3" ? "Share of the top 3" : "Average total rank";
+  const a = ptr.active;
+  const anchor = (() => {
+    if (a == null || !ptr.ref.current) return null;
+    const b = ptr.ref.current.getBoundingClientRect();
+    return { x: b.left + (xy[a][0] / 300) * b.width, y: b.top + (xy[a][1] / 50) * b.height };
+  })();
   return (
     <figure>
-      <svg viewBox="0 0 300 50" className="h-14 w-full max-w-sm" role="img" aria-label={`${metric === "shareTop3" ? "Share of the top 3" : "Average total rank"} over ${pts.length} scans, from ${vals[0]} to ${vals[vals.length - 1]}`}>
+      <svg
+        ref={ptr.ref}
+        tabIndex={0}
+        {...ptr.handlers}
+        viewBox="0 0 300 50"
+        className="h-14 w-full max-w-sm touch-pan-y rounded outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        style={{ cursor: onPick ? "pointer" : undefined }}
+        role="img"
+        aria-label={`${name} over ${pts.length} scans, from ${vals[0]} to ${vals[vals.length - 1]}. Use the arrow keys to read each scan.`}
+      >
+        {a != null && <line x1={xy[a][0]} x2={xy[a][0]} y1={2} y2={48} stroke="currentColor" strokeOpacity="0.35" strokeDasharray="3 3" />}
         <polyline fill="none" stroke="currentColor" strokeWidth="2" className="text-primary" points={xy.map(([x, y]) => `${x},${y}`).join(" ")} />
         {xy.map(([x, y], i) => (
-          <circle key={i} cx={x} cy={y} r="3" className="fill-primary" />
+          <circle key={i} cx={x} cy={y} r={a === i || pts[i].id === picked ? 4.5 : 3} className="fill-primary" />
         ))}
       </svg>
-      <figcaption className="text-[11px] text-muted-foreground">{metric === "shareTop3" ? "Share of the top 3" : "Average total rank"}, {when(pts[0].startedAt)} to {when(pts[pts.length - 1].startedAt)}</figcaption>
+      {a != null && (
+        <FloatingTooltip anchor={anchor}>
+          <ChartTooltipBox
+            title={dateWords(pts[a].startedAt)}
+            rows={[{ label: name, value: metric === "shareTop3" ? `${vals[a]}% of points` : String(vals[a]), swatchClass: "bg-primary", strong: true, note: pts[a].baseline ? "the baseline scan" : undefined }]}
+            footer={onPick ? (pts[a].id === picked ? "This scan is on the map." : "Click, Enter or tap again to show it on the map.") : undefined}
+          />
+        </FloatingTooltip>
+      )}
+      <figcaption className="text-[11px] text-muted-foreground">{name}, {when(pts[0].startedAt)} to {when(pts[pts.length - 1].startedAt)}</figcaption>
     </figure>
   );
 }
@@ -91,9 +133,17 @@ function ScanProgress({ scan }: { scan: GridScanRow }) {
         </span>
         <span className="tabular-nums text-xs text-muted-foreground">running for {elapsed}</span>
       </div>
-      <div className="h-2 w-full overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuemin={0} aria-valuemax={total} aria-valuenow={answered} aria-label="Points answered">
+      <Tip
+        className="h-2 w-full overflow-hidden rounded-full bg-muted"
+        role="progressbar"
+        aria-valuemin={0}
+        aria-valuemax={total}
+        aria-valuenow={answered}
+        label="Points answered"
+        tip={{ title: "Scanning", rows: [{ label: "Points answered", value: shareText(answered, total, "point"), swatchClass: "bg-primary", strong: true }, ...(failed ? [{ label: "Couldn't be answered", value: String(failed) }] : [])], footer: `Running for ${elapsed}.` }}
+      >
         <div className="h-full rounded-full bg-primary transition-[width] duration-500" style={{ width: `${pct}%` }} />
-      </div>
+      </Tip>
       <p className="text-xs text-muted-foreground">
         Google Maps checks usually take 1–5 minutes and sometimes longer. You can leave this page: the scan carries on, even if the server restarts. {failed ? `${failed} point${failed === 1 ? "" : "s"} couldn't be answered so far.` : ""}
       </p>
@@ -232,7 +282,12 @@ export function MapGrid() {
         else if (c.change == null) (text = "–"), (color = "#94a3b8");
         else (text = c.change === 0 ? "=" : `${c.change < 0 ? "▲" : "▼"}${Math.abs(c.change)}`), (color = c.change === 0 ? "#94a3b8" : c.change < 0 ? "#16a34a" : "#dc2626");
       }
-      const label = p.suspect ? `This point's check failed: ${p.suspect}` : r == null ? "Not in the top 20 from here" : `#${r} from here`;
+      // The rank there, where it is from the shop and who holds #1 there (the dot's tooltip; a click lists the point's top 10).
+      const where = whereFromShop(p.row, p.col, detail?.scan.size ?? cfg.size, detail?.scan.spacingMiles ?? cfg.spacingMiles);
+      const first = p.top[0] ? detail?.businesses[p.top[0]]?.title ?? null : null;
+      const label = p.suspect
+        ? `This point's check failed: ${p.suspect} · ${where}`
+        : `${r == null ? "Not in the top 20 from here" : `#${r} from here`} · ${where}${first ? ` · #1 here: ${p.rank === 1 && !key ? "you" : first}` : ""}`;
       return { id: `${p.row}:${p.col}`, lat: p.lat, lng: p.lng, kind: "dot" as const, text, color, size: 36, ring: p.row === mid0 && p.col === mid0, label };
     });
   }, [detail, cmpDetail, view, cfg.size]);
@@ -278,7 +333,6 @@ export function MapGrid() {
   // An older scan is drawn with ITS size and spacing, not today's setting.
   const scanSize = detail?.scan.size ?? cfg.size;
   const scanSpacing = detail?.scan.spacingMiles ?? cfg.spacingMiles;
-  const mid = (scanSize - 1) / 2;
   const points = detail?.points ?? [];
   const nameOf = (key: string) => detail?.businesses[key]?.title ?? key;
   const leaders = detail?.leaders ?? [];
@@ -297,12 +351,7 @@ export function MapGrid() {
   const changes = cmpDetail && detail && !showKey && sameGrid(cmpDetail.scan, detail.scan) ? true : null;
 
   const pickedPoint = points.find((p) => `${p.row}:${p.col}` === picked) ?? null;
-  const offset = (p: ScanPoint) => {
-    const n = (mid - p.row) * scanSpacing;
-    const e = (p.col - mid) * scanSpacing;
-    const parts = [n ? `${Math.abs(n)} mi ${n > 0 ? "north" : "south"}` : "", e ? `${Math.abs(e)} mi ${e > 0 ? "east" : "west"}` : ""].filter(Boolean);
-    return parts.length ? `${parts.join(", ")} of the shop` : "at the shop";
-  };
+  const offset = (p: ScanPoint) => whereFromShop(p.row, p.col, scanSize, scanSpacing);
   const cadenceNow = gridCadenceOf(project.mapGrid, keyword);
   const monthlyAt = (c: GridCadence | null) => gridMonthlyCost(cfg, c ? [{ keyword, cadence: c }] : []).usd;
   const newest = finished[0];
@@ -480,24 +529,27 @@ export function MapGrid() {
                     {pickedPoint.suspect ? (
                       <p>This point's check failed ({pickedPoint.suspect}); it is left out of the numbers.</p>
                     ) : (
-                      <p>
-                        From here:{" "}
-                        {pickedPoint.top.slice(0, 3).map((k, i) => {
-                          const you = pickedPoint.rank === i + 1;
-                          return (
-                            <span key={k}>
-                              {i ? ", " : ""}
-                              <strong>#{i + 1}</strong> {you ? "you" : nameOf(k)}
-                            </span>
-                          );
-                        })}
-                        {pickedPoint.rank != null && pickedPoint.rank > 3 ? `. You are #${pickedPoint.rank}.` : pickedPoint.rank == null ? ". You are not in the top 20 here." : "."}
+                      <>
+                      <p className="text-xs font-medium">The top 10 from here</p>
+                      <ol className="mt-1 space-y-0.5 text-sm">
+                        {pickedPoint.top.slice(0, 10).map((k, i) =>
+                          k ? (
+                            <li key={`${k}-${i}`} className={cn("flex gap-2", pickedPoint.rank === i + 1 && "font-semibold text-emerald-700 dark:text-emerald-300", showKey === k && "font-semibold")}>
+                              <span className="w-7 shrink-0 tabular-nums text-muted-foreground">#{i + 1}</span>
+                              <span className="min-w-0 [overflow-wrap:anywhere]">{pickedPoint.rank === i + 1 ? "you" : nameOf(k)}</span>
+                            </li>
+                          ) : null,
+                        )}
+                      </ol>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        {pickedPoint.rank != null && pickedPoint.rank > 10 ? `You are #${pickedPoint.rank} here.` : pickedPoint.rank == null ? "You are not in the top 20 here." : ""}
                         {showKey && rankIn(pickedPoint.top, showKey) != null ? ` ${nameOf(showKey)} is #${rankIn(pickedPoint.top, showKey)}.` : ""}
                       </p>
+                      </>
                     )}
                   </>
                 ) : (
-                  <p className="text-muted-foreground">Tap a dot to see who ranks #1, #2 and #3 from that spot.</p>
+                  <p className="text-muted-foreground">Point at a dot for its rank, where it is and who is #1 there; tap or click it for the top 10 from that spot.</p>
                 )}
               </div>
             </div>
@@ -527,8 +579,8 @@ export function MapGrid() {
             <section className="rounded-xl border bg-card p-4 shadow-soft" aria-labelledby="grid-trend">
               <h3 id="grid-trend" className="font-semibold leading-tight">How it has moved</h3>
               <div className="mt-2 grid gap-4 sm:grid-cols-2">
-                <Trend scans={finished} metric="shareTop3" />
-                <Trend scans={finished} metric="avgTotalRank" />
+                <Trend scans={finished} metric="shareTop3" onPick={(id) => (setSel(id), setPicked(null))} picked={sel} />
+                <Trend scans={finished} metric="avgTotalRank" onPick={(id) => (setSel(id), setPicked(null))} picked={sel} />
               </div>
               <p className="mt-2 text-[11px] text-muted-foreground">Source: Google Maps checks from {detail.scan.size * detail.scan.size} points, {when(detail.scan.startedAt)}{newest && newest.id !== detail.scan.id ? ` (the newest scan is ${when(newest.startedAt)})` : ""}. Cost of this scan {money(detail.scan.costUsd)}.</p>
             </section>

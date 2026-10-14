@@ -10,6 +10,12 @@ import { rateText, share } from "@/lib/ai/metrics";
 import { NOT_OFFERED, NOT_OFFERED_TEXT, platformOf } from "@/lib/ai/platforms";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { Tip } from "@/components/charts/BarTip";
+import { ChartTooltipBox, FloatingTooltip } from "@/components/charts/ChartTooltip";
+import { useChartPointer } from "@/components/charts/useChartPointer";
+import { RangeButtons, shownRange, useChartRange } from "@/components/charts/RangeButtons";
+import { ChartLegend } from "@/components/charts/ChartLegend";
+import { dateWords, filterByRange, nearestIndex, rangeOptions, spanDays, toViewX, toggleSeries } from "@/lib/charts/chartMath";
 
 const day = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 const pct = (x: number | null) => (x == null ? "—" : `${Math.round(x * 100)}%`);
@@ -25,23 +31,82 @@ function Change({ points }: { points: number | null }) {
 }
 
 function Trend({ points }: { points: AiOverview["trend"] }) {
-  const pts = points.filter((p) => p.share != null);
-  if (pts.length < 2) return <p className="text-xs text-muted-foreground">The trend appears after the second cycle.</p>;
+  // Interactive (docs/PROMPT-INTERACTIVE-CHARTS.md): hover, tap or the arrow keys give a cycle's date and both numbers under a
+  // crosshair; the legend shows or hides each line; more than 60 days of cycles get range buttons.
+  const all = points.filter((p) => p.share != null);
+  const [hidden, setHidden] = React.useState<string[]>([]);
+  const [range, setRange] = useChartRange("ai-trend", "all");
+  const options = rangeOptions(spanDays(all.map((p) => p.cycleAt)));
+  const pts = filterByRange(all, shownRange(range, options), (p) => p.cycleAt);
   const W = 320;
   const H = 70;
-  const xy = (i: number, v: number) => [8 + (i * (W - 16)) / (pts.length - 1), H - 8 - v * (H - 16)] as const;
+  const xy = (i: number, v: number) => [8 + (i * (W - 16)) / Math.max(1, pts.length - 1), H - 8 - v * (H - 16)] as const;
+  const ptr = useChartPointer<SVGSVGElement>({
+    count: pts.length,
+    pick: (cx, _cy, el) => {
+      const b = el.getBoundingClientRect();
+      return nearestIndex(
+        pts.map((_, i) => xy(i, 0)[0]),
+        toViewX(cx, b.left, b.width, W),
+      );
+    },
+  });
+  if (all.length < 2) return <p className="text-xs text-muted-foreground">The trend appears after the second cycle.</p>;
   const line = (key: "share" | "rolling") =>
     pts
       .map((p, i) => (p[key] == null ? null : xy(i, p[key] as number)))
       .filter(Boolean)
       .map((c) => `${c![0].toFixed(1)},${c![1].toFixed(1)}`)
       .join(" ");
+  const a = ptr.active != null ? pts[ptr.active] : null;
+  const ax = ptr.active != null ? xy(ptr.active, 0)[0] : 0;
+  const anchor = (() => {
+    if (!a || !ptr.ref.current) return null;
+    const b = ptr.ref.current.getBoundingClientRect();
+    const v = !hidden.includes("rolling") && a.rolling != null ? a.rolling : a.share ?? 0;
+    return { x: b.left + (ax / W) * b.width, y: b.top + (xy(0, v)[1] / H) * b.height };
+  })();
   return (
     <div>
-      <svg viewBox={`0 0 ${W} ${H}`} className="h-20 w-full max-w-md" role="img" aria-label="Share of runs naming the client, by cycle">
-        <polyline fill="none" stroke="currentColor" strokeOpacity="0.25" strokeWidth="1.5" points={line("share")} />
-        <polyline fill="none" stroke="hsl(var(--primary))" strokeWidth="2" points={line("rolling")} />
+      {options.length > 0 && (
+        <div className="mb-1 flex justify-end">
+          <RangeButtons options={options} value={range} onChange={setRange} label="AI trend: how far back" />
+        </div>
+      )}
+      <svg
+        ref={ptr.ref}
+        tabIndex={0}
+        {...ptr.handlers}
+        viewBox={`0 0 ${W} ${H}`}
+        className="h-20 w-full max-w-md touch-pan-y rounded outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        role="img"
+        aria-label="Share of runs naming the client, by cycle. Use the arrow keys to read each cycle."
+      >
+        {a && <line x1={ax} x2={ax} y1={4} y2={H - 4} stroke="currentColor" strokeOpacity="0.35" strokeDasharray="3 3" />}
+        {!hidden.includes("share") && <polyline fill="none" stroke="currentColor" strokeOpacity="0.25" strokeWidth="1.5" points={line("share")} />}
+        {!hidden.includes("rolling") && <polyline fill="none" stroke="hsl(var(--primary))" strokeWidth="2" points={line("rolling")} />}
+        {a && !hidden.includes("share") && a.share != null && <circle cx={ax} cy={xy(0, a.share)[1]} r="2.5" fill="currentColor" fillOpacity="0.5" />}
+        {a && !hidden.includes("rolling") && a.rolling != null && <circle cx={ax} cy={xy(0, a.rolling)[1]} r="3" fill="hsl(var(--primary))" />}
       </svg>
+      {a && (
+        <FloatingTooltip anchor={anchor}>
+          <ChartTooltipBox
+            title={dateWords(a.cycleAt)}
+            rows={[
+              ...(!hidden.includes("share") ? [{ label: "Runs naming the client", value: pct(a.share), color: "hsl(var(--muted-foreground))" }] : []),
+              ...(!hidden.includes("rolling") ? [{ label: "4-cycle rolling average", value: pct(a.rolling), color: "hsl(var(--primary))" }] : []),
+            ]}
+          />
+        </FloatingTooltip>
+      )}
+      <ChartLegend
+        className="mt-1 text-[11px]"
+        items={[
+          { key: "share", label: "Each cycle", hidden: hidden.includes("share"), swatch: <span className="inline-block h-0.5 w-4 rounded bg-muted-foreground/40" aria-hidden /> },
+          { key: "rolling", label: "4-cycle rolling average", hidden: hidden.includes("rolling"), swatch: <span className="inline-block h-0.5 w-4 rounded bg-primary" aria-hidden /> },
+        ]}
+        onToggle={(k) => setHidden((h) => toggleSeries(h, k, ["share", "rolling"]))}
+      />
       <p className="text-[11px] text-muted-foreground">
         Share of runs that name the client, per cycle ({day(pts[0].cycleAt)} to {day(pts[pts.length - 1].cycleAt)}); the dark line is the 4-cycle rolling average.
       </p>
@@ -156,9 +221,21 @@ export function Overview({ project, goSettings }: { project: Project; goSettings
                     {pct(s.share)} · {s.mentions} mentions
                   </span>
                 </div>
-                <div className="mt-0.5 h-1.5 rounded bg-muted">
+                <Tip
+                  className="mt-0.5 h-1.5 rounded bg-muted"
+                  label={`${s.key === "client" ? "You" : s.name}: ${pct(s.share)} of the mentions, ${s.mentions} mentions`}
+                  tip={{
+                    title: s.key === "client" ? "You" : s.name,
+                    rows: [
+                      { label: "Share of voice", value: pct(s.share), swatchClass: s.key === "client" ? "bg-primary" : "bg-muted-foreground/50", strong: true },
+                      { label: "Mentions", value: String(s.mentions) },
+                      { label: "Citations", value: `${s.citations}${s.citationShare != null ? ` · ${pct(s.citationShare)} of citations` : ""}` },
+                    ],
+                    footer: "Of all the mentions of the client and the tracked competitors in the latest cycle.",
+                  }}
+                >
                   <div className={cn("h-1.5 rounded", s.key === "client" ? "bg-primary" : "bg-muted-foreground/50")} style={{ width: `${Math.round((s.share ?? 0) * 100)}%` }} />
-                </div>
+                </Tip>
               </li>
             ))}
           </ul>

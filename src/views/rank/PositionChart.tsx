@@ -3,12 +3,35 @@
 // averaged over everything the keyword showed for) and the real Google checks (paid, where the client actually stood in one search at
 // one place on one device). A lower number is higher on Google, so the axis is flipped: up is better. Plain SVG: no measuring,
 // no chart library, so it draws the same inside a sheet at any width.
+//
+// Interactive (docs/PROMPT-INTERACTIVE-CHARTS.md): hover, tap or the arrow keys show the day under the pointer with both sources'
+// numbers and a crosshair; the legend shows or hides each source; a history longer than 60 days gets range buttons (kept while the
+// page is open); a Google check point opens that check (`onGoogleClick`).
 // ---------------------------------------------------------------------------
+
+import * as React from "react";
+import { ChartTooltipBox, FloatingTooltip, type TipRow } from "@/components/charts/ChartTooltip";
+import { useChartPointer } from "@/components/charts/useChartPointer";
+import { RangeButtons, shownRange, useChartRange } from "@/components/charts/RangeButtons";
+import { ChartLegend } from "@/components/charts/ChartLegend";
+import { dateWords, nearestIndex, numText, posText, rangeOptions, rangeStart, spanDays, toViewX, toggleSeries } from "@/lib/charts/chartMath";
 
 export interface ChartPoint {
   /** Milliseconds. */
   at: number;
   position: number;
+  /** Where and how the check ran, for the tooltip ("Wilmington", "desktop"). */
+  location?: string;
+  device?: string;
+  /** One more line about it ("checked from the shop"). */
+  note?: string;
+}
+
+export interface ScDay {
+  date: string;
+  position: number;
+  clicks?: number;
+  impressions?: number;
 }
 
 const W = 640;
@@ -16,29 +39,138 @@ const H = 200;
 const PAD = { l: 34, r: 10, t: 10, b: 22 };
 
 const dayMs = (iso: string) => Date.parse(`${iso}T12:00:00Z`);
+const dayOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+const SERIES = ["sc", "google"] as const;
 
-export function PositionChart({ searchConsole, google }: { searchConsole: readonly { date: string; position: number }[]; google: readonly ChartPoint[] }) {
-  const sc: ChartPoint[] = searchConsole.filter((p) => p.position > 0).map((p) => ({ at: dayMs(p.date), position: p.position })).sort((a, b) => a.at - b.at);
-  const gc = [...google].filter((p) => p.position >= 0).sort((a, b) => a.at - b.at);
+interface Target {
+  kind: "sc" | "google";
+  at: number;
+  position: number;
+  day: string;
+}
+
+export function PositionChart({
+  searchConsole,
+  google,
+  onGoogleClick,
+  chartId = "position-over-time",
+}: {
+  searchConsole: readonly ScDay[];
+  google: readonly ChartPoint[];
+  /** Open a Google check (a click, Enter, or a second tap on its point). */
+  onGoogleClick?: (p: ChartPoint) => void;
+  /** Keeps the range per chart while the page is open. */
+  chartId?: string;
+}) {
+  const scAll = React.useMemo(() => searchConsole.filter((p) => p.position > 0).map((p) => ({ ...p, at: dayMs(p.date) })).sort((a, b) => a.at - b.at), [searchConsole]);
+  const gcAll = React.useMemo(() => [...google].filter((p) => p.position >= 0).sort((a, b) => a.at - b.at), [google]);
+  const [hidden, setHidden] = React.useState<string[]>([]);
+  const [range, setRange] = useChartRange(chartId, "all");
+  const allTimes = [...scAll.map((p) => p.at), ...gcAll.map((p) => p.at)];
+  const options = rangeOptions(spanDays(allTimes));
+  const start = rangeStart(shownRange(range, options), allTimes.length ? Math.max(...allTimes) : 0);
+  const inRange = (t: number) => start == null || t >= start;
+  const sc = hidden.includes("sc") ? [] : scAll.filter((p) => inRange(p.at));
+  const gc = hidden.includes("google") ? [] : gcAll.filter((p) => inRange(p.at));
   const all = [...sc, ...gc];
-  if (all.length < 2) {
-    return <p className="text-xs text-muted-foreground">{all.length ? "One point so far: a line needs two or more days or checks." : "No positions yet: Search Console has no days for this keyword, and no Google check is stored."}</p>;
+
+  // Every point the pointer can land on, in time order: a Search Console day or a Google check.
+  const targets: Target[] = [...sc.map((q) => ({ kind: "sc" as const, at: q.at, position: q.position, day: q.date })), ...gc.map((q) => ({ kind: "google" as const, at: q.at, position: q.position, day: dayOf(q.at) }))].sort((a, b) => a.at - b.at || (a.kind === "sc" ? -1 : 1));
+
+  const t0 = all.length ? Math.min(...all.map((p) => p.at)) : 0;
+  const t1 = all.length ? Math.max(...all.map((p) => p.at)) : 0;
+  const x = (t: number) => PAD.l + (t1 === t0 ? (W - PAD.l - PAD.r) / 2 : ((t - t0) / (t1 - t0)) * (W - PAD.l - PAD.r));
+  const pickTarget = (clientX: number, _y: number, el: SVGSVGElement) => {
+    const r = el.getBoundingClientRect();
+    return nearestIndex(
+      targets.map((t) => x(t.at)),
+      toViewX(clientX, r.left, r.width, W),
+    );
+  };
+  const p = useChartPointer<SVGSVGElement>({
+    count: targets.length,
+    pick: pickTarget,
+    onActivate: onGoogleClick
+      ? (i) => {
+          const t = targets[i];
+          // A Search Console day with a Google check on it opens that check too.
+          const g = t.kind === "google" ? gc.find((c) => c.at === t.at) : gc.find((c) => dayOf(c.at) === t.day);
+          if (g) onGoogleClick(g);
+        }
+      : undefined,
+  });
+
+  const legend = (
+    <ChartLegend
+      items={[
+        {
+          key: "sc",
+          hidden: hidden.includes("sc"),
+          swatch: <span className="inline-block h-0.5 w-4 rounded bg-sky-500" aria-hidden />,
+          label: <>Search Console average, by day (free){scAll.length === 0 ? ": none for this keyword" : ""}</>,
+        },
+        {
+          key: "google",
+          hidden: hidden.includes("google"),
+          swatch: <span className="inline-block h-2 w-2 rounded-full bg-emerald-500" aria-hidden />,
+          label: <>Google checks (paid){gcAll.length === 0 ? ": none stored" : ""}</>,
+        },
+      ]}
+      onToggle={(k) => setHidden((h) => toggleSeries(h, k, SERIES.filter((s) => (s === "sc" ? scAll.length : gcAll.length) > 0)))}
+    >
+      <span>Higher on the chart is higher on Google.</span>
+    </ChartLegend>
+  );
+
+  if (scAll.length + gcAll.length < 2) {
+    const n = scAll.length + gcAll.length;
+    return <p className="text-xs text-muted-foreground">{n ? "One point so far: a line needs two or more days or checks." : "No positions yet: Search Console has no days for this keyword, and no Google check is stored."}</p>;
   }
-  const t0 = Math.min(...all.map((p) => p.at));
-  const t1 = Math.max(...all.map((p) => p.at));
-  const maxPos = Math.max(...all.map((p) => p.position));
-  const minPos = Math.min(...all.map((p) => p.position));
+
+  const maxPos = all.length ? Math.max(...all.map((q) => q.position)) : 10;
+  const minPos = all.length ? Math.min(...all.map((q) => q.position)) : 1;
   // Whole-number rungs from the best position seen to the worst, never fewer than 4 apart so the lines don't flatten.
   const top = Math.max(1, Math.floor(minPos));
   const bottom = Math.max(top + 4, Math.ceil(maxPos));
-  const x = (t: number) => PAD.l + (t1 === t0 ? 0 : ((t - t0) / (t1 - t0)) * (W - PAD.l - PAD.r));
-  const y = (p: number) => PAD.t + ((p - top) / (bottom - top)) * (H - PAD.t - PAD.b);
-  const line = (pts: ChartPoint[]) => pts.map((p) => `${x(p.at).toFixed(1)},${y(p.position).toFixed(1)}`).join(" ");
+  const y = (pos: number) => PAD.t + ((pos - top) / (bottom - top)) * (H - PAD.t - PAD.b);
+  const line = (pts: readonly { at: number; position: number }[]) => pts.map((q) => `${x(q.at).toFixed(1)},${y(q.position).toFixed(1)}`).join(" ");
   const rungs = [top, Math.round(top + (bottom - top) / 2), bottom];
   const fmt = (t: number) => new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+
+  const act = p.active != null ? targets[p.active] : null;
+  // Both sources on the active day.
+  const scDay = act ? sc.find((q) => q.date === act.day) : undefined;
+  const gcDay = act ? gc.filter((q) => dayOf(q.at) === act.day) : [];
+  const rows: TipRow[] = [];
+  if (scDay) rows.push({ label: "Search Console avg", value: posText(scDay.position), swatchClass: "bg-sky-500", note: scDay.clicks != null || scDay.impressions != null ? `${numText(scDay.clicks ?? 0)} click${scDay.clicks === 1 ? "" : "s"} · ${numText(scDay.impressions ?? 0)} impression${scDay.impressions === 1 ? "" : "s"}` : undefined });
+  for (const g of gcDay) {
+    const where = [g.location?.split(",")[0], g.device].filter(Boolean).join(", ");
+    rows.push({ label: "Google check", value: `${posText(g.position, 0)}${where ? `, ${where}` : ""}`, swatchClass: "bg-emerald-500", note: g.note ?? (gcDay.length > 1 ? new Date(g.at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : undefined) });
+  }
+  const canOpen = !!onGoogleClick && gcDay.length > 0;
+  const anchor = (() => {
+    if (!act || !p.ref.current) return null;
+    const r = p.ref.current.getBoundingClientRect();
+    return { x: r.left + (x(act.at) / W) * r.width, y: r.top + (y(act.position) / H) * r.height };
+  })();
+
   return (
     <figure className="space-y-1.5">
-      <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full" role="img" aria-label="Position over time: Search Console's daily average and the Google checks">
+      {options.length > 0 && (
+        <div className="flex justify-end">
+          <RangeButtons options={options} value={range} onChange={setRange} label="Position over time: how far back" />
+        </div>
+      )}
+      <svg
+        ref={p.ref}
+        viewBox={`0 0 ${W} ${H}`}
+        className="h-auto w-full touch-pan-y rounded outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        role="img"
+        tabIndex={0}
+        aria-label="Position over time: Search Console's daily average and the Google checks. Use the arrow keys to read each day."
+        style={{ cursor: canOpen ? "pointer" : undefined }}
+        {...p.handlers}
+      >
         {rungs.map((r) => (
           <g key={r}>
             <line x1={PAD.l} x2={W - PAD.r} y1={y(r)} y2={y(r)} className="stroke-border" strokeWidth="1" />
@@ -47,29 +179,31 @@ export function PositionChart({ searchConsole, google }: { searchConsole: readon
             </text>
           </g>
         ))}
-        <text x={PAD.l} y={H - 6} className="fill-muted-foreground" fontSize="10">
-          {fmt(t0)}
-        </text>
-        <text x={W - PAD.r} y={H - 6} textAnchor="end" className="fill-muted-foreground" fontSize="10">
-          {fmt(t1)}
-        </text>
+        {all.length > 0 && (
+          <>
+            <text x={PAD.l} y={H - 6} className="fill-muted-foreground" fontSize="10">
+              {fmt(t0)}
+            </text>
+            <text x={W - PAD.r} y={H - 6} textAnchor="end" className="fill-muted-foreground" fontSize="10">
+              {fmt(t1)}
+            </text>
+          </>
+        )}
+        {act && <line x1={x(act.at)} x2={x(act.at)} y1={PAD.t} y2={H - PAD.b} className="stroke-muted-foreground" strokeWidth="1" strokeDasharray="3 3" />}
         {sc.length > 1 && <polyline points={line(sc)} fill="none" className="stroke-sky-500" strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" />}
         {gc.length > 1 && <polyline points={line(gc)} fill="none" className="stroke-emerald-500" strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" />}
-        {gc.map((p) => (
-          <circle key={p.at} cx={x(p.at)} cy={y(p.position)} r="3" className="fill-emerald-500">
-            <title>{`Google check ${fmt(p.at)}: #${p.position}`}</title>
-          </circle>
+        {sc.length === 1 && <circle cx={x(sc[0].at)} cy={y(sc[0].position)} r="2.5" className="fill-sky-500" />}
+        {gc.map((q) => (
+          <circle key={q.at} cx={x(q.at)} cy={y(q.position)} r={act && dayOf(q.at) === act.day ? 5 : 3} className="fill-emerald-500 stroke-background" strokeWidth={act && dayOf(q.at) === act.day ? 1.5 : 0} />
         ))}
+        {scDay && <circle cx={x(scDay.at)} cy={y(scDay.position)} r="4" className="fill-sky-500 stroke-background" strokeWidth="1.5" />}
       </svg>
-      <figcaption className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-        <span className="inline-flex items-center gap-1.5">
-          <span className="inline-block h-0.5 w-4 rounded bg-sky-500" aria-hidden /> Search Console average, by day (free){sc.length === 0 ? ": none for this keyword" : ""}
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <span className="inline-block h-2 w-2 rounded-full bg-emerald-500" aria-hidden /> Google checks (paid){gc.length === 0 ? ": none stored" : ""}
-        </span>
-        <span>Higher on the chart is higher on Google.</span>
-      </figcaption>
+      {act && (
+        <FloatingTooltip anchor={anchor}>
+          <ChartTooltipBox title={dateWords(act.day)} rows={rows} footer={canOpen ? "Click, Enter or tap again to open the check" : undefined} />
+        </FloatingTooltip>
+      )}
+      <figcaption>{legend}</figcaption>
     </figure>
   );
 }

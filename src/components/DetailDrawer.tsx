@@ -35,7 +35,10 @@ import { Badge } from "@/components/ui/badge";
 import { PositionBadge } from "@/components/PositionBadge";
 import { PageKeywordsGsc } from "@/components/PageKeywordsGsc";
 import { LogChangeButton } from "@/components/LogChange";
-import { fmtInt, fmtPct, fmtPos } from "@/lib/utils";
+import { fmtInt, fmtPct } from "@/lib/utils";
+import { rechartsTip } from "@/components/charts/ChartTooltip";
+import { useTouchDismiss } from "@/components/charts/useChartPointer";
+import { numText, posText } from "@/lib/charts/chartMath";
 import { Segmented } from "@/components/ui/segmented";
 
 type MetricKey = "clicks" | "impressions" | "position";
@@ -51,6 +54,7 @@ export function DetailDrawer() {
   const openLinksToPage = useOpenLinksToPage();
   const [metric, setMetric] = React.useState<MetricKey>("clicks");
   const [tagInput, setTagInput] = React.useState("");
+  const touch = useTouchDismiss();
 
   const kind = target?.kind ?? "keyword";
   const value = target?.value ?? null;
@@ -133,7 +137,17 @@ export function DetailDrawer() {
     `${projectId ?? ""}|${kind}|${value ?? ""}`,
   );
 
-  const chartData = trend.map((p) => ({ label: p.label, value: p[metric] }));
+  const chartData = trend.map((p) => ({ label: p.label, value: p[metric], clicks: p.clicks, impressions: p.impressions, position: p.position, ctr: p.ctr }));
+  // The trend's tooltip: the period's label, the metric's exact value, and the period's other numbers.
+  const tipContent = rechartsTip((label, payload) => {
+    const d = payload[0]?.payload as (typeof chartData)[number] | undefined;
+    if (!d) return null;
+    const m = METRICS.find((x) => x.key === metric)!;
+    return {
+      title: String(label),
+      rows: [{ label: m.label, value: metric === "position" ? posText(d.position) : numText(d.value), color: m.color, note: `${numText(d.clicks)} clicks · ${numText(d.impressions)} impressions · CTR ${fmtPct(d.ctr)} · pos ${posText(d.position)}` }],
+    };
+  });
   const path = !isKeyword && value ? value.replace(/^https?:\/\/[^/]+/, "") || "/" : value;
 
   return (
@@ -218,8 +232,9 @@ export function DetailDrawer() {
                     Import another snapshot to see this {isKeyword ? "keyword" : "page"} trend over time.
                   </p>
                 ) : (
+                  <div {...touch.containerProps} className="touch-pan-y">
                   <ResponsiveContainer width="100%" height={200}>
-                    <LineChart data={chartData} margin={{ top: 8, right: 8, bottom: 0, left: -16 }}>
+                    <LineChart data={chartData} margin={{ top: 8, right: 8, bottom: 0, left: -16 }} accessibilityLayer>
                       <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
                       <XAxis dataKey="label" tick={{ fontSize: 11 }} stroke="hsl(var(--muted-foreground))" />
                       <YAxis
@@ -229,19 +244,18 @@ export function DetailDrawer() {
                         domain={metric === "position" ? [1, "dataMax"] : [0, "auto"]}
                         allowDecimals={false}
                       />
-                      <Tooltip
-                        formatter={(v: number) => (metric === "position" ? fmtPos(v) : fmtInt(v))}
-                        contentStyle={{ fontSize: 12, borderRadius: 8, border: "1px solid hsl(var(--border))" }}
-                      />
+                      <Tooltip content={tipContent} active={touch.tooltipActive} cursor={{ stroke: "hsl(var(--muted-foreground))", strokeDasharray: "3 3" }} isAnimationActive={false} />
                       <Line
                         type="monotone"
                         dataKey="value"
                         stroke={METRICS.find((m) => m.key === metric)!.color}
                         strokeWidth={2}
                         dot={{ r: 3 }}
+                        activeDot={{ r: 5 }}
                       />
                     </LineChart>
                   </ResponsiveContainer>
+                  </div>
                 )}
               </div>
 

@@ -46,6 +46,7 @@ import { TrackedPanel } from "./rank/TrackedPanel";
 import { TrackingSetup } from "./rank/TrackingSetup";
 import { useLiveGsc } from "@/lib/gsc/live";
 import { fmtPos, cn } from "@/lib/utils";
+import { Tip } from "@/components/charts/BarTip";
 
 const WINDOW_CHOICES = [7, 14, 28, 90] as const;
 const BACKFILL_CHOICES = [
@@ -330,9 +331,17 @@ function ComparePanel({ projectId }: { projectId: string }) {
         {progressHere && (
           <div className="mt-2">
             <div className="mb-1 text-xs text-muted-foreground">{progressHere.msg}</div>
-            <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+            <Tip
+              role="progressbar"
+              label={`Pulling the history: ${Math.round(progressHere.pct)}%`}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(progressHere.pct)}
+              className="h-1.5 overflow-hidden rounded-full bg-muted"
+              tip={{ title: "Pulling the history", rows: [{ label: "Done", value: `${Math.round(progressHere.pct)}%`, swatchClass: "bg-primary", strong: true, note: progressHere.msg }] }}
+            >
               <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${progressHere.pct}%` }} />
-            </div>
+            </Tip>
           </div>
         )}
         {errorHere && (

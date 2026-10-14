@@ -37,6 +37,7 @@ import { MapPin, ShieldCheck } from "lucide-react";
 import { auditLiveSchema, type AuditReport } from "@/lib/schema/liveAudit";
 import { GeneratePanel } from "@/views/schema/GeneratePanel";
 import { safeHref } from "@/lib/safeHref";
+import { Tip } from "@/components/charts/BarTip";
 
 const fmtInt = (n: number) => n.toLocaleString();
 
@@ -305,9 +306,17 @@ export function Schema() {
           costs nothing and can be re-run as often as you like.
         </p>
         {busy && (
-          <div className="h-1 w-full overflow-hidden rounded bg-muted">
+          <Tip
+            role="progressbar"
+            label={`Crawling the sitemap: ${Math.round(pct)}%`}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(pct)}
+            className="h-1 w-full overflow-hidden rounded bg-muted"
+            tip={{ title: "Crawling the sitemap", rows: [{ label: "Done", value: `${Math.round(pct)}%`, swatchClass: "bg-primary", strong: true, note: note ?? undefined }] }}
+          >
             <div className="h-full bg-primary transition-all" style={{ width: `${Math.max(3, pct)}%` }} />
-          </div>
+          </Tip>
         )}
         {note && (
           <p className={"text-sm" + (summary?.error ? " text-destructive" : " text-muted-foreground")}>{note}</p>

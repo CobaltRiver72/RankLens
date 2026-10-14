@@ -28,7 +28,7 @@ import { PageChangesCard } from "@/components/LinkmapScore";
 import { CheckedFromEditor } from "@/views/rank/CheckedFrom";
 import { KeywordLocationEditor } from "@/views/rank/KeywordLocation";
 import { MapCompetitorsSection } from "@/views/rank/MapCompetitors";
-import { PositionChart } from "@/views/rank/PositionChart";
+import { PositionChart, type ChartPoint, type ScDay } from "@/views/rank/PositionChart";
 import { HistoryGroups } from "@/views/serp/HistoryGroups";
 import { SerpDetailSheet } from "@/views/serp/SerpDetailSheet";
 import type { SerpCheckRow } from "@/views/serp/columns";
@@ -125,7 +125,7 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, 
   const [tab, setTab] = React.useState<PanelTab>("overview");
   const { setView } = useAppState();
   const { client: gscClient } = useLiveGsc(project.id);
-  const [sc, setSc] = React.useState<{ date: string; position: number }[] | null>(null);
+  const [sc, setSc] = React.useState<ScDay[] | null>(null);
   React.useEffect(() => {
     setTab("overview");
   }, [keyword?.id, focus]);
@@ -135,7 +135,7 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, 
     let live = true;
     const end = gscClient.stored?.lastDay ?? addDays(new Date().toISOString().slice(0, 10), -3);
     keywordHistory(gscClient, rosterKey(keyword.query), addDays(end, -89), end).then(
-      (h) => live && setSc(h.series.map((d) => ({ date: d.date, position: d.position }))),
+      (h) => live && setSc(h.series.map((d) => ({ date: d.date, position: d.position, clicks: d.clicks, impressions: d.impressions }))),
       () => live && setSc([]),
     );
     return () => {
@@ -182,7 +182,18 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, 
   }
 
   const chosen = keyword.competitors ?? [];
-  const googlePoints = (points ?? []).map((pt) => ({ at: pt.checkedAt, position: own ? pt.positions[own] ?? null : null })).filter((p): p is { at: number; position: number } => p.position != null);
+  const googlePoints: ChartPoint[] = (points ?? [])
+    .map((pt) => ({ at: pt.checkedAt, position: own ? pt.positions[own] ?? null : null, location: pt.location, device: pt.device === "mobile" ? "phone" : pt.device === "desktop" ? "computer" : pt.device }))
+    .filter((p): p is ChartPoint => p.position != null);
+  // A Google check point opens that check: its snapshot here when this browser holds it, else SERP Explorer on the keyword.
+  const openCheck = (p: ChartPoint) => {
+    const row = kwRows.filter((r) => Math.abs(r.checkedAt - p.at) < 5 * 60_000).sort((a, b) => Math.abs(a.checkedAt - p.at) - Math.abs(b.checkedAt - p.at))[0];
+    if (row) setSnap(row);
+    else {
+      onOpenChange(false);
+      setView("serp", { search: keyword.query });
+    }
+  };
   const tabs: { id: PanelTab; label: string }[] = [
     { id: "overview", label: "Overview" },
     { id: "competitors", label: "Competitors" },
@@ -223,7 +234,7 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, 
           {tab === "overview" && (
             <>
               <Section title="Position over time">
-                {sc === null && gscClient?.gscProperty ? <p className="text-xs text-muted-foreground">Reading Search Console…</p> : <PositionChart searchConsole={sc ?? []} google={googlePoints} />}
+                {sc === null && gscClient?.gscProperty ? <p className="text-xs text-muted-foreground">Reading Search Console…</p> : <PositionChart searchConsole={sc ?? []} google={googlePoints} onGoogleClick={openCheck} chartId="keyword-position-over-time" />}
                 <p className="mt-1.5 text-[11px] text-muted-foreground">
                   The two lines answer different questions. Search Console's number is an average over every search that showed this keyword's page. A Google check is where the client stood in one search, at one place, on one device.
                 </p>

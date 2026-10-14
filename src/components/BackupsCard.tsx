@@ -9,6 +9,7 @@ import { AlertTriangle, CheckCircle2, DatabaseBackup, Loader2 } from "lucide-rea
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { FILE_LABELS, capShare, fmtBytes, fmtWhen, keptForGood, lastBackupLine, restoreLine, type BackupStatus } from "@/lib/backups";
+import { Tip } from "@/components/charts/BarTip";
 
 async function call(method: "GET" | "POST", path: string): Promise<any> {
   const res = await fetch(`/api/backup/offsite${path}`, { method, cache: "no-store" });
@@ -164,9 +165,20 @@ export function BackupsCard() {
 
           <dt className="font-medium">Space in R2</dt>
           <dd className="min-w-0 space-y-1.5 text-muted-foreground">
-            <div className="h-2 w-full max-w-sm overflow-hidden rounded-full bg-muted" role="img" aria-label={`Backups use ${Math.round(share * 100)}% of the cap`}>
+            <Tip
+              className="h-2 w-full max-w-sm overflow-hidden rounded-full bg-muted"
+              label={`Backups use ${Math.round(share * 100)}% of the cap`}
+              tip={{
+                title: "Space in R2",
+                rows: [
+                  { label: "Backups", value: `${fmtBytes(s.usedBytes)} of ${fmtBytes(s.capBytes)} · ${Math.round(share * 100)}%`, swatchClass: share >= 0.8 ? "bg-rose-500" : "bg-emerald-500", strong: true },
+                  ...(s.filesBucket?.configured ? [{ label: "Stored files", value: `${fmtBytes(filesUse)} of ${fmtBytes(s.filesBucket.capBytes)}` }] : []),
+                ],
+                footer: "R2 is free up to 10 GB across both.",
+              }}
+            >
               <div className={cn("h-full", share >= 0.8 ? "bg-rose-500" : "bg-emerald-500")} style={{ width: `${Math.max(2, Math.round(share * 100))}%` }} />
-            </div>
+            </Tip>
             <p>
               Backups {fmtBytes(s.usedBytes)} of {fmtBytes(s.capBytes)} ({Math.round(share * 100)}%)
               {s.filesBucket?.configured ? `, stored files ${fmtBytes(filesUse)} of ${fmtBytes(s.filesBucket.capBytes)}` : ""}. R2 is free up to 10 GB across both.

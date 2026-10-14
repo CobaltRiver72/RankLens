@@ -7,6 +7,7 @@ import { AddToPlanButton } from "@/components/AddToPlanButton";
 import { fmtInt, fmtPct, cn } from "@/lib/utils";
 import type { ColumnMetaRL } from "@/components/DataTable";
 import { hasPosition } from "@/lib/engine/ctrCurve";
+import { Tip } from "@/components/charts/BarTip";
 
 // CSV values (meta.exportValue). The accessors are shaped for sorting, and
 // exported raw they wrote 0.034782608695652174 and 22.500000000000004. Ratios
@@ -37,9 +38,13 @@ function OpportunityCell({ value }: { value: number }) {
   return (
     <div className="flex w-full flex-col items-end gap-0.5">
       <span className="font-medium tabular-nums">+{fmtInt(v)}</span>
-      <div className="h-1 w-full max-w-[90px] overflow-hidden rounded-full bg-secondary">
+      <Tip
+        className="h-1 w-full max-w-[90px] overflow-hidden rounded-full bg-secondary"
+        label={`Opportunity: about ${fmtInt(v)} more clicks a month`}
+        tip={{ title: "Opportunity", rows: [{ label: "More clicks a month", value: `+${fmtInt(v)}`, swatchClass: "bg-primary", strong: true }], footer: `The bar is full at ${fmtInt(OPP_SCALE)} or more.` }}
+      >
         <div className="h-full rounded-full bg-primary" style={{ width: `${Math.min(100, (v / OPP_SCALE) * 100)}%` }} />
-      </div>
+      </Tip>
     </div>
   );
 }

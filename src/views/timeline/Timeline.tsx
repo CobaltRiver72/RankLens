@@ -21,6 +21,10 @@ import { DidItWork } from "@/views/work/DidItWork";
 import { learnEvents, learnSeries, type EventsOut, type SeriesOut } from "@/lib/timeline/client";
 import { SOURCE_LABEL, inScope, markersByDay, scopeContext, type EventSource, type Marker, type Scope, type TimelineEvent } from "@/lib/timeline/events";
 import { cn } from "@/lib/utils";
+import { rechartsTip } from "@/components/charts/ChartTooltip";
+import { useTouchDismiss } from "@/components/charts/useChartPointer";
+import { ChartLegend } from "@/components/charts/ChartLegend";
+import { dateWords, numText, posText } from "@/lib/charts/chartMath";
 
 type MetricTab = "position" | "clicks" | "coverage" | "ai";
 const METRIC_TABS: { value: MetricTab; label: string }[] = [
@@ -83,6 +87,11 @@ function TimelineFor({ projectId, projectName }: { projectId: string; projectNam
   const [error, setError] = React.useState<string | null>(null);
   const [picked, setPicked] = React.useState<string | null>(null);
   const [loading, setLoading] = React.useState(false);
+  // Dot kinds hidden from the chart with the legend (the list below keeps every event).
+  const [hiddenSources, setHiddenSources] = React.useState<EventSource[]>([]);
+  const touch = useTouchDismiss();
+  // The day under the pointer or the arrow keys (recharts reports both through onMouseMove), for Enter.
+  const activeDay = React.useRef<string | null>(null);
 
   const pages = React.useMemo(() => [...new Set(tracked.filter((t) => t.status !== "retired" && t.pageUrl).map((t) => t.pageUrl as string))], [tracked]);
   const keywords = React.useMemo(() => tracked.filter((t) => t.status !== "retired").map((t) => t.query), [tracked]);
@@ -148,7 +157,22 @@ function TimelineFor({ projectId, projectName }: { projectId: string; projectNam
   const startedOn = data?.startedOn && data.startedOn >= from ? data.startedOn : null;
   // The chart starts where the line does: a dot before the first number would sit on nothing (it is still in the list below).
   const domainMin = pts.length ? pts[0].t : dayMs(from);
-  const drawn = markers.filter((m) => dayMs(m.day) >= domainMin);
+  const drawn = React.useMemo(() => markersByDay(events.filter((e) => !hiddenSources.includes(e.source))), [events, hiddenSources]).filter((m) => dayMs(m.day) >= domainMin);
+  const valueText = (v: number) => (lower ? posText(v) : series?.unit.startsWith("%") ? `${Math.round(v * 10) / 10}%` : numText(v));
+  const tipContent = rechartsTip((label) => {
+    const t = Number(label);
+    const pt = pts.find((x) => x.t === t);
+    if (!pt) return null;
+    const m = drawn.find((x) => x.day === pt.day);
+    return {
+      title: dateWords(pt.day),
+      rows: [
+        { label: series?.label ?? "Value", value: valueText(pt.value), color: "hsl(243 75% 59%)", note: series?.unit },
+        ...(m?.events ?? []).slice(0, 4).map((e) => ({ label: SOURCE_LABEL[e.source], value: "", swatchClass: undefined, color: COLOR[e.source], note: e.title })),
+      ],
+      footer: m ? `${m.events.length > 4 ? `${m.events.length - 4} more. ` : ""}Click or press Enter for what happened that day.` : startedOn === pt.day ? "Work started this day." : undefined,
+    };
+  });
   const domainMax = Date.now();
 
   return (
@@ -198,13 +222,37 @@ function TimelineFor({ projectId, projectName }: { projectId: string; projectNam
         {series && pts.length === 0 && !loading ? (
           <p className="py-10 text-center text-sm text-muted-foreground">{series.note ?? "Nothing stored for this yet."}</p>
         ) : (
-          <div className="h-72 w-full">
+          <div
+            {...touch.containerProps}
+            className="h-72 w-full touch-pan-y"
+            onKeyDown={(e) => {
+              // Enter on the point the arrow keys reached opens that day's events, as a click on its dot does.
+              if (e.key !== "Enter") return;
+              const day = activeDay.current;
+              if (day && drawn.some((m) => m.day === day)) setPicked(day === picked ? null : day);
+            }}
+          >
             <ResponsiveContainer width="100%" height="100%">
-              <ComposedChart data={pts} margin={{ top: 12, right: 12, bottom: 0, left: -8 }}>
+              <ComposedChart
+                data={pts}
+                margin={{ top: 12, right: 12, bottom: 0, left: -8 }}
+                accessibilityLayer
+                onMouseMove={(st: { activeLabel?: string | number } | undefined) => {
+                  activeDay.current = st?.activeLabel != null ? iso(Number(st.activeLabel)) : null;
+                }}
+                onMouseLeave={() => {
+                  activeDay.current = null;
+                }}
+                onClick={(st: { activeLabel?: string | number } | undefined) => {
+                  // A tap or click on a point with events opens them (the dots are small to hit on a phone).
+                  const day = st?.activeLabel != null ? iso(Number(st.activeLabel)) : null;
+                  if (day && drawn.some((m) => m.day === day)) setPicked(day === picked ? null : day);
+                }}
+              >
                 <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
                 <XAxis dataKey="t" type="number" scale="time" domain={[domainMin, domainMax]} tickFormatter={(t: number) => iso(t).slice(2, 7)} tick={{ fontSize: 10 }} stroke="hsl(var(--muted-foreground))" minTickGap={28} />
                 <YAxis reversed={lower} tick={{ fontSize: 10 }} stroke="hsl(var(--muted-foreground))" allowDecimals={false} domain={lower ? [1, "auto"] : [0, "auto"]} width={36} />
-                <Tooltip labelFormatter={(t: number) => iso(t)} formatter={(v: number) => [v, series?.label ?? ""]} contentStyle={{ fontSize: 12, borderRadius: 8, border: "1px solid hsl(var(--border))" }} />
+                <Tooltip content={tipContent} active={touch.tooltipActive} cursor={{ stroke: "hsl(var(--muted-foreground))", strokeDasharray: "3 3" }} isAnimationActive={false} />
                 {startedOn && <ReferenceLine x={dayMs(startedOn)} stroke="#111827" strokeDasharray="6 3" label={{ value: "Work started", position: "insideTopLeft", fontSize: 10 }} />}
                 <Line type="monotone" dataKey="value" stroke="hsl(243 75% 59%)" strokeWidth={2} dot={pts.length < 40} isAnimationActive={false} connectNulls />
                 {drawn.map((m) => {
@@ -229,20 +277,20 @@ function TimelineFor({ projectId, projectName }: { projectId: string; projectNam
             </ResponsiveContainer>
           </div>
         )}
-        <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-muted-foreground" aria-label="What the dots are">
-          {(Object.keys(COLOR) as EventSource[]).map((s) => (
-            <li key={s} className="flex items-center gap-1.5">
-              <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: COLOR[s] }} aria-hidden />
-              {SOURCE_LABEL[s]}
-            </li>
-          ))}
-          {startedOn && (
-            <li className="flex items-center gap-1.5">
-              <span className="inline-block h-0 w-4 border-t-2 border-dashed border-gray-900" aria-hidden />
-              Work started {startedOn}
-            </li>
-          )}
-        </ul>
+        <div aria-label="What the dots are (click one to show or hide its dots)">
+          <ChartLegend
+            className="mt-2 text-[11px]"
+            items={(Object.keys(COLOR) as EventSource[]).map((src) => ({ key: src, label: SOURCE_LABEL[src], hidden: hiddenSources.includes(src), swatch: <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: COLOR[src] }} aria-hidden /> }))}
+            onToggle={(k) => setHiddenSources((h) => (h.includes(k as EventSource) ? h.filter((x) => x !== k) : [...h, k as EventSource]))}
+          >
+            {startedOn && (
+              <span className="flex items-center gap-1.5">
+                <span className="inline-block h-0 w-4 border-t-2 border-dashed border-gray-900 dark:border-gray-100" aria-hidden />
+                Work started {startedOn}
+              </span>
+            )}
+          </ChartLegend>
+        </div>
         {series && (
           <p className="mt-2 text-[11px] text-muted-foreground">
             Source: {series.source}, {series.from} to {series.to}. {data ? `${events.length} events on this view` : "Reading the events…"}; the dots are what was done or seen, and a dot on the line is not proof that it moved it.

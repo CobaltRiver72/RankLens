@@ -19,6 +19,8 @@ import { SyncGscButton } from "@/components/SyncGscButton";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
 import { KpiCard } from "@/components/KpiCard";
+import { Tip } from "@/components/charts/BarTip";
+import { shareText } from "@/lib/charts/chartMath";
 import { ActionCard, type ActionItem } from "@/components/ActionCard";
 import { PerformanceChart } from "@/components/PerformanceChart";
 import { Card } from "@/components/ui/card";
@@ -55,6 +57,7 @@ export function TodaysFocus() {
   const series = React.useMemo(() => {
     const sorted = [...(dates ?? [])].sort((a, b) => a.date.localeCompare(b.date));
     return {
+      days: sorted.map((d) => d.date),
       clicks: sorted.map((d) => d.clicks),
       impressions: sorted.map((d) => d.impressions),
       ctr: sorted.map((d) => (d.impressions ? d.clicks / d.impressions : 0)),
@@ -165,20 +168,22 @@ export function TodaysFocus() {
       {/* CTR is a KPI like the other three, with its own trend and change —
           it used to be a line of loose text under the cards. */}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <KpiCard label="Clicks" value={totals.clicks} prev={prevTotals?.clicks} spark={series.clicks} format={fmtInt} />
+        <KpiCard label="Clicks" value={totals.clicks} prev={prevTotals?.clicks} spark={series.clicks} sparkLabels={series.days} format={fmtInt} />
         <KpiCard
           label="Impressions"
           value={totals.impressions}
           prev={prevTotals?.impressions}
           spark={series.impressions}
+          sparkLabels={series.days}
           format={fmtInt}
         />
-        <KpiCard label="CTR" value={totals.ctr} prev={prevTotals?.ctr} spark={series.ctr} format={fmtPct} />
+        <KpiCard label="CTR" value={totals.ctr} prev={prevTotals?.ctr} spark={series.ctr} sparkLabels={series.days} format={fmtPct} />
         <KpiCard
           label="Avg. position"
           value={totals.position}
           prev={prevTotals?.position}
           spark={series.position}
+          sparkLabels={series.days}
           lowerIsBetter
           format={fmtPos}
         />
@@ -240,9 +245,20 @@ export function TodaysFocus() {
                             {fmtInt(d.clicks)} clk · {fmtPct(d.ctr)} · pos {fmtPos(d.position)}
                           </span>
                         </div>
-                        <div className="h-2 w-full overflow-hidden rounded-full bg-secondary">
+                        <Tip
+                          className="h-2 w-full overflow-hidden rounded-full bg-secondary"
+                          label={`${d.device.toLowerCase()}: ${shareText(d.clicks, total, "click")}`}
+                          tip={{
+                            title: d.device.charAt(0) + d.device.slice(1).toLowerCase(),
+                            rows: [
+                              { label: "Clicks", value: shareText(d.clicks, total, "click"), swatchClass: "bg-primary", strong: true },
+                              { label: "CTR", value: fmtPct(d.ctr) },
+                              { label: "Avg. position", value: fmtPos(d.position) },
+                            ],
+                          }}
+                        >
                           <div className="h-full rounded-full bg-primary" style={{ width: `${share}%` }} />
-                        </div>
+                        </Tip>
                       </div>
                     );
                   });

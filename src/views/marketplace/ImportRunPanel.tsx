@@ -24,6 +24,8 @@ import type { RunProgress } from "@/lib/marketplace/importRun";
 import type { ResumableRun } from "@/lib/marketplace/importRun";
 import { Button } from "@/components/ui/button";
 import { fmtInt } from "@/lib/utils";
+import { Tip } from "@/components/charts/BarTip";
+import { shareText } from "@/lib/charts/chartMath";
 
 /** How often the screen-reader sentence may change. Long enough to be listenable, short enough to prove liveness. */
 const ANNOUNCE_INTERVAL_MS = 15_000;
@@ -100,20 +102,21 @@ export function ImportProgressPanel({
           <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
           Writing metrics + tags — {fmtInt(done)}/{fmtInt(total)} rows
         </div>
-        <div
+        <Tip
           role="progressbar"
-          aria-label="Writing metrics and tags"
+          label="Writing metrics and tags"
           aria-valuemin={0}
           aria-valuemax={total}
           aria-valuenow={done}
           aria-valuetext={`${fmtInt(done)} of ${fmtInt(total)} rows`}
           className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-primary/15"
+          tip={{ title: "Writing metrics and tags", rows: [{ label: "Rows written", value: shareText(done, total, "row"), swatchClass: "bg-primary", strong: true }] }}
         >
           <div
             className="h-full rounded-full bg-primary transition-[width]"
             style={{ width: `${total > 0 ? Math.round((done / total) * 100) : 0}%` }}
           />
-        </div>
+        </Tip>
         <div className="mt-0.5 text-muted-foreground">
           Free, and not cancellable — it costs nothing and finishes in seconds. Nothing has been sent to LinkDetective yet.
         </div>
@@ -153,17 +156,26 @@ export function ImportProgressPanel({
         </Button>
       </div>
 
-      <div
+      <Tip
         role="progressbar"
-        aria-label="LinkDetective pricing progress"
+        label="LinkDetective pricing progress"
         aria-valuemin={0}
         aria-valuemax={chunksTotal}
         aria-valuenow={chunksDone}
         aria-valuetext={`Batch ${fmtInt(chunksDone)} of ${fmtInt(chunksTotal)}`}
         className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-primary/15"
+        tip={{
+          title: "LinkDetective pricing",
+          rows: [
+            { label: "Batches done", value: shareText(chunksDone, chunksTotal, "batch"), swatchClass: "bg-primary", strong: true },
+            { label: "Priced", value: fmtInt(progress.priced ?? 0) },
+            { label: "No pricing", value: fmtInt(progress.noPricing ?? 0) },
+            ...(progress.failedChunks ? [{ label: "Batches failed", value: fmtInt(progress.failedChunks) }] : []),
+          ],
+        }}
       >
         <div className="h-full rounded-full bg-primary transition-[width]" style={{ width: `${pct}%` }} />
-      </div>
+      </Tip>
 
       {/* A backoff is up to 60s of total silence otherwise — the panel would show
           an unchanged batch number, an unchanged ETA, and a spinner, on exactly

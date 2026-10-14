@@ -32,6 +32,7 @@ import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/segmented";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { cn, fmtInt } from "@/lib/utils";
+import { Tip } from "@/components/charts/BarTip";
 
 const FILTER_KEY = "cannibalisation";
 const pathOf = (url: string) => url.replace(/^https?:\/\/[^/]+/i, "") || "/";
@@ -347,9 +348,21 @@ function KeywordSheet({
                         </a>
                         {p.isTarget && <span className="shrink-0 rounded bg-emerald-100 px-1.5 text-[11px] font-semibold text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200">Target</span>}
                       </div>
-                      <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted">
+                      <Tip
+                        className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted"
+                        label={`${pathOf(p.page)}: ${pct(p.share)} of the impressions`}
+                        tip={{
+                          title: pathOf(p.page),
+                          rows: [
+                            { label: "Share of impressions", value: pct(p.share), swatchClass: "bg-primary", strong: true },
+                            { label: "Avg. position", value: `#${p.position.toFixed(1)}` },
+                            { label: "Clicks", value: fmtInt(p.clicks) },
+                          ],
+                          footer: p.isTarget ? "The target page." : undefined,
+                        }}
+                      >
                         <div className="h-full bg-primary" style={{ width: pct(p.share) }} />
-                      </div>
+                      </Tip>
                       <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
                         <span className="tabular-nums">
                           {pct(p.share)} of impressions · #{p.position.toFixed(1)} · {fmtInt(p.clicks)} clicks

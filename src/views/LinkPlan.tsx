@@ -44,6 +44,8 @@ import { cn } from "@/lib/utils";
 import { useOpenLinksToPage } from "@/views/backlinks/openLinksToPage";
 import { KitPanel } from "@/views/linkplan/KitPanel";
 import { orderBlockReason, orderWarning } from "@/views/linkplan/KitData";
+import { Tip } from "@/components/charts/BarTip";
+import { pctText } from "@/lib/charts/chartMath";
 
 const STATUS_LABEL: Record<LinkPlanStatus, string> = {
   planned: "Planned",
@@ -483,9 +485,21 @@ function BudgetCard({
             )}
           </span>
         </div>
-        <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+        <Tip
+          className="h-1.5 overflow-hidden rounded-full bg-muted"
+          label={amount != null ? `Committed ${money(committed, currency)} of the ${money(amount, currency)} budget, ${pctText(committed, amount)}` : `Committed ${money(committed, currency)}; no budget set`}
+          tip={{
+            title: "Link budget this month",
+            rows: [
+              { label: "Committed", value: amount != null ? `${money(committed, currency)} of ${money(amount, currency)} · ${pctText(committed, amount)}` : money(committed, currency), swatchClass: pct >= 100 ? "bg-rose-500" : "bg-primary", strong: true },
+              ...(amount != null ? [{ label: "Left", value: money(amount - committed, currency) }] : []),
+              { label: "Everything planned", value: money(planned, currency) },
+            ],
+            footer: amount == null ? "No budget set for this month." : undefined,
+          }}
+        >
           <div className={cn("h-full rounded-full", pct >= 100 ? "bg-rose-500" : "bg-primary")} style={{ width: `${pct}%` }} />
-        </div>
+        </Tip>
         <div className={cn("text-[11px]", over ? "text-amber-700" : "text-muted-foreground")}>
           Everything planned this month: {money(planned, currency)}
           {over ? " — more than the budget" : ""}

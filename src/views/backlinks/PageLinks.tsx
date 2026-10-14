@@ -28,6 +28,7 @@ import { Segmented } from "@/components/ui/segmented";
 import { cn, fmtInt } from "@/lib/utils";
 import { DomainRatingCell, RelBadge, ToolChips } from "./badges";
 import { TYPE_COLOR, useClassifier, useReportLinks, type ReportLink } from "./Anchors";
+import { StackedBar } from "@/components/charts/BarTip";
 
 type Row = PageLink<ReportLink>;
 const FILTER_KEY = LINKS_TO_PAGE_FILTER;
@@ -314,11 +315,13 @@ function AnchorBar({ profile }: { profile: NonNullable<ReturnType<typeof linksTo
   return (
     <div className="rounded-lg border bg-card p-3">
       <p className="text-xs font-medium">Anchors to this page</p>
-      <div className="mt-2 flex h-2.5 w-full overflow-hidden rounded-full bg-muted" role="img" aria-label="Share of links by anchor type">
-        {shown.map(({ type }) => (
-          <div key={type} className={TYPE_COLOR[type]} style={{ width: `${pct(profile.byType[type].links)}%` }} title={`${ANCHOR_LABEL[type]}: ${pct(profile.byType[type].links).toFixed(1)}%`} />
-        ))}
-      </div>
+      <StackedBar
+        className="mt-2 flex h-2.5 w-full overflow-hidden rounded-full bg-muted"
+        title="Anchors to this page"
+        unit="link"
+        total={profile.links}
+        segments={shown.map(({ type }) => ({ key: type, label: ANCHOR_LABEL[type], value: profile.byType[type].links, className: TYPE_COLOR[type], note: `${profile.byType[type].domains} domain${profile.byType[type].domains === 1 ? "" : "s"}` }))}
+      />
       <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
         {shown.map(({ type, label }) => (
           <span key={type} className="inline-flex items-center gap-1.5">

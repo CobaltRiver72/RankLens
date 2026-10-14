@@ -3,6 +3,7 @@
 
 import { cn } from "@/lib/utils";
 import type { MonthProgress, StatusFilter } from "@/lib/work/board";
+import { StackedBar } from "@/components/charts/BarTip";
 
 const CARDS: { key: "planned" | "doing" | "done" | "overdue"; label: string; tone: string; bar: string }[] = [
   { key: "planned", label: "Planned", tone: "", bar: "bg-slate-300 dark:bg-slate-600" },
@@ -36,10 +37,18 @@ export function Progress({ p, monthName, status, onStatus }: { p: MonthProgress;
         })}
       </div>
       <div className="flex items-center gap-3">
-        <div className="flex h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-muted" role="img" aria-label={`${p.done} of ${p.total} done in ${monthName}`}>
-          {/* done first, so the bar reads as progress from the left */}
-          {(["done", "doing", "overdue", "planned"] as const).map((k) => (p[k] ? <div key={k} className={CARDS.find((c) => c.key === k)!.bar} style={{ width: `${(p[k] / p.total) * 100}%` }} /> : null))}
-        </div>
+        {/* done first, so the bar reads as progress from the left; a click on a segment shows only that status */}
+        <StackedBar
+          className="flex h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-muted"
+          title={`${monthName}: ${p.done} of ${p.total} done`}
+          unit="item"
+          total={p.total}
+          segments={(["done", "doing", "overdue", "planned"] as const).map((k) => {
+            const c = CARDS.find((x) => x.key === k)!;
+            return { key: k, label: c.label, value: p[k], className: c.bar };
+          })}
+          onPick={(k) => onStatus(status === k ? "all" : (k as StatusFilter))}
+        />
         <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
           <span className="font-medium text-foreground">{p.done}</span> of {p.total} done · {monthName}
         </span>

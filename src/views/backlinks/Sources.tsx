@@ -44,6 +44,8 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { SourceLibraryDialog } from "@/views/backlinks/SourceLibraryDialog";
 import { CATEGORY_LABEL, CATEGORY_ORDER, categoryLabel, SourceGapRow } from "@/views/backlinks/SourceGapRow";
+import { Tip } from "@/components/charts/BarTip";
+import { shareText } from "@/lib/charts/chartMath";
 
 // --- Filter definitions ------------------------------------------------------
 
@@ -415,12 +417,23 @@ export function Sources({ projectId }: { projectId: string }) {
               <span className="text-amber-700"> · {stats.missingCore} must-have/core missing</span>
             )}
           </p>
-          <div className="mt-1.5 h-1.5 w-64 max-w-full overflow-hidden rounded-full bg-secondary">
+          <Tip
+            className="mt-1.5 h-1.5 w-64 max-w-full overflow-hidden rounded-full bg-secondary"
+            label={`${stats.present} of ${stats.total} sources present, ${stats.coveragePct}%`}
+            tip={{
+              title: "Source coverage",
+              rows: [
+                { label: "Present", value: shareText(stats.present, stats.total, "source"), swatchClass: "bg-primary", strong: true },
+                { label: "Missing", value: shareText(stats.missing, stats.total, "source") },
+                ...(stats.missingCore > 0 ? [{ label: "Must-have or core missing", value: String(stats.missingCore) }] : []),
+              ],
+            }}
+          >
             <div
               className="h-full rounded-full bg-primary transition-all"
               style={{ width: `${stats.coveragePct}%` }}
             />
-          </div>
+          </Tip>
         </div>
         <div className="flex items-center gap-2">
           <Button variant="outline" onClick={() => setBulkOpen((v) => !v)}>
