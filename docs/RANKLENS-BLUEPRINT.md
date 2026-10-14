@@ -8,6 +8,8 @@ session).
 
 *Written 2026-10-14 from the code, not from memory. When the app changes, update the page's section in the same change.*
 
+*How every page, table, card, button and chart should look and behave: [docs/DESIGN-SYSTEM.md](DESIGN-SYSTEM.md). Where today's pages still break it: [docs/UI-AUDIT.md](UI-AUDIT.md).*
+
 ## How RankLens fits together
 
 **Clients.** Every client is a project: name, website, Google Search Console property, business profile, services, cities, and

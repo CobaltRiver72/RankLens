@@ -19,7 +19,7 @@ import { tableHeight, type RowDensity, ROW_H } from "@/lib/ui/sizes";
  */
 export function TableFrame({
   rows,
-  density = "standard",
+  density = "compact",
   groups = 0,
   maxRows,
   loading = false,
