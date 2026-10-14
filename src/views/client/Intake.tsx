@@ -22,11 +22,16 @@
 
 import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { MessageSquareQuote, Check, Copy, Search, ArrowRight, Trash2, CornerDownRight } from "lucide-react";
+import { MessageSquareQuote, Check, Copy, ArrowRight, CornerDownRight } from "lucide-react";
 import { db } from "@/lib/db";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { ConfirmCost } from "@/components/ui/confirm-cost";
+import { Select } from "@/components/ui/field";
+import { SearchInput, Toolbar } from "@/components/ui/toolbar";
 import { EmptyState } from "@/components/EmptyState";
+import { fmtDate } from "@/lib/ui/format";
 import {
   bySection,
   isPlaceholder,
@@ -44,10 +49,8 @@ export function Intake({ projectId, formDirty }: { projectId: string; formDirty?
     [projectId],
   );
   const [q, setQ] = React.useState("");
-  const [confirmClear, setConfirmClear] = React.useState(false);
   React.useEffect(() => {
     setQ("");
-    setConfirmClear(false);
   }, [projectId]);
 
   // A row that belongs to another project is the hook's previous answer, not
@@ -108,56 +111,33 @@ export function Intake({ projectId, formDirty }: { projectId: string; formDirty?
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="relative">
-          <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="Search the answers…"
-            className="h-9 w-64 pl-7"
+      <Toolbar
+        left={<SearchInput value={q} onChange={setQ} placeholder="Search the answers…" />}
+        right={
+          /* The undo for a misattachment. Before this existed, answers written
+             onto the wrong client could only be cleared by deleting the whole
+             project — paying the rank history and the crawl to fix a filing
+             mistake. Two clicks, because it destroys testimony. */
+          <ConfirmCost
+            variant="destructive"
+            label={`Delete all ${rows.length} ${rows.length === 1 ? "answer" : "answers"}`}
+            title="Remove every answer filed against this client. Use it when an import landed on the wrong one."
+            onConfirm={async () => {
+              await clearIntakeForProject(projectId);
+            }}
           />
-        </span>
-        <span className="text-xs text-muted-foreground">
-          {rows.length} answer{rows.length === 1 ? "" : "s"} · {withContent} with content
-          {slug && ` · filed as ${slug}`}
-          {q.trim() && ` · ${shown.length} match${shown.length === 1 ? "" : "es"}`}
-        </span>
-        <span className="flex-1" />
-        {/* The undo for a misattachment. Before this existed, answers written
-            onto the wrong client could only be cleared by deleting the whole
-            project — paying the rank history and the crawl to fix a filing
-            mistake. Two steps, because it destroys testimony. */}
-        {confirmClear ? (
-          <span className="flex items-center gap-1.5">
-            <span className="text-xs text-destructive">Delete all {rows.length}?</span>
-            <Button
-              size="sm"
-              variant="destructive"
-              onClick={() => void clearIntakeForProject(projectId).then(() => setConfirmClear(false))}
-            >
-              Delete
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => setConfirmClear(false)}>
-              Keep
-            </Button>
-          </span>
-        ) : (
-          <Button
-            size="sm"
-            variant="ghost"
-            title="Remove every answer filed against this client — use it when an import landed on the wrong one"
-            onClick={() => setConfirmClear(true)}
-          >
-            <Trash2 className="h-3.5 w-3.5" /> Wrong client?
-          </Button>
-        )}
-      </div>
+        }
+      />
+      <p className="text-xs text-muted-foreground">
+        {rows.length} answer{rows.length === 1 ? "" : "s"} · {withContent} with content
+        {slug && ` · filed as ${slug}`}
+        {q.trim() && ` · ${shown.length} match${shown.length === 1 ? "" : "es"}`}
+      </p>
 
       {[...sections.entries()].map(([section, list]) => (
-        <div key={section} className="overflow-hidden rounded-lg border">
-          <div className="flex items-center gap-2 border-b bg-muted/40 px-3 py-2">
-            <h3 className="text-xs font-semibold">{section}</h3>
+        <Card key={section} className="overflow-hidden">
+          <div className="flex items-center gap-2 border-b px-4 py-3">
+            <h3 className="text-sm font-semibold">{section}</h3>
             <span className="text-xs text-muted-foreground">{list.length}</span>
           </div>
           <div className="divide-y">
@@ -165,7 +145,7 @@ export function Intake({ projectId, formDirty }: { projectId: string; formDirty?
               <AnswerRow key={a.id} a={a} projectId={projectId} services={services} formDirty={formDirty} />
             ))}
           </div>
-        </div>
+        </Card>
       ))}
     </div>
   );
@@ -184,6 +164,10 @@ function AnswerRow({
   formDirty?: boolean;
 }) {
   const [copied, setCopied] = React.useState(false);
+  const copiedTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  React.useEffect(() => () => {
+    if (copiedTimer.current) clearTimeout(copiedTimer.current);
+  }, []);
   const empty = isPlaceholder(a.answer);
 
   // What, if anything, this answer's content could become in the record. Most
@@ -222,18 +206,21 @@ function AnswerRow({
     try {
       await navigator.clipboard.writeText(a.answer);
       setCopied(true);
-      setTimeout(() => setCopied(false), 1400);
+      if (copiedTimer.current) clearTimeout(copiedTimer.current);
+      copiedTimer.current = setTimeout(() => setCopied(false), 1400);
     } catch {
       /* clipboard refused — the text is on screen to select */
     }
   }
 
   return (
-    <div className="px-3 py-2.5">
+    <div className="px-4 py-3">
       <div className="flex items-start gap-2">
         <label className="mt-0.5 shrink-0" title="Mark that you have acted on this answer">
           <input
             type="checkbox"
+            className="h-4 w-4"
+            aria-label={`Acted on: ${a.fieldLabel}`}
             checked={!!a.applied}
             onChange={(e) => void markApplied(a.id, e.target.checked)}
           />
@@ -251,25 +238,23 @@ function AnswerRow({
             {a.answer}
           </p>
           <div className="mt-1 flex flex-wrap items-center gap-2">
-            <code className="rounded bg-muted px-1 text-[10px] text-muted-foreground">{a.fieldId}</code>
+            <code className="rounded-md bg-muted px-1 text-[11px] text-muted-foreground">{a.fieldId}</code>
             {a.submittedAt && (
-              <span className="text-[10px] text-muted-foreground">
-                {new Date(a.submittedAt).toLocaleDateString()}
-              </span>
+              <span className="text-[11px] text-muted-foreground">{fmtDate(a.submittedAt)}</span>
             )}
             <button
               onClick={() => void copy()}
-              className="inline-flex items-center gap-1 text-[10px] text-muted-foreground hover:text-foreground"
+              className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground"
               title="Copy the answer exactly as written"
             >
-              {copied ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+              {copied ? <Check className="h-3 w-3 text-good" /> : <Copy className="h-3 w-3" />}
               {copied ? "copied" : "copy"}
             </button>
             {/* Where this answer's content was carried to. The business record
                 holds a value and no history; this is the only place that
                 records the value came from the client rather than a guess. */}
             {a.appliedTo && (
-              <span className="inline-flex items-center gap-1 text-[10px] text-emerald-700">
+              <span className="inline-flex items-center gap-1 text-[11px] text-good">
                 <ArrowRight className="h-3 w-3" />
                 {a.appliedTo}
               </span>
@@ -282,32 +267,27 @@ function AnswerRow({
               warranty term in front of the first one, for months, with nothing
               ever displaying that reading beside the words it came from. */}
           {target && plan && !empty && (
-            <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+            <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
               <CornerDownRight className="h-3 w-3 text-muted-foreground" />
               <span className="text-muted-foreground">{target.label}</span>
               {plan.ok ? (
                 <>
-                  <code className="rounded bg-emerald-50 px-1 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200">
+                  <code className="rounded-md bg-good-soft px-1 text-good">
                     {plan.shown}
                   </code>
                   {target.needsService && (
-                    <select
-                      value={svcId}
-                      onChange={(e) => setSvcId(e.target.value)}
-                      className="h-6 rounded border bg-background px-1 text-[11px] outline-none focus:ring-1 focus:ring-ring"
-                    >
-                      <option value="">which service?</option>
+                    <Select size="sm" aria-label="Which service" value={svcId} onChange={(e) => setSvcId(e.target.value)}>
+                      <option value="">Which service?</option>
                       {services.map((sv) => (
                         <option key={sv.id} value={sv.id}>
                           {sv.name}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   )}
                   <Button
                     size="sm"
                     variant="outline"
-                    className="h-6 px-2 text-[11px]"
                     disabled={carrying || formDirty || (target.needsService && !svcId)}
                     title={
                       formDirty
@@ -319,7 +299,7 @@ function AnswerRow({
                     {a.appliedTo === target.path ? "Write again" : "Use it"}
                   </Button>
                   {formDirty && (
-                    <span className="text-[11px] text-amber-600 dark:text-amber-400">
+                    <span className="text-[11px] text-warning">
                       save or discard your Business/Owner edits first
                     </span>
                   )}
@@ -329,7 +309,9 @@ function AnswerRow({
               )}
             </div>
           )}
-          <input
+          <Input
+            aria-label="Your note"
+            className="mt-2"
             value={note}
             onChange={(e) => setNote(e.target.value)}
             onFocus={() => setFocused(true)}
@@ -337,8 +319,7 @@ function AnswerRow({
               setFocused(false);
               void annotateAnswer(a.id, e.target.value);
             }}
-            placeholder="Your note — kept beside the answer, never over it"
-            className="mt-1.5 w-full rounded border border-dashed bg-transparent px-2 py-1 text-xs outline-none placeholder:text-muted-foreground/60 focus:border-solid focus:ring-1 focus:ring-ring"
+            placeholder="Your note. It is kept beside the answer, never over it."
           />
         </div>
       </div>

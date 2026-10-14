@@ -1,15 +1,22 @@
 import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
+import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { AlertTriangle, ExternalLink, ListChecks, ShieldAlert } from "lucide-react";
 import { db, uid } from "@/lib/db";
 import type { LocalCell, LocalCellFlagKind } from "@/lib/local/grid";
 import { localCellIssueKey } from "@/lib/local/grid";
-import { buildIssue, issueId, type IssueCategory } from "@/lib/issues/model";
+import { buildIssue, issueId, STATUS_LABEL, type IssueCategory } from "@/lib/issues/model";
 import { addWork } from "@/lib/work/store";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
+import { Chip } from "@/components/ui/chip";
+import { Section } from "@/components/ui/section";
 import { PositionBadge } from "@/components/PositionBadge";
+import { ICON } from "@/lib/ui/sizes";
 import { fmtInt } from "@/lib/utils";
+
+/** A score or a part of one, rounded for reading. */
+const num = (n: number, digits = 1) => String(Math.round(n * 10 ** digits) / 10 ** digits);
 
 const FLAG_LABEL: Record<LocalCellFlagKind, string> = {
   "demand-no-page": "Demand, no page",
@@ -120,93 +127,100 @@ export function LocalCellDrawer({
       <SheetContent width="max-w-xl">
         {cell && (
           <div className="flex h-full min-h-0 flex-col">
-            <div className="border-b p-5 pr-12">
-              <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                {cell.isImplicitLocal && <span className="rounded-full bg-secondary px-2 py-0.5">Implicit local</span>}
-                {cell.isOutsideServiceArea && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200">Outside service area</span>}
+            <div className="border-b p-4 pr-12">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                {cell.isImplicitLocal && (
+                  <Chip variant="neutral" title="Searches that mean this city without naming it">
+                    Place not named in the search
+                  </Chip>
+                )}
+                {cell.isOutsideServiceArea && <Chip variant="warning">Outside service area</Chip>}
                 <span>
                   {fmtInt(cell.demand.impressions)} impressions · {fmtInt(cell.demand.clicks)} clicks
                 </span>
               </div>
-              <h2 className="mt-1 text-lg font-semibold">
+              <DialogPrimitive.Title className="mt-1 text-base font-semibold">
                 {cell.place} × {cell.service}
-              </h2>
-              <div className="mt-1 flex items-center gap-2 text-sm text-muted-foreground">
-                <PositionBadge position={cell.position.weighted} /> weighted · best #{cell.position.best.toFixed(1)}
-              </div>
+              </DialogPrimitive.Title>
+              <DialogPrimitive.Description className="mt-1 flex items-center gap-2 text-sm text-muted-foreground">
+                <PositionBadge position={cell.position.weighted} /> weighted · best #{num(cell.position.best)}
+              </DialogPrimitive.Description>
             </div>
 
-            <div className="min-h-0 flex-1 space-y-4 overflow-auto p-5 scrollbar-thin">
+            <div className="min-h-0 flex-1 space-y-6 overflow-auto p-4 scrollbar-thin">
               {cell.flags.length > 0 && (
-                <div>
-                  <h3 className="text-sm font-semibold">Flags</h3>
-                  <ul className="mt-2 space-y-2">
+                <Section title="Flags">
+                  <ul className="divide-y">
                     {cell.flags.map((f, i) => (
-                      <li key={i} className="flex items-start gap-2 rounded-lg border p-2.5 text-sm">
-                        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-                        <div>
+                      <li key={i} className="flex items-start gap-2 py-3 text-sm first:pt-0 last:pb-0">
+                        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden />
+                        <div className="min-w-0">
                           <p className="font-medium">{FLAG_LABEL[f.kind]}</p>
                           <p className="text-muted-foreground [overflow-wrap:anywhere]">{f.detail}</p>
                         </div>
                       </li>
                     ))}
                   </ul>
-                </div>
+                </Section>
               )}
 
-              <div className="rounded-lg border p-3 text-sm">
-                <p>
-                  Ranking page:{" "}
-                  {cell.rankingPage ? (
-                    <a href={cell.rankingPage.url} target="_blank" rel="noreferrer" className="font-medium hover:underline [overflow-wrap:anywhere]">
-                      {pathOf(cell.rankingPage.url)} <ExternalLink className="inline h-3 w-3" />
-                    </a>
-                  ) : (
-                    <span className="text-muted-foreground">none seen</span>
-                  )}
-                </p>
-                <p className="mt-1">
-                  Our page:{" "}
-                  {cell.ourPage ? (
-                    <a href={cell.ourPage.url} target="_blank" rel="noreferrer" className="font-medium hover:underline [overflow-wrap:anywhere]">
-                      {pathOf(cell.ourPage.url)} <ExternalLink className="inline h-3 w-3" />
-                    </a>
-                  ) : (
-                    <span className="text-muted-foreground">no page yet</span>
-                  )}
-                  {cell.ourPage && (cell.ourPage.matches ? <span className="ml-2 text-emerald-700 dark:text-emerald-400">matches</span> : <span className="ml-2 text-rose-700 dark:text-rose-400">does not match</span>)}
-                </p>
-              </div>
+              <Section title="Pages">
+                <div className="space-y-1 text-sm">
+                  <p>
+                    Ranking page:{" "}
+                    {cell.rankingPage ? (
+                      <a href={cell.rankingPage.url} target="_blank" rel="noreferrer" className="font-medium hover:underline [overflow-wrap:anywhere]">
+                        {pathOf(cell.rankingPage.url)} <ExternalLink className={`inline ${ICON.chip}`} aria-hidden />
+                      </a>
+                    ) : (
+                      <span className="text-muted-foreground">none seen</span>
+                    )}
+                  </p>
+                  <p className="flex flex-wrap items-center gap-x-2">
+                    <span>Our page:</span>
+                    {cell.ourPage ? (
+                      <a href={cell.ourPage.url} target="_blank" rel="noreferrer" className="font-medium hover:underline [overflow-wrap:anywhere]">
+                        {pathOf(cell.ourPage.url)} <ExternalLink className={`inline ${ICON.chip}`} aria-hidden />
+                      </a>
+                    ) : (
+                      <span className="text-muted-foreground">no page yet</span>
+                    )}
+                    {cell.ourPage && (cell.ourPage.matches ? <Chip variant="good">matches</Chip> : <Chip variant="bad">does not match</Chip>)}
+                  </p>
+                </div>
+              </Section>
 
-              <div>
-                <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-semibold">Queries ({cell.queries.count})</h3>
-                  {onOpenKeywords && (
-                    <button
+              <Section
+                title={`Queries (${cell.queries.count})`}
+                actions={
+                  onOpenKeywords ? (
+                    <Button
                       type="button"
-                      className="text-xs text-primary hover:underline"
+                      variant="link"
+                      size="sm"
                       onClick={() => {
                         onOpenKeywords(cell.queries.sample.map((q) => `"${q}"`).join(" OR "));
                         onClose();
                       }}
                     >
                       Open in Keywords
-                    </button>
-                  )}
-                </div>
-                <ul className="mt-2 space-y-1 text-sm">
+                    </Button>
+                  ) : undefined
+                }
+              >
+                <ul className="divide-y text-sm">
                   {cell.queries.sample.map((q) => (
-                    <li key={q} className="rounded border px-2 py-1 [overflow-wrap:anywhere]">
+                    <li key={q} className="py-2 first:pt-0 last:pb-0 [overflow-wrap:anywhere]">
                       {q}
                     </li>
                   ))}
                 </ul>
-              </div>
+              </Section>
 
-              <details className="rounded-lg border p-3 text-xs text-muted-foreground">
-                <summary className="cursor-pointer text-sm font-semibold text-foreground">Score: {cell.score.toFixed(1)}</summary>
-                <p className="mt-2">
-                  demand (log impressions) {cell.scoreExplain.demand.toFixed(2)} × position gap {cell.scoreExplain.positionGap.toFixed(2)} × page fit {cell.scoreExplain.pageFit.toFixed(1)} = {cell.score.toFixed(2)}
+              <details className="text-sm text-muted-foreground">
+                <summary className="cursor-pointer text-sm font-semibold text-foreground">Score: {num(cell.score)}</summary>
+                <p className="mt-2 text-xs">
+                  How much people search ({num(cell.scoreExplain.demand, 2)}) × how far you rank below page 1 ({num(cell.scoreExplain.positionGap, 2)}) × how well your page fits ({num(cell.scoreExplain.pageFit)}) = {num(cell.score, 2)}. A high score means high demand, ranking below page 1 and no matching page.
                 </p>
               </details>
             </div>
@@ -216,21 +230,21 @@ export function LocalCellDrawer({
                 <span className="text-sm text-muted-foreground">No flags on this cell.</span>
               ) : existing ? (
                 <span className="inline-flex items-center gap-1.5 text-sm text-muted-foreground">
-                  <ShieldAlert className="h-4 w-4" /> Recorded in Issues ({existing.status})
+                  <ShieldAlert className="h-4 w-4" aria-hidden /> Recorded in Issues ({STATUS_LABEL[existing.status] ?? existing.status})
                 </span>
               ) : (
                 <Button onClick={() => void recordIssue()} disabled={busy !== null}>
-                  <ShieldAlert className="h-4 w-4" /> Record as an issue
+                  <ShieldAlert aria-hidden /> Record as an issue
                 </Button>
               )}
               {cell.flags.length > 0 &&
                 (workAdded || existingWork ? (
                   <span className="inline-flex items-center gap-1.5 text-sm text-muted-foreground">
-                    <ListChecks className="h-4 w-4" /> {existingWork ? `On the Work Plan (${existingWork.status})` : "Added to Work Plan"}
+                    <ListChecks className="h-4 w-4" aria-hidden /> {existingWork ? `On the Work Plan (${existingWork.status})` : "Added to Work Plan"}
                   </span>
                 ) : (
                   <Button variant="outline" onClick={() => void addToWorkPlan()} disabled={busy !== null}>
-                    <ListChecks className="h-4 w-4" /> Add to Work Plan
+                    <ListChecks aria-hidden /> Add to Work Plan
                   </Button>
                 ))}
             </div>

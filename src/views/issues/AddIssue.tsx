@@ -11,9 +11,11 @@ import { addIssue } from "@/lib/issues/store";
 import { ruleBrokenBy } from "@/lib/placement/guards";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { cn } from "@/lib/utils";
-
-const FIELD = "w-full rounded-md border bg-background px-2 text-sm font-normal";
+import { Field, Select } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { Note } from "@/components/ui/note";
+import { Segmented } from "@/components/ui/segmented";
+import { Textarea } from "@/components/ui/textarea";
 
 export function AddIssueDialog({ open, onOpenChange, projectId, onAdded }: { open: boolean; onOpenChange: (o: boolean) => void; projectId: string; onAdded?: (id: string) => void }) {
   const [title, setTitle] = React.useState("");
@@ -49,7 +51,7 @@ export function AddIssueDialog({ open, onOpenChange, projectId, onAdded }: { ope
       onAdded?.(row.id);
       onOpenChange(false);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError("The issue was not saved. Check your connection and try again.");
     } finally {
       setBusy(false);
     }
@@ -57,61 +59,47 @@ export function AddIssueDialog({ open, onOpenChange, projectId, onAdded }: { ope
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto">
+      <DialogContent>
         <DialogHeader>
           <DialogTitle>Add an issue</DialogTitle>
           <DialogDescription>A problem you found on this client's site. It is kept with its evidence, and every change to it is dated in its history.</DialogDescription>
         </DialogHeader>
-        <label className="block space-y-1 text-xs font-medium">
-          Title
-          <input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={300} placeholder="e.g. Two H1s on the ceramic coating page" className={cn(FIELD, "h-9")} />
-        </label>
+        <Field label="Title" required>
+          <Input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={300} placeholder="e.g. Two H1s on the ceramic coating page" />
+        </Field>
         <div className="grid gap-3 sm:grid-cols-2">
-          <label className="space-y-1 text-xs font-medium">
-            Category
-            <select value={category} onChange={(e) => setCategory(e.target.value as IssueCategory)} className={cn(FIELD, "h-9")}>
+          <Field label="Category">
+            <Select value={category} onChange={(e) => setCategory(e.target.value as IssueCategory)} className="w-full">
               {ISSUE_CATEGORIES.map((c) => (
                 <option key={c} value={c}>
                   {CATEGORY_LABEL[c]}
                 </option>
               ))}
-            </select>
-          </label>
-          <fieldset className="space-y-1">
-            <legend className="text-xs font-medium">Severity</legend>
-            <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Severity">
-              {ISSUE_SEVERITIES.map((s) => (
-                <button
-                  key={s}
-                  type="button"
-                  role="radio"
-                  aria-checked={severity === s}
-                  onClick={() => setSeverity(s)}
-                  className={cn("rounded-full border px-3 py-1 text-xs transition-colors", severity === s ? "border-primary bg-primary text-primary-foreground" : "bg-background hover:bg-accent")}
-                >
-                  {SEVERITY_LABEL[s]}
-                </button>
-              ))}
-            </div>
-          </fieldset>
+            </Select>
+          </Field>
+          <Field label="Severity">
+            <Segmented
+              label="Severity"
+              size="default"
+              options={ISSUE_SEVERITIES.map((s) => ({ value: s, label: SEVERITY_LABEL[s] }))}
+              value={severity}
+              onChange={setSeverity}
+            />
+          </Field>
         </div>
-        <label className="block space-y-1 text-xs font-medium">
-          Page (optional)
-          <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://… (leave empty for the whole site)" className={cn(FIELD, "h-9")} />
-        </label>
-        <label className="block space-y-1 text-xs font-medium">
-          Evidence (optional)
-          <textarea value={evidence} onChange={(e) => setEvidence(e.target.value)} rows={2} maxLength={2000} placeholder="What you saw, and where" className={cn(FIELD, "py-1.5")} />
-        </label>
-        <label className="block space-y-1 text-xs font-medium">
-          Note (optional)
-          <textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} maxLength={2000} className={cn(FIELD, "py-1.5")} />
-        </label>
-        <label className="block space-y-1 text-xs font-medium">
-          Line for the client's report (optional)
-          <input value={clientLine} onChange={(e) => setClientLine(e.target.value)} maxLength={240} placeholder="What was wrong and why it mattered, in plain words. No tool names." className={cn(FIELD, "h-9")} />
-        </label>
-        {error && <p className="text-xs text-rose-600">{error}</p>}
+        <Field label="Page (optional)">
+          <Input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://… (leave empty for the whole site)" />
+        </Field>
+        <Field label="Evidence (optional)">
+          <Textarea value={evidence} onChange={(e) => setEvidence(e.target.value)} rows={2} maxLength={2000} placeholder="What you saw, and where" />
+        </Field>
+        <Field label="Note (optional)">
+          <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} maxLength={2000} />
+        </Field>
+        <Field label="Line for the client's report (optional)">
+          <Input value={clientLine} onChange={(e) => setClientLine(e.target.value)} maxLength={240} placeholder="What was wrong and why it mattered, in plain words. No tool names." />
+        </Field>
+        {error && <Note tone="bad">{error}</Note>}
         <DialogFooter>
           <Button variant="ghost" onClick={() => onOpenChange(false)}>
             Cancel
@@ -130,8 +118,8 @@ export function AddIssueButton({ projectId, onAdded }: { projectId: string; onAd
   const [open, setOpen] = React.useState(false);
   return (
     <>
-      <Button variant="outline" size="sm" onClick={() => setOpen(true)} title="Record a problem found on this site">
-        <Plus className="h-4 w-4" aria-hidden />
+      <Button variant="outline" onClick={() => setOpen(true)} title="Record a problem found on this site">
+        <Plus aria-hidden />
         <span>Add issue</span>
       </Button>
       <AddIssueDialog open={open} onOpenChange={setOpen} projectId={projectId} onAdded={onAdded} />

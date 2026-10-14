@@ -1,85 +1,106 @@
 // AI Visibility → Sources → "Already in the AI databases": the monthly LLM Mentions pull. Which answers in DataForSEO's database of Google
-// AI Overview and ChatGPT answers (all of them, US / English, not only the prompts tracked here) already name or cite the client's web
-// address, and which sites the AIs cite most for its topics. Off until switched on in Settings; "Run it now" shows the most it can cost first.
+// AI Overview and ChatGPT answers (all of them, US / English, not only the questions tracked here) already name or cite the client's web
+// address, and which sites the AIs cite most for its topics. Off until switched on in Settings; "Check now" shows the most it can cost.
 
 import * as React from "react";
-import { Loader2 } from "lucide-react";
 import type { Project } from "@/lib/db";
 import { aiMentions, aiMentionsPreview, aiMentionsRun, type AiMentions, type AiMentionsPreview } from "@/lib/ai/client";
 import { Button } from "@/components/ui/button";
+import { Chip } from "@/components/ui/chip";
+import { ConfirmCost } from "@/components/ui/confirm-cost";
+import { Note } from "@/components/ui/note";
+import { Section } from "@/components/ui/section";
+import { fmtDate, fmtMoney } from "@/lib/ui/format";
+import { ReadError, Reading } from "./parts";
 
 const PLATFORM = { google: "Google AI Overviews", chatgpt: "ChatGPT" } as Record<string, string>;
-const money = (n: number) => `$${n.toFixed(2)}`;
+
+type Price = { state: "loading" } | { state: "error" } | { state: "ready"; plan: AiMentionsPreview };
 
 export function Discovery({ project, goSettings }: { project: Project; goSettings: () => void }) {
   const [data, setData] = React.useState<AiMentions | null>(null);
   const [error, setError] = React.useState<string | null>(null);
-  const [plan, setPlan] = React.useState<AiMentionsPreview | null>(null);
+  const [price, setPrice] = React.useState<Price>({ state: "loading" });
+  const [priceTick, setPriceTick] = React.useState(0);
   const [busy, setBusy] = React.useState(false);
-  const [note, setNote] = React.useState<string | null>(null);
-  const load = React.useCallback(() => aiMentions(project.id).then(setData, (e) => setError(e instanceof Error ? e.message : String(e))), [project.id]);
+  const [note, setNote] = React.useState<{ tone: "good" | "warning" | "bad"; text: string } | null>(null);
+  const load = React.useCallback(() => {
+    setError(null);
+    return aiMentions(project.id).then(setData, (e) => setError(e instanceof Error ? e.message : String(e)));
+  }, [project.id]);
   React.useEffect(() => {
     setData(null);
     void load();
   }, [load, project.aiTracking?.mentions]);
-  if (error) return <p className="text-xs text-rose-600">{error}</p>;
-  if (!data) return null;
-  async function look() {
-    setBusy(true);
-    setError(null);
-    try {
-      setPlan(await aiMentionsPreview(project.id));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  }
+  // The most a pull can cost is looked up when the button appears (a free preview: nothing is sent), never on the click.
+  const on = !!data?.on;
+  React.useEffect(() => {
+    if (!on) return;
+    let live = true;
+    setPrice({ state: "loading" });
+    aiMentionsPreview(project.id).then(
+      (plan) => live && setPrice({ state: "ready", plan }),
+      () => live && setPrice({ state: "error" }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [on, project.id, priceTick]);
+  if (error && !data) return <ReadError what="the monthly discovery" onRetry={() => void load()} />;
+  if (!data) return <Reading what="the monthly discovery" />;
   async function go() {
     setBusy(true);
-    setError(null);
+    setNote(null);
     try {
       const r = await aiMentionsRun(project.id);
-      setPlan(null);
-      setNote(r.run?.stopped ? `Stopped: ${r.run.stopped}` : r.run?.skipped ? `Skipped: ${r.run.skipped}` : `Pulled ${r.run?.pulled ?? 0} lookups (${money(r.run?.costUsd ?? 0)}).`);
+      setNote(
+        r.run?.stopped
+          ? { tone: "warning", text: `Stopped: ${r.run.stopped}` }
+          : r.run?.skipped
+            ? { tone: "warning", text: `Skipped: ${r.run.skipped}` }
+            : { tone: "good", text: `Checked ${r.run?.pulled ?? 0} lookups (${fmtMoney(r.run?.costUsd ?? 0)}).` },
+      );
       await load();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setPriceTick((n) => n + 1);
+    } catch {
+      setNote({ tone: "bad", text: "Couldn't check the AI databases. Try again in a minute." });
     } finally {
       setBusy(false);
     }
   }
+  const plan = price.state === "ready" ? price.plan : null;
   return (
-    <section className="space-y-2 rounded-xl border bg-card p-4 shadow-soft">
-      <h3 className="text-sm font-semibold">Already in the AI databases</h3>
+    <Section title="Already in the AI databases">
       {!data.on ? (
-        <p className="text-xs text-muted-foreground">
-          Monthly discovery is off. Switched on, it asks DataForSEO's database of Google AI Overview and ChatGPT answers (every question, not only your prompts) which already name or cite this client. It costs about {money(data.cost)} a month.{" "}
-          <button type="button" className="underline" onClick={goSettings}>
+        <p className="text-sm text-muted-foreground">
+          Monthly discovery is off. Switched on, it asks DataForSEO's database of Google AI Overview and ChatGPT answers (every question, not only your tracked ones) which already name or cite this client. It costs about {fmtMoney(data.cost)} a month.{" "}
+          <Button type="button" variant="link" size="xs" className="h-auto p-0 text-sm" onClick={goSettings}>
             Settings
-          </button>{" "}
+          </Button>{" "}
           has the switch.
         </p>
       ) : (
         <>
           {data.pulledAt ? (
             <>
-              <p className="text-xs text-muted-foreground">Pulled {new Date(data.pulledAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}. US / English only; these are counts of answers in the database, not rankings.</p>
-              <ul className="flex flex-wrap gap-1.5 text-xs">
+              <p className="text-sm text-muted-foreground">Checked {fmtDate(data.pulledAt)}. US / English only; these are counts of answers in the database, not rankings.</p>
+              <ul className="flex flex-wrap gap-1.5">
                 {Object.entries(data.domain ?? {}).map(([id, d]) => (
-                  <li key={id} className="rounded-full bg-muted px-2 py-0.5">
-                    {PLATFORM[id] ?? id}: {d.total} answer{d.total === 1 ? "" : "s"} name or cite the site
+                  <li key={id}>
+                    <Chip variant="neutral">
+                      {PLATFORM[id] ?? id}: {d.total} answer{d.total === 1 ? "" : "s"} name or cite the site
+                    </Chip>
                   </li>
                 ))}
               </ul>
               {(data.questions ?? []).length > 0 && (
-                <div className="text-xs">
-                  <p className="font-medium">Questions whose answers name or cite the client</p>
-                  <ul className="mt-1 space-y-1">
+                <div className="space-y-2">
+                  <h4 className="text-sm font-semibold">Questions whose answers name or cite the client</h4>
+                  <ul>
                     {data.questions!.slice(0, 12).map((q, i) => (
-                      <li key={i} className="rounded-md border bg-muted/30 p-2 [overflow-wrap:anywhere]">
+                      <li key={i} className="border-t py-2 text-sm first:border-t-0 first:pt-0 [overflow-wrap:anywhere]">
                         {q.question}
-                        <span className="block text-muted-foreground">
+                        <span className="block text-xs text-muted-foreground">
                           {PLATFORM[q.platform] ?? q.platform}
                           {q.cited ? " · site cited" : " · named"}
                         </span>
@@ -89,38 +110,37 @@ export function Discovery({ project, goSettings }: { project: Project; goSetting
                 </div>
               )}
               {(data.topSources ?? []).length > 0 && (
-                <p className="text-xs text-muted-foreground">
+                <p className="text-sm text-muted-foreground">
                   <span className="font-medium text-foreground">Sites the AIs cite for this client's topics:</span> {data.topSources!.slice(0, 12).map((s) => `${s.domain} (${s.mentions})`).join(" · ")}
                 </p>
               )}
             </>
           ) : (
-            <p className="text-xs text-muted-foreground">Nothing pulled yet. The first pull runs by itself, or run it now.</p>
+            <p className="text-sm text-muted-foreground">Nothing checked yet. The first check runs by itself, or check now.</p>
           )}
-          {!plan ? (
-            <Button size="sm" variant="outline" disabled={busy} onClick={() => void look()}>
-              Run it now…
-            </Button>
-          ) : !plan.domain ? (
-            <p className="text-xs text-amber-700">This client has no web address to look up.</p>
+          {plan && !plan.domain ? (
+            <Note tone="warning">This client has no web address to look up.</Note>
           ) : (
-            <div className="space-y-1 rounded-md border bg-background p-2 text-xs">
-              <p className="font-medium">
-                This asks DataForSEO {plan.requests} times (the site on Google and ChatGPT, then the sites cited for {plan.topics.length} topic{plan.topics.length === 1 ? "" : "s"}): at most {money(plan.maxUsd)}.
-              </p>
-              <div className="flex gap-1.5">
-                <Button size="sm" disabled={busy} onClick={() => void go()}>
-                  {busy && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}Yes, pull it
-                </Button>
-                <Button size="sm" variant="ghost" onClick={() => setPlan(null)}>
-                  Cancel
-                </Button>
-              </div>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <ConfirmCost
+                label="Check now"
+                size="sm"
+                variant="outline"
+                busy={busy}
+                disabled={!plan}
+                cost={plan ? `up to ${fmtMoney(plan.maxUsd)}` : price.state === "error" ? "cost not available" : "working out the cost…"}
+                onConfirm={go}
+              />
+              {plan && (
+                <span className="text-xs text-muted-foreground">
+                  Asks DataForSEO {plan.requests} times: the site on Google and ChatGPT, then the sites cited for {plan.topics.length} topic{plan.topics.length === 1 ? "" : "s"}.
+                </span>
+              )}
             </div>
           )}
-          {note && <p className="text-xs text-emerald-700 dark:text-emerald-300">{note}</p>}
+          {note && <Note tone={note.tone}>{note.text}</Note>}
         </>
       )}
-    </section>
+    </Section>
   );
 }

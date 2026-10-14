@@ -2,14 +2,19 @@
 // keeps the row as it was. The seeded prices come from review sites (research of 2026-10-09), not the vendors' own pages: check one before relying on it.
 
 import * as React from "react";
-import { Loader2, Plus } from "lucide-react";
+import { Loader2, Plus, Wallet } from "lucide-react";
 import { formatMoney } from "@/lib/costs/model";
 import { COMPARISON_PER, PER_LABEL, type ComparisonRow } from "@/lib/costs/savings";
 import { costComparison, costComparisonSave } from "@/lib/costs/client";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Chip } from "@/components/ui/chip";
+import { CheckRow, Field, Select } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { TableBox, labelClass, selectClass, td, th } from "./ui";
+import { Note } from "@/components/ui/note";
+import { Section } from "@/components/ui/section";
+import { fmtDate } from "@/lib/ui/format";
+import { CostTable, TwoLines, type CostCol } from "./ui";
 
 const today = () => new Date().toISOString().slice(0, 10);
 const price = (r: ComparisonRow) => (r.low === r.high ? formatMoney({ [r.currency]: r.low }) : `${formatMoney({ [r.currency]: r.low })}–${formatMoney({ [r.currency]: r.high })}`);
@@ -80,80 +85,132 @@ function EditRow({ draft, onClose, onSaved }: { draft: Draft | null; onClose: ()
   };
   return (
     <Dialog open onOpenChange={(o) => !o && !busy && onClose()}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto">
+      <DialogContent>
         <DialogHeader>
           <DialogTitle>{d.id ? `Edit ${d.tool || "this row"}` : "Add a comparison row"}</DialogTitle>
           <DialogDescription>The monthly price of the tool this stands in for. Put where the price came from and the day you checked it, every time.</DialogDescription>
         </DialogHeader>
         <div className="grid gap-3 sm:grid-cols-2">
-          <label className="flex flex-col gap-1 sm:col-span-2">
-            <span className={labelClass}>Tool or service</span>
+          <Field label="Tool or service" className="sm:col-span-2">
             <Input value={d.tool} maxLength={100} onChange={(e) => set("tool", e.target.value)} placeholder="BrightLocal, a publishing service…" />
-          </label>
-          <label className="flex flex-col gap-1">
-            <span className={labelClass}>Stands in for</span>
-            <select className={selectClass} value={d.kind} onChange={(e) => set("kind", e.target.value as Draft["kind"])}>
+          </Field>
+          <Field label="Stands in for">
+            <Select className="w-full" value={d.kind} onChange={(e) => set("kind", e.target.value as Draft["kind"])}>
               <option value="ranklens">RankLens</option>
               <option value="cloudpush">CloudPush</option>
-            </select>
-          </label>
-          <label className="flex flex-col gap-1">
-            <span className={labelClass}>Priced</span>
-            <select className={selectClass} value={d.per} onChange={(e) => set("per", e.target.value as Draft["per"])}>
+            </Select>
+          </Field>
+          <Field label="Priced">
+            <Select className="w-full" value={d.per} onChange={(e) => set("per", e.target.value as Draft["per"])}>
               {COMPARISON_PER.map((p) => <option key={p} value={p}>{PER_LABEL[p]}</option>)}
-            </select>
-          </label>
-          <label className="flex flex-col gap-1">
-            <span className={labelClass}>Monthly price, low</span>
+            </Select>
+          </Field>
+          <Field label="Monthly price, low">
             <Input inputMode="decimal" value={d.low} onChange={(e) => set("low", e.target.value)} />
-          </label>
-          <label className="flex flex-col gap-1">
-            <span className={labelClass}>High (empty: one price)</span>
+          </Field>
+          <Field label="High" help="Empty: one price.">
             <Input inputMode="decimal" value={d.high} onChange={(e) => set("high", e.target.value)} />
-          </label>
-          <label className="flex flex-col gap-1">
-            <span className={labelClass}>Currency</span>
+          </Field>
+          <Field label="Currency">
             <Input value={d.currency} maxLength={3} onChange={(e) => set("currency", e.target.value.toUpperCase())} />
-          </label>
-          <label className="flex flex-col gap-1">
-            <span className={labelClass}>Quantity (empty: count them)</span>
+          </Field>
+          <Field label="Quantity" help="Empty: count them.">
             <Input inputMode="decimal" value={d.quantity} onChange={(e) => set("quantity", e.target.value)} placeholder="active clients, or 1 when flat" />
-          </label>
-          <label className="flex flex-col gap-1 sm:col-span-2">
-            <span className={labelClass}>Which of our costs stand against it</span>
+          </Field>
+          <Field label="Which of our costs stand against it" className="sm:col-span-2">
             <Input value={d.matches} onChange={(e) => set("matches", e.target.value)} placeholder="feature:grid, vendor:Ahrefs, category:publishing" />
-          </label>
-          <label className="flex flex-col gap-1 sm:col-span-2">
-            <span className={labelClass}>Which of our features it replaces</span>
+          </Field>
+          <Field label="Which of our features it replaces" className="sm:col-span-2">
             <Input value={d.replaces} maxLength={300} onChange={(e) => set("replaces", e.target.value)} />
-          </label>
-          <label className="flex flex-col gap-1 sm:col-span-2">
-            <span className={labelClass}>Where the price came from</span>
+          </Field>
+          <Field label="Where the price came from" className="sm:col-span-2">
             <Input value={d.source} maxLength={400} onChange={(e) => set("source", e.target.value)} placeholder="The vendor's pricing page and its address" />
-          </label>
-          <label className="flex flex-col gap-1">
-            <span className={labelClass}>Date checked</span>
+          </Field>
+          <Field label="Date checked">
             <Input type="date" value={d.checkedOn} onChange={(e) => set("checkedOn", e.target.value)} />
-          </label>
-          <label className="flex items-end gap-2 pb-2 text-sm">
-            <input type="checkbox" checked={d.active} onChange={(e) => set("active", e.target.checked)} /> Counts in the saving
-          </label>
-          <label className="flex flex-col gap-1 sm:col-span-2">
-            <span className={labelClass}>Note</span>
+          </Field>
+          <div className="flex items-end pb-2">
+            <CheckRow checked={d.active} onChange={(v) => set("active", v)} label="Counts in the saving" />
+          </div>
+          <Field label="Note" className="sm:col-span-2">
             <Input value={d.note} maxLength={400} onChange={(e) => set("note", e.target.value)} />
-          </label>
+          </Field>
         </div>
-        {error && <p className="text-sm text-rose-600">{error}</p>}
+        {error && <Note tone="bad">{error}</Note>}
         <DialogFooter>
           <Button variant="outline" disabled={busy} onClick={onClose}>Cancel</Button>
           <Button disabled={busy} onClick={() => void save()}>
-            {busy && <Loader2 className="h-3 w-3 animate-spin" />}Save
+            {busy && <Loader2 className="animate-spin" />}Save
           </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
   );
 }
+
+const COLS = (onEdit: (r: ComparisonRow) => void): CostCol<ComparisonRow>[] => [
+  {
+    id: "tool",
+    header: "Tool",
+    width: "primary",
+    cell: (r) => (
+      <div className={r.active ? "" : "text-muted-foreground"}>
+        <div className="flex min-w-0 items-center gap-2 font-medium">
+          <span className="truncate" title={r.tool}>
+            {r.tool}
+          </span>
+          <Chip variant="neutral">{r.kind === "cloudpush" ? "CloudPush" : "RankLens"}</Chip>
+          {!r.active && <Chip variant="tag">Left out of the saving</Chip>}
+        </div>
+        {r.note && (
+          <div className="truncate text-xs text-muted-foreground" title={r.note}>
+            {r.note}
+          </div>
+        )}
+      </div>
+    ),
+    value: (r) => r.tool,
+  },
+  {
+    id: "price",
+    header: "Monthly price",
+    width: "status",
+    right: true,
+    cell: (r) => <TwoLines top={price(r)} bottom={`${PER_LABEL[r.per]}${r.quantity != null ? ` × ${r.quantity}` : ""}`} />,
+    value: (r) => r.high,
+    csv: (r) => price(r),
+  },
+  { id: "replaces", header: "Replaces", width: "text", cell: (r) => <span title={r.replaces}>{r.replaces}</span>, value: (r) => r.replaces },
+  {
+    id: "source",
+    header: "Source",
+    width: "text",
+    cell: (r) => {
+      const old = age(r.checkedOn);
+      return (
+        <TwoLines
+          top={r.source || "no source recorded"}
+          bottom={r.checkedOn ? `Checked ${fmtDate(r.checkedOn)}${old != null ? ` (${old} days ago)` : ""}` : "Never checked"}
+          bottomTone={old != null && old > 90 ? "warning" : "muted"}
+          title={r.source}
+        />
+      );
+    },
+    value: (r) => r.source,
+  },
+  {
+    id: "edit",
+    header: "",
+    width: "number",
+    right: true,
+    cell: (r) => (
+      <Button size="xs" variant="outline" onClick={() => onEdit(r)}>
+        Edit
+      </Button>
+    ),
+    phone: "hide",
+  },
+];
 
 export function Comparison({ refreshKey, onChanged }: { refreshKey: number; onChanged: () => void }) {
   const [rows, setRows] = React.useState<ComparisonRow[] | null>(null);
@@ -168,55 +225,43 @@ export function Comparison({ refreshKey, onChanged }: { refreshKey: number; onCh
       live = false;
     };
   }, [refreshKey]);
+  const cols = React.useMemo(() => COLS((r) => setEditing(fromRow(r))), []);
   return (
-    <div className="space-y-3 pb-6">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="min-w-[14rem] flex-1 text-xs text-muted-foreground">
-          The tools RankLens and CloudPush stand in for. The saving is what they would cost for the month's clients, less what was spent on the matching features, shown as a range. The first five prices are from review sites (research of 2026-10-09): price from a review site, check.
-        </p>
-        <Button size="sm" onClick={() => setEditing(blank())}>
-          <Plus className="h-4 w-4" />Add a row
-        </Button>
-      </div>
-      {error && <p className="text-sm text-rose-600">{error}</p>}
-      {!rows && !error && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-label="Loading" />}
-      {rows && (
-        <TableBox>
-          <table className="w-full text-sm">
-            <thead>
-              <tr>
-                <th className={th}>Tool</th>
-                <th className={th}>Stands in for</th>
-                <th className={th}>Priced</th>
-                <th className={th}>Monthly price</th>
-                <th className={th}>Replaces</th>
-                <th className={th}>Source, and the day it was checked</th>
-                <th className={th} />
-              </tr>
-            </thead>
-            <tbody className="divide-y">
-              {rows.map((r) => {
-                const old = age(r.checkedOn);
-                return (
-                  <tr key={r.id} className={r.active ? "" : "text-muted-foreground"}>
-                    <td className={td}><div className="font-medium">{r.tool}</div>{r.note && <div className="text-xs text-muted-foreground">{r.note}</div>}</td>
-                    <td className={`${td} whitespace-nowrap text-xs`}>{r.kind === "cloudpush" ? "CloudPush" : "RankLens"}</td>
-                    <td className={`${td} whitespace-nowrap text-xs`}>{PER_LABEL[r.per]}{r.quantity != null ? ` × ${r.quantity}` : ""}</td>
-                    <td className={`${td} whitespace-nowrap tabular-nums`}>{price(r)}</td>
-                    <td className={`${td} max-w-[16rem] text-xs`}>{r.replaces}{!r.active && <span className="block">(left out of the saving)</span>}</td>
-                    <td className={`${td} max-w-[18rem] text-xs text-muted-foreground`}>
-                      {r.source || "no source recorded"}
-                      <span className={`block ${old != null && old > 90 ? "text-amber-700 dark:text-amber-300" : ""}`}>{r.checkedOn ? `checked ${r.checkedOn}${old != null ? ` (${old} days ago)` : ""}` : "never checked"}</span>
-                    </td>
-                    <td className={td}><Button size="sm" variant="outline" onClick={() => setEditing(fromRow(r))}>Edit</Button></td>
-                  </tr>
-                );
-              })}
-              {!rows.length && <tr><td className={td} colSpan={7}>No comparison row yet.</td></tr>}
-            </tbody>
-          </table>
-        </TableBox>
-      )}
+    <div className="space-y-6">
+      <Section
+        description="The tools RankLens and CloudPush stand in for. The first five prices come from review sites (research of 9 Oct 2026): check one before relying on it."
+        actions={
+          <Button onClick={() => setEditing(blank())}>
+            <Plus />
+            Add a row
+          </Button>
+        }
+      >
+        {error && <Note tone="bad">Couldn't read the comparison prices: {error}. Reload to try again.</Note>}
+        {!(error && !rows) && (
+          <CostTable
+            rows={rows ?? []}
+            cols={cols}
+            getId={(r) => r.id}
+            searchText={(r) => `${r.tool} ${r.replaces} ${r.source}`}
+            density="twoLine"
+            exportName="ranklens-cost-comparison"
+            loading={!rows}
+            empty={{ icon: Wallet, title: "No comparison row yet", description: "Add the tools you would otherwise buy, with a price and where it came from." }}
+            phoneTitle={(r) => (
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <div className={`truncate font-medium ${r.active ? "" : "text-muted-foreground"}`}>{r.tool}</div>
+                  <div className="truncate text-xs text-muted-foreground">{r.kind === "cloudpush" ? "CloudPush" : "RankLens"}{r.active ? "" : " · left out of the saving"}</div>
+                </div>
+                <Button size="xs" variant="outline" onClick={() => setEditing(fromRow(r))}>
+                  Edit
+                </Button>
+              </div>
+            )}
+          />
+        )}
+      </Section>
       <EditRow draft={editing} onClose={() => setEditing(null)} onSaved={onChanged} />
     </div>
   );

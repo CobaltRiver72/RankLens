@@ -1,6 +1,6 @@
 import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { PlugZap, RefreshCw, CheckCircle2, AlertCircle, ExternalLink, Loader2 } from "lucide-react";
+import { PlugZap, RefreshCw, CheckCircle2, ExternalLink, Loader2 } from "lucide-react";
 import { db } from "@/lib/db";
 import {
   checkGscCompanion,
@@ -19,11 +19,17 @@ import { setGscProperty } from "@/lib/projects";
 import { normalizeDomain, projectDomain } from "@/lib/projectDomain";
 import { useAppState } from "@/store/appState";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { ConfirmCost } from "@/components/ui/confirm-cost";
+import { Field, Select } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Note } from "@/components/ui/note";
 import { Progress } from "@/components/ui/progress";
+import { fmtRange } from "@/lib/ui/format";
+import { ICON } from "@/lib/ui/sizes";
 import { PropertyPicker } from "@/components/PropertyPicker";
 import { VerifySettings } from "@/views/backlinks/VerifySettings";
-import { fmtInt } from "@/lib/utils";
+import { cn, fmtInt } from "@/lib/utils";
 import type { CompanionStatus } from "@/lib/backlinks/verify";
 import { CompanionHttpError, signInAgain } from "@/lib/backlinks/companionClient";
 import { isProxiedCompanion } from "@/lib/backlinks/verifyConfig";
@@ -254,15 +260,7 @@ export function GscConnect() {
     if (!project || !site || syncing) return;
     // The property is saved here, on Sync, not when it is picked: a mis-pick in the list used to be saved (and vault-synced) at
     // once, and auto-sync could then pull 16 months of another client's site. A change of property, or one on another site than
-    // the client's, is confirmed first.
-    if (site !== project.gscProperty) {
-      const mismatch = propertyMismatch(project, site);
-      const lines = [
-        project.gscProperty ? `${project.name} is connected to ${project.gscProperty}. Switch it to ${site}?` : `Connect ${project.name} to ${site}?`,
-        ...(mismatch ? [`This property is on ${mismatch.property}, but the client's site is ${mismatch.client}.`] : []),
-      ];
-      if ((project.gscProperty || mismatch) && !window.confirm(lines.join("\n\n"))) return;
-    }
+    // the client's, is confirmed first: the Sync button is then a two-click ConfirmCost under a note that says what would change.
     const forProject = project.id;
     // Everything below is about forProject. The user may be looking at another
     // client by the time it finishes, and must not see it under that one.
@@ -284,8 +282,8 @@ export function GscConnect() {
         setActiveSnapshotId(rangeId(forProject, { kind: "last", days: 28 }));
         setResult(
           stored?.firstDay
-            ? `${fmtInt(stored.daysWithData)} days stored · ${stored.firstDay} → ${stored.lastDay}`
-            : "Synced — no data returned yet for this property.",
+            ? `${fmtInt(stored.daysWithData)} days stored · ${fmtRange(stored.firstDay, stored.lastDay)}`
+            : "Synced. No data came back yet for this property.",
         );
         setSyncPhase("done");
         return;
@@ -326,6 +324,8 @@ export function GscConnect() {
   }
 
   const pickedMismatch = project && site ? propertyMismatch(project, site) : null;
+  // Switching a client to another property, or to one on another site than the client's, asks once more before it syncs.
+  const needsConfirm = !!project && !!site && site !== project.gscProperty && (!!project.gscProperty || !!pickedMismatch);
 
   // tokenValid is undefined when NO token is configured at all (not "ok, unknown") —
   // treating that as ok caused a blank render: this component would fall through
@@ -333,66 +333,66 @@ export function GscConnect() {
   // null, and there's no "companionOk but gsc is null" branch below).
   const companionOk = !!companion?.available && !!companion.hasToken && companion.tokenValid === true;
 
+  const syncDisabled = !site || syncPhase === "syncing" || !!syncing;
+
   return (
-    <div className="rounded-xl border bg-card p-5 shadow-soft">
+    <Card className="space-y-4 p-4">
       <div className="flex items-start gap-3">
         <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-accent text-primary">
-          <PlugZap className="h-5 w-5" />
+          <PlugZap className={ICON.card} aria-hidden />
         </div>
         <div className="min-w-0 flex-1">
-          <h3 className="font-semibold leading-tight">Connect Google Search Console</h3>
+          <h3 className="text-sm font-semibold">Connect Google Search Console</h3>
           <p className="text-xs text-muted-foreground">
-            Pull <span className="font-medium">all</span> keywords for a date range — no 1,000-row cap. Connect once;
-            it refreshes silently after that, no reconnecting.
+            Pull <span className="font-medium">all</span> keywords for a date range, with no 1,000-row cap. Connect once;
+            it refreshes by itself after that.
           </p>
         </div>
       </div>
 
-      {checking && <p className="mt-4 text-sm text-muted-foreground">Checking companion…</p>}
+      {checking && <p className="text-sm text-muted-foreground">Checking the helper app…</p>}
 
       {/* Signed out of the hosted app: nothing about the companion is wrong,
           and its settings dialog cannot fix it. */}
       {!checking && companion?.sessionExpired && (
-        <div className="mt-4 space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-          <div className="flex items-start gap-2">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>{companion.error}</span>
-          </div>
-          <Button variant="outline" size="sm" onClick={signInAgain}>
-            Sign in again
-          </Button>
-        </div>
+        <Note
+          tone="warning"
+          actions={
+            <Button variant="outline" size="sm" onClick={signInAgain}>
+              Sign in again
+            </Button>
+          }
+        >
+          {companion.error}
+        </Note>
       )}
 
       {/* Companion offline/token issue — same prerequisite Ahrefs/DataForSEO need. */}
       {!checking && !companionOk && !companion?.sessionExpired && (
-        <div className="mt-4 space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-          <div className="flex items-start gap-2">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>
-              {companion?.available
-                ? "Companion is running, but the token is wrong or missing."
-                : companion?.error ?? "Companion not running."}{" "}
-              Search Console needs it, same as Ahrefs and DataForSEO.
-            </span>
-          </div>
-          <Button variant="outline" size="sm" onClick={() => setSettingsOpen(true)}>
-            Companion settings
-          </Button>
-        </div>
+        <Note
+          tone="warning"
+          actions={
+            <Button variant="outline" size="sm" onClick={() => setSettingsOpen(true)}>
+              Helper app settings
+            </Button>
+          }
+        >
+          {companion?.available ? "The helper app is running, but its token is wrong or missing." : "The helper app isn't running, or can't be reached."}{" "}
+          Search Console needs it, the same as Ahrefs and DataForSEO.
+        </Note>
       )}
 
       {/* One-time: paste the OAuth Client ID + Secret. */}
       {!checking && companionOk && gsc && !gsc.configured && (
-        <div className="mt-4 space-y-3">
-          <div className="rounded-lg border bg-muted/30 p-3 text-xs text-muted-foreground">
+        <div className="space-y-3">
+          <Note tone="neutral">
             <p className="font-medium text-foreground">One-time setup</p>
             {/* Hosted, Google sends the browser back to this site's own HTTPS
                 callback, which a Desktop-app client refuses — it only accepts
                 loopback redirects. So the client type depends on where the
                 companion runs. */}
             {isProxiedCompanion() ? (
-              <p className="mt-1">
+              <p className="mt-1 text-xs">
                 Create a <span className="font-medium">Web application</span> OAuth client at{" "}
                 <a
                   href="https://console.cloud.google.com/apis/credentials"
@@ -400,15 +400,15 @@ export function GscConnect() {
                   rel="noreferrer"
                   className="inline-flex items-center gap-0.5 text-primary hover:underline"
                 >
-                  Google Cloud Console <ExternalLink className="h-3 w-3" />
+                  Google Cloud Console <ExternalLink className={ICON.chip} aria-hidden />
                 </a>{" "}
-                — Create credentials → OAuth client ID → Application type{" "}
-                <span className="font-medium">Web application</span>, and add this exact Authorized redirect URI:{" "}
-                <code className="break-all rounded bg-muted px-1">{`${window.location.origin}/api/companion/v1/gsc/callback`}</code>.
-                Paste the Client ID and Secret below — you won&apos;t need to touch this again.
+                (Create credentials, then OAuth client ID, then Application type{" "}
+                <span className="font-medium">Web application</span>) and add this exact Authorized redirect URI:{" "}
+                <code className="break-all rounded-md bg-muted px-1">{`${window.location.origin}/api/companion/v1/gsc/callback`}</code>.
+                Paste the Client ID and Secret below. You won&apos;t need to touch this again.
               </p>
             ) : (
-              <p className="mt-1">
+              <p className="mt-1 text-xs">
                 Create a <span className="font-medium">Desktop app</span> OAuth client at{" "}
                 <a
                   href="https://console.cloud.google.com/apis/credentials"
@@ -416,17 +416,16 @@ export function GscConnect() {
                   rel="noreferrer"
                   className="inline-flex items-center gap-0.5 text-primary hover:underline"
                 >
-                  Google Cloud Console <ExternalLink className="h-3 w-3" />
+                  Google Cloud Console <ExternalLink className={ICON.chip} aria-hidden />
                 </a>{" "}
-                — Create credentials → OAuth client ID → Application type <span className="font-medium">Desktop app</span>.
+                (Create credentials, then OAuth client ID, then Application type <span className="font-medium">Desktop app</span>).
                 Desktop-app clients don&apos;t need a redirect URI registered (Google allows any loopback port
-                automatically), so there&apos;s nothing else to configure there. Paste the Client ID and Secret below —
-                you won&apos;t need to touch this again.
+                automatically), so there&apos;s nothing else to set up there. Paste the Client ID and Secret below.
+                You won&apos;t need to touch this again.
               </p>
             )}
-          </div>
-          <label className="block space-y-1">
-            <span className="text-xs text-muted-foreground">Client ID</span>
+          </Note>
+          <Field label="Client ID">
             <Input
               value={clientId}
               onChange={(e) => setClientId(e.target.value)}
@@ -434,9 +433,8 @@ export function GscConnect() {
               spellCheck={false}
               autoComplete="off"
             />
-          </label>
-          <label className="block space-y-1">
-            <span className="text-xs text-muted-foreground">Client secret</span>
+          </Field>
+          <Field label="Client secret">
             <Input
               type="password"
               value={clientSecret}
@@ -445,9 +443,9 @@ export function GscConnect() {
               spellCheck={false}
               autoComplete="off"
             />
-          </label>
+          </Field>
           <Button onClick={onSaveSetup} disabled={!clientId.trim() || !clientSecret.trim() || savingSetup}>
-            {savingSetup && <Loader2 className="h-4 w-4 animate-spin" />}
+            {savingSetup && <Loader2 className="animate-spin" />}
             {savingSetup ? "Saving…" : "Save"}
           </Button>
         </div>
@@ -455,114 +453,111 @@ export function GscConnect() {
 
       {/* Configured but not yet connected: the actual consent screen. */}
       {!checking && companionOk && gsc?.configured && !gsc.connected && (
-        <div className="mt-4">
+        <div className="space-y-3">
           {/* Google turned the saved connection down. Nothing local is missing,
               so say so — every sync (silent ones included) fails until the
               user approves access again. */}
           {gsc.needsReconnect && (
-            <div className="mb-3 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-              <span>
-                Google stopped accepting RankLens&apos;s saved connection{gsc.lastError ? ` (${gsc.lastError})` : ""}, so
-                nothing is syncing. Reconnect to resume — your data is untouched.
-              </span>
-            </div>
+            <Note tone="warning">
+              Google stopped accepting RankLens&apos;s saved connection{gsc.lastError ? ` (${gsc.lastError})` : ""}, so
+              nothing is syncing. Reconnect to resume. Your data is untouched.
+            </Note>
           )}
           <Button onClick={() => void onConnect()} disabled={connecting}>
-            {connecting ? <Loader2 className="h-4 w-4 animate-spin" /> : <PlugZap className="h-4 w-4" />}
+            {connecting ? <Loader2 className="animate-spin" /> : <PlugZap />}
             {connecting ? "Connecting…" : gsc.needsReconnect ? "Reconnect Google Search Console" : "Connect Google Search Console"}
           </Button>
-          {connecting && connectMsg && <p className="mt-2 text-xs text-muted-foreground">{connectMsg}</p>}
+          {connecting && connectMsg && <p className="text-xs text-muted-foreground">{connectMsg}</p>}
         </div>
       )}
 
       {/* Connected: property picker + sync, same as before. */}
       {!checking && companionOk && gsc?.connected && (
         <>
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
+          <Note
+            tone="good"
+            actions={
+              <>
+                <Button variant="ghost" size="sm" onClick={() => void onSwitchAccount()} disabled={connecting}>
+                  Switch account
+                </Button>
+                <ConfirmCost variant="destructive" size="sm" label="Disconnect" onConfirm={() => void onDisconnect()} />
+              </>
+            }
+          >
             <span className="flex items-center gap-1.5">
-              <CheckCircle2 className="h-3.5 w-3.5" /> Connected — refreshes automatically, no reconnecting.
+              <CheckCircle2 className={ICON.inline} aria-hidden /> Connected. It refreshes by itself, no reconnecting.
             </span>
-            <div className="flex shrink-0 items-center gap-3">
-              <button className="text-emerald-900 hover:underline" onClick={() => void onSwitchAccount()} disabled={connecting}>
-                Switch account
-              </button>
-              <button className="text-emerald-900 hover:underline" onClick={() => void onDisconnect()}>
-                Disconnect
-              </button>
-            </div>
-          </div>
+          </Note>
 
-          <div className="mt-3 flex items-center gap-3 text-xs">
-            <button className="text-primary hover:underline" onClick={() => void loadSites()} disabled={loadingSites}>
-              {loadingSites ? "Refreshing…" : "Refresh properties"}
-            </button>
-          </div>
           {sites.length === 0 && !loadingSites && (
-            <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+            <Note tone="warning">
               No Search Console properties were found for this Google account. Use{" "}
               <span className="font-medium">Switch account</span> above if this isn&apos;t the right one.
-            </p>
+            </Note>
           )}
-          <div className="mt-4 grid gap-3 sm:grid-cols-2">
-            <label className="space-y-1 sm:col-span-2">
-              <span className="flex items-center justify-between text-xs text-muted-foreground">
-                Property
-                {sites.length > 0 && <span>{sites.length} available</span>}
-              </span>
-              <PropertyPicker
-                value={site}
-                options={sites}
-                onChange={setSite}
-              />
-              {project && site && site !== project.gscProperty && (
-                <span className={`text-[11px] ${pickedMismatch ? "text-amber-700" : "text-muted-foreground"}`}>
-                  {pickedMismatch
-                    ? `This property is on ${pickedMismatch.property}, not ${pickedMismatch.client} (the client's site). Check it's the right client before Sync now.`
-                    : "Saved for this client when you press Sync now."}
-                </span>
-              )}
-              {sites.some((s) => s.siteUrl.startsWith("sc-domain:")) && site !== "" && !site.startsWith("sc-domain:") && (
-                <span className="text-[11px] text-amber-700">
-                  Tip: a <span className="font-medium">Domain property (sc-domain:…)</span> includes www/http variants
-                  and usually returns more pages than this URL-prefix property.
-                </span>
-              )}
-            </label>
-            {!live && (<>
-            <label className="space-y-1">
-              <span className="text-xs text-muted-foreground">Start date</span>
-              <Input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
-            </label>
-            <label className="space-y-1">
-              <span className="text-xs text-muted-foreground">End date</span>
-              <Input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} />
-            </label>
-            <label className="space-y-1 sm:col-span-2">
-              <span className="text-xs text-muted-foreground">Coverage</span>
-              <select
-                value={coverage}
-                onChange={(e) => setCoverage(e.target.value as Coverage)}
-                className="h-9 w-full rounded-md border border-input bg-card px-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <option value="querypage">All keywords + keyword×page join (recommended)</option>
-                <option value="queries">All keywords only (faster)</option>
-              </select>
-            </label>
-            </>)}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field
+              className="sm:col-span-2"
+              label="Property"
+              htmlFor="gsc-property"
+              help={
+                project && site && site !== project.gscProperty && !needsConfirm
+                  ? "Saved for this client when you press Sync now."
+                  : sites.some((s) => s.siteUrl.startsWith("sc-domain:")) && site !== "" && !site.startsWith("sc-domain:")
+                    ? "Tip: a Domain property (sc-domain:…) includes the www and http versions, and usually returns more pages than this URL-prefix property."
+                    : undefined
+              }
+            >
+              <div id="gsc-property-box" className="space-y-1">
+                <PropertyPicker id="gsc-property" value={site} options={sites} onChange={setSite} />
+                <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                  {sites.length > 0 && <span>{fmtInt(sites.length)} available</span>}
+                  <Button type="button" variant="ghost" size="xs" onClick={() => void loadSites()} disabled={loadingSites}>
+                    {loadingSites ? "Refreshing…" : "Refresh properties"}
+                  </Button>
+                </div>
+              </div>
+            </Field>
+            {!live && (
+              <>
+                <Field label="Start date">
+                  <Input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
+                </Field>
+                <Field label="End date">
+                  <Input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} />
+                </Field>
+                <Field label="Coverage" className="sm:col-span-2">
+                  <Select value={coverage} onChange={(e) => setCoverage(e.target.value as Coverage)} className="w-full">
+                    <option value="querypage">All keywords + keyword×page join (recommended)</option>
+                    <option value="queries">All keywords only (faster)</option>
+                  </Select>
+                </Field>
+              </>
+            )}
           </div>
-          <Button className="mt-3" onClick={doSync} disabled={!site || syncPhase === "syncing" || !!syncing}>
-            <RefreshCw className={`h-4 w-4 ${syncPhase === "syncing" ? "animate-spin" : ""}`} /> Sync now
-          </Button>
-          {syncing && syncing.projectId !== project?.id && (
-            <p className="mt-2 text-[11px] text-muted-foreground">
-              Still syncing {syncing.name} — Sync now unlocks when that finishes.
-            </p>
+          {needsConfirm && project && (
+            <Note tone="warning">
+              {project.gscProperty ? `${project.name} is connected to ${project.gscProperty}. Switch it to ${site}?` : `Connect ${project.name} to ${site}?`}
+              {pickedMismatch && ` This property is on ${pickedMismatch.property}, but the client's site is ${pickedMismatch.client}. Check it's the right client first.`}
+            </Note>
           )}
-          <p className="mt-2 text-[11px] text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-2">
+            {needsConfirm ? (
+              <ConfirmCost label="Sync now" icon={<RefreshCw />} busy={syncPhase === "syncing"} disabled={syncDisabled} onConfirm={() => void doSync()} />
+            ) : (
+              <Button onClick={() => void doSync()} disabled={syncDisabled}>
+                <RefreshCw className={cn(syncPhase === "syncing" && "animate-spin")} /> Sync now
+              </Button>
+            )}
+            {syncing && syncing.projectId !== project?.id && (
+              <span className="text-xs text-muted-foreground">Still syncing {syncing.name}. Sync now unlocks when that finishes.</span>
+            )}
+          </div>
+          <p className="text-xs text-muted-foreground">
             {live
-              ? "The first sync stores all 16 months Google has, once. After that the server adds each new day and updates the last few days Google is still revising — on its own every six hours, or when you press Sync. Nothing is ever stored twice, and history keeps growing past 16 months."
-              : "GSC data covers the last 16 months and lags 2–3 days behind real-time (a Google limit, not this app). RankLens also refreshes the trailing 28 days silently whenever you open a project — no button needed for that."}
+              ? "The first sync stores all 16 months Google has, once. After that the server adds each new day and updates the last few days Google is still revising, on its own every six hours or when you press Sync. Nothing is stored twice, and the history keeps growing past 16 months."
+              : "Search Console data covers the last 16 months and lags 2 to 3 days behind real time (a Google limit, not this app). RankLens also refreshes the trailing 28 days quietly whenever you open a project, so no button is needed for that."}
           </p>
         </>
       )}
@@ -571,34 +566,29 @@ export function GscConnect() {
           status call itself failed for some other reason (network blip,
           companion restarted mid-request, …) — never render blank. */}
       {!checking && companionOk && gsc === null && (
-        <div className="mt-4 space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-          <div className="flex items-start gap-2">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>Couldn&apos;t reach the companion&apos;s Search Console status just now.{error ? ` ${error}` : ""}</span>
-          </div>
-          <Button variant="outline" size="sm" onClick={() => void refreshStatus()}>
-            Try again
-          </Button>
-        </div>
+        <Note
+          tone="warning"
+          actions={
+            <Button variant="outline" size="sm" onClick={() => void refreshStatus()}>
+              Try again
+            </Button>
+          }
+        >
+          Couldn&apos;t reach the helper app&apos;s Search Console status just now.{error ? ` ${error}` : ""}
+        </Note>
       )}
 
       {syncPhase === "syncing" && (
-        <div className="mt-4">
+        <div className="space-y-1">
           <Progress value={pct} />
-          <p className="mt-1 text-xs text-muted-foreground">{msg}</p>
+          <p className="text-xs text-muted-foreground">{msg}</p>
         </div>
       )}
-      {syncPhase === "done" && (
-        <div className="mt-4 flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">
-          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>Synced: {result}</span>
-        </div>
-      )}
-      {error && (
-        <div className="mt-4 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>{error}</span>
-        </div>
+      {syncPhase === "done" && <Note tone="good">Synced: {result}</Note>}
+      {error && !(gsc === null && companionOk && !checking) && (
+        <Note tone="bad">
+          <span className="font-medium">That didn&apos;t work.</span> {error}
+        </Note>
       )}
 
       <VerifySettings
@@ -610,6 +600,6 @@ export function GscConnect() {
           if (!v) void refreshStatus();
         }}
       />
-    </div>
+    </Card>
   );
 }

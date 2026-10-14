@@ -1,6 +1,10 @@
-// AI Visibility → Settings: the switch (OFF until you turn it on, with the monthly cost shown live and a second click), the tier and
-// platforms, samples and cadence, the prompt editor (suggested from the tracked keywords: you review, edit and save; nothing is sent
-// unseen), the names that identify the client and its competitors, and "Run now" (its cost first, then a second click).
+// AI Visibility → Settings: the switch (OFF until you turn it on, with the monthly cost shown live and a second click), the AIs and how often,
+// the question editor (suggested from the tracked keywords: you review, edit and save; nothing is sent unseen), the names that identify the
+// client and its competitors, then the two paid actions: the price check for Claude and Perplexity and "Run now" (each with its cost on the
+// button, then a second click).
+//
+// One form with one Save, in a bar at the foot of the form that sticks to the bottom of the screen while you edit; it says "Unsaved changes"
+// on the left. Saving something that spends more shows the monthly total, before → after, on the button.
 
 import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
@@ -13,12 +17,26 @@ import { KEYWORD_PLATFORMS, keywordCost, keywordPlatformsOf } from "@/lib/ai/key
 import { NOT_OFFERED, NOT_OFFERED_TEXT, PLATFORMS, TIER_LABEL, TIER_TEXT, type PlatformId, type Tier } from "@/lib/ai/platforms";
 import { DEFAULT_TRACKING, MAX_PROMPTS, MAX_PROMPT_CHARS, MAX_STARRED, PROMPT_KIND_LABEL, type AiAliases, type AiPrompt, type AiTracking, type PromptKind } from "@/lib/ai/types";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { ConfirmCost } from "@/components/ui/confirm-cost";
+import { CheckRow, Field, Select } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { Note } from "@/components/ui/note";
 import { Segmented } from "@/components/ui/segmented";
+import { fmtMoney } from "@/lib/ui/format";
 import { useAppState } from "@/store/appState";
 import { cn } from "@/lib/utils";
 
-const money = (n: number) => (n > 0 && n < 0.01 ? `$${n.toFixed(4)}` : `$${n.toFixed(2)}`);
 const list = (s: string) => s.split(",").map((x) => x.trim()).filter(Boolean);
+
+/** The platform grid: the AI, what a run costs, and how many times each question is asked of it. */
+const PLATFORM_GRID = "sm:grid-cols-[minmax(0,1fr)_9rem_6rem]";
+/** The question grid: the star, the question, its kind, on/off, remove. */
+const QUESTION_GRID = "sm:grid-cols-[auto_minmax(0,1fr)_11rem_auto_auto]";
+
+type RunPrice = { state: "loading" } | { state: "error" } | { state: "ready"; runs: number; costUsd: number; estimate: boolean };
+type PilotPrice = { state: "loading" } | { state: "error" } | { state: "ready"; pilot: AiPilot };
+type ActionNote = { where: "suggest" | "pilot" | "run"; tone: "good" | "warning" | "bad"; text: string };
 
 export function AiSettingsTab({ project, onDirty }: { project: Project; onDirty?: (dirty: boolean) => void }) {
   const { registerNavGuard } = useAppState();
@@ -27,26 +45,35 @@ export function AiSettingsTab({ project, onDirty }: { project: Project; onDirty?
   const [prompts, setPrompts] = React.useState<AiPrompt[]>(saved.prompts);
   const [aliases, setAliases] = React.useState<AiAliases>(saved.aliases);
   const [info, setInfo] = React.useState<AiSettings | null>(null);
-  const [confirming, setConfirming] = React.useState(false);
-  const [error, setError] = React.useState<string | null>(null);
-  const [note, setNote] = React.useState<string | null>(null);
+  const [saveError, setSaveError] = React.useState<string | null>(null);
+  const [saveNote, setSaveNote] = React.useState<string | null>(null);
+  const [actionNote, setActionNote] = React.useState<ActionNote | null>(null);
   const [suggest, setSuggest] = React.useState<{ prompts: AiPrompt[]; notes: string[]; picked: Set<string> } | null>(null);
   const [busy, setBusy] = React.useState<string | null>(null);
-  const [runPreview, setRunPreview] = React.useState<{ runs: number; costUsd: number; estimate: boolean } | null>(null);
-  const [pilot, setPilot] = React.useState<AiPilot | null>(null);
+  const [saving, setSaving] = React.useState(false);
+  const [runPrice, setRunPrice] = React.useState<RunPrice>({ state: "loading" });
+  const [pilotPrice, setPilotPrice] = React.useState<PilotPrice>({ state: "loading" });
+  const [priceTick, setPriceTick] = React.useState(0);
+  const refreshTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const keywords = useLiveQuery(() => db.trackedKeyword.filter((k) => k.projectId === project.id && k.status === "active").toArray(), [project.id]);
 
-  const refresh = React.useCallback(() => aiSettings(project.id).then(setInfo, (e) => setError(e instanceof Error ? e.message : String(e))), [project.id]);
+  const refresh = React.useCallback(() => aiSettings(project.id).then(setInfo, () => setActionNote({ where: "run", tone: "bad", text: "Couldn't read the AI settings. Try again in a minute." })), [project.id]);
   React.useEffect(() => {
     void refresh();
   }, [refresh, project.aiTracking?.on]);
+  // The delayed re-read after a save must not fire once the tab has been left.
+  React.useEffect(
+    () => () => {
+      if (refreshTimer.current) clearTimeout(refreshTimer.current);
+    },
+    [],
+  );
   // Take the saved values when they change underneath (another tab, Claude through the MCP).
   const savedKey = JSON.stringify(saved);
   React.useEffect(() => {
     setTracking(saved.tracking);
     setPrompts(saved.prompts);
     setAliases(saved.aliases);
-    setConfirming(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [savedKey]);
 
@@ -60,8 +87,9 @@ export function AiSettingsTab({ project, onDirty }: { project: Project; onDirty?
   const kwSaved = kwOf(saved.tracking);
   const kwSpendsMore = !!tracking.keywords && (!saved.tracking.keywords || kwCost.monthlyUsd > kwSaved.monthlyUsd + 0.004);
   const totalMonthly = monthlySpend(tracking, cost) + (tracking.keywords ? kwCost.monthlyUsd : 0);
+  const savedMonthly = monthlySpend(saved.tracking, savedCost) + (saved.tracking.keywords ? kwSaved.monthlyUsd : 0);
   const spendsMore = spendsMoreThanSaved(tracking, saved.tracking, cost, savedCost) || kwSpendsMore;
-  // Unsaved edits (prompts typed in, a tier picked) were dropped without a word on a client switch, a sidebar click, another tab
+  // Unsaved edits (questions typed in, a tier picked) were dropped without a word on a client switch, a sidebar click, another tab
   // here, or closing the page. Each of those asks now, as the Client page does.
   React.useEffect(() => {
     onDirty?.(dirty);
@@ -78,409 +106,507 @@ export function AiSettingsTab({ project, onDirty }: { project: Project; onDirty?
       window.removeEventListener("beforeunload", onBeforeUnload);
     };
   }, [dirty, registerNavGuard, onDirty]);
+  // A result clears on the next edit.
+  React.useEffect(() => {
+    if (dirty) setSaveNote(null);
+  }, [dirty]);
   const competitors = React.useMemo(() => [...new Set([...(project.competitorDomains ?? []), ...(keywords ?? []).flatMap((k) => (k.competitors ?? []).map((c) => c.domain))])], [project.competitorDomains, keywords]);
 
-  const set = (patch: Partial<AiTracking>) => (setTracking((t) => ({ ...t, ...patch })), setConfirming(false));
+  // The prices of the two paid actions are looked up when their buttons appear (free previews: nothing is sent), never on the click.
+  const trackingOn = saved.tracking.on;
+  React.useEffect(() => {
+    if (!trackingOn) return;
+    let live = true;
+    setRunPrice({ state: "loading" });
+    aiRunPreview(project.id).then(
+      (p) => live && setRunPrice({ state: "ready", runs: p.runs, costUsd: p.costUsd, estimate: p.estimate }),
+      () => live && setRunPrice({ state: "error" }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [trackingOn, project.id, priceTick, savedKey]);
+  const bothMeasured = !!(info?.measured.claude && info?.measured.perplexity);
+  const canPilot = !!info && !bothMeasured && saved.prompts.length > 0;
+  React.useEffect(() => {
+    if (!canPilot) return;
+    let live = true;
+    setPilotPrice({ state: "loading" });
+    aiPilotPreview(project.id).then(
+      (pilot) => live && setPilotPrice({ state: "ready", pilot }),
+      () => live && setPilotPrice({ state: "error" }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [canPilot, project.id, priceTick, savedKey]);
+
+  const set = (patch: Partial<AiTracking>) => setTracking((t) => ({ ...t, ...patch }));
   const problems = prompts.map((p) => promptProblem(p)).filter(Boolean);
 
   async function save() {
-    if (problems.length) return setError(String(problems[0]));
+    if (problems.length) return setSaveError(String(problems[0]));
     const toSave = withPromptIds(prompts, saved.prompts);
-    if (new Set(toSave.map((p) => p.id)).size < toSave.length) return setError("Two prompts ask the same question: change or remove one.");
-    if (spendsMore && !confirming) return setConfirming(true);
-    setError(null);
+    if (new Set(toSave.map((p) => p.id)).size < toSave.length) return setSaveError("Two questions are the same: change or remove one.");
+    setSaveError(null);
+    setSaving(true);
     try {
       const t: AiTracking = { ...tracking, ...(tracking.on && !saved.tracking.on ? { since: Date.now() } : {}) };
       await db.project.update(project.id, { aiTracking: t, aiPrompts: toSave, aiAliases: aliases, updatedAt: Date.now() });
-      setConfirming(false);
-      setNote("Saved.");
-      setTimeout(() => void refresh(), 2500);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setSaveNote("Saved.");
+      if (refreshTimer.current) clearTimeout(refreshTimer.current);
+      refreshTimer.current = setTimeout(() => void refresh(), 2500);
+    } catch {
+      setSaveError("Couldn't save the settings. Try again.");
+    } finally {
+      setSaving(false);
     }
   }
 
   async function doSuggest() {
     setBusy("suggest");
-    setError(null);
+    setActionNote(null);
     try {
       const r = await aiSuggest(project.id);
       const have = new Set(prompts.map((p) => p.id));
       const fresh = r.prompts.filter((p) => !have.has(p.id));
       setSuggest({ prompts: fresh, notes: r.notes, picked: new Set(fresh.map((p) => p.id)) });
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(null);
-    }
-  }
-  async function previewRun() {
-    setBusy("run");
-    setError(null);
-    try {
-      setRunPreview(await aiRunPreview(project.id));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+    } catch {
+      setActionNote({ where: "suggest", tone: "bad", text: "Couldn't suggest questions. Try again in a minute." });
     } finally {
       setBusy(null);
     }
   }
   async function runNow() {
     setBusy("run");
-    setError(null);
+    setActionNote(null);
     try {
       const r = await aiRunNow(project.id);
-      setRunPreview(null);
-      setNote(r.run.stopped ? `Stopped: ${r.run.stopped}` : `Queued and sent ${r.run.posted} runs (${money(r.run.costUsd)}). The answers arrive within minutes to an hour.`);
+      setActionNote(
+        r.run.stopped
+          ? { where: "run", tone: "warning", text: `Stopped: ${r.run.stopped}` }
+          : { where: "run", tone: "good", text: `Queued and sent ${r.run.posted} answers (${fmtMoney(r.run.costUsd)}). They arrive within minutes to an hour.` },
+      );
+      setPriceTick((n) => n + 1);
       void refresh();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(null);
-    }
-  }
-  async function pilotLook() {
-    setBusy("pilot");
-    setError(null);
-    try {
-      setPilot(await aiPilotPreview(project.id));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+    } catch {
+      setActionNote({ where: "run", tone: "bad", text: "Couldn't send the answers. Try again in a minute." });
     } finally {
       setBusy(null);
     }
   }
   async function pilotGo() {
     setBusy("pilot");
-    setError(null);
+    setActionNote(null);
     try {
       const r = await aiPilotRun(project.id);
-      setPilot(null);
-      setNote(r.run?.stopped ? `Stopped: ${r.run.stopped}` : `Sent ${r.run?.posted ?? 0} of ${r.calls} price-check calls. The answers arrive within minutes to a few hours; once they are in, Claude and Perplexity show their real price here and can be ticked.`);
+      setActionNote(
+        r.run?.stopped
+          ? { where: "pilot", tone: "warning", text: `Stopped: ${r.run.stopped}` }
+          : { where: "pilot", tone: "good", text: `Sent ${r.run?.posted ?? 0} of ${r.calls} price-check calls. The answers arrive within minutes to a few hours; once they are in, Claude and Perplexity show their real price here and can be ticked.` },
+      );
+      setPriceTick((n) => n + 1);
       void refresh();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+    } catch {
+      setActionNote({ where: "pilot", tone: "bad", text: "Couldn't run the price check. Try again in a minute." });
     } finally {
       setBusy(null);
     }
   }
   async function checkAnswers() {
     setBusy("tick");
-    setError(null);
+    setActionNote(null);
     try {
       const r = await aiTick(project.id);
-      setNote(`Read ${r.run.ingested} finished answers; sent ${r.run.posted}${r.run.stopped ? `; stopped: ${r.run.stopped}` : ""}.`);
+      setActionNote({ where: "run", tone: "good", text: `Read ${r.run.ingested} finished answers; sent ${r.run.posted}${r.run.stopped ? `; stopped: ${r.run.stopped}` : ""}.` });
       void refresh();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+    } catch {
+      setActionNote({ where: "run", tone: "bad", text: "Couldn't check for answers. Try again in a minute." });
     } finally {
       setBusy(null);
     }
   }
 
-  const updatePrompt = (id: string, patch: Partial<AiPrompt>) => {
-    setPrompts((ps) => ps.map((p) => (p.id === id ? { ...p, ...patch } : p)));
-    setConfirming(false);
-  };
+  const updatePrompt = (id: string, patch: Partial<AiPrompt>) => setPrompts((ps) => ps.map((p) => (p.id === id ? { ...p, ...patch } : p)));
   const starred = prompts.filter((p) => p.starred).length;
+  const noteOf = (where: ActionNote["where"]) => (actionNote && actionNote.where === where ? <Note tone={actionNote.tone}>{actionNote.text}</Note> : null);
+  const waiting = info ? info.status.counts.queued + info.status.counts.posted : 0;
+  const queued = info ? info.status.counts.queued : 0;
 
   return (
-    <div className="h-full space-y-4 overflow-auto pb-6 scrollbar-thin">
-      <section className="space-y-2 rounded-xl border bg-card p-4 shadow-soft">
-        <label className="flex items-center gap-2 text-sm font-semibold">
-          <input type="checkbox" className="h-4 w-4" checked={tracking.on} onChange={(e) => set({ on: e.target.checked })} aria-label="Track AI visibility for this client" />
-          Track AI visibility for this client
-        </label>
-        <p className="text-xs text-muted-foreground">
-          {tracking.on
-            ? `On: ${cost.cycleRuns} runs each ${tracking.cadence === "weekly" ? "week" : "month"}${tracking.starredDaily ? " plus the starred prompts daily" : ""}.`
-            : "Off: nothing is sent to any AI platform for this client, and nothing is spent."}{" "}
-          About <strong className="text-foreground">{money(cost.monthlyUsd)}</strong> a month as set{cost.estimate ? " (an estimate: Claude and Perplexity are priced by the model provider)" : ""}; DataForSEO's standard prices, inside the server's daily limit.
-        </p>
-        {info && !info.dataforseoKey && <p className="text-xs text-amber-700">This server has no DataForSEO key yet (Imports → API connections): runs are queued but nothing can be sent.</p>}
-        {info?.sandbox && <p className="text-xs text-amber-700">The DataForSEO sandbox is on for this server: answers are dummy data.</p>}
-      </section>
+    <>
+      {!info && noteOf("run")}
+      <div className="space-y-4">
+        <Card className="space-y-3 p-4">
+          <CheckRow
+            checked={tracking.on}
+            onChange={(on) => set({ on })}
+            label={<span className="text-sm font-semibold">Track AI visibility for this client</span>}
+            help={
+              <>
+                {tracking.on
+                  ? `On: ${cost.cycleRuns} answers each ${tracking.cadence === "weekly" ? "week" : "month"}${tracking.starredDaily ? " plus the starred questions daily" : ""}.`
+                  : "Off: nothing is sent to any AI for this client, and nothing is spent."}{" "}
+                About <strong className="text-foreground">{fmtMoney(cost.monthlyUsd)}</strong> a month as set{cost.estimate ? " (an estimate: Claude and Perplexity are priced by the model provider)" : ""}; DataForSEO's standard prices, inside the server's daily limit.
+              </>
+            }
+          />
+          {info && !info.dataforseoKey && <Note tone="warning">This server has no DataForSEO key yet (Imports → API connections): answers are queued but nothing can be sent.</Note>}
+          {info?.sandbox && <Note tone="warning">The DataForSEO sandbox is on for this server: answers are dummy data.</Note>}
+        </Card>
 
-      <section className="space-y-3 rounded-xl border bg-card p-4 shadow-soft">
-        <h3 className="text-sm font-semibold">Platforms</h3>
-        <Segmented<Tier> value={tracking.tier} onChange={(tier) => (setTracking((t) => trackingForTier(tier, { ...t })), setConfirming(false))} options={(["core", "standard", "full", "custom"] as Tier[]).map((t) => ({ value: t, label: TIER_LABEL[t] }))} size="sm" label="Tier" />
-        <p className="text-xs text-muted-foreground">{TIER_TEXT[tracking.tier]}.{tracking.tier === "core" ? " Recommended to start." : ""}</p>
-        <ul className="space-y-1.5">
-          {PLATFORMS.map((p) => {
-            const on = tracking.platforms.includes(p.id);
-            const pilot = p.needsPilot && !info?.measured[p.id];
-            return (
-              <li key={p.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-                <label className="flex min-w-[11rem] flex-1 items-center gap-1.5">
-                  <input type="checkbox" className="h-4 w-4" checked={on} disabled={pilot} onChange={(e) => set({ tier: "custom", platforms: e.target.checked ? [...tracking.platforms, p.id] : tracking.platforms.filter((x) => x !== p.id) })} aria-label={p.label} />
-                  <span className="font-medium">{p.label}</span>
-                </label>
-                <span className="order-last basis-full pl-[22px] text-[11px] text-muted-foreground">
-                  {p.what}
-                  {p.caveat ? ` · ${p.caveat}` : ""}
-                  {pilot ? " · needs a 10-call cost pilot first (ask Claude; it asks you before spending)" : ""}
-                </span>
-                <span className="shrink-0 tabular-nums text-muted-foreground">
-                  {p.estimate && !info?.measured[p.id] ? "≈ " : ""}
-                  {money(info?.measured[p.id]?.usd ?? p.usd)} a run
-                </span>
-                {on && (
-                  <label className="flex shrink-0 items-center gap-1">
-                    samples
-                    <input type="number" min={1} max={5} value={samplesOf(tracking, p)} onChange={(e) => set({ tier: "custom", samples: { ...tracking.samples, [p.id as PlatformId]: Math.max(1, Math.min(5, Number(e.target.value) || 1)) } })} className="h-7 w-12 rounded-md border bg-background px-1" aria-label={`${p.label} samples`} />
-                  </label>
-                )}
-              </li>
-            );
-          })}
-          {NOT_OFFERED.map((n) => (
-            <li key={n.id} className="flex flex-wrap gap-x-3 text-xs text-muted-foreground opacity-60">
-              <span className="min-w-[11rem] pl-[22px] font-medium">{n.label}</span>
-              <span>{NOT_OFFERED_TEXT}</span>
-            </li>
-          ))}
-        </ul>
-        <div className="flex flex-wrap items-center gap-3 border-t pt-2 text-xs">
-          <label className="flex items-center gap-1.5">
-            Cycle
-            <select value={tracking.cadence} onChange={(e) => set({ cadence: e.target.value as AiTracking["cadence"] })} className="h-8 rounded-md border bg-background px-2" aria-label="How often">
-              <option value="weekly">Weekly</option>
-              <option value="monthly">Monthly</option>
-            </select>
-          </label>
-          <label className="flex items-center gap-1.5">
-            <input type="checkbox" className="h-4 w-4" checked={tracking.starredDaily} onChange={(e) => set({ starredDaily: e.target.checked })} />
-            Run starred prompts daily (1 sample, up to {MAX_STARRED})
-          </label>
-          <label className="flex items-center gap-1.5">
-            Claude / Perplexity: the
-            <input type="number" min={1} max={100} value={tracking.apiPromptLimit} onChange={(e) => set({ apiPromptLimit: Math.max(1, Math.min(100, Number(e.target.value) || 1)) })} className="h-7 w-14 rounded-md border bg-background px-1" aria-label="How many prompts go to Claude and Perplexity" />
-            most important prompts
-          </label>
-        </div>
-        {cost.byPlatform.length > 0 && (
-          <p className="text-[11px] text-muted-foreground">
-            Each cycle: {cost.byPlatform.map((b) => `${PLATFORMS.find((p) => p.id === b.platform)?.label} ${b.runs} runs ${b.estimate ? "≈ " : ""}${money(b.usd)}`).join(" · ")}.
+        <Card className="space-y-3 p-4">
+          <h3 className="text-sm font-semibold">Which AIs to ask</h3>
+          <Segmented<Tier> value={tracking.tier} onChange={(tier) => setTracking((t) => trackingForTier(tier, { ...t }))} options={(["core", "standard", "full", "custom"] as Tier[]).map((t) => ({ value: t, label: TIER_LABEL[t] }))} size="sm" label="Plan" />
+          <p className="text-xs text-muted-foreground">
+            {TIER_TEXT[tracking.tier]}.{tracking.tier === "core" ? " Recommended to start." : ""}
           </p>
-        )}
-      </section>
+          <div className={cn("hidden gap-x-4 border-b pb-1 text-xs text-muted-foreground sm:grid", PLATFORM_GRID)}>
+            <span>AI</span>
+            <span>Price</span>
+            <span>Times asked</span>
+          </div>
+          <ul className="space-y-3">
+            {PLATFORMS.map((p) => {
+              const on = tracking.platforms.includes(p.id);
+              const needsPilot = p.needsPilot && !info?.measured[p.id];
+              return (
+                <li key={p.id} className={cn("grid items-start gap-x-4 gap-y-1", PLATFORM_GRID)}>
+                  <CheckRow
+                    checked={on}
+                    disabled={needsPilot}
+                    onChange={(checked) => set({ tier: "custom", platforms: checked ? [...tracking.platforms, p.id] : tracking.platforms.filter((x) => x !== p.id) })}
+                    label={<span className="font-medium">{p.label}</span>}
+                    help={`${p.what}${p.caveat ? ` · ${p.caveat}` : ""}${needsPilot ? " · needs a price check first (below)" : ""}`}
+                  />
+                  <span className="text-xs tabular-nums text-muted-foreground sm:pt-0.5">
+                    {p.estimate && !info?.measured[p.id] ? "≈ " : ""}
+                    {fmtMoney(info?.measured[p.id]?.usd ?? p.usd)} a run
+                  </span>
+                  {on ? (
+                    <label className="flex items-center gap-2 text-xs text-muted-foreground sm:block">
+                      <span className="sm:hidden">Times asked</span>
+                      <Input
+                        type="number"
+                        min={1}
+                        max={5}
+                        value={samplesOf(tracking, p)}
+                        onChange={(e) => set({ tier: "custom", samples: { ...tracking.samples, [p.id as PlatformId]: Math.max(1, Math.min(5, Number(e.target.value) || 1)) } })}
+                        className="w-20"
+                        aria-label={`${p.label}: how many times each question is asked`}
+                      />
+                    </label>
+                  ) : (
+                    <span />
+                  )}
+                </li>
+              );
+            })}
+            {NOT_OFFERED.map((n) => (
+              <li key={n.id} className="text-xs text-muted-foreground">
+                <span className="font-medium">{n.label}</span> · {NOT_OFFERED_TEXT}
+              </li>
+            ))}
+          </ul>
+          <div className="grid gap-3 border-t pt-3 sm:grid-cols-2">
+            <Field label="How often">
+              <Segmented<AiTracking["cadence"]>
+                value={tracking.cadence}
+                onChange={(cadence) => set({ cadence })}
+                options={[
+                  { value: "weekly", label: "Weekly" },
+                  { value: "monthly", label: "Monthly" },
+                ]}
+                label="How often"
+              />
+            </Field>
+            <Field label="Questions sent to Claude and Perplexity" help="The most important ones, up to 100.">
+              <Input type="number" min={1} max={100} value={tracking.apiPromptLimit} onChange={(e) => set({ apiPromptLimit: Math.max(1, Math.min(100, Number(e.target.value) || 1)) })} />
+            </Field>
+            <CheckRow checked={tracking.starredDaily} onChange={(starredDaily) => set({ starredDaily })} label={`Run starred questions daily (asked once, up to ${MAX_STARRED})`} className="sm:col-span-2" />
+          </div>
+          {cost.byPlatform.length > 0 && (
+            <p className="text-xs text-muted-foreground">
+              Each check: {cost.byPlatform.map((b) => `${PLATFORMS.find((p) => p.id === b.platform)?.label} ${b.runs} answers ${b.estimate ? "≈ " : ""}${fmtMoney(b.usd)}`).join(" · ")}.
+            </p>
+          )}
+        </Card>
 
-      <section className="space-y-2 rounded-xl border bg-card p-4 shadow-soft">
-        <h3 className="text-sm font-semibold">Extras, each its own switch (off until you turn them on)</h3>
-        <div className="space-y-1.5 text-xs">
-          <label className="flex items-start gap-2">
-            <input type="checkbox" className="mt-0.5 h-4 w-4" checked={!!tracking.keywords} onChange={(e) => set({ keywords: e.target.checked })} aria-label="Ask each keyword of the AIs" />
-            <span>
-              <span className="font-medium">Ask each keyword of the AIs.</span> Each tracked keyword, exactly as typed ("ppf naples"), goes to AI Mode and the chat assistants chosen below, once a {tracking.cadence === "monthly" ? "month" : "week"}: {kwCost.cycleRuns} runs a cycle, about <strong className="text-foreground">{money(kwCost.monthlyUsd)}</strong> a month{kwCost.estimate ? " (an estimate)" : ""}. Google's AI Overview on each keyword is read from the Google checks and costs nothing. It does not need the tracking switch above.
-            </span>
-          </label>
+        <Card className="space-y-3 p-4">
+          <h3 className="text-sm font-semibold">Extras (all off until you switch them on)</h3>
+          <CheckRow
+            checked={!!tracking.keywords}
+            onChange={(keywords) => set({ keywords })}
+            label={<span className="font-medium">Ask each keyword of the AIs</span>}
+            help={
+              <>
+                Each tracked keyword, exactly as typed ("ppf naples"), goes to AI Mode and the chat assistants chosen below, once a {tracking.cadence === "monthly" ? "month" : "week"}: {kwCost.cycleRuns} answers a check, about <strong className="text-foreground">{fmtMoney(kwCost.monthlyUsd)}</strong> a month
+                {kwCost.estimate ? " (an estimate)" : ""}. Google's AI Overview on each keyword is read from the Google checks and costs nothing. It does not need the tracking switch above.
+              </>
+            }
+          />
           {tracking.keywords && (
-            <ul className="space-y-1 pl-6">
+            <ul className="space-y-2 pl-6">
               {PLATFORMS.filter((p) => KEYWORD_PLATFORMS.includes(p.id)).map((p) => {
                 const needsPilot = p.needsPilot && !info?.measured[p.id];
                 const on = keywordPlatformsOf(tracking).includes(p.id);
                 return (
-                  <li key={p.id} className="flex flex-wrap items-center gap-x-3">
-                    <label className="flex min-w-[11rem] items-center gap-1.5">
-                      <input type="checkbox" className="h-4 w-4" checked={on} disabled={needsPilot} onChange={(e) => set({ keywordPlatforms: e.target.checked ? [...keywordPlatformsOf(tracking), p.id] : keywordPlatformsOf(tracking).filter((x) => x !== p.id) })} aria-label={`${p.label} for keywords`} />
-                      <span className="font-medium">{p.label}</span>
-                    </label>
-                    <span className="tabular-nums text-muted-foreground">
-                      {p.estimate && !info?.measured[p.id] ? "≈ " : ""}
-                      {money(info?.measured[p.id]?.usd ?? p.usd)} a run
-                    </span>
-                    {needsPilot && <span className="text-[11px] text-muted-foreground">needs the cost pilot first</span>}
+                  <li key={p.id}>
+                    <CheckRow
+                      checked={on}
+                      disabled={needsPilot}
+                      onChange={(checked) => set({ keywordPlatforms: checked ? [...keywordPlatformsOf(tracking), p.id] : keywordPlatformsOf(tracking).filter((x) => x !== p.id) })}
+                      label={
+                        <span>
+                          <span className="font-medium">{p.label}</span>{" "}
+                          <span className="tabular-nums text-muted-foreground">
+                            · {p.estimate && !info?.measured[p.id] ? "≈ " : ""}
+                            {fmtMoney(info?.measured[p.id]?.usd ?? p.usd)} a run
+                          </span>
+                        </span>
+                      }
+                      help={needsPilot ? "Needs the price check first (below)" : undefined}
+                    />
                   </li>
                 );
               })}
             </ul>
           )}
-        </div>
-        <label className="flex items-start gap-2 text-xs">
-          <input type="checkbox" className="mt-0.5 h-4 w-4" checked={!!tracking.mentions} onChange={(e) => set({ mentions: e.target.checked })} aria-label="Monthly discovery" />
-          <span>
-            <span className="font-medium">Monthly discovery (LLM Mentions).</span> Once a month, ask DataForSEO's database of Google AI Overview and ChatGPT answers (all of them, US / English, not only your prompts) which answers already name or cite this client's web address, and which sites the AIs cite for its topics. About {money(cost.mentionsUsd || 0.62)} a month. It does not need the tracking switch.
-          </span>
-        </label>
-        <label className="flex items-start gap-2 text-xs">
-          <input type="checkbox" className="mt-0.5 h-4 w-4" checked={!!tracking.sentiment} onChange={(e) => set({ sentiment: e.target.checked })} aria-label="Sentiment" />
-          <span>
-            <span className="font-medium">Sentiment.</span> Read whether each sentence that names the client speaks well or badly of it, with one tiny model call per sentence (about $0.001 each; at most {money(aiCost({ ...tracking, sentiment: true, on: true }, prompts, measured).sentimentUsd)} a month by the number of runs). Works with tracking on. A reply that isn't positive, neutral or negative is marked "unclear", never guessed.
-          </span>
-        </label>
-      </section>
+          <div className="border-t pt-3">
+            <CheckRow
+              checked={!!tracking.mentions}
+              onChange={(mentions) => set({ mentions })}
+              label={<span className="font-medium">Look in the AI databases, monthly</span>}
+              help={`Once a month, ask DataForSEO's database of Google AI Overview and ChatGPT answers (all of them, US / English, not only your questions) which answers already name or cite this client's web address, and which sites the AIs cite for its topics. About ${fmtMoney(cost.mentionsUsd || 0.62)} a month. It does not need the tracking switch.`}
+            />
+          </div>
+          <div className="border-t pt-3">
+            <CheckRow
+              checked={!!tracking.sentiment}
+              onChange={(sentiment) => set({ sentiment })}
+              label={<span className="font-medium">Read the tone</span>}
+              help={`Read whether each sentence that names the client speaks well or badly of it, with one tiny AI call per sentence (about $0.001 each; at most ${fmtMoney(aiCost({ ...tracking, sentiment: true, on: true }, prompts, measured).sentimentUsd)} a month by the number of answers). Works with tracking on. A reply that isn't positive, neutral or negative is marked "unclear", never guessed.`}
+            />
+          </div>
+        </Card>
 
-      <section className="space-y-2 rounded-xl border bg-card p-4 shadow-soft">
-        <div className="flex flex-wrap items-center gap-2">
-          <h3 className="text-sm font-semibold">Prompts ({prompts.length})</h3>
-          <Button size="sm" variant="outline" onClick={() => void doSuggest()} disabled={busy === "suggest"}>
-            {busy === "suggest" && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}Suggest from tracked keywords
-          </Button>
-          <Button size="sm" variant="outline" disabled={prompts.length >= MAX_PROMPTS} onClick={() => setPrompts((ps) => [...ps, { id: promptId(`new ${Date.now()}`), text: "", kind: "commercial", starred: false, active: true, createdAt: Date.now() }])}>
-            <Plus className="mr-1 h-3 w-3" /> Add one
-          </Button>
-        </div>
-        <p className="text-xs text-muted-foreground">Prompts are the questions asked of each AI (up to {MAX_PROMPT_CHARS} characters). Nothing is sent until you save and switch tracking on.</p>
-        {suggest && (
-          <div className="space-y-1.5 rounded-md border border-dashed p-3 text-xs">
-            <p className="font-medium">Suggested ({suggest.prompts.length}): tick the ones to add, then save.</p>
-            {suggest.notes.map((n) => (
-              <p key={n} className="text-muted-foreground">
-                {n}
-              </p>
-            ))}
-            <ul className="space-y-1">
-              {suggest.prompts.map((p) => (
-                <li key={p.id}>
-                  <label className="flex items-start gap-1.5">
-                    <input type="checkbox" className="mt-0.5 h-4 w-4" checked={suggest.picked.has(p.id)} onChange={(e) => setSuggest((s) => (s ? { ...s, picked: new Set(e.target.checked ? [...s.picked, p.id] : [...s.picked].filter((x) => x !== p.id)) } : s))} />
-                    <span className="min-w-0 [overflow-wrap:anywhere]">
-                      {p.text} <span className="text-muted-foreground">({PROMPT_KIND_LABEL[p.kind]})</span>
-                    </span>
-                  </label>
-                </li>
-              ))}
-            </ul>
-            <div className="flex gap-2">
-              <Button
-                size="sm"
-                disabled={!suggest.picked.size}
-                onClick={() => {
-                  setPrompts((ps) => [...ps, ...suggest.prompts.filter((p) => suggest.picked.has(p.id))].slice(0, MAX_PROMPTS));
-                  setSuggest(null);
-                  setConfirming(false);
-                }}
-              >
-                Add the ticked ones
+        <Card className="space-y-3 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold">Questions ({prompts.length})</h3>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button size="sm" variant="outline" onClick={() => void doSuggest()} disabled={busy === "suggest"}>
+                {busy === "suggest" && <Loader2 className="animate-spin" aria-hidden />}Suggest from tracked keywords
               </Button>
-              <Button size="sm" variant="ghost" onClick={() => setSuggest(null)}>
-                Cancel
+              <Button size="sm" variant="outline" disabled={prompts.length >= MAX_PROMPTS} onClick={() => setPrompts((ps) => [...ps, { id: promptId(`new ${Date.now()}`), text: "", kind: "commercial", starred: false, active: true, createdAt: Date.now() }])}>
+                <Plus aria-hidden /> Add one
               </Button>
             </div>
           </div>
-        )}
-        <ul className="space-y-1.5">
-          {prompts.map((p) => (
-            <li key={p.id} className={cn("flex flex-wrap items-center gap-x-2 gap-y-1", !p.active && "opacity-60")}>
-              <button type="button" aria-label={p.starred ? "Stop running daily" : "Run daily"} title={p.starred ? "Runs daily" : "Run daily (up to 5)"} onClick={() => (!p.starred && starred >= MAX_STARRED ? setError(`At most ${MAX_STARRED} starred prompts.`) : updatePrompt(p.id, { starred: !p.starred }))}>
-                <Star className={cn("h-4 w-4", p.starred ? "fill-amber-400 text-amber-500" : "text-muted-foreground")} />
-              </button>
-              <input value={p.text} onChange={(e) => updatePrompt(p.id, { text: e.target.value })} maxLength={MAX_PROMPT_CHARS + 20} placeholder="A question to ask the AI" className="h-8 min-w-[14rem] flex-1 rounded-md border bg-background px-2 text-xs" aria-label="Prompt" />
-              <select value={p.kind} onChange={(e) => updatePrompt(p.id, { kind: e.target.value as PromptKind })} className="h-8 rounded-md border bg-background px-1 text-xs" aria-label="Kind">
-                {(Object.keys(PROMPT_KIND_LABEL) as PromptKind[]).map((k) => (
-                  <option key={k} value={k}>
-                    {PROMPT_KIND_LABEL[k]}
-                  </option>
+          <p className="text-xs text-muted-foreground">Questions are what is asked of each AI (up to {MAX_PROMPT_CHARS} characters). Nothing is sent until you save and switch tracking on.</p>
+          {noteOf("suggest")}
+          {suggest && (
+            <div className="space-y-2 border-t pt-3 text-sm">
+              <p className="font-medium">Suggested ({suggest.prompts.length}): tick the ones to add, then save.</p>
+              {suggest.notes.map((n) => (
+                <p key={n} className="text-xs text-muted-foreground">
+                  {n}
+                </p>
+              ))}
+              <ul className="space-y-2">
+                {suggest.prompts.map((p) => (
+                  <li key={p.id}>
+                    <CheckRow
+                      checked={suggest.picked.has(p.id)}
+                      onChange={(checked) => setSuggest((s) => (s ? { ...s, picked: new Set(checked ? [...s.picked, p.id] : [...s.picked].filter((x) => x !== p.id)) } : s))}
+                      label={
+                        <span className="[overflow-wrap:anywhere]">
+                          {p.text} <span className="text-muted-foreground">({PROMPT_KIND_LABEL[p.kind]})</span>
+                        </span>
+                      }
+                    />
+                  </li>
                 ))}
-              </select>
-              <label className="flex items-center gap-1 text-xs">
-                <input type="checkbox" className="h-4 w-4" checked={p.active} onChange={(e) => updatePrompt(p.id, { active: e.target.checked })} /> on
-              </label>
-              <button type="button" aria-label="Remove this prompt" onClick={() => (setPrompts((ps) => ps.filter((x) => x.id !== p.id)), setConfirming(false))}>
-                <Trash2 className="h-4 w-4 text-muted-foreground" />
-              </button>
-            </li>
-          ))}
-        </ul>
-      </section>
-
-      <section className="space-y-2 rounded-xl border bg-card p-4 shadow-soft">
-        <h3 className="text-sm font-semibold">Names that count as the client, and as each competitor</h3>
-        <p className="text-xs text-muted-foreground">The business's name, its web address and the chosen competitors are already known. Add other names an answer might use, separated by commas.</p>
-        <label className="flex flex-col gap-1 text-xs font-medium">
-          {project.name}
-          <input value={(aliases.client ?? []).join(", ")} onChange={(e) => (setAliases((a) => ({ ...a, client: list(e.target.value) })), setConfirming(false))} placeholder="e.g. SFSC, So Fresh Detailing" className="h-8 rounded-md border bg-background px-2 font-normal" aria-label="Other names for the client" />
-        </label>
-        {competitors.map((d) => (
-          <label key={d} className="flex flex-col gap-1 text-xs font-medium">
-            {d}
-            <input value={(aliases.competitors?.[d] ?? []).join(", ")} onChange={(e) => (setAliases((a) => ({ ...a, competitors: { ...(a.competitors ?? {}), [d]: list(e.target.value) } })), setConfirming(false))} placeholder="the business name as an AI would write it" className="h-8 rounded-md border bg-background px-2 font-normal" aria-label={`Names for ${d}`} />
-          </label>
-        ))}
-        {!competitors.length && <p className="text-xs text-muted-foreground">No competitors chosen yet (SERP Tracker → a keyword → Competitors).</p>}
-      </section>
-
-      <section className="space-y-2 rounded-xl border bg-card p-4 shadow-soft">
-        <div className="flex flex-wrap items-center gap-2">
-          <Button onClick={() => void save()} disabled={!dirty}>
-            {confirming ? `Yes, spend about ${money(totalMonthly)} a month` : "Save settings"}
-          </Button>
-          {confirming && (
-            <Button variant="ghost" onClick={() => setConfirming(false)}>
-              Cancel
-            </Button>
-          )}
-          {dirty && !confirming && <span className="text-xs text-muted-foreground">Unsaved changes{spendsMore ? `: this would spend about ${money(totalMonthly)} a month` : ""}.</span>}
-        </div>
-        {problems.length > 0 && <p className="text-xs text-rose-600">{String(problems[0])}</p>}
-        {error && <p className="text-xs text-rose-600">{error}</p>}
-        {note && <p className="text-xs text-emerald-700 dark:text-emerald-300">{note}</p>}
-      </section>
-
-      {info && (
-        <section className="space-y-2 rounded-xl border bg-card p-4 shadow-soft">
-          <h3 className="text-sm font-semibold">Claude and Perplexity: price check</h3>
-          <p className="text-xs text-muted-foreground">
-            Their answers are made through the model providers' APIs and priced by tokens, so the price is measured, not guessed: ten real calls (five each, on this client's own prompts), then the real cost of each replaces the estimate. They are labelled "API answer": it may differ from what the app shows a person.
-          </p>
-          <p className="text-xs">
-            Claude: {info.measured.claude ? <strong>{money(info.measured.claude.usd)} a run (measured on {info.measured.claude.runs})</strong> : "not measured yet"} · Perplexity: {info.measured.perplexity ? <strong>{money(info.measured.perplexity.usd)} a run (measured on {info.measured.perplexity.runs})</strong> : "not measured yet"}
-          </p>
-          {info.measured.claude && info.measured.perplexity ? null : !pilot ? (
-            <Button size="sm" variant="outline" onClick={() => void pilotLook()} disabled={busy === "pilot" || !prompts.length} title={prompts.length ? "" : "Save a prompt first"}>
-              Check the price…
-            </Button>
-          ) : pilot.blocked ? (
-            <p className="text-xs text-amber-700">{pilot.blocked}</p>
-          ) : (
-            <div className="space-y-1 rounded-md border bg-background p-2 text-xs">
-              <p className="font-medium">
-                This sends {pilot.calls} real calls ({pilot.platforms.join(" and ")}), about {money(pilot.estimateUsd)} by the estimate, through the server's daily AI limit.
-              </p>
-              <div className="flex gap-1.5">
-                <Button size="sm" onClick={() => void pilotGo()} disabled={busy === "pilot"}>
-                  {busy === "pilot" && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}Yes, run the price check
+              </ul>
+              <div className="flex gap-2">
+                <Button
+                  size="sm"
+                  disabled={!suggest.picked.size}
+                  onClick={() => {
+                    setPrompts((ps) => [...ps, ...suggest.prompts.filter((p) => suggest.picked.has(p.id))].slice(0, MAX_PROMPTS));
+                    setSuggest(null);
+                  }}
+                >
+                  Add the ticked ones
                 </Button>
-                <Button size="sm" variant="ghost" onClick={() => setPilot(null)}>
+                <Button size="sm" variant="ghost" onClick={() => setSuggest(null)}>
                   Cancel
                 </Button>
               </div>
             </div>
           )}
-        </section>
+          {prompts.length > 0 && (
+            <div className={cn("hidden gap-x-2 border-b pb-1 text-xs text-muted-foreground sm:grid", QUESTION_GRID)}>
+              <span className="w-9" />
+              <span>Question</span>
+              <span>Kind</span>
+              <span>On</span>
+              <span className="w-9" />
+            </div>
+          )}
+          <ul className="space-y-2">
+            {prompts.map((p) => (
+              <li key={p.id} className={cn("grid items-center gap-x-2 gap-y-2", QUESTION_GRID, !p.active && "opacity-60")}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label={p.starred ? "Stop running daily" : "Run daily"}
+                  title={p.starred ? "Runs daily" : `Run daily (up to ${MAX_STARRED})`}
+                  onClick={() => (!p.starred && starred >= MAX_STARRED ? setActionNote({ where: "suggest", tone: "warning", text: `At most ${MAX_STARRED} starred questions.` }) : updatePrompt(p.id, { starred: !p.starred }))}
+                >
+                  <Star className={cn(p.starred ? "fill-main text-main" : "text-muted-foreground")} />
+                </Button>
+                <Input value={p.text} onChange={(e) => updatePrompt(p.id, { text: e.target.value })} maxLength={MAX_PROMPT_CHARS + 20} placeholder="A question to ask the AI" aria-label="Question" />
+                <Select value={p.kind} onChange={(e) => updatePrompt(p.id, { kind: e.target.value as PromptKind })} aria-label="Kind" className="w-full">
+                  {(Object.keys(PROMPT_KIND_LABEL) as PromptKind[]).map((k) => (
+                    <option key={k} value={k}>
+                      {PROMPT_KIND_LABEL[k]}
+                    </option>
+                  ))}
+                </Select>
+                <CheckRow checked={p.active} onChange={(active) => updatePrompt(p.id, { active })} label="On" />
+                <Button type="button" variant="ghost" size="icon" aria-label="Remove this question" title="Remove this question" onClick={() => setPrompts((ps) => ps.filter((x) => x.id !== p.id))}>
+                  <Trash2 className="text-muted-foreground" />
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </Card>
+
+        <Card className="space-y-3 p-4">
+          <h3 className="text-sm font-semibold">Other names for the client and each competitor</h3>
+          <p className="text-xs text-muted-foreground">The business's name, its web address and the chosen competitors are already known. Add other names an answer might use, separated by commas.</p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label={project.name}>
+              <Input value={(aliases.client ?? []).join(", ")} onChange={(e) => setAliases((a) => ({ ...a, client: list(e.target.value) }))} placeholder="e.g. SFSC, So Fresh Detailing" aria-label="Other names for the client" />
+            </Field>
+            {competitors.map((d) => (
+              <Field key={d} label={d}>
+                <Input value={(aliases.competitors?.[d] ?? []).join(", ")} onChange={(e) => setAliases((a) => ({ ...a, competitors: { ...(a.competitors ?? {}), [d]: list(e.target.value) } }))} placeholder="the business name as an AI would write it" aria-label={`Other names for ${d}`} />
+              </Field>
+            ))}
+          </div>
+          {!competitors.length && <p className="text-xs text-muted-foreground">No competitors chosen yet (SERP Tracker → a keyword → Competitors).</p>}
+        </Card>
+
+        {/* The Save bar: the foot of the form, stuck to the bottom of the screen while the form is on screen. */}
+        <div className="sticky bottom-0 z-10 -mx-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t bg-card p-3 px-4 sm:-mx-6 sm:px-6">
+          <div className="min-w-0 flex-1 text-sm">
+            {problems.length > 0 ? (
+              <Note tone="bad">{String(problems[0])}</Note>
+            ) : saveError ? (
+              <Note tone="bad">{saveError}</Note>
+            ) : saveNote && !dirty ? (
+              <Note tone="good">{saveNote}</Note>
+            ) : dirty ? (
+              <span className="text-muted-foreground">Unsaved changes{spendsMore ? `: this would spend about ${fmtMoney(totalMonthly)} a month` : ""}.</span>
+            ) : null}
+          </div>
+          {spendsMore ? (
+            <ConfirmCost label="Save settings" cost={`about ${fmtMoney(totalMonthly)} a month, now ${fmtMoney(savedMonthly)}`} busy={saving} disabled={!dirty || problems.length > 0} onConfirm={save} />
+          ) : (
+            <Button onClick={() => void save()} disabled={!dirty || saving || problems.length > 0}>
+              {saving && <Loader2 className="animate-spin" aria-hidden />}Save settings
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {info && !bothMeasured && (
+        <Card className="space-y-3 p-4">
+          <h3 className="text-sm font-semibold">Claude and Perplexity: price check</h3>
+          <p className="text-xs text-muted-foreground">
+            Their answers are made through the model providers' APIs and priced by tokens, so the price is measured, not guessed: ten real calls (five each, on this client's own questions), then the real cost of each replaces the estimate. They are labelled "API answer": it may differ from what the app shows a person.
+          </p>
+          <p className="text-xs">
+            Claude: {info.measured.claude ? <strong>{fmtMoney(info.measured.claude.usd)} a run (measured on {info.measured.claude.runs})</strong> : "not measured yet"} · Perplexity: {info.measured.perplexity ? <strong>{fmtMoney(info.measured.perplexity.usd)} a run (measured on {info.measured.perplexity.runs})</strong> : "not measured yet"}
+          </p>
+          {saved.prompts.length === 0 ? (
+            <p className="text-xs text-muted-foreground">Save a question first.</p>
+          ) : pilotPrice.state === "ready" && pilotPrice.pilot.blocked ? (
+            <Note tone="warning">{pilotPrice.pilot.blocked}</Note>
+          ) : (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <ConfirmCost
+                label="Check the price"
+                size="sm"
+                variant="outline"
+                busy={busy === "pilot"}
+                disabled={pilotPrice.state !== "ready"}
+                cost={pilotPrice.state === "ready" ? `${pilotPrice.pilot.calls} calls, about ${fmtMoney(pilotPrice.pilot.estimateUsd)}` : pilotPrice.state === "error" ? "cost not available" : "working out the cost…"}
+                onConfirm={pilotGo}
+              />
+              {pilotPrice.state === "ready" && <span className="text-xs text-muted-foreground">Sends {pilotPrice.pilot.calls} real calls ({pilotPrice.pilot.platforms.join(" and ")}), through the server's daily AI limit.</span>}
+            </div>
+          )}
+          {noteOf("pilot")}
+        </Card>
+      )}
+      {info && bothMeasured && (
+        <Card className="space-y-2 p-4">
+          <h3 className="text-sm font-semibold">Claude and Perplexity: price check</h3>
+          <p className="text-xs">
+            Claude: <strong>{fmtMoney(info.measured.claude!.usd)} a run (measured on {info.measured.claude!.runs})</strong> · Perplexity: <strong>{fmtMoney(info.measured.perplexity!.usd)} a run (measured on {info.measured.perplexity!.runs})</strong>
+          </p>
+          {noteOf("pilot")}
+        </Card>
       )}
 
       {info && (
-        <section className="space-y-2 rounded-xl border bg-card p-4 shadow-soft">
-          <h3 className="text-sm font-semibold">Runs</h3>
+        <Card className="space-y-3 p-4">
+          <h3 className="text-sm font-semibold">Answers</h3>
           <p className="text-xs text-muted-foreground">
-            {info.status.counts.done} answers stored, {info.status.counts.queued + info.status.counts.posted} waiting, {info.status.counts.error} failed. Spent in the last 30 days: {money(info.spentThisMonth.usd)} on {info.spentThisMonth.n} runs.
+            {info.status.counts.done} answers stored, {waiting} waiting, {info.status.counts.error} failed. Spent in the last 30 days: {fmtMoney(info.spentThisMonth.usd)} on {info.spentThisMonth.n} answers.
             {info.status.lastError ? ` Last problem: ${info.status.lastError.error}` : ""}
             {info.scheduler.lastError ? ` The scheduler: ${info.scheduler.lastError.message}` : ""}
           </p>
           <div className="flex flex-wrap items-center gap-2">
-            {!runPreview ? (
-              <Button size="sm" variant="outline" onClick={() => void previewRun()} disabled={!saved.tracking.on || busy === "run"} title={saved.tracking.on ? "" : "Save with tracking on first"}>
-                Run now…
+            {saved.tracking.on ? (
+              <ConfirmCost
+                label="Run now"
+                size="sm"
+                variant="outline"
+                busy={busy === "run"}
+                disabled={runPrice.state !== "ready"}
+                cost={runPrice.state === "ready" ? `${runPrice.runs} answers, ${runPrice.estimate ? "about " : ""}${fmtMoney(runPrice.costUsd)}` : runPrice.state === "error" ? "cost not available" : "working out the cost…"}
+                onConfirm={runNow}
+              />
+            ) : (
+              <Button size="sm" variant="outline" disabled>
+                Run now
               </Button>
+            )}
+            {!saved.tracking.on ? (
+              <>
+                <Button size="sm" variant="outline" disabled>
+                  Check for answers now
+                </Button>
+                <span className="text-xs text-muted-foreground">Save with tracking on first.</span>
+              </>
+            ) : queued > 0 ? (
+              <ConfirmCost label="Check for answers now" size="sm" variant="outline" busy={busy === "tick"} onConfirm={checkAnswers} cost={`reads what has finished and sends the ${queued} waiting`} />
             ) : (
               <>
-                <Button size="sm" onClick={() => void runNow()} disabled={busy === "run"}>
-                  {busy === "run" && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}
-                  Yes, send {runPreview.runs} runs ({runPreview.estimate ? "about " : ""}
-                  {money(runPreview.costUsd)})
+                <Button size="sm" variant="outline" disabled={busy === "tick"} onClick={() => void checkAnswers()}>
+                  {busy === "tick" && <Loader2 className="animate-spin" aria-hidden />}Check for answers now
                 </Button>
-                <Button size="sm" variant="ghost" onClick={() => setRunPreview(null)}>
-                  Cancel
-                </Button>
+                <span className="text-xs text-muted-foreground">Free: it reads what has finished; nothing is waiting to send.</span>
               </>
             )}
-            <Button size="sm" variant="outline" onClick={() => void checkAnswers()} disabled={busy === "tick" || !saved.tracking.on}>
-              Check for answers now
-            </Button>
           </div>
-        </section>
+          {noteOf("run")}
+        </Card>
       )}
-    </div>
+    </>
   );
 }

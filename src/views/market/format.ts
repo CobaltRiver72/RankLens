@@ -1,5 +1,6 @@
 // Words and colours the Market page shares. One place, so a cell, a legend and a badge never disagree.
 
+import type { ChipProps } from "@/components/ui/chip";
 import { PLACE_LABEL, type CellState, type Competitor, type CoveragePlace, type CoverageRow, type Market, type MarketOverview } from "@/lib/market/types";
 
 export { PLACE_LABEL };
@@ -17,32 +18,19 @@ export function serviceLabel(service: string): string {
 
 export const marketTitle = (m: Pick<Market, "service" | "area">): string => `${serviceLabel(m.service)} · ${m.area}`;
 
-export function fmtUsd(n: number): string {
-  if (n < 10) return `$${n.toFixed(2)}`;
-  return `$${Math.round(n)}`;
-}
-
-/** "13 Oct" from an ISO time; an empty string for a missing or unreadable one. */
-export function fmtDay(iso: string | null | undefined): string {
-  if (!iso) return "";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleDateString("en-US", { day: "numeric", month: "short" });
-}
-
 export interface StateStyle {
-  /** The word printed next to the dot: colour is never the only signal. */
+  /** The word for the state: colour is never the only signal (read aloud, and in the cell's tooltip). */
   word: string;
-  box: string;
-  dot: string;
+  /** The quiet Chip that carries the cell's number. */
+  variant: NonNullable<ChipProps["variant"]>;
 }
 
 export const CELL_STYLE: Record<CellState, StateStyle> = {
-  win: { word: "Winning", box: "border-emerald-200 bg-emerald-50 text-emerald-900", dot: "bg-emerald-500" },
-  close: { word: "Close", box: "border-amber-200 bg-amber-50 text-amber-900", dot: "bg-amber-500" },
-  losing: { word: "Losing", box: "border-red-200 bg-red-50 text-red-900", dot: "bg-red-500" },
-  off: { word: "Not measured", box: "border-dashed border-border bg-muted/40 text-muted-foreground", dot: "bg-muted-foreground/40" },
-  hardToWin: { word: "Hard to win", box: "border-slate-200 bg-slate-100 text-slate-700", dot: "bg-slate-400" },
+  win: { word: "Winning", variant: "good" },
+  close: { word: "Close", variant: "warning" },
+  losing: { word: "Losing", variant: "bad" },
+  off: { word: "Not measured", variant: "neutral" },
+  hardToWin: { word: "Hard to win", variant: "neutral" },
 };
 
 /** Money markets first; inside a tier the order the data came in. */

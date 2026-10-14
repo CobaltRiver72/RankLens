@@ -1,6 +1,7 @@
 // An AI's answer shown the way its app shows it: headings, bold, lists, tables, and links as their words (the business name, the
 // site), never raw "**" or a two-line Google address. Built as React elements from the text: nothing from an answer is ever rendered
-// as HTML, and a link only becomes a link when it is http(s) (safeHref). The client's names are marked green, tracked competitors amber.
+// as HTML, and a link only becomes a link when it is http(s) (safeHref). The client's names are marked in the good colour, tracked
+// competitors in the warning colour. An answer's own markdown table is content, not a page table: it may scroll sideways inside its own box.
 //
 // Only what the AIs actually write is handled: # headings, **bold**, *italic*, `code`, [text](url), - / * / 1. lists (indented ones
 // nested), | tables |, --- rules and paragraphs. Anything else stays as plain text.
@@ -28,7 +29,7 @@ function marked(text: string, mk: Marker, key: string): React.ReactNode {
   if (parts.length === 1) return text;
   return parts.map((p, i) =>
     i % 2 === 1 ? (
-      <mark key={`${key}m${i}`} className={cn("rounded px-0.5", mk.kindOf(p) === "me" ? "bg-emerald-200 text-emerald-950 dark:bg-emerald-500/30 dark:text-emerald-50" : "bg-amber-200 text-amber-950 dark:bg-amber-500/30 dark:text-amber-50")}>
+      <mark key={`${key}m${i}`} className={cn("rounded px-0.5 text-foreground", mk.kindOf(p) === "me" ? "bg-good/20" : "bg-warning/20")}>
         {p}
       </mark>
     ) : (
@@ -166,10 +167,10 @@ export function AnswerText({ markdown, marks = [], className }: { markdown: stri
   const mk = React.useMemo(() => marker(marks), [marks]);
   const bs = React.useMemo(() => blocks(markdown), [markdown]);
   return (
-    <div className={cn("space-y-3 text-[15px] leading-relaxed [overflow-wrap:anywhere]", className)}>
+    <div className={cn("space-y-3 text-sm leading-relaxed [overflow-wrap:anywhere]", className)}>
       {bs.map((b, n) => {
         const k = `b${n}`;
-        if (b.t === "h") return <h4 key={k} className={cn("font-semibold", b.level <= 2 ? "pt-1 text-base" : "text-[15px]")}>{inline(b.text, mk, k)}</h4>;
+        if (b.t === "h") return <h4 key={k} className={cn("font-semibold", b.level <= 2 ? "pt-1 text-base" : "text-sm")}>{inline(b.text, mk, k)}</h4>;
         if (b.t === "hr") return <hr key={k} className="border-border" />;
         if (b.t === "p")
           return (
@@ -195,7 +196,7 @@ export function AnswerText({ markdown, marks = [], className }: { markdown: stri
           );
         return (
           <div key={k} className="overflow-x-auto rounded-lg border scrollbar-thin">
-            <table className="w-full min-w-[30rem] text-[13px] [overflow-wrap:break-word]">
+            <table className="w-full min-w-[30rem] text-sm [overflow-wrap:break-word]">
               <thead className="bg-muted/60">
                 <tr>
                   {b.head.map((c, j) => (

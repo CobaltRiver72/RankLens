@@ -1,22 +1,30 @@
 // The day the SEO work began, in Client → Business. Saving it is what makes the server write the client's baseline: a locked copy of every number
 // (Search Console, rankings, map grid, AI answers, reviews, links) as of that day, so a report can show where the client started and where they are now.
 // A date in the past is fine: the baseline uses what was stored on or nearest after that day and says which day each number really comes from.
+//
+// It saves the moment the date changes (no Save bar), and says so. Changing a date that already has a starting point asks first, in the card.
 
 import * as React from "react";
 import { Loader2, Lock } from "lucide-react";
 import { db, type Project } from "@/lib/db";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Field } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { Note } from "@/components/ui/note";
 import { baselineOf, baselineWrite, type BaselineMeta, type StoredBaseline } from "@/lib/reports/client";
 import { isStartDay, startPatch, startedDay } from "@/lib/report/startDate";
+import { fmtDate } from "@/lib/ui/format";
 
-const longDay = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
-const when = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+type Say = { tone: "good" | "info" | "warning" | "bad"; text: string };
 
 export function StartDate({ project }: { project: Project }) {
   const day = startedDay(project);
   const [info, setInfo] = React.useState<{ baseline: StoredBaseline | null; history: BaselineMeta[] } | null>(null);
   const [busy, setBusy] = React.useState(false);
-  const [note, setNote] = React.useState<string | null>(null);
+  const [note, setNote] = React.useState<Say | null>(null);
+  // A new date waiting for the "yes" (only when the client already has a starting point for another date).
+  const [pending, setPending] = React.useState<string | null>(null);
   const load = React.useCallback(async () => {
     try {
       const r = await baselineOf(project.id);
@@ -27,26 +35,47 @@ export function StartDate({ project }: { project: Project }) {
   }, [project.id]);
   React.useEffect(() => {
     setNote(null);
+    setPending(null);
     void load();
   }, [load, day]);
 
   const today = new Date().toISOString().slice(0, 10);
+  async function write(v: string) {
+    try {
+      await db.project.update(project.id, startPatch(v));
+      setNote(
+        v
+          ? { tone: "good", text: "Saved. The starting point is written within a few minutes, or press the button." }
+          : { tone: "info", text: "Cleared. The earlier starting point is kept." },
+      );
+    } catch {
+      setNote({ tone: "bad", text: "Couldn't save the start date. Try again." });
+    }
+  }
   async function change(v: string) {
     if (v && !isStartDay(v)) return;
-    if (v && info?.baseline && info.baseline.startedOn !== v && !window.confirm("Changing the start date writes a new starting point. The old one is kept and marked replaced.")) return;
-    await db.project.update(project.id, startPatch(v));
-    setNote(v ? "Saved. The starting point is written within a few minutes, or press the button." : "Cleared. The earlier starting point is kept.");
+    if (v && info?.baseline && info.baseline.startedOn !== v) {
+      setNote(null);
+      setPending(v);
+      return;
+    }
+    setPending(null);
+    await write(v);
   }
   async function writeNow() {
     setBusy(true);
     setNote(null);
     try {
       const r = await baselineWrite(project.id);
-      setNote(r.created ? "The starting point is written and locked." : "The starting point for this date was already written.");
+      setNote({ tone: "good", text: r.created ? "The starting point is written and locked." : "The starting point for this date was already written." });
       await load();
     } catch (e) {
       const m = e instanceof Error ? e.message : String(e);
-      setNote(/no start date/i.test(m) ? "The date hasn't reached the server yet: wait a few seconds and press the button again." : m);
+      setNote(
+        /no start date/i.test(m)
+          ? { tone: "warning", text: "The date hasn't reached the server yet. Wait a few seconds and press the button again." }
+          : { tone: "bad", text: "Couldn't write the starting point. Try again in a minute." },
+      );
     } finally {
       setBusy(false);
     }
@@ -56,32 +85,60 @@ export function StartDate({ project }: { project: Project }) {
   const locked = !!b && b.startedOn === day;
   const replaced = (info?.history ?? []).filter((h) => h.status === "replaced");
   return (
-    <div className="mb-4 space-y-2 rounded-xl border bg-card p-4 shadow-soft">
+    <Card className="space-y-3 p-4">
+      <h3 className="text-sm font-semibold">Project start date</h3>
       <div className="flex flex-wrap items-end gap-3">
-        <label className="flex flex-col gap-1 text-sm">
-          <span className="font-medium">Project start date</span>
-          <input type="date" max={today} value={day} onChange={(e) => void change(e.target.value)} aria-label="Project start date" className="h-9 rounded-md border bg-background px-2 text-sm" />
-        </label>
+        <Field
+          label="Start date"
+          help="Saves as soon as you change it. The day the SEO work began: RankLens keeps a locked copy of where the client stood that day (Search Console, rankings, the map, AI answers, reviews, links) so reports can show where you started and where you are now. A date in the past is fine."
+          className="min-w-0 flex-1 basis-72"
+        >
+          <Input type="date" max={today} value={day} onChange={(e) => void change(e.target.value)} className="sm:w-48" />
+        </Field>
         {day && !locked && (
-          <Button size="sm" variant="outline" disabled={busy} onClick={() => void writeNow()}>
-            {busy && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}Write the starting point now
+          <Button variant="outline" disabled={busy} onClick={() => void writeNow()}>
+            {busy && <Loader2 className="animate-spin" aria-hidden />}
+            Write the starting point now
           </Button>
         )}
       </div>
-      <p className="text-xs text-muted-foreground">
-        The day the SEO work began. RankLens keeps a locked copy of where the client stood that day (Search Console, rankings, the map, AI answers, reviews, links) so reports can show where you started and where you are now. A date in the past is fine: it uses what was stored on or just after that day.
-      </p>
+      {pending && (
+        <Note
+          tone="warning"
+          actions={
+            <>
+              <Button
+                size="sm"
+                onClick={() => {
+                  const v = pending;
+                  setPending(null);
+                  void write(v);
+                }}
+              >
+                Yes, change to {fmtDate(pending)}
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setPending(null)}>
+                Cancel
+              </Button>
+            </>
+          }
+        >
+          Changing the start date writes a new starting point. The old one is kept and marked replaced.
+        </Note>
+      )}
       {locked && b && (
-        <p className="flex flex-wrap items-center gap-1.5 text-xs">
-          <Lock className="h-3 w-3" />
-          <span>
-            Starting point locked on {when(b.takenAt)} for {longDay(b.startedOn)}. It never changes.
-            {b.snapshot.gaps.length ? ` Not available for that day: ${b.snapshot.gaps.length === 1 ? "one thing" : `${b.snapshot.gaps.length} things`} (see Reports → Since we started).` : ""}
-          </span>
+        <Note tone="good">
+          <Lock className="mr-1.5 inline h-3.5 w-3.5 align-[-2px]" aria-hidden />
+          Starting point locked on {fmtDate(b.takenAt)} for {fmtDate(b.startedOn)}. It never changes.
+          {b.snapshot.gaps.length ? ` Not available for that day: ${b.snapshot.gaps.length === 1 ? "one thing" : `${b.snapshot.gaps.length} things`} (see Reports → Since we started).` : ""}
+        </Note>
+      )}
+      {replaced.length > 0 && (
+        <p className="text-xs text-muted-foreground">
+          {replaced.length} earlier starting point{replaced.length === 1 ? "" : "s"} kept: {replaced.map((h) => fmtDate(h.startedOn)).join(", ")}.
         </p>
       )}
-      {replaced.length > 0 && <p className="text-xs text-muted-foreground">{replaced.length} earlier starting point{replaced.length === 1 ? "" : "s"} kept: {replaced.map((h) => longDay(h.startedOn)).join(", ")}.</p>}
-      {note && <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{note}</p>}
-    </div>
+      {note && <Note tone={note.tone}>{note.text}</Note>}
+    </Card>
   );
 }

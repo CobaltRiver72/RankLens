@@ -5,6 +5,7 @@
 // the legend shows or hides a place; the arrow keys move reading by reading; more than 60 days of readings get range buttons.
 
 import * as React from "react";
+import { LineChart as LineChartIcon } from "lucide-react";
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { rechartsTip } from "@/components/charts/ChartTooltip";
 import { useTouchDismiss } from "@/components/charts/useChartPointer";
@@ -12,11 +13,28 @@ import { RangeButtons, shownRange, useChartRange } from "@/components/charts/Ran
 import { ChartLegend } from "@/components/charts/ChartLegend";
 import { dateWords, rangeOptions, rangeStart, spanDays, toggleSeries } from "@/lib/charts/chartMath";
 import { Card } from "@/components/ui/card";
-import { cn } from "@/lib/utils";
+import { Chip } from "@/components/ui/chip";
+import { EmptyState } from "@/components/EmptyState";
+import { Section } from "@/components/ui/section";
+import { Select } from "@/components/ui/field";
+import { CHART_H } from "@/lib/ui/sizes";
+import { fmtDate } from "@/lib/ui/format";
 import { PLACES, type MarketOverview, type Place, type TimelineChange } from "@/lib/market/types";
-import { PLACE_LABEL, fmtDay, marketTitle, sortMarkets } from "./format";
+import { PLACE_LABEL, marketTitle, sortMarkets } from "./format";
 
-const PLACE_COLOR: Record<Place, string> = { organic: "#2563eb", mapPack: "#059669", grid: "#d97706", ai: "#7c3aed", aiKeyword: "#0891b2", aiOverview: "#db2777" };
+// Six places, never a rainbow (docs/DESIGN-SYSTEM.md §8): the brand colour, the info colour and a grey, each solid and again dashed.
+// Every line is also named in the legend, and the colours of good, warning and bad keep their own meaning.
+const PRIMARY = "hsl(var(--primary))";
+const INFO = "hsl(var(--info))";
+const GREY = "hsl(var(--muted-foreground))";
+const PLACE_LINE: Record<Place, { color: string; dash?: string }> = {
+  organic: { color: PRIMARY },
+  mapPack: { color: INFO },
+  grid: { color: GREY },
+  ai: { color: PRIMARY, dash: "6 3" },
+  aiKeyword: { color: INFO, dash: "6 3" },
+  aiOverview: { color: GREY, dash: "6 3" },
+};
 const KIND_WORD: Record<string, string> = { patch: "Page change", gbp: "Business Profile", citation: "Citation", note: "Note", work: "Work item" };
 
 interface Point {
@@ -67,7 +85,7 @@ export function DidItWork({ data }: { data: MarketOverview }) {
     const that = changes.filter((c) => dayOf(Date.parse(c.at)) === dayOf(t));
     return {
       title: dateWords(t),
-      rows: shown.filter((p) => row[p] != null).map((p) => ({ label: PLACE_LABEL[p], value: `${row[p]}%`, color: PLACE_COLOR[p] })),
+      rows: shown.filter((p) => row[p] != null).map((p) => ({ label: PLACE_LABEL[p], value: `${row[p]}%`, color: PLACE_LINE[p].color })),
       footer: that.length ? `Changed that day: ${that.map((c) => `${KIND_WORD[c.kind] ?? c.kind}: ${c.title}`).join("; ")}` : undefined,
     };
   });
@@ -75,64 +93,65 @@ export function DidItWork({ data }: { data: MarketOverview }) {
   const hi = Math.max(...times);
 
   return (
-    <section aria-labelledby="mk-did" className="space-y-3">
-      <div className="flex flex-wrap items-end justify-between gap-2">
-        <div>
-          <h2 id="mk-did" className="text-base font-semibold">Did it work?</h2>
-          <p className="text-sm text-muted-foreground">Each place's readings over time, with the changes made marked on the line. Whether a change worked is judged on What worked.</p>
-        </div>
-        {markets.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2">
-          <RangeButtons options={options} value={range} onChange={setRange} label="Did it work: how far back" />
-          <label className="flex min-w-0 max-w-full items-center gap-2 text-xs text-muted-foreground">
-            Market
-            <select className="h-8 min-w-0 max-w-[16rem] rounded-md border border-input bg-card px-2 text-sm text-foreground" value={id} onChange={(e) => setPick(e.target.value)}>
+    <Section
+      title="Did it work?"
+      description="Each place's readings over time, with the changes made marked on the line. Whether a change worked is judged on What worked."
+      actions={
+        markets.length > 0 ? (
+          <>
+            <RangeButtons options={options} value={range} onChange={setRange} label="Did it work: how far back" />
+            <Select size="sm" aria-label="Market" value={id} onChange={(e) => setPick(e.target.value)} className="max-w-[16rem]">
               {markets.map((m) => (
                 <option key={m.id} value={m.id}>
                   {marketTitle(m)}
                 </option>
               ))}
-            </select>
-          </label>
-          </div>
-        )}
-      </div>
+            </Select>
+          </>
+        ) : undefined
+      }
+    >
       {!market || points.length === 0 ? (
-        <Card className="p-6 text-sm text-muted-foreground">No readings for this market yet, so there is no line to draw.</Card>
+        <EmptyState icon={LineChartIcon} compact title="No readings for this market yet" description="There is no line to draw until a check has read it." />
       ) : (
         <Card className="space-y-4 p-4">
-          <div {...touch.containerProps} className="h-64 w-full min-w-0 touch-pan-y" role="img" aria-label={`${marketTitle(market)}: visibility of each place over time, with ${changes.length} change${changes.length === 1 ? "" : "s"} marked. Use the arrow keys to read each reading.`}>
-            <ResponsiveContainer width="100%" height="100%">
+          <div {...touch.containerProps} className="w-full min-w-0 touch-pan-y" role="img" aria-label={`${marketTitle(market)}: visibility of each place over time, with ${changes.length} change${changes.length === 1 ? "" : "s"} marked. Use the arrow keys to read each reading.`}>
+            <ResponsiveContainer width="100%" height={CHART_H.section}>
               <LineChart data={points} margin={{ top: 8, right: 12, bottom: 0, left: 0 }} accessibilityLayer>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                <XAxis dataKey="t" type="number" scale="time" domain={[lo, hi === lo ? lo + 86_400_000 : hi]} tickFormatter={(t: number) => fmtDay(new Date(t).toISOString())} tick={{ fontSize: 11 }} />
+                <XAxis dataKey="t" type="number" scale="time" domain={[lo, hi === lo ? lo + 86_400_000 : hi]} tickFormatter={(t: number) => fmtDate(t).slice(0, -5)} tick={{ fontSize: 11 }} />
                 <YAxis domain={[0, 100]} tickFormatter={(v: number) => `${v}%`} tick={{ fontSize: 11 }} width={40} />
-                <Tooltip content={tipContent} active={touch.tooltipActive} cursor={{ stroke: "hsl(var(--muted-foreground))", strokeDasharray: "3 3" }} isAnimationActive={false} />
+                <Tooltip content={tipContent} active={touch.tooltipActive} cursor={{ stroke: GREY, strokeDasharray: "3 3" }} isAnimationActive={false} />
                 {changes.map((c, i) => (
-                  <ReferenceLine key={`${c.at}-${i}`} x={Date.parse(c.at)} stroke="#94a3b8" strokeDasharray="4 3" />
+                  <ReferenceLine key={`${c.at}-${i}`} x={Date.parse(c.at)} stroke={GREY} strokeOpacity={0.5} strokeDasharray="4 3" />
                 ))}
                 {present.map((p) => (
-                  <Line key={p} type="monotone" dataKey={p} name={p} stroke={PLACE_COLOR[p]} strokeWidth={2} dot={{ r: 3 }} activeDot={{ r: 5 }} connectNulls isAnimationActive={false} hide={hidden.includes(p)} />
+                  <Line key={p} type="monotone" dataKey={p} name={p} stroke={PLACE_LINE[p].color} strokeDasharray={PLACE_LINE[p].dash} strokeWidth={2} dot={{ r: 3 }} activeDot={{ r: 5 }} connectNulls isAnimationActive={false} hide={hidden.includes(p)} />
                 ))}
               </LineChart>
             </ResponsiveContainer>
           </div>
           <ChartLegend
             className="justify-center"
-            items={present.map((p) => ({ key: p, label: PLACE_LABEL[p], hidden: hidden.includes(p), swatch: <span className="inline-block h-0.5 w-4 rounded" style={{ background: PLACE_COLOR[p] }} aria-hidden /> }))}
+            items={present.map((p) => ({
+              key: p,
+              label: PLACE_LABEL[p],
+              hidden: hidden.includes(p),
+              swatch: <span className="inline-block w-4 border-t-2" style={{ borderColor: PLACE_LINE[p].color, borderStyle: PLACE_LINE[p].dash ? "dashed" : "solid" }} aria-hidden />,
+            }))}
             onToggle={(k) => setHidden((h) => toggleSeries(h, k, present))}
           />
-          <div>
-            <h3 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Changes marked (dashed lines)</h3>
+          <div className="space-y-2 border-t pt-3">
+            <h3 className="text-sm font-semibold">Changes marked (dashed vertical lines)</h3>
             {changes.length === 0 ? (
               <p className="text-xs text-muted-foreground">Nothing has been changed for this market yet.</p>
             ) : (
-              <ul className="space-y-1.5">
+              <ul className="space-y-2">
                 {changes.map((c, i) => (
-                  <li key={`${c.at}-${i}`} className={cn("flex flex-wrap items-baseline gap-x-2 text-xs")}>
-                    <span className="w-14 shrink-0 text-muted-foreground">{fmtDay(c.at)}</span>
-                    <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">{KIND_WORD[c.kind] ?? c.kind}</span>
-                    <span className="min-w-0 flex-1">{c.title}</span>
+                  <li key={`${c.at}-${i}`} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+                    <span className="w-24 shrink-0 text-xs tabular-nums text-muted-foreground">{fmtDate(c.at)}</span>
+                    <Chip variant="neutral">{KIND_WORD[c.kind] ?? c.kind}</Chip>
+                    <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{c.title}</span>
                   </li>
                 ))}
               </ul>
@@ -140,6 +159,6 @@ export function DidItWork({ data }: { data: MarketOverview }) {
           </div>
         </Card>
       )}
-    </section>
+    </Section>
   );
 }

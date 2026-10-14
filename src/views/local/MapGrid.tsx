@@ -8,15 +8,24 @@
 
 import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
+import type { ColumnDef } from "@tanstack/react-table";
 import { Loader2, MapPin, RefreshCw } from "lucide-react";
 import { db } from "@/lib/db";
 import { useAppState } from "@/store/appState";
-import { ScrollView } from "@/components/ViewContainer";
-import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
+import { DataTable, type ColumnMetaRL } from "@/components/DataTable";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { ConfirmCost } from "@/components/ui/confirm-cost";
+import { Field, Select } from "@/components/ui/field";
+import { Note } from "@/components/ui/note";
+import { PhoneCards } from "@/components/ui/phone-cards";
+import { Section } from "@/components/ui/section";
+import { StatCard, StatGrid } from "@/components/ui/stat-card";
+import { TableFrame } from "@/components/ui/table-frame";
+import { Toolbar } from "@/components/ui/toolbar";
 import { PinMap, type PinMarker } from "@/components/PinMap";
-import { gridPlan, gridScan, gridScans, gridStart, type GridPlan, type GridScanDetail, type GridScanRow } from "@/lib/grid/client";
+import { gridPlan, gridScan, gridScans, gridStart, type GridLeader, type GridPlan, type GridScanDetail, type GridScanRow } from "@/lib/grid/client";
 import { GRID_SIZES, gridSpanMiles, normalizeGrid, scanCost, type GridConfig } from "@/lib/grid/geometry";
 import { GRID_CADENCES, GRID_CADENCE_LABEL, gridCadenceOf, gridMonthlyCost, gridSchedule, withGridSchedule, type GridCadence } from "@/lib/grid/schedule";
 import { BAND_COLOR, changeBetween, deltaOf, metricsOver, rankBand, rankIn, sameGrid, type GridMetrics, type ScanPoint } from "@/lib/grid/metrics";
@@ -24,34 +33,36 @@ import { confirmedHome } from "@/lib/serp/point";
 import { rosterKey } from "@/lib/rank/types";
 import { cn } from "@/lib/utils";
 import { footprintFor } from "@/lib/market/competitorMap";
+import type { CompetitorMap } from "@/lib/market/types";
 import { useCompetitorMap } from "@/lib/market/useCompetitorMap";
-import { CompetitorChips } from "@/views/market/Chips";
+import { serviceLabel } from "@/views/market/format";
+import { useMediaQuery } from "@/lib/useMediaQuery";
+import { COL_W, MAP_H, TABLE_MEDIA } from "@/lib/ui/sizes";
+import { fmtDate, fmtMoney } from "@/lib/ui/format";
 import { Tip } from "@/components/charts/BarTip";
 import { ChartTooltipBox, FloatingTooltip } from "@/components/charts/ChartTooltip";
 import { useChartPointer } from "@/components/charts/useChartPointer";
 import { dateWords, nearestIndex, shareText, toViewX } from "@/lib/charts/chartMath";
 import { whereFromShop } from "@/lib/grid/where";
 
-const money = (n: number) => (n > 0 && n < 0.1 ? `$${n.toFixed(3)}` : `$${n.toFixed(2)}`);
-const when = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 const SPACINGS = [0.5, 1, 2, 3];
+/** The dots that are not a rank band, from the meaning tokens (the rank bands themselves are BAND_COLOR, one place for the dots and the key). */
+const DOT = { good: "hsl(var(--good))", bad: "hsl(var(--bad))", muted: "hsl(var(--muted-foreground))", unknown: "hsl(var(--muted-foreground) / 0.4)" };
 
-/** A change as a signed number, with the direction that is good ("lower" for ranks). */
-function Delta({ v, good, unit = "" }: { v: number | null | undefined; good: "lower" | "higher"; unit?: string }) {
-  if (v == null || v === 0) return <span className="text-[11px] text-muted-foreground">{v === 0 ? "no change" : ""}</span>;
-  const better = good === "lower" ? v < 0 : v > 0;
-  return <span className={cn("text-[11px] font-medium", better ? "text-emerald-600" : "text-rose-600")}>{v > 0 ? "+" : "−"}{Math.abs(v)}{unit} since the scan before</span>;
+/** What a change since the scan before says, in words ("lower" is the good direction for ranks); null when there is none to say. */
+function deltaText(v: number | null | undefined, unit = ""): string | null {
+  if (v == null) return null;
+  if (v === 0) return "no change since the scan before";
+  return `${v > 0 ? "+" : "−"}${Math.abs(v)}${unit} since the scan before`;
+}
+function deltaTone(v: number | null | undefined, good: "lower" | "higher"): "good" | "bad" | "neutral" {
+  if (v == null || v === 0) return "neutral";
+  return (good === "lower" ? v < 0 : v > 0) ? "good" : "bad";
 }
 
-function Card({ label, value, hint, delta, good, unit }: { label: string; value: string; hint: string; delta?: number | null; good: "lower" | "higher"; unit?: string }) {
-  return (
-    <div className="min-w-0 rounded-lg border bg-card p-3">
-      <div className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{label}</div>
-      <div className="mt-0.5 text-2xl font-semibold tabular-nums">{value}</div>
-      <div className="text-[11px] text-muted-foreground">{hint}</div>
-      <Delta v={delta} good={good} unit={unit} />
-    </div>
-  );
+/** One of the four numbers: a StatCard whose number takes a colour only when it moved (and the words say how much). */
+function Metric({ label, value, hint, delta, good, unit }: { label: string; value: string; hint: string; delta?: number | null; good: "lower" | "higher"; unit?: string }) {
+  return <StatCard label={label} value={value} meta={deltaText(delta, unit) ?? hint} tone={deltaTone(delta, good)} title={hint} />;
 }
 
 function Trend({ scans, metric, onPick, picked }: { scans: GridScanRow[]; metric: "shareTop3" | "avgTotalRank"; onPick?: (id: string) => void; picked?: string }) {
@@ -107,7 +118,7 @@ function Trend({ scans, metric, onPick, picked }: { scans: GridScanRow[]; metric
           />
         </FloatingTooltip>
       )}
-      <figcaption className="text-[11px] text-muted-foreground">{name}, {when(pts[0].startedAt)} to {when(pts[pts.length - 1].startedAt)}</figcaption>
+      <figcaption className="text-xs text-muted-foreground">{name}, {fmtDate(pts[0].startedAt)} to {fmtDate(pts[pts.length - 1].startedAt)}</figcaption>
     </figure>
   );
 }
@@ -126,15 +137,16 @@ function ScanProgress({ scan }: { scan: GridScanRow }) {
   const elapsed = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
   const pct = total ? Math.min(100, Math.round((answered / total) * 100)) : 0;
   return (
-    <div role="status" aria-live="polite" className="space-y-1.5 rounded-md border px-3 py-2 text-sm">
+    <Note tone="info">
+      <div className="space-y-1.5">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
         <span className="font-medium">
           Scanning… {answered} of {total} points answered
         </span>
-        <span className="tabular-nums text-xs text-muted-foreground">running for {elapsed}</span>
+        <span className="tabular-nums text-xs">running for {elapsed}</span>
       </div>
       <Tip
-        className="h-2 w-full overflow-hidden rounded-full bg-muted"
+        className="h-2 w-full overflow-hidden rounded-full bg-card"
         role="progressbar"
         aria-valuemin={0}
         aria-valuemax={total}
@@ -144,11 +156,67 @@ function ScanProgress({ scan }: { scan: GridScanRow }) {
       >
         <div className="h-full rounded-full bg-primary transition-[width] duration-500" style={{ width: `${pct}%` }} />
       </Tip>
-      <p className="text-xs text-muted-foreground">
+      <p className="text-xs">
         Google Maps checks usually take 1–5 minutes and sometimes longer. You can leave this page: the scan carries on, even if the server restarts. {failed ? `${failed} point${failed === 1 ? "" : "s"} couldn't be answered so far.` : ""}
       </p>
-    </div>
+      </div>
+    </Note>
   );
+}
+
+/** The columns of "Who owns the map": the business (and, under it, what it competes in), then the three numbers. */
+function leaderColumns(detail: GridScanDetail | null, map: CompetitorMap | null): ColumnDef<GridLeader, unknown>[] {
+  const lines = (l: GridLeader) =>
+    (footprintFor(map, { domain: l.domain ?? detail?.businesses[l.key]?.domain, cid: l.key, name: l.name })?.tags ?? []).map((t) => `${serviceLabel(t.service)} · ${t.text}`);
+  return [
+    {
+      id: "name",
+      header: "Business",
+      size: COL_W.primary,
+      accessorFn: (l) => l.name,
+      cell: ({ row }) => {
+        const all = lines(row.original);
+        const sub = all.slice(0, 2).join(" · ") + (all.length > 2 ? ` · +${all.length - 2} more` : "");
+        return (
+          <div className="min-w-0">
+            <div className="truncate font-medium" title={row.original.name}>
+              {row.original.name}
+            </div>
+            {sub && (
+              <div className="truncate text-xs text-muted-foreground" title={all.join("\n")}>
+                {sub}
+              </div>
+            )}
+          </div>
+        );
+      },
+      meta: { label: "Business" } satisfies ColumnMetaRL,
+    },
+    {
+      id: "top3",
+      header: "Top 3",
+      size: COL_W.number,
+      accessorFn: (l) => l.shareTop3 ?? -1,
+      cell: ({ row }) => (row.original.shareTop3 != null ? `${row.original.shareTop3}%` : "—"),
+      meta: { label: "Share of the top 3", align: "right", exportValue: (l: GridLeader) => l.shareTop3 ?? undefined } satisfies ColumnMetaRL,
+    },
+    {
+      id: "found",
+      header: "Found at",
+      size: COL_W.number,
+      accessorFn: (l) => l.foundAt ?? -1,
+      cell: ({ row }) => (row.original.foundAt != null ? `${row.original.foundAt}%` : "—"),
+      meta: { label: "Found at (share of points)", align: "right", exportValue: (l: GridLeader) => l.foundAt ?? undefined } satisfies ColumnMetaRL,
+    },
+    {
+      id: "total",
+      header: "Avg total rank",
+      size: COL_W.status,
+      accessorFn: (l) => l.avgTotalRank ?? 999,
+      cell: ({ row }) => (row.original.avgTotalRank != null ? String(row.original.avgTotalRank) : "—"),
+      meta: { label: "Average total rank", align: "right", exportValue: (l: GridLeader) => l.avgTotalRank ?? undefined } satisfies ColumnMetaRL,
+    },
+  ];
 }
 
 export function MapGrid() {
@@ -166,7 +234,7 @@ export function MapGrid() {
   const [view, setViewKey] = React.useState("you");
   const [picked, setPicked] = React.useState<string | null>(null);
   const [plan, setPlan] = React.useState<GridPlan | null>(null);
-  const [confirm, setConfirm] = React.useState<null | "scan" | GridCadence>(null);
+  const [confirm, setConfirm] = React.useState<null | GridCadence>(null);
   // A bigger grid raises the cost of every scheduled scan: it asks first (a size change while no keyword is on a schedule saves at once).
   const [sizeAsk, setSizeAsk] = React.useState<GridConfig["size"] | null>(null);
   const [busy, setBusy] = React.useState(false);
@@ -274,13 +342,13 @@ export function MapGrid() {
       const r = rk(p);
       const c = ch?.get(`${p.row}:${p.col}`);
       let text = p.suspect ? "!" : r == null ? "–" : String(r);
-      let color = p.suspect ? "#64748b" : BAND_COLOR[rankBand(r)];
+      let color = p.suspect ? DOT.muted : BAND_COLOR[rankBand(r)];
       if (ch) {
-        if (!c) (text = "?"), (color = "#cbd5e1");
-        else if (c.arrived) (text = "new"), (color = "#16a34a");
-        else if (c.gone) (text = "lost"), (color = "#dc2626");
-        else if (c.change == null) (text = "–"), (color = "#94a3b8");
-        else (text = c.change === 0 ? "=" : `${c.change < 0 ? "▲" : "▼"}${Math.abs(c.change)}`), (color = c.change === 0 ? "#94a3b8" : c.change < 0 ? "#16a34a" : "#dc2626");
+        if (!c) (text = "?"), (color = DOT.unknown);
+        else if (c.arrived) (text = "new"), (color = DOT.good);
+        else if (c.gone) (text = "lost"), (color = DOT.bad);
+        else if (c.change == null) (text = "–"), (color = DOT.muted);
+        else (text = c.change === 0 ? "=" : `${c.change < 0 ? "▲" : "▼"}${Math.abs(c.change)}`), (color = c.change === 0 ? DOT.muted : c.change < 0 ? DOT.good : DOT.bad);
       }
       // The rank there, where it is from the shop and who holds #1 there (the dot's tooltip; a click lists the point's top 10).
       const where = whereFromShop(p.row, p.col, detail?.scan.size ?? cfg.size, detail?.scan.spacingMiles ?? cfg.spacingMiles);
@@ -291,6 +359,10 @@ export function MapGrid() {
       return { id: `${p.row}:${p.col}`, lat: p.lat, lng: p.lng, kind: "dot" as const, text, color, size: 36, ring: p.row === mid0 && p.col === mid0, label };
     });
   }, [detail, cmpDetail, view, cfg.size]);
+
+  const wide = useMediaQuery(TABLE_MEDIA);
+  const topLeaders = React.useMemo(() => (detail?.leaders ?? []).slice(0, 8), [detail]);
+  const leaderCols = React.useMemo(() => leaderColumns(detail, competitorMap), [detail, competitorMap]);
 
   async function saveGrid(patch: Partial<GridConfig>) {
     if (!project) return;
@@ -308,7 +380,6 @@ export function MapGrid() {
     setError("");
     try {
       await gridStart(projectId, [keyword], { size: cfg.size, spacingMiles: cfg.spacingMiles, zoom: cfg.zoom });
-      setConfirm(null);
       setTick((n) => n + 1);
     } catch (e) {
       setError(/pin first/i.test(String(e)) ? "The server hasn't received the confirmed pin yet: try again in a few seconds." : e instanceof Error ? e.message : String(e));
@@ -357,184 +428,218 @@ export function MapGrid() {
   const newest = finished[0];
 
   return (
-    <ScrollView>
-      <PageHeader title="Local" subtitle="Where your shop shows up on Google Maps, point by point around it." />
-      <div className="space-y-4 pb-6">
-        <section className="flex flex-wrap items-end gap-x-3 gap-y-2 rounded-xl border bg-card p-3 shadow-soft" aria-label="Scan settings">
-          <label className="flex min-w-0 flex-col gap-0.5 text-xs text-muted-foreground">
-            Keyword
-            <select value={keyword} onChange={(e) => (setKeyword(e.target.value), setConfirm(null), setScans(null))} className="h-9 max-w-[16rem] rounded-md border bg-background px-2 text-sm text-foreground">
-              {kws.map((k) => (
-                <option key={k.id} value={k.query}>{k.query}</option>
-              ))}
-            </select>
-          </label>
-          <label className="flex flex-col gap-0.5 text-xs text-muted-foreground">
-            Grid
-            <select
+    <div className="space-y-6">
+      <Toolbar
+        className="items-end"
+        left={
+          <>
+            <Field label="Keyword">
+              <Select value={keyword} onChange={(e) => (setKeyword(e.target.value), setConfirm(null), setScans(null))} className="max-w-[16rem]">
+                {kws.map((k) => (
+                  <option key={k.id} value={k.query}>
+                    {k.query}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            {finished.length > 0 && (
+              <Field label="Scan">
+                <Select value={sel} onChange={(e) => setSel(e.target.value)}>
+                  {finished.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {fmtDate(s.startedAt)}
+                      {s.baseline ? " (baseline)" : ""} · {s.metrics?.shareTop3 ?? "–"}% in the top 3
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            )}
+            {comparable.length > 0 && (
+              <Field label="Compare with">
+                <Select value={cmp} onChange={(e) => setCmp(e.target.value)}>
+                  <option value="">Nothing</option>
+                  {comparable.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {fmtDate(s.startedAt)}
+                      {s.baseline ? " (baseline)" : ""}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            )}
+          </>
+        }
+        right={
+          running ? (
+            <Button disabled>
+              <Loader2 className="animate-spin" aria-hidden /> Scanning…
+            </Button>
+          ) : (
+            <ConfirmCost label="Scan now" cost={`about ${fmtMoney(cost.perKeywordUsd)}`} icon={<RefreshCw aria-hidden />} busy={busy} onConfirm={scanNow} />
+          )
+        }
+      />
+
+      <Card className="space-y-3 p-4" aria-label="Scan settings">
+        <h3 className="text-sm font-semibold">Scan settings</h3>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <Field label="Grid">
+            <Select
               value={cfg.size}
+              className="w-full"
               onChange={(e) => {
                 const next = Number(e.target.value) as GridConfig["size"];
                 setConfirm(null);
                 if (scheduled.length > 0 && scanCost({ ...cfg, size: next }, 1).perKeywordUsd > scanCost(cfg, 1).perKeywordUsd) setSizeAsk(next);
                 else void saveGrid({ size: next });
               }}
-              className="h-9 rounded-md border bg-background px-2 text-sm text-foreground"
             >
               {GRID_SIZES.map((n) => (
-                <option key={n} value={n}>{n} × {n}</option>
+                <option key={n} value={n}>
+                  {n} × {n}
+                </option>
               ))}
-            </select>
-          </label>
-          <label className="flex flex-col gap-0.5 text-xs text-muted-foreground">
-            Miles apart
-            <select value={cfg.spacingMiles} onChange={(e) => (void saveGrid({ spacingMiles: Number(e.target.value) }), setConfirm(null))} className="h-9 rounded-md border bg-background px-2 text-sm text-foreground">
+            </Select>
+          </Field>
+          <Field label="Miles apart">
+            <Select value={cfg.spacingMiles} className="w-full" onChange={(e) => (void saveGrid({ spacingMiles: Number(e.target.value) }), setConfirm(null))}>
               {[...new Set([...SPACINGS, cfg.spacingMiles])].sort((a, b) => a - b).map((n) => (
-                <option key={n} value={n}>{n}</option>
+                <option key={n} value={n}>
+                  {n}
+                </option>
               ))}
-            </select>
-          </label>
-          {finished.length > 0 && (
-            <label className="flex flex-col gap-0.5 text-xs text-muted-foreground">
-              Scan
-              <select value={sel} onChange={(e) => setSel(e.target.value)} className="h-9 rounded-md border bg-background px-2 text-sm text-foreground">
-                {finished.map((s) => (
-                  <option key={s.id} value={s.id}>{when(s.startedAt)}{s.baseline ? " (baseline)" : ""} · {s.metrics?.shareTop3 ?? "–"}% in the top 3</option>
-                ))}
-              </select>
-            </label>
-          )}
-          {comparable.length > 0 && (
-            <label className="flex flex-col gap-0.5 text-xs text-muted-foreground">
-              Compare with
-              <select value={cmp} onChange={(e) => setCmp(e.target.value)} className="h-9 rounded-md border bg-background px-2 text-sm text-foreground">
-                <option value="">Nothing</option>
-                {comparable.map((s) => (
-                  <option key={s.id} value={s.id}>{when(s.startedAt)}{s.baseline ? " (baseline)" : ""}</option>
-                ))}
-              </select>
-            </label>
-          )}
-          <div className="flex flex-wrap items-center gap-2">
-            {confirm === "scan" ? (
+            </Select>
+          </Field>
+          <Field label="Scan this keyword on a schedule">
+            <Select
+              value={cadenceNow ?? ""}
+              className="w-full"
+              onChange={(e) => {
+                const next = (e.target.value || null) as GridCadence | null;
+                // More often costs more: it asks first. Less often, or off, saves at once.
+                if (next && monthlyAt(next) > monthlyAt(cadenceNow) + 1e-9) setConfirm(next);
+                else void saveCadence(keyword, next);
+              }}
+            >
+              <option value="">Off (by hand only)</option>
+              {GRID_CADENCES.map((c) => (
+                <option key={c} value={c}>
+                  {GRID_CADENCE_LABEL[c]} · about {fmtMoney(monthlyAt(c))} a month
+                </option>
+              ))}
+            </Select>
+          </Field>
+        </div>
+        {/* A bigger grid or a more frequent schedule raises the monthly cost: the Select above is the first click, this is the second. */}
+        {sizeAsk && (
+          <Note
+            tone="warning"
+            actions={
               <>
-                <Button size="sm" disabled={busy} onClick={() => void scanNow()}>
-                  {busy && <Loader2 className="mr-1 h-4 w-4 animate-spin" aria-hidden />} Yes, scan for {money(cost.perKeywordUsd)}
+                <Button size="sm" onClick={() => (void saveGrid({ size: sizeAsk }), setSizeAsk(null))}>
+                  Yes, use {sizeAsk} × {sizeAsk} · about {fmtMoney(gridMonthlyCost({ ...cfg, size: sizeAsk }, scheduled).usd)} a month, was {fmtMoney(gridMonthlyCost(cfg, scheduled).usd)}
                 </Button>
-                <Button size="sm" variant="ghost" onClick={() => setConfirm(null)}>Cancel</Button>
+                <Button size="sm" variant="ghost" onClick={() => setSizeAsk(null)}>
+                  Cancel
+                </Button>
               </>
-            ) : (
-              <Button size="sm" disabled={busy || running} onClick={() => setConfirm("scan")}>
-                {running ? <Loader2 className="mr-1 h-4 w-4 animate-spin" aria-hidden /> : <RefreshCw className="mr-1 h-4 w-4" aria-hidden />} {running ? "Scanning…" : `Scan now · ${money(cost.perKeywordUsd)}`}
-              </Button>
-            )}
-          </div>
-          {sizeAsk && (
-            <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 text-sm" role="alert">
-              <span>
-                {sizeAsk} × {sizeAsk} costs {money(scanCost({ ...cfg, size: sizeAsk }, 1).perKeywordUsd)} a scan, and {scheduled.length} keyword{scheduled.length === 1 ? " is" : "s are"} scanned on a schedule: about {money(gridMonthlyCost({ ...cfg, size: sizeAsk }, scheduled).usd)} a month (now {money(gridMonthlyCost(cfg, scheduled).usd)}).
-              </span>
-              <Button size="sm" onClick={() => (void saveGrid({ size: sizeAsk }), setSizeAsk(null))}>Yes, use {sizeAsk} × {sizeAsk}</Button>
-              <Button size="sm" variant="ghost" onClick={() => setSizeAsk(null)}>Cancel</Button>
-            </div>
-          )}
-          <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-            {confirm && confirm !== "scan" ? (
+            }
+          >
+            {sizeAsk} × {sizeAsk} costs {fmtMoney(scanCost({ ...cfg, size: sizeAsk }, 1).perKeywordUsd)} a scan, and {scheduled.length} keyword{scheduled.length === 1 ? " is" : "s are"} scanned on a schedule.
+          </Note>
+        )}
+        {confirm && (
+          <Note
+            tone="warning"
+            actions={
               <>
-                <span>
-                  Scan “{keyword}” {GRID_CADENCE_LABEL[confirm].toLowerCase()} for about {money(monthlyAt(confirm))} a month?
-                </span>
-                <Button size="sm" onClick={() => (void saveCadence(keyword, confirm), setConfirm(null))}>Yes, switch it on</Button>
-                <Button size="sm" variant="ghost" onClick={() => setConfirm(null)}>Cancel</Button>
+                <Button size="sm" onClick={() => (void saveCadence(keyword, confirm), setConfirm(null))}>
+                  Yes, switch it on · about {fmtMoney(monthlyAt(confirm))} a month, was {fmtMoney(monthlyAt(cadenceNow))}
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setConfirm(null)}>
+                  Cancel
+                </Button>
               </>
-            ) : (
-              <label className="flex flex-wrap items-center gap-1.5">
-                Scan this keyword on a schedule
-                <select
-                  value={cadenceNow ?? ""}
-                  onChange={(e) => {
-                    const next = (e.target.value || null) as GridCadence | null;
-                    // More often costs more: it asks first. Less often, or off, saves at once.
-                    if (next && monthlyAt(next) > monthlyAt(cadenceNow) + 1e-9) setConfirm(next);
-                    else void saveCadence(keyword, next);
-                  }}
-                  className="h-8 rounded-md border bg-background px-2 text-sm text-foreground"
-                  aria-label="How often this keyword is scanned"
-                >
-                  <option value="">Off (by hand only)</option>
-                  {GRID_CADENCES.map((c) => (
-                    <option key={c} value={c}>
-                      {GRID_CADENCE_LABEL[c]} · about {money(monthlyAt(c))} a month
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-          </div>
-          <p className="w-full text-xs text-muted-foreground">
-            {cfg.size * cfg.size} points {cfg.spacingMiles} mile{cfg.spacingMiles === 1 ? "" : "s"} apart cover {gridSpanMiles(cfg)} × {gridSpanMiles(cfg)} miles around your shop ({cfg.size * cfg.size} Google Maps checks, {money(cost.perKeywordUsd)} a scan, a few minutes). A scan only starts when you press the button
-            {cadenceNow ? `, or ${GRID_CADENCE_LABEL[cadenceNow].toLowerCase()} for this keyword` : ""}. The same setting is on SERP Tracker → Tracking setup.
-          </p>
-        </section>
+            }
+          >
+            Scan “{keyword}” {GRID_CADENCE_LABEL[confirm].toLowerCase()}?
+          </Note>
+        )}
+        <p className="text-xs text-muted-foreground">
+          {cfg.size * cfg.size} points {cfg.spacingMiles} mile{cfg.spacingMiles === 1 ? "" : "s"} apart cover {gridSpanMiles(cfg)} × {gridSpanMiles(cfg)} miles around your shop ({cfg.size * cfg.size} Google Maps checks, {fmtMoney(cost.perKeywordUsd)} a scan, a few minutes). A scan only starts when you press the button
+          {cadenceNow ? `, or ${GRID_CADENCE_LABEL[cadenceNow].toLowerCase()} for this keyword` : ""}. The same setting is on SERP Tracker → Tracking setup.
+        </p>
+      </Card>
 
-        {error && <p role="alert" className="rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-900 dark:border-red-800 dark:bg-red-950 dark:text-red-100">{error}</p>}
-        {runningScan && <ScanProgress scan={runningScan} />}
+      {error && <Note tone="bad">That didn't work. {error}</Note>}
+      {runningScan && <ScanProgress scan={runningScan} />}
 
-        {scans === null ? (
-          <p className="text-sm text-muted-foreground">Reading the scans…</p>
-        ) : !finished.length && !runningScan ? (
-          <EmptyState icon={MapPin} title="Not scanned yet" description={`A scan asks Google Maps for “${keyword}” from ${cfg.size * cfg.size} points around your shop and draws where you rank at each. It costs ${money(cost.perKeywordUsd)} and takes a few minutes. Press “Scan now” above.`} />
-        ) : !detail ? (
-          <p className="text-sm text-muted-foreground">Reading the scan…</p>
-        ) : (
-          <>
-            {detail.scan.status === "running" && <p className="rounded-md border px-3 py-2 text-xs text-muted-foreground">Showing the {detail.points.length} point{detail.points.length === 1 ? "" : "s"} answered so far. The numbers and the dots change as the rest come in.</p>}
-            {detail.scan.status === "partial" && <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100">{detail.scan.error}. Those points are marked “!” and left out of the numbers.</p>}
-            <div className="flex flex-wrap items-center gap-2 text-sm">
-              <label className="flex items-center gap-1.5">
-                Show
-                <select value={view} onChange={(e) => (setViewKey(e.target.value), setPicked(null))} className="h-8 max-w-[14rem] rounded-md border bg-background px-2 text-sm">
+      {scans === null ? (
+        <TableFrame rows={0} loading>{null}</TableFrame>
+      ) : !finished.length && !runningScan ? (
+        <EmptyState icon={MapPin} title="Not scanned yet" description={`A scan asks Google Maps for “${keyword}” from ${cfg.size * cfg.size} points around your shop and draws where you rank at each. It costs ${fmtMoney(cost.perKeywordUsd)} and takes a few minutes. Press “Scan now” above.`} />
+      ) : !detail ? (
+        <TableFrame rows={0} loading>{null}</TableFrame>
+      ) : (
+        <>
+          {detail.scan.status === "running" && <Note tone="info">Showing the {detail.points.length} point{detail.points.length === 1 ? "" : "s"} answered so far. The numbers and the dots change as the rest come in.</Note>}
+          {detail.scan.status === "partial" && <Note tone="warning">{detail.scan.error}. Those points are marked “!” and left out of the numbers.</Note>}
+          <Section
+            title="Your rank around the shop"
+            description={`${showKey ? `${nameOf(showKey)}: where they rank, and where they beat you` : "Your rank at each point"} · scanned ${fmtDate(detail.scan.startedAt)}${changes ? ` · change since ${fmtDate(cmpDetail!.scan.startedAt)}` : ""}`}
+            actions={
+              <Field label="Show">
+                <Select value={view} onChange={(e) => (setViewKey(e.target.value), setPicked(null))} className="max-w-[14rem]">
                   <option value="you">You</option>
                   {leaders.filter((l) => l.key !== ownKey).slice(0, 12).map((l) => (
-                    <option key={l.key} value={l.key}>{l.name}</option>
+                    <option key={l.key} value={l.key}>
+                      {l.name}
+                    </option>
                   ))}
-                </select>
-              </label>
-              <span className="text-xs text-muted-foreground">{showKey ? `${nameOf(showKey)}: where they rank, and where they beat you` : "Your rank at each point"} · scanned {when(detail.scan.startedAt)}{changes ? ` · change since ${when(cmpDetail!.scan.startedAt)}` : ""}</span>
-            </div>
-            <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
-              <Card label="Average rank" value={showMetrics?.avgRank != null ? String(showMetrics.avgRank) : "—"} hint="where it was found (1 is best)" delta={d?.avgRank} good="lower" />
-              <Card label="Average total rank" value={showMetrics?.avgTotalRank != null ? String(showMetrics.avgTotalRank) : "—"} hint="not found counts as 21" delta={d?.avgTotalRank} good="lower" />
-              <Card label="Share of top 3" value={showMetrics?.shareTop3 != null ? `${showMetrics.shareTop3}%` : "—"} hint="of the points, ranked 1–3" delta={d?.shareTop3} good="higher" unit=" pts" />
-              <Card label="Found at" value={showMetrics?.foundAt != null ? `${showMetrics.foundAt}%` : "—"} hint="of the points, in the top 20" delta={d?.foundAt} good="higher" unit=" pts" />
-            </div>
+                </Select>
+              </Field>
+            }
+          >
+            <StatGrid cols={4}>
+              <Metric label="Average rank" value={showMetrics?.avgRank != null ? String(showMetrics.avgRank) : "—"} hint="where it was found (1 is best)" delta={d?.avgRank} good="lower" />
+              <Metric label="Average total rank" value={showMetrics?.avgTotalRank != null ? String(showMetrics.avgTotalRank) : "—"} hint="not found counts as 21" delta={d?.avgTotalRank} good="lower" />
+              <Metric label="Share of top 3" value={showMetrics?.shareTop3 != null ? `${showMetrics.shareTop3}%` : "—"} hint="of the points, ranked 1–3" delta={d?.shareTop3} good="higher" unit=" pts" />
+              <Metric label="Found at" value={showMetrics?.foundAt != null ? `${showMetrics.foundAt}%` : "—"} hint="of the points, in the top 20" delta={d?.foundAt} good="higher" unit=" pts" />
+            </StatGrid>
 
-            <div className="space-y-2">
-              <PinMap center={detail.scan.center} zoom={12} height={380} fitKey={`${detail.scan.id}`} markers={markers} onPick={(id) => setPicked(id)} label={`Map grid for ${keyword}: your rank from each of ${points.length} points around the shop`} />
-              <ul className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground" aria-label="Colour key">
-                {[
-                  ["#16a34a", "1–3"],
-                  ["#eab308", "4–10"],
-                  ["#f97316", "11–20"],
-                  ["#94a3b8", "not in the top 20"],
-                ].map(([c, t]) => (
-                  <li key={t} className="flex items-center gap-1"><span className="inline-block h-3 w-3 rounded-full" style={{ background: c }} />{t}</li>
-                ))}
-                <li className="flex items-center gap-1"><span className="inline-block h-3 w-3 rounded-full border-2 border-red-600" />the shop</li>
-              </ul>
-              <div className="min-h-[3rem] rounded-md border bg-card p-3 text-sm" aria-live="polite">
-                {pickedPoint ? (
-                  <>
-                    <div className="text-xs text-muted-foreground">{offset(pickedPoint)}</div>
-                    {pickedPoint.suspect ? (
-                      <p>This point's check failed ({pickedPoint.suspect}); it is left out of the numbers.</p>
-                    ) : (
-                      <>
+            <PinMap center={detail.scan.center} zoom={12} height={MAP_H.section} fitKey={`${detail.scan.id}`} markers={markers} onPick={(id) => setPicked(id)} label={`Map grid for ${keyword}: your rank from each of ${points.length} points around the shop`} />
+            <ul className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground" aria-label="Colour key">
+              {(
+                [
+                  [BAND_COLOR.top3, "1–3"],
+                  [BAND_COLOR.top10, "4–10"],
+                  [BAND_COLOR.top20, "11–20"],
+                  [BAND_COLOR.none, "not in the top 20"],
+                ] as const
+              ).map(([c, t]) => (
+                <li key={t} className="flex items-center gap-1">
+                  <span className="inline-block h-3 w-3 rounded-full" style={{ background: c }} />
+                  {t}
+                </li>
+              ))}
+              <li className="flex items-center gap-1">
+                <span className="inline-block h-3 w-3 rounded-full border-2 border-bad" />
+                the shop
+              </li>
+            </ul>
+            <Card className="min-h-12 p-4 text-sm" aria-live="polite">
+              {pickedPoint ? (
+                <>
+                  <div className="text-xs text-muted-foreground">{offset(pickedPoint)}</div>
+                  {pickedPoint.suspect ? (
+                    <p>This point's check failed ({pickedPoint.suspect}); it is left out of the numbers.</p>
+                  ) : (
+                    <>
                       <p className="text-xs font-medium">The top 10 from here</p>
                       <ol className="mt-1 space-y-0.5 text-sm">
                         {pickedPoint.top.slice(0, 10).map((k, i) =>
                           k ? (
-                            <li key={`${k}-${i}`} className={cn("flex gap-2", pickedPoint.rank === i + 1 && "font-semibold text-emerald-700 dark:text-emerald-300", showKey === k && "font-semibold")}>
+                            <li key={`${k}-${i}`} className={cn("flex gap-2", pickedPoint.rank === i + 1 && "font-semibold text-good", showKey === k && "font-semibold")}>
                               <span className="w-7 shrink-0 tabular-nums text-muted-foreground">#{i + 1}</span>
                               <span className="min-w-0 [overflow-wrap:anywhere]">{pickedPoint.rank === i + 1 ? "you" : nameOf(k)}</span>
                             </li>
@@ -545,48 +650,60 @@ export function MapGrid() {
                         {pickedPoint.rank != null && pickedPoint.rank > 10 ? `You are #${pickedPoint.rank} here.` : pickedPoint.rank == null ? "You are not in the top 20 here." : ""}
                         {showKey && rankIn(pickedPoint.top, showKey) != null ? ` ${nameOf(showKey)} is #${rankIn(pickedPoint.top, showKey)}.` : ""}
                       </p>
-                      </>
-                    )}
-                  </>
-                ) : (
-                  <p className="text-muted-foreground">Point at a dot for its rank, where it is and who is #1 there; tap or click it for the top 10 from that spot.</p>
-                )}
-              </div>
-            </div>
+                    </>
+                  )}
+                </>
+              ) : (
+                <p className="text-muted-foreground">Point at a dot for its rank, where it is and who is #1 there; tap or click it for the top 10 from that spot.</p>
+              )}
+            </Card>
+          </Section>
 
-            <section className="rounded-xl border bg-card p-4 shadow-soft" aria-labelledby="grid-owns">
-              <h3 id="grid-owns" className="font-semibold leading-tight">Who owns the map</h3>
-              <p className="mt-0.5 text-xs text-muted-foreground">Businesses by their share of the top 3 over the {detail.metrics.points} points of this scan. Tap one to see where they rank.</p>
-              <div className="relative mt-2 max-w-full overflow-x-auto rounded-md border">
-                <table className="w-full min-w-[26rem] text-sm">
-                  <thead className="bg-muted text-left text-[11px] uppercase tracking-wide text-muted-foreground">
-                    <tr><th className="px-2 py-1.5 font-medium">Business</th><th className="px-2 py-1.5 text-right font-medium">Top 3</th><th className="px-2 py-1.5 text-right font-medium">Found at</th><th className="px-2 py-1.5 text-right font-medium">Avg total rank</th></tr>
-                  </thead>
-                  <tbody>
-                    {leaders.slice(0, 8).map((l) => (
-                      <tr key={l.key} className={cn("border-t", showKey === l.key && "bg-primary/5")}>
-                        <td className="px-2 py-1.5"><button type="button" onClick={() => setViewKey(l.key)} className="rounded text-left [overflow-wrap:anywhere] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{l.name}</button><CompetitorChips tags={footprintFor(competitorMap, { domain: l.domain ?? detail.businesses[l.key]?.domain, cid: l.key, name: l.name })?.tags} max={3} className="mt-0.5" /></td>
-                        <td className="px-2 py-1.5 text-right tabular-nums">{l.shareTop3}%</td>
-                        <td className="px-2 py-1.5 text-right tabular-nums">{l.foundAt}%</td>
-                        <td className="px-2 py-1.5 text-right tabular-nums">{l.avgTotalRank}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </section>
+          <Section title="Who owns the map" description={`Businesses by their share of the top 3 over the ${detail.metrics.points} points of this scan. Click one to see where they rank.`}>
+            {wide ? (
+              <TableFrame rows={topLeaders.length} density="twoLine" empty={{ icon: MapPin, title: "No businesses found", description: "No business showed up in the top 3 at any point." }}>
+                <DataTable<GridLeader>
+                  data={topLeaders}
+                  columns={leaderCols}
+                  getRowId={(l) => l.key}
+                  searchText={(l) => l.name}
+                  searchPlaceholder="Search businesses…"
+                  exportName="ranklens-who-owns-the-map"
+                  density="twoLine"
+                  highlightRowId={showKey}
+                  onRowClick={(l) => setViewKey(l.key)}
+                />
+              </TableFrame>
+            ) : (
+              <PhoneCards
+                rows={topLeaders}
+                getId={(l) => l.key}
+                title={(l) => <span className="block truncate font-medium">{l.name}</span>}
+                stats={(l) => [
+                  { label: "Top 3", value: l.shareTop3 != null ? `${l.shareTop3}%` : "—" },
+                  { label: "Found at", value: l.foundAt != null ? `${l.foundAt}%` : "—" },
+                  { label: "Avg total rank", value: l.avgTotalRank != null ? String(l.avgTotalRank) : "—" },
+                ]}
+                onOpen={(l) => setViewKey(l.key)}
+                openLabel="Show where they rank"
+              />
+            )}
+          </Section>
 
-            <section className="rounded-xl border bg-card p-4 shadow-soft" aria-labelledby="grid-trend">
-              <h3 id="grid-trend" className="font-semibold leading-tight">How it has moved</h3>
-              <div className="mt-2 grid gap-4 sm:grid-cols-2">
+          <Section title="How it has moved">
+            <Card className="space-y-3 p-4">
+              <div className="grid gap-4 sm:grid-cols-2">
                 <Trend scans={finished} metric="shareTop3" onPick={(id) => (setSel(id), setPicked(null))} picked={sel} />
                 <Trend scans={finished} metric="avgTotalRank" onPick={(id) => (setSel(id), setPicked(null))} picked={sel} />
               </div>
-              <p className="mt-2 text-[11px] text-muted-foreground">Source: Google Maps checks from {detail.scan.size * detail.scan.size} points, {when(detail.scan.startedAt)}{newest && newest.id !== detail.scan.id ? ` (the newest scan is ${when(newest.startedAt)})` : ""}. Cost of this scan {money(detail.scan.costUsd)}.</p>
-            </section>
-          </>
-        )}
-      </div>
-    </ScrollView>
+              <p className="text-xs text-muted-foreground">
+                Source: Google Maps checks from {detail.scan.size * detail.scan.size} points, {fmtDate(detail.scan.startedAt)}
+                {newest && newest.id !== detail.scan.id ? ` (the newest scan is ${fmtDate(newest.startedAt)})` : ""}. Cost of this scan {fmtMoney(detail.scan.costUsd)}.
+              </p>
+            </Card>
+          </Section>
+        </>
+      )}
+    </div>
   );
 }

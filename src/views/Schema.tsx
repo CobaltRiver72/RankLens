@@ -13,15 +13,29 @@
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
+import type { ColumnDef } from "@tanstack/react-table";
 import { useLiveQuery } from "dexie-react-hooks";
-import { Globe, RefreshCw, Trash2, ExternalLink, AlertTriangle, Check, Wand2 } from "lucide-react";
+import * as DialogPrimitive from "@radix-ui/react-dialog";
+import { Globe, RefreshCw, Trash2, ExternalLink, AlertTriangle, Check, Wand2, X } from "lucide-react";
 import { db } from "@/lib/db";
 import { useAppState } from "@/store/appState";
 import { ScrollView } from "@/components/ViewContainer";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
+import type { ColumnMetaRL } from "@/components/DataTable";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Chip, chipVariants } from "@/components/ui/chip";
+import { ConfirmCost } from "@/components/ui/confirm-cost";
+import { Field, Select } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Note } from "@/components/ui/note";
+import { Progress } from "@/components/ui/progress";
+import { Section } from "@/components/ui/section";
+import { Sheet, SheetContent } from "@/components/ui/sheet";
+import { COL_W, ICON } from "@/lib/ui/sizes";
+import { fmtDate } from "@/lib/ui/format";
+import { cn, fmtInt } from "@/lib/utils";
 import {
   crawlSite,
   clearSitePages,
@@ -30,16 +44,18 @@ import {
   confirmKinds,
   kindTally,
   type CrawlSummary,
+  type SitePage,
 } from "@/lib/schema/sitePages";
 import { PAGE_KIND_LABEL, type PageKind } from "@/lib/schema/pageKinds";
 import { resolveProjectPlaces, choosePlace, resetPlace, placesForProject, notePlaces, type PlaceRef } from "@/lib/schema/places";
-import { MapPin, ShieldCheck } from "lucide-react";
-import { auditLiveSchema, type AuditReport } from "@/lib/schema/liveAudit";
-import { GeneratePanel } from "@/views/schema/GeneratePanel";
+import { ShieldCheck } from "lucide-react";
+import { auditLiveSchema, type AuditReport, type PageVerdict } from "@/lib/schema/liveAudit";
+import { GeneratePanel, ProblemList } from "@/views/schema/GeneratePanel";
+import { SmallTable } from "@/views/schema/SmallTable";
 import { safeHref } from "@/lib/safeHref";
-import { Tip } from "@/components/charts/BarTip";
 
-const fmtInt = (n: number) => n.toLocaleString();
+/** "1 page", "12 pages". */
+const plural = (n: number, word: string) => `${fmtInt(n)} ${word}${n === 1 ? "" : "s"}`;
 
 export function Schema() {
   const { projectId } = useAppState();
@@ -73,6 +89,12 @@ export function Schema() {
   const done = (pid: string) => setBusyFor((b) => (b === pid ? null : b));
   const [pct, setPct] = React.useState(0);
   const [note, setNote] = React.useState("");
+  const [noteBad, setNoteBad] = React.useState(false);
+  /** The line under the crawl form: what the last job said. `bad` when it failed. */
+  const say = (text: string, bad = false) => {
+    setNote(text);
+    setNoteBad(bad);
+  };
   const [summary, setSummary] = React.useState<CrawlSummary | null>(null);
 
   // The run report belongs to the client it was run for. Without this, switching
@@ -82,6 +104,7 @@ export function Schema() {
   React.useEffect(() => {
     setSummary(null);
     setNote("");
+    setNoteBad(false);
   }, [projectId]);
 
   const rows = React.useMemo(() => {
@@ -90,7 +113,7 @@ export function Schema() {
     return list;
   }, [pages]);
 
-  const [kindFilter, setKindFilter] = React.useState<PageKind | "all" | "unconfirmed">("all");
+  const [kindFilter, setKindFilter] = React.useState<PageKind | "all" | "unconfirmed" | "unclassified">("all");
 
   // Counts per kind, and how many of each a human has agreed to. The second
   // number is the one that matters: an unconfirmed kind is this app's opinion,
@@ -101,6 +124,7 @@ export function Schema() {
   const shown = React.useMemo(() => {
     if (kindFilter === "all") return rows;
     if (kindFilter === "unconfirmed") return rows.filter((p) => !p.kindConfirmed);
+    if (kindFilter === "unclassified") return rows.filter((p) => !p.kind);
     return rows.filter((p) => (p.kind ?? "other") === kindFilter);
   }, [rows, kindFilter]);
 
@@ -116,24 +140,24 @@ export function Schema() {
     if (!projectId || busy) return;
     const pid = projectId;
     setBusyFor(pid);
-    setNote("");
+    say("");
     setPct(0);
     setSummary(null);
     try {
       const res = await crawlSite(pid, site, (p, m) => {
         if (!live(pid)) return;
         setPct(p);
-        setNote(m);
+        say(m);
       });
       if (live(pid)) {
         setSummary(res);
-        setNote(
-          res.error
-            ? res.error
-            : `Found ${fmtInt(res.found)} page${res.found === 1 ? "" : "s"}.` +
-                (res.offSite > 0 ? ` ${fmtInt(res.offSite)} URL(s) pointed off this site and were skipped.` : "") +
-                (res.truncated ? " Stopped at the cap — there may be more." : ""),
-        );
+        if (res.error) say(res.error, true);
+        else
+          say(
+            `Found ${plural(res.found, "page")}.` +
+              (res.offSite > 0 ? ` ${plural(res.offSite, "link")} pointed off this site and ${res.offSite === 1 ? "was" : "were"} skipped.` : "") +
+              (res.truncated ? " Stopped at the limit, so there may be more." : ""),
+          );
       }
       // Written back only when the crawl WORKED — the header's promise. A
       // mistyped address that found nothing used to replace the correct one
@@ -148,8 +172,8 @@ export function Schema() {
       if (!res.error && res.found > 0 && typed && typed !== current?.business?.website) {
         await db.project.update(pid, { business: { ...(current?.business ?? {}), website: typed } });
       }
-    } catch (e) {
-      if (live(pid)) setNote(e instanceof Error ? e.message : String(e));
+    } catch {
+      if (live(pid)) say("The crawl did not finish. Check the address and try again.", true);
     } finally {
       done(pid);
       if (live(pid)) setPct(0);
@@ -185,20 +209,20 @@ export function Schema() {
     if (!projectId || busy) return;
     const pid = projectId;
     setBusyFor(pid);
-    setNote("");
+    say("");
     try {
-      const r = await resolveProjectPlaces(pid, (p, m) => { if (live(pid)) { setPct(p); setNote(m); } });
+      const r = await resolveProjectPlaces(pid, (p, m) => { if (live(pid)) { setPct(p); say(m); } });
       // Service areas are the project's Enrichment rules, not a Client tab
       // field — the note used to send the operator to a box that is not there.
       if (live(pid)) {
-        setNote(
+        say(
           r.asked === 0
-            ? "Nothing to look up — add service-area cities under Enrichment rules on the project menu, or classify some location pages."
+            ? "Nothing to look up. Add service-area cities under Enrichment rules on the project menu, or classify some location pages."
             : `${r.resolved} resolved · ${r.ambiguous} need a choice · ${r.none} not found${r.failed ? ` · ${r.failed} failed` : ""}.`,
         );
       }
-    } catch (e) {
-      if (live(pid)) setNote(String((e as Error)?.message || e));
+    } catch {
+      if (live(pid)) say("The places could not be looked up. Try again in a minute.", true);
     } finally {
       done(pid);
       if (live(pid)) setPct(0);
@@ -212,7 +236,7 @@ export function Schema() {
     if (!projectId || busy) return;
     const pid = projectId;
     setBusyFor(pid);
-    setNote("");
+    say("");
     setReport(null);
     try {
       // The pages that earn money first. Two hundred blog posts can wait, and
@@ -220,22 +244,22 @@ export function Schema() {
       const r = await auditLiveSchema(
         pid,
         { kinds: ["home", "service", "serviceshub", "location", "locindex", "about", "contact"], limit: 40 },
-        (p, m) => { if (live(pid)) { setPct(p); setNote(m); } },
+        (p, m) => { if (live(pid)) { setPct(p); say(m); } },
       );
       if (live(pid)) {
         setReport(r);
         // A scan that stopped early says so FIRST: "12 of 12 clean" over a run
         // that read 12 of 40 is a total failure dressed as a pass.
-        setNote(
+        say(
           r.scanned === 0
-            ? "No pages of those kinds yet — crawl the site and classify some first."
+            ? "No pages of those kinds yet. Crawl the site and classify some first."
             : r.partial
               ? `${r.partial} ${r.clean} of the ${r.scanned} read publish schema with no errors.`
-              : `${r.clean} of ${r.scanned} page(s) publish schema with no errors.`,
+              : `${r.clean} of ${plural(r.scanned, "page")} publish schema with no errors.`,
         );
       }
-    } catch (e) {
-      if (live(pid)) setNote(String((e as Error)?.message || e));
+    } catch {
+      if (live(pid)) say("The live pages could not be checked. Try again in a minute.", true);
     } finally {
       done(pid);
       if (live(pid)) setPct(0);
@@ -245,47 +269,140 @@ export function Schema() {
   async function reguess() {
     if (!projectId || busy) return;
     const r = await reclassify(projectId);
-    setNote(
+    say(
       r.changed === 0
-        ? `Nothing changed. ${fmtInt(r.skipped)} page(s) you confirmed were left alone.`
-        : `Re-guessed ${fmtInt(r.changed)} page(s). ${fmtInt(r.skipped)} you confirmed were left alone.`,
+        ? `Nothing changed. ${plural(r.skipped, "page")} you confirmed ${r.skipped === 1 ? "was" : "were"} left alone.`
+        : `Re-guessed ${plural(r.changed, "page")}. ${fmtInt(r.skipped)} you confirmed ${r.skipped === 1 ? "was" : "were"} left alone.`,
     );
   }
 
   async function acceptAll() {
     if (!projectId || busy) return;
     const n = await confirmKinds(projectId);
-    setNote(`Confirmed ${fmtInt(n)} page kind(s).`);
+    say(`Confirmed ${plural(n, "page kind")}.`);
   }
 
   async function clearAll() {
     if (!projectId) return;
-    if (!window.confirm(`Remove all ${fmtInt(rows.length)} discovered page(s) for this client?`)) return;
     const n = await clearSitePages(projectId);
     setSummary(null);
-    setNote(`Cleared ${fmtInt(n)} page(s).`);
+    say(`Cleared ${plural(n, "page")}.`);
   }
 
-  if (!projectId) return null;
+  // The page's column: the kind of every page is a drop-down that confirms the pick, a guess says so and can be confirmed in one click.
+  const columns = React.useMemo<ColumnDef<SitePage, unknown>[]>(
+    () => [
+      {
+        id: "path",
+        header: "Path",
+        size: COL_W.primary,
+        accessorFn: (p) => pathOf(p.url),
+        cell: ({ row }) => (
+          <span className="block truncate font-medium" title={row.original.url}>
+            {pathOf(row.original.url)}
+          </span>
+        ),
+        meta: { label: "Path", filterType: "text" } satisfies ColumnMetaRL,
+      },
+      {
+        id: "kind",
+        header: "Kind",
+        size: COL_W.text,
+        accessorFn: (p) => (p.kind ? PAGE_KIND_LABEL[p.kind] : "Unclassified"),
+        cell: ({ row }) => <KindSelect page={row.original} />,
+        meta: { label: "Kind" } satisfies ColumnMetaRL,
+      },
+      {
+        id: "confirmed",
+        header: "Confirmed",
+        size: COL_W.number,
+        accessorFn: (p) => (p.kindConfirmed ? "Yes" : p.kind ? "Guess" : "—"),
+        cell: ({ row }) => <ConfirmKind page={row.original} />,
+        meta: { label: "Confirmed" } satisfies ColumnMetaRL,
+      },
+      {
+        id: "lastmod",
+        header: "Last modified",
+        size: COL_W.number,
+        accessorFn: (p) => p.lastmod ?? "",
+        cell: ({ row }) => <span title="The sitemap's own date. The site writes it, so it is not proof.">{fmtLastmod(row.original.lastmod)}</span>,
+        meta: { label: "Last modified", align: "right" } satisfies ColumnMetaRL,
+      },
+      {
+        id: "open",
+        header: "Open",
+        size: COL_W.narrow,
+        enableSorting: false,
+        cell: ({ row }) => {
+          // The URL came out of the client's sitemap, which anyone who controls that site writes. http(s) only:
+          // React renders a javascript: href as given.
+          const href = safeHref(row.original.url);
+          return href ? (
+            <a
+              href={href}
+              target="_blank"
+              rel="noreferrer"
+              title={row.original.url}
+              aria-label={`Open ${pathOf(row.original.url)} in a new tab`}
+              className="inline-flex text-muted-foreground hover:text-foreground"
+            >
+              <ExternalLink className={ICON.button} aria-hidden />
+            </a>
+          ) : null;
+        },
+        meta: { label: "Open page", exportSkip: true } satisfies ColumnMetaRL,
+      },
+    ],
+    [],
+  );
+
+  if (!projectId) {
+    return (
+      <ScrollView>
+        <PageHeader title="Schema" subtitle="Every page the client's site publishes: the inventory the markup will be built on." />
+        <EmptyState icon={Globe} title="Pick a client" description="Choose a client in the sidebar to see its pages and build its schema." />
+      </ScrollView>
+    );
+  }
+
+  const filters = (
+    <>
+      <FilterChip label={`All ${fmtInt(rows.length)}`} active={kindFilter === "all"} onClick={() => setKindFilter("all")} />
+      {unconfirmed > 0 && (
+        <FilterChip label={`${fmtInt(unconfirmed)} unconfirmed`} warn active={kindFilter === "unconfirmed"} onClick={() => setKindFilter("unconfirmed")} />
+      )}
+      {[...tally.entries()]
+        .sort((a, b) => b[1].total - a[1].total)
+        .map(([k, v]) => {
+          const value = k === "unknown" ? "unclassified" : k;
+          return (
+            <FilterChip
+              key={k}
+              label={`${fmtInt(v.total)} ${k === "unknown" ? "unclassified" : PAGE_KIND_LABEL[k]}`}
+              hint={`${v.confirmed} of ${v.total} confirmed by you`}
+              active={kindFilter === value}
+              onClick={() => setKindFilter(value)}
+            />
+          );
+        })}
+    </>
+  );
 
   return (
     <ScrollView>
       <PageHeader
         title="Schema"
-        subtitle="Every page the client's site publishes — the inventory the markup will be built on."
+        subtitle="Every page the client's site publishes: the inventory the markup will be built on."
         actions={
           rows.length > 0 ? (
-            <Button variant="outline" onClick={() => void clearAll()} disabled={busy}>
-              <Trash2 className="h-4 w-4" /> Clear
-            </Button>
+            <ConfirmCost variant="destructive" label={`Clear ${plural(rows.length, "page")}`} icon={<Trash2 />} disabled={busy} onConfirm={clearAll} />
           ) : undefined
         }
       />
 
-      <div className="space-y-3 rounded-lg border bg-card p-3 shadow-soft">
+      <Card className="space-y-3 p-4">
         <div className="flex flex-wrap items-end gap-2">
-          <label className="min-w-[18rem] flex-1">
-            <span className="mb-1 block text-xs font-medium text-muted-foreground">Website</span>
+          <Field label="Website" className="min-w-[18rem] flex-1">
             <Input
               value={site}
               placeholder="https://example.com"
@@ -295,9 +412,9 @@ export function Schema() {
                 if (e.key === "Enter") void run();
               }}
             />
-          </label>
+          </Field>
           <Button onClick={() => void run()} disabled={busy || !site.trim()}>
-            <RefreshCw className={"h-4 w-4" + (busy ? " animate-spin" : "")} />
+            <RefreshCw className={cn(busy && "animate-spin")} />
             {busy ? "Crawling…" : rows.length > 0 ? "Re-crawl" : "Crawl sitemap"}
           </Button>
         </div>
@@ -306,22 +423,14 @@ export function Schema() {
           costs nothing and can be re-run as often as you like.
         </p>
         {busy && (
-          <Tip
-            role="progressbar"
-            label={`Crawling the sitemap: ${Math.round(pct)}%`}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={Math.round(pct)}
-            className="h-1 w-full overflow-hidden rounded bg-muted"
-            tip={{ title: "Crawling the sitemap", rows: [{ label: "Done", value: `${Math.round(pct)}%`, swatchClass: "bg-primary", strong: true, note: note ?? undefined }] }}
-          >
-            <div className="h-full bg-primary transition-all" style={{ width: `${Math.max(3, pct)}%` }} />
-          </Tip>
+          <Progress
+            value={Math.max(3, pct)}
+            label={`Working: ${Math.round(pct)}%`}
+            tip={{ title: "Working", rows: [{ label: "Done", value: `${Math.round(pct)}%`, swatchClass: "bg-primary", strong: true, note: note || undefined }] }}
+          />
         )}
-        {note && (
-          <p className={"text-sm" + (summary?.error ? " text-destructive" : " text-muted-foreground")}>{note}</p>
-        )}
-      </div>
+        {note && <Note tone={noteBad ? "bad" : "info"}>{note}</Note>}
+      </Card>
 
       {summary && summary.sitemaps.length > 0 && <SitemapReport summary={summary} />}
 
@@ -333,136 +442,101 @@ export function Schema() {
         />
       ) : (
         <>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
-            <span>
-              <span className="font-semibold text-foreground">{fmtInt(rows.length)}</span> page
-              {rows.length === 1 ? "" : "s"}
-            </span>
-            {bySitemap.length > 1 &&
-              bySitemap.map(([sm, n]) => (
-                <span key={sm} className="text-xs">
-                  {fmtInt(n)} · {shortSitemap(sm)}
+          <Section
+            title="Pages"
+            description={`${plural(rows.length, "page")} found. Pick a kind for each, or confirm our guesses.`}
+            actions={
+              <>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={busy}
+                  title="Re-guess every unconfirmed page, now that the whole site is known. Anything you confirmed is left alone."
+                  onClick={() => void reguess()}
+                >
+                  <Wand2 /> Re-guess
+                </Button>
+                <Button variant="outline" size="sm" disabled={busy || unconfirmed === 0} title="Accept the remaining guesses as they stand." onClick={() => void acceptAll()}>
+                  <Check /> Confirm {unconfirmed > 0 ? fmtInt(unconfirmed) : "all"}
+                </Button>
+              </>
+            }
+          >
+            <SmallTable<SitePage>
+              rows={shown}
+              getId={(p) => p.id}
+              columns={columns}
+              searchText={(p) => `${p.url} ${p.kind ? PAGE_KIND_LABEL[p.kind] : "unclassified"}`}
+              searchPlaceholder="Search pages…"
+              exportName="ranklens-schema-pages"
+              toolbarLeft={filters}
+              groupBy={
+                bySitemap.length > 1
+                  ? { key: (p) => shortSitemap(p.sitemap), heading: (name, rs) => `${name} · ${fmtInt(rs.length)}` }
+                  : undefined
+              }
+              title={(p) => (
+                <span className="block truncate font-medium" title={p.url}>
+                  {pathOf(p.url)}
                 </span>
-              ))}
-          </div>
+              )}
+              stats={(p) => [
+                { label: "Kind", value: <KindSelect page={p} /> },
+                { label: "Confirmed", value: <ConfirmKind page={p} /> },
+                { label: "Last modified", value: fmtLastmod(p.lastmod) },
+              ]}
+              onOpen={(p) => {
+                const href = safeHref(p.url);
+                if (href) window.open(href, "_blank", "noopener,noreferrer");
+              }}
+              openLabel="Open page"
+              openOnRowClick={false}
+              noun="pages"
+              hint="The kind says what each page is, and what markup it gets. Picking a kind confirms it."
+            />
+          </Section>
 
           <PlacesPanel places={places} busy={busy} onResolve={() => void resolvePlaces()} />
 
-          <GeneratePanel projectId={projectId} busy={busy} />
-
           <LiveAuditPanel report={report} busy={busy} onRun={() => void auditLive()} />
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            <KindChip label={`All ${fmtInt(rows.length)}`} active={kindFilter === "all"} onClick={() => setKindFilter("all")} />
-            {unconfirmed > 0 && (
-              <KindChip
-                label={`${fmtInt(unconfirmed)} unconfirmed`}
-                warn
-                active={kindFilter === "unconfirmed"}
-                onClick={() => setKindFilter("unconfirmed")}
-              />
-            )}
-            {[...tally.entries()]
-              .sort((a, b) => b[1].total - a[1].total)
-              .map(([k, v]) => (
-                <KindChip
-                  key={k}
-                  label={`${fmtInt(v.total)} ${k === "unknown" ? "unclassified" : PAGE_KIND_LABEL[k as PageKind]}`}
-                  hint={`${v.confirmed} of ${v.total} confirmed by you`}
-                  active={kindFilter === k}
-                  onClick={() => setKindFilter(k === "unknown" ? "all" : (k as PageKind))}
-                />
-              ))}
-            <span className="flex-1" />
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={busy}
-              title="Re-guess every unconfirmed page, now that the whole site is known. Anything you confirmed is left alone."
-              onClick={() => void reguess()}
-            >
-              <Wand2 className="h-3.5 w-3.5" /> Re-guess
-            </Button>
-            <Button
-              size="sm"
-              disabled={busy || unconfirmed === 0}
-              title="Accept the remaining guesses as they stand."
-              onClick={() => void acceptAll()}
-            >
-              <Check className="h-3.5 w-3.5" /> Confirm {unconfirmed > 0 ? fmtInt(unconfirmed) : "all"}
-            </Button>
-          </div>
-
-          <div className="overflow-hidden rounded-lg border">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b bg-card text-[10px] uppercase tracking-wide text-muted-foreground">
-                  <th className="w-10 px-3 py-1.5 text-right font-medium">#</th>
-                  <th className="px-3 py-1.5 text-left font-medium">Path</th>
-                  <th
-                    className="w-40 px-3 py-1.5 text-left font-medium"
-                    title="What this page is. Italic means it is our guess — picking one confirms it."
-                  >
-                    Kind
-                  </th>
-                  <th className="w-40 px-3 py-1.5 text-left font-medium" title="The sitemap's own lastmod. Self-reported by the site.">
-                    Last modified
-                  </th>
-                  <th className="w-44 px-3 py-1.5 text-left font-medium">Listed in</th>
-                  <th className="w-8" />
-                </tr>
-              </thead>
-              <tbody className="divide-y">
-                {shown.map((p, i) => (
-                  <tr key={p.id} className="hover:bg-muted/20">
-                    <td className="px-3 py-1.5 text-right text-xs text-muted-foreground">{i + 1}</td>
-                    <td className="px-3 py-1.5 font-medium">
-                      <span className="break-all">{pathOf(p.url)}</span>
-                    </td>
-                    <td className="px-3 py-1.5">
-                      <select
-                        value={p.kind ?? ""}
-                        onChange={(e) => void setPageKind(p.id, e.target.value as PageKind)}
-                        title={p.kindConfirmed ? "Confirmed by you" : "Our guess — pick one to confirm it"}
-                        className={
-                          "h-7 w-full rounded-md border bg-background px-1.5 text-xs " +
-                          (p.kindConfirmed ? "" : "italic text-muted-foreground")
-                        }
-                      >
-                        {!p.kind && <option value="">— unclassified —</option>}
-                        {(Object.keys(PAGE_KIND_LABEL) as PageKind[]).map((k) => (
-                          <option key={k} value={k}>
-                            {PAGE_KIND_LABEL[k]}
-                          </option>
-                        ))}
-                      </select>
-                    </td>
-                    <td className="px-3 py-1.5 text-xs text-muted-foreground">{fmtLastmod(p.lastmod)}</td>
-                    <td className="px-3 py-1.5 text-xs text-muted-foreground">{shortSitemap(p.sitemap)}</td>
-                    <td className="px-1 py-1.5">
-                      {/* The URL came out of the client's sitemap, which
-                          anyone who controls that site writes. http(s) only:
-                          React renders a javascript: href as given. */}
-                      {safeHref(p.url) && (
-                        <a
-                          href={safeHref(p.url)}
-                          target="_blank"
-                          rel="noreferrer"
-                          title={p.url}
-                          className="text-muted-foreground hover:text-foreground"
-                        >
-                          <ExternalLink className="h-3.5 w-3.5" />
-                        </a>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <GeneratePanel projectId={projectId} busy={busy} />
         </>
       )}
     </ScrollView>
+  );
+}
+
+/** The kind of one page: a drop-down, and picking one confirms it. */
+function KindSelect({ page: p }: { page: SitePage }) {
+  return (
+    <Select
+      size="sm"
+      className="w-full"
+      value={p.kind ?? ""}
+      onChange={(e) => void setPageKind(p.id, e.target.value as PageKind)}
+      aria-label={`Kind of ${pathOf(p.url)}`}
+      title={p.kindConfirmed ? "Confirmed by you" : "Our guess. Pick one to confirm it."}
+    >
+      {!p.kind && <option value="">Unclassified</option>}
+      {(Object.keys(PAGE_KIND_LABEL) as PageKind[]).map((k) => (
+        <option key={k} value={k}>
+          {PAGE_KIND_LABEL[k]}
+        </option>
+      ))}
+    </Select>
+  );
+}
+
+/** A guess can be confirmed as it stands; a confirmed kind says so; a page with no kind has nothing to confirm. */
+function ConfirmKind({ page: p }: { page: SitePage }) {
+  if (!p.kind) return <span className="text-muted-foreground">—</span>;
+  if (p.kindConfirmed) return <span className="text-muted-foreground">Confirmed</span>;
+  const kind = p.kind;
+  return (
+    <Button type="button" variant="outline" size="xs" title="This is our guess. Confirm it, or pick another kind." onClick={() => void setPageKind(p.id, kind)}>
+      Confirm
+    </Button>
   );
 }
 
@@ -482,101 +556,132 @@ function LiveAuditPanel({
   busy: boolean;
   onRun: () => void;
 }) {
-  const [openUrl, setOpenUrl] = React.useState<string | null>(null);
+  const [open, setOpen] = React.useState<PageVerdict | null>(null);
+  const columns = React.useMemo<ColumnDef<PageVerdict, unknown>[]>(
+    () => [
+      {
+        id: "page",
+        header: "Page",
+        size: COL_W.primary,
+        accessorFn: (v) => pathOf(v.url),
+        cell: ({ row }) => (
+          <span className="block truncate font-medium" title={row.original.url}>
+            {pathOf(row.original.url)}
+          </span>
+        ),
+        meta: { label: "Page" } satisfies ColumnMetaRL,
+      },
+      {
+        id: "blocks",
+        header: "Schema found",
+        size: COL_W.number,
+        accessorFn: (v) => v.blocks,
+        cell: ({ row }) => blocksText(row.original),
+        meta: { label: "Schema found", align: "right" } satisfies ColumnMetaRL,
+      },
+      {
+        id: "result",
+        header: "Result",
+        size: COL_W.status,
+        accessorFn: (v) => v.errors * 1000 + v.warnings,
+        cell: ({ row }) => <VerdictChip v={row.original} />,
+        meta: { label: "Result", exportValue: (v: PageVerdict) => (v.errors > 0 ? `${v.errors} errors` : v.warnings > 0 ? `${v.warnings} warnings` : "clean") } satisfies ColumnMetaRL,
+      },
+    ],
+    [],
+  );
   return (
-    <div className="overflow-hidden rounded-lg border">
-      <div className="flex flex-wrap items-center gap-2 border-b bg-muted/40 px-3 py-2">
-        <ShieldCheck className="h-3.5 w-3.5 text-muted-foreground" />
-        <h3 className="text-xs font-semibold">Schema on the live site</h3>
-        <span className="text-xs text-muted-foreground">
-          {report
-            ? `${report.clean} of ${report.scanned} clean · ${report.withSchema} publish any schema at all${report.partial ? " · INCOMPLETE" : ""}`
-            : "Reads the markup these pages already publish and grades it."}
-        </span>
-        <span className="flex-1" />
+    <Section
+      title="Schema on the live site"
+      description={
+        report
+          ? `${report.clean} of ${report.scanned} clean · ${report.withSchema} publish any schema at all${report.partial ? " · incomplete" : ""}`
+          : "Reads the markup these pages already publish and grades it."
+      }
+      actions={
         <Button variant="outline" size="sm" disabled={busy} onClick={onRun}>
-          <ShieldCheck className="h-3.5 w-3.5" /> Check live schema
+          <ShieldCheck /> Check live schema
         </Button>
-      </div>
-
+      }
+    >
       {/* Above the grades, because every grade below is about a subset. */}
-      {report?.partial && (
-        <p className="flex items-start gap-1.5 border-b bg-amber-500/10 px-3 py-1.5 text-xs text-amber-700 dark:text-amber-400">
-          <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
-          {report.partial}
-        </p>
-      )}
+      {report?.partial && <Note tone="warning">{report.partial}</Note>}
 
-      {report && report.byCode.length > 0 && (
-        <div className="divide-y border-b">
-          {report.byCode.slice(0, 10).map((c) => (
-            <div key={c.code} className="flex items-start gap-2 px-3 py-1.5 text-xs">
-              <span
-                className={
-                  "mt-0.5 shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium " +
-                  (c.severity === "error" ? "bg-destructive/10 text-destructive" : "bg-amber-500/10 text-amber-700 dark:text-amber-400")
-                }
-              >
-                {c.pages}
-              </span>
-              <span className="text-muted-foreground">{c.message}</span>
-            </div>
-          ))}
-        </div>
-      )}
+      {report && report.byCode.length > 0 && <ProblemList items={report.byCode.slice(0, 10)} />}
 
       {report && report.verdicts.length > 0 && (
-        <table className="w-full text-sm">
-          <tbody className="divide-y">
-            {report.verdicts.map((v) => (
-              <React.Fragment key={v.url}>
-                <tr className="cursor-pointer hover:bg-muted/20" onClick={() => setOpenUrl(openUrl === v.url ? null : v.url)}>
-                  <td className="px-3 py-1.5 text-xs">
-                    <span className="break-all">{pathOf(v.url)}</span>
-                  </td>
-                  <td className="w-24 px-3 py-1.5 text-right text-xs text-muted-foreground">
-                    {v.blocks === 0 ? "no schema" : `${v.blocks} block${v.blocks === 1 ? "" : "s"}`}
-                  </td>
-                  <td className="w-28 px-3 py-1.5 text-right text-xs">
-                    {v.errors > 0 ? (
-                      <span className="text-destructive">{v.errors} error{v.errors === 1 ? "" : "s"}</span>
-                    ) : v.warnings > 0 ? (
-                      <span className="text-amber-600 dark:text-amber-400">{v.warnings} warning{v.warnings === 1 ? "" : "s"}</span>
-                    ) : (
-                      <span className="text-emerald-600 dark:text-emerald-400">clean</span>
-                    )}
-                  </td>
-                </tr>
-                {openUrl === v.url && (
-                  <tr>
-                    <td colSpan={3} className="bg-muted/20 px-3 py-2">
-                      {v.fetchError && <p className="text-xs text-destructive">Could not read the page: {v.fetchError}</p>}
-                      {v.findings.length === 0 && !v.fetchError && (
-                        <p className="text-xs text-muted-foreground">Nothing wrong with this one.</p>
-                      )}
-                      <ul className="space-y-1">
-                        {v.findings.map((f, i) => (
-                          <li key={i} className="flex items-start gap-2 text-xs">
-                            <span className={"mt-0.5 shrink-0 font-mono text-[10px] " + (f.severity === "error" ? "text-destructive" : "text-amber-600 dark:text-amber-400")}>
-                              {f.code}
-                            </span>
-                            <span className="text-muted-foreground">
-                              {f.message}
-                              {f.path ? <span className="ml-1 opacity-60">({f.path})</span> : null}
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                    </td>
-                  </tr>
-                )}
-              </React.Fragment>
-            ))}
-          </tbody>
-        </table>
+        <SmallTable<PageVerdict>
+          rows={report.verdicts}
+          getId={(v) => v.url}
+          columns={columns}
+          searchText={(v) => v.url}
+          searchPlaceholder="Search pages…"
+          exportName="ranklens-live-schema"
+          title={(v) => (
+            <span className="block truncate font-medium" title={v.url}>
+              {pathOf(v.url)}
+            </span>
+          )}
+          stats={(v) => [
+            { label: "Schema found", value: blocksText(v) },
+            { label: "Result", value: <VerdictChip v={v} /> },
+          ]}
+          onOpen={setOpen}
+          openLabel="See what is wrong"
+          noun="pages"
+          hint="Click a row to see what is wrong with that page."
+        />
       )}
-    </div>
+
+      <Sheet open={!!open} onOpenChange={(o) => !o && setOpen(null)}>
+        <SheetContent width="max-w-xl">
+          {open && (
+            <div className="flex h-full min-h-0 flex-col">
+              <div className="border-b p-4 pr-12">
+                <DialogPrimitive.Title className="break-words text-base font-semibold">{pathOf(open.url)}</DialogPrimitive.Title>
+                <DialogPrimitive.Description className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                  <VerdictChip v={open} />
+                  <span>{blocksText(open)}</span>
+                  {open.kind && <span>{PAGE_KIND_LABEL[open.kind]}</span>}
+                </DialogPrimitive.Description>
+              </div>
+              <div className="min-h-0 flex-1 space-y-3 overflow-auto p-4 text-sm scrollbar-thin">
+                {safeHref(open.url) && (
+                  <a className="inline-flex items-center gap-1 break-all text-primary hover:underline" href={safeHref(open.url)} target="_blank" rel="noreferrer">
+                    {open.url} <ExternalLink className={cn(ICON.inline, "shrink-0")} aria-hidden />
+                  </a>
+                )}
+                {open.fetchError && <Note tone="bad">This page could not be read. Check that it is live, then check again.</Note>}
+                {open.findings.length === 0 && !open.fetchError && <p className="text-muted-foreground">Nothing wrong with this one.</p>}
+                <ul className="space-y-2">
+                  {open.findings.map((f, i) => (
+                    <li key={i} className="flex items-start gap-2">
+                      <Chip variant={f.severity === "error" ? "bad" : "warning"} className="mt-0.5" title={f.code}>
+                        {f.severity === "error" ? "Error" : "Warning"}
+                      </Chip>
+                      <span className="min-w-0 flex-1 text-muted-foreground [overflow-wrap:anywhere]">
+                        {f.message}
+                        {f.path ? <span className="ml-1 text-xs opacity-70">({f.path})</span> : null}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          )}
+        </SheetContent>
+      </Sheet>
+    </Section>
   );
+}
+
+const blocksText = (v: PageVerdict) => (v.blocks === 0 ? "no schema" : plural(v.blocks, "block"));
+
+/** The grade of one page: errors first, then warnings; a clean page is plain text, not a chip. */
+function VerdictChip({ v }: { v: PageVerdict }) {
+  if (v.errors > 0) return <Chip variant="bad">{plural(v.errors, "error")}</Chip>;
+  if (v.warnings > 0) return <Chip variant="warning">{plural(v.warnings, "warning")}</Chip>;
+  return <span className="text-muted-foreground">Clean</span>;
 }
 
 /**
@@ -599,100 +704,125 @@ function PlacesPanel({
   const needsChoice = places.filter((p) => p.resolution === "ambiguous");
   const unresolved = places.filter((p) => p.resolution === "unresolved").length;
   const resolved = places.filter((p) => p.resolution === "resolved" || p.resolution === "manual").length;
+  // The pick being undone: a pick is the one answer no lookup overrules, so it has an undo of its own, and the undo asks first.
+  const [undoing, setUndoing] = React.useState<PlaceRef | null>(null);
 
   return (
-    <div className="overflow-hidden rounded-lg border">
-      <div className="flex flex-wrap items-center gap-2 border-b bg-muted/40 px-3 py-2">
-        <MapPin className="h-3.5 w-3.5 text-muted-foreground" />
-        <h3 className="text-xs font-semibold">Service areas</h3>
-        <span className="text-xs text-muted-foreground">
-          {places.length === 0
-            ? "None yet — they come from the client's areas and its location pages."
-            : `${resolved} of ${places.length} resolved${unresolved ? ` · ${unresolved} not looked up` : ""}${needsChoice.length ? ` · ${needsChoice.length} need a choice` : ""}`}
-        </span>
-        <span className="flex-1" />
+    <Section
+      title="Service areas"
+      description={
+        places.length === 0
+          ? "None yet. They come from the client's areas and its location pages."
+          : `${resolved} of ${places.length} resolved${unresolved ? ` · ${unresolved} not looked up` : ""}${needsChoice.length ? ` · ${needsChoice.length} need a choice` : ""}`
+      }
+      actions={
         <Button variant="outline" size="sm" disabled={busy || places.length === 0} onClick={onResolve}>
-          <Globe className="h-3.5 w-3.5" /> Resolve
+          <Globe /> Resolve
         </Button>
-      </div>
-
+      }
+    >
       {places.length > 0 && (
-        <div className="flex flex-wrap gap-1.5 p-3">
-          {places.map((p) => (
-            <span
-              key={p.id}
-              title={
-                p.qid
-                  ? `${p.qid}${p.containedIn ? ` · ${p.containedIn}` : ""}`
-                  : p.resolution === "ambiguous"
-                    ? `${p.candidates?.length ?? 0} possible places — pick one below`
-                    : p.resolution === "none"
-                      ? "Wikidata has no matching place"
-                      : "Not looked up yet"
-              }
-              className={
-                "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs " +
-                (p.qid
-                  ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
-                  : p.resolution === "ambiguous"
-                    ? "bg-amber-500/10 text-amber-700 dark:text-amber-400"
-                    : p.resolution === "none"
-                      ? "bg-destructive/10 text-destructive"
-                      : "border border-dashed text-muted-foreground")
-              }
-            >
-              {p.name}
-              {p.region ? <span className="opacity-60">{p.region}</span> : null}
-              {/* A pick is the one answer no lookup overrules, so it needs
-                  an undo of its own — without one a mis-click was permanent. */}
-              {p.resolution === "manual" && (
-                <button
-                  className="ml-0.5 opacity-60 hover:opacity-100"
-                  title="Undo this pick — the place is looked up again and offered as a choice again"
-                  onClick={() => {
-                    if (window.confirm(`Undo the pick for ${p.name}? Every client that serves it will need it chosen again.`)) {
-                      void resetPlace(p.id);
-                    }
-                  }}
-                >
-                  ×
-                </button>
-              )}
-            </span>
-          ))}
+        <div className="flex flex-wrap gap-2">
+          {places.map((p) => {
+            const variant = p.qid ? "good" : p.resolution === "ambiguous" ? "warning" : p.resolution === "none" ? "bad" : "tag";
+            const status =
+              p.qid ? "" : p.resolution === "ambiguous" ? " · pick one" : p.resolution === "none" ? " · not found" : " · not looked up";
+            return (
+              <Chip
+                key={p.id}
+                variant={variant}
+                title={
+                  p.qid
+                    ? `${p.qid}${p.containedIn ? ` · ${p.containedIn}` : ""}`
+                    : p.resolution === "ambiguous"
+                      ? `${p.candidates?.length ?? 0} possible places: pick one below`
+                      : p.resolution === "none"
+                        ? "Wikidata has no matching place"
+                        : "Not looked up yet"
+                }
+              >
+                {p.name}
+                {p.region ? `, ${p.region}` : ""}
+                {status}
+                {p.resolution === "manual" && (
+                  <button
+                    type="button"
+                    className="ml-1 inline-flex rounded-full opacity-70 hover:opacity-100"
+                    aria-label={`Undo the pick for ${p.name}`}
+                    title="Undo this pick: the place is looked up again and offered as a choice again"
+                    onClick={() => setUndoing(p)}
+                  >
+                    <X className={ICON.chip} aria-hidden />
+                  </button>
+                )}
+              </Chip>
+            );
+          })}
         </div>
       )}
 
-      {needsChoice.map((p) => (
-        <div key={p.id} className="border-t px-3 py-2">
-          <p className="text-xs">
-            <span className="font-medium">{p.name}</span>{" "}
-            <span className="text-muted-foreground">
-              matches {p.candidates?.length ?? 0} places. Which one?
-            </span>
-          </p>
-          <div className="mt-1.5 flex flex-wrap gap-1.5">
-            {(p.candidates ?? []).slice(0, 12).map((c) => (
-              <button
-                key={c.qid}
-                className="rounded border px-2 py-1 text-left text-[11px] hover:bg-muted"
-                onClick={() => void choosePlace(p.id, c.qid)}
-                title={c.wikipedia}
+      {undoing && (
+        <Note
+          tone="warning"
+          actions={
+            <>
+              <Button
+                variant="destructive"
+                size="sm"
+                onClick={() => {
+                  void resetPlace(undoing.id);
+                  setUndoing(null);
+                }}
               >
-                <span className="font-medium">{c.qid}</span>
-                {c.description ? <span className="ml-1 text-muted-foreground">{c.description}</span> : null}
-              </button>
-            ))}
-          </div>
-        </div>
-      ))}
-    </div>
+                Undo pick
+              </Button>
+              <Button variant="ghost" size="sm" onClick={() => setUndoing(null)}>
+                Cancel
+              </Button>
+            </>
+          }
+        >
+          Undo the pick for {undoing.name}? Every client that serves it will need it chosen again.
+        </Note>
+      )}
+
+      {needsChoice.length > 0 && (
+        <Card className="divide-y">
+          {needsChoice.map((p) => (
+            <div key={p.id} className="space-y-2 p-4">
+              <p className="text-sm">
+                <span className="font-medium">{p.name}</span>{" "}
+                <span className="text-muted-foreground">matches {p.candidates?.length ?? 0} places. Which one?</span>
+              </p>
+              <ul className="grid gap-2 sm:grid-cols-2">
+                {(p.candidates ?? []).slice(0, 12).map((c) => (
+                  <li key={c.qid} className="min-w-0">
+                    <button
+                      type="button"
+                      className="block h-full w-full rounded-md border bg-card px-3 py-2 text-left hover:bg-accent"
+                      onClick={() => void choosePlace(p.id, c.qid)}
+                      title={`${c.qid}${c.wikipedia ? ` · ${c.wikipedia}` : ""}`}
+                    >
+                      <span className="block truncate text-sm font-medium">
+                        {c.label}
+                        {c.containedIn ? `, ${c.containedIn}` : ""}
+                      </span>
+                      {(c.description || c.kind) && <span className="block truncate text-xs text-muted-foreground">{c.description ?? c.kind}</span>}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </Card>
+      )}
+    </Section>
   );
 }
 
 /** A count that is also a filter. Clicking one is the fast way to check a whole
  *  kind at once rather than reading 200 rows in order. */
-function KindChip({
+function FilterChip({
   label,
   hint,
   active,
@@ -707,16 +837,15 @@ function KindChip({
 }) {
   return (
     <button
+      type="button"
       onClick={onClick}
       title={hint}
-      className={
-        "rounded-full border px-2.5 py-1 text-xs transition-colors " +
-        (active
-          ? "border-primary bg-primary text-primary-foreground"
-          : warn
-            ? "border-amber-500/40 bg-amber-500/10 text-amber-700 hover:bg-amber-500/20 dark:text-amber-400"
-            : "hover:bg-muted")
-      }
+      aria-pressed={active}
+      className={cn(
+        chipVariants({ variant: warn ? "warning" : "neutral" }),
+        "cursor-pointer px-3 py-1 outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+        active && "bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground",
+      )}
     >
       {label}
     </button>
@@ -726,50 +855,72 @@ function KindChip({
 /** Which sitemaps answered, and what each gave up. Shown because "0 pages" has
  *  several very different causes and the operator has to be able to tell which. */
 function SitemapReport({ summary }: { summary: CrawlSummary }) {
+  type Hit = CrawlSummary["sitemaps"][number];
+  const ok = (s: Hit) => s.status >= 200 && s.status < 300;
+  const result = (s: Hit) => (s.error ? s.error : `${plural(s.urls, s.index ? "sitemap" : "URL")}`);
+  const columns = React.useMemo<ColumnDef<Hit, unknown>[]>(
+    () => [
+      {
+        id: "status",
+        header: "Status",
+        size: COL_W.number,
+        accessorFn: (s) => s.status,
+        cell: ({ row }) => <Chip variant={ok(row.original) ? "good" : "bad"}>{row.original.status || "No answer"}</Chip>,
+        meta: { label: "Status" } satisfies ColumnMetaRL,
+      },
+      {
+        id: "url",
+        header: "Sitemap",
+        size: COL_W.primary,
+        accessorFn: (s) => s.url,
+        cell: ({ row }) => (
+          <span className="block truncate" title={row.original.url}>
+            {row.original.url}
+            {row.original.index && <span className="ml-1.5 text-muted-foreground">(index)</span>}
+          </span>
+        ),
+        meta: { label: "Sitemap" } satisfies ColumnMetaRL,
+      },
+      {
+        id: "result",
+        header: "Found",
+        size: COL_W.text,
+        accessorFn: (s) => s.urls,
+        cell: ({ row }) =>
+          row.original.error ? (
+            <span className="inline-flex max-w-full items-center gap-1 text-bad" title={row.original.error}>
+              <AlertTriangle className={cn(ICON.inline, "shrink-0")} aria-hidden />
+              <span className="truncate">{row.original.error}</span>
+            </span>
+          ) : (
+            result(row.original)
+          ),
+        meta: { label: "Found", exportValue: (s: Hit) => (s.error ? s.error : s.urls) } satisfies ColumnMetaRL,
+      },
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
   return (
-    <div className="overflow-hidden rounded-lg border">
-      <div className="flex items-center gap-2 border-b bg-muted/40 px-3 py-2">
-        <h3 className="text-xs font-semibold">Sitemaps checked</h3>
-        <span className="text-xs text-muted-foreground">
-          {summary.robotsSitemaps > 0
-            ? `${summary.robotsSitemaps} named in robots.txt`
-            : "none named in robots.txt — common paths tried"}
-        </span>
-      </div>
-      <table className="w-full text-sm">
-        <tbody className="divide-y">
-          {summary.sitemaps.map((s) => (
-            <tr key={s.url} className="hover:bg-muted/20">
-              <td className="w-16 px-3 py-1.5">
-                <span
-                  className={
-                    "rounded px-1.5 py-0.5 text-xs font-medium " +
-                    (s.status >= 200 && s.status < 300
-                      ? "bg-emerald-500/10 text-emerald-600"
-                      : "bg-destructive/10 text-destructive")
-                  }
-                >
-                  {s.status || "ERR"}
-                </span>
-              </td>
-              <td className="px-3 py-1.5 text-xs">
-                <span className="break-all">{s.url}</span>
-                {s.index && <span className="ml-1.5 text-muted-foreground">(index)</span>}
-              </td>
-              <td className="w-24 px-3 py-1.5 text-right text-xs text-muted-foreground">
-                {s.error ? (
-                  <span className="inline-flex items-center gap-1 text-destructive">
-                    <AlertTriangle className="h-3 w-3" /> {s.error}
-                  </span>
-                ) : (
-                  `${fmtInt(s.urls)} ${s.index ? "sitemap" : "URL"}${s.urls === 1 ? "" : "s"}`
-                )}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <Section
+      title="Sitemaps checked"
+      description={summary.robotsSitemaps > 0 ? `${summary.robotsSitemaps} named in robots.txt` : "None named in robots.txt, so the common paths were tried."}
+    >
+      <SmallTable<Hit>
+        rows={summary.sitemaps}
+        getId={(s) => s.url}
+        columns={columns}
+        searchText={(s) => s.url}
+        searchPlaceholder="Search sitemaps…"
+        exportName="ranklens-sitemaps-checked"
+        title={(s) => <span className="block text-sm [overflow-wrap:anywhere]">{s.url}</span>}
+        stats={(s) => [
+          { label: "Status", value: <Chip variant={ok(s) ? "good" : "bad"}>{s.status || "No answer"}</Chip> },
+          { label: "Found", value: s.error ? <span className="text-bad">{s.error}</span> : result(s) },
+        ]}
+        noun="sitemaps"
+      />
+    </Section>
   );
 }
 
@@ -804,5 +955,5 @@ function shortSitemap(url?: string): string {
 function fmtLastmod(v?: string): string {
   if (!v) return "—";
   const t = Date.parse(v);
-  return Number.isNaN(t) ? v : new Date(t).toISOString().slice(0, 10);
+  return Number.isNaN(t) ? v : fmtDate(new Date(t).toISOString().slice(0, 10));
 }

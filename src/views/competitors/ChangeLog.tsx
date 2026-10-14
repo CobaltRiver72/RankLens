@@ -4,21 +4,26 @@
 // The changes are read on the server from the stored checks; the notes are kept there too (never in the vault).
 
 import * as React from "react";
-import { AlertTriangle, CheckCircle2, Loader2 } from "lucide-react";
+import { AlertTriangle, CheckCircle2, History, Loader2 } from "lucide-react";
 import { db, type Project } from "@/lib/db";
 import { isStartDay, startPatch, startedDay } from "@/lib/report/startDate";
 import { changeLog, saveChangeNote, type ChangeDay, type ChangeEventRow, type ChangeReview } from "@/lib/market/client";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Chip } from "@/components/ui/chip";
+import { ConfirmCost } from "@/components/ui/confirm-cost";
+import { CheckRow, Field, Select } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { Note } from "@/components/ui/note";
+import { Segmented } from "@/components/ui/segmented";
+import { TableFrame } from "@/components/ui/table-frame";
+import { Textarea } from "@/components/ui/textarea";
+import { Toolbar } from "@/components/ui/toolbar";
+import { EmptyState } from "@/components/EmptyState";
+import { fmtDate } from "@/lib/ui/format";
 import { cn } from "@/lib/utils";
 
-const dayLabel = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 const dateInput = (ms: number | undefined | null) => (ms ? new Date(ms).toISOString().slice(0, 10) : "");
-
-const SEVERITY: Record<ChangeEventRow["severity"], string> = {
-  high: "border-rose-300 bg-rose-50 text-rose-900 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-100",
-  normal: "border-border bg-background",
-  info: "border-border bg-muted/40 text-muted-foreground",
-};
 
 /** A note, reviewed and "what we did" for a change or a day. */
 function ReviewForm({ projectId, id, review, onSaved, children }: { projectId: string; id: string; review?: ChangeReview; onSaved: (r: ChangeReview) => void; children?: React.ReactNode }) {
@@ -40,20 +45,25 @@ function ReviewForm({ projectId, id, review, onSaved, children }: { projectId: s
     }
   }
   return (
-    <div className="mt-2 space-y-1.5 text-xs">
-      <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} placeholder="Your note on this change" className="w-full rounded-md border bg-background px-2 py-1.5" aria-label="Note" />
-      <input value={action} onChange={(e) => setAction(e.target.value)} placeholder="What we did about it, e.g. changed the page to a blog layout" className="h-8 w-full rounded-md border bg-background px-2" aria-label="Action taken" />
-      <div className="flex flex-wrap items-center gap-2">
-        <label className="flex items-center gap-1.5">
-          <input type="checkbox" className="h-4 w-4" checked={reviewed} onChange={(e) => setReviewed(e.target.checked)} /> Reviewed
-        </label>
-        <Button size="sm" variant="outline" onClick={() => void save()} disabled={!dirty || busy}>
-          {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : "Save"}
+    <div className="mt-3 space-y-3">
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="Your note">
+          <Textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} placeholder="Your note on this change" />
+        </Field>
+        <Field label="What we did about it">
+          <Input value={action} onChange={(e) => setAction(e.target.value)} placeholder="e.g. changed the page to a blog layout" />
+        </Field>
+      </div>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <CheckRow checked={reviewed} onChange={setReviewed} label="Reviewed" />
+        <Button size="sm" onClick={() => void save()} disabled={!dirty || busy}>
+          {busy && <Loader2 className="animate-spin" aria-hidden />}
+          Save
         </Button>
         {children}
-        {review?.reviewedAt && !dirty && <span className="text-emerald-700 dark:text-emerald-300">Reviewed {new Date(review.reviewedAt).toLocaleDateString()}</span>}
-        {error && <span className="text-rose-600">{error}</span>}
+        {review?.reviewedAt && !dirty && <span className="text-xs text-good">Reviewed {fmtDate(review.reviewedAt)}</span>}
       </div>
+      {error && <Note tone="bad">Couldn't save that. Try again. ({error})</Note>}
     </div>
   );
 }
@@ -62,19 +72,20 @@ function EventRow({ projectId, e, onSaved }: { projectId: string; e: ChangeEvent
   const [open, setOpen] = React.useState(false);
   const r = e.review;
   return (
-    <li className={cn("rounded-md border p-2 text-sm", SEVERITY[e.severity])}>
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-        <span className="min-w-0 max-w-full truncate rounded bg-background/70 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground" title={e.keyword}>
+    <li className="py-3 text-sm first:pt-0 last:pb-0">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <Chip variant="tag" className="max-w-full" title={e.keyword}>
           {e.keyword}
-        </span>
+        </Chip>
+        {e.severity === "high" && <Chip variant="bad">Important</Chip>}
         <span className="ml-auto flex shrink-0 items-center gap-2">
-          {r?.reviewedAt && <CheckCircle2 className="h-4 w-4 text-emerald-600" aria-label="Reviewed" />}
-          <button type="button" onClick={() => setOpen((o) => !o)} className="text-xs underline-offset-2 hover:underline" aria-expanded={open}>
+          {r?.reviewedAt && <CheckCircle2 className="h-4 w-4 text-good" aria-label="Reviewed" />}
+          <Button type="button" variant="ghost" size="xs" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
             {open ? "Close" : r?.note || r?.action ? "Notes" : "Review"}
-          </button>
+          </Button>
         </span>
       </div>
-      <p className="mt-1 [overflow-wrap:anywhere]">{e.summary}</p>
+      <p className={cn("mt-1 [overflow-wrap:anywhere]", e.severity === "info" && "text-muted-foreground")}>{e.summary}</p>
       {!open && (r?.note || r?.action) && (
         <p className="mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">
           {r.note}
@@ -110,46 +121,50 @@ function DayCard({ projectId, day, onSaved, onLogged }: { projectId: string; day
     }
   }
   return (
-    <section className={cn("rounded-xl border bg-card p-4 shadow-soft", day.probableUpdate && "border-amber-400")}>
+    <Card className={cn("p-4", day.probableUpdate && "border-warning/50")}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <h3 className="text-sm font-semibold">{dayLabel(day.day)}</h3>
+        <h3 className="text-sm font-semibold">{fmtDate(day.day)}</h3>
         {day.probableUpdate && (
-          <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900 dark:bg-amber-500/20 dark:text-amber-200">
+          <Chip variant="warning">
             <AlertTriangle className="h-3 w-3" aria-hidden /> Probable Google update: {day.keywordsChanged} of {day.keywordsChecked} keywords changed
-          </span>
+          </Chip>
         )}
         <span className="text-xs text-muted-foreground">
           {day.events.length} change{day.events.length === 1 ? "" : "s"}
           {high ? `, ${high} important` : ""}
         </span>
-        {day.review?.reviewedAt && <CheckCircle2 className="h-4 w-4 text-emerald-600" aria-label="Reviewed" />}
-        <button type="button" onClick={() => setOpen((o) => !o)} className="ml-auto text-xs underline-offset-2 hover:underline" aria-expanded={open}>
+        {day.review?.reviewedAt && <CheckCircle2 className="h-4 w-4 text-good" aria-label="Reviewed" />}
+        <Button type="button" variant="ghost" size="xs" className="ml-auto" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
           {open ? "Hide" : "Show"}
-        </button>
+        </Button>
       </div>
       {day.review?.note && !open && <p className="mt-1 text-xs text-muted-foreground">{day.review.note}</p>}
       {open && (
-        <>
-          <ul className="mt-2 space-y-1.5">
+        <div className="mt-3 space-y-3">
+          <ul className="divide-y">
             {day.events.map((e) => (
               <EventRow key={e.id} projectId={projectId} e={e} onSaved={onSaved} />
             ))}
           </ul>
-          <div className="mt-3 border-t pt-2">
-            <p className="text-xs font-medium">The day as a whole</p>
+          <div className="border-t pt-3">
+            <p className="text-sm font-medium">The day as a whole</p>
             <ReviewForm projectId={projectId} id={day.id} review={day.review} onSaved={(r) => onSaved(day.id, r)}>
               {day.probableUpdate && !logged && (
                 <Button size="sm" variant="outline" onClick={() => void logAsUpdate()} disabled={busy}>
                   Log as a Google update
                 </Button>
               )}
-              {logged && <span className="text-muted-foreground">Logged as a Google update annotation.</span>}
+              {logged && <span className="text-xs text-muted-foreground">Logged as a Google update annotation.</span>}
             </ReviewForm>
-            {error && <p className="mt-1 text-xs text-rose-600">{error}</p>}
+            {error && (
+              <Note tone="bad" className="mt-3">
+                Couldn't log that. Try again. ({error})
+              </Note>
+            )}
           </div>
-        </>
+        </div>
       )}
-    </section>
+    </Card>
   );
 }
 
@@ -158,6 +173,10 @@ export function ChangeLog({ project }: { project: Project }) {
   const [error, setError] = React.useState<string | null>(null);
   const [keyword, setKeyword] = React.useState("");
   const [only, setOnly] = React.useState<"all" | "important" | "unreviewed">("all");
+  const current = startedDay(project);
+  const [draft, setDraft] = React.useState(current);
+  const [startError, setStartError] = React.useState<string | null>(null);
+  React.useEffect(() => setDraft(current), [current]);
 
   React.useEffect(() => {
     let live = true;
@@ -175,7 +194,7 @@ export function ChangeLog({ project }: { project: Project }) {
     setLog((cur) => (cur ? { ...cur, days: cur.days.map((d) => (d.id === id ? { ...d, review: r } : { ...d, events: d.events.map((e) => (e.id === id ? { ...e, review: r } : e)) })) } : cur));
   }, []);
 
-  const startDay = startedDay(project) || (log?.firstCheckAt ? dateInput(log.firstCheckAt) : "");
+  const startDay = current || (log?.firstCheckAt ? dateInput(log.firstCheckAt) : "");
   const keywords = React.useMemo(() => [...new Set((log?.days ?? []).flatMap((d) => d.events.map((e) => e.keyword)))].sort(), [log]);
   const days = React.useMemo(() => {
     const out: ChangeDay[] = [];
@@ -187,52 +206,86 @@ export function ChangeLog({ project }: { project: Project }) {
     return out;
   }, [log, startDay, keyword, only]);
 
-  async function setStart(v: string) {
+  async function applyStart() {
     // The same rules as the Client page's start date. This date is the baseline Since, Year, Portfolio and the Timeline are measured
     // from, and it used to change with a keystroke here — clearing the box wiped it, a future date was accepted.
-    if (v && !isStartDay(v)) return;
-    const had = startedDay(project);
-    if (had && v !== had && !window.confirm(v ? "Changing the project start date moves the starting point every report is measured from. Change it?" : "Clearing the project start date removes the starting point reports are measured from. Clear it?")) return;
-    await db.project.update(project.id, startPatch(v));
+    setStartError(null);
+    if (draft && !isStartDay(draft)) {
+      setStartError("Pick a real date in the past.");
+      return;
+    }
+    try {
+      await db.project.update(project.id, startPatch(draft));
+    } catch (e) {
+      setStartError(e instanceof Error ? e.message : String(e));
+    }
   }
 
-  if (error) return <p className="text-sm text-rose-600">{error}</p>;
-  if (!log) return <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Reading the change log…</p>;
+  if (error) return <Note tone="bad">The change log couldn't be read. Reload to try again. ({error})</Note>;
+  if (!log) return <TableFrame rows={0} loading>{null}</TableFrame>;
 
+  const startChanged = draft !== current;
   return (
-    <div className="h-full space-y-4 overflow-auto pb-6 scrollbar-thin">
-      <div className="flex flex-wrap items-end gap-x-4 gap-y-2 rounded-xl border bg-card p-4 text-xs shadow-soft">
-        <label className="flex flex-col gap-1">
-          <span className="font-medium">Project started</span>
-          <input type="date" max={new Date().toISOString().slice(0, 10)} value={startedDay(project)} placeholder={startDay} onChange={(e) => void setStart(e.target.value)} className="h-8 rounded-md border bg-background px-2" aria-label="Project start date" />
-        </label>
-        <label className="flex flex-col gap-1">
-          <span className="font-medium">Keyword</span>
-          <select value={keyword} onChange={(e) => setKeyword(e.target.value)} className="h-8 max-w-[14rem] rounded-md border bg-background px-2" aria-label="Keyword">
-            <option value="">All keywords</option>
-            {keywords.map((k) => (
-              <option key={k} value={k}>
-                {k.length > 40 ? `${k.slice(0, 40)}…` : k}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="flex flex-col gap-1">
-          <span className="font-medium">Show</span>
-          <select value={only} onChange={(e) => setOnly(e.target.value as typeof only)} className="h-8 rounded-md border bg-background px-2" aria-label="Which changes">
-            <option value="all">All changes</option>
-            <option value="important">Important only (page type, our moves)</option>
-            <option value="unreviewed">Not reviewed yet</option>
-          </select>
-        </label>
-        <p className="min-w-[14rem] flex-1 text-muted-foreground">
-          Counting from {startDay ? dayLabel(startDay) : "the first check"}{startedDay(project) ? "" : " (set the date the work started to count from there)"}. Matching the kind of page Google ranks comes first: when the top 10 turns from directories to articles, the page's layout has to change.
+    <div className="space-y-6">
+      <div className="space-y-3">
+        <Toolbar
+          left={
+            <>
+              <Segmented<"all" | "important" | "unreviewed">
+                value={only}
+                onChange={setOnly}
+                size="default"
+                label="Which changes"
+                options={[
+                  { value: "all", label: "All changes" },
+                  { value: "important", label: "Important", title: "Page type, our moves" },
+                  { value: "unreviewed", label: "Not reviewed" },
+                ]}
+              />
+              <Select value={keyword} onChange={(e) => setKeyword(e.target.value)} aria-label="Keyword" className="max-w-[14rem]">
+                <option value="">All keywords</option>
+                {keywords.map((k) => (
+                  <option key={k} value={k}>
+                    {k.length > 40 ? `${k.slice(0, 40)}…` : k}
+                  </option>
+                ))}
+              </Select>
+            </>
+          }
+          right={
+            <div className="flex flex-wrap items-end gap-2">
+              <Field label="Project started" error={startError ?? undefined}>
+                <Input type="date" max={new Date().toISOString().slice(0, 10)} value={draft} onChange={(e) => setDraft(e.target.value)} className="w-auto" />
+              </Field>
+              {startChanged &&
+                (current ? (
+                  <ConfirmCost label={draft ? "Change start date" : "Clear start date"} variant="outline" onConfirm={applyStart} />
+                ) : (
+                  <Button variant="outline" onClick={() => void applyStart()}>
+                    Set start date
+                  </Button>
+                ))}
+            </div>
+          }
+        />
+        <p className="text-xs text-muted-foreground">
+          Counting from {startDay ? fmtDate(startDay) : "the first check"}
+          {current ? "" : " (set the date the work started to count from there)"}. Matching the kind of page Google ranks comes first: when the top 10 turns from directories to articles, the page's layout has to change.
+          {startChanged && current ? " Changing the start date moves the starting point every report is measured from." : ""}
         </p>
       </div>
       {days.length === 0 ? (
-        <p className="text-sm text-muted-foreground">{log.days.length === 0 ? "No changes yet. The first daily checks set the baseline; changes appear from the second check on." : "Nothing matches these filters."}</p>
+        log.days.length === 0 ? (
+          <EmptyState icon={History} title="No changes yet" description="The first daily checks set the baseline; changes appear from the second check on." />
+        ) : (
+          <p className="text-sm text-muted-foreground">Nothing matches these filters.</p>
+        )
       ) : (
-        days.map((d) => <DayCard key={d.id} projectId={project.id} day={d} onSaved={save} onLogged={() => {}} />)
+        <div className="space-y-3">
+          {days.map((d) => (
+            <DayCard key={d.id} projectId={project.id} day={d} onSaved={save} onLogged={() => {}} />
+          ))}
+        </div>
       )}
     </div>
   );

@@ -1,46 +1,25 @@
 {
-  "src/views/ai/AnswerDrawer.tsx": {
-    "dark-variant": 3,
+  "src/views/Campaigns.tsx": {
+    "second-table": 1
+  },
+  "src/views/LinkMarketplace.tsx": {
+    "palette-colour": 14
+  },
+  "src/views/LinkPlan.tsx": {
+    "bare-select": 4,
+    "dark-variant": 6,
+    "palette-colour": 14
+  },
+  "src/views/LinkSpend.tsx": {
     "off-scale-text": 1,
-    "palette-colour": 6
+    "raw-height": 1
   },
-  "src/views/ai/Competitors.tsx": {
-    "palette-colour": 1
-  },
-  "src/views/ai/Discovery.tsx": {
-    "dark-variant": 1,
-    "palette-colour": 3
-  },
-  "src/views/ai/FanOutIdeas.tsx": {
-    "dark-variant": 1,
-    "palette-colour": 2
-  },
-  "src/views/ai/Keywords.tsx": {
+  "src/views/PrReleases.tsx": {
     "bare-select": 1,
-    "dark-variant": 2,
-    "off-scale-text": 5,
-    "palette-colour": 6,
+    "dark-variant": 3,
+    "old-claude-badge": 1,
+    "palette-colour": 25,
     "second-table": 1
-  },
-  "src/views/ai/Overview.tsx": {
-    "dark-variant": 4,
-    "palette-colour": 7
-  },
-  "src/views/ai/Prompts.tsx": {
-    "bare-select": 2,
-    "dark-variant": 1,
-    "off-scale-text": 3,
-    "palette-colour": 5,
-    "second-table": 1
-  },
-  "src/views/ai/Settings.tsx": {
-    "bare-select": 2,
-    "dark-variant": 1,
-    "palette-colour": 7
-  },
-  "src/views/ai/Sources.tsx": {
-    "dark-variant": 2,
-    "palette-colour": 3
   },
   "src/views/backlinks/ActionQueue.tsx": {
     "palette-colour": 3
@@ -53,16 +32,6 @@
     "off-scale-text": 1,
     "old-claude-badge": 1,
     "palette-colour": 6
-  },
-  "src/views/backlinks/badges.tsx": {
-    "off-scale-text": 3,
-    "old-claude-badge": 1,
-    "palette-colour": 7
-  },
-  "src/views/backlinks/columns.tsx": {
-    "dark-variant": 2,
-    "off-scale-text": 6,
-    "palette-colour": 7
   },
   "src/views/backlinks/Compare.tsx": {
     "bare-select": 7,
@@ -120,160 +89,21 @@
     "bare-select": 2,
     "palette-colour": 7
   },
-  "src/views/Campaigns.tsx": {
-    "second-table": 1
-  },
-  "src/views/Cannibalisation.tsx": {
-    "dark-variant": 7,
-    "off-scale-text": 1,
-    "palette-colour": 6,
-    "raw-height": 1
-  },
-  "src/views/Client.tsx": {
-    "bare-select": 4,
-    "dark-variant": 1,
-    "off-scale-text": 1,
-    "palette-colour": 3,
-    "second-table": 1
-  },
-  "src/views/client/FillFromIntake.tsx": {
-    "dark-variant": 1,
-    "off-scale-text": 1,
-    "palette-colour": 2
-  },
-  "src/views/client/Intake.tsx": {
-    "bare-select": 1,
-    "dark-variant": 2,
-    "off-scale-text": 4,
-    "palette-colour": 4
-  },
-  "src/views/client/KeywordLocation.tsx": {
-    "dark-variant": 1,
-    "palette-colour": 1
-  },
-  "src/views/client/Location.tsx": {
-    "dark-variant": 1,
-    "palette-colour": 1
-  },
-  "src/views/client/Services.tsx": {
-    "bare-select": 4,
-    "dark-variant": 1,
-    "off-scale-text": 2,
-    "palette-colour": 2
-  },
-  "src/views/competitors/AreaShops.tsx": {
-    "bare-select": 1,
-    "dark-variant": 3,
-    "off-scale-text": 2,
-    "palette-colour": 4,
-    "second-table": 1
-  },
-  "src/views/competitors/BusinessDrawer.tsx": {
-    "dark-variant": 1,
-    "inline-height": 1,
+  "src/views/backlinks/badges.tsx": {
     "off-scale-text": 3,
-    "palette-colour": 4,
-    "second-table": 1
-  },
-  "src/views/competitors/BusinessProfiles.tsx": {
-    "dark-variant": 5,
-    "palette-colour": 7,
-    "second-table": 1
-  },
-  "src/views/competitors/ChangeLog.tsx": {
-    "bare-select": 2,
-    "dark-variant": 3,
-    "palette-colour": 9
-  },
-  "src/views/competitors/CompetitorList.tsx": {
-    "dark-variant": 3,
+    "old-claude-badge": 1,
     "palette-colour": 7
   },
-  "src/views/competitors/GbpGap.tsx": {
-    "bare-select": 1,
-    "dark-variant": 5,
-    "palette-colour": 5
-  },
-  "src/views/competitors/WhoMoved.tsx": {
-    "bare-select": 1,
-    "dark-variant": 3,
-    "off-scale-text": 1,
-    "palette-colour": 4,
-    "second-table": 1
-  },
-  "src/views/Costs.tsx": {
-    "bare-select": 1,
-    "palette-colour": 1
-  },
-  "src/views/costs/AddCost.tsx": {
-    "bare-select": 3,
-    "palette-colour": 1
-  },
-  "src/views/costs/Comparison.tsx": {
-    "bare-select": 2,
-    "dark-variant": 1,
-    "palette-colour": 3,
-    "raw-height": 1,
-    "second-table": 1
-  },
-  "src/views/costs/Ledger.tsx": {
-    "bare-select": 1,
-    "off-scale-text": 1,
-    "old-claude-badge": 1,
-    "palette-colour": 2,
-    "raw-height": 1,
-    "second-table": 1
-  },
-  "src/views/costs/Overview.tsx": {
+  "src/views/backlinks/columns.tsx": {
     "dark-variant": 2,
-    "off-scale-text": 1,
-    "old-claude-badge": 1,
-    "palette-colour": 9,
-    "second-table": 5
+    "off-scale-text": 6,
+    "palette-colour": 7
+  },
+  "src/views/competitors/BusinessDrawer.tsx": {
+    "second-table": 1
   },
   "src/views/costs/Platforms.tsx": {
-    "bare-select": 2,
-    "off-scale-text": 5,
-    "palette-colour": 3,
-    "raw-height": 1,
-    "second-table": 2
-  },
-  "src/views/costs/Spend.tsx": {
-    "bare-select": 4,
-    "dark-variant": 2,
-    "palette-colour": 5,
-    "second-table": 7
-  },
-  "src/views/costs/ui.tsx": {
-    "dark-variant": 1,
-    "off-scale-text": 2,
-    "old-claude-badge": 1,
-    "palette-colour": 1
-  },
-  "src/views/Imports.tsx": {
-    "palette-colour": 4
-  },
-  "src/views/Issues.tsx": {
-    "dark-variant": 1,
-    "off-scale-text": 1,
-    "palette-colour": 3,
-    "raw-height": 2
-  },
-  "src/views/issues/AddIssue.tsx": {
-    "bare-select": 1,
-    "palette-colour": 1
-  },
-  "src/views/issues/IssueAfter.tsx": {
-    "dark-variant": 3,
-    "palette-colour": 3
-  },
-  "src/views/LinkMarketplace.tsx": {
-    "palette-colour": 14
-  },
-  "src/views/LinkPlan.tsx": {
-    "bare-select": 4,
-    "dark-variant": 6,
-    "palette-colour": 14
+    "second-table": 1
   },
   "src/views/linkplan/ChecksList.tsx": {
     "dark-variant": 3,
@@ -293,63 +123,18 @@
     "dark-variant": 1,
     "palette-colour": 1
   },
-  "src/views/linkplan/LinkmapRevisions.tsx": {
-    "dark-variant": 1,
-    "palette-colour": 3
-  },
   "src/views/linkplan/LinkResults.tsx": {
     "dark-variant": 1,
     "palette-colour": 4,
     "second-table": 1
   },
+  "src/views/linkplan/LinkmapRevisions.tsx": {
+    "dark-variant": 1,
+    "palette-colour": 3
+  },
   "src/views/linkplan/PlannedPlacementField.tsx": {
     "bare-select": 1,
     "palette-colour": 1
-  },
-  "src/views/LinkSpend.tsx": {
-    "off-scale-text": 1,
-    "raw-height": 1
-  },
-  "src/views/local/LocalCellDrawer.tsx": {
-    "dark-variant": 2,
-    "off-scale-text": 1,
-    "palette-colour": 3
-  },
-  "src/views/local/MapGrid.tsx": {
-    "bare-select": 7,
-    "dark-variant": 3,
-    "palette-colour": 5,
-    "raw-height": 1,
-    "second-table": 1
-  },
-  "src/views/Locations.tsx": {
-    "dark-variant": 2,
-    "off-scale-text": 1,
-    "palette-colour": 4
-  },
-  "src/views/Market.tsx": {
-    "palette-colour": 2
-  },
-  "src/views/market/Chips.tsx": {
-    "dark-variant": 2,
-    "palette-colour": 2
-  },
-  "src/views/market/Coverage.tsx": {
-    "palette-colour": 2
-  },
-  "src/views/market/DidItWork.tsx": {
-    "bare-select": 1
-  },
-  "src/views/market/Moves.tsx": {
-    "palette-colour": 1
-  },
-  "src/views/market/Owners.tsx": {
-    "dark-variant": 4,
-    "palette-colour": 5
-  },
-  "src/views/marketplace/columns.tsx": {
-    "off-scale-text": 3,
-    "palette-colour": 5
   },
   "src/views/marketplace/ImportConfirmDialog.tsx": {
     "off-scale-text": 1,
@@ -372,24 +157,8 @@
   "src/views/marketplace/VendorStar.tsx": {
     "palette-colour": 2
   },
-  "src/views/PrReleases.tsx": {
-    "bare-select": 1,
-    "dark-variant": 3,
-    "old-claude-badge": 1,
-    "palette-colour": 25,
-    "second-table": 1
-  },
-  "src/views/Schema.tsx": {
-    "bare-select": 1,
-    "dark-variant": 8,
+  "src/views/marketplace/columns.tsx": {
     "off-scale-text": 3,
-    "palette-colour": 9,
-    "second-table": 3
-  },
-  "src/views/schema/GeneratePanel.tsx": {
-    "dark-variant": 1,
-    "off-scale-text": 2,
-    "palette-colour": 3,
-    "second-table": 1
+    "palette-colour": 5
   }
 }
