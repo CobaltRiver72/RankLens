@@ -52,6 +52,14 @@ assert.ok(paymentDetailsIn("DE89 3704 0044 0532 0130 00"));
 assert.ok(paymentDetailsIn("routing number 021000021"));
 assert.equal(paymentDetailsIn("INV-2026-0042"), null);
 assert.equal(paymentDetailsIn("Ahrefs Standard, 2 seats"), null);
+// An order number shaped like an IBAN is not one: a Legiit order (2026-10-14 false alarm) goes on record; a real IBAN still never does.
+assert.equal(paymentDetailsIn("Legiit order LE1791928667553670"), null);
+assert.equal(paymentDetailsIn("LE1791928668553579"), null);
+assert.equal(paymentDetailsIn("Order LE4242424242424242"), null, "card-like digits inside an order code are not a card");
+assert.ok(paymentDetailsIn("card 4242424242424242 exp 12/30"), "a card number on its own still is");
+assert.ok(paymentDetailsIn("GB82 WEST 1234 5698 7654 32"), "a real IBAN with spaces");
+assert.ok(paymentDetailsIn("GB82WEST12345698765432"), "a real IBAN without spaces");
+assert.equal(paymentDetailsIn("GB82WEST12345698765433"), null, "a wrong checksum is not an IBAN");
 ok("a card number, an IBAN or an account number is found; an invoice number is not");
 
 // --- the report ---
