@@ -182,9 +182,10 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, 
   }
 
   const chosen = keyword.competitors ?? [];
-  const googlePoints: ChartPoint[] = (points ?? [])
-    .map((pt) => ({ at: pt.checkedAt, position: own ? pt.positions[own] ?? null : null, location: pt.location, device: pt.device === "mobile" ? "phone" : pt.device === "desktop" ? "computer" : pt.device }))
-    .filter((p): p is ChartPoint => p.position != null);
+  const googlePoints: ChartPoint[] = (points ?? []).flatMap((pt) => {
+    const position = own ? pt.positions[own] : undefined;
+    return typeof position === "number" ? [{ at: pt.checkedAt, position, location: pt.location, device: pt.device === "mobile" ? "phone" : pt.device === "desktop" ? "computer" : pt.device }] : [];
+  });
   // A Google check point opens that check: its snapshot here when this browser holds it, else SERP Explorer on the keyword.
   const openCheck = (p: ChartPoint) => {
     const row = kwRows.filter((r) => Math.abs(r.checkedAt - p.at) < 5 * 60_000).sort((a, b) => Math.abs(a.checkedAt - p.at) - Math.abs(b.checkedAt - p.at))[0];

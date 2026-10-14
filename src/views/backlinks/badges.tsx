@@ -24,7 +24,7 @@ import {
 } from "@/lib/backlinks/copy";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
-import { Tip } from "@/components/charts/BarTip";
+import { Tip as BarTip } from "@/components/charts/BarTip";
 
 /**
  * Lightweight Radix tooltip wrapper. Wraps a single ref-forwarding child
@@ -287,7 +287,7 @@ export function DomainRatingCell({ value }: { value?: number }) {
   return (
     <div className="flex w-full flex-col items-end gap-0.5">
       <span className="font-medium tabular-nums">{v}</span>
-      <Tip
+      <BarTip
         className="h-1 w-full max-w-[90px] overflow-hidden rounded-full bg-secondary"
         label={`Domain Rating ${v} of ${DR_SCALE}`}
         tip={{ title: "Domain Rating", rows: [{ label: "DR", value: `${v} of ${DR_SCALE}`, swatchClass: "bg-primary", strong: true }] }}
@@ -296,7 +296,7 @@ export function DomainRatingCell({ value }: { value?: number }) {
           className="h-full rounded-full bg-primary"
           style={{ width: `${Math.min(100, (v / DR_SCALE) * 100)}%` }}
         />
-      </Tip>
+      </BarTip>
     </div>
   );
 }
