@@ -2,6 +2,9 @@
 
 import * as React from "react";
 import { Button } from "@/components/ui/button";
+import { Field, Select, CheckRow } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { Note } from "@/components/ui/note";
 import { addWork, horizonMonths, monthKey, monthLabel, todayIso } from "@/lib/work/store";
 import { lastDayOfMonth } from "@/lib/work/board";
 import { AREA_LABEL, AREA_ORDER, WORK_KINDS, WORK_KIND_BY_KEY } from "@/lib/work/types";
@@ -51,108 +54,84 @@ export function AddWork({ projectId, month, onClose }: { projectId: string; mont
       setSaving(false);
     }
   }
-  const input = "h-9 rounded-md border bg-background px-2 text-sm";
-  const lab = "text-xs font-medium text-muted-foreground";
   return (
-    <div className="flex flex-wrap items-end gap-3 rounded-lg border bg-card p-4">
-      <div className="flex flex-col gap-1">
-        <label htmlFor="wp-kind" className={lab}>
-          Type of work
-        </label>
-        <select id="wp-kind" value={kind} onChange={(e) => setKind(e.target.value)} className={`${input} min-w-[15rem] max-w-full`}>
-          {AREA_ORDER.map((area) => (
-            <optgroup key={area} label={AREA_LABEL[area]}>
-              {OFFERED.filter((k) => k.area === area).map((k) => (
-                <option key={k.key} value={k.key}>
-                  {k.label}
-                </option>
-              ))}
-            </optgroup>
-          ))}
-        </select>
+    <div className="space-y-3 rounded-xl border bg-card p-4 shadow-soft">
+      <h3 className="text-sm font-semibold">Add work</h3>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <Field label="Type of work">
+          <Select id="wp-kind" value={kind} onChange={(e) => setKind(e.target.value)} className="w-full">
+            {AREA_ORDER.map((area) => (
+              <optgroup key={area} label={AREA_LABEL[area]}>
+                {OFFERED.filter((k) => k.area === area).map((k) => (
+                  <option key={k.key} value={k.key}>
+                    {k.label}
+                  </option>
+                ))}
+              </optgroup>
+            ))}
+          </Select>
+        </Field>
+        {kind === "redirect" && (
+          <>
+            <Field label="Old address (full web address)">
+              <Input id="wp-rfrom" value={redirFrom} onChange={(e) => setRedirFrom(e.target.value)} placeholder="https://client.com/old-page/" />
+            </Field>
+            <Field label="New address">
+              <Input id="wp-rto" value={redirTo} onChange={(e) => setRedirTo(e.target.value)} placeholder="https://client.com/new-page/" />
+            </Field>
+            <p className="text-xs text-muted-foreground sm:col-span-2 lg:col-span-3">RankLens tests it by itself (every few hours, or "Test now" on the item) and marks it done on the day it answers 301 to a page that answers 200.</p>
+          </>
+        )}
+        {kindDef && kindDef.subject !== "site" && kind !== "redirect" && (
+          <Field label={kindDef.subject === "page" ? "Which page" : kindDef.subject === "keyword" ? "Which keyword" : "Which domain"}>
+            <Input id="wp-subject" value={subject} onChange={(e) => setSubject(e.target.value)} placeholder={kindDef.subject === "page" ? "/services/ceramic-coating" : ""} />
+          </Field>
+        )}
+        <Field label="Note (optional)">
+          <Input id="wp-title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder={kindDef?.label} />
+        </Field>
+        {!alreadyDone && (
+          <>
+            <Field label="Do it in">
+              <Select
+                id="wp-month"
+                value={planned}
+                onChange={(e) => {
+                  setPlanned(e.target.value);
+                  // a due day belongs to its month
+                  if (dueOn && !dueOn.startsWith(`${e.target.value}-`)) setDueOn("");
+                }}
+                className="w-full"
+              >
+                {months.map((m) => (
+                  <option key={m} value={m}>
+                    {monthLabel(m)}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Due day (optional)">
+              <Input id="wp-due" type="date" value={dueOn} min={`${planned}-01`} max={lastDayOfMonth(planned)} onChange={(e) => setDueOn(e.target.value)} />
+            </Field>
+          </>
+        )}
+        <CheckRow className="h-9 items-center self-end" checked={alreadyDone} onChange={setAlreadyDone} label="Already done" />
+        {alreadyDone && (
+          <Field label="On what date">
+            <Input id="wp-doneon" type="date" value={doneDate} max={todayIso()} onChange={(e) => setDoneDate(e.target.value)} />
+          </Field>
+        )}
       </div>
-      {kind === "redirect" && (
-        <>
-          <div className="flex flex-col gap-1">
-            <label htmlFor="wp-rfrom" className={lab}>
-              Old address (full web address)
-            </label>
-            <input id="wp-rfrom" value={redirFrom} onChange={(e) => setRedirFrom(e.target.value)} placeholder="https://client.com/old-page/" className={`${input} w-64 max-w-full`} />
-          </div>
-          <div className="flex flex-col gap-1">
-            <label htmlFor="wp-rto" className={lab}>
-              New address
-            </label>
-            <input id="wp-rto" value={redirTo} onChange={(e) => setRedirTo(e.target.value)} placeholder="https://client.com/new-page/" className={`${input} w-64 max-w-full`} />
-          </div>
-          <p className="basis-full text-[11px] text-muted-foreground">RankLens tests it by itself (every few hours, or "Test now" on the item) and marks it done on the day it answers 301 to a page that answers 200.</p>
-        </>
-      )}
-      {kindDef && kindDef.subject !== "site" && kind !== "redirect" && (
-        <div className="flex flex-col gap-1">
-          <label htmlFor="wp-subject" className={lab}>
-            {kindDef.subject === "page" ? "Which page" : kindDef.subject === "keyword" ? "Which keyword" : "Which domain"}
-          </label>
-          <input id="wp-subject" value={subject} onChange={(e) => setSubject(e.target.value)} placeholder={kindDef.subject === "page" ? "/services/ceramic-coating" : ""} className={`${input} w-64 max-w-full`} />
-        </div>
-      )}
-      <div className="flex flex-col gap-1">
-        <label htmlFor="wp-title" className={lab}>
-          Note (optional)
-        </label>
-        <input id="wp-title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder={kindDef?.label} className={`${input} w-64 max-w-full`} />
+      {error && <Note tone="bad">{error}</Note>}
+      <div className="flex flex-wrap items-center gap-2">
+        {/* A cleared date would log finished work with no date at all. */}
+        <Button onClick={() => void submit()} disabled={saving || (alreadyDone && !doneDate)}>
+          Add
+        </Button>
+        <Button variant="ghost" onClick={onClose}>
+          Cancel
+        </Button>
       </div>
-      {!alreadyDone && (
-        <>
-          <div className="flex flex-col gap-1">
-            <label htmlFor="wp-month" className={lab}>
-              Do it in
-            </label>
-            <select
-              id="wp-month"
-              value={planned}
-              onChange={(e) => {
-                setPlanned(e.target.value);
-                // a due day belongs to its month
-                if (dueOn && !dueOn.startsWith(`${e.target.value}-`)) setDueOn("");
-              }}
-              className={input}
-            >
-              {months.map((m) => (
-                <option key={m} value={m}>
-                  {monthLabel(m)}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="flex flex-col gap-1">
-            <label htmlFor="wp-due" className={lab}>
-              Due day (optional)
-            </label>
-            <input id="wp-due" type="date" value={dueOn} min={`${planned}-01`} max={lastDayOfMonth(planned)} onChange={(e) => setDueOn(e.target.value)} className={input} />
-          </div>
-        </>
-      )}
-      <label className="flex h-9 items-center gap-1.5 text-xs text-muted-foreground">
-        <input type="checkbox" checked={alreadyDone} onChange={(e) => setAlreadyDone(e.target.checked)} className="h-3.5 w-3.5" />
-        Already done
-      </label>
-      {alreadyDone && (
-        <div className="flex flex-col gap-1">
-          <label htmlFor="wp-doneon" className={lab}>
-            On what date
-          </label>
-          <input id="wp-doneon" type="date" value={doneDate} max={todayIso()} onChange={(e) => setDoneDate(e.target.value)} className={input} />
-        </div>
-      )}
-      {/* A cleared date would log finished work with no date at all. */}
-      <Button onClick={() => void submit()} disabled={saving || (alreadyDone && !doneDate)}>
-        Add
-      </Button>
-      <Button variant="outline" onClick={onClose}>
-        Cancel
-      </Button>
-      {error && <p className="basis-full text-xs text-rose-600">{error}</p>}
     </div>
   );
 }
