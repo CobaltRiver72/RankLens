@@ -499,11 +499,14 @@ const COLUMNS: ColumnDef<Row, unknown>[] = [
   },
 ];
 
+/** A table row: the keyword cell's three lines with room between them and around them, so rows don't run together. */
+const ROW_H = 86;
+
 function KeywordCell({ r }: { r: Row }) {
   const { k, project } = r;
   const from = project ? resolveCheckPoint(project, k) : null;
   return (
-    <div className="min-w-0">
+    <div className="min-w-0 space-y-1 py-1">
       <div className="flex items-center gap-1.5">
         <span className="min-w-0 truncate font-medium" title={k.evidence ? `${k.query}\nEvidence: ${k.evidence}` : k.query}>
           {k.query}
@@ -511,11 +514,11 @@ function KeywordCell({ r }: { r: Row }) {
         {k.tier === "money" && <span className="shrink-0 rounded bg-emerald-100 px-1 text-[10px] font-medium text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200">money</span>}
         <ClaudeBadge row={k} />
       </div>
-      <div className="truncate text-[11px] text-muted-foreground">
+      <div className="truncate text-xs text-muted-foreground">
         {[k.location && `${locationLabel(k.location) ?? k.location}${from ? ` · from ${from.label.toLowerCase()}` : ""}`, k.device === "mobile" ? "phone" : k.device === "desktop" ? "computer" : undefined, k.priority && `${k.priority} priority`, ...(k.tags ?? [])].filter(Boolean).join(" · ") || "no location / device set"}
       </div>
       {k.pageUrl && (
-        <div className="truncate text-[11px] text-muted-foreground" title={k.pageUrl}>
+        <div className="truncate text-xs text-muted-foreground/80" title={k.pageUrl}>
           → {pathOf(k.pageUrl)}
           {r.s?.targetPosition != null ? ` · ranks #${r.s.targetPosition.toFixed(1)}` : ""}
         </div>
@@ -882,7 +885,7 @@ export function TrackedPanel({ projectId, onOpenSetup }: { projectId: string; on
       {tracked.length > 0 &&
         (wide ? (
           // Sized to the rows (up to a cap), so two keywords do not sit in a tall empty box.
-          <div style={{ height: `min(${130 + Math.max(shown.length, 1) * 66}px, 36rem, 72vh)` }}>
+          <div style={{ height: `min(${130 + Math.max(shown.length, 1) * ROW_H}px, 52rem, 80vh)` }}>
             <DataTable<Row>
               data={shown}
               columns={columns}
@@ -891,7 +894,7 @@ export function TrackedPanel({ projectId, onOpenSetup }: { projectId: string; on
               searchPlaceholder="Filter tracked keywords…"
               exportName="ranklens-tracked-keywords"
               totalCount={tracked.length}
-              rowHeight={66}
+              rowHeight={ROW_H}
               highlightRowId={focusId}
               onRowClick={(r) => openSheet(r.k.id)}
               toolbarLeft={toolbar}
