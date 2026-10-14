@@ -1,7 +1,7 @@
 // Back and forward inside the app (src/lib/navHistory.ts): every move to another screen or client is one history step, coming back
 // to a step pushes nothing, a "go to this row" drawer is not replayed. Run: TSX_TSCONFIG_PATH=./tsconfig.app.json node_modules/.bin/tsx test/nav_history_check.ts
 import assert from "node:assert/strict";
-import { afterChange, entryKey, entryOf, replayable, type NavEntry } from "../src/lib/navHistory";
+import { afterChange, entryKey, entryOf, replayable, stepOnLoad, type NavEntry } from "../src/lib/navHistory";
 
 const ok = (m: string) => console.log(`  ✓ ${m}`);
 const e = (view: NavEntry["view"], projectId = "p1", focusedPage: string | null = null, tab: string | null = null): NavEntry => ({ projectId, view, tab, focusedPage, payload: null });
@@ -30,4 +30,17 @@ assert.deepEqual(replayable({ preset: "x", focusValue: "row" }), { preset: "x" }
 assert.equal(replayable({ focusValue: "row" }), null);
 assert.equal(replayable(undefined), null);
 ok("only our own steps are read back; a step keeps how the screen was opened (preset, search, month), never 'open this row'");
+
+// A reload (or Back into RankLens from another site) comes back to the step the browser is on: client, screen and tab.
+const here = (id: string) => id === "p1";
+const intake = { rl: { view: "client", projectId: "p1", tab: "profiles", focusedPage: null, payload: null } };
+assert.deepEqual(stepOnLoad(intake, here), e("client", "p1", null, "profiles"), "the client, the screen and its tab come back");
+assert.deepEqual(stepOnLoad({ rl: { ...intake.rl, projectId: "gone" } }, here), { ...e("client", "p1", null, "profiles"), projectId: null }, "a client that is gone or in the trash is not brought back; the screen and tab still are");
+assert.equal(stepOnLoad(null, here), null, "a fresh open: nothing to come back to (the saved client and screen are used)");
+assert.equal(stepOnLoad({ other: 1 }, here), null, "someone else's history state is not ours");
+assert.equal(stepOnLoad({ rl: { view: "pagekeywords", projectId: "p1", focusedPage: "/brakes/" } }, here)?.focusedPage, "/brakes/", "the page's keywords come back on their page");
+assert.equal(afterChange(e("client", "p1", null, "profiles"), e("client", "p1", null, "profiles"), null, true), "none", "back on the step it was on: nothing written, back and forward untouched");
+assert.equal(afterChange(e("client", "p2", null, "profiles"), e("client", "p1", null, "profiles"), null, true), "replace", "its client is gone: the first screen takes the step over, adds none");
+assert.equal(afterChange(e("client", "p1", null, "business"), e("client", "p1", null, "gone-tab"), "business", false), "replace", "a tab the screen no longer has: its first tab fills in the step");
+ok("a reload comes back to its client, screen and tab, and adds no step");
 console.log("nav history checks passed");

@@ -209,6 +209,7 @@ and the line at the bottom of the sidebar that says whether your data is backed 
 - *Back and forward*
   - Every page or client switch is one step in the browser's history, so the browser's back button, a trackpad swipe or Cmd+[ goes to the
     previous page (and its tab) instead of leaving RankLens. A form with unsaved edits asks before you leave.
+  - Reloading the browser keeps you on the same client, page and tab (a tab the page no longer has opens its first tab).
 
 **How to use it.**
 1. Sign in with the password.

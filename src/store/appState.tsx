@@ -6,7 +6,7 @@ import { flushSync, vaultSettled } from "@/lib/vault";
 import { purgeServerData, type PurgeReport } from "@/lib/projectPurge";
 import { deleteProjectData, trashProject as trashProjectData, restoreProject as restoreProjectData } from "@/lib/projects";
 import { isRangeId, resolveRange } from "@/lib/gsc/live";
-import { afterChange, entryKey, entryOf, replayable, type NavEntry } from "@/lib/navHistory";
+import { afterChange, entryKey, entryOf, replayable, stepOnLoad, type NavEntry } from "@/lib/navHistory";
 
 export type ViewKey =
   | "today"
@@ -127,11 +127,16 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   // Bootstrap: load persisted view state, or create a first project.
   React.useEffect(() => {
     let cancelled = false;
+    // Read before anything can write a step: the one this browser tab was on before a reload (src/lib/navHistory.ts).
+    const onHistory = window.history.state;
     (async () => {
       const saved = await db.viewState.get(VIEW_STATE_ID);
-      let pid = saved?.lastProjectId ?? null;
-
       let projects = await db.project.toArray();
+      // A reload comes back to its own step: client, screen and tab. The saved pointer is shared by every tab of this browser and
+      // written a moment late, so it is only for a fresh open.
+      const step = stepOnLoad(onHistory, (id) => projects.some((p) => p.id === id && !p.trashedAt));
+      let pid = step?.projectId ?? saved?.lastProjectId ?? null;
+
       // A trashed project is never picked as active — the saved pointer from a
       // session before it was trashed falls through to the next non-trashed one.
       if (pid && !projects.some((p) => p.id === pid && !p.trashedAt)) pid = null;
@@ -190,9 +195,16 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       if (cancelled) return;
       projectIdRef.current = pid;
       setProjectIdState(pid);
-      setViewState((saved?.lastView as ViewKey) ?? "today");
+      setViewState(step?.view ?? (saved?.lastView as ViewKey) ?? "today");
+      if (step) {
+        setScreenTabState(step.tab);
+        if (step.view === "pagekeywords") setFocusedPage(step.focusedPage);
+        // Kept on the step for back and forward; not handed to the screen, whose own saved filters already show what it had.
+        stepPayload.current = step.payload;
+      }
       setActiveSnapshotIdState(snapId);
-      setCompareSnapshotIdState(saved?.compareSnapshotId ?? null);
+      // The saved comparison is the saved client's: another client (this tab's own, after a reload) starts without one.
+      setCompareSnapshotIdState(pid === (saved?.lastProjectId ?? null) ? (saved?.compareSnapshotId ?? null) : null);
       setFilters((saved?.filters as Record<string, unknown>) ?? {});
       setReady(true);
     })();
@@ -410,8 +422,10 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       if (entryKey(restoring.current) !== entryKey(now)) return; // the client switch and the screen change land one after the other
       restoring.current = null;
     }
+    // The first screen after a load is the step the browser is on (the bootstrap put it back): it never adds one.
+    const opening = !current.current;
     current.current = now;
-    const step = afterChange(now, entryOf(window.history.state), quietTab.current);
+    const step = afterChange(now, entryOf(window.history.state), quietTab.current, opening);
     // The screen's first tab is set in the same moment the screen opens: it waits for the step after the screen's own.
     if (quietTab.current === now.tab) quietTab.current = null;
     const state = { ...(window.history.state ?? {}), rl: now };
