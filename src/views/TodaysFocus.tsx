@@ -18,6 +18,8 @@ import { PageHeader } from "@/components/PageHeader";
 import { SyncGscButton } from "@/components/SyncGscButton";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
+import { StatGrid } from "@/components/ui/stat-card";
+import { TableFrame } from "@/components/ui/table-frame";
 import { KpiCard } from "@/components/KpiCard";
 import { Tip } from "@/components/charts/BarTip";
 import { shareText } from "@/lib/charts/chartMath";
@@ -31,6 +33,29 @@ import { PlacementAlertsCard } from "@/components/PlacementAlertsCard";
 import { AiAlertsCard } from "@/components/AiAlertsCard";
 import { SpendAlertsCard } from "@/components/SpendAlertsCard";
 import { fmtInt, fmtPos, fmtPct } from "@/lib/utils";
+
+// Search Console names a country by its three-letter code ("usa"); a file export may give two letters or the name. A name is shown
+// as it is; a code becomes the country's name, and one this list does not know stays as the code.
+const ALPHA3 =
+  "USA:US GBR:GB CAN:CA AUS:AU IND:IN DEU:DE FRA:FR ESP:ES ITA:IT NLD:NL BRA:BR MEX:MX JPN:JP CHN:CN IRL:IE NZL:NZ ZAF:ZA SGP:SG ARE:AE SAU:SA PHL:PH PAK:PK NGA:NG KEN:KE POL:PL SWE:SE NOR:NO DNK:DK FIN:FI CHE:CH AUT:AT BEL:BE PRT:PT RUS:RU TUR:TR KOR:KR IDN:ID MYS:MY THA:TH VNM:VN ARG:AR COL:CO CHL:CL PER:PE ISR:IL EGY:EG UKR:UA ROU:RO CZE:CZ GRC:GR HKG:HK TWN:TW BGD:BD LKA:LK";
+const ALPHA2_OF = new Map(ALPHA3.split(" ").map((p) => p.split(":") as [string, string]));
+const regionNames = (() => {
+  try {
+    return new Intl.DisplayNames(["en"], { type: "region" });
+  } catch {
+    return null;
+  }
+})();
+function countryName(code: string): string {
+  const c = code.trim();
+  const two = /^[A-Za-z]{2}$/.test(c) ? c.toUpperCase() : /^[A-Za-z]{3}$/.test(c) ? ALPHA2_OF.get(c.toUpperCase()) : undefined;
+  if (!two) return /^[A-Za-z]{3}$/.test(c) ? c.toUpperCase() : c;
+  try {
+    return regionNames?.of(two) ?? two;
+  } catch {
+    return two;
+  }
+}
 
 export function TodaysFocus() {
   const { projectId, activeSnapshotId, compareSnapshotId, setView } = useAppState();
@@ -92,7 +117,7 @@ export function TodaysFocus() {
           value: r.query,
           label: r.query,
           position: r.position,
-          secondary: <span className="text-red-600">{fmtInt(r.deltaClicks ?? 0)}</span>,
+          secondary: <span className="text-bad">{fmtInt(r.deltaClicks ?? 0)}</span>,
         })),
     [scored],
   );
@@ -106,34 +131,38 @@ export function TodaysFocus() {
           value: r.query,
           label: r.query,
           position: r.position,
-          secondary: <span>{fmtInt(r.impressions)} impr</span>,
+          secondary: <span>{fmtInt(r.impressions)} impressions</span>,
         })),
     [scored],
   );
 
+  // `totals` is null both while the numbers are being read and when there are none: only the second is "no data yet".
+  const reading = !!activeSnapshotId && dates === undefined;
   if (!activeSnapshotId || !totals) {
     return (
       <ScrollView>
-        <PageHeader
-          title="Today's Focus"
-          subtitle="The shortlist of what to work on — prioritized, not a wall of rows."
-          actions={<SyncGscButton />}
-        />
+        <PageHeader title="Today's Focus" subtitle="The few things most worth your time today." actions={<SyncGscButton />} />
         {/* A client with no Search Console data yet can still have AI answers that changed. */}
         {projectId && <AiAlertsCard projectId={projectId} />}
         {projectId && <SpendAlertsCard projectId={projectId} />}
         {/* A read that failed is not "no data yet": say so, with a Retry, instead of asking for an import. */}
         <GscReadError projectId={projectId} ids={[activeSnapshotId, compareId]} />
-        <EmptyState
-          icon={LayoutDashboard}
-          title="No data yet"
-          description="Connect Search Console or import an export to see your KPIs and prioritized opportunities."
-          action={
-            <Button onClick={() => setView("imports")}>
-              <Upload className="h-4 w-4" /> Import data
-            </Button>
-          }
-        />
+        {reading ? (
+          <TableFrame rows={0} loading>
+            {null}
+          </TableFrame>
+        ) : (
+          <EmptyState
+            icon={LayoutDashboard}
+            title="No data yet"
+            description="Connect Search Console or import a file to see your numbers and what to work on."
+            action={
+              <Button onClick={() => setView("imports")}>
+                <Upload aria-hidden /> Import data
+              </Button>
+            }
+          />
+        )}
       </ScrollView>
     );
   }
@@ -144,10 +173,10 @@ export function TodaysFocus() {
         title="Today's Focus"
         subtitle={
           compareLabel
-            ? `${activeLabel} vs ${compareLabel}. Click any item to open its detail.`
+            ? `${activeLabel} compared with ${compareLabel}.`
             : isRangeId(activeSnapshotId)
-              ? `${activeLabel}. Pick a shorter range to compare it with the period before.`
-              : "Import a second snapshot to unlock trends and decay detection."
+              ? `${activeLabel}. Pick a shorter range to see what changed.`
+              : "Import a second snapshot to see what changed."
         }
         actions={<SyncGscButton />}
       />
@@ -172,7 +201,7 @@ export function TodaysFocus() {
       {/* KPI cards */}
       {/* CTR is a KPI like the other three, with its own trend and change —
           it used to be a line of loose text under the cards. */}
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <StatGrid cols={4}>
         <KpiCard label="Clicks" value={totals.clicks} prev={prevTotals?.clicks} spark={series.clicks} sparkLabels={series.days} format={fmtInt} />
         <KpiCard
           label="Impressions"
@@ -192,17 +221,17 @@ export function TodaysFocus() {
           lowerIsBetter
           format={fmtPos}
         />
-      </div>
+      </StatGrid>
 
       {dates && dates.length > 1 && <PerformanceChart projectId={projectId} dates={dates} />}
 
       {/* Action cards */}
-      <div className="grid gap-4 lg:grid-cols-3">
+      <div className="grid items-stretch gap-3 lg:grid-cols-3">
         <ActionCard
           icon={Target}
           title="Top quick wins"
           hint="Striking distance, most upside"
-          accent="text-emerald-600"
+          accent="text-good"
           items={quickWins}
           emptyText="No striking-distance opportunities found."
           onItemClick={(v) => open({ kind: "keyword", value: v })}
@@ -212,7 +241,7 @@ export function TodaysFocus() {
           icon={TrendingDown}
           title="Decaying"
           hint="Lost clicks vs previous snapshot"
-          accent="text-red-600"
+          accent="text-bad"
           items={decaying}
           emptyText={compareId ? "Nothing is decaying — nice." : "Import a second snapshot to see decay."}
           onItemClick={(v) => open({ kind: "keyword", value: v })}
@@ -222,7 +251,7 @@ export function TodaysFocus() {
           icon={EyeOff}
           title="Zero-click demand"
           hint="High impressions, ~no clicks"
-          accent="text-amber-600"
+          accent="text-warning"
           items={zeroClick}
           emptyText="No high-impression zero-click queries."
           onItemClick={(v) => open({ kind: "keyword", value: v })}
@@ -232,9 +261,9 @@ export function TodaysFocus() {
 
       {/* Audience: devices + countries (when present) */}
       {((devices && devices.length > 0) || (countries && countries.length > 0)) && (
-        <div className="grid gap-4 lg:grid-cols-2">
+        <div className="grid items-stretch gap-3 lg:grid-cols-2">
           {devices && devices.length > 0 && (
-            <Card className="p-5">
+            <Card className="p-4">
               <h3 className="mb-3 text-sm font-semibold">Devices</h3>
               {(() => {
                 const total = devices.reduce((s, d) => s + d.clicks, 0) || 1;
@@ -244,10 +273,10 @@ export function TodaysFocus() {
                     const share = (d.clicks / total) * 100;
                     return (
                       <div key={d.device} className="mb-2 last:mb-0">
-                        <div className="mb-0.5 flex items-center justify-between text-xs">
-                          <span className="font-medium capitalize">{d.device.toLowerCase()}</span>
-                          <span className="text-muted-foreground">
-                            {fmtInt(d.clicks)} clk · {fmtPct(d.ctr)} · pos {fmtPos(d.position)}
+                        <div className="mb-1 flex flex-wrap items-baseline justify-between gap-x-3 text-xs">
+                          <span className="min-w-0 font-medium capitalize">{d.device.toLowerCase()}</span>
+                          <span className="min-w-0 text-muted-foreground">
+                            {fmtInt(d.clicks)} clicks · {fmtPct(d.ctr)} CTR · position {fmtPos(d.position)}
                           </span>
                         </div>
                         <Tip
@@ -271,17 +300,19 @@ export function TodaysFocus() {
             </Card>
           )}
           {countries && countries.length > 0 && (
-            <Card className="p-5">
+            <Card className="p-4">
               <h3 className="mb-3 text-sm font-semibold">Top countries</h3>
-              <div className="space-y-1.5">
+              <div className="space-y-2">
                 {[...countries]
                   .sort((a, b) => b.clicks - a.clicks)
                   .slice(0, 6)
                   .map((c) => (
-                    <div key={c.country} className="flex items-center justify-between text-sm">
-                      <span className="uppercase">{c.country}</span>
-                      <span className="text-xs text-muted-foreground">
-                        {fmtInt(c.clicks)} clk · {fmtInt(c.impressions)} impr · pos {fmtPos(c.position)}
+                    <div key={c.country} className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm">
+                      <span className="min-w-0 truncate" title={countryName(c.country)}>
+                        {countryName(c.country)}
+                      </span>
+                      <span className="min-w-0 text-xs text-muted-foreground">
+                        {fmtInt(c.clicks)} clicks · {fmtInt(c.impressions)} impressions · position {fmtPos(c.position)}
                       </span>
                     </div>
                   ))}

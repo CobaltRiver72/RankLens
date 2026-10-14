@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// "Sync GSC" — the same refresh the Imports page runs, available where you
+// "Sync Search Console" — the same refresh the Imports page runs, available where you
 // actually notice the data is stale.
 //
 // Scoped to the TRAILING WINDOW, not the full history, deliberately: Google
@@ -17,8 +17,10 @@
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
-import { RefreshCw, CheckCircle2, AlertCircle } from "lucide-react";
+import { RefreshCw, AlertCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Note } from "@/components/ui/note";
+import { fmtAgo, fmtDate, fmtRange } from "@/lib/ui/format";
 import { useAppState } from "@/store/appState";
 import { db, type Project } from "@/lib/db";
 import { useLiveQuery } from "dexie-react-hooks";
@@ -30,11 +32,16 @@ const WINDOW_DAYS = 28;
 
 type Phase = "idle" | "syncing" | "done" | "error";
 
+/** A message written for the person reading it (it says what to do): shown as it is. Any other failure gets one plain sentence. */
+class PlainError extends Error {}
+
 export function SyncGscButton() {
   const { projectId, activeSnapshotId, setActiveSnapshotId, setView } = useAppState();
   const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
   const [phase, setPhase] = React.useState<Phase>("idle");
   const [msg, setMsg] = React.useState("");
+  // What the failure really said, for the hover title; the sentence beside the button is `msg`.
+  const [detail, setDetail] = React.useState("");
   const { mode } = useLiveGsc(projectId);
   // A pull takes minutes and this button stays mounted across a client switch,
   // so the snapshot it returns is only selected if that client is still open —
@@ -58,7 +65,7 @@ export function SyncGscButton() {
   if (project && !project.gscProperty) {
     return (
       <Button variant="outline" onClick={() => setView("imports")} title="This client has no Search Console property selected yet">
-        <AlertCircle className="h-4 w-4 text-red-500" /> Connect GSC
+        <AlertCircle className="text-bad" aria-hidden /> Connect Search Console
       </Button>
     );
   }
@@ -67,6 +74,7 @@ export function SyncGscButton() {
     const stillHere = () => mounted.current && projectIdRef.current === p.id;
     setPhase("syncing");
     setMsg("");
+    setDetail("");
     try {
       if (mode === "live") {
         const stored = await syncClient(p.id, (m) => {
@@ -75,24 +83,24 @@ export function SyncGscButton() {
         if (!stillHere()) return;
         if (!isRangeId(activeRef.current)) setActiveSnapshotId(rangeId(p.id, { kind: "last", days: WINDOW_DAYS }));
         setPhase("done");
-        setMsg(stored?.lastDay ? `Up to date through ${stored.lastDay}` : "Up to date");
+        setMsg(stored?.lastDay ? `Up to date through ${fmtDate(stored.lastDay)}.` : "Up to date.");
         setTimeout(() => mounted.current && setPhase("idle"), 4000);
         return;
       }
       const companion = await checkGscCompanion();
       if (!companion.available || companion.tokenValid === false) {
-        throw new Error(
+        throw new PlainError(
           companion.sessionExpired && companion.error
             ? companion.error
-            : "The Search Console connection isn't reachable — open Imports to check it.",
+            : "The Search Console connection isn't reachable. Open Imports to check it.",
         );
       }
       const status = await getGscStatus();
       if (!status.connected) {
-        throw new Error(
+        throw new PlainError(
           status.needsReconnect
-            ? "Google stopped accepting RankLens's Search Console connection — open Imports and press Reconnect."
-            : "Search Console isn't connected — open Imports to connect it.",
+            ? "Google stopped accepting RankLens's Search Console connection. Open Imports and press Reconnect."
+            : "Search Console isn't connected. Open Imports to connect it.",
         );
       }
 
@@ -119,27 +127,23 @@ export function SyncGscButton() {
       setPhase("done");
       setMsg(
         !plan.select
-          ? `Last ${WINDOW_DAYS} days refreshed — this ${plan.spanDays}-day view still ends ${active?.rangeEnd}`
+          ? `Last ${WINDOW_DAYS} days refreshed. This ${plan.spanDays}-day view still ends ${fmtDate(active?.rangeEnd)}.`
           : cached
-            ? `Already up to date — synced ${new Date(cached.importedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`
-            : `${startDate} → ${endDate}`,
+            ? `Already up to date. Synced ${fmtAgo(cached.importedAt)}.`
+            : `Synced ${fmtRange(startDate, endDate)}.`,
       );
       setTimeout(() => mounted.current && setPhase("idle"), plan.select ? 4000 : 8000);
     } catch (e) {
       if (!stillHere()) return;
       setPhase("error");
-      setMsg(e instanceof Error ? e.message : String(e));
+      const raw = e instanceof Error ? e.message : String(e);
+      setMsg(e instanceof PlainError ? raw : "Couldn't sync Search Console. Try again in a minute.");
+      setDetail(raw);
     }
   }
 
   return (
-    <div className="flex items-center gap-2">
-      {phase === "error" && <span className="max-w-[22rem] truncate text-xs text-destructive" title={msg}>{msg}</span>}
-      {phase === "done" && (
-        <span className="flex items-center gap-1 text-xs text-emerald-700">
-          <CheckCircle2 className="h-3.5 w-3.5" /> {msg}
-        </span>
-      )}
+    <div className="flex flex-wrap items-center justify-end gap-2">
       {phase === "syncing" && msg && <span className="max-w-[16rem] truncate text-xs text-muted-foreground">{msg}</span>}
       <Button
         variant="outline"
@@ -151,9 +155,19 @@ export function SyncGscButton() {
             : `Pull the last ${WINDOW_DAYS} days from Search Console for this client`
         }
       >
-        <RefreshCw className={`h-4 w-4${phase === "syncing" ? " animate-spin" : ""}`} />
-        {phase === "syncing" ? "Syncing…" : "Sync GSC"}
+        <RefreshCw className={phase === "syncing" ? "animate-spin" : undefined} aria-hidden />
+        {phase === "syncing" ? "Syncing…" : "Sync Search Console"}
       </Button>
+      {phase === "error" && (
+        <Note tone="bad" className="max-w-md basis-full">
+          <span title={detail || undefined}>{msg}</span>
+        </Note>
+      )}
+      {phase === "done" && (
+        <Note tone="good" className="max-w-md basis-full">
+          {msg}
+        </Note>
+      )}
     </div>
   );
 }

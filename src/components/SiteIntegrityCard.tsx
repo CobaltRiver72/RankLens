@@ -17,7 +17,10 @@ import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { ShieldAlert, ExternalLink, Loader2, EyeOff } from "lucide-react";
 import { scanQueriesForSpam, checkSiteIntegrity, type IntegrityReport } from "@/lib/integrity/check";
-import { fmtInt } from "@/lib/utils";
+import { Card } from "@/components/ui/card";
+import { Note } from "@/components/ui/note";
+import { ICON } from "@/lib/ui/sizes";
+import { cn, fmtInt } from "@/lib/utils";
 import { safeHref } from "@/lib/safeHref";
 
 export function SiteIntegrityCard({
@@ -113,34 +116,33 @@ export function SiteIntegrityCard({
   // record in and look — in amber, not the red "compromised" panel. A named spam family is red whatever the record holds.
   const thin = gate.unnamedCluster && gate.vocabulary < 40;
 
+  // Said the way a shop owner would: "searches", not "queries".
+  const searches = (n: number) => `${fmtInt(n)} ${n === 1 ? "search" : "searches"}`;
   return (
-    <div className={thin ? "rounded-lg border-2 border-amber-400/70 bg-amber-50 p-4" : "rounded-lg border-2 border-destructive/60 bg-destructive/5 p-4"}>
+    <Card role="alert" className={cn("p-4", thin ? "border-warning/30 bg-warning-soft" : "border-bad/30 bg-bad-soft")}>
       <div className="flex items-start gap-3">
-        <ShieldAlert className={thin ? "mt-0.5 h-5 w-5 shrink-0 text-amber-600" : "mt-0.5 h-5 w-5 shrink-0 text-destructive"} />
-        <div className="min-w-0 flex-1 space-y-2">
-          <div>
-            <h3 className={thin ? "text-sm font-semibold text-amber-800" : "text-sm font-semibold text-destructive"}>
+        <ShieldAlert className={cn(ICON.card, "mt-0.5 shrink-0", thin ? "text-warning" : "text-bad")} aria-hidden />
+        <div className="min-w-0 flex-1 space-y-3">
+          <div className="space-y-1">
+            <h3 className={cn("text-sm font-semibold", thin ? "text-warning" : "text-bad")}>
               {thin
-                ? "Much of this site's traffic is on words RankLens doesn't recognise yet"
+                ? "A lot of this site's traffic is on words RankLens doesn't know yet"
                 : gate.unnamedCluster
-                ? "Most of this site's traffic is on words it has nothing to do with"
+                ? "Most of this site's traffic is on words that don't fit this business"
                 : `This site is ranking for ${families} terms`}
             </h3>
             <p className="text-xs text-muted-foreground">
               {gate.unnamedCluster ? (
                 <>
-                  {fmtInt(gate.foreignQueries)} queries worth {fmtInt(gate.foreignImpressions)}{" "}
-                  impressions — {Math.round((gate.foreignImpressions / Math.max(1, gate.totalImpressions)) * 100)}% of
-                  everything this site receives — are on words that appear in no service, city or
-                  brand on this client's record. That is not proof of anything on its own, and it is
-                  what an injected page looks like before anyone has a name for the spam.
+                  {searches(gate.foreignQueries)} worth {fmtInt(gate.foreignImpressions)} impressions (
+                  {Math.round((gate.foreignImpressions / Math.max(1, gate.totalImpressions)) * 100)}% of everything this site receives) use words
+                  that appear in none of this client's services, cities or brand. That alone doesn't prove anything, but it is what pages planted
+                  by someone else look like before anyone has a name for the spam.
                 </>
               ) : (
                 <>
-                  {fmtInt(gate.hits.length)} quer{gate.hits.length === 1 ? "y" : "ies"} worth{" "}
-                  {fmtInt(gate.impressions)} impressions, on words that appear in no service, city or
-                  brand on this client's record. That is what an injected-spam compromise looks like
-                  in Search Console.
+                  {searches(gate.hits.length)} worth {fmtInt(gate.impressions)} impressions use words that appear in none of this client's
+                  services, cities or brand. In Search Console, that is what pages planted by someone else look like.
                 </>
               )}
             </p>
@@ -148,7 +150,7 @@ export function SiteIntegrityCard({
 
           {/* The worst few, always — the operator can judge the words even when
               no page can be attributed to them. */}
-          <p className="break-words text-[11px] text-muted-foreground">
+          <p className="break-words text-xs text-muted-foreground">
             {gate.hits
               .slice(0, 8)
               .map((h) => `${h.query} (${fmtInt(h.impressions)})`)
@@ -157,26 +159,27 @@ export function SiteIntegrityCard({
           </p>
 
           {mine.working && (
-            <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              <Loader2 className="h-3 w-3 animate-spin" /> Finding which pages serve it…
+            <p className="flex items-center gap-2 text-xs text-muted-foreground">
+              <Loader2 className={cn(ICON.inline, "animate-spin")} aria-hidden /> Finding which pages show them…
             </p>
           )}
 
           {mine.error && (
-            <p className="text-xs text-destructive">
-              Could not work out which pages serve it: {mine.error}
-            </p>
+            <Note tone="bad">
+              <span title={mine.error}>Couldn't work out which pages show them. Open the site's own page list and look there.</span>
+            </Note>
           )}
 
           {report?.coverage === "site-level" && (
-            <p className="flex items-start gap-1.5 rounded border border-dashed px-2 py-1.5 text-xs text-muted-foreground">
-              <EyeOff className="mt-0.5 h-3 w-3 shrink-0" />
-              <span>
-                This snapshot has no keyword-by-page data, so the words are visible but the page
-                serving them is not. Re-sync Search Console with coverage set to{" "}
-                <span className="font-medium">keyword × page</span> to see which page it is.
+            <Note tone="neutral">
+              <span className="flex items-start gap-2 text-xs">
+                <EyeOff className={cn(ICON.inline, "mt-0.5 shrink-0")} aria-hidden />
+                <span>
+                  This snapshot has no page-by-keyword data, so we can see the words but not the page that shows them. Sync Search Console again with
+                  coverage set to <span className="font-medium">keyword × page</span> to see which page it is.
+                </span>
               </span>
-            </p>
+            </Note>
           )}
 
           {/* An alarm that names no page must say WHY it names no page.
@@ -184,20 +187,21 @@ export function SiteIntegrityCard({
               lists none, which reads as a bug in the alarm rather than a gap
               in the data. */}
           {report && report.coverage === "page-level" && pages.length === 0 && (
-            <p className="flex items-start gap-1.5 rounded border border-dashed px-2 py-1.5 text-xs text-muted-foreground">
-              <EyeOff className="mt-0.5 h-3 w-3 shrink-0" />
-              <span>
-                Search Console reports these words for the site but attributes them to no page in
-                this snapshot, so there is nothing to point at. Check the site's own page list, and
-                look at anything below that the sitemap does not know about.
+            <Note tone="neutral">
+              <span className="flex items-start gap-2 text-xs">
+                <EyeOff className={cn(ICON.inline, "mt-0.5 shrink-0")} aria-hidden />
+                <span>
+                  Search Console reports these words for the site but doesn't say which page they came from in this snapshot, so there is nothing to
+                  point at. Check the site's own page list, and look at anything below that the sitemap doesn't know about.
+                </span>
               </span>
-            </p>
+            </Note>
           )}
 
           {pages.length > 0 && (
-            <div className="space-y-1.5">
+            <ul className="divide-y border-t">
               {pages.map((f) => (
-                <div key={f.page} className="rounded border bg-background/60 px-2 py-1.5">
+                <li key={f.page} className="space-y-1 py-2">
                   {/* The page URL is imported data (a CSV can carry anything); only an http(s) one is a link. */}
                   {safeHref(f.page) ? (
                     <a
@@ -206,25 +210,25 @@ export function SiteIntegrityCard({
                       rel="noreferrer noopener"
                       className="inline-flex items-center gap-1 break-all text-xs font-medium hover:underline"
                     >
-                      {f.page} <ExternalLink className="h-3 w-3 shrink-0" />
+                      {f.page} <ExternalLink className={cn(ICON.chip, "shrink-0")} aria-hidden />
                     </a>
                   ) : (
                     <span className="break-all text-xs font-medium">{f.page}</span>
                   )}
-                  <p className="text-[11px] text-muted-foreground">
+                  <p className="text-xs text-muted-foreground">
                     {fmtInt(f.foreignImpressions)} of {fmtInt(f.impressions)} impressions (
                     {Math.round(f.share * 100)}%) · {f.why}
                   </p>
-                  <p className="mt-0.5 break-words text-[11px] text-muted-foreground">
+                  <p className="break-words text-xs text-muted-foreground">
                     {f.evidence
                       .slice(0, 6)
                       .map((e) => `${e.query} (${fmtInt(e.impressions)})`)
                       .join(" · ")}
                     {f.evidenceTotal > 6 && ` · +${f.evidenceTotal - 6} more`}
                   </p>
-                </div>
+                </li>
               ))}
-            </div>
+            </ul>
           )}
 
           {/* Pages Google has traffic for that the sitemap never lists. On its
@@ -233,12 +237,12 @@ export function SiteIntegrityCard({
           {report && report.unlisted.length > 0 && (
             <details className="text-xs">
               <summary className="cursor-pointer text-muted-foreground">
-                {report.unlisted.length} page(s) with traffic that this site's sitemap does not list
+                {report.unlisted.length} {report.unlisted.length === 1 ? "page" : "pages"} with traffic that this site's sitemap doesn't list
               </summary>
-              <ul className="mt-1 space-y-0.5">
+              <ul className="mt-1 space-y-1">
                 {report.unlisted.slice(0, 10).map((u) => (
-                  <li key={u.page} className="break-all text-[11px] text-muted-foreground">
-                    {u.page} — {fmtInt(u.impressions)} impressions
+                  <li key={u.page} className="break-all text-xs text-muted-foreground">
+                    {u.page}: {fmtInt(u.impressions)} impressions
                   </li>
                 ))}
               </ul>
@@ -246,13 +250,13 @@ export function SiteIntegrityCard({
           )}
 
           {gate.vocabulary < 40 && (
-            <p className="text-[11px] text-muted-foreground">
-              Judged against only {gate.vocabulary} known terms for this client — fill in the
-              services and the description on the Client page and this gets sharper.
+            <p className="text-xs text-muted-foreground">
+              Judged against only {gate.vocabulary} known terms for this client. Fill in the services and the description on the Client page and
+              this gets sharper.
             </p>
           )}
         </div>
       </div>
-    </div>
+    </Card>
   );
 }

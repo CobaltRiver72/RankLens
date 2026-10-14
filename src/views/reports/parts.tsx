@@ -1,0 +1,237 @@
+// The parts the four Reports screens share (Monthly, Since we started, Year in review, All clients): the "Prepared by" box, the client
+// picker, the report preview frame, the private-link card, the copy button's state and the one way an error is shown.
+
+import * as React from "react";
+import { Copy, Loader2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Chip, type ChipProps } from "@/components/ui/chip";
+import { ConfirmCost } from "@/components/ui/confirm-cost";
+import { Field, Select } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { Note } from "@/components/ui/note";
+import { cn } from "@/lib/utils";
+import { PREPARED_KEY } from "@/lib/reports/client";
+
+/** The words and the colour of a status, said once for the list and the header. */
+export interface StatusSpec {
+  variant: NonNullable<ChipProps["variant"]>;
+  text: string;
+}
+
+/** A failure: the plain sentence shown, and what the server said (shown on hover, never as the sentence). */
+export interface Failure {
+  say: string;
+  raw: string;
+}
+export const fail = (e: unknown, doing: string): Failure => ({ say: `Couldn't ${doing}. Try again in a minute.`, raw: e instanceof Error ? e.message : String(e) });
+
+export function ErrorNote({ error }: { error: Failure | null | undefined }) {
+  if (!error) return null;
+  return (
+    <Note tone="bad">
+      <span title={error.raw || undefined}>{error.say}</span>
+    </Note>
+  );
+}
+
+/** A skeleton of rows for a list or a report that is still being read: never an empty box (§9). */
+export function Reading() {
+  return (
+    <div className="space-y-2" role="status" aria-label="Loading">
+      {Array.from({ length: 4 }, (_, i) => (
+        <div key={i} className="flex h-11 items-center gap-3 rounded-xl border bg-card px-3 shadow-soft">
+          <div className="h-3 w-1/3 animate-pulse rounded bg-muted" />
+          <Loader2 className="ml-auto h-4 w-4 animate-spin text-muted-foreground" aria-hidden />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** "Prepared by" is kept in this browser (a convenience); `persist: false` keeps it for this screen only. */
+export function usePreparedBy(persist = true): [string, (v: string) => void] {
+  const [value, setValue] = React.useState(() => {
+    try {
+      return localStorage.getItem(PREPARED_KEY) ?? "";
+    } catch {
+      return "";
+    }
+  });
+  const set = React.useCallback(
+    (v: string) => {
+      setValue(v);
+      if (!persist) return;
+      try {
+        localStorage.setItem(PREPARED_KEY, v);
+      } catch {
+        /* a convenience only */
+      }
+    },
+    [persist],
+  );
+  return [value, set];
+}
+
+export function PreparedByField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  return (
+    <Field label="Prepared by (optional)" className="w-full sm:w-64">
+      <Input value={value} onChange={(e) => onChange(e.target.value)} placeholder="Your agency's name" />
+    </Field>
+  );
+}
+
+export interface ClientRow {
+  id: string;
+  name: string;
+  /** A second line under the name, when there is one. */
+  sub?: string;
+  status: StatusSpec;
+}
+
+/**
+ * Which client's report to open. From 1280 px it is a list beside the report (the whole list, the page scrolls); below that a
+ * client picker above it, so a long list never pushes the report off the screen.
+ */
+export function ClientList({ rows, value, onPick, label }: { rows: readonly ClientRow[]; value: string | null; onPick: (id: string) => void; label: string }) {
+  return (
+    <>
+      <div className="xl:hidden">
+        <Field label="Client">
+          <Select className="w-full" value={value ?? ""} onChange={(e) => e.target.value && onPick(e.target.value)}>
+            {value == null && <option value="">Pick a client…</option>}
+            {rows.map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.name} · {r.status.text}
+              </option>
+            ))}
+          </Select>
+        </Field>
+      </div>
+      <ul className="hidden divide-y overflow-hidden rounded-xl border bg-card shadow-soft xl:block" aria-label={label}>
+        {rows.map((r) => (
+          <li key={r.id}>
+            <button
+              type="button"
+              onClick={() => onPick(r.id)}
+              aria-current={value === r.id ? "true" : undefined}
+              className={cn("flex min-h-11 w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm transition-colors hover:bg-muted", value === r.id && "bg-muted font-medium")}
+            >
+              <span className="min-w-0">
+                <span className="block truncate" title={r.name}>
+                  {r.name}
+                </span>
+                {r.sub && <span className="block truncate text-[11px] font-normal text-muted-foreground">{r.sub}</span>}
+              </span>
+              <Chip variant={r.status.variant}>{r.status.text}</Chip>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+/**
+ * The report as it will print, drawn in a frame that is as tall as the report itself, so the page is the only thing that scrolls.
+ * The ref is the frame (to print it). The report is its own document with its own print styles (docs §13).
+ */
+export const ReportFrame = React.forwardRef<HTMLIFrameElement, { title: string; html: string }>(function ReportFrame({ title, html }, ref) {
+  const own = React.useRef<HTMLIFrameElement | null>(null);
+  const fit = React.useCallback(() => {
+    const el = own.current;
+    const doc = el?.contentDocument;
+    if (!el || !doc) return;
+    // From nothing, so a report that got shorter (a wider window) shrinks too, not only grows.
+    el.style.height = "0px";
+    const h = Math.max(doc.documentElement.scrollHeight, doc.body?.scrollHeight ?? 0);
+    el.style.height = `${h > 0 ? h : 480}px`;
+  }, []);
+  React.useEffect(() => {
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, [fit]);
+  return (
+    <iframe
+      ref={(el) => {
+        own.current = el;
+        if (typeof ref === "function") ref(el);
+        else if (ref) ref.current = el;
+      }}
+      title={title}
+      srcDoc={html}
+      sandbox="allow-same-origin allow-modals"
+      onLoad={() => {
+        fit();
+        void own.current?.contentDocument?.fonts?.ready.then(fit);
+      }}
+      className="block min-h-96 w-full rounded-xl border bg-white shadow-soft"
+    />
+  );
+});
+
+/** The copy button: "Copied" for two seconds, or "failed" when the browser refused (so the screen can say so). */
+export function useCopy() {
+  const [state, setState] = React.useState<"idle" | "copied" | "failed">("idle");
+  const timer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  React.useEffect(() => () => clearTimeout(timer.current), []);
+  const copy = React.useCallback((text: string) => {
+    const done = (s: "copied" | "failed") => {
+      setState(s);
+      clearTimeout(timer.current);
+      timer.current = setTimeout(() => setState("idle"), 2000);
+    };
+    const written = navigator.clipboard?.writeText(text);
+    if (!written) return done("failed");
+    written.then(
+      () => done("copied"),
+      () => done("failed"),
+    );
+  }, []);
+  return { state, copy };
+}
+
+/**
+ * The private link of an approved report. `busy` is the name of the action running ("share-new", "share-off"): the two that cannot
+ * be undone (a new link kills the old one, turning it off closes it) take a second click.
+ */
+export function PrivateLink({
+  link,
+  busy,
+  onMake,
+  onNew,
+  onOff,
+  intro,
+}: {
+  link: string | null;
+  busy: string | null;
+  onMake: () => void;
+  onNew: () => void;
+  onOff: () => void;
+  intro?: string;
+}) {
+  const { state, copy } = useCopy();
+  return (
+    <Card className="space-y-3 p-4">
+      <h3 className="text-sm font-semibold">Private link</h3>
+      {link ? (
+        <>
+          {intro && <p className="text-xs text-muted-foreground">{intro}</p>}
+          <div className="flex flex-wrap items-center gap-2">
+            <Input readOnly value={link} aria-label="Private link" className="w-full min-w-0 font-mono text-xs sm:w-auto sm:flex-1" onFocus={(e) => e.currentTarget.select()} />
+            <Button type="button" variant="outline" onClick={() => copy(link)}>
+              <Copy aria-hidden /> {state === "copied" ? "Copied" : "Copy"}
+            </Button>
+            <ConfirmCost label="New link" variant="destructive" title="The old link stops working" busy={busy === "share-new"} disabled={!!busy} onConfirm={onNew} />
+            <ConfirmCost label="Turn the link off" variant="destructive" busy={busy === "share-off"} disabled={!!busy} onConfirm={onOff} />
+          </div>
+          {state === "failed" && <Note tone="warning">Couldn't copy it. Click the link, then copy it yourself.</Note>}
+        </>
+      ) : (
+        <Button type="button" variant="outline" disabled={!!busy} onClick={onMake}>
+          {busy === "share-new" && <Loader2 className="animate-spin" aria-hidden />}Make a private link
+        </Button>
+      )}
+    </Card>
+  );
+}

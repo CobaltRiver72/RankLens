@@ -2,109 +2,92 @@
 // prints it or saves it as a PDF, and approves it: that locks it and gives a private link. NOTHING here sends a report to a client.
 
 import * as React from "react";
-import { Check, Copy, FileText, Loader2, Lock, Printer } from "lucide-react";
+import { Check, FileText, Loader2, Lock, Printer } from "lucide-react";
 import { EmptyState } from "@/components/EmptyState";
-import { PageHeader } from "@/components/PageHeader";
-import { FillView } from "@/components/ViewContainer";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
-import { PREPARED_KEY, baselineOf, baselineWrite, pageApprove, pageBuild, pageOne, pageShare, sinceOverview, type BaselineMeta, type PageKind, type SinceOverviewRow, type SinceRow, type StoredBaseline, type StoredPage } from "@/lib/reports/client";
-
-const when = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
-const longDay = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+import { Card } from "@/components/ui/card";
+import { Chip } from "@/components/ui/chip";
+import { ConfirmCost } from "@/components/ui/confirm-cost";
+import { Note } from "@/components/ui/note";
+import { Section } from "@/components/ui/section";
+import { Toolbar } from "@/components/ui/toolbar";
+import { monthLabel } from "@/lib/report/monthly";
+import { fmtDate, fmtRange } from "@/lib/ui/format";
+import { fmtInt } from "@/lib/utils";
+import { baselineOf, baselineWrite, pageApprove, pageBuild, pageOne, pageShare, sinceOverview, type BaselineMeta, type PageKind, type SinceOverviewRow, type SinceRow, type StoredBaseline, type StoredPage } from "@/lib/reports/client";
+import { ClientList, ErrorNote, PreparedByField, PrivateLink, ReportFrame, Reading, fail, usePreparedBy, type Failure, type StatusSpec } from "@/views/reports/parts";
 
 type State = "no-date" | "no-baseline" | "ready" | "draft" | "approved";
 const stateOf = (r: SinceOverviewRow, kind: PageKind): State => {
   const page = kind === "year" ? r.year : r.since;
   return page?.status === "approved" ? "approved" : page?.status === "draft" ? "draft" : r.baselineOn ? "ready" : r.startedOn ? "no-baseline" : "no-date";
 };
-const CHIP: Record<State, string> = {
-  "no-date": "bg-muted text-muted-foreground",
-  "no-baseline": "bg-muted text-muted-foreground",
-  ready: "bg-sky-100 text-sky-900 dark:bg-sky-500/20 dark:text-sky-100",
-  draft: "bg-amber-100 text-amber-900 dark:bg-amber-500/20 dark:text-amber-100",
-  approved: "bg-emerald-100 text-emerald-900 dark:bg-emerald-500/20 dark:text-emerald-100",
+/** One set of words for a client's state, in the list and in the header (the same words as the monthly reports). */
+const STATUS: Record<State, StatusSpec> = {
+  "no-date": { variant: "neutral", text: "No start date" },
+  "no-baseline": { variant: "neutral", text: "No starting point" },
+  ready: { variant: "neutral", text: "Not built" },
+  draft: { variant: "warning", text: "Needs review" },
+  approved: { variant: "good", text: "Approved" },
 };
 
+/** What a page's numbers run to: a day for "Since we started", a month for the year (it is stored as "2026-09"). */
+const asOfText = (kind: PageKind, asOf: string) => (kind === "year" && /^\d{4}-\d{2}$/.test(asOf) ? monthLabel(asOf) : fmtDate(asOf));
+
 /** One screen for the two per-client pages built from frozen numbers: "Since we started" and "Year in review". */
-export function SinceReports({ tabs, kind = "since" }: { tabs: React.ReactNode; kind?: PageKind }) {
+export function SinceReports({ kind = "since" }: { kind?: PageKind }) {
   const [rows, setRows] = React.useState<SinceOverviewRow[] | null>(null);
   const [client, setClient] = React.useState<string | null>(null);
-  const [error, setError] = React.useState<string | null>(null);
-  const [preparedBy, setPreparedBy] = React.useState(() => {
-    try {
-      return localStorage.getItem(PREPARED_KEY) ?? "";
-    } catch {
-      return "";
-    }
-  });
+  const [error, setError] = React.useState<Failure | null>(null);
+  const [preparedBy, setPrepared] = usePreparedBy();
   const refresh = React.useCallback(async () => {
     try {
       setRows((await sinceOverview()).clients);
       setError(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(fail(e, "load the clients"));
     }
   }, []);
   React.useEffect(() => void refresh(), [refresh]);
   const open = rows?.find((r) => r.client === client) ?? null;
   return (
-    <FillView>
-      <PageHeader
-        title="Reports"
-        subtitle={kind === "year" ? "A client's twelve monthly summaries as trends, the biggest wins and room for next year's plan. It says how many months it covers until a full year is stored. You approve it and send it yourself." : "Where a client started and where they are now, on one page. The starting point is locked from the start date in Client → Business. You read the draft, approve it, and send it yourself: nothing is sent for you."}
-        actions={
-          <div className="flex flex-col gap-1">
-            <label htmlFor="sr-by" className="text-xs font-medium text-muted-foreground">
-              Prepared by (optional)
-            </label>
-            <input
-              id="sr-by"
-              value={preparedBy}
-              onChange={(e) => {
-                setPreparedBy(e.target.value);
-                try {
-                  localStorage.setItem(PREPARED_KEY, e.target.value);
-                } catch {
-                  /* a convenience only */
-                }
-              }}
-              placeholder="Your agency's name"
-              className="h-9 w-48 rounded-md border bg-background px-2 text-sm"
-            />
-          </div>
-        }
-      />
-      {tabs}
-      {error && <div className="text-sm text-rose-600">{error}</div>}
+    <div className="space-y-3">
+      <Toolbar className="items-end" left={<PreparedByField value={preparedBy} onChange={setPrepared} />} />
+      <p className="text-xs text-muted-foreground">
+        {kind === "year"
+          ? "A client's monthly summaries as trends and wins. It says how many months it covers until a full year is stored."
+          : "Where a client started and where they are now, on one page. The starting point is locked from the start date on the Client page."}
+      </p>
+      <ErrorNote error={error} />
       {!rows ? (
-        error ? null : <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-label="Loading" />
+        error ? null : <Reading />
       ) : rows.length === 0 ? (
         <EmptyState icon={FileText} title="No clients yet" description="Add a client project first." />
       ) : (
-        <div className="grid shrink-0 gap-4 xl:min-h-0 xl:flex-1 xl:shrink xl:grid-cols-[18rem_1fr]">
-          <ul className="max-h-[45vh] shrink-0 space-y-1 overflow-auto rounded-lg border bg-card p-2 xl:max-h-none xl:min-h-0" aria-label="Clients">
-            {rows.map((r) => {
-              const st = stateOf(r, kind);
-              return (
-                <li key={r.client}>
-                  <button type="button" onClick={() => setClient(r.client)} className={cn("flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-sm hover:bg-muted", client === r.client && "bg-muted font-medium")} aria-label={`Open the ${kind === "year" ? "Year in review" : "Since we started report"} for ${r.name}`}>
-                    <span className="min-w-0">
-                      <span className="block truncate">{r.name}</span>
-                      {r.startedOn && <span className="block text-[11px] font-normal text-muted-foreground">since {longDay(r.startedOn)}{kind === "year" ? ` · ${r.summaries} month${r.summaries === 1 ? "" : "s"} stored` : ""}</span>}
-                    </span>
-                    <span className={cn("shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold", CHIP[st])}>{st === "approved" ? "Approved" : st === "draft" ? "Draft" : st === "ready" ? "Locked" : "None"}</span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-          <div className="flex min-h-[24rem] min-w-0 flex-col gap-2">
-            {open ? <SincePanel key={`${kind}|${open.client}`} kind={kind} row={open} preparedBy={preparedBy} onChanged={refresh} /> : <EmptyState icon={FileText} title="Pick a client" description="Open a client to see their starting point and the report." />}
+        <div className="grid items-start gap-3 xl:grid-cols-[20rem_1fr]">
+          <div className="min-w-0">
+            <ClientList
+              label="Clients"
+              rows={rows.map((r) => ({
+                id: r.client,
+                name: r.name,
+                sub: r.startedOn ? `since ${fmtDate(r.startedOn)}${kind === "year" ? ` · ${r.summaries} month${r.summaries === 1 ? "" : "s"} stored` : ""}` : undefined,
+                status: STATUS[stateOf(r, kind)],
+              }))}
+              value={client}
+              onPick={setClient}
+            />
+          </div>
+          <div className="min-w-0 space-y-3">
+            {open ? (
+              <SincePanel key={`${kind}|${open.client}`} kind={kind} row={open} preparedBy={preparedBy} onChanged={refresh} />
+            ) : (
+              <EmptyState compact icon={FileText} title="Pick a client" description="Open a client to see their starting point and the report." />
+            )}
           </div>
         </div>
       )}
-    </FillView>
+    </div>
   );
 }
 
@@ -114,206 +97,186 @@ function SincePanel({ kind, row, preparedBy, onChanged }: { kind: PageKind; row:
   // Every page of this kind the client has, newest first: an earlier approved page can still have a live link.
   const [pages, setPages] = React.useState<SinceRow[]>([]);
   const [busy, setBusy] = React.useState<string | null>(null);
-  const [error, setError] = React.useState<string | null>(null);
-  const [asking, setAsking] = React.useState(false);
-  const [copied, setCopied] = React.useState(false);
+  const [error, setError] = React.useState<Failure | null>(null);
   const frame = React.useRef<HTMLIFrameElement>(null);
+  // The panel is replaced when another client is picked: an answer that arrives after that is dropped.
+  const alive = React.useRef(true);
+  React.useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
   const load = React.useCallback(async () => {
     try {
       const [b, r] = await Promise.all([baselineOf(row.client), pageOne(kind, row.client)]);
+      if (!alive.current) return;
       setBase(b);
       setRep(r.report);
       setPages(r.history ?? []);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (alive.current) setError(fail(e, "open this client's report"));
     }
   }, [row.client, kind]);
   React.useEffect(() => void load(), [load]);
 
-  async function act(name: string, fn: () => Promise<unknown>) {
+  async function act(name: string, fn: () => Promise<unknown>, doing: string) {
     setBusy(name);
     setError(null);
     try {
       await fn();
-      setAsking(false);
+      if (!alive.current) return;
       await load();
       await onChanged();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (alive.current) setError(fail(e, doing));
     } finally {
-      setBusy(null);
+      if (alive.current) setBusy(null);
     }
   }
-  if (base === undefined || rep === undefined) return error ? <p className="text-sm text-rose-600">{error}</p> : <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-label="Loading" />;
+  if (base === undefined || rep === undefined) return error ? <ErrorNote error={error} /> : <Reading />;
 
   if (!base.startedOn)
     return (
-      <div className="space-y-2 rounded-lg border bg-card p-4 text-sm">
+      <Card className="p-4 text-sm">
         <p>
           <strong>{row.name}</strong> has no start date yet. Set the day the SEO work began in <strong>Client → Business</strong>; RankLens then locks the starting point from that day.
         </p>
-      </div>
+      </Card>
     );
   const b = base.baseline;
   if (!b)
     return (
-      <div className="space-y-3 rounded-lg border bg-card p-4 text-sm">
+      <Card className="space-y-3 p-4 text-sm">
         <p>
-          The start date is <strong>{longDay(base.startedOn)}</strong>. The starting point is written within a few minutes of saving the date; you can write it now.
+          The start date is <strong>{fmtDate(base.startedOn)}</strong>. The starting point is written within a few minutes of saving the date; you can write it now.
         </p>
-        <Button size="sm" disabled={!!busy} onClick={() => void act("baseline", () => baselineWrite(row.client))}>
-          {busy === "baseline" && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}Write the starting point now
+        <Button disabled={!!busy} onClick={() => void act("baseline", () => baselineWrite(row.client), "write the starting point")}>
+          {busy === "baseline" && <Loader2 className="animate-spin" aria-hidden />}Write the starting point now
         </Button>
-        {error && <p className="text-xs text-rose-600">{error}</p>}
-      </div>
+        <ErrorNote error={error} />
+      </Card>
     );
   const dateChanged = b.startedOn !== base.startedOn;
   const s = b.snapshot;
+  const none = "not available";
   const parts: { label: string; text: string }[] = [
-    { label: "Search Console", text: s.search ? `${s.search.clicks.toLocaleString()} clicks, ${s.search.impressions.toLocaleString()} impressions (${s.search.period.start} to ${s.search.period.end})` : "not available" },
-    { label: "Rank checks", text: s.rankings ? `${s.rankings.tracked} keywords, ${s.rankings.googlePage1} on page 1 (from ${s.rankings.day})` : "not available" },
-    { label: "Map scans", text: s.mapGrid ? `${s.mapGrid.scans.length} keyword${s.mapGrid.scans.length === 1 ? "" : "s"} (first scan ${s.mapGrid.day})` : "not available" },
-    { label: "AI answers", text: s.ai ? `named in ${s.ai.named.hits} of ${s.ai.named.of} (round of ${s.ai.day})` : "not available" },
-    { label: "Reviews", text: s.gbp ? `${s.gbp.reviews ?? "?"} reviews, rating ${s.gbp.rating ?? "?"} (${s.gbp.day})` : "not available" },
-    { label: "Links", text: s.links ? `${s.links.referringDomains != null ? `${s.links.referringDomains} linking websites, ` : ""}${s.links.planLive} placed link${s.links.planLive === 1 ? "" : "s"} live` : "not available" },
+    { label: "Search Console", text: s.search ? `${fmtInt(s.search.clicks)} clicks, ${fmtInt(s.search.impressions)} impressions (${fmtRange(s.search.period.start, s.search.period.end)})` : none },
+    { label: "Google checks", text: s.rankings ? `${fmtInt(s.rankings.tracked)} keywords, ${fmtInt(s.rankings.googlePage1)} on page 1 (from ${fmtDate(s.rankings.day)})` : none },
+    { label: "Map grid", text: s.mapGrid ? `${s.mapGrid.scans.length} keyword${s.mapGrid.scans.length === 1 ? "" : "s"} (first scan ${fmtDate(s.mapGrid.day)})` : none },
+    { label: "AI Visibility", text: s.ai ? `named in ${s.ai.named.hits} of ${s.ai.named.of} (round of ${fmtDate(s.ai.day)})` : none },
+    { label: "Reviews", text: s.gbp ? `${s.gbp.reviews != null ? fmtInt(s.gbp.reviews) : "—"} reviews, rating ${s.gbp.rating != null ? s.gbp.rating : "—"} (${fmtDate(s.gbp.day)})` : none },
+    { label: "Links", text: s.links ? `${s.links.referringDomains != null ? `${fmtInt(s.links.referringDomains)} linking websites, ` : ""}${s.links.planLive} placed link${s.links.planLive === 1 ? "" : "s"} live` : none },
   ];
   const approved = rep?.status === "approved";
   const link = rep?.share ? `${window.location.origin}${rep.share.path}` : null;
+  const replaced = base.history.filter((h) => h.status === "replaced").length;
+  const older = pages.filter((p) => rep && p.id !== rep.id && p.hasShare);
   return (
     <>
-      <details className="rounded-lg border bg-card p-3 text-sm" open={!rep}>
-        <summary className="flex cursor-pointer flex-wrap items-center gap-2 text-sm font-medium">
-          <Lock className="h-3.5 w-3.5" /> Starting point for {longDay(b.startedOn)}
-          <span className="text-xs font-normal text-muted-foreground">locked {when(b.takenAt)}{base.history.some((h) => h.status === "replaced") ? ` · ${base.history.filter((h) => h.status === "replaced").length} earlier kept` : ""}</span>
-        </summary>
-        <div className="mt-2 space-y-2">
-          <ul className="space-y-0.5 text-xs">
-            {parts.map((p) => (
-              <li key={p.label}>
-                <span className="font-medium">{p.label}:</span> <span className={p.text === "not available" ? "text-muted-foreground" : ""}>{p.text}</span>
-              </li>
-            ))}
-          </ul>
-          {s.gaps.length > 0 && (
-            <ul className="list-disc space-y-0.5 pl-4 text-xs text-muted-foreground">
-              {s.gaps.map((g) => (
-                <li key={g}>{g}</li>
+      <Card className="p-4">
+        <details open={!rep}>
+          <summary className="flex cursor-pointer flex-wrap items-center gap-2 text-sm font-medium">
+            <Lock className="h-3.5 w-3.5" aria-hidden /> Starting point for {fmtDate(b.startedOn)}
+            <span className="text-xs font-normal text-muted-foreground">
+              locked {fmtDate(b.takenAt)}
+              {replaced ? ` · ${replaced} earlier kept` : ""}
+            </span>
+          </summary>
+          <div className="mt-3 space-y-3">
+            <ul className="space-y-1 text-sm">
+              {parts.map((p) => (
+                <li key={p.label}>
+                  <span className="font-medium">{p.label}:</span> <span className={p.text === none ? "text-muted-foreground" : ""}>{p.text}</span>
+                </li>
               ))}
             </ul>
-          )}
-          {dateChanged && <p className="text-xs text-amber-700 dark:text-amber-300">The start date is now {longDay(base.startedOn)}: a new starting point is written within a few minutes. This one is kept.</p>}
-        </div>
-      </details>
+            {s.gaps.length > 0 && (
+              <ul className="list-disc space-y-1 pl-4 text-xs text-muted-foreground">
+                {s.gaps.map((g) => (
+                  <li key={g}>{g}</li>
+                ))}
+              </ul>
+            )}
+            {dateChanged && <Note tone="warning">The start date is now {fmtDate(base.startedOn)}: a new starting point is written within a few minutes. This one is kept.</Note>}
+          </div>
+        </details>
+      </Card>
       {dateChanged && (
-        <Button size="sm" variant="outline" className="w-fit" disabled={!!busy} onClick={() => void act("baseline", () => baselineWrite(row.client))}>
-          {busy === "baseline" && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}Write the new starting point now
+        <Button variant="outline" className="w-fit" disabled={!!busy} onClick={() => void act("baseline", () => baselineWrite(row.client), "write the starting point")}>
+          {busy === "baseline" && <Loader2 className="animate-spin" aria-hidden />}Write the new starting point now
         </Button>
       )}
-      {error && <p className="text-xs text-rose-600 [overflow-wrap:anywhere]">{error}</p>}
+      {!rep && <ErrorNote error={error} />}
       {!rep ? (
-        <div className="space-y-2 rounded-lg border bg-card p-4 text-sm">
+        <Card className="space-y-3 p-4 text-sm">
           <p>{kind === "year" ? "No year in review has been built for " : "No \"Since we started\" report has been built for "}<strong>{row.name}</strong> yet. {kind === "year" ? `Build a draft from the ${row.summaries} monthly summar${row.summaries === 1 ? "y" : "ies"} stored.` : "Build a draft to see the starting point beside today's numbers."}</p>
-          <Button size="sm" disabled={!!busy} onClick={() => void act("build", () => pageBuild(kind, row.client, preparedBy))}>
-            {busy === "build" && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}Build the draft
+          <Button disabled={!!busy} onClick={() => void act("build", () => pageBuild(kind, row.client, preparedBy), "build the report")}>
+            {busy === "build" && <Loader2 className="animate-spin" aria-hidden />}Build the draft
           </Button>
-        </div>
+        </Card>
       ) : (
-        <>
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div className="min-w-0 text-xs text-muted-foreground">
-              <span className={cn("mr-2 rounded-full px-2 py-0.5 text-[10px] font-semibold", CHIP[rep.status])}>{approved ? "Approved" : "Draft: needs your review"}</span>
+        <Section
+          title={`${row.name} · ${kind === "year" ? "Year in review" : "Since we started"}`}
+          description={
+            <span className="flex flex-wrap items-center gap-2 text-xs">
+              <Chip variant={STATUS[approved ? "approved" : "draft"].variant}>{STATUS[approved ? "approved" : "draft"].text}</Chip>
               {approved ? (
                 <span className="inline-flex items-center gap-1">
-                  <Lock className="h-3 w-3" /> approved {rep.approvedAt ? when(rep.approvedAt) : ""}, numbers {kind === "year" ? `through ${rep.asOf}` : `as of ${longDay(rep.asOf)}`}: it stays exactly as it was
+                  <Lock className="h-3 w-3" aria-hidden /> approved {rep.approvedAt ? fmtDate(rep.approvedAt) : ""}, numbers {kind === "year" ? "through" : "as of"} {asOfText(kind, rep.asOf)}: it stays exactly as it was
                 </span>
               ) : (
                 <span>
-                  built {when(rep.builtAt)}, numbers {kind === "year" ? `through ${rep.asOf}` : `as of ${longDay(rep.asOf)}`}
+                  built {fmtDate(rep.builtAt)}, numbers {kind === "year" ? "through" : "as of"} {asOfText(kind, rep.asOf)}
                   {rep.builds > 1 ? ` (${rep.builds} times)` : ""}
                 </span>
               )}
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              <Button size="sm" variant="outline" disabled={!!busy} onClick={() => void act("build", () => pageBuild(kind, row.client, preparedBy))} title={approved ? "Starts a new draft with today's numbers. The approved report stays as it is." : "Read today's numbers again."}>
-                {busy === "build" && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}
+            </span>
+          }
+          actions={
+            <>
+              <Button variant="outline" disabled={!!busy} onClick={() => void act("build", () => pageBuild(kind, row.client, preparedBy), "build the report")} title={approved ? "Starts a new draft with today's numbers. The approved report stays as it is." : "Read today's numbers again."}>
+                {busy === "build" && <Loader2 className="animate-spin" aria-hidden />}
                 {approved ? "New draft with today's numbers" : "Rebuild draft"}
               </Button>
-              <Button size="sm" variant="outline" onClick={() => frame.current?.contentWindow?.print()}>
-                <Printer className="mr-1 h-4 w-4" /> Print / save as PDF
+              <Button variant="outline" onClick={() => frame.current?.contentWindow?.print()}>
+                <Printer aria-hidden /> Print / save as PDF
               </Button>
-              {!approved && (
-                <Button size="sm" disabled={!!busy} onClick={() => setAsking((a) => !a)}>
-                  <Check className="mr-1 h-4 w-4" /> Approve
-                </Button>
-              )}
-            </div>
-          </div>
-          {asking && !approved && (
-            <div className="space-y-1.5 rounded-lg border bg-background p-3 text-sm">
-              <p className="font-medium">Approve this report?</p>
-              <p className="text-xs text-muted-foreground">It is locked for good: no rebuild, no edit. It gets a private link you can copy. RankLens never sends it to anyone: sending stays your action.</p>
-              <div className="flex gap-2">
-                <Button size="sm" disabled={!!busy} onClick={() => void act("approve", () => pageApprove(kind, row.client, rep.id))}>
-                  {busy === "approve" && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}Yes, approve and lock it
-                </Button>
-                <Button size="sm" variant="ghost" onClick={() => setAsking(false)}>
-                  Cancel
-                </Button>
-              </div>
-            </div>
-          )}
+              {!approved && <ConfirmCost label="Approve" icon={<Check aria-hidden />} disabled={!!busy} busy={busy === "approve"} onConfirm={() => void act("approve", () => pageApprove(kind, row.client, rep.id), "approve the report")} />}
+            </>
+          }
+        >
+          {!approved && <p className="text-xs text-muted-foreground">Approving locks it for good: no rebuild, no edit. It gets a private link you can copy. RankLens never sends it to anyone: sending stays your action.</p>}
+          <ErrorNote error={error} />
           {approved && (
-            <div className="space-y-1.5 rounded-lg border bg-card p-3 text-xs">
-              <p className="text-sm font-medium">Private link</p>
-              {link ? (
-                <div className="flex flex-wrap items-center gap-2">
-                  <input readOnly value={link} aria-label="Private link" className="h-8 w-full min-w-0 rounded-md border bg-background px-2 font-mono text-[11px] sm:w-auto sm:flex-1" onFocus={(e) => e.currentTarget.select()} />
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => {
-                      void navigator.clipboard?.writeText(link).then(() => setCopied(true));
-                      setTimeout(() => setCopied(false), 2000);
-                    }}
-                  >
-                    <Copy className="mr-1 h-3.5 w-3.5" /> {copied ? "Copied" : "Copy"}
-                  </Button>
-                  <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => void act("share-new", () => pageShare(kind, row.client, rep.id, "new"))} title="The old link stops working">
-                    New link
-                  </Button>
-                  <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => void act("share-off", () => pageShare(kind, row.client, rep.id, "revoke"))}>
-                    Turn the link off
-                  </Button>
-                </div>
-              ) : (
-                <Button size="sm" variant="outline" disabled={!!busy} onClick={() => void act("share-new", () => pageShare(kind, row.client, rep.id, "new"))}>
-                  Make a private link
-                </Button>
-              )}
-            </div>
+            <PrivateLink
+              link={link}
+              busy={busy}
+              onMake={() => void act("share-new", () => pageShare(kind, row.client, rep.id, "new"), "make the link")}
+              onNew={() => void act("share-new", () => pageShare(kind, row.client, rep.id, "new"), "make a new link")}
+              onOff={() => void act("share-off", () => pageShare(kind, row.client, rep.id, "revoke"), "turn the link off")}
+            />
           )}
-          {pages.some((p) => p.id !== rep.id && p.hasShare) && (
-            <div className="space-y-1.5 rounded-lg border bg-card p-3 text-xs">
-              <p className="text-sm font-medium">Earlier reports with a private link</p>
-              <p className="text-muted-foreground">These older approved reports can still be opened by anyone with their link.</p>
-              <ul className="space-y-1">
-                {pages
-                  .filter((p) => p.id !== rep.id && p.hasShare)
-                  .map((p) => (
-                    <li key={p.id} className="flex flex-wrap items-center justify-between gap-2">
-                      <span>
-                        Numbers {kind === "year" ? `through ${p.asOf}` : `as of ${longDay(p.asOf)}`}, approved {p.approvedAt ? when(p.approvedAt) : ""}
-                      </span>
-                      <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => void act(`share-off-${p.id}`, () => pageShare(kind, row.client, p.id, "revoke"))}>
-                        {busy === `share-off-${p.id}` && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}Turn the link off
-                      </Button>
-                    </li>
-                  ))}
+          {older.length > 0 && (
+            <Card className="space-y-3 p-4">
+              <div>
+                <h3 className="text-sm font-semibold">Earlier reports with a private link</h3>
+                <p className="text-xs text-muted-foreground">These older approved reports can still be opened by anyone with their link.</p>
+              </div>
+              <ul className="divide-y">
+                {older.map((p) => (
+                  <li key={p.id} className="flex min-h-11 flex-wrap items-center justify-between gap-2 py-2 text-sm">
+                    <span>
+                      Numbers {kind === "year" ? "through" : "as of"} {asOfText(kind, p.asOf)}, approved {p.approvedAt ? fmtDate(p.approvedAt) : ""}
+                    </span>
+                    <ConfirmCost label="Turn the link off" variant="destructive" size="sm" busy={busy === `share-off-${p.id}`} disabled={!!busy} onConfirm={() => void act(`share-off-${p.id}`, () => pageShare(kind, row.client, p.id, "revoke"), "turn the link off")} />
+                  </li>
+                ))}
               </ul>
-            </div>
+            </Card>
           )}
-          <iframe ref={frame} title={`${row.name}: ${kind === "year" ? "year in review" : "since we started"}`} srcDoc={rep.html} sandbox="allow-same-origin allow-modals" className="min-h-[30rem] w-full flex-1 rounded-lg border bg-white" />
-        </>
+          <ReportFrame ref={frame} title={`${row.name}: ${kind === "year" ? "year in review" : "since we started"}`} html={rep.html} />
+        </Section>
       )}
     </>
   );

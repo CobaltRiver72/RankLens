@@ -8,7 +8,9 @@ import { Sparkles } from "lucide-react";
 import { useAppState } from "@/store/appState";
 import { aiOverview, type AiOverview } from "@/lib/ai/client";
 import { platformOf } from "@/lib/ai/platforms";
+import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { ICON } from "@/lib/ui/sizes";
 import { cn } from "@/lib/utils";
 
 export function AiAlertsCard({ projectId }: { projectId: string }) {
@@ -28,18 +30,18 @@ export function AiAlertsCard({ projectId }: { projectId: string }) {
   if (!changes.length) return null;
   const lost = changes.filter((c) => c.kind === "lost");
   return (
-    <Card className="p-5">
+    <Card className="p-4">
       <div className="mb-3 flex items-center gap-2">
-        <Sparkles className="h-4 w-4 text-muted-foreground" aria-hidden />
-        <h3 className="text-sm font-semibold">AI visibility{lost.length ? `: ${lost.length} lost` : ""}</h3>
-        <button type="button" className="ml-auto text-xs underline-offset-2 hover:underline" onClick={() => setView("ai")}>
+        <Sparkles className={`${ICON.card} shrink-0 text-muted-foreground`} aria-hidden />
+        <h3 className="min-w-0 text-sm font-semibold">AI Visibility{lost.length ? `: ${lost.length} lost` : ""}</h3>
+        <Button type="button" variant="link" size="sm" className="-mr-3 ml-auto" onClick={() => setView("ai")}>
           Open AI Visibility
-        </button>
+        </Button>
       </div>
       <ul className="space-y-2">
         {changes.slice(0, 6).map((c) => (
           <li key={`${c.promptId}|${c.platform}`} className="flex items-start gap-2 text-sm">
-            <span className={cn("mt-1.5 h-2 w-2 shrink-0 rounded-full", c.kind === "lost" ? "bg-rose-600" : "bg-emerald-600")} aria-hidden />
+            <span className={cn("mt-1.5 h-2 w-2 shrink-0 rounded-full", c.kind === "lost" ? "bg-bad" : "bg-good")} aria-hidden />
             <span className="min-w-0 [overflow-wrap:anywhere]">
               {c.kind === "lost" ? "No longer named" : "Now named"} by {platformOf(c.platform)?.label ?? c.platform} for &ldquo;{c.prompt}&rdquo;{" "}
               <span className="text-muted-foreground">
