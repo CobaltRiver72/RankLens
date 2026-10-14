@@ -210,6 +210,15 @@ and the line at the bottom of the sidebar that says whether your data is backed 
   - Every page or client switch is one step in the browser's history, so the browser's back button, a trackpad swipe or Cmd+[ goes to the
     previous page (and its tab) instead of leaving RankLens. A form with unsaved edits asks before you leave.
   - Reloading the browser keeps you on the same client, page and tab (a tab the page no longer has opens its first tab).
+- *Charts, graphs and bars* (every page; docs/PROMPT-INTERACTIVE-CHARTS.md)
+  - Hover, or tap on a phone, any chart, sparkline or bar: a tooltip gives the exact numbers (the date in words, each series with its
+    unit, or "38 of 120 links · 32%") under a crosshair or a highlighted bar. A tap elsewhere hides it; nothing needs hover.
+  - Each chart can be focused (Tab): the arrow keys move point by point (Home, End), Enter opens what the point is about, Escape hides.
+  - A legend item shows or hides its line (the last one shown stays). Time charts longer than 60 days get **30 d / 90 d / 6 m / 1 y /
+    All** buttons, kept per chart while the page is open.
+  - Click-through where it means something: a Google check point opens that check; a Timeline point opens that day's events; a Work Plan
+    progress segment or an anchor-type segment filters the list; a map grid trend point shows that scan; a map grid dot lists its top 10.
+  - Free: nothing is read or bought by looking.
 
 **How to use it.**
 1. Sign in with the password.
@@ -854,10 +863,11 @@ from Search Console) and **Map grid** (where the shop shows on Google Maps, poin
   - A **You / competitor** picker for whose ranks to draw.
   - Four cards: **Average rank**, **Average total rank** (not found counts as 21), **Share of top 3**, **Found at**, each with the
     change since the scan before.
-  - The map: a coloured dot per point (green 1–3, yellow 4–10, orange 11–20, grey not found). Tap a dot to see who is #1, #2 and
-    #3 from there.
+  - The map: a coloured dot per point (green 1–3, yellow 4–10, orange 11–20, grey not found). Pointing at a dot names its rank, how
+    far and in which direction it is from the shop, and who holds #1 there; tap or click it for the top 10 from there.
   - **Who owns the map**: each business's top-3 share, found-at and average rank. Click one to draw its map.
-  - **How it has moved**: share of top 3 and average total rank over the scans.
+  - **How it has moved**: share of top 3 and average total rank over the scans; a point gives its date and number, and a click shows
+    that scan on the map.
 
 **How to use it.**
 1. On **Demand**, start at the top of the table: high score means real searches and a gap you can close.
