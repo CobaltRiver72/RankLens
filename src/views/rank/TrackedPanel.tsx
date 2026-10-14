@@ -44,6 +44,14 @@ import { MiniSpark } from "@/views/rank/columns";
 import { dateWords, posText } from "@/lib/charts/chartMath";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { Button } from "@/components/ui/button";
+import { Chip, chipVariants } from "@/components/ui/chip";
+import { Note } from "@/components/ui/note";
+import { PhoneCards } from "@/components/ui/phone-cards";
+import { StatCard, StatGrid } from "@/components/ui/stat-card";
+import { SearchInput } from "@/components/ui/toolbar";
+import { TableFrame } from "@/components/ui/table-frame";
+import { COL_W, ROW_H, TABLE_MEDIA } from "@/lib/ui/sizes";
+import { fmtAgo, fmtDate, fmtMoney } from "@/lib/ui/format";
 import { lsaOf } from "@/lib/serp/lsa";
 import { projectDomain } from "@/lib/projectDomain";
 import { CheckNow } from "@/views/rank/CheckNow";
@@ -95,7 +103,7 @@ function Moved({ now, before, depth }: { now: number | null; before: number | nu
   return (
     <span className="tabular-nums">
       {now == null ? `>${depth}` : `#${now}`}
-      {d ? <span className={cn("ml-0.5 text-[10px]", d > 0 ? "text-emerald-600" : "text-rose-600")}>{d > 0 ? `▲${d}` : `▼${-d}`}</span> : null}
+      {d ? <span className={cn("ml-0.5 text-[11px]", d > 0 ? "text-good" : "text-bad")}>{d > 0 ? `▲${d}` : `▼${-d}`}</span> : null}
     </span>
   );
 }
@@ -132,7 +140,7 @@ function Attention({ r, onLocation }: { r: Row; onLocation?: (id: string) => voi
             e.stopPropagation();
             onLocation?.(r.k.id);
           }}
-          className="inline-flex items-center gap-1 rounded bg-amber-100 px-1.5 py-px font-medium text-amber-900 hover:underline dark:bg-amber-950/60 dark:text-amber-200"
+          className={cn(chipVariants({ variant: "warning" }), "hover:underline")}
           title="Automatic checks skip a keyword without a readable location. Click to set it."
         >
           <MapPinOff className="h-3 w-3" aria-hidden />
@@ -140,20 +148,14 @@ function Attention({ r, onLocation }: { r: Row; onLocation?: (id: string) => voi
         </button>
       )}
       {hasDays(s) && s.cannibalization && (
-        <span
-          className={cn(
-            "inline-flex items-center gap-1 rounded px-1.5 py-px font-medium",
-            // Still a history worth seeing, but not today's problem: muted once the target ranks again.
-            s.targetRanksNow ? "bg-muted text-foreground" : "bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200",
-          )}
-          title={`A page other than the target was the top page on ${s.daysOffTarget} of the ${s.daysWithPages} days with data.`}
-        >
-          <TriangleAlert className="h-3 w-3" />
+        // Still a history worth seeing, but not today's problem: muted once the target ranks again.
+        <Chip variant={s.targetRanksNow ? "neutral" : "warning"} title={`A page other than the target was the top page on ${s.daysOffTarget} of the ${s.daysWithPages} days with data.`}>
+          <TriangleAlert className="h-3 w-3" aria-hidden />
           {target && s.targetPosition == null ? "Target not ranking" : `Wrong page · ${s.daysOffTarget}/${s.daysWithPages} days`}
-        </span>
+        </Chip>
       )}
-      {hasDays(s) && s.cannibalization && s.targetRanksNow && <span className="rounded bg-emerald-100 px-1.5 py-px text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200">target ranks now</span>}
-      {hasDays(s) && s.urlSwaps.length > 0 && <span className="rounded bg-muted px-1.5 py-px">{s.urlSwaps.length} URL swap{s.urlSwaps.length === 1 ? "" : "s"}</span>}
+      {hasDays(s) && s.cannibalization && s.targetRanksNow && <Chip variant="good">target ranks now</Chip>}
+      {hasDays(s) && s.urlSwaps.length > 0 && <Chip>{s.urlSwaps.length} URL swap{s.urlSwaps.length === 1 ? "" : "s"}</Chip>}
     </div>
   );
 }
@@ -165,7 +167,7 @@ function Position({ s }: { s: TrackedSummary | null }) {
     <span className="inline-flex items-center gap-1 tabular-nums">
       {fmtPos(s.latestPosition)}
       {Math.abs(delta) >= 0.5 && (
-        <span className={cn("inline-flex items-center text-[11px]", delta > 0 ? "text-emerald-600" : "text-rose-600")} title="vs the 7 days before">
+        <span className={cn("inline-flex items-center text-[11px]", delta > 0 ? "text-good" : "text-bad")} title="vs the 7 days before">
           {delta > 0 ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />}
           {Math.abs(delta).toFixed(1)}
         </span>
@@ -184,8 +186,6 @@ const finderPos = (r: Row) =>
 
 // ---- the cells, shared by the table and the phone cards ------------------------------------------------------------------------------
 
-const fmtDay = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-
 function GoogleCell({ r, inCard = false }: { r: Row; inCard?: boolean }) {
   const { g, own, project } = r;
   if (!g) return <span className="text-[11px] text-muted-foreground">not checked</span>;
@@ -199,12 +199,12 @@ function GoogleCell({ r, inCard = false }: { r: Row; inCard?: boolean }) {
         <Moved now={now} before={before} depth={g.depth} />
         {r.trend && r.trend.length > 1 && <MiniSpark values={r.trend} labels={r.trendAt?.map((t) => dateWords(t, { time: true }))} name="Google check" format={(v) => posText(v, 0)} />}
       </div>
-      <div className="text-[11px] text-muted-foreground">checked {fmtDay(g.checkedAt)}</div>
+      <div className="text-[11px] text-muted-foreground">checked {fmtDate(g.checkedAt)}</div>
       {lsa.shown && (
         <div className="mt-0.5">
-          <span className={cn("rounded px-1 py-px text-[10px] font-medium", lsa.mineRuns ? "bg-emerald-100 text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200" : "bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200")} title={lsa.text}>
+          <Chip variant={lsa.mineRuns ? "good" : "warning"} title={lsa.text}>
             Ads {lsa.advertisers.length || ""}
-          </span>
+          </Chip>
         </div>
       )}
     </div>
@@ -227,8 +227,8 @@ const mapsSort = (r: Row) => (r.mp ? r.mp.position ?? 500 : r.g ? mapPos(r) ?? 9
 function PackCell({ r }: { r: Row }) {
   const m = mapPack(r);
   if (!m) return <span className="text-[11px] text-muted-foreground">—</span>;
-  if (m.pos != null) return <span className="text-sm font-medium tabular-nums text-emerald-700 dark:text-emerald-300">#{m.pos}</span>;
-  return <span className={cn("text-[11px]", m.shown ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground")}>{m.shown ? "Not in pack" : "No pack shown"}</span>;
+  if (m.pos != null) return <span className="text-sm font-medium tabular-nums text-good">#{m.pos}</span>;
+  return <span className={cn("text-[11px]", m.shown ? "text-warning" : "text-muted-foreground")}>{m.shown ? "Not in pack" : "No pack shown"}</span>;
 }
 
 /**
@@ -248,9 +248,9 @@ function MapsCell({ r }: { r: Row }) {
           <Moved now={mp.position} before={mp.previous} depth={mp.depth} />
         </span>
       ) : (
-        <span className="text-amber-700 dark:text-amber-400">
+        <span className="text-warning">
           Not in top {mp.depth}
-          {mp.previous != null && <span className="ml-0.5 text-[10px] text-rose-600">(was #{mp.previous})</span>}
+          {mp.previous != null && <span className="ml-0.5 text-[11px] text-bad">(was #{mp.previous})</span>}
         </span>
       )}
       {pack && <div className="text-[11px] text-muted-foreground">{pack}</div>}
@@ -274,7 +274,7 @@ function SearchesCell({ r }: { r: Row }) {
   return (
     <div className="text-xs" title={`Google Ads searches a month for ${v.areaName}, ${new Date(v.fetchedAt).toLocaleDateString()}${v.level !== "city" ? `. The city had no number, so this is the ${v.level}'s: far more than the city alone.` : ""}${v.worth != null ? ` Worth: an estimate: ${fmtInt(v.volume)} searches × 28% of clicks at #1 × the Google Ads CPC of $${v.cpc?.toFixed(2)}. For ordering keywords by value, not a forecast.` : ""}`}>
       <span className="tabular-nums">{fmtInt(v.volume)} a month</span>
-      <div className={cn("text-[11px]", v.level === "city" ? "text-muted-foreground" : "font-medium text-amber-700 dark:text-amber-400")}>
+      <div className={cn("text-[11px]", v.level === "city" ? "text-muted-foreground" : "font-medium text-warning")}>
         {v.worth != null ? `worth $${fmtInt(v.worth)} at #1` : v.level === "city" ? v.area : `${v.area} (${v.level})`}
       </div>
     </div>
@@ -311,7 +311,7 @@ function makeColumns(onLocation: (id: string) => void, sel: Selection): ColumnDe
   const extra: ColumnDef<Row, unknown>[] = [
     {
       id: "select",
-      size: 48,
+      size: COL_W.narrow,
       enableSorting: false,
       accessorFn: (r) => (sel.ids.has(r.k.id) ? 1 : 0),
       // The header is drawn inside the table's sort button, where a checkbox can't be clicked: "Tick all" is in the toolbar.
@@ -331,7 +331,7 @@ function makeColumns(onLocation: (id: string) => void, sel: Selection): ColumnDe
     {
       id: "google",
       header: "Google check",
-      size: 135,
+      size: COL_W.status,
       accessorFn: (r) => (r.g && r.own ? googlePos(r) ?? 999 : 1000),
       cell: ({ row }) => <GoogleCell r={row.original} />,
       meta: { label: "Google check (a position at one moment, paid)", align: "right", exportValue: (r: Row) => googlePos(r) ?? undefined } satisfies ColumnMetaRL,
@@ -339,7 +339,7 @@ function makeColumns(onLocation: (id: string) => void, sel: Selection): ColumnDe
     {
       id: "maps",
       header: "Maps",
-      size: 120,
+      size: COL_W.status,
       accessorFn: mapsSort,
       cell: ({ row }) => <MapsCell r={row.original} />,
       meta: { label: "Maps (your Google Maps place, with the 3-pack under it)", align: "right", exportValue: (r: Row) => r.mp?.position ?? undefined } satisfies ColumnMetaRL,
@@ -347,7 +347,7 @@ function makeColumns(onLocation: (id: string) => void, sel: Selection): ColumnDe
     {
       id: "pack",
       header: "3-pack",
-      size: 100,
+      size: COL_W.number,
       accessorFn: (r) => (r.g ? mapPos(r) ?? 99 : 1000),
       cell: ({ row }) => <PackCell r={row.original} />,
       meta: { label: "3-pack (latest Google check)", align: "right", defaultHidden: true, exportValue: (r: Row) => mapPos(r) ?? undefined } satisfies ColumnMetaRL,
@@ -355,7 +355,7 @@ function makeColumns(onLocation: (id: string) => void, sel: Selection): ColumnDe
     {
       id: "attention",
       header: "Attention",
-      size: 210,
+      size: COL_W.text,
       accessorFn: attentionScore,
       cell: ({ row }) => <Attention r={row.original} onLocation={onLocation} />,
       meta: { label: "Attention (wrong page, URL swaps, missing location)", exportValue: (r: Row) => attentionText(r) || undefined } satisfies ColumnMetaRL,
@@ -363,7 +363,7 @@ function makeColumns(onLocation: (id: string) => void, sel: Selection): ColumnDe
     {
       id: "finder",
       header: "Local Finder",
-      size: 110,
+      size: COL_W.number,
       accessorFn: (r) => (r.f && (r.own || r.project) ? finderPos(r) ?? 999 : 1000),
       cell: ({ row }) => {
         const { f, own, project } = row.original;
@@ -375,7 +375,7 @@ function makeColumns(onLocation: (id: string) => void, sel: Selection): ColumnDe
         return (
           <div className="text-xs" title={`Google's "More places" list behind the 3-pack · ${f.location} · ${new Date(f.checkedAt).toLocaleString()}`}>
             <Moved now={now} before={before} depth={f.depth} />
-            <div className="text-[11px] text-muted-foreground">{fmtDay(f.checkedAt)}</div>
+            <div className="text-[11px] text-muted-foreground">{fmtDate(f.checkedAt)}</div>
           </div>
         );
       },
@@ -384,7 +384,7 @@ function makeColumns(onLocation: (id: string) => void, sel: Selection): ColumnDe
     {
       id: "competitors",
       header: "Competitors",
-      size: 140,
+      size: COL_W.status,
       accessorFn: (r) => (r.k.competitors ?? []).map((c) => c.domain).join(" "),
       cell: ({ row }) => <CompetitorsCell r={row.original} />,
       meta: { label: "Competitors (chosen, and the best placed)", filterType: "text", defaultHidden: true } satisfies ColumnMetaRL,
@@ -392,7 +392,7 @@ function makeColumns(onLocation: (id: string) => void, sel: Selection): ColumnDe
     {
       id: "searches",
       header: "Searches / worth",
-      size: 140,
+      size: COL_W.status,
       accessorFn: (r) => r.vol?.volume ?? -1,
       cell: ({ row }) => <SearchesCell r={row.original} />,
       meta: { label: "Searches a month (in the keyword's own city) and what #1 is worth", align: "right", defaultHidden: true, exportValue: (r: Row) => r.vol?.volume ?? undefined } satisfies ColumnMetaRL,
@@ -400,7 +400,7 @@ function makeColumns(onLocation: (id: string) => void, sel: Selection): ColumnDe
     {
       id: "worth",
       header: "Worth / mo",
-      size: 100,
+      size: COL_W.number,
       accessorFn: (r) => r.vol?.worth ?? -1,
       cell: ({ row }) => {
         const v = row.original.vol;
@@ -412,7 +412,7 @@ function makeColumns(onLocation: (id: string) => void, sel: Selection): ColumnDe
     {
       id: "open",
       header: "",
-      size: 44,
+      size: COL_W.narrow,
       accessorFn: () => 0,
       enableSorting: false,
       cell: () => (
@@ -432,7 +432,7 @@ const COLUMNS: ColumnDef<Row, unknown>[] = [
   {
     id: "keyword",
     header: "Keyword / target page",
-    size: 380,
+    size: COL_W.primary,
     accessorFn: (r) => r.k.query,
     cell: ({ row }) => <KeywordCell r={row.original} />,
     meta: { label: "Keyword / target page", filterType: "text" } satisfies ColumnMetaRL,
@@ -440,7 +440,7 @@ const COLUMNS: ColumnDef<Row, unknown>[] = [
   {
     id: "target",
     header: "Target page",
-    size: 150,
+    size: COL_W.text,
     accessorFn: (r) => r.k.pageUrl ?? "",
     cell: ({ row }) => (
       <div className="min-w-0 text-xs">
@@ -455,7 +455,7 @@ const COLUMNS: ColumnDef<Row, unknown>[] = [
   {
     id: "position",
     header: "GSC avg · 7d",
-    size: 130,
+    size: COL_W.number,
     accessorFn: (r) => r.s?.latestPosition ?? 999,
     cell: ({ row }) => <SearchConsoleCell r={row.original} />,
     meta: { label: "GSC avg · 7d (Search Console's average position, free)", align: "right", exportValue: (r: Row) => r.s?.latestPosition ?? undefined } satisfies ColumnMetaRL,
@@ -463,7 +463,7 @@ const COLUMNS: ColumnDef<Row, unknown>[] = [
   {
     id: "avg",
     header: "28-day avg",
-    size: 100,
+    size: COL_W.number,
     accessorFn: (r) => r.s?.avgPosition ?? 999,
     cell: ({ row }) => (row.original.s?.avgPosition != null ? fmtPos(row.original.s.avgPosition) : "—"),
     meta: { label: "Search Console 28-day average", align: "right", defaultHidden: true, exportValue: (r: Row) => r.s?.avgPosition ?? undefined } satisfies ColumnMetaRL,
@@ -471,7 +471,7 @@ const COLUMNS: ColumnDef<Row, unknown>[] = [
   {
     id: "clicks",
     header: "Clicks",
-    size: 80,
+    size: COL_W.number,
     accessorFn: (r) => r.s?.clicks ?? 0,
     cell: ({ row }) => (row.original.s ? fmtInt(row.original.s.clicks) : "—"),
     meta: { label: "Clicks (28 days)", align: "right", defaultHidden: true } satisfies ColumnMetaRL,
@@ -479,7 +479,7 @@ const COLUMNS: ColumnDef<Row, unknown>[] = [
   {
     id: "ranking",
     header: "Ranking now (7 d)",
-    size: 190,
+    size: COL_W.text,
     accessorFn: (r) => r.s?.recentRankingUrl ?? "",
     cell: ({ row }) => {
       const s = row.original.s;
@@ -488,7 +488,7 @@ const COLUMNS: ColumnDef<Row, unknown>[] = [
       const offTarget = !!now && !!row.original.k.pageUrl && !s?.targetRanksNow;
       return (
         <div className="min-w-0 text-xs" title={s?.rankingUrl && s.rankingUrl !== now ? `Over all 28 days: ${s.rankingUrl}` : now ?? ""}>
-          <div className={cn("truncate", offTarget && "text-amber-700")}>{pathOf(now)}</div>
+          <div className={cn("truncate", offTarget && "text-warning")}>{pathOf(now)}</div>
           {share && <div className="text-muted-foreground">#{share.position.toFixed(1)} over 28 d</div>}
         </div>
       );
@@ -498,7 +498,7 @@ const COLUMNS: ColumnDef<Row, unknown>[] = [
   {
     id: "source",
     header: "Source",
-    size: 110,
+    size: COL_W.number,
     accessorFn: (r) => r.source,
     cell: ({ row }) => (
       <span className="text-[11px] text-muted-foreground" title={row.original.error}>
@@ -525,9 +525,6 @@ function mostCommon(xs: readonly string[]): string | null {
   return best;
 }
 
-/** A table row: the keyword's two lines with room around them, so rows don't run together. */
-const ROW_H = 74;
-
 /** Tags the row already says another way: "main" is the ★, "win" is nearly every keyword. */
 const QUIET_TAGS = new Set(["main", "win"]);
 
@@ -539,7 +536,7 @@ function KeywordCell({ r }: { r: Row }) {
     <div className="min-w-0 space-y-1.5 py-1">
       <div className="flex items-center gap-1.5">
         {r.main && (
-          <span className="shrink-0 text-amber-500" title={`Main keyword for ${r.service}`} aria-label="Main keyword">
+          <span className="shrink-0 text-main" title={`Main keyword for ${r.service}`} aria-label="Main keyword">
             ★
           </span>
         )}
@@ -547,7 +544,7 @@ function KeywordCell({ r }: { r: Row }) {
           {k.query}
         </span>
         <ClaudeBadge row={k} />
-        {k.tier === "supporting" && <span className="shrink-0 rounded bg-muted px-1 text-[10px] font-medium text-muted-foreground">supporting</span>}
+        {k.tier === "supporting" && <Chip variant="money">supporting</Chip>}
       </div>
       <div className="truncate text-xs text-muted-foreground" title={k.pageUrl}>
         {second && <span className="text-foreground/70">{second}</span>}
@@ -567,54 +564,6 @@ function KeywordCell({ r }: { r: Row }) {
 
 // ---- phone cards ---------------------------------------------------------------------------------------------------------------------
 
-function CardStat({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="min-w-0">
-      <div className="text-[11px] text-muted-foreground">{label}</div>
-      <div>{children}</div>
-    </div>
-  );
-}
-
-function KeywordCard({ r, onOpen, onLocation }: { r: Row; onOpen: () => void; onLocation: (id: string) => void }) {
-  const Stat = CardStat;
-  return (
-    <li className="rounded-xl border bg-card p-3 shadow-soft">
-      <KeywordCell r={r} />
-      <EvidenceLine evidence={r.k.evidence} />
-      <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-2">
-        <Stat label="Google check">
-          <GoogleCell r={r} inCard />
-        </Stat>
-        <Stat label="Maps">
-          <MapsCell r={r} />
-        </Stat>
-        <Stat label="GSC avg · 7d">
-          <SearchConsoleCell r={r} />
-        </Stat>
-        <Stat label="Attention">
-          <Attention r={r} onLocation={onLocation} />
-        </Stat>
-        <Stat label="Searches · worth">
-          <SearchesCell r={r} />
-        </Stat>
-        <Stat label="Competitors">
-          <CompetitorsCell r={r} />
-        </Stat>
-      </div>
-      <Button variant="outline" size="sm" className="mt-3 w-full" onClick={onOpen} aria-label={`Open ${r.k.query}`}>
-        Open <ChevronRight className="h-4 w-4" aria-hidden />
-      </Button>
-    </li>
-  );
-}
-
-const ago = (ms: number) => {
-  const m = Math.round((Date.now() - ms) / 60_000);
-  return m < 60 ? `${Math.max(m, 1)} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`;
-};
-const money = (n: number) => (n > 0 && n < 0.01 ? `$${n.toFixed(4)}` : `$${n < 10 ? n.toFixed(2) : n.toFixed(0)}`);
-
 export function TrackedPanel({ projectId, onOpenSetup }: { projectId: string; onOpenSetup: () => void }) {
   const [by, setBy] = React.useState<ByFilter>("all");
   const [attentionOnly, setAttentionOnly] = React.useState(false);
@@ -623,7 +572,7 @@ export function TrackedPanel({ projectId, onOpenSetup }: { projectId: string; on
   const [note, setNote] = React.useState<string | null>(null);
   const { setView, setScreenTab } = useAppState();
   const [cardSearch, setCardSearch] = React.useState("");
-  const wide = useMediaQuery("(min-width: 1100px)");
+  const wide = useMediaQuery(TABLE_MEDIA);
   const { focusId } = useFocusRecord();
   const tracked = useLiveQuery(() => db.trackedKeyword.where("projectId").equals(projectId).filter((k) => k.status === "active").toArray(), [projectId]);
   const { mode, client } = useLiveGsc(projectId);
@@ -860,63 +809,66 @@ export function TrackedPanel({ projectId, onOpenSetup }: { projectId: string; on
   return (
     <section className="min-w-0 space-y-3">
       {/* ---- Three cards: how many are tracked and ready, the latest Google check, the automatic checks ---- */}
-      <div className="grid gap-3 sm:grid-cols-3">
-        <HeaderStat label="Tracked keywords">
-          {tracked.length}
-          <span className={cn("block text-xs font-normal", noPlace.length ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground")}>
-            {tracked.length ? `${ready} ready${noPlace.length ? ` · ${noPlace.length} need${noPlace.length === 1 ? "s" : ""} a location` : ""}` : "star one on Compare around a date, or ask Claude to track one"}
-          </span>
-        </HeaderStat>
-        <HeaderStat label="Latest Google check">
-          {lastCheck ? ago(lastCheck) : "none yet"}
-          <span className="block text-xs font-normal text-muted-foreground">{lastCheck > 0 ? new Date(lastCheck).toLocaleString() : "nothing has been checked on Google"}</span>
-        </HeaderStat>
-        <HeaderStat label="Automatic checks">
-          {scheduleText(project?.rankSchedule)}
-          <span className="block text-xs font-normal text-muted-foreground">
-            {anyAuto ? `${others.length ? `${others.join(" · ")} · ` : ""}about ${money(total)} a month` : "nothing is checked or spent on a schedule"}
-            {" · "}
-            <button type="button" className="font-medium text-primary underline-offset-2 hover:underline" onClick={onOpenSetup}>
-              Set up tracking →
-            </button>
-          </span>
-        </HeaderStat>
-      </div>
+      <StatGrid cols={3}>
+        <StatCard
+          label="Tracked keywords"
+          value={tracked.length}
+          meta={tracked.length ? `${ready} ready${noPlace.length ? ` · ${noPlace.length} need${noPlace.length === 1 ? "s" : ""} a location` : ""}` : "star one on Compare around a date, or ask Claude to track one"}
+        />
+        <StatCard
+          label="Latest Google check"
+          value={lastCheck ? fmtAgo(lastCheck) : "none yet"}
+          meta={lastCheck > 0 ? fmtDate(lastCheck) : "nothing has been checked on Google"}
+          title={lastCheck > 0 ? new Date(lastCheck).toLocaleString() : undefined}
+        />
+        <StatCard
+          label="Automatic checks"
+          value={scheduleText(project?.rankSchedule)}
+          meta={anyAuto ? `${others.length ? `${others.join(" · ")} · ` : ""}about ${fmtMoney(total)} a month` : "nothing is checked or spent on a schedule"}
+          title={anyAuto ? `${others.length ? `${others.join(" · ")} · ` : ""}about ${fmtMoney(total)} a month` : undefined}
+          link="Set up tracking"
+          onLink={onOpenSetup}
+        />
+      </StatGrid>
 
       {/* ---- Keywords without a location: every automatic check skips them ---- */}
       {noPlace.length > 0 && (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200" role="status">
-          <MapPinOff className="h-4 w-4 shrink-0" aria-hidden />
-          <span className="min-w-0 flex-1">
-            {noPlace.length === 1 ? "1 keyword needs a location. It will be skipped by automatic checks." : `${noPlace.length} keywords need a location. They will be skipped by automatic checks.`}
-            {noPlace.length === 1 && <span className="text-xs opacity-80"> ({noPlace[0].query})</span>}
-          </span>
-          {def && noLocation.length > 0 ? (
-            <Button size="sm" onClick={() => void applyDefault()} title={def.fromAddress ? "From the business address (Client → Location)" : "The client's keyword location (Client → Location)"}>
-              Use {locationLabel(def.location)} for {noLocation.length} keyword{noLocation.length === 1 ? "" : "s"}
-            </Button>
-          ) : (
-            !def && (
-              <Button size="sm" variant="outline" className="bg-background" onClick={() => setView("client") && setScreenTab("location")}>
-                Set the client's keyword location
+        <Note
+          tone="warning"
+          actions={
+            <>
+              {def && noLocation.length > 0 ? (
+                <Button size="sm" onClick={() => void applyDefault()} title={def.fromAddress ? "From the business address (Client → Location)" : "The client's keyword location (Client → Location)"}>
+                  Use {locationLabel(def.location)} for {noLocation.length} keyword{noLocation.length === 1 ? "" : "s"}
+                </Button>
+              ) : (
+                !def && (
+                  <Button size="sm" variant="outline" onClick={() => setView("client") && setScreenTab("location")}>
+                    Set the client's keyword location
+                  </Button>
+                )
+              )}
+              <Button size="sm" variant="outline" onClick={() => openSheet(noPlace[0].id, "location")}>
+                Review keyword{noPlace.length > 1 ? ` (${noPlace[0].query})` : ""}
               </Button>
-            )
-          )}
-          <Button size="sm" variant="outline" className="bg-background" onClick={() => openSheet(noPlace[0].id, "location")}>
-            Review keyword{noPlace.length > 1 ? ` (${noPlace[0].query})` : ""}
-          </Button>
-          {noPlace.length > 1 && !attentionOnly && (
-            <Button size="sm" variant="ghost" onClick={() => setAttentionOnly(true)}>
-              Show them
-            </Button>
-          )}
-        </div>
+              {noPlace.length > 1 && !attentionOnly && (
+                <Button size="sm" variant="ghost" onClick={() => setAttentionOnly(true)}>
+                  Show them
+                </Button>
+              )}
+            </>
+          }
+        >
+          <span className="inline-flex items-center gap-2">
+            <MapPinOff className="h-4 w-4 shrink-0" aria-hidden />
+            <span>
+              {noPlace.length === 1 ? "1 keyword needs a location. It will be skipped by automatic checks." : `${noPlace.length} keywords need a location. They will be skipped by automatic checks.`}
+              {noPlace.length === 1 && <span className="text-xs opacity-80"> ({noPlace[0].query})</span>}
+            </span>
+          </span>
+        </Note>
       )}
-      {note && (
-        <p className="text-xs text-emerald-700 dark:text-emerald-300" role="status">
-          {note}
-        </p>
-      )}
+      {note && <Note tone="good">{note}</Note>}
       {setLocationOpen && project && picked.length > 0 && (
         <SetLocationPanel
           project={project}
@@ -929,19 +881,19 @@ export function TrackedPanel({ projectId, onOpenSetup }: { projectId: string; on
           }}
         />
       )}
-      {checksError && <p className="text-[11px] text-muted-foreground">Google checks couldn't be read: {checksError}</p>}
+      {checksError && <Note tone="warning">Google checks couldn't be read, so the Google check and Maps columns may be empty. Reload to try again. ({checksError})</Note>}
       {commonPlace && rows.length > 1 && (
         <p className="text-xs text-muted-foreground">
           {rows.every((r) => r.placeShown == null) ? "All" : "Most"} checked in <span className="font-medium text-foreground">{commonPlace.replace(" · from ", ", from ")}</span>
-          {rows.some((r) => r.placeShown != null) ? "; a row says so when it differs." : "."} <span className="text-amber-500">★</span> main keyword ·{" "}
-          <span className="text-violet-500/70">✦</span> added by Claude
+          {rows.some((r) => r.placeShown != null) ? "; a row says so when it differs." : "."} <span className="text-main">★</span> main keyword ·{" "}
+          <span className="text-claude/70">✦</span> added by Claude
         </p>
       )}
 
       {tracked.length > 0 &&
         (wide ? (
-          // Sized to the rows (up to a cap), so two keywords do not sit in a tall empty box.
-          <div style={{ height: `min(${130 + Math.max(shown.length, 1) * ROW_H + new Set(shown.map((r) => r.service)).size * 34}px, 56rem, 82vh)` }}>
+          // Sized to the rows (up to 12), so two keywords do not sit in a tall empty box.
+          <TableFrame rows={shown.length} density="twoLine" groups={new Set(shown.map((r) => r.service)).size}>
             <DataTable<Row>
               data={shown}
               columns={columns}
@@ -950,31 +902,37 @@ export function TrackedPanel({ projectId, onOpenSetup }: { projectId: string; on
               searchPlaceholder="Filter tracked keywords…"
               exportName="ranklens-tracked-keywords"
               totalCount={tracked.length}
-              rowHeight={ROW_H}
+              rowHeight={ROW_H.twoLine}
               groupBy={{ key: (r) => r.service, heading: (name, rs) => `${name} · ${rs.length}` }}
               highlightRowId={focusId}
               onRowClick={(r) => openSheet(r.k.id)}
               toolbarLeft={toolbar}
             />
-          </div>
+          </TableFrame>
         ) : (
           <div className="space-y-2">
             {toolbar}
-            <input
-              value={cardSearch}
-              onChange={(e) => setCardSearch(e.target.value)}
-              placeholder="Filter tracked keywords…"
-              aria-label="Filter tracked keywords"
-              className="h-9 w-full rounded-md border border-input bg-card px-3 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            <SearchInput value={cardSearch} onChange={setCardSearch} placeholder="Filter tracked keywords…" label="Filter tracked keywords" className="sm:max-w-none" />
+            <PhoneCards
+              rows={cardRows}
+              getId={(r) => r.k.id}
+              groupOf={(r) => r.service}
+              title={(r) => (
+                <>
+                  <KeywordCell r={r} />
+                  <EvidenceLine evidence={r.k.evidence} />
+                </>
+              )}
+              stats={(r) => [
+                { label: "Google check", value: <GoogleCell r={r} inCard /> },
+                { label: "Maps", value: <MapsCell r={r} /> },
+                { label: "GSC avg · 7d", value: <SearchConsoleCell r={r} /> },
+                { label: "Attention", value: <Attention r={r} onLocation={openLocation} /> },
+                { label: "Searches · worth", value: <SearchesCell r={r} /> },
+                { label: "Competitors", value: <CompetitorsCell r={r} /> },
+              ]}
+              onOpen={(r) => openSheet(r.k.id)}
             />
-            <ul className="space-y-2">
-              {cardRows.map((r, i) => (
-                <React.Fragment key={r.k.id}>
-                  {r.service !== cardRows[i - 1]?.service && <li className="px-1 pt-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{r.service}</li>}
-                  <KeywordCard r={r} onOpen={() => openSheet(r.k.id)} onLocation={openLocation} />
-                </React.Fragment>
-              ))}
-            </ul>
             {cardRows.length === 0 && <p className="text-sm text-muted-foreground">{q ? `No tracked keyword matches “${cardSearch}”.` : "Nothing needs attention."}</p>}
           </div>
         ))}
@@ -998,14 +956,5 @@ export function TrackedPanel({ projectId, onOpenSetup }: { projectId: string; on
         />
       )}
     </section>
-  );
-}
-
-function HeaderStat({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="min-w-0 rounded-xl border bg-card p-3 shadow-soft">
-      <div className="text-xs font-medium text-muted-foreground">{label}</div>
-      <div className="mt-0.5 text-base font-semibold [overflow-wrap:anywhere]">{children}</div>
-    </div>
   );
 }

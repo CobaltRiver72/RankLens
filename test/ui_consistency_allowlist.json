@@ -386,10 +386,7 @@
     "palette-colour": 1
   },
   "src/views/rank/TrackedPanel.tsx": {
-    "inline-height": 1,
-    "off-scale-text": 4,
-    "old-claude-badge": 1,
-    "palette-colour": 18
+    "old-claude-badge": 1
   },
   "src/views/rank/TrackingSetup.tsx": {
     "bare-select": 4,
@@ -406,8 +403,7 @@
   },
   "src/views/RankTracker.tsx": {
     "bare-select": 2,
-    "palette-colour": 3,
-    "raw-height": 1
+    "palette-colour": 1
   },
   "src/views/Reports.tsx": {
     "bare-select": 1,

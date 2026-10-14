@@ -29,7 +29,11 @@ import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/DataTable";
 import { FillView } from "@/components/ViewContainer";
-import { tabsListClass, tabsTriggerClass } from "@/components/ui/segmented";
+import { Tabs } from "@/components/ui/tabs";
+import { Note } from "@/components/ui/note";
+import { StatCard, StatGrid } from "@/components/ui/stat-card";
+import { TableFrame } from "@/components/ui/table-frame";
+import { ROW_H } from "@/lib/ui/sizes";
 import { backfillRange, coverageFor, probeRetentionFloor } from "@/lib/rank/backfill";
 import {
   buildComparison,
@@ -45,7 +49,7 @@ import { rankColumns } from "./rank/columns";
 import { TrackedPanel } from "./rank/TrackedPanel";
 import { TrackingSetup } from "./rank/TrackingSetup";
 import { useLiveGsc } from "@/lib/gsc/live";
-import { fmtPos, cn } from "@/lib/utils";
+import { fmtInt, fmtPos } from "@/lib/utils";
 import { Tip } from "@/components/charts/BarTip";
 
 const WINDOW_CHOICES = [7, 14, 28, 90] as const;
@@ -245,8 +249,8 @@ function ComparePanel({ projectId }: { projectId: string }) {
         projectId: pid,
         pct: 100,
         msg: res.stopped
-          ? `Stopped — kept ${res.rowsWritten.toLocaleString()} rows across ${res.daysCovered} days`
-          : `Done — ${res.rowsWritten.toLocaleString()} rows across ${res.daysCovered} days`,
+          ? `Stopped — kept ${fmtInt(res.rowsWritten)} rows across ${res.daysCovered} days`
+          : `Done — ${fmtInt(res.rowsWritten)} rows across ${res.daysCovered} days`,
       });
     } catch (e) {
       setError({ projectId: pid, msg: e instanceof Error ? e.message : String(e) });
@@ -291,7 +295,7 @@ function ComparePanel({ projectId }: { projectId: string }) {
             <span className="font-medium">History:</span>{" "}
             {hasData ? (
               <span className="text-muted-foreground">
-                {coverage?.days} days stored · {coverage?.keywords.toLocaleString()} keywords · {coverage?.firstDate} → {coverage?.lastDate}
+                {coverage?.days} days stored · {fmtInt(coverage?.keywords)} keywords · {coverage?.firstDate} → {coverage?.lastDate}
               </span>
             ) : (
               <span className="text-muted-foreground">
@@ -442,47 +446,48 @@ function ComparePanel({ projectId }: { projectId: string }) {
             <>
               {/* ---- Headline ---- */}
               {comparison && (
-                <div className="grid gap-3 sm:grid-cols-3">
-                  <SummaryCard
+                <StatGrid cols={3}>
+                  <StatCard
                     label="Keywords in both windows"
-                    value={comparison.inBoth.toLocaleString()}
-                    note={`${comparison.onlyAfter.toLocaleString()} new, ${comparison.onlyBefore.toLocaleString()} lost`}
+                    value={fmtInt(comparison.inBoth)}
+                    meta={`${fmtInt(comparison.onlyAfter)} new, ${fmtInt(comparison.onlyBefore)} lost`}
                   />
-                  <SummaryCard
+                  <StatCard
                     label="Portfolio position, mix held fixed"
                     value={
                       comparison.mixAdjustedBefore !== null && comparison.mixAdjustedAfter !== null
                         ? `${fmtPos(comparison.mixAdjustedBefore)} → ${fmtPos(comparison.mixAdjustedAfter)}`
                         : "—"
                     }
-                    note="Both halves weighted by before-period impressions, so a shift in traffic mix cannot explain the change"
-                    good={
+                    meta="Same mix of searches in both halves"
+                    title="Both halves weighted by before-period impressions, so a shift in traffic mix cannot explain the change"
+                    tone={
                       comparison.mixAdjustedBefore !== null &&
                       comparison.mixAdjustedAfter !== null &&
                       comparison.mixAdjustedAfter < comparison.mixAdjustedBefore
+                        ? "good"
+                        : "neutral"
                     }
                   />
-                  <SummaryCard
+                  <StatCard
                     label="Clicks"
-                    value={`${sumBy(rows, (r) => r.beforeClicks).toLocaleString()} → ${sumBy(rows, (r) => r.afterClicks).toLocaleString()}`}
-                    note="Google's logging error did not affect clicks — the most defensible number here"
-                    good={sumBy(rows, (r) => r.afterClicks) > sumBy(rows, (r) => r.beforeClicks)}
+                    value={`${fmtInt(sumBy(rows, (r) => r.beforeClicks))} → ${fmtInt(sumBy(rows, (r) => r.afterClicks))}`}
+                    meta="The most defensible number here"
+                    title="Google's logging error did not affect clicks — the most defensible number here"
+                    tone={sumBy(rows, (r) => r.afterClicks) > sumBy(rows, (r) => r.beforeClicks) ? "good" : "neutral"}
                   />
-                </div>
+                </StatGrid>
               )}
 
               {(overlapsAnomaly(before!) || overlapsAnomaly(after!)) && (
-                <div className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
-                  <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
-                  <span>
-                    A window here overlaps {ANOMALY.start} – {ANOMALY.end}, when Google&apos;s own logging error
-                    affected impressions, CTR and <strong>average position</strong>. Clicks were not affected. Lead with
-                    clicks if you are showing this to a client, and say the position figures sit in that window.
-                  </span>
-                </div>
+                <Note tone="warning">
+                  <TriangleAlert className="mr-2 inline h-4 w-4 align-text-bottom" aria-hidden />A window here overlaps {ANOMALY.start} – {ANOMALY.end}, when Google&apos;s own logging error
+                  affected impressions, CTR and <strong>average position</strong>. Clicks were not affected. Lead with clicks if you are showing this to a client,
+                  and say the position figures sit in that window.
+                </Note>
               )}
 
-              <div className="h-[70vh] min-h-[22rem]">
+              <TableFrame rows={rows.length} density="compact">
                 <DataTable
                   data={rows}
                   columns={rankColumns(before ? windowDays(before) : windowLen, afterDays, (q, n) => void onToggleTrack(q, n))}
@@ -491,9 +496,9 @@ function ComparePanel({ projectId }: { projectId: string }) {
                   searchPlaceholder="Filter keywords…"
                   exportName={`rank-${project.name}-${before!.start}-vs-${after!.start}`}
                   totalCount={rows.length}
-                  rowHeight={40}
+                  rowHeight={ROW_H.compact}
                 />
-              </div>
+              </TableFrame>
             </>
           )}
         </>
@@ -506,34 +511,6 @@ function sumBy<T>(rows: T[], f: (r: T) => number): number {
   let n = 0;
   for (const r of rows) n += f(r);
   return n;
-}
-
-function SummaryCard({
-  label,
-  value,
-  note,
-  good,
-}: {
-  label: string;
-  value: string;
-  note?: string;
-  good?: boolean;
-}) {
-  return (
-    <div className="rounded-lg border bg-card p-4">
-      <div className="text-xs font-medium text-muted-foreground">{label}</div>
-      <div
-        className={cn(
-          "mt-1 text-xl font-semibold tabular-nums",
-          good === true && "text-emerald-600",
-          good === false && "text-foreground",
-        )}
-      >
-        {value}
-      </div>
-      {note && <p className="mt-1 text-[11px] leading-snug text-muted-foreground">{note}</p>}
-    </div>
-  );
 }
 
 type Tab = "keywords" | "compare" | "setup";
@@ -563,13 +540,7 @@ export function RankTracker() {
   return (
     <FillView>
       <PageHeader title="SERP Tracker" subtitle="Where each keyword you track ranks on Google and in the map pack, and whether it is moving." />
-      <div className={tabsListClass} role="tablist" aria-label="SERP Tracker">
-        {TABS.map((t) => (
-          <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} data-state={tab === t.id ? "active" : "inactive"} onClick={() => setTab(t.id)} className={tabsTriggerClass}>
-            {t.label}
-          </button>
-        ))}
-      </div>
+      <Tabs label="SERP Tracker" tabs={TABS} value={tab} onChange={setTab} />
       <div hidden={tab !== "keywords"} className="min-w-0">
         <TrackedPanel projectId={projectId} onOpenSetup={() => setTab("setup")} />
       </div>

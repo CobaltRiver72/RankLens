@@ -1,5 +1,4 @@
 import * as React from "react";
-import { cn } from "@/lib/utils";
 
 /**
  * The phone form of a table (docs/DESIGN-SYSTEM.md §3.6): below 1100 px a table does not scroll sideways, it becomes a list of
@@ -51,7 +50,7 @@ export function PhoneCards<T>({
                   .map((s) => (
                     <div key={s.label} className="min-w-0">
                       <div className="text-[11px] text-muted-foreground">{s.label}</div>
-                      <div className={cn("truncate text-sm")}>{s.value}</div>
+                      <div className="min-w-0 text-sm">{s.value}</div>
                     </div>
                   ))}
               </div>
