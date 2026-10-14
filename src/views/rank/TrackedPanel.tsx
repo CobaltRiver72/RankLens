@@ -186,7 +186,7 @@ const finderPos = (r: Row) =>
 
 const fmtDay = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
-function GoogleCell({ r }: { r: Row }) {
+function GoogleCell({ r, inCard = false }: { r: Row; inCard?: boolean }) {
   const { g, own, project } = r;
   if (!g) return <span className="text-[11px] text-muted-foreground">not checked</span>;
   const now = own ? positionOf(g.items, own) : null;
@@ -194,7 +194,8 @@ function GoogleCell({ r }: { r: Row }) {
   const lsa = lsaOf(g.items, own, project?.business ? { phone: project.business.telephone, name: project.business.gmbName } : undefined);
   return (
     <div className="text-xs" title={`${g.location} · ${g.device === "mobile" ? "phone" : "computer"} · ${new Date(g.checkedAt).toLocaleString()} (${g.source})`}>
-      <div className="flex items-center gap-2">
+      {/* A flex row ignores the column's text-right: in the table it is pushed right, to line up with the date under it. */}
+      <div className={cn("flex items-center gap-2", !inCard && "justify-end")}>
         <Moved now={now} before={before} depth={g.depth} />
         {r.trend && r.trend.length > 1 && <MiniSpark values={r.trend} labels={r.trendAt?.map((t) => dateWords(t, { time: true }))} name="Google check" format={(v) => posText(v, 0)} />}
       </div>
@@ -583,7 +584,7 @@ function KeywordCard({ r, onOpen, onLocation }: { r: Row; onOpen: () => void; on
       <EvidenceLine evidence={r.k.evidence} />
       <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-2">
         <Stat label="Google check">
-          <GoogleCell r={r} />
+          <GoogleCell r={r} inCard />
         </Stat>
         <Stat label="Maps">
           <MapsCell r={r} />
