@@ -1,13 +1,16 @@
 import type { ColumnDef } from "@tanstack/react-table";
 import type { Intent } from "@/lib/db";
 import type { ScoredQuery, ScoredPage } from "@/lib/engine/opportunities";
-import { Badge } from "@/components/ui/badge";
+import type { ReactNode } from "react";
+import { Chip } from "@/components/ui/chip";
+import { Button } from "@/components/ui/button";
 import { PositionBadge } from "@/components/PositionBadge";
 import { AddToPlanButton } from "@/components/AddToPlanButton";
 import { fmtInt, fmtPct, cn } from "@/lib/utils";
 import type { ColumnMetaRL } from "@/components/DataTable";
 import { hasPosition } from "@/lib/engine/ctrCurve";
 import { Tip } from "@/components/charts/BarTip";
+import { COL_W } from "@/lib/ui/sizes";
 
 // CSV values (meta.exportValue). The accessors are shaped for sorting, and
 // exported raw they wrote 0.034782608695652174 and 22.500000000000004. Ratios
@@ -21,18 +24,10 @@ const gte = (row: { getValue: (id: string) => unknown }, id: string, value: unkn
   return Number(row.getValue(id)) >= Number(value);
 };
 
-const INTENT_VARIANT: Record<Intent, "default" | "secondary" | "success" | "warning" | "muted"> = {
-  informational: "secondary",
-  commercial: "warning",
-  transactional: "success",
-  local: "default",
-  navigational: "muted",
-  unknown: "muted",
-};
-
 const OPP_SCALE = 300; // clicks/mo that fills the bar
 
-function OpportunityCell({ value }: { value: number }) {
+/** The opportunity number with its bar under it: the same look on Keywords, Pages and Page keywords. */
+export function OpportunityCell({ value }: { value: number }) {
   const v = Math.round(value);
   if (v <= 0) return <span className="text-muted-foreground">—</span>;
   return (
@@ -54,7 +49,7 @@ function DeltaClicks({ value }: { value: number | undefined }) {
   if (value === 0) return <span className="text-muted-foreground">0</span>;
   const up = value > 0;
   return (
-    <span className={cn("font-medium tabular-nums", up ? "text-emerald-600" : "text-red-600")}>
+    <span className={cn("font-medium tabular-nums", up ? "text-good" : "text-bad")}>
       {up ? "+" : ""}
       {fmtInt(value)}
     </span>
@@ -67,18 +62,23 @@ function DeltaPosition({ value }: { value: number | undefined }) {
   // Negative delta = position number went down = improved = good (green).
   const improved = value < 0;
   return (
-    <span className={cn("font-medium tabular-nums", improved ? "text-emerald-600" : "text-red-600")}>
+    <span className={cn("font-medium tabular-nums", improved ? "text-good" : "text-bad")}>
+      {/* One decimal, not fmtPos: a move of under one place is real, and fmtPos reads anything under 1 as "no position". */}
       {improved ? "▲" : "▼"} {Math.abs(value).toFixed(1)}
     </span>
   );
 }
 
-const baseMetricColumns = [
+/**
+ * The five numbers every list of keywords or pages shows, in this order (Keywords, Pages and Page keywords share them): clicks,
+ * impressions, CTR, position and the opportunity. Generic over the row, so cast it to the row's own column type.
+ */
+export const coreMetricColumns = [
   {
     id: "clicks",
     accessorKey: "clicks",
     header: "Clicks",
-    size: 96,
+    size: COL_W.number,
     filterFn: gte,
     meta: { label: "Clicks", align: "right", filterType: "number" } satisfies ColumnMetaRL,
     cell: ({ getValue }: { getValue: () => unknown }) => fmtInt(getValue() as number),
@@ -87,7 +87,7 @@ const baseMetricColumns = [
     id: "impressions",
     accessorKey: "impressions",
     header: "Impr.",
-    size: 100,
+    size: COL_W.number,
     filterFn: gte,
     meta: { label: "Impressions", align: "right", filterType: "number" } satisfies ColumnMetaRL,
     cell: ({ getValue }: { getValue: () => unknown }) => fmtInt(getValue() as number),
@@ -96,7 +96,7 @@ const baseMetricColumns = [
     id: "ctr",
     accessorKey: "ctr",
     header: "CTR",
-    size: 80,
+    size: COL_W.number,
     meta: {
       label: "CTR",
       align: "right",
@@ -110,7 +110,7 @@ const baseMetricColumns = [
     // the bottom whichever way the column is sorted (sortUndefined "last").
     accessorFn: (r: { position: number }) => (hasPosition(r.position) ? r.position : undefined),
     header: "Position",
-    size: 100,
+    size: COL_W.number,
     meta: {
       label: "Position",
       align: "right",
@@ -126,7 +126,7 @@ const baseMetricColumns = [
     id: "opportunityScore",
     accessorKey: "opportunityScore",
     header: "Opportunity",
-    size: 130,
+    size: COL_W.number,
     meta: {
       label: "Opportunity",
       align: "right",
@@ -134,37 +134,41 @@ const baseMetricColumns = [
     } satisfies ColumnMetaRL,
     cell: ({ getValue }: { getValue: () => unknown }) => <OpportunityCell value={getValue() as number} />,
   },
+] as const;
+
+const baseMetricColumns = [
+  ...coreMetricColumns,
   {
     id: "ctrGap",
     accessorKey: "ctrGap",
-    header: "CTR gap",
-    size: 100,
+    header: "CTR shortfall",
+    size: COL_W.number,
     meta: {
-      label: "CTR gap",
+      label: "CTR shortfall",
       align: "right",
       defaultHidden: true,
       exportValue: (r: { ctrGap: number }) => round(r.ctrGap, 4),
     } satisfies ColumnMetaRL,
     cell: ({ getValue }: { getValue: () => unknown }) => {
       const g = getValue() as number;
-      return <span className={cn(g > 0 ? "text-amber-600" : "text-muted-foreground")}>{fmtPct(g)}</span>;
+      return <span className={cn(g > 0 ? "text-warning" : "text-muted-foreground")}>{fmtPct(g)}</span>;
     },
   },
   {
     id: "deltaClicks",
     accessorKey: "deltaClicks",
-    header: "Δ Clicks",
-    size: 96,
-    meta: { label: "Δ Clicks (vs compare)", align: "right", defaultHidden: true } satisfies ColumnMetaRL,
+    header: "Clicks change",
+    size: COL_W.number,
+    meta: { label: "Clicks change vs compare", align: "right", defaultHidden: true } satisfies ColumnMetaRL,
     cell: ({ getValue }: { getValue: () => unknown }) => <DeltaClicks value={getValue() as number | undefined} />,
   },
   {
     id: "deltaPosition",
     accessorKey: "deltaPosition",
-    header: "Δ Pos",
-    size: 90,
+    header: "Position change",
+    size: COL_W.number,
     meta: {
-      label: "Δ Position (vs compare)",
+      label: "Position change vs compare",
       align: "right",
       defaultHidden: true,
       exportValue: (r: { deltaPosition?: number }) => (r.deltaPosition == null ? undefined : round(r.deltaPosition, 1)),
@@ -174,9 +178,9 @@ const baseMetricColumns = [
   {
     id: "seenIn",
     accessorKey: "seenIn",
-    header: "Snapshots",
-    size: 100,
-    meta: { label: "Seen in N snapshots", align: "right", defaultHidden: true } satisfies ColumnMetaRL,
+    header: "In snapshots",
+    size: COL_W.number,
+    meta: { label: "Number of snapshots it appears in", align: "right", defaultHidden: true } satisfies ColumnMetaRL,
     cell: ({ getValue }: { getValue: () => unknown }) => {
       const v = getValue() as number | undefined;
       return v == null ? <span className="text-muted-foreground">—</span> : <span className="tabular-nums">{v}</span>;
@@ -188,18 +192,16 @@ export const keywordColumns: ColumnDef<ScoredQuery, unknown>[] = [
   {
     id: "query",
     accessorKey: "query",
-    header: "Query",
-    size: 300,
-    meta: { label: "Query", filterType: "text" } satisfies ColumnMetaRL,
+    header: "Keyword",
+    size: COL_W.primary,
+    meta: { label: "Keyword", filterType: "text" } satisfies ColumnMetaRL,
     cell: ({ getValue, row }) => (
       <div className="flex min-w-0 items-center gap-2">
         <span className="truncate" title={getValue() as string}>
           {getValue() as string}
         </span>
         {row.original.branded && (
-          <Badge variant="default" className="shrink-0 px-1.5 py-0 text-[10px]">
-            brand
-          </Badge>
+          <Chip variant="neutral">Brand</Chip>
         )}
       </div>
     ),
@@ -209,33 +211,34 @@ export const keywordColumns: ColumnDef<ScoredQuery, unknown>[] = [
     id: "intent",
     accessorKey: "intent",
     header: "Intent",
-    size: 120,
+    size: COL_W.status,
     meta: { label: "Intent", filterType: "text", defaultHidden: true } satisfies ColumnMetaRL,
     cell: ({ getValue }) => {
       const intent = getValue() as Intent;
-      return <Badge variant={INTENT_VARIANT[intent]}>{intent}</Badge>;
+      if (!intent || intent === "unknown") return <span className="text-muted-foreground">—</span>;
+      return <Chip variant="neutral">{intent.charAt(0).toUpperCase() + intent.slice(1)}</Chip>;
     },
   },
   {
     id: "geo",
     accessorKey: "geo",
-    header: "Geo",
-    size: 100,
-    meta: { label: "Geo", filterType: "text", defaultHidden: true } satisfies ColumnMetaRL,
+    header: "Place",
+    size: COL_W.number,
+    meta: { label: "Place", filterType: "text", defaultHidden: true } satisfies ColumnMetaRL,
     cell: ({ getValue }) => <span className="text-muted-foreground">{(getValue() as string) || "—"}</span>,
   },
   {
     id: "modifier",
     accessorKey: "modifier",
-    header: "Modifier",
-    size: 110,
-    meta: { label: "Modifier", filterType: "text", defaultHidden: true } satisfies ColumnMetaRL,
+    header: "Extra word",
+    size: COL_W.number,
+    meta: { label: "Extra word", filterType: "text", defaultHidden: true } satisfies ColumnMetaRL,
     cell: ({ getValue }) => <span className="text-muted-foreground">{(getValue() as string) || "—"}</span>,
   },
   {
     id: "plan",
     header: "",
-    size: 96,
+    size: COL_W.number,
     enableSorting: false,
     // A button, not data: exported, it was a blank "plan" column on every file.
     meta: { align: "right", exportSkip: true } satisfies ColumnMetaRL,
@@ -252,7 +255,7 @@ export const pageColumns: ColumnDef<ScoredPage, unknown>[] = [
     id: "page",
     accessorKey: "page",
     header: "Page",
-    size: 380,
+    size: COL_W.primary,
     meta: { label: "Page", filterType: "text" } satisfies ColumnMetaRL,
     cell: ({ getValue }) => {
       const url = getValue() as string;
@@ -268,7 +271,7 @@ export const pageColumns: ColumnDef<ScoredPage, unknown>[] = [
   {
     id: "plan",
     header: "",
-    size: 96,
+    size: COL_W.number,
     enableSorting: false,
     // A button, not data: exported, it was a blank "plan" column on every file.
     meta: { align: "right", exportSkip: true } satisfies ColumnMetaRL,
@@ -284,3 +287,36 @@ export const pageColumns: ColumnDef<ScoredPage, unknown>[] = [
     ),
   },
 ];
+
+// ---- phone cards -----------------------------------------------------------------------------------------------------------------------
+// Below 1100 px the three lists (Keywords, Pages, Page keywords) become cards (PhoneCards). They carry the same five numbers as the table.
+
+/** How many cards to draw at first, and how many more each "Show more" adds (a list can run to thousands). */
+export const CARD_STEP = 50;
+
+/** The labelled numbers of a card, in the table's order. */
+export function metricStats(r: { clicks: number; impressions: number; ctr: number; position: number; opportunityScore: number }): { label: string; value: ReactNode }[] {
+  const opp = Math.round(r.opportunityScore);
+  return [
+    { label: "Clicks", value: <span className="tabular-nums">{fmtInt(r.clicks)}</span> },
+    { label: "Impressions", value: <span className="tabular-nums">{fmtInt(r.impressions)}</span> },
+    { label: "CTR", value: <span className="tabular-nums">{fmtPct(r.ctr)}</span> },
+    { label: "Position", value: <PositionBadge position={hasPosition(r.position) ? r.position : undefined} /> },
+    { label: "Opportunity", value: opp > 0 ? <span className="font-medium tabular-nums">+{fmtInt(opp)} a month</span> : <span className="text-muted-foreground">—</span> },
+  ];
+}
+
+/** Under a list of cards that shows only the first few. */
+export function ShowMore({ shown, total, onMore }: { shown: number; total: number; onMore: () => void }) {
+  if (shown >= total) return null;
+  return (
+    <div className="flex flex-col items-center gap-2 pt-1">
+      <p className="text-xs text-muted-foreground">
+        Showing {fmtInt(shown)} of {fmtInt(total)}.
+      </p>
+      <Button variant="outline" onClick={onMore}>
+        Show {fmtInt(Math.min(CARD_STEP, total - shown))} more
+      </Button>
+    </div>
+  );
+}

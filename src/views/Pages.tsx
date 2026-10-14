@@ -20,9 +20,15 @@ import { DataTable } from "@/components/DataTable";
 import { PresetChips } from "@/components/PresetChips";
 import { ScopeToggle, type Scope } from "@/components/ScopeToggle";
 import { ExclusionManager } from "@/components/ExclusionManager";
-import { FillView } from "@/components/ViewContainer";
+import { ScrollView } from "@/components/ViewContainer";
+import { TableFrame } from "@/components/ui/table-frame";
+import { PhoneCards } from "@/components/ui/phone-cards";
+import { SearchInput } from "@/components/ui/toolbar";
+import { AddToPlanButton } from "@/components/AddToPlanButton";
+import { useMediaQuery } from "@/lib/useMediaQuery";
+import { TABLE_MEDIA } from "@/lib/ui/sizes";
 import { pageSearchText, pageSearchQuery, fmtInt } from "@/lib/utils";
-import { pageColumns } from "./columns";
+import { pageColumns, metricStats, ShowMore, CARD_STEP } from "./columns";
 import { useDetail } from "@/store/detail";
 
 // Module-level so they keep their identity: DataTable's search memo keys on them.
@@ -30,6 +36,7 @@ const pageText = (r: ScoredPage) => pageSearchText(r.page);
 // A regex is written against the URL, not the fuzzy-search text (see regexText).
 const pageUrl = (r: ScoredPage) => r.page;
 const rowId = (r: ScoredPage) => r.id;
+const pathOf = (url: string) => url.replace(/^https?:\/\/[^/]+/, "") || "/";
 
 /** Opportunity first, then a total order — see the same comparator in Keywords. */
 function byOpportunity(a: ScoredPage, b: ScoredPage): number {
@@ -108,37 +115,63 @@ export function Pages() {
     return scored.filter(p.predicate).sort((a, b) => p.sortBy(a) - p.sortBy(b));
   }, [scored, preset]);
 
+  // Below 1100 px the table becomes cards, with the same search (a plain "contains" match) and a few at a time.
+  const wide = useMediaQuery(TABLE_MEDIA);
+  const [cardLimit, setCardLimit] = React.useState(CARD_STEP);
+  const needle = pageSearchQuery(search).trim().toLowerCase();
+  React.useEffect(() => setCardLimit(CARD_STEP), [needle, preset, scope]);
+  const cardRows = React.useMemo(() => (needle ? data.filter((r) => pageText(r).toLowerCase().includes(needle)) : data), [data, needle]);
+
   if (!activeSnapshotId) {
     return (
-      <FillView>
+      <ScrollView>
         <PageHeader title="Pages" subtitle="Every landing page in the active snapshot." />
         <EmptyState
           icon={FileText}
           title="No pages yet"
-          description="Import a GSC Pages export to explore your landing pages."
+          description="Import a Search Console Pages export to explore your landing pages."
           action={
             <Button onClick={() => setView("imports")}>
               <Upload className="h-4 w-4" /> Import data
             </Button>
           }
         />
-      </FillView>
+      </ScrollView>
     );
   }
 
+  // Nothing to draw yet: the frame says why (reading, or no pages at all). The Exclude button stays in the header either way.
+  const stateOnly = allLoading || scored.length === 0;
+  const emptyState =
+    scored.length === 0
+      ? {
+          icon: FileText,
+          title: hidden > 0 ? "Every page is hidden" : "No pages to show",
+          description:
+            hidden > 0
+              ? `${fmtInt(hidden)} pages are hidden by exclusions. Open Exclude to restore them.`
+              : "Import a Search Console Pages export, or sync Search Console, to see your pages here.",
+          action:
+            hidden > 0 ? undefined : (
+              <Button onClick={() => setView("imports")}>
+                <Upload className="h-4 w-4" /> Import data
+              </Button>
+            ),
+        }
+      : undefined;
+
   return (
-    <FillView>
+    <ScrollView>
       <PageHeader
         title="Pages"
         subtitle={
-          (scope === "all"
+          scope === "all"
             ? allLoading
               ? "Reading every page across the stored history…"
               : liveAll
-              ? `${scored.length.toLocaleString()} unique pages across all stored history.`
-              : `${scored.length.toLocaleString()} unique pages across ${merged} snapshot${merged === 1 ? "" : "s"}${merged < snapshots.length ? " of this one's length" : ""}.`
-            : `${inSnapshot.toLocaleString()} pages in this ${isRangeId(activeSnapshotId) ? "date range" : "snapshot"}.`) +
-          (hidden > 0 ? ` ${fmtInt(hidden)} hidden by exclusions.` : " Click a row for detail.")
+              ? `${fmtInt(scored.length)} unique pages across all stored history.`
+              : `${fmtInt(scored.length)} unique pages across ${merged} snapshot${merged === 1 ? "" : "s"}${merged < snapshots.length ? " of this one's length" : ""}.`
+            : `${fmtInt(inSnapshot)} pages in this ${isRangeId(activeSnapshotId) ? "date range" : "snapshot"}, best opportunity first.`
         }
         actions={
           <>
@@ -150,23 +183,53 @@ export function Pages() {
         }
       />
       <GscReadError projectId={projectId} ids={[activeSnapshotId, compareId]} />
-      <div className="min-h-0 flex-1">
-        <DataTable<ScoredPage>
-          data={data}
-          columns={pageColumns}
-          getRowId={rowId}
-          searchText={pageText}
-          regexText={pageUrl}
-          searchNormalize={pageSearchQuery}
-          search={search}
-          onSearchChange={setSearch}
-          searchPlaceholder="Search by slug or paste a full URL…"
-          exportName="ranklens-pages"
-          totalCount={scored.length}
-          toolbarLeft={<PresetChips keys={PAGE_PRESET_KEYS} active={preset} onChange={setPreset} />}
-          onRowClick={(r) => open({ kind: "page", value: r.page })}
-        />
-      </div>
+      {wide || stateOnly ? (
+        // As tall as its rows (up to 12), so a short list does not sit in a tall empty box.
+        <TableFrame rows={data.length} loading={allLoading} empty={emptyState}>
+          <DataTable<ScoredPage>
+            data={data}
+            columns={pageColumns}
+            getRowId={rowId}
+            searchText={pageText}
+            regexText={pageUrl}
+            searchNormalize={pageSearchQuery}
+            search={search}
+            onSearchChange={setSearch}
+            searchPlaceholder="Search by slug or paste a full URL…"
+            exportName="ranklens-pages"
+            totalCount={scored.length}
+            toolbarLeft={<PresetChips keys={PAGE_PRESET_KEYS} active={preset} onChange={setPreset} />}
+            onRowClick={(r) => open({ kind: "page", value: r.page })}
+          />
+        </TableFrame>
+      ) : (
+        <div className="space-y-2">
+          <PresetChips keys={PAGE_PRESET_KEYS} active={preset} onChange={setPreset} />
+          <SearchInput value={search} onChange={setSearch} placeholder="Search by slug or paste a full URL…" label="Search pages" className="sm:max-w-none" />
+          <PhoneCards
+            rows={cardRows.slice(0, cardLimit)}
+            getId={rowId}
+            title={(r) => (
+              <div className="flex items-center justify-between gap-2">
+                <span className="min-w-0 truncate font-medium" title={r.page}>
+                  {pathOf(r.page)}
+                </span>
+                <AddToPlanButton kind="page" value={r.page} targetPage={r.page} targetPosition={r.targetPos} />
+              </div>
+            )}
+            stats={metricStats}
+            onOpen={(r) => open({ kind: "page", value: r.page })}
+            empty={needle ? `No page matches “${search.trim()}”.` : "No pages match this filter."}
+          />
+          <ShowMore shown={Math.min(cardLimit, cardRows.length)} total={cardRows.length} onMore={() => setCardLimit((n) => n + CARD_STEP)} />
+        </div>
+      )}
+      {!stateOnly && (
+        <p className="text-xs text-muted-foreground">
+          {wide ? "Click a row to open it." : "Press Open on a page to see it in full."}
+          {hidden > 0 ? ` ${fmtInt(hidden)} pages are hidden by exclusions.` : ""}
+        </p>
+      )}
       <ExclusionManager
         projectId={projectId}
         open={excludeOpen}
@@ -174,6 +237,6 @@ export function Pages() {
         allPageUrls={allPageUrls}
         initialPattern={search}
       />
-    </FillView>
+    </ScrollView>
   );
 }

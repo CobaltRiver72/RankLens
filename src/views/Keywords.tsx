@@ -19,8 +19,17 @@ import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/DataTable";
 import { PresetChips } from "@/components/PresetChips";
 import { ScopeToggle, type Scope } from "@/components/ScopeToggle";
-import { FillView } from "@/components/ViewContainer";
-import { keywordColumns } from "./columns";
+import { ScrollView } from "@/components/ViewContainer";
+import { Note } from "@/components/ui/note";
+import { Chip } from "@/components/ui/chip";
+import { TableFrame } from "@/components/ui/table-frame";
+import { PhoneCards } from "@/components/ui/phone-cards";
+import { SearchInput } from "@/components/ui/toolbar";
+import { AddToPlanButton } from "@/components/AddToPlanButton";
+import { useMediaQuery } from "@/lib/useMediaQuery";
+import { TABLE_MEDIA } from "@/lib/ui/sizes";
+import { fmtInt } from "@/lib/utils";
+import { keywordColumns, metricStats, ShowMore, CARD_STEP } from "./columns";
 import { useDetail } from "@/store/detail";
 
 // Module-level so they keep their identity: DataTable's search memo keys on
@@ -115,26 +124,50 @@ export function Keywords() {
     return scored.filter(p.predicate).sort((a, b) => p.sortBy(a) - p.sortBy(b));
   }, [scored, preset]);
 
+  // Below 1100 px the table becomes cards. They take the same search box (a plain "contains" match: no regex there) and draw the
+  // first few at a time, since this list can run to thousands.
+  const wide = useMediaQuery(TABLE_MEDIA);
+  const [cardLimit, setCardLimit] = React.useState(CARD_STEP);
+  const needle = search.trim().toLowerCase();
+  React.useEffect(() => setCardLimit(CARD_STEP), [needle, preset, scope]);
+  const cardRows = React.useMemo(() => (needle ? data.filter((r) => r.query.toLowerCase().includes(needle)) : data), [data, needle]);
+
   if (!activeSnapshotId) {
     return (
-      <FillView>
-        <PageHeader title="Search Console keywords" subtitle="Every query in the active snapshot." />
+      <ScrollView>
+        <PageHeader title="Search Console keywords" subtitle="Every keyword in the active snapshot." />
         <EmptyState
           icon={Search}
           title="No keywords yet"
-          description="Import a GSC Queries export to explore, search, and filter your keywords."
+          description="Import a Search Console Queries export to explore, search and filter your keywords."
           action={
             <Button onClick={() => setView("imports")}>
               <Upload className="h-4 w-4" /> Import data
             </Button>
           }
         />
-      </FillView>
+      </ScrollView>
     );
   }
 
+  // Nothing to draw yet: the frame says why (reading, or no keywords at all), and the toolbar is not shown over a blank list.
+  const stateOnly = allLoading || scored.length === 0;
+  const emptyState =
+    scored.length === 0
+      ? {
+          icon: Search,
+          title: "No keywords to show",
+          description: "Import a Search Console Queries export, or sync Search Console, to see your keywords here.",
+          action: (
+            <Button onClick={() => setView("imports")}>
+              <Upload className="h-4 w-4" /> Import data
+            </Button>
+          ),
+        }
+      : undefined;
+
   return (
-    <FillView>
+    <ScrollView>
       <PageHeader
         title="Search Console keywords"
         subtitle={
@@ -142,35 +175,67 @@ export function Keywords() {
             ? allLoading
               ? "Reading every keyword across the stored history…"
               : liveAll
-              ? `${scored.length.toLocaleString()} unique keywords across all stored history.`
-              : `${scored.length.toLocaleString()} unique keywords across ${merged} snapshot${merged === 1 ? "" : "s"}${merged < snapshots.length ? " of this one's length" : ""} — newest metrics shown.`
-            : `${inSnapshot.toLocaleString()} keywords in this ${isRangeId(activeSnapshotId) ? "date range" : "snapshot"}. Ranked by opportunity — presets, search, regex, filters. Click a row for detail.`
+              ? `${fmtInt(scored.length)} unique keywords across all stored history.`
+              : `${fmtInt(scored.length)} unique keywords across ${merged} snapshot${merged === 1 ? "" : "s"}${merged < snapshots.length ? " of this one's length" : ""}.`
+            : `${fmtInt(inSnapshot)} keywords in this ${isRangeId(activeSnapshotId) ? "date range" : "snapshot"}, best opportunity first.`
         }
         actions={<ScopeToggle value={scope} onChange={setScope} disabled={!canAll} />}
       />
       {scope === "active" && activeSnap?.queriesCapped && (
-        <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-          Showing the top 1,000 queries of this snapshot — Google Search Console caps manual exports at 1,000 rows.
-          Import more snapshots and switch to <span className="font-medium">All snapshots</span> to widen coverage, or
-          connect the GSC API (v2) for the full set.
-        </div>
+        <Note tone="warning">
+          Showing the top 1,000 keywords of this snapshot, because Search Console caps file exports at 1,000 rows. Import more snapshots and
+          switch to <span className="font-medium">All snapshots</span>, or sync Search Console for the full list.
+        </Note>
       )}
       <GscReadError projectId={projectId} ids={[activeSnapshotId, compareId]} />
-      <div className="min-h-0 flex-1">
-        <DataTable<ScoredQuery>
-          data={data}
-          columns={keywordColumns}
-          getRowId={rowId}
-          searchText={queryText}
-          search={search}
-          onSearchChange={setSearch}
-          searchPlaceholder="Search keywords…"
-          exportName="ranklens-keywords"
-          totalCount={scored.length}
-          toolbarLeft={<PresetChips keys={KEYWORD_PRESET_KEYS} active={preset} onChange={setPreset} />}
-          onRowClick={(r) => open({ kind: "keyword", value: r.query })}
-        />
-      </div>
-    </FillView>
+      {wide || stateOnly ? (
+        // As tall as its rows (up to 12), so a short list does not sit in a tall empty box.
+        <TableFrame rows={data.length} loading={allLoading} empty={emptyState}>
+          <DataTable<ScoredQuery>
+            data={data}
+            columns={keywordColumns}
+            getRowId={rowId}
+            searchText={queryText}
+            search={search}
+            onSearchChange={setSearch}
+            searchPlaceholder="Search keywords…"
+            exportName="ranklens-keywords"
+            totalCount={scored.length}
+            toolbarLeft={<PresetChips keys={KEYWORD_PRESET_KEYS} active={preset} onChange={setPreset} />}
+            onRowClick={(r) => open({ kind: "keyword", value: r.query })}
+          />
+        </TableFrame>
+      ) : (
+        <div className="space-y-2">
+          <PresetChips keys={KEYWORD_PRESET_KEYS} active={preset} onChange={setPreset} />
+          <SearchInput value={search} onChange={setSearch} placeholder="Search keywords…" label="Search keywords" className="sm:max-w-none" />
+          <PhoneCards
+            rows={cardRows.slice(0, cardLimit)}
+            getId={rowId}
+            title={(r) => (
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="min-w-0 truncate font-medium" title={r.query}>
+                    {r.query}
+                  </span>
+                  {r.branded && <Chip variant="neutral">Brand</Chip>}
+                </div>
+                <AddToPlanButton kind="keyword" value={r.query} targetPosition={r.targetPos} />
+              </div>
+            )}
+            stats={metricStats}
+            onOpen={(r) => open({ kind: "keyword", value: r.query })}
+            empty={needle ? `No keyword matches “${search.trim()}”.` : "No keywords match this filter."}
+          />
+          <ShowMore shown={Math.min(cardLimit, cardRows.length)} total={cardRows.length} onMore={() => setCardLimit((n) => n + CARD_STEP)} />
+        </div>
+      )}
+      {!stateOnly && (
+        <p className="text-xs text-muted-foreground">
+          {wide ? "Click a row to open it." : "Press Open on a keyword to see it in full."}
+          {scope === "all" && !liveAll ? " The newest numbers for each keyword are shown." : ""}
+        </p>
+      )}
+    </ScrollView>
   );
 }

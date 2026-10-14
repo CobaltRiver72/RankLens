@@ -1,22 +1,26 @@
 import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { ArrowLeft, FileText, Loader2 } from "lucide-react";
+import { ArrowLeft, FileText, Upload } from "lucide-react";
 import { db } from "@/lib/db";
 import { normalizeDomain, projectDomain } from "@/lib/projectDomain";
 import type { ColumnDef } from "@tanstack/react-table";
 import { usePageRows, useQueryPageRows } from "@/lib/useData";
 import { computeOpp } from "@/lib/engine/opportunities";
-import { hasPosition } from "@/lib/engine/ctrCurve";
 import { useMonthlyFactor } from "@/lib/useData";
 import { useAppState } from "@/store/appState";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
 import { DataTable, type ColumnMetaRL } from "@/components/DataTable";
-import { PositionBadge } from "@/components/PositionBadge";
 import { AddToPlanButton } from "@/components/AddToPlanButton";
-import { FillView } from "@/components/ViewContainer";
+import { ScrollView } from "@/components/ViewContainer";
+import { TableFrame } from "@/components/ui/table-frame";
+import { PhoneCards } from "@/components/ui/phone-cards";
+import { SearchInput } from "@/components/ui/toolbar";
+import { useMediaQuery } from "@/lib/useMediaQuery";
+import { COL_W, TABLE_MEDIA } from "@/lib/ui/sizes";
 import { fmtInt, fmtPct, fmtPos } from "@/lib/utils";
+import { coreMetricColumns, metricStats, ShowMore, CARD_STEP } from "./columns";
 
 interface PageKw {
   id: string;
@@ -28,9 +32,6 @@ interface PageKw {
   opportunityScore: number;
 }
 
-const gte = (row: { getValue: (id: string) => unknown }, id: string, v: unknown) =>
-  v === "" || v == null ? true : Number(row.getValue(id)) >= Number(v);
-
 // Module-level so DataTable's search memo keeps its identity (see Keywords).
 const queryText = (r: PageKw) => r.query;
 const rowId = (r: PageKw) => r.id;
@@ -40,7 +41,7 @@ const columns: ColumnDef<PageKw, unknown>[] = [
     id: "query",
     accessorKey: "query",
     header: "Keyword",
-    size: 340,
+    size: COL_W.primary,
     meta: { label: "Keyword", filterType: "text" } satisfies ColumnMetaRL,
     cell: ({ getValue }) => (
       <span className="truncate" title={getValue() as string}>
@@ -48,67 +49,12 @@ const columns: ColumnDef<PageKw, unknown>[] = [
       </span>
     ),
   },
-  {
-    id: "clicks",
-    accessorKey: "clicks",
-    header: "Clicks",
-    size: 96,
-    filterFn: gte,
-    meta: { label: "Clicks", align: "right", filterType: "number" } satisfies ColumnMetaRL,
-    cell: ({ getValue }) => fmtInt(getValue() as number),
-  },
-  {
-    id: "impressions",
-    accessorKey: "impressions",
-    header: "Impr.",
-    size: 100,
-    filterFn: gte,
-    meta: { label: "Impressions", align: "right", filterType: "number" } satisfies ColumnMetaRL,
-    cell: ({ getValue }) => fmtInt(getValue() as number),
-  },
-  {
-    id: "ctr",
-    accessorKey: "ctr",
-    header: "CTR",
-    size: 80,
-    meta: { label: "CTR", align: "right", exportValue: (r: PageKw) => +r.ctr.toFixed(4) } satisfies ColumnMetaRL,
-    cell: ({ getValue }) => fmtPct(getValue() as number),
-  },
-  {
-    id: "position",
-    accessorKey: "position",
-    header: "Position",
-    size: 100,
-    meta: {
-      label: "Position",
-      align: "right",
-      exportValue: (r: PageKw) => (hasPosition(r.position) ? +r.position.toFixed(1) : undefined),
-    } satisfies ColumnMetaRL,
-    cell: ({ getValue }) => (
-      <div className="flex justify-end">
-        <PositionBadge position={getValue() as number} />
-      </div>
-    ),
-  },
-  {
-    id: "opportunityScore",
-    accessorKey: "opportunityScore",
-    header: "Opportunity",
-    size: 110,
-    meta: {
-      label: "Opportunity",
-      align: "right",
-      exportValue: (r: PageKw) => Math.round(r.opportunityScore),
-    } satisfies ColumnMetaRL,
-    cell: ({ getValue }) => {
-      const v = Math.round(getValue() as number);
-      return v > 0 ? <span className="font-medium text-primary">+{fmtInt(v)}</span> : <span className="text-muted-foreground">—</span>;
-    },
-  },
+  // The same five numbers as Keywords and Pages (clicks, impressions, CTR, position, opportunity), drawn the same way.
+  ...(coreMetricColumns as readonly ColumnDef<PageKw, unknown>[]),
   {
     id: "plan",
     header: "",
-    size: 96,
+    size: COL_W.number,
     enableSorting: false,
     // A button, not data — kept out of the CSV.
     meta: { align: "right", exportSkip: true } satisfies ColumnMetaRL,
@@ -158,43 +104,73 @@ export function PageKeywords() {
 
   const path = focusedPage ? focusedPage.replace(/^https?:\/\/[^/]+/, "") || "/" : "";
 
+  // Below 1100 px the table becomes cards, with the same search (a plain "contains" match) and a few at a time.
+  const wide = useMediaQuery(TABLE_MEDIA);
+  const [search, setSearch] = React.useState("");
+  const [cardLimit, setCardLimit] = React.useState(CARD_STEP);
+  const needle = search.trim().toLowerCase();
+  React.useEffect(() => setCardLimit(CARD_STEP), [needle, focusedPage]);
+  const cardRows = React.useMemo(() => (needle ? rows.filter((r) => r.query.toLowerCase().includes(needle)) : rows), [rows, needle]);
+
   if (!focusedPage) {
     return (
-      <FillView>
-        <PageHeader title="Page keywords" subtitle="Open a page to see all the keywords it ranks for." />
-        <EmptyState icon={FileText} title="No page selected" description="Go to Pages and open one." />
-      </FillView>
+      <ScrollView>
+        <PageHeader title="Page keywords" subtitle="Every keyword one page ranks for." />
+        <EmptyState
+          icon={FileText}
+          title="No page selected"
+          description="Open a page from Pages to see its keywords."
+          action={
+            <Button onClick={() => setView("pages")}>
+              <FileText className="h-4 w-4" /> Go to Pages
+            </Button>
+          }
+        />
+      </ScrollView>
     );
   }
 
+  const loading = qpRows === undefined;
+  // Nothing to draw yet: the frame says why (reading, or a page with no keyword data).
+  const stateOnly = loading || rows.length === 0;
+
   return (
-    <FillView>
+    <ScrollView>
       <PageHeader
-        title={path}
-        subtitle={
-          pageRow
-            ? `${fmtInt(pageRow.clicks)} clicks · ${fmtInt(pageRow.impressions)} impr · ${fmtPct(pageRow.ctr)} CTR · pos ${fmtPos(pageRow.position)} · ${fmtInt(rows.length)} keywords`
-            : `${fmtInt(rows.length)} keywords`
-        }
+        title="Page keywords"
+        subtitle="Every keyword one page ranks for."
         actions={
           <Button variant="outline" onClick={() => setView("pages")}>
             <ArrowLeft className="h-4 w-4" /> Back to Pages
           </Button>
         }
       />
-      {qpRows === undefined ? (
-        // Still reading: not the same as "no keyword data", which used to show here while the rows loaded.
-        <p className="flex items-center gap-2 text-sm text-muted-foreground">
-          <Loader2 className="h-4 w-4 animate-spin" /> Reading this page&rsquo;s keywords…
+      <div className="min-w-0 space-y-1">
+        <p className="text-sm font-medium [overflow-wrap:anywhere]" title={focusedPage}>
+          {path}
         </p>
-      ) : rows.length === 0 ? (
-        <EmptyState
-          icon={FileText}
-          title="No keyword data for this page"
-          description="The keyword↔page join comes from a GSC API sync (coverage: “All keywords + keyword×page”). File imports don't include it."
-        />
-      ) : (
-        <div className="min-h-0 flex-1">
+        <p className="text-xs text-muted-foreground">
+          {pageRow
+            ? `${fmtInt(pageRow.clicks)} clicks from ${fmtInt(pageRow.impressions)} impressions, ${fmtPct(pageRow.ctr)} click rate, average position ${fmtPos(pageRow.position)}, ${fmtInt(rows.length)} keywords.`
+            : `${fmtInt(rows.length)} keywords.`}
+        </p>
+      </div>
+      {wide || stateOnly ? (
+        // As tall as its rows (up to 12); while it is still reading, a skeleton, never "no keyword data".
+        <TableFrame
+          rows={rows.length}
+          loading={loading}
+          empty={{
+            icon: FileText,
+            title: "No keywords for this page yet",
+            description: "Keywords for a page come from a Search Console sync. A file import does not include them.",
+            action: (
+              <Button onClick={() => setView("imports")}>
+                <Upload className="h-4 w-4" /> Open Imports
+              </Button>
+            ),
+          }}
+        >
           <DataTable<PageKw>
             data={rows}
             columns={columns}
@@ -203,8 +179,27 @@ export function PageKeywords() {
             searchPlaceholder="Search this page's keywords…"
             exportName={`ranklens-keywords-${path.replace(/[^a-z0-9]+/gi, "-")}`}
           />
+        </TableFrame>
+      ) : (
+        <div className="space-y-2">
+          <SearchInput value={search} onChange={setSearch} placeholder="Search this page's keywords…" label="Search this page's keywords" className="sm:max-w-none" />
+          <PhoneCards
+            rows={cardRows.slice(0, cardLimit)}
+            getId={rowId}
+            title={(r) => (
+              <div className="flex items-center justify-between gap-2">
+                <span className="min-w-0 truncate font-medium" title={r.query}>
+                  {r.query}
+                </span>
+                <AddToPlanButton kind="keyword" value={r.query} />
+              </div>
+            )}
+            stats={metricStats}
+            empty={`No keyword matches “${search.trim()}”.`}
+          />
+          <ShowMore shown={Math.min(cardLimit, cardRows.length)} total={cardRows.length} onMore={() => setCardLimit((n) => n + CARD_STEP)} />
         </div>
       )}
-    </FillView>
+    </ScrollView>
   );
 }

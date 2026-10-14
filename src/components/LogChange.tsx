@@ -11,7 +11,7 @@
 
 import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { CheckCircle2, ClipboardPen } from "lucide-react";
+import { CheckCircle2, ClipboardPen, Loader2 } from "lucide-react";
 import { db } from "@/lib/db";
 import { logChange } from "@/lib/annotations";
 import { CHANGE_KINDS, parseKeywords } from "@/lib/timeline/changeKinds";
@@ -24,8 +24,11 @@ const isoDay = (ms: number) => {
 import { useAppState } from "@/store/appState";
 import { useDetail } from "@/store/detail";
 import { Button } from "@/components/ui/button";
+import { Field, Select } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { Note } from "@/components/ui/note";
+import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { cn } from "@/lib/utils";
 
 const LAST_KIND = "ranklens.logChange.kind";
 const lastKind = (): string => {
@@ -97,69 +100,60 @@ export function LogChangeDialog({ open, onOpenChange, projectId, context }: { op
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto">
+      <DialogContent>
         <DialogHeader>
           <DialogTitle>Log a change</DialogTitle>
           <DialogDescription>
             What changed on the client's site or profile, so it shows on the timeline beside what the rankings did next. Only the kind is needed.
           </DialogDescription>
         </DialogHeader>
-        <fieldset className="space-y-1.5">
-          <legend className="text-xs font-medium">What changed</legend>
-          <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="What changed">
+        <Field label="What changed">
+          <Select value={kind} onChange={(e) => setKind(e.target.value)} className="w-full">
             {CHANGE_KINDS.map((c) => (
-              <button
-                key={c.kind}
-                type="button"
-                role="radio"
-                aria-checked={kind === c.kind}
-                onClick={() => setKind(c.kind)}
-                className={cn("rounded-full border px-3 py-1 text-xs transition-colors", kind === c.kind ? "border-primary bg-primary text-primary-foreground" : "bg-background hover:bg-accent")}
-              >
+              <option key={c.kind} value={c.kind}>
                 {c.label}
-              </button>
+              </option>
             ))}
-          </div>
-        </fieldset>
+          </Select>
+        </Field>
         <div className="grid gap-3 sm:grid-cols-2">
-          <label className="space-y-1 text-xs font-medium">
-            Day it changed
-            <input type="date" value={date} max={isoDay(Date.now())} onChange={(e) => setDate(e.target.value)} className="h-9 w-full rounded-md border bg-background px-2 text-sm font-normal" />
-          </label>
-          <label className="space-y-1 text-xs font-medium">
-            Page (optional)
-            <input value={url} onChange={(e) => setUrl(e.target.value)} list="log-change-pages" placeholder="https://… or a path" className="h-9 w-full rounded-md border bg-background px-2 text-sm font-normal" />
-            <datalist id="log-change-pages">
-              {pages.map((p) => (
-                <option key={p} value={p} />
-              ))}
-            </datalist>
-          </label>
+          <Field label="Day it changed">
+            <Input type="date" value={date} max={isoDay(Date.now())} onChange={(e) => setDate(e.target.value)} />
+          </Field>
+          <Field label="Page (optional)">
+            <Input value={url} onChange={(e) => setUrl(e.target.value)} list="log-change-pages" placeholder="https://… or a path" />
+          </Field>
         </div>
-        <label className="block space-y-1 text-xs font-medium">
-          Keywords it was for (optional, comma separated)
-          <input value={keywords} onChange={(e) => setKeywords(e.target.value)} list="log-change-keywords" placeholder="e.g. ceramic coating naples fl" className="h-9 w-full rounded-md border bg-background px-2 text-sm font-normal" />
-          <datalist id="log-change-keywords">
-            {tracked.map((t) => (
-              <option key={t.id} value={t.query} />
-            ))}
-          </datalist>
-        </label>
-        <label className="block space-y-1 text-xs font-medium">
-          Note (optional)
-          <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} maxLength={1000} placeholder="What you changed, in your words" className="w-full rounded-md border bg-background px-2 py-1.5 text-sm font-normal" />
-        </label>
-        {error && <p className="text-xs text-rose-600">{error}</p>}
+        <Field label="Keywords it was for (optional, comma separated)">
+          <Input value={keywords} onChange={(e) => setKeywords(e.target.value)} list="log-change-keywords" placeholder="e.g. ceramic coating naples fl" />
+        </Field>
+        <Field label="Note (optional)">
+          <Textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} maxLength={1000} placeholder="What you changed, in your words" />
+        </Field>
+        <datalist id="log-change-pages">
+          {pages.map((p) => (
+            <option key={p} value={p} />
+          ))}
+        </datalist>
+        <datalist id="log-change-keywords">
+          {tracked.map((t) => (
+            <option key={t.id} value={t.query} />
+          ))}
+        </datalist>
+        {error && <Note tone="bad">{error}</Note>}
         {saved && (
-          <p className="flex items-center gap-1.5 text-xs text-emerald-700">
-            <CheckCircle2 className="h-3.5 w-3.5" aria-hidden /> Logged: {saved}
-          </p>
+          <Note tone="good">
+            <span className="inline-flex items-center gap-1.5">
+              <CheckCircle2 className="h-3.5 w-3.5" aria-hidden /> Logged: {saved}
+            </span>
+          </Note>
         )}
         <DialogFooter>
           <Button variant="ghost" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
           <Button onClick={() => void save()} disabled={busy || !!saved}>
+            {busy && <Loader2 className="animate-spin" aria-hidden />}
             Save
           </Button>
         </DialogFooter>
