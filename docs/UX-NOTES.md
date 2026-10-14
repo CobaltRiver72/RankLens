@@ -36,3 +36,14 @@ Ideas and friction found while using RankLens. Not built yet unless marked. Newe
 - **Built 2026-10-14** (branch `claude/st-redesign`): the Keywords tab's **Maps** column shows the client's own Maps position
   (#1–100, with its move) and the 3-pack under it; the map grid has One time now / Weekly / Every 2 weeks / Monthly per keyword
   (Tracking setup and Local → Map grid; MCP `set_grid_schedule` `schedule`).
+
+## 2026-10-14 (later)
+
+### More screenshots for chosen keywords
+- Beyond the first picture of each new keyword and the monthly set: take extra pictures of certain keywords when Kalraj picks them
+  (for example weekly for a main keyword during a campaign). Later.
+
+### One plan for what is tracked where
+- Tracking settings are spread over SERP Tracker (Google, map pack, Local Finder, volumes, screenshots), Local → Map grid (grid
+  scans), AI Visibility (questions, keyword runs) and Market (reads all of them). Plan them as one: what each client tracks,
+  where it is switched on, what it costs in total. The SERP Tracker "Tracking setup" tab is the first step.
