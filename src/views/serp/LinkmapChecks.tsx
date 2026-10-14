@@ -9,6 +9,9 @@ import { lmDeclineSerpRequest, lmSerpRequests, type LmSerpRequest } from "@/lib/
 import { estimateSerpRun, freshSerpKeywords, runSerpChecks } from "@/lib/serp/serpCheck";
 import { toSerpLocation } from "@/lib/serp/location";
 import { Button } from "@/components/ui/button";
+import { ConfirmCost } from "@/components/ui/confirm-cost";
+import { Note } from "@/components/ui/note";
+import { fmtMoney } from "@/lib/ui/format";
 
 const DEPTH = 10;
 
@@ -27,6 +30,8 @@ export function LinkmapChecks({ projectId, defaultPlace }: { projectId: string; 
   const [plan, setPlan] = React.useState<{ groups: Group[]; count: number; skipped: LmSerpRequest[] } | null>(null);
   const [msg, setMsg] = React.useState("");
   const [done, setDone] = React.useState("");
+  // The look-again 30 seconds after a run: cleared with the page (or the client), so it never sets state afterwards.
+  const timer = React.useRef<number | undefined>(undefined);
 
   const load = React.useCallback(async () => {
     try {
@@ -34,7 +39,7 @@ export function LinkmapChecks({ projectId, defaultPlace }: { projectId: string; 
       setOpen(r.open);
     } catch (e) {
       setOpen([]);
-      setError(e instanceof Error ? e.message : String(e));
+      setError(`Couldn't read LinkMap's requests. ${e instanceof Error ? e.message : String(e)}`);
     }
   }, [projectId]);
   React.useEffect(() => {
@@ -44,6 +49,7 @@ export function LinkmapChecks({ projectId, defaultPlace }: { projectId: string; 
     setError("");
     setOpen(null);
     void load();
+    return () => window.clearTimeout(timer.current);
   }, [load]);
 
   if (open === null || (open.length === 0 && !done && !error)) return null;
@@ -76,7 +82,7 @@ export function LinkmapChecks({ projectId, defaultPlace }: { projectId: string; 
         planned.push({ ...g, requests: due, fresh: g.requests.length - due.length });
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(`Couldn't work out the price. ${e instanceof Error ? e.message : String(e)}`);
       return;
     }
     setPlan({ groups: planned, count: planned.reduce((n, g) => n + g.requests.length, 0), skipped });
@@ -103,7 +109,7 @@ export function LinkmapChecks({ projectId, defaultPlace }: { projectId: string; 
         if (res.stopped) break;
       } catch (e) {
         // A later group failing (the daily ceiling, most often) must not hide the one that ran and was paid for.
-        setError(`${g.locationName}: ${e instanceof Error ? e.message : String(e)}`);
+        setError(`The checks at ${g.locationName} stopped: ${e instanceof Error ? e.message : String(e)}`);
         break;
       }
     }
@@ -112,7 +118,8 @@ export function LinkmapChecks({ projectId, defaultPlace }: { projectId: string; 
     setPlan(null);
     await load();
     // The checks reach the server through the vault a little after they are stored here: look again.
-    setTimeout(() => void load(), 30_000);
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => void load(), 30_000);
   }
 
   return (
@@ -121,7 +128,7 @@ export function LinkmapChecks({ projectId, defaultPlace }: { projectId: string; 
         <h2 className="text-sm font-semibold">LinkMap asks for these checks</h2>
         {open.length > 0 && (
           <span className="text-xs text-muted-foreground">
-            {open.length} search{open.length === 1 ? "" : "es"} · the top {DEPTH} each · est. ${total.estUsd.toFixed(4)} in all
+            {open.length} search{open.length === 1 ? "" : "es"} · the top {DEPTH} each · about {fmtMoney(total.estUsd)} in all
           </span>
         )}
       </div>
@@ -148,7 +155,7 @@ export function LinkmapChecks({ projectId, defaultPlace }: { projectId: string; 
                     setPlan(null);
                     await load();
                   } catch (e) {
-                    setError(e instanceof Error ? e.message : String(e));
+                    setError(`Couldn't decline that one. ${e instanceof Error ? e.message : String(e)}`);
                   }
                 }}
               >
@@ -160,29 +167,31 @@ export function LinkmapChecks({ projectId, defaultPlace }: { projectId: string; 
       )}
 
       {phase === "idle" && open.length > 0 && (
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <Button size="sm" onClick={() => void onEstimate()}>
-            <Search className="h-4 w-4" /> Estimate & run
+            <Search /> See the price
           </Button>
           <span className="text-xs text-muted-foreground">Nothing is bought until you confirm the price.</span>
         </div>
       )}
 
       {phase === "confirm" && plan && (
-        <div className="space-y-2 rounded-lg border bg-muted/40 p-3 text-sm">
+        <div className="space-y-3 border-t pt-3 text-sm">
           <p>
             {plan.count === 0
               ? "Nothing to check: every search already has a check from the last 12 hours."
               : `${plan.groups
                   .filter((g) => g.requests.length > 0)
                   .map((g) => `${g.requests.length} at ${g.locationName} (${g.device})${g.fresh ? `, ${g.fresh} already checked in the last 12h` : ""}`)
-                  .join(" · ")} = ${plan.count} check${plan.count === 1 ? "" : "s"} of the top ${DEPTH} · est. $${estimateSerpRun(plan.count, DEPTH).estUsd.toFixed(4)}`}
+                  .join(" · ")} = ${plan.count} check${plan.count === 1 ? "" : "s"} of the top ${DEPTH}`}
           </p>
-          {plan.skipped.length > 0 && <p className="text-xs text-amber-700">{plan.skipped.length} request{plan.skipped.length === 1 ? " has" : "s have"} no place and the client has none saved, so {plan.skipped.length === 1 ? "it isn't" : "they aren't"} in this run. Check {plan.skipped.length === 1 ? "it" : "them"} from "Check a search" below.</p>}
-          <div className="flex gap-2">
-            <Button size="sm" onClick={() => void onRun()} disabled={plan.count === 0}>
-              <Search className="h-4 w-4" /> Run {plan.count} check{plan.count === 1 ? "" : "s"}
-            </Button>
+          {plan.skipped.length > 0 && (
+            <Note tone="warning">
+              {plan.skipped.length} request{plan.skipped.length === 1 ? " has" : "s have"} no place and the client has none saved, so {plan.skipped.length === 1 ? "it isn't" : "they aren't"} in this run. Check {plan.skipped.length === 1 ? "it" : "them"} from the Check now tab.
+            </Note>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {plan.count > 0 && <ConfirmCost size="sm" icon={<Search aria-hidden />} label={`Check ${plan.count} search${plan.count === 1 ? "" : "es"}`} cost={`about ${fmtMoney(estimateSerpRun(plan.count, DEPTH).estUsd)}`} onConfirm={onRun} />}
             <Button size="sm" variant="ghost" onClick={() => setPhase("idle")}>
               Cancel
             </Button>
@@ -192,11 +201,11 @@ export function LinkmapChecks({ projectId, defaultPlace }: { projectId: string; 
 
       {phase === "running" && (
         <p className="flex items-center gap-2 text-xs text-muted-foreground">
-          <Loader2 className="h-3.5 w-3.5 animate-spin" /> {msg || "Checking…"}
+          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> {msg || "Checking…"}
         </p>
       )}
-      {done && <p className="text-xs text-emerald-700">{done}</p>}
-      {error && <p className="text-xs text-amber-700 [overflow-wrap:anywhere]">{error}</p>}
+      {done && <Note tone="good">{done}</Note>}
+      {error && <Note tone="bad">{error}</Note>}
     </section>
   );
 }

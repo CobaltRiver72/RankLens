@@ -8,7 +8,7 @@
 //
 // "At a place" and "Across a state" are two independent ways to attach a location to the same keyword list (see CheckNow); both hit the
 // same DataForSEO call. Google Organic Advanced embeds a local_pack item whenever Google's real SERP shows one, so one call returns the
-// Google position AND the map pack together.
+// Google position AND the 3-pack together.
 //
 // Project-scoped: history rows are permanent (each run adds new rows, never overwrites a prior check, like verificationResult).
 // ---------------------------------------------------------------------------
@@ -17,34 +17,39 @@ import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { Search } from "lucide-react";
 import { db } from "@/lib/db";
-import { useAppState } from "@/store/appState";
+import { useAppState, useScreenTab } from "@/store/appState";
 import { domainFor } from "@/lib/backlinks/companionSync";
 import { matchDomainInItems, type ListingIdentity } from "@/lib/serp/serpCheck";
 import { US_STATES } from "@/lib/serp/usStates";
 import { FillView, ScrollView } from "@/components/ViewContainer";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
-import { DataTable } from "@/components/DataTable";
 import { Button } from "@/components/ui/button";
-import { Segmented, tabsListClass, tabsTriggerClass } from "@/components/ui/segmented";
-import { serpCheckColumns, type SerpCheckRow } from "@/views/serp/columns";
+import { Segmented } from "@/components/ui/segmented";
+import { StatCard, StatGrid } from "@/components/ui/stat-card";
+import { TableFrame } from "@/components/ui/table-frame";
+import { Tabs, type TabItem } from "@/components/ui/tabs";
+import { fmtAgo, fmtMoney } from "@/lib/ui/format";
+import type { SerpCheckRow } from "@/views/serp/columns";
 import { SerpDetailSheet } from "@/views/serp/SerpDetailSheet";
 import { CheckAgain } from "@/views/serp/CheckAgain";
 import { CheckNow, type PlaceDefaults } from "@/views/serp/CheckNow";
+import { EveryCheck } from "@/views/serp/EveryCheck";
 import { HistoryGroups } from "@/views/serp/HistoryGroups";
 import { LinkmapChecks } from "@/views/serp/LinkmapChecks";
-import { fmtUsd, useDfsBalance } from "@/lib/serp/balance";
+import { useDfsBalance } from "@/lib/serp/balance";
 import { groupKey, monthSpend } from "@/lib/serp/groups";
 import { toSerpLocation } from "@/lib/serp/location";
 import { latestChecks } from "@/lib/market/client";
 import { lmSerpRequests } from "@/lib/linkmap/client";
 
 type Tab = "history" | "check" | "linkmap";
+const TAB_IDS: readonly Tab[] = ["history", "check", "linkmap"];
 
 export function SerpTracker() {
   const { projectId, consumeNavPayload } = useAppState();
   const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
-  const [tab, setTab] = React.useState<Tab>("history");
+  const [tab, setTab] = useScreenTab<Tab>("history", TAB_IDS);
   const [selected, setSelected] = React.useState<SerpCheckRow | null>(null);
   const [sheetOpen, setSheetOpen] = React.useState(false);
   const [search, setSearch] = React.useState("");
@@ -112,8 +117,8 @@ export function SerpTracker() {
   const lmCount = lmOpen?.projectId === projectId ? lmOpen.n : 0;
   // The tab is gone when its requests are: fall back to the history rather than show nothing.
   React.useEffect(() => {
-    if (tab === "linkmap" && lmOpen?.projectId === projectId && lmOpen.n === 0) setTab("history");
-  }, [tab, lmOpen, projectId]);
+    if (tab === "linkmap" && lmOpen?.projectId === projectId && lmOpen.n === 0) setTab("history", { quiet: true });
+  }, [tab, lmOpen, projectId, setTab]);
 
   // Resolve the open row LIVE, not from a stale click-time snapshot.
   const selectedLive = React.useMemo(() => (selected ? rows.find((r) => r.id === selected.id) ?? null : null), [rows, selected]);
@@ -156,113 +161,96 @@ export function SerpTracker() {
     setSelected(r);
     setSheetOpen(true);
   };
-  // The flat list scrolls itself inside a box sized to its rows (within limits).
-  const tableHeight = `clamp(16rem, ${130 + rows.length * 44}px, 70vh)`;
-  const tabs: { id: Tab; label: string }[] = [
+  const tabs: TabItem<Tab>[] = [
     { id: "history", label: "History" },
     { id: "check", label: "Check now" },
-    ...(lmCount > 0 ? [{ id: "linkmap" as const, label: `LinkMap asks (${lmCount})` }] : []),
+    ...(lmCount > 0 ? [{ id: "linkmap" as const, label: "LinkMap asks", count: lmCount }] : []),
   ];
+  const balanceTime = balance?.ok ? Date.parse(balance.at) : NaN;
+
+  // The switch and "Check all again" ride in the table's toolbar (above the cards on a phone), left of the search.
+  const toolbarLeft = (
+    <>
+      <Segmented
+        options={[
+          { value: "lines", label: "One line per search" },
+          { value: "every", label: "Show every check" },
+        ]}
+        value={flat}
+        onChange={setFlat}
+        size="default"
+        label="How to list the checks"
+      />
+      <CheckAgain checks={visible.filter((r) => !r.error)} label={search.trim() ? "Check these again" : "Check all again"} onDone={() => void refreshBalance()} />
+    </>
+  );
 
   return (
     <ScrollView>
       <PageHeader
         title="SERP Explorer"
-        subtitle="What Google showed for each search, where this client came up on Google and in the map pack, and what each check cost."
+        subtitle="What Google showed for each search, where this client came up on Google and in the 3-pack, and what each check cost."
         actions={
           <Button onClick={() => setTab("check")} variant={tab === "check" ? "secondary" : "default"}>
-            <Search className="h-4 w-4" /> Check now
+            <Search /> Check now
           </Button>
         }
       />
 
       {/* ---- Spend, at a glance ---- */}
-      <div className="grid gap-3 sm:grid-cols-2">
-        <div className="min-w-0 rounded-xl border bg-card p-3 shadow-soft">
-          <div className="text-xs font-medium text-muted-foreground">DataForSEO balance</div>
-          {balance?.ok ? (
-            <>
-              <div className="mt-0.5 text-xl font-semibold tabular-nums">{fmtUsd(balance.balanceUsd)}</div>
-              <div className="text-xs text-muted-foreground">
-                as of {new Date(balance.at).toLocaleTimeString()}
-                <button type="button" className="ml-2 underline" onClick={() => void refreshBalance()}>
-                  Refresh
-                </button>
-              </div>
-            </>
-          ) : (
-            <div className="mt-0.5 text-sm text-muted-foreground">{balance ? `Unknown: ${balance.message}` : "Not available on this server."}</div>
-          )}
-        </div>
-        <div className="min-w-0 rounded-xl border bg-card p-3 shadow-soft">
-          <div className="text-xs font-medium text-muted-foreground">Google checks this month · this client</div>
-          <div className="mt-0.5 text-xl font-semibold tabular-nums">
-            {spend.estimated ? "~" : ""}
-            {fmtUsd(spend.usd)}
-          </div>
-          <div className="text-xs text-muted-foreground" title={spend.estimated ? "Includes the list price for checks made before DataForSEO's own price was kept (13 Oct 2026)" : "What DataForSEO charged"}>
-            {spend.checks} check{spend.checks === 1 ? "" : "s"} · {spend.estimated ? "includes list prices (~) for older checks" : "DataForSEO's own prices"}
-          </div>
-        </div>
-      </div>
+      <StatGrid cols={2}>
+        {balance?.ok ? (
+          <StatCard
+            label="DataForSEO balance"
+            value={fmtMoney(balance.balanceUsd)}
+            meta={Number.isNaN(balanceTime) ? undefined : `as of ${fmtAgo(balanceTime)}`}
+            link="Refresh"
+            onLink={() => void refreshBalance()}
+          />
+        ) : (
+          <StatCard
+            label="DataForSEO balance"
+            value="—"
+            meta={balance ? "Couldn't read the balance. Try Refresh." : "Not available on this server."}
+            link={balance ? "Refresh" : undefined}
+            onLink={balance ? () => void refreshBalance() : undefined}
+          />
+        )}
+        <StatCard
+          label="Google checks this month · this client"
+          value={`${spend.estimated ? "~" : ""}${fmtMoney(spend.usd)}`}
+          meta={`${spend.checks} check${spend.checks === 1 ? "" : "s"} · ${spend.estimated ? "includes list prices (~)" : "DataForSEO's own prices"}`}
+          title={spend.estimated ? "Includes the list price for checks made before DataForSEO's own price was kept (13 Oct 2026)" : "What DataForSEO charged"}
+        />
+      </StatGrid>
 
-      <div className={tabsListClass} role="tablist" aria-label="SERP Explorer">
-        {tabs.map((t) => (
-          <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} data-state={tab === t.id ? "active" : "inactive"} onClick={() => setTab(t.id)} className={tabsTriggerClass}>
-            {t.label}
-          </button>
-        ))}
-      </div>
+      <Tabs label="SERP Explorer" tabs={tabs} value={tab} onChange={setTab} />
 
       {tab === "history" && (
         <section className="space-y-3">
-          {rows.length === 0 ? (
-            <p className="rounded-xl border bg-card p-4 text-sm text-muted-foreground shadow-soft">
-              {serverChecks > 0
-                ? `The server holds scheduled checks for ${serverChecks} keyword${serverChecks === 1 ? "" : "s"}; they appear here after the next sync (SERP Tracker reads them now).`
-                : "No checks yet. Use “Check now” to look at Google for your tracked keywords, or any other list."}
-            </p>
+          {checks === undefined ? (
+            <TableFrame rows={0} loading>
+              {null}
+            </TableFrame>
+          ) : rows.length === 0 ? (
+            <EmptyState
+              icon={Search}
+              title={serverChecks > 0 ? "Checks are on the server" : "No checks yet"}
+              description={
+                serverChecks > 0
+                  ? `The server holds scheduled checks for ${serverChecks} keyword${serverChecks === 1 ? "" : "s"}; they appear here after the next sync (SERP Tracker reads them now).`
+                  : "Check Google for your tracked keywords, or for any other list."
+              }
+              action={
+                <Button onClick={() => setTab("check")}>
+                  <Search /> Check now
+                </Button>
+              }
+            />
+          ) : flat === "lines" ? (
+            <HistoryGroups rows={rows} search={search} onSearchChange={setSearch} toolbarLeft={toolbarLeft} onOpenCheck={openCheck} onVisible={setVisible} />
           ) : (
-            <>
-              <div className="flex flex-wrap items-center gap-2">
-                <input
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search by keyword or place…"
-                  aria-label="Search the history by keyword or place"
-                  className="h-9 min-w-0 basis-full rounded-md border border-input bg-card px-3 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:max-w-xs sm:flex-1 sm:basis-auto"
-                />
-                <Segmented
-                  options={[
-                    { value: "lines", label: "One line per search" },
-                    { value: "every", label: "Show every check" },
-                  ]}
-                  value={flat}
-                  onChange={setFlat}
-                  label="How to list the checks"
-                />
-                <CheckAgain checks={visible.filter((r) => !r.error)} label={search.trim() ? "Check these again" : "Check all again"} onDone={() => void refreshBalance()} />
-              </div>
-              {flat === "lines" ? (
-                <HistoryGroups rows={rows} search={search} onOpenCheck={openCheck} onRan={() => void refreshBalance()} onVisible={setVisible} />
-              ) : (
-                <div style={{ height: tableHeight }}>
-                  <DataTable<SerpCheckRow>
-                    data={rows}
-                    columns={serpCheckColumns}
-                    getRowId={(r) => r.id}
-                    searchText={(r) => `${r.keyword} ${r.locationName}`}
-                    search={search}
-                    onSearchChange={setSearch}
-                    searchPlaceholder="Search checks by keyword or place…"
-                    exportName="ranklens-google-results"
-                    totalCount={rows.length}
-                    onVisibleRowsChange={setVisible}
-                    onRowClick={openCheck}
-                  />
-                </div>
-              )}
-            </>
+            <EveryCheck rows={rows} search={search} onSearchChange={setSearch} toolbarLeft={toolbarLeft} onOpen={openCheck} onVisible={setVisible} />
           )}
         </section>
       )}
