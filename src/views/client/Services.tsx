@@ -11,17 +11,23 @@ import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { seedBrands, allBrands, addBrand, brandId, BRAND_CATEGORY_LABEL, type Brand, type BrandCategory } from "@/lib/schema/brands";
 import { createServicesFromPages } from "@/lib/client/services";
-import { Sparkles } from "lucide-react";
+import { Loader2, Sparkles } from "lucide-react";
 import { parsePrice, describePrice, priceProblem, currencyForCountry } from "@/lib/schema/price";
 import { safeHref } from "@/lib/safeHref";
 import { PAGE_KIND_LABEL, type PageKind } from "@/lib/schema/pageKinds";
 import type { SitePage } from "@/lib/schema/sitePages";
-import { ChevronRight, Plus, Trash2, Wrench, ExternalLink } from "lucide-react";
+import { ChevronRight, Plus, Trash2, Wrench, ExternalLink, X } from "lucide-react";
 import { db } from "@/lib/db";
 import { useLinkEntities } from "@/lib/useBacklinks";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
+import { Card } from "@/components/ui/card";
+import { Chip } from "@/components/ui/chip";
+import { ConfirmCost } from "@/components/ui/confirm-cost";
+import { CheckRow, Field, Select } from "@/components/ui/field";
+import { Note } from "@/components/ui/note";
+import { Textarea } from "@/components/ui/textarea";
+import { Toolbar } from "@/components/ui/toolbar";
 import { EmptyState } from "@/components/EmptyState";
 import { cn, fmtInt } from "@/lib/utils";
 import {
@@ -46,8 +52,9 @@ export function Services({ projectId }: { projectId: string }) {
     () => new Map(tracked.map((t) => [t.query.toLowerCase(), t])),
     [tracked],
   );
-  const [note, setNote] = React.useState("");
-  React.useEffect(() => { setNote(""); }, [projectId]);
+  const [note, setNote] = React.useState<{ tone: "info" | "bad"; text: string } | null>(null);
+  const [crawling, setCrawling] = React.useState(false);
+  React.useEffect(() => { setNote(null); }, [projectId]);
   // The currency a bare "$" means for THIS business, so the reading shown
   // under each price box is the one the markup will publish.
   const project = useLiveQuery(() => db.project.get(projectId), [projectId]);
@@ -93,12 +100,22 @@ export function Services({ projectId }: { projectId: string }) {
   }, [inventory, services]);
 
   async function addFromCrawl() {
-    const r = await createServicesFromPages(projectId);
-    setNote(
-      r.created === 0
-        ? "Every crawled service page already has a service."
-        : `Added ${r.created}. Their names are proposed from the page URLs — confirm or correct each one and it starts publishing.`,
-    );
+    setCrawling(true);
+    setNote(null);
+    try {
+      const r = await createServicesFromPages(projectId);
+      setNote({
+        tone: "info",
+        text:
+          r.created === 0
+            ? "Every crawled service page already has a service."
+            : `Added ${r.created}. Their names are proposed from the page URLs: confirm or correct each one and it starts publishing.`,
+      });
+    } catch {
+      setNote({ tone: "bad", text: "Couldn't add the services from the crawl. Try again." });
+    } finally {
+      setCrawling(false);
+    }
   }
 
   async function add() {
@@ -111,30 +128,37 @@ export function Services({ projectId }: { projectId: string }) {
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <Input
-          value={newName}
-          placeholder="Add a service — e.g. Ceramic Coating"
-          className="h-9 max-w-xs"
-          onChange={(e) => setNewName(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && void add()}
-        />
-        <Button size="sm" onClick={() => void add()} disabled={!newName.trim()}>
-          <Plus className="h-4 w-4" /> Add service
-        </Button>
-        {unmapped > 0 && (
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => void addFromCrawl()}
-            title="The crawl already knows which pages sell something. This maps them; you name them."
-          >
-            <Sparkles className="h-4 w-4" /> Add {unmapped} from the crawl
-          </Button>
-        )}
-      </div>
+      <Toolbar
+        left={
+          <>
+            <Input
+              value={newName}
+              placeholder="Add a service, like Ceramic Coating"
+              aria-label="New service name"
+              className="w-full sm:w-72"
+              onChange={(e) => setNewName(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && void add()}
+            />
+            <Button onClick={() => void add()} disabled={!newName.trim()}>
+              <Plus aria-hidden /> Add service
+            </Button>
+          </>
+        }
+        right={
+          unmapped > 0 && (
+            <Button
+              variant="outline"
+              disabled={crawling}
+              onClick={() => void addFromCrawl()}
+              title="The crawl already knows which pages sell something. This maps them; you name them."
+            >
+              {crawling ? <Loader2 className="animate-spin" aria-hidden /> : <Sparkles aria-hidden />} Add {unmapped} from the crawl
+            </Button>
+          )
+        }
+      />
 
-      {note && <p className="text-xs text-muted-foreground">{note}</p>}
+      {note && <Note tone={note.tone}>{note.text}</Note>}
 
       {sorted.length === 0 ? (
         <EmptyState
@@ -143,7 +167,7 @@ export function Services({ projectId }: { projectId: string }) {
           description="Add what this client sells. Each one holds its page, its keywords, the brands and tiers they offer, and the links pointing at it."
         />
       ) : (
-        <div className="space-y-2">
+        <div className="space-y-3">
           {sorted.map((s) => (
             <ServiceCard
               pageChoices={pageChoices}
@@ -188,48 +212,53 @@ function ServiceCard({
   const save = (p: Partial<ServicePage>) => void upsertService({ ...service, ...p });
   const kws = service.keywords ?? [];
   const money = kws.filter((k) => trackedByQuery.get(k.toLowerCase())?.tier === "money").length;
+  const tierCount = service.tiers?.length ?? 0;
+  const nameId = `svc-name-${service.id}`;
+  const proposed = service.nameConfirmed === false;
 
   return (
-    <div className="overflow-hidden rounded-xl border bg-card shadow-soft">
+    <Card className="overflow-hidden">
       <button
-        className={cn("flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-muted/30", open && "bg-muted/30")}
+        type="button"
+        aria-expanded={open}
+        className={cn("flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 text-left hover:bg-muted/30", open && "bg-muted/30")}
         onClick={onToggle}
       >
-        <ChevronRight className={cn("h-4 w-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} />
-        <span className="min-w-0 flex-1">
-          <span
-            className={"block truncate font-medium " + (service.nameConfirmed === false ? "italic text-muted-foreground" : "")}
-            title={service.nameConfirmed === false ? "Proposed from the page URL — correct it below, or press Confirm, and it starts publishing" : undefined}
-          >
-            {service.name}
-            {service.nameConfirmed === false && <span className="ml-1 text-[10px] not-italic">proposed</span>}
+        <ChevronRight className={cn("h-4 w-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} aria-hidden />
+        <span className="min-w-0 flex-1 basis-48">
+          <span className="flex min-w-0 items-center gap-2">
+            <span
+              className={cn("min-w-0 truncate font-medium", proposed && "italic text-muted-foreground")}
+              title={proposed ? "Proposed from the page URL. Correct it below, or press Confirm, and it starts publishing." : undefined}
+            >
+              {service.name}
+            </span>
+            {proposed && <Chip variant="warning">proposed</Chip>}
+            {service.core && <Chip title={service.mainKeyword ? `Main keyword: ${service.mainKeyword}` : "Core service"}>Core</Chip>}
           </span>
-          <span className="block truncate text-xs text-muted-foreground">
-            {service.url ? service.url.replace(/^https?:\/\//, "") : "No page yet"}
-          </span>
+          <span className="block truncate text-xs text-muted-foreground">{service.url ? service.url.replace(/^https?:\/\//, "") : "No page yet"}</span>
         </span>
-        <span className="flex shrink-0 items-center gap-3 text-xs text-muted-foreground">
-          <span title="Backlinks pointing at this page">
-            <span className="font-semibold text-foreground">{fmtInt(counts.links)}</span> links
-            {counts.refDomains > 0 && ` / ${fmtInt(counts.refDomains)} dom`}
-          </span>
-          <span title="Keywords on this page">
-            <span className="font-semibold text-foreground">{kws.length}</span> kw
-            {money > 0 && <span className="ml-1 text-primary">· {money} money</span>}
-          </span>
-          {service.core && <Badge title={service.mainKeyword ? `Main keyword: ${service.mainKeyword}` : "Core service"}>Core</Badge>}
-          {(service.tiers?.length ?? 0) > 0 && <Badge variant="muted">{service.tiers!.length} tiers</Badge>}
+        <span className="basis-full pl-7 text-xs tabular-nums text-muted-foreground sm:basis-auto sm:pl-0 sm:text-right">
+          {fmtInt(counts.links)} {counts.links === 1 ? "link" : "links"}
+          {counts.refDomains > 0 && ` from ${fmtInt(counts.refDomains)} ${counts.refDomains === 1 ? "site" : "sites"}`}
+          {" · "}
+          {fmtInt(kws.length)} {kws.length === 1 ? "keyword" : "keywords"}
+          {money > 0 && ` (${fmtInt(money)} money)`}
+          {tierCount > 0 && ` · ${tierCount} ${tierCount === 1 ? "tier" : "tiers"}`}
         </span>
       </button>
 
       {open && (
-        <div className="space-y-4 border-t px-4 py-4">
+        <div className="space-y-4 border-t p-4">
           <div className="grid gap-3 sm:grid-cols-2">
-            <label className="space-y-1">
-              <span className="text-xs font-medium text-muted-foreground">Service name</span>
-              <span className="flex items-center gap-1">
+            <Field
+              label="Service name"
+              htmlFor={nameId}
+              help={proposed ? "Proposed from the page URL. Nothing is published under it until you agree." : "What the client calls it. This is the name that reaches the markup."}
+            >
+              <div id={`${nameId}-row`} className="flex items-center gap-2">
                 <Input
-                  className="h-9"
+                  id={nameId}
                   defaultValue={service.name}
                   placeholder="Ceramic Coating"
                   // Editing IS agreeing: a name somebody has read and changed, or
@@ -239,20 +268,16 @@ function ServiceCard({
                     if (v) save({ name: v, nameConfirmed: true });
                   }}
                 />
-                {service.nameConfirmed === false && (
-                  <Button size="sm" variant="outline" className="shrink-0" onClick={() => save({ nameConfirmed: true })}>
+                {proposed && (
+                  <Button variant="outline" className="shrink-0" onClick={() => save({ nameConfirmed: true })}>
                     Confirm
                   </Button>
                 )}
-              </span>
-              <span className="block text-[11px] text-muted-foreground">
-                {service.nameConfirmed === false
-                  ? "Proposed from the page URL. Nothing is published under it until you agree."
-                  : "What the client calls it — this is the name that reaches the markup."}
-              </span>
-            </label>
+              </div>
+            </Field>
 
             <PagePicker
+              id={`svc-page-${service.id}`}
               value={service.url}
               valueKey={service.urlKey}
               choices={pageChoices}
@@ -265,21 +290,15 @@ function ServiceCard({
             />
           </div>
 
-          <div className="flex flex-wrap items-end gap-4 rounded-md border bg-muted/20 px-3 py-2">
-            <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" className="h-4 w-4" checked={!!service.core} onChange={(e) => save({ core: e.target.checked || undefined })} />
-              <span>
-                <span className="font-medium">Core service</span>
-                <span className="block text-[11px] text-muted-foreground">One the client most wants to win. LinkMap and Market read it.</span>
-              </span>
-            </label>
-            <label className="min-w-0 flex-1 space-y-1">
-              <span className="text-xs font-medium text-muted-foreground">Main keyword</span>
-              <select
-                className="h-9 w-full min-w-0 rounded-md border bg-background px-2 text-sm"
-                value={service.mainKeyword ?? ""}
-                onChange={(e) => save({ mainKeyword: e.target.value || undefined })}
-              >
+          <div className="grid gap-3 sm:grid-cols-2">
+            <CheckRow
+              checked={!!service.core}
+              onChange={(v) => save({ core: v || undefined })}
+              label={<span className="font-medium">Core service</span>}
+              help="One the client most wants to win. LinkMap and Market read it."
+            />
+            <Field label="Main keyword" help="The tracked keyword this service's competitors are chosen on.">
+              <Select className="w-full" value={service.mainKeyword ?? ""} onChange={(e) => save({ mainKeyword: e.target.value || undefined })}>
                 <option value="">None picked</option>
                 {[...trackedByQuery.values()]
                   .filter((k) => k.status === "active")
@@ -290,71 +309,61 @@ function ServiceCard({
                       {k.tier === "money" ? " · money" : ""}
                     </option>
                   ))}
-              </select>
-              <span className="block text-[11px] text-muted-foreground">The tracked keyword this service's competitors are chosen on.</span>
-            </label>
+              </Select>
+            </Field>
           </div>
 
           <KeywordField
             projectId={projectId}
             pageUrl={service.url}
             keywords={kws}
+            mainKeyword={service.mainKeyword}
             trackedByQuery={trackedByQuery}
             onChange={(v) => save({ keywords: v })}
           />
 
           <TierEditor tiers={service.tiers ?? []} currency={currency} onChange={(t) => save({ tiers: t })} />
 
-          <label className="block space-y-1">
-            <span className="text-xs font-medium text-muted-foreground">Notes</span>
-            <textarea
-              defaultValue={service.notes ?? ""}
-              rows={2}
-              onBlur={(e) => save({ notes: e.target.value.trim() || undefined })}
-              className="w-full resize-y rounded-md border bg-background px-2 py-1.5 text-sm outline-none focus:ring-1 focus:ring-ring"
-            />
-          </label>
+          <Field label="Notes">
+            <Textarea defaultValue={service.notes ?? ""} rows={2} onBlur={(e) => save({ notes: e.target.value.trim() || undefined })} />
+          </Field>
 
-          <div className="flex justify-end">
-            <Button
-              variant="ghost"
+          <div className="flex justify-end border-t pt-3">
+            {/* Asked first: one click took the tiers, brands and keywords
+                with it, with nothing to bring them back. */}
+            <ConfirmCost
+              variant="destructive"
               size="sm"
-              className="text-muted-foreground hover:text-destructive"
-              // Asked first: one click took the tiers, brands and keywords
-              // with it, with nothing to bring them back.
-              onClick={() => {
-                if (!window.confirm(`Remove ${service.name}? Its tiers, brands and keywords go with it.`)) return;
-                void deleteService(service.id);
-              }}
-            >
-              <Trash2 className="h-4 w-4" /> Remove service
-            </Button>
+              icon={<Trash2 aria-hidden />}
+              label="Remove service"
+              title={`Remove ${service.name}. Its tiers, brands and keywords go with it.`}
+              onConfirm={() => deleteService(service.id)}
+            />
           </div>
         </div>
       )}
-    </div>
+    </Card>
   );
 }
 
-/** A comma-or-newline list edited as one field, stored as an array. */
-
 /**
- * Keywords for this page, each a chip that can be pushed into the SERP Tracker
- * roster and flagged as money.
+ * Keywords for this page, one row each, with two labelled switches: Money (this keyword brings the leads) and Tracked (its rankings are
+ * checked in SERP Tracker).
  *
- * The chip writes trackedKeyword directly, so a keyword named here is tracked
- * everywhere — there is no second keyword list to keep in step.
+ * The switches write trackedKeyword directly, so a keyword named here is tracked everywhere: there is no second keyword list to keep in step.
  */
 function KeywordField({
   projectId,
   pageUrl,
   keywords,
+  mainKeyword,
   trackedByQuery,
   onChange,
 }: {
   projectId: string;
   pageUrl?: string;
   keywords: string[];
+  mainKeyword?: string;
   trackedByQuery: Map<string, TrackedKeyword>;
   onChange: (v: string[]) => void;
 }) {
@@ -370,60 +379,69 @@ function KeywordField({
   }
 
   return (
-    <div className="space-y-1.5">
-      <span className="text-xs font-medium text-muted-foreground">Target keywords</span>
-      <div className="flex flex-wrap items-center gap-1.5">
-        {keywords.map((k) => {
-          const t = trackedByQuery.get(k.toLowerCase());
-          const isMoney = t?.tier === "money";
-          const isTracked = t?.status === "active";
-          return (
-            <span
-              key={k}
-              className={cn(
-                "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs",
-                isMoney ? "border-primary bg-primary/10" : "bg-card",
-              )}
-            >
-              <span>{k}</span>
-              <button
-                type="button"
-                title={isMoney ? "Money keyword — click to unmark" : "Mark as a money keyword"}
-                className={cn("px-0.5 font-semibold", isMoney ? "text-primary" : "text-muted-foreground hover:text-foreground")}
-                onClick={() => {
-                  if (isMoney) void setKeywordTier(projectId, k, undefined);
-                  else void trackKeyword(projectId, k, { tier: "money", pageUrl });
-                }}
-              >
-                $
-              </button>
-              <button
-                type="button"
-                title={isTracked ? "Tracked in SERP Tracker — click to retire" : "Track rankings for this keyword"}
-                className={cn("px-0.5", isTracked ? "text-emerald-600" : "text-muted-foreground hover:text-foreground")}
-                onClick={() => {
-                  if (isTracked) void untrackKeyword(projectId, k);
-                  else void trackKeyword(projectId, k, { pageUrl });
-                }}
-              >
-                ●
-              </button>
-              <button
-                type="button"
-                title="Remove from this page"
-                className="px-0.5 text-muted-foreground hover:text-destructive"
-                onClick={() => onChange(keywords.filter((x) => x !== k))}
-              >
-                ×
-              </button>
-            </span>
-          );
-        })}
-      </div>
+    <div className="space-y-2">
+      <p className="text-sm font-medium">Target keywords</p>
+      {keywords.length > 0 && (
+        <ul className="divide-y">
+          {keywords.map((k) => {
+            const t = trackedByQuery.get(k.toLowerCase());
+            const isMoney = t?.tier === "money";
+            const isTracked = t?.status === "active";
+            return (
+              <li key={k} className="flex flex-wrap items-center gap-2 py-2">
+                <span className="flex min-w-0 flex-1 basis-40 items-center gap-2">
+                  <span className="min-w-0 truncate text-sm" title={k}>
+                    {k}
+                  </span>
+                  {mainKeyword && mainKeyword.toLowerCase() === k.toLowerCase() && <Chip variant="main">Main</Chip>}
+                </span>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant={isMoney ? "secondary" : "outline"}
+                  aria-pressed={isMoney}
+                  title={isMoney ? "Money keyword. Click to unmark it." : "Mark as a money keyword (one that brings leads)"}
+                  onClick={() => {
+                    if (isMoney) void setKeywordTier(projectId, k, undefined);
+                    else void trackKeyword(projectId, k, { tier: "money", pageUrl });
+                  }}
+                >
+                  Money
+                </Button>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant={isTracked ? "secondary" : "outline"}
+                  aria-pressed={isTracked}
+                  title={isTracked ? "Tracked in SERP Tracker. Click to stop." : "Track rankings for this keyword in SERP Tracker"}
+                  onClick={() => {
+                    if (isTracked) void untrackKeyword(projectId, k);
+                    else void trackKeyword(projectId, k, { pageUrl });
+                  }}
+                >
+                  Tracked
+                </Button>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  className="text-muted-foreground hover:text-bad"
+                  aria-label={`Remove ${k} from this page`}
+                  title="Remove from this page"
+                  onClick={() => onChange(keywords.filter((x) => x !== k))}
+                >
+                  <X aria-hidden />
+                </Button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
       <Input
-        className="h-8 max-w-md"
+        className="sm:max-w-md"
         value={draft}
-        placeholder="Add keywords — comma separated, Enter to add"
+        aria-label="Add keywords"
+        placeholder="Add keywords, separated by commas. Press Enter to add."
         onChange={(e) => setDraft(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Enter" && draft.trim()) {
@@ -432,10 +450,7 @@ function KeywordField({
           }
         }}
       />
-      <p className="text-[11px] text-muted-foreground">
-        ● tracks rankings in SERP Tracker · $ marks it a money keyword. Both write the same roster,
-        so nothing has to be kept in step by hand.
-      </p>
+      <p className="text-xs text-muted-foreground">Tracked checks its rankings in SERP Tracker; Money marks a keyword that brings leads. Both write the same list, so nothing has to be kept in step by hand.</p>
     </div>
   );
 }
@@ -481,26 +496,30 @@ function TierEditor({
     onChange(tiers.map((t, idx) => (idx === i ? { ...t, ...patch } : t)));
   }
   return (
-    <div className="space-y-1.5">
-      <div className="flex items-center justify-between">
-        <span className="text-xs font-medium text-muted-foreground">Tiers &amp; pricing</span>
-        <button type="button" className="text-xs text-primary hover:underline" onClick={() => onChange([...tiers, { name: "" }])}>
-          + add tier
-        </button>
+    <div className="space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-sm font-medium">Tiers and pricing</p>
+        <Button type="button" variant="ghost" size="sm" onClick={() => onChange([...tiers, { name: "" }])}>
+          <Plus aria-hidden /> Add tier
+        </Button>
       </div>
       {tiers.length === 0 ? (
         <p className="text-xs text-muted-foreground">No tiers yet.</p>
       ) : (
-        <div className="space-y-1.5">
+        <div className="space-y-3">
           {tiers.map((t, i) => (
-            <div key={i} className="flex flex-wrap items-center gap-2">
-              <BlurInput className="h-8 w-40" value={t.name} placeholder="Tier name" onCommit={(v) => set(i, { name: v })} />
+            <div key={i} className="grid items-start gap-2 sm:grid-cols-2 lg:grid-cols-[10rem_9rem_9rem_minmax(0,1fr)_auto]">
+              <BlurInput aria-label="Tier name" value={t.name} placeholder="Tier name" onCommit={(v) => set(i, { name: v })} />
               <PriceField value={t.price ?? ""} currency={currency} onChange={(v) => set(i, { price: v })} />
-              <BlurInput className="h-8 w-32" value={t.warranty ?? ""} placeholder="Warranty" onCommit={(v) => set(i, { warranty: v })} />
-              <BlurInput className="h-8 min-w-[10rem] flex-1" value={t.notes ?? ""} placeholder="Notes" onCommit={(v) => set(i, { notes: v })} />
-              <button type="button" className="p-1 text-muted-foreground hover:text-destructive" onClick={() => onChange(tiers.filter((_, idx) => idx !== i))}>
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
+              <BlurInput aria-label="Warranty" value={t.warranty ?? ""} placeholder="Warranty" onCommit={(v) => set(i, { warranty: v })} />
+              <BlurInput aria-label="Tier notes" value={t.notes ?? ""} placeholder="Notes" onCommit={(v) => set(i, { notes: v })} />
+              <ConfirmCost
+                variant="ghost"
+                icon={<Trash2 aria-hidden />}
+                label="Remove"
+                title={`Remove the ${t.name || "new"} tier`}
+                onConfirm={() => onChange(tiers.filter((_, idx) => idx !== i))}
+              />
             </div>
           ))}
         </div>
@@ -521,11 +540,13 @@ function TierEditor({
  * the operator's answer, just one nothing has corroborated yet.
  */
 function PagePicker({
+  id,
   value,
   valueKey,
   choices,
   onChange,
 }: {
+  id: string;
   value?: string;
   valueKey?: string;
   choices: SitePage[];
@@ -542,11 +563,21 @@ function PagePicker({
   );
   const known = !!match;
   return (
-    <label className="space-y-1">
-      <span className="text-xs font-medium text-muted-foreground">Page</span>
-      <span className="flex items-center gap-1">
-        <select
-          className="h-9 w-full rounded-md border bg-background px-2 text-sm"
+    <Field
+      label="Page"
+      htmlFor={id}
+      help={
+        choices.length === 0
+          ? "Crawl the site on the Schema view and these fill in."
+          : value && !known
+            ? "This URL is not in the crawled inventory. Re-crawl, or pick the real page."
+            : "Set this and the link count above fills itself from your imported backlinks."
+      }
+    >
+      <div id={`${id}-row`} className="flex items-center gap-2">
+        <Select
+          id={id}
+          className="w-full"
           value={match ? match.url : value ? "__unlisted__" : ""}
           onChange={(e) => {
             const v = e.target.value;
@@ -554,7 +585,7 @@ function PagePicker({
             onChange(v || undefined);
           }}
         >
-          <option value="">— no page yet —</option>
+          <option value="">No page yet</option>
           {value && !known && <option value="__unlisted__">{value.replace(/^https?:\/\//, "")} (not in the crawl)</option>}
           {choices.map((c) => (
             <option key={c.id} value={c.url}>
@@ -562,23 +593,23 @@ function PagePicker({
               {c.kind ? `  ·  ${PAGE_KIND_LABEL[c.kind]}${c.kindConfirmed ? "" : "?"}` : ""}
             </option>
           ))}
-        </select>
+        </Select>
         {/* http(s) only: a service's URL can arrive from an import or a vault
             sync, and React renders a javascript: href as given. */}
         {safeHref(value) && (
-          <a href={safeHref(value)} target="_blank" rel="noopener noreferrer" className="shrink-0 p-1 text-muted-foreground hover:text-primary">
-            <ExternalLink className="h-4 w-4" />
+          <a
+            href={safeHref(value)}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="Open this page in a new tab"
+            title="Open this page in a new tab"
+            className="shrink-0 p-1 text-muted-foreground hover:text-primary"
+          >
+            <ExternalLink className="h-4 w-4" aria-hidden />
           </a>
         )}
-      </span>
-      <span className="block text-[11px] text-muted-foreground">
-        {choices.length === 0
-          ? "Crawl the site on the Schema view and these fill in."
-          : value && !known
-            ? "This URL is not in the crawled inventory — re-crawl, or pick the real page."
-            : "Set this and the link count above fills itself from your imported backlinks."}
-      </span>
-    </label>
+      </div>
+    </Field>
   );
 }
 
@@ -611,36 +642,32 @@ function BrandPicker({
   const [newUrl, setNewUrl] = React.useState("");
   const [newCat, setNewCat] = React.useState<BrandCategory | "">("");
   return (
-    <div className="space-y-1">
-      <span className="text-xs font-medium text-muted-foreground">Brands used</span>
-      <div className="flex flex-wrap gap-1.5 rounded-md border bg-background p-2">
+    <div className="space-y-2 sm:col-span-2">
+      <p className="text-sm font-medium">Brands used</p>
+      <div className="flex flex-wrap items-center gap-2">
         {chosen.length === 0 && <span className="text-xs text-muted-foreground">None yet.</span>}
         {chosen.map((name) => {
           const b = known.get(brandId(name));
           return (
-            <span
-              key={name}
-              title={b ? b.url : "Not in the catalogue — kept as you typed it"}
-              className={
-                "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs " +
-                (b ? "bg-primary/10 text-primary" : "border border-dashed text-muted-foreground")
-              }
-            >
+            <Chip key={name} variant="tag" className="py-1 pr-1" title={b ? b.url : "Not in the catalogue. Kept as you typed it."}>
               {name}
               <button
                 type="button"
-                className="hover:text-destructive"
+                aria-label={`Remove ${name}`}
+                title={`Remove ${name}`}
+                className="ml-1 rounded-full p-0.5 hover:text-bad"
                 onClick={() => onChange(chosen.filter((c) => c !== name))}
               >
-                ×
+                <X className="inline h-3 w-3" aria-hidden />
               </button>
-            </span>
+            </Chip>
           );
         })}
       </div>
-      <div className="flex items-center gap-1.5">
-        <select
-          className="h-8 min-w-0 flex-1 rounded-md border bg-background px-2 text-xs"
+      <div className="flex flex-wrap items-center gap-2">
+        <Select
+          aria-label="Add a brand"
+          className="w-full sm:w-72"
           value=""
           onChange={(e) => {
             const b = known.get(e.target.value);
@@ -673,15 +700,14 @@ function BrandPicker({
               ))}
             </optgroup>
           )}
-        </select>
+        </Select>
         <Button
-          size="sm"
+          type="button"
           variant="ghost"
-          className="h-8 shrink-0 px-2 text-xs"
           onClick={() => setAdding((v) => !v)}
           title="Add a film line or product the catalogue does not have yet"
         >
-          <Plus className="h-3.5 w-3.5" /> New
+          <Plus aria-hidden /> New brand
         </Button>
       </div>
 
@@ -693,54 +719,44 @@ function BrandPicker({
           are both checkable by looking, and a guessed identifier is a false
           claim about a company. */}
       {adding && (
-        <div className="space-y-1.5 rounded-md border border-dashed p-2">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Input
-              className="h-8 w-40"
-              placeholder="Brand or film line"
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-            />
-            <Input
-              className="h-8 w-48"
-              placeholder="Official site (optional)"
-              value={newUrl}
-              onChange={(e) => setNewUrl(e.target.value)}
-            />
-            <select
-              className="h-8 rounded-md border bg-background px-2 text-xs"
-              value={newCat}
-              onChange={(e) => setNewCat(e.target.value as BrandCategory | "")}
-            >
-              <option value="">What is it? (optional)</option>
-              {GROUPS.map(([cat, label]) => (
-                <option key={cat} value={cat}>
-                  {label}
-                </option>
-              ))}
-            </select>
-            <Button
-              size="sm"
-              className="h-8"
-              disabled={!newName.trim()}
-              onClick={() => {
-                const name = newName.trim();
-                void addBrand(name, {
-                  url: newUrl.trim() || undefined,
-                  categories: newCat ? [newCat] : [],
-                }).then(() => {
-                  if (!chosen.some((c) => brandId(c) === brandId(name))) onChange([...chosen, name]);
-                  setNewName("");
-                  setNewUrl("");
-                  setNewCat("");
-                  setAdding(false);
-                });
-              }}
-            >
-              Add
-            </Button>
+        <div className="space-y-3 border-t pt-3">
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Field label="Brand or film line">
+              <Input value={newName} onChange={(e) => setNewName(e.target.value)} />
+            </Field>
+            <Field label="Official site (optional)">
+              <Input value={newUrl} onChange={(e) => setNewUrl(e.target.value)} />
+            </Field>
+            <Field label="What is it? (optional)">
+              <Select className="w-full" value={newCat} onChange={(e) => setNewCat(e.target.value as BrandCategory | "")}>
+                <option value="">Not sure</option>
+                {GROUPS.map(([cat, label]) => (
+                  <option key={cat} value={cat}>
+                    {label}
+                  </option>
+                ))}
+              </Select>
+            </Field>
           </div>
-          <p className="text-[11px] text-muted-foreground">
+          <Button
+            disabled={!newName.trim()}
+            onClick={() => {
+              const name = newName.trim();
+              void addBrand(name, {
+                url: newUrl.trim() || undefined,
+                categories: newCat ? [newCat] : [],
+              }).then(() => {
+                if (!chosen.some((c) => brandId(c) === brandId(name))) onChange([...chosen, name]);
+                setNewName("");
+                setNewUrl("");
+                setNewCat("");
+                setAdding(false);
+              });
+            }}
+          >
+            Add brand
+          </Button>
+          <p className="text-xs text-muted-foreground">
             Added to the catalogue for every client, and used in this service straight away. It
             publishes its name and official site; no Wikidata link is invented for it.
           </p>
@@ -748,9 +764,9 @@ function BrandPicker({
       )}
 
       {unlisted.length > 0 && (
-        <span className="block text-[11px] text-muted-foreground">
-          {unlisted.join(", ")} {unlisted.length === 1 ? "is" : "are"} not in the catalogue — kept as typed, with no official link. Use New to add {unlisted.length === 1 ? "it" : "them"}.
-        </span>
+        <p className="text-xs text-muted-foreground">
+          {unlisted.join(", ")} {unlisted.length === 1 ? "is" : "are"} not in the catalogue, so {unlisted.length === 1 ? "it is" : "they are"} kept as typed, with no official link. Use New brand to add {unlisted.length === 1 ? "it" : "them"}.
+        </p>
       )}
     </div>
   );
@@ -780,9 +796,9 @@ function PriceField({ value, currency, onChange }: { value: string; currency: st
   const said = describePrice(parsed);
   const problem = priceProblem(parsed);
   return (
-    <span className="flex flex-col">
+    <span className="flex min-w-0 flex-col">
       <Input
-        className="h-8 w-28"
+        aria-label="Price"
         value={draft}
         placeholder="Price"
         title={
@@ -797,11 +813,7 @@ function PriceField({ value, currency, onChange }: { value: string; currency: st
           if (draft !== value) onChange(draft);
         }}
       />
-      {draft.trim() && (
-        <span className={"mt-0.5 text-[10px] " + (parsed.ok ? "text-muted-foreground" : "text-amber-600 dark:text-amber-400")}>
-          {parsed.ok ? said : problem}
-        </span>
-      )}
+      {draft.trim() && <span className={"mt-1 text-[11px] " + (parsed.ok ? "text-muted-foreground" : "text-warning")}>{parsed.ok ? said : problem}</span>}
     </span>
   );
 }

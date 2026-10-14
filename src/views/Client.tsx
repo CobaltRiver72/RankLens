@@ -1,10 +1,11 @@
 // ---------------------------------------------------------------------------
 // The client record — the page you open to remember who this is.
 //
-// Five tabs over one Project row: the business, the owner, the services they
-// sell, the profile inventory, and the intake answers. Four of them are the
-// operator's working record and are editable. The fifth is not: it holds what
-// the client themself said, and it is shown rather than edited.
+// Six tabs over one Project row: the business, where rankings are checked from,
+// the owner, the services they sell, the profile inventory, and the intake
+// answers. Five of them are the operator's working record and are editable. The
+// last is not: it holds what the client themself said, and it is shown rather
+// than edited.
 //
 // The import button takes either file the app knows — a records file keyed by
 // domain, or an intake export keyed by client name. They behave differently
@@ -16,18 +17,31 @@
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
+import type { ColumnDef } from "@tanstack/react-table";
 import { normalizeDomain, projectDomain } from "@/lib/projectDomain";
 import { MatchedDomain } from "@/views/client/MatchedDomain";
-import * as Tabs from "@radix-ui/react-tabs";
 import { useLiveQuery } from "dexie-react-hooks";
-import { Building2, Plus, Trash2, ListChecks, Upload, Check } from "lucide-react";
+import { Building2, Plus, Trash2, ListChecks, Upload, Check, Loader2 } from "lucide-react";
 import { db } from "@/lib/db";
 import { useAppState, useScreenTab } from "@/store/appState";
 import { PageHeader } from "@/components/PageHeader";
 import { ScrollView } from "@/components/ViewContainer";
 import { EmptyState } from "@/components/EmptyState";
+import { DataTable, type ColumnMetaRL } from "@/components/DataTable";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Chip } from "@/components/ui/chip";
+import { ConfirmCost } from "@/components/ui/confirm-cost";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { CheckRow, Field, Select } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Note } from "@/components/ui/note";
+import { Tabs, type TabItem } from "@/components/ui/tabs";
+import { Textarea } from "@/components/ui/textarea";
+import { SearchInput, Toolbar } from "@/components/ui/toolbar";
+import { TableFrame } from "@/components/ui/table-frame";
+import { useMediaQuery } from "@/lib/useMediaQuery";
+import { COL_W, TABLE_MEDIA } from "@/lib/ui/sizes";
 import { cn } from "@/lib/utils";
 import { WEEKDAYS, type BusinessFacts, type BusinessKind, type OwnerIdentity } from "@/lib/client/types";
 import { changedKeys, mergeChanges, readCoordinate, readMiles, setDayHours } from "@/lib/client/form";
@@ -52,7 +66,6 @@ import { Location } from "@/views/client/Location";
 import { KeywordLocationSetting } from "@/views/client/KeywordLocation";
 import { Intake } from "@/views/client/Intake";
 import { FillFromIntake } from "@/views/client/FillFromIntake";
-import { tabsListClass, tabsTriggerClass } from "@/components/ui/segmented";
 import {
   importIntake,
   attachIntakeClient,
@@ -72,6 +85,12 @@ const KINDS: { v: BusinessKind; label: string }[] = [
 ];
 
 type Tab = "business" | "location" | "owner" | "services" | "profiles" | "intake";
+const TAB_IDS: Tab[] = ["business", "location", "owner", "services", "profiles", "intake"];
+
+const SUBTITLE = "Who this business is, who runs it, and which profiles they hold: the record every other page refers to.";
+
+/** "1 answer" / "55 answers". */
+const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /**
  * An edit in progress, and what it is an edit OF.
@@ -102,7 +121,7 @@ export function Client() {
       () => (projectId ? db.intakeAnswer.where("projectId").equals(projectId).count() : 0),
       [projectId],
     ) ?? 0;
-  const [tab, setTab] = useScreenTab<Tab>("business", ["business", "location", "owner", "services", "profiles", "intake"]);
+  const [tab, setTab] = useScreenTab<Tab>("business", TAB_IDS);
 
   /**
    * Edits live in a DRAFT until Save.
@@ -136,8 +155,16 @@ export function Client() {
     !!mine &&
     (changedKeys(mine.base.business, mine.business).length > 0 || changedKeys(mine.base.owner, mine.owner).length > 0);
   const [justSaved, setJustSaved] = React.useState(false);
+  const [saving, setSaving] = React.useState(false);
+  const savedTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  React.useEffect(
+    () => () => {
+      if (savedTimer.current) clearTimeout(savedTimer.current);
+    },
+    [],
+  );
   // A Save that failed (storage full, the database closed) used to show nothing: the bar still said "Unsaved changes".
-  const [saveError, setSaveError] = React.useState<string | null>(null);
+  const [saveError, setSaveError] = React.useState(false);
   /**
    * Bumped whenever the draft is thrown away, and used to key the forms.
    *
@@ -149,6 +176,7 @@ export function Client() {
   const [formKey, setFormKey] = React.useState(0);
   const discard = React.useCallback(() => {
     setDraft(null);
+    setSaveError(false);
     setFormKey((n) => n + 1);
   }, []);
 
@@ -176,13 +204,15 @@ export function Client() {
   // showing the last client's text.
   React.useEffect(() => {
     setDraft(null);
+    setSaveError(false);
     setFormKey((n) => n + 1);
   }, [projectId]);
 
   const save = React.useCallback(async () => {
     if (!project || !draft || draft.pid !== project.id) return;
     const d = draft;
-    setSaveError(null);
+    setSaveError(false);
+    setSaving(true);
     // Only the fields the operator changed, laid onto a fresh read. Writing
     // the draft whole put back the record as it was when editing began, over
     // whatever else had landed since.
@@ -196,14 +226,17 @@ export function Client() {
           updatedAt: Date.now(),
         });
       });
-    } catch (e) {
-      setSaveError(e instanceof Error ? e.message : String(e));
+    } catch {
+      setSaveError(true);
+      setSaving(false);
       return;
     }
+    setSaving(false);
     setDraft(null);
     setFormKey((n) => n + 1);
     setJustSaved(true);
-    setTimeout(() => setJustSaved(false), 2000);
+    if (savedTimer.current) clearTimeout(savedTimer.current);
+    savedTimer.current = setTimeout(() => setJustSaved(false), 2000);
   }, [project, draft]);
 
   // Sidebar clicks and client switches ask before throwing the edits away.
@@ -225,25 +258,63 @@ export function Client() {
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [dirty]);
 
+  if (!projectId) {
+    return (
+      <ScrollView>
+        <PageHeader title="Client" subtitle={SUBTITLE} />
+        <EmptyState icon={Building2} title="Pick a client" description="Pick a client from the sidebar to see and edit its record." />
+      </ScrollView>
+    );
+  }
   // `project.id !== projectId` is the live query's previous answer, which it
   // keeps returning until the new one arrives. Rendering it would put one
   // client's record — editable — under another client's name for a frame.
-  if (!projectId || !project || project.id !== projectId) return null;
+  if (!project || project.id !== projectId) {
+    return (
+      <ScrollView>
+        <PageHeader title="Client" subtitle={SUBTITLE} />
+        <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+          <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> Reading this client…
+        </p>
+      </ScrollView>
+    );
+  }
 
   const hasFacts = !!project.business && Object.keys(project.business).length > 0;
   const empty = !hasFacts && profiles.length === 0;
+  const pinConfirmed = !!project.homePoint?.confirmedAt;
 
+  const tabs: TabItem<Tab>[] = [
+    { id: "business", label: "Business" },
+    {
+      id: "location",
+      label: (
+        <>
+          Location
+          {!pinConfirmed && <Chip variant="warning">Confirm</Chip>}
+        </>
+      ),
+    },
+    { id: "owner", label: "Owner" },
+    { id: "services", label: "Services" },
+    { id: "profiles", label: "Profiles", count: profiles.length },
+    { id: "intake", label: "Intake", count: intakeCount },
+  ];
+
+  const bar = (
+    <SaveBar dirty={dirty} justSaved={justSaved} saving={saving} failed={saveError && dirty} onDiscard={discard} onSave={() => void save()} />
+  );
 
   return (
     <ScrollView>
       <PageHeader
         title="Client"
-        subtitle="Who this business is, who runs it, and which profiles they hold — the record every other view refers to."
+        subtitle={SUBTITLE}
         actions={
-          <span className="flex flex-wrap items-center justify-end gap-2">
+          <>
             {/* Only worth offering once there is something to read. The button
                 is the answer to "the answers imported and nothing happened". */}
-            {project && intakeCount > 0 && (
+            {intakeCount > 0 && (
               <FillFromIntake
                 projectId={project.id}
                 // The form edits a draft and replaces the whole business and
@@ -253,7 +324,7 @@ export function Client() {
               />
             )}
             <ImportButton />
-          </span>
+          </>
         }
       />
 
@@ -261,138 +332,153 @@ export function Client() {
         /* A prompt, not a gate. Hiding the form until a button is clicked meant
            a client whose record arrived by import still looked empty, and the
            only way to see the fields was to create a record by hand first. */
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed bg-card/50 px-3 py-2">
-          <span className="text-sm text-muted-foreground">
-            Nothing recorded for this client yet — fill the fields below, or start from the defaults.
-          </span>
-          <span className="flex shrink-0 items-center gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() =>
-                editBusiness({
-                  gmbName: project.name,
-                  website: project.client ? `https://${project.client.replace(/^https?:\/\//, "").replace(/\/+$/, "")}` : undefined,
-                  addressCountry: "US",
-                })
-              }
-            >
-              <Building2 className="h-4 w-4" /> Prefill from project
-            </Button>
-            <Button size="sm" variant="outline" onClick={() => void seedProfiles(project.id).then(() => setTab("profiles"))}>
-              <ListChecks className="h-4 w-4" /> Seed {PROFILE_SEED.length} profiles
-            </Button>
-          </span>
-        </div>
-      )}
-
-      {/* Sticky so Save is reachable from anywhere in a long form, and so the
-          dirty state is never off-screen while you are editing. */}
-      {(tab === "business" || tab === "owner") && (
-        <div
-          className={cn(
-            "sticky top-0 z-20 -mx-1 mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 backdrop-blur",
-            dirty ? "border-amber-300 bg-amber-50/90" : "bg-card/90",
-          )}
+        <Note
+          tone="info"
+          actions={
+            <>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() =>
+                  editBusiness({
+                    gmbName: project.name,
+                    website: project.client ? `https://${project.client.replace(/^https?:\/\//, "").replace(/\/+$/, "")}` : undefined,
+                    addressCountry: "US",
+                  })
+                }
+              >
+                <Building2 aria-hidden /> Prefill from project
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => void seedProfiles(project.id).then(() => setTab("profiles"))}>
+                <ListChecks aria-hidden /> Seed {PROFILE_SEED.length} profiles
+              </Button>
+            </>
+          }
         >
-          <span className={cn("text-xs", saveError && dirty ? "text-red-700" : "text-muted-foreground")}>
-            {saveError && dirty
-              ? `Not saved: ${saveError}. Your changes are still here; try Save again.`
-              : dirty
-              ? "Unsaved changes — nothing is stored until you save."
-              : justSaved
-                ? "Saved."
-                : "All changes saved."}
-          </span>
-          <span className="flex shrink-0 items-center gap-2">
-            <Button variant="ghost" size="sm" disabled={!dirty} onClick={discard}>
-              Discard
-            </Button>
-            <Button size="sm" disabled={!dirty} onClick={() => void save()}>
-              <Check className="h-4 w-4" /> Save
-            </Button>
-          </span>
-        </div>
+          Nothing recorded for this client yet. Fill the fields below, or start from the defaults.
+        </Note>
       )}
 
-      <Tabs.Root
+      <Tabs
+        label="Client"
+        tabs={tabs}
         value={tab}
-        onValueChange={(v) => {
+        onChange={(v) => {
           // Leaving Business/Owner for another tab unmounts the form, so the
           // draft has to be settled here too, not only on app navigation.
-          if (
-            dirty &&
-            !window.confirm("You have unsaved changes on this client. Leave without saving?")
-          )
-            return;
+          if (dirty && !window.confirm("You have unsaved changes on this client. Leave without saving?")) return;
           if (dirty) discard();
-          setTab(v as Tab);
+          setTab(v);
         }}
-      >
-          <Tabs.List className={cn(tabsListClass, "mb-3")}>
-            {([
-              ["business", "Business"],
-              ["location", project.homePoint?.confirmedAt ? "Location" : "Location · confirm"],
-              ["owner", "Owner"],
-              ["services", "Services"],
-              ["profiles", `Profiles (${profiles.length})`],
-              ["intake", intakeCount > 0 ? `Intake (${intakeCount})` : "Intake"],
-            ] as const).map(([k, label]) => (
-              <Tabs.Trigger key={k} value={k} className={tabsTriggerClass}>
-                {label}
-              </Tabs.Trigger>
-            ))}
-          </Tabs.List>
+      />
 
-          <Tabs.Content value="business" className="outline-none">
-            <StartDate project={project} />
-            <MatchedDomain project={project} />
-            <BusinessForm key={formKey} b={current.business} onPatch={editBusiness} matchedDomain={projectDomain(project)} />
-          </Tabs.Content>
+      {tab === "business" && (
+        <div className="space-y-6">
+          <StartDate project={project} />
+          <MatchedDomain project={project} />
+          <BusinessForm key={formKey} b={current.business} onPatch={editBusiness} matchedDomain={projectDomain(project)} />
+          {bar}
+        </div>
+      )}
 
-          <Tabs.Content value="location" className="space-y-4 outline-none">
-            <Location project={project} />
-            <KeywordLocationSetting project={project} />
-          </Tabs.Content>
+      {tab === "location" && (
+        <div className="space-y-6">
+          <Location project={project} />
+          <KeywordLocationSetting project={project} />
+        </div>
+      )}
 
-          <Tabs.Content value="owner" className="outline-none">
-            <OwnerForm key={formKey} o={current.owner} onPatch={editOwner} />
-          </Tabs.Content>
+      {tab === "owner" && (
+        <div className="space-y-6">
+          <OwnerForm key={formKey} o={current.owner} onPatch={editOwner} />
+          {bar}
+        </div>
+      )}
 
-          <Tabs.Content value="services" className="outline-none">
-            <Services projectId={project.id} />
-          </Tabs.Content>
+      {tab === "services" && <Services projectId={project.id} />}
 
-          <Tabs.Content value="profiles" className="outline-none">
-            <ProfilesTab projectId={project.id} entries={profiles} />
-          </Tabs.Content>
+      {tab === "profiles" && <ProfilesTab projectId={project.id} entries={profiles} />}
 
-          <Tabs.Content value="intake" className="outline-none">
-            {/* The carry writes straight to the project row, while this page
-                edits a DRAFT copy of it and replaces the whole business and
-                owner objects on Save. So a carry made while an edit is pending
-                would be overwritten the moment the operator pressed Save — and
-                the answer would still be ticked and stamped with where it went,
-                claiming a value that is no longer there. The carry is refused
-                until the draft is settled, rather than racing it. */}
-            <Intake projectId={project.id} formDirty={dirty} />
-          </Tabs.Content>
-      </Tabs.Root>
+      {tab === "intake" && (
+        /* The carry writes straight to the project row, while this page
+           edits a DRAFT copy of it and replaces the whole business and
+           owner objects on Save. So a carry made while an edit is pending
+           would be overwritten the moment the operator pressed Save — and
+           the answer would still be ticked and stamped with where it went,
+           claiming a value that is no longer there. The carry is refused
+           until the draft is settled, rather than racing it. */
+        <Intake projectId={project.id} formDirty={dirty} />
+      )}
     </ScrollView>
   );
 }
+
+/**
+ * The foot of the Business and Owner forms: what state the edits are in, Discard and Save. It sticks to the bottom of the window so
+ * Save is reachable from anywhere in a long form and the unsaved state is never off screen.
+ */
+function SaveBar({
+  dirty,
+  justSaved,
+  saving,
+  failed,
+  onDiscard,
+  onSave,
+}: {
+  dirty: boolean;
+  justSaved: boolean;
+  saving: boolean;
+  failed: boolean;
+  onDiscard: () => void;
+  onSave: () => void;
+}) {
+  return (
+    <div
+      className={cn(
+        "sticky bottom-0 z-20 -mx-4 flex flex-wrap items-center justify-between gap-2 border-t p-3 backdrop-blur sm:-mx-6 sm:px-6",
+        dirty ? "bg-warning-soft" : "bg-card/95",
+      )}
+    >
+      <span className={cn("min-w-0 text-sm", failed ? "text-bad" : dirty ? "text-warning" : justSaved ? "text-good" : "text-muted-foreground")} role="status">
+        {failed
+          ? "Couldn't save. Your changes are still here, try again."
+          : dirty
+            ? "Unsaved changes. Nothing is stored until you save."
+            : justSaved
+              ? "Saved."
+              : "All changes saved."}
+      </span>
+      <span className="flex shrink-0 items-center gap-2">
+        <Button variant="ghost" disabled={!dirty || saving} onClick={onDiscard}>
+          Discard
+        </Button>
+        <Button disabled={!dirty || saving} onClick={onSave}>
+          {saving ? <Loader2 className="animate-spin" aria-hidden /> : <Check aria-hidden />} Save
+        </Button>
+      </span>
+    </div>
+  );
+}
+
+// --- import -----------------------------------------------------------------
+
+/** One outcome of an import, said in its own colour: a warning must not read like a routine line. */
+type Outcome = { tone: "good" | "info" | "warning" | "bad"; text: string };
 
 /**
  * Load a records file for ALL clients at once.
  *
  * Fill-only and matched by domain, so it can be re-run whenever a fresh file
  * arrives: it tops up what is blank and leaves everything you have typed alone.
+ *
+ * The button sits in the page header; the panel it opens is a dialog, so the result lines never push the page down.
  */
 function ImportButton() {
   const [open, setOpen] = React.useState(false);
   const [text, setText] = React.useState("");
   const [busy, setBusy] = React.useState(false);
-  const [note, setNote] = React.useState("");
+  const [notes, setNotes] = React.useState<Outcome[]>([]);
+  const fileRef = React.useRef<HTMLInputElement>(null);
   // Clients in an intake file that landed on no project. Held here, with their
   // answers, so they can be attached by hand — a real export named a client
   // something the record calls something else, and telling the operator to
@@ -407,7 +493,7 @@ function ImportButton() {
 
   async function run(raw: string) {
     setBusy(true);
-    setNote("");
+    setNotes([]);
     setOrphans([]);
     try {
       // An intake export announces itself, so the one button takes either file
@@ -427,31 +513,33 @@ function ImportButton() {
         // coercing it.
         const checked = validateIntakeFile(parsed);
         if ("errors" in checked) {
-          setNote(`Nothing imported. ${checked.errors.join(" ")}`);
+          setNotes([{ tone: "bad", text: `Nothing imported. ${checked.errors.join(" ")}` }]);
           return;
         }
         const r = await importIntake(checked.file);
-        const bits = [
-          `${r.totalAnswers} answer(s) in the file`,
-          ...r.matched.map(
-            (m) =>
-              `${m.project}: ${m.added} new, ${m.updated} changed, ${m.unchanged} already the same` +
-              (m.replacedClient
-                ? ` — WARNING: removed ${m.displaced ?? 0} answer(s) previously filed as ${m.replacedClient}`
-                : ""),
-          ),
-          ...r.unmatched
-            .filter((u) => u.reason !== "no-project")
-            .map((u) =>
+        const out: Outcome[] = [{ tone: "info", text: `${count(r.totalAnswers, "answer", "answers")} in the file.` }];
+        for (const m of r.matched) {
+          out.push({ tone: "good", text: `${m.project}: ${m.added} new, ${m.updated} changed, ${m.unchanged} already the same.` });
+          if (m.replacedClient) {
+            out.push({
+              tone: "warning",
+              text: `${m.project}: removed ${count(m.displaced ?? 0, "answer", "answers")} that were filed as ${m.replacedClient}.`,
+            });
+          }
+        }
+        for (const u of r.unmatched.filter((x) => x.reason !== "no-project")) {
+          out.push({
+            tone: "warning",
+            text:
               u.reason === "ambiguous"
-                ? `${u.name}: NOT imported — ${u.candidates?.length ?? 0} clients match that name (${(u.candidates ?? []).join(", ")}). Pick one below.`
+                ? `${u.name}: not imported. ${u.candidates?.length ?? 0} clients match that name (${(u.candidates ?? []).join(", ")}). Pick one below.`
                 : u.reason === "project-held"
-                  ? `${u.name}: NOT imported — ${u.candidates?.[0] ?? "that client"} already holds answers filed as ${u.heldBy}, and importing would delete them. Attach it below if these replace them.`
-                  : `${u.name}: NOT imported — another client in this file already claimed that project. Pick a different one below.`,
-            ),
-        ];
+                  ? `${u.name}: not imported. ${u.candidates?.[0] ?? "That client"} already holds answers filed as ${u.heldBy}, and importing would delete them. Attach it below if these replace them.`
+                  : `${u.name}: not imported. Another client in this file already claimed that project. Pick a different one below.`,
+          });
+        }
         setOrphans(r.unmatched.map((u, i) => ({ id: i, u })));
-        setNote(bits.join(" · "));
+        setNotes(out);
         setText("");
         return;
       }
@@ -460,99 +548,125 @@ function ImportButton() {
       const records = parseClientImport(raw);
       if (records.length === 0) throw new Error("No records with a `domain` field in that file.");
       const r = await importClientRecords(records);
-      const bits = [`${r.matched} of ${records.length} matched`];
-      if (r.factsFilled) bits.push(`${r.factsFilled} field(s) filled`);
-      if (r.profilesAdded) bits.push(`${r.profilesAdded} profile(s) added`);
-      if (r.profilesFilled) bits.push(`${r.profilesFilled} URL(s) filled`);
+      const out: Outcome[] = [
+        { tone: r.matched > 0 ? "good" : "warning", text: `${r.matched} of ${records.length} matched.` },
+      ];
+      if (r.factsFilled) out.push({ tone: "info", text: `${count(r.factsFilled, "field", "fields")} filled.` });
+      if (r.profilesAdded) out.push({ tone: "info", text: `${count(r.profilesAdded, "profile", "profiles")} added.` });
+      if (r.profilesFilled) out.push({ tone: "info", text: `${count(r.profilesFilled, "profile URL", "profile URLs")} filled.` });
       // Named in full, not truncated: a record that missed is the whole reason
       // a client still looks empty afterwards, and "…" hides exactly that.
       if (r.matchedByName.length)
-        bits.push(
-          `matched by NAME (check these): ${r.matchedByName.map((m) => `${m.domain} → ${m.project}`).join(", ")}`,
-        );
-      if (r.unmatched.length) bits.push(`no project for: ${r.unmatched.join(", ")}`);
+        out.push({
+          tone: "warning",
+          text: `Matched by name, not by domain. Check these: ${r.matchedByName.map((m) => `${m.domain} → ${m.project}`).join(", ")}.`,
+        });
+      if (r.unmatched.length) out.push({ tone: "warning", text: `No client found for: ${r.unmatched.join(", ")}.` });
       if (r.unmatched.length && r.projectsWithoutDomain.length)
-        bits.push(`projects with no domain set: ${r.projectsWithoutDomain.join(", ")}`);
+        out.push({ tone: "warning", text: `Clients with no domain set: ${r.projectsWithoutDomain.join(", ")}.` });
       // Named in full, like the misses: a value refused for its shape is a
       // field that still looks empty afterwards, and this is the only place
       // that says why.
-      if (r.rejected.length) bits.push(`NOT written, wrong shape: ${r.rejected.join(", ")}`);
-      setNote(bits.join(" · "));
+      if (r.rejected.length) out.push({ tone: "bad", text: `Not written, wrong format: ${r.rejected.join(", ")}.` });
+      setNotes(out);
       setText("");
     } catch (e) {
-      setNote(e instanceof Error ? e.message : String(e));
+      setNotes([{ tone: "bad", text: `Couldn't import that. ${e instanceof Error ? e.message : String(e)}` }]);
     } finally {
       setBusy(false);
     }
   }
 
-  if (!open) {
-    return (
-      <Button variant="outline" onClick={() => setOpen(true)}>
-        <Upload className="h-4 w-4" /> Import records
-      </Button>
-    );
-  }
-
   return (
-    <div className="w-full max-w-xl space-y-2 rounded-lg border bg-card p-3 text-left">
-      <div className="flex items-center justify-between gap-2">
-        <p className="text-xs font-medium">
-          Import {intakeFile ? "intake answers" : "client records"} (JSON)
-        </p>
-        <input
-          type="file"
-          accept="application/json,.json"
-          className="text-xs"
-          onChange={(e) => {
-            const f = e.target.files?.[0];
-            // Cleared, or choosing the same file again — the usual move after
-            // fixing it — fires no change event and imports nothing.
-            e.target.value = "";
-            if (f) void f.text().then(run);
-          }}
-        />
-      </div>
-      <textarea
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        rows={3}
-        spellCheck={false}
-        placeholder='…or paste it here: [{"domain":"example.com","business":{…},"owner":{…},"profiles":[…]}]'
-        className="w-full resize-y rounded-md border bg-background px-2 py-1.5 font-mono text-[11px] outline-none focus:ring-1 focus:ring-ring"
-      />
-      {orphans.map(({ id, u }) => (
-        <AttachOrphan
-          key={id}
-          orphan={u}
-          onDone={(projectName, counts) => {
-            setOrphans((prev) => prev.filter((o) => o.id !== id));
-            setNote(
-              (n) =>
-                `${n} · ${projectName}: ${counts.added} new, ${counts.updated} changed, ${counts.unchanged} already the same` +
-                (counts.replacedClient
-                  ? ` — WARNING: removed ${counts.displaced ?? 0} answer(s) previously filed as ${counts.replacedClient}`
-                  : ""),
-            );
-          }}
-        />
-      ))}
+    <>
+      <Button variant="outline" onClick={() => setOpen(true)}>
+        <Upload aria-hidden /> Import records
+      </Button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Import {intakeFile ? "intake answers" : "client records"}</DialogTitle>
+            <DialogDescription>Choose a JSON file, or paste its text below.</DialogDescription>
+          </DialogHeader>
 
-      <div className="flex items-center justify-between gap-2">
-        <span className="min-w-0 flex-1 whitespace-pre-wrap break-words text-xs text-muted-foreground">{note}</span>
-        <div className="flex shrink-0 items-center gap-2">
-          <Button variant="ghost" size="sm" onClick={() => setOpen(false)}>Close</Button>
-          <Button size="sm" disabled={busy || !text.trim()} onClick={() => void run(text)}>
-            Import
-          </Button>
-        </div>
-      </div>
-      <p className="text-[11px] text-muted-foreground">
-        {intakeFile
-          ? "Intake file. Matched by client name, not by domain, and an answer whose text has changed is REPLACED — your note is kept, its tick is cleared because it was about the old words. A client already holding someone else's answers is not written until you attach it below."
-          : "Records file. Matched by domain. Fills blanks only — anything already typed here wins."}
-      </p>
-    </div>
+          <div className="space-y-3">
+            <div>
+              <input
+                ref={fileRef}
+                type="file"
+                accept="application/json,.json"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  // Cleared, or choosing the same file again — the usual move after
+                  // fixing it — fires no change event and imports nothing.
+                  e.target.value = "";
+                  if (f) void f.text().then(run);
+                }}
+              />
+              <Button variant="outline" disabled={busy} onClick={() => fileRef.current?.click()}>
+                <Upload aria-hidden /> Choose a file
+              </Button>
+            </div>
+            <Field label="Or paste it here">
+              <Textarea
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                rows={4}
+                spellCheck={false}
+                placeholder='[{"domain":"example.com","business":{…},"owner":{…},"profiles":[…]}]'
+                className="font-mono text-xs"
+              />
+            </Field>
+
+            {intakeFile ? (
+              <Note tone="warning">
+                Intake file. Matched by client name, not by domain. An answer whose text has changed is replaced: your note is kept, but its tick is cleared because it was about the old words. A client already holding someone else's answers is not written until you attach it below.
+              </Note>
+            ) : (
+              <p className="text-xs text-muted-foreground">Records file. Matched by domain. Fills blanks only: anything already typed here wins.</p>
+            )}
+
+            {notes.map((n, i) => (
+              <Note key={i} tone={n.tone}>
+                {n.text}
+              </Note>
+            ))}
+
+            {orphans.map(({ id, u }) => (
+              <AttachOrphan
+                key={id}
+                orphan={u}
+                onDone={(projectName, counts) => {
+                  setOrphans((prev) => prev.filter((o) => o.id !== id));
+                  setNotes((prev) => [
+                    ...prev,
+                    { tone: "good", text: `${projectName}: ${counts.added} new, ${counts.updated} changed, ${counts.unchanged} already the same.` },
+                    ...(counts.replacedClient
+                      ? [
+                          {
+                            tone: "warning" as const,
+                            text: `${projectName}: removed ${count(counts.displaced ?? 0, "answer", "answers")} that were filed as ${counts.replacedClient}.`,
+                          },
+                        ]
+                      : []),
+                  ]);
+                }}
+              />
+            ))}
+          </div>
+
+          <DialogFooter className="flex-wrap">
+            <Button variant="ghost" onClick={() => setOpen(false)}>
+              Close
+            </Button>
+            <Button disabled={busy || !text.trim()} onClick={() => void run(text)}>
+              {busy && <Loader2 className="animate-spin" aria-hidden />} Import
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }
 
@@ -612,7 +726,7 @@ function AttachOrphan({
   // and the replace confirmation below names whose answers would go.
   const [pick, setPick] = React.useState(orphan.projectId ?? "");
   const [busy, setBusy] = React.useState(false);
-  const [confirming, setConfirming] = React.useState(false);
+  const [failed, setFailed] = React.useState(false);
 
   const target = projects.find((p) => p.id === pick);
   const occupied = pick ? occupants?.get(pick) : undefined;
@@ -624,12 +738,14 @@ function AttachOrphan({
   async function attach() {
     if (!target) return;
     setBusy(true);
+    setFailed(false);
     try {
       const counts = await attachIntakeClient(target.id, orphan.client);
       onDone(projectLabel(target), counts);
+    } catch {
+      setFailed(true);
     } finally {
       setBusy(false);
-      setConfirming(false);
     }
   }
 
@@ -643,22 +759,19 @@ function AttachOrphan({
           : "matched no client";
 
   return (
-    <div className="space-y-1 rounded-md border border-dashed bg-muted/30 px-2 py-1.5">
-      <p className="text-xs">
+    <div className="space-y-3 border-t pt-3">
+      <p className="text-sm">
         <span className="font-medium">{orphan.name || orphan.slug || "(unnamed client)"}</span>{" "}
         <span className="text-muted-foreground">
-          ({orphan.answers} answers) {why}. Pick the client it belongs to, or add the client first and
-          import again.
+          ({orphan.answers} answers) {why}. Pick the client it belongs to, or add the client first and import again.
         </span>
       </p>
       <div className="flex flex-wrap items-center gap-2">
-        <select
+        <Select
+          aria-label="Client these answers belong to"
+          className="w-full sm:w-80"
           value={pick}
-          onChange={(e) => {
-            setPick(e.target.value);
-            setConfirming(false);
-          }}
-          className="h-8 rounded-md border bg-background px-2 text-xs outline-none focus:ring-1 focus:ring-ring"
+          onChange={(e) => setPick(e.target.value)}
         >
           <option value="">Choose a client…</option>
           {projects.map((p) => {
@@ -670,46 +783,38 @@ function AttachOrphan({
               </option>
             );
           })}
-        </select>
-        {confirming ? (
-          <>
-            <span className="text-xs text-destructive">
-              {clash
-                ? `This DELETES the ${occupied!.answers} answers already filed as ${occupied!.slug} and puts these in their place. Sure?`
-                : `Write ${orphan.answers} answers to ${target ? projectLabel(target) : ""}?`}
-            </span>
-            <Button size="sm" variant={clash ? "destructive" : "default"} disabled={busy} onClick={() => void attach()}>
-              {clash ? "Replace" : "Attach"}
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => setConfirming(false)}>
-              Cancel
-            </Button>
-          </>
-        ) : (
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={!pick || busy || unknownYet}
-            title={unknownYet ? "Checking which clients already hold answers…" : undefined}
-            onClick={() => setConfirming(true)}
-          >
-            Attach {orphan.answers} answers
-          </Button>
-        )}
+        </Select>
+        {/* Keyed by the choice: picking another client puts the second click back, so "Yes" never answers a question about a different client. */}
+        <ConfirmCost
+          key={pick}
+          variant={clash ? "destructive" : "outline"}
+          label={clash ? "Replace and attach" : `Attach ${orphan.answers} answers`}
+          cost={clash ? `deletes ${occupied!.answers} answers` : undefined}
+          disabled={!pick || unknownYet}
+          busy={busy}
+          title={unknownYet ? "Checking which clients already hold answers…" : undefined}
+          onConfirm={attach}
+        />
       </div>
+      {clash && (
+        <Note tone="warning">
+          This deletes the {count(occupied!.answers, "answer", "answers")} already filed as {occupied!.slug} and puts these in their place.
+        </Note>
+      )}
+      {failed && <Note tone="bad">Couldn't attach those answers. Try again.</Note>}
     </div>
   );
 }
 
 // --- forms ------------------------------------------------------------------
 
-function Field({ label, children, hint }: { label: string; children: React.ReactNode; hint?: string }) {
+/** One subject of the form in its own card: a title, then its fields. */
+function FormCard({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <label className="block space-y-1">
-      <span className="text-xs font-medium text-muted-foreground">{label}</span>
+    <Card className="space-y-3 p-4">
+      <h3 className="text-sm font-semibold">{title}</h3>
       {children}
-      {hint && <span className="block text-[11px] text-muted-foreground">{hint}</span>}
-    </label>
+    </Card>
   );
 }
 
@@ -737,7 +842,7 @@ function TextField({
   const [refused, setRefused] = React.useState(false);
   React.useEffect(() => setDraft(value === undefined ? "" : String(value)), [value]);
   return (
-    <Field label={label} hint={refused ? `Not understood, so the previous value was kept. ${hint ?? ""}`.trim() : hint}>
+    <Field label={label} help={hint} error={refused ? "Couldn't read that, so the previous value was kept." : undefined}>
       <Input
         type={type}
         value={draft}
@@ -761,105 +866,106 @@ function TextField({
 function BusinessForm({ b, onPatch, matchedDomain }: { b: BusinessFacts; onPatch: (p: Partial<BusinessFacts>) => void; matchedDomain?: string }) {
   const typed = normalizeDomain(b.website);
   return (
-    <div className="space-y-4 rounded-xl border bg-card p-4 shadow-soft">
-      <h3 className="text-sm font-semibold">Identity</h3>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <TextField label="GMB name" value={b.gmbName} onCommit={(v) => onPatch({ gmbName: v || undefined })} hint="What Google shows on the Business Profile." />
-        <TextField label="Legal name" value={b.legalName} onCommit={(v) => onPatch({ legalName: v || undefined })} hint="The registered entity, with Ltd/LLC." />
-        <Field label="Type of business">
-          <select
-            value={b.businessKind ?? ""}
-            onChange={(e) => onPatch({ businessKind: (e.target.value || undefined) as BusinessKind })}
-            className="h-9 w-full rounded-md border bg-background px-2 text-sm"
-          >
-            <option value="">—</option>
-            {KINDS.map((k) => (
-              <option key={k.v} value={k.v}>{k.label}</option>
-            ))}
-          </select>
+    <>
+      <FormCard title="Identity">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <TextField label="Google Business Profile name" value={b.gmbName} onCommit={(v) => onPatch({ gmbName: v || undefined })} hint="What Google shows on the Business Profile." />
+          <TextField label="Legal name" value={b.legalName} onCommit={(v) => onPatch({ legalName: v || undefined })} hint="The registered business name, with Ltd or LLC." />
+          <Field label="Type of business">
+            <Select
+              className="w-full"
+              value={b.businessKind ?? ""}
+              onChange={(e) => onPatch({ businessKind: (e.target.value || undefined) as BusinessKind })}
+            >
+              <option value="">—</option>
+              {KINDS.map((k) => (
+                <option key={k.v} value={k.v}>{k.label}</option>
+              ))}
+            </Select>
+          </Field>
+          <TextField
+            label="Website"
+            value={b.website}
+            onCommit={(v) => onPatch({ website: v || undefined })}
+            // Anything that is not a web address is refused and the box goes back, rather than saving text no page can use.
+            accept={(v) => !v.trim() || !!normalizeDomain(v)}
+            placeholder="https://example.com"
+            // The website is shown on schema and reports; every check, rank and link match uses the DOMAIN above, which this box does not change.
+            hint={matchedDomain && typed && typed !== matchedDomain ? `RankLens still matches this client on ${matchedDomain}. Changing this box doesn't change that: use Client's domain above.` : undefined}
+          />
+        </div>
+        <Field
+          label="One-line description"
+          help="One sentence that tells this business apart from any other with a similar name. Start with the business: “X Ltd offers A, B and C in Town, State, owned by N.”"
+        >
+          <Textarea
+            defaultValue={b.disambiguatingDescription ?? ""}
+            onBlur={(e) => onPatch({ disambiguatingDescription: e.target.value.trim() || undefined })}
+            rows={2}
+          />
         </Field>
+      </FormCard>
+
+      <FormCard title="Contact">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <TextField label="Phone" value={b.telephone} onCommit={(v) => onPatch({ telephone: v || undefined })} placeholder="+13035551234" hint="Include the country code, like +1." />
+          <TextField label="Email" value={b.email} onCommit={(v) => onPatch({ email: v || undefined })} />
+          <TextField label="Price range" value={b.priceRange} onCommit={(v) => onPatch({ priceRange: v || undefined })} placeholder="$$" />
+          <TextField label="Logo URL" value={b.logoUrl} onCommit={(v) => onPatch({ logoUrl: v || undefined })} />
+        </div>
+      </FormCard>
+
+      <FormCard title="Address">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <TextField label="Street" value={b.streetAddress} onCommit={(v) => onPatch({ streetAddress: v || undefined })} />
+          <TextField label="Suite / unit" value={b.addressLine2} onCommit={(v) => onPatch({ addressLine2: v || undefined })} />
+          <TextField label="City" value={b.addressLocality} onCommit={(v) => onPatch({ addressLocality: v || undefined })} />
+          <TextField label="State" value={b.addressRegion} onCommit={(v) => onPatch({ addressRegion: v || undefined })} />
+          <TextField label="ZIP" value={b.postalCode} onCommit={(v) => onPatch({ postalCode: v || undefined })} />
+          <TextField label="Country" value={b.addressCountry} onCommit={(v) => onPatch({ addressCountry: v || undefined })} placeholder="US" />
+          {/* Read, not Number()'d: a pasted "32.93, -97.25" was stored as NaN
+              and published as "latitude": null. The pair Google Maps copies
+              fills both boxes from either one. */}
+          <TextField
+            label="Latitude"
+            value={b.latitude}
+            accept={(v) => readCoordinate(v, 90).kind !== "unreadable"}
+            onCommit={(v) => {
+              const r = readCoordinate(v, 90);
+              if (r.kind === "pair") onPatch({ latitude: r.latitude, longitude: r.longitude });
+              else onPatch({ latitude: r.kind === "one" ? r.value : undefined });
+            }}
+            hint="At least 5 decimals, or paste the “lat, lng” pair Google Maps copies."
+          />
+          <TextField
+            label="Longitude"
+            value={b.longitude}
+            accept={(v) => readCoordinate(v, 180).kind !== "unreadable"}
+            onCommit={(v) => {
+              const r = readCoordinate(v, 180);
+              if (r.kind === "pair") onPatch({ latitude: r.latitude, longitude: r.longitude });
+              else onPatch({ longitude: r.kind === "one" ? r.value : undefined });
+            }}
+          />
+        </div>
         <TextField
-          label="Website"
-          value={b.website}
-          onCommit={(v) => onPatch({ website: v || undefined })}
-          // Anything that is not a web address is refused and the box goes back, rather than saving text no page can use.
-          accept={(v) => !v.trim() || !!normalizeDomain(v)}
-          placeholder="https://example.com"
-          // The website is shown on schema and reports; every check, rank and link match uses the DOMAIN below, which this box does not change.
-          hint={matchedDomain && typed && typed !== matchedDomain ? `RankLens still matches this client on ${matchedDomain}. Changing this box doesn't change that: use Matched domain above.` : undefined}
-        />
-      </div>
-
-      <h3 className="pt-1 text-sm font-semibold">Contact</h3>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <TextField label="Phone" value={b.telephone} onCommit={(v) => onPatch({ telephone: v || undefined })} placeholder="+13035551234" hint="E.164 travels best." />
-        <TextField label="Email" value={b.email} onCommit={(v) => onPatch({ email: v || undefined })} />
-        <TextField label="Price range" value={b.priceRange} onCommit={(v) => onPatch({ priceRange: v || undefined })} placeholder="$$" />
-        <TextField label="Logo URL" value={b.logoUrl} onCommit={(v) => onPatch({ logoUrl: v || undefined })} />
-      </div>
-
-      <Field
-        label="Disambiguating description"
-        hint="The sentence that tells this business apart from every other with a similar name. Subject first: “X Ltd offers A, B and C in Town, State, owned by N.”"
-      >
-        <textarea
-          defaultValue={b.disambiguatingDescription ?? ""}
-          onBlur={(e) => onPatch({ disambiguatingDescription: e.target.value.trim() || undefined })}
-          rows={2}
-          className="w-full resize-y rounded-md border bg-background px-2 py-1.5 text-sm outline-none focus:ring-1 focus:ring-ring"
-        />
-      </Field>
-
-      <TextField
-        label="Service radius (miles)"
-        value={b.serviceRadiusM ? String(Math.round(b.serviceRadiusM / 1609.344)) : ""}
-        // One number. "25-30" used to lose its dash and become 2,530 miles.
-        accept={(v) => readMiles(v).kind !== "unreadable"}
-        onCommit={(v) => {
-          const r = readMiles(v);
-          onPatch({ serviceRadiusM: r.kind === "metres" ? r.value : undefined });
-        }}
-        placeholder="23"
-        hint="How far they will travel. Published alongside the named cities, not instead of them — where they are known to work and how far they will go are two different claims. Needs the coordinates set."
-      />
-
-      <h3 className="pt-1 text-sm font-semibold">Address</h3>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <TextField label="Street" value={b.streetAddress} onCommit={(v) => onPatch({ streetAddress: v || undefined })} />
-        <TextField label="Suite / unit" value={b.addressLine2} onCommit={(v) => onPatch({ addressLine2: v || undefined })} />
-        <TextField label="City" value={b.addressLocality} onCommit={(v) => onPatch({ addressLocality: v || undefined })} />
-        <TextField label="State" value={b.addressRegion} onCommit={(v) => onPatch({ addressRegion: v || undefined })} />
-        <TextField label="ZIP" value={b.postalCode} onCommit={(v) => onPatch({ postalCode: v || undefined })} />
-        <TextField label="Country" value={b.addressCountry} onCommit={(v) => onPatch({ addressCountry: v || undefined })} placeholder="US" />
-        {/* Read, not Number()'d: a pasted "32.93, -97.25" was stored as NaN
-            and published as "latitude": null. The pair Google Maps copies
-            fills both boxes from either one. */}
-        <TextField
-          label="Latitude"
-          value={b.latitude}
-          accept={(v) => readCoordinate(v, 90).kind !== "unreadable"}
+          label="Service radius (miles)"
+          value={b.serviceRadiusM ? String(Math.round(b.serviceRadiusM / 1609.344)) : ""}
+          // One number. "25-30" used to lose its dash and become 2,530 miles.
+          accept={(v) => readMiles(v).kind !== "unreadable"}
           onCommit={(v) => {
-            const r = readCoordinate(v, 90);
-            if (r.kind === "pair") onPatch({ latitude: r.latitude, longitude: r.longitude });
-            else onPatch({ latitude: r.kind === "one" ? r.value : undefined });
+            const r = readMiles(v);
+            onPatch({ serviceRadiusM: r.kind === "metres" ? r.value : undefined });
           }}
-          hint="5+ decimals, or paste the “lat, lng” pair Google Maps copies"
+          placeholder="23"
+          hint="How far they will travel. Published alongside the named cities, not instead of them: where they work and how far they will go are two different claims. Needs the coordinates set."
         />
-        <TextField
-          label="Longitude"
-          value={b.longitude}
-          accept={(v) => readCoordinate(v, 180).kind !== "unreadable"}
-          onCommit={(v) => {
-            const r = readCoordinate(v, 180);
-            if (r.kind === "pair") onPatch({ latitude: r.latitude, longitude: r.longitude });
-            else onPatch({ longitude: r.kind === "one" ? r.value : undefined });
-          }}
-        />
-      </div>
+      </FormCard>
 
-      <h3 className="pt-1 text-sm font-semibold">Opening hours</h3>
-      <HoursEditor b={b} onPatch={onPatch} />
-    </div>
+      <FormCard title="Opening hours">
+        <HoursEditor b={b} onPatch={onPatch} />
+      </FormCard>
+    </>
   );
 }
 
@@ -877,139 +983,332 @@ function HoursEditor({ b, onPatch }: { b: BusinessFacts; onPatch: (p: Partial<Bu
     onPatch({ hours: setDayHours(hours, day, patch) });
   }
   return (
-    <div className="space-y-1.5">
+    <div className="space-y-3">
       {WEEKDAYS.map((d) => {
         const h = firstOf(d);
         const more = moreOf(d);
         return (
-          <div key={d} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
-            <span className="w-20 shrink-0 text-xs text-muted-foreground">{d}</span>
-            <input
-              type="checkbox"
+          <div key={d} className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
+            <span className="w-24 shrink-0 font-medium">{d}</span>
+            <CheckRow
+              className="w-24 shrink-0 items-center"
               checked={!!h?.closed}
-              onChange={(e) => set(d, { closed: e.target.checked })}
-              title="Closed all day"
+              onChange={(v) => set(d, { closed: v })}
+              label={
+                <>
+                  Closed<span className="sr-only"> on {d}</span>
+                </>
+              }
             />
-            <span className="w-10 text-xs text-muted-foreground">closed</span>
             {/* The times are one group: on a phone the row is ~100px too narrow
                 for them, and the page scrolled sideways. There they take a line
                 of their own, under the day. */}
             <span className="flex basis-full items-center gap-2 sm:basis-auto">
               <Input
                 type="time"
-                className="h-8 w-28"
+                aria-label={`${d} opens`}
+                className="w-32"
                 disabled={!!h?.closed}
                 value={h?.opens ?? ""}
                 onChange={(e) => set(d, { opens: e.target.value })}
               />
-              <span className="text-xs text-muted-foreground">to</span>
+              <span className="text-muted-foreground">to</span>
               <Input
                 type="time"
-                className="h-8 w-28"
+                aria-label={`${d} closes`}
+                className="w-32"
                 disabled={!!h?.closed}
                 value={h?.closes ?? ""}
                 onChange={(e) => set(d, { closes: e.target.value })}
               />
             </span>
             {more > 0 && !h?.closed && (
-              <span className="text-[11px] text-muted-foreground" title="Recorded as a split shift. Kept as it is when you edit this row.">
+              <span className="text-xs text-muted-foreground" title="Recorded as a split shift. Kept as it is when you edit this row.">
                 +{more} more shift{more === 1 ? "" : "s"} kept
               </span>
             )}
           </div>
         );
       })}
-      <p className="text-[11px] text-muted-foreground">
-        An overnight shift is one row with the closing time earlier than the opening time.
-      </p>
+      <p className="text-xs text-muted-foreground">An overnight shift is one row with the closing time earlier than the opening time.</p>
     </div>
   );
 }
 
 function OwnerForm({ o, onPatch }: { o: OwnerIdentity; onPatch: (p: Partial<OwnerIdentity>) => void }) {
   return (
-    <div className="space-y-4 rounded-xl border bg-card p-4 shadow-soft">
-      <h3 className="text-sm font-semibold">The person behind the business</h3>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <TextField label="First name" value={o.firstName} onCommit={(v) => onPatch({ firstName: v || undefined })} />
-        <TextField label="Last name" value={o.lastName} onCommit={(v) => onPatch({ lastName: v || undefined })} />
-        <TextField label="Goes by" value={o.displayName} onCommit={(v) => onPatch({ displayName: v || undefined })} hint="Only if not first + last." />
-        <Field label="Role">
-          <select
-            value={o.role ?? ""}
-            onChange={(e) => onPatch({ role: (e.target.value || undefined) as OwnerIdentity["role"] })}
-            className="h-9 w-full rounded-md border bg-background px-2 text-sm"
-          >
-            <option value="">—</option>
-            <option value="owner">Owner</option>
-            <option value="founder">Founder</option>
-            <option value="ceo">CEO</option>
-            <option value="other">Other</option>
-          </select>
+    <>
+      <FormCard title="The person behind the business">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <TextField label="First name" value={o.firstName} onCommit={(v) => onPatch({ firstName: v || undefined })} />
+          <TextField label="Last name" value={o.lastName} onCommit={(v) => onPatch({ lastName: v || undefined })} />
+          <TextField label="Goes by" value={o.displayName} onCommit={(v) => onPatch({ displayName: v || undefined })} hint="Only if not first + last." />
+          <Field label="Role">
+            <Select
+              className="w-full"
+              value={o.role ?? ""}
+              onChange={(e) => onPatch({ role: (e.target.value || undefined) as OwnerIdentity["role"] })}
+            >
+              <option value="">—</option>
+              <option value="owner">Owner</option>
+              <option value="founder">Founder</option>
+              <option value="ceo">CEO</option>
+              <option value="other">Other</option>
+            </Select>
+          </Field>
+          <TextField label="Job title shown" value={o.roleLabel} onCommit={(v) => onPatch({ roleLabel: v || undefined })} placeholder="Owner and Founder" />
+          <TextField label="Photo URL" value={o.imageUrl} onCommit={(v) => onPatch({ imageUrl: v || undefined })} hint="An owner with no photo looks thin in search results." />
+          <TextField label="Phone" value={o.telephone} onCommit={(v) => onPatch({ telephone: v || undefined })} hint="Only shown if different from the business phone." />
+          <TextField label="Email" value={o.email} onCommit={(v) => onPatch({ email: v || undefined })} />
+          <TextField label="Gender" value={o.gender} onCommit={(v) => onPatch({ gender: v || undefined })} hint="Stored for your reference only." />
+          {/* Both of these are recorded and published by nothing — see
+              OwnerIdentity. They are here so an intake answer has somewhere to
+              land and somewhere to be read from when writing an about page, not
+              because any markup wants them. A date of birth in public JSON-LD is
+              an identity-theft ingredient and improves no search result. */}
+          <TextField
+            label="Date of birth"
+            value={o.birthDate}
+            onCommit={(v) => onPatch({ birthDate: v || undefined })}
+            hint="Stored for your reference only. Never published."
+          />
+          <TextField
+            label="Education"
+            value={o.education}
+            onCommit={(v) => onPatch({ education: v || undefined })}
+            placeholder="Associates in Business"
+            hint="Stored for your reference only. Never published."
+          />
+          <TextField
+            label="Occupation"
+            value={o.occupation}
+            onCommit={(v) => onPatch({ occupation: v || undefined })}
+            placeholder="Window tint and paint protection installer"
+            hint="What they do, not their title here."
+          />
+        </div>
+        <Field
+          label="One-line description"
+          help="Which person this is, among everyone with the same name: “The N who owns X on Y Street in Town”."
+        >
+          <Textarea
+            defaultValue={o.disambiguatingDescription ?? ""}
+            onBlur={(e) => onPatch({ disambiguatingDescription: e.target.value.trim() || undefined })}
+            rows={2}
+          />
         </Field>
-        <TextField label="Job title shown" value={o.roleLabel} onCommit={(v) => onPatch({ roleLabel: v || undefined })} placeholder="Owner and Founder" />
-        <TextField label="Photo URL" value={o.imageUrl} onCommit={(v) => onPatch({ imageUrl: v || undefined })} hint="A Person entity with no image is thin." />
-        <TextField label="Phone" value={o.telephone} onCommit={(v) => onPatch({ telephone: v || undefined })} hint="Only emitted if different from the business line." />
-        <TextField label="Email" value={o.email} onCommit={(v) => onPatch({ email: v || undefined })} />
-        <TextField label="Gender" value={o.gender} onCommit={(v) => onPatch({ gender: v || undefined })} hint="Stored for your reference only." />
-        {/* Both of these are recorded and published by nothing — see
-            OwnerIdentity. They are here so an intake answer has somewhere to
-            land and somewhere to be read from when writing an about page, not
-            because any markup wants them. A date of birth in public JSON-LD is
-            an identity-theft ingredient and improves no search result. */}
-        <TextField
-          label="Date of birth"
-          value={o.birthDate}
-          onCommit={(v) => onPatch({ birthDate: v || undefined })}
-          hint="Stored for your reference only — never published."
-        />
-        <TextField
-          label="Education"
-          value={o.education}
-          onCommit={(v) => onPatch({ education: v || undefined })}
-          placeholder="Associates in Business"
-          hint="Stored for your reference only — never published."
-        />
-        <TextField
-          label="Occupation"
-          value={o.occupation}
-          onCommit={(v) => onPatch({ occupation: v || undefined })}
-          placeholder="Window tint and paint protection installer"
-          hint="What they do, not their title here."
-        />
-      </div>
-      <Field
-        label="Disambiguating description"
-        hint="Which person this is, among everyone with the same name: “The N who owns X on Y Street in Town”."
-      >
-        <textarea
-          defaultValue={o.disambiguatingDescription ?? ""}
-          onBlur={(e) => onPatch({ disambiguatingDescription: e.target.value.trim() || undefined })}
-          rows={2}
-          className="w-full resize-y rounded-md border bg-background px-2 py-1.5 text-sm outline-none focus:ring-1 focus:ring-ring"
-        />
-      </Field>
-      <Field label="Short bio">
-        <textarea
-          defaultValue={o.bio ?? ""}
-          onBlur={(e) => onPatch({ bio: e.target.value.trim() || undefined })}
-          rows={3}
-          className="w-full resize-y rounded-md border bg-background px-2 py-1.5 text-sm outline-none focus:ring-1 focus:ring-ring"
-        />
-      </Field>
-      <p className="text-xs text-muted-foreground">
-        The owner’s personal profiles live on the Profiles tab, under “Owner”.
-      </p>
-    </div>
+        <Field label="Short bio">
+          <Textarea defaultValue={o.bio ?? ""} onBlur={(e) => onPatch({ bio: e.target.value.trim() || undefined })} rows={3} />
+        </Field>
+        <p className="text-xs text-muted-foreground">The owner’s personal profiles live on the Profiles tab, under “Owner”.</p>
+      </FormCard>
+    </>
   );
 }
 
 // --- profiles ---------------------------------------------------------------
 
 const ORDER: ProfileOwner[] = ["business", "owner", "ops"];
+
+/** The three ticks of a profile: each asks a different question, so each is named. */
+const TICKS: { field: "haveIt" | "bioLinksToSite" | "inLiveSchemaSameAs"; header: string; label: string; help: string }[] = [
+  { field: "haveIt", header: "Have it", label: "The client controls this profile", help: "The client controls this profile. A listing can be live without being theirs: that is the one to go claim." },
+  { field: "bioLinksToSite", header: "Backlink", label: "Its bio links back to the client's site", help: "The profile's bio links back to the client's site: a connection, not just a mention." },
+  { field: "inLiveSchemaSameAs", header: "On site", label: "Listed in the site's profile links", help: "Already listed in the profile links (sameAs) on the client's live site." },
+];
+
+const tickPatch = (field: (typeof TICKS)[number]["field"], v: boolean): Partial<ProfileEntry> =>
+  field === "haveIt" ? { haveIt: v } : field === "bioLinksToSite" ? { bioLinksToSite: v } : { inLiveSchemaSameAs: v };
+
+const saveProfile = (e: ProfileEntry, p: Partial<ProfileEntry>) => void upsertProfile({ ...e, ...p });
+
+function StatusSelect({ e, id }: { e: ProfileEntry; id?: string }) {
+  return (
+    <Select id={id} className="w-full" aria-label={`${e.platform} status`} value={e.status} onChange={(ev) => saveProfile(e, { status: ev.target.value as ProfileStatus })}>
+      {(Object.keys(PROFILE_STATUS_LABEL) as ProfileStatus[]).map((s) => (
+        <option key={s} value={s}>
+          {PROFILE_STATUS_LABEL[s]}
+        </option>
+      ))}
+    </Select>
+  );
+}
+
+function UrlInput({ e, id }: { e: ProfileEntry; id?: string }) {
+  const [url, setUrl] = React.useState(e.profileUrl ?? "");
+  React.useEffect(() => setUrl(e.profileUrl ?? ""), [e.profileUrl]);
+  return (
+    <Input
+      id={id}
+      aria-label={`${e.platform} profile URL`}
+      value={url}
+      placeholder="Profile URL"
+      onChange={(ev) => setUrl(ev.target.value)}
+      onBlur={() => saveProfile(e, { profileUrl: url.trim() || undefined })}
+    />
+  );
+}
+
+function CheckedDate({ e, id }: { e: ProfileEntry; id?: string }) {
+  return (
+    <Input
+      id={id}
+      type="date"
+      aria-label={`${e.platform} last checked`}
+      className="px-2 text-xs"
+      value={e.lastVerified ?? ""}
+      onChange={(ev) => saveProfile(e, { lastVerified: ev.target.value || undefined })}
+    />
+  );
+}
+
+/** The columns of the profile grid: the cells are the controls, and they save as you go. Rows are `ROW_H.standard`. */
+function profileColumns(onRemove: (e: ProfileEntry) => void): ColumnDef<ProfileEntry, unknown>[] {
+  const ticks = TICKS.map((t): ColumnDef<ProfileEntry, unknown> => ({
+    id: t.field,
+    header: () => <span title={t.help}>{t.header}</span>,
+    size: COL_W.narrow,
+    enableSorting: false,
+    accessorFn: (e: ProfileEntry) => (e[t.field] ? "yes" : "no"),
+    cell: ({ row }) => (
+      <input
+        type="checkbox"
+        className="h-4 w-4"
+        checked={!!row.original[t.field]}
+        onChange={(ev) => saveProfile(row.original, tickPatch(t.field, ev.target.checked))}
+        aria-label={`${row.original.platform}: ${t.label}`}
+        title={t.help}
+      />
+    ),
+    meta: { label: `${t.header} (${t.label})` } satisfies ColumnMetaRL,
+  }));
+  const [haveIt, backlink, onSite] = ticks;
+  return [
+    {
+      id: "platform",
+      header: "Platform",
+      size: COL_W.text,
+      accessorFn: (e) => e.platform,
+      cell: ({ row }) => (
+        <span className="block truncate font-medium" title={row.original.platform}>
+          {row.original.platform}
+        </span>
+      ),
+      meta: { label: "Platform" } satisfies ColumnMetaRL,
+    },
+    haveIt,
+    {
+      id: "status",
+      header: "Status",
+      size: COL_W.status,
+      enableSorting: false,
+      accessorFn: (e) => PROFILE_STATUS_LABEL[e.status],
+      cell: ({ row }) => <StatusSelect e={row.original} />,
+      meta: { label: "Status" } satisfies ColumnMetaRL,
+    },
+    {
+      id: "url",
+      header: "Profile URL",
+      size: COL_W.primary,
+      enableSorting: false,
+      accessorFn: (e) => e.profileUrl ?? "",
+      cell: ({ row }) => <UrlInput e={row.original} />,
+      meta: { label: "Profile URL" } satisfies ColumnMetaRL,
+    },
+    backlink,
+    onSite,
+    {
+      id: "checked",
+      header: "Checked",
+      size: COL_W.status,
+      enableSorting: false,
+      accessorFn: (e) => e.lastVerified ?? "",
+      cell: ({ row }) => <CheckedDate e={row.original} />,
+      meta: { label: "Checked (the day you last looked)" } satisfies ColumnMetaRL,
+    },
+    {
+      id: "remove",
+      header: "",
+      size: COL_W.narrow,
+      enableSorting: false,
+      accessorFn: () => "",
+      cell: ({ row }) => (
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost"
+          className="text-muted-foreground hover:text-bad"
+          aria-label={`Remove ${row.original.platform}`}
+          title={`Remove ${row.original.platform}`}
+          onClick={() => onRemove(row.original)}
+        >
+          <Trash2 aria-hidden />
+        </Button>
+      ),
+      meta: { exportSkip: true } satisfies ColumnMetaRL,
+    },
+  ];
+}
+
+/** The same rows below 1100 px: one card each, a stack of labelled fields (docs/DESIGN-SYSTEM.md §3.3). */
+function ProfileCards({ rows, onRemove }: { rows: ProfileEntry[]; onRemove: (e: ProfileEntry) => void }) {
+  if (rows.length === 0) return <p className="text-sm text-muted-foreground">No platform matches.</p>;
+  return (
+    <ul className="space-y-2">
+      {rows.map((e, i) => {
+        const prev = i > 0 ? rows[i - 1].belongsTo : undefined;
+        const heading = e.belongsTo !== prev;
+        const n = rows.filter((r) => r.belongsTo === e.belongsTo).length;
+        return (
+          <React.Fragment key={e.id}>
+            {heading && (
+              <li className="px-1 pt-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                {PROFILE_OWNER_LABEL[e.belongsTo]} · {n}
+              </li>
+            )}
+            <li className="space-y-3 rounded-xl border bg-card p-3 shadow-soft">
+              <div className="flex items-center justify-between gap-2">
+                <p className="min-w-0 truncate font-medium" title={e.platform}>
+                  {e.platform}
+                </p>
+                <Button type="button" size="xs" variant="ghost" className="text-muted-foreground hover:text-bad" aria-label={`Remove ${e.platform}`} title={`Remove ${e.platform}`} onClick={() => onRemove(e)}>
+                  <Trash2 aria-hidden />
+                </Button>
+              </div>
+              <Field label="Status">
+                <StatusSelect e={e} />
+              </Field>
+              <Field label="Profile URL">
+                <UrlInput e={e} />
+              </Field>
+              {TICKS.map((t) => (
+                <CheckRow key={t.field} checked={!!e[t.field]} onChange={(v) => saveProfile(e, tickPatch(t.field, v))} label={t.label} />
+              ))}
+              <Field label="Checked">
+                <CheckedDate e={e} />
+              </Field>
+            </li>
+          </React.Fragment>
+        );
+      })}
+    </ul>
+  );
+}
+
 function ProfilesTab({ projectId, entries }: { projectId: string; entries: ProfileEntry[] }) {
-  const [adding, setAdding] = React.useState<ProfileOwner | null>(null);
+  const wide = useMediaQuery(TABLE_MEDIA);
+  const [adding, setAdding] = React.useState(false);
+  const [addGroup, setAddGroup] = React.useState<ProfileOwner>("business");
   const [newName, setNewName] = React.useState("");
+  const [cardSearch, setCardSearch] = React.useState("");
+  const [removing, setRemoving] = React.useState<ProfileEntry | null>(null);
+  const columns = React.useMemo(() => profileColumns(setRemoving), []);
+  // The three groups in a fixed order, rows keeping their own order inside each.
+  const sorted = React.useMemo(() => [...entries].sort((a, b) => ORDER.indexOf(a.belongsTo) - ORDER.indexOf(b.belongsTo)), [entries]);
+  const cardRows = React.useMemo(() => {
+    const q = cardSearch.trim().toLowerCase();
+    return q ? sorted.filter((e) => `${e.platform} ${e.profileUrl ?? ""}`.toLowerCase().includes(q)) : sorted;
+  }, [sorted, cardSearch]);
 
   if (entries.length === 0) {
     return (
@@ -1019,7 +1318,7 @@ function ProfilesTab({ projectId, entries }: { projectId: string; entries: Profi
         description="Seed the default inventory, then fill in URLs as you verify each one."
         action={
           <Button onClick={() => void seedProfiles(projectId)}>
-            <ListChecks className="h-4 w-4" /> Seed {PROFILE_SEED.length} rows
+            <ListChecks aria-hidden /> Seed {PROFILE_SEED.length} rows
           </Button>
         }
       />
@@ -1027,210 +1326,140 @@ function ProfilesTab({ projectId, entries }: { projectId: string; entries: Profi
   }
 
   const live = entries.filter((e) => e.status === "live").length;
+  const never = entries.filter((e) => e.status === "unknown").length;
   // A name that slugs to a row already in this group IS that row. Adding it
   // used to replace the row with a blank one — URL, status and tick gone —
   // so it is refused, and the reason shown while it is still being typed.
   const taken = (name: string, group: ProfileOwner) =>
     !!name.trim() && entries.some((e) => e.id === profileEntryId(projectId, name, group));
+  const isTaken = taken(newName, addGroup);
 
-  return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm text-muted-foreground">
-          <span className="font-semibold text-foreground">{live}</span> of {entries.length} live ·{" "}
-          {entries.filter((e) => e.status === "unknown").length} never checked
-        </p>
-        <Button variant="outline" size="sm" onClick={() => void seedProfiles(projectId)}>
-          <Plus className="h-4 w-4" /> Add missing defaults
-        </Button>
-      </div>
+  function addNow() {
+    const name = newName.trim();
+    if (!name || isTaken) return;
+    void addProfile({
+      id: profileEntryId(projectId, name, addGroup),
+      projectId,
+      platformKey: platformKeyOf(name),
+      platform: name,
+      belongsTo: addGroup,
+      status: "unknown",
+      updatedAt: Date.now(),
+    });
+    // Left open on purpose: these arrive in runs of three or four.
+    setNewName("");
+  }
 
-      {ORDER.map((group) => {
-        const rows = entries.filter((e) => e.belongsTo === group);
-        return (
-          <div key={group} className="overflow-hidden rounded-lg border">
-            <div className="flex items-center justify-between bg-muted/40 px-3 py-2">
-              <h3 className="text-xs font-semibold">{PROFILE_OWNER_LABEL[group]}</h3>
-              <button
-                className="text-xs text-primary hover:underline"
-                onClick={() => setAdding(adding === group ? null : group)}
-              >
-                + add
-              </button>
-            </div>
-            <table className="w-full text-sm">
-              {/* The three checkbox columns ask three different questions, and an
-                  unlabelled tick answers none of them. */}
-              <thead>
-                <tr className="border-b bg-card text-[10px] uppercase tracking-wide text-muted-foreground">
-                  <th className="w-56 px-3 py-1.5 text-left font-medium">Platform</th>
-                  <th
-                    className="w-20 px-1 py-1.5 font-medium"
-                    title="The client controls this profile. A listing can be live without being theirs — that is the one to go claim."
-                  >
-                    Have it
-                  </th>
-                  <th className="w-44 px-3 py-1.5 text-left font-medium">Status</th>
-                  <th className="px-3 py-1.5 text-left font-medium">Profile URL</th>
-                  <th
-                    className="w-24 px-1 py-1.5 font-medium"
-                    title="The profile's bio links back to the client's site — a connection, not just a mention."
-                  >
-                    Links back
-                  </th>
-                  <th
-                    className="w-24 px-1 py-1.5 font-medium"
-                    title="Already listed in the sameAs on the client's live site."
-                  >
-                    In sameAs
-                  </th>
-                  <th className="w-32 px-3 py-1.5 text-left font-medium">Checked</th>
-                  <th className="w-8" />
-                </tr>
-              </thead>
-              <tbody className="divide-y">
-                {rows.map((e) => (
-                  <ProfileRow key={e.id} e={e} />
-                ))}
-                {rows.length === 0 && adding !== group && (
-                  <tr>
-                    <td colSpan={8} className="px-3 py-3 text-xs text-muted-foreground">
-                      Nothing here yet.
-                    </td>
-                  </tr>
-                )}
-                {/* A blank last row, so adding a platform reads like typing into the
-                    next line of a spreadsheet instead of hunting for the header link. */}
-                <tr className="border-t bg-muted/10">
-                  <td colSpan={8} className="px-3 py-1.5">
-                    {adding === group ? (
-                      <div className="flex items-center gap-2">
-                        <Input
-                          autoFocus
-                          value={newName}
-                          placeholder="Platform name"
-                          className="h-8 w-56"
-                          onChange={(e) => setNewName(e.target.value)}
-                          onBlur={() => {
-                            if (!newName.trim()) setAdding(null);
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.key === "Escape") {
-                              setNewName("");
-                              setAdding(null);
-                            }
-                            if (e.key === "Enter" && newName.trim()) {
-                              if (taken(newName, group)) return;
-                              void addProfile({
-                                id: profileEntryId(projectId, newName, group),
-                                projectId,
-                                platformKey: platformKeyOf(newName),
-                                platform: newName.trim(),
-                                belongsTo: group,
-                                status: "unknown",
-                                updatedAt: Date.now(),
-                              });
-                              // Left open on purpose: these arrive in runs of three or four.
-                              setNewName("");
-                            }
-                          }}
-                        />
-                        {taken(newName, group) ? (
-                          <span className="text-xs text-amber-700 dark:text-amber-400">
-                            {newName.trim()} is already in this list — edit that row instead.
-                          </span>
-                        ) : (
-                          <span className="text-xs text-muted-foreground">Enter to add · Esc to close</span>
-                        )}
-                      </div>
-                    ) : (
-                      <button
-                        className="text-xs text-muted-foreground hover:text-foreground"
-                        onClick={() => setAdding(group)}
-                      >
-                        + Add a platform…
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        );
-      })}
-    </div>
+  const actions = (
+    <>
+      <Button variant="outline" onClick={() => setAdding((v) => !v)} aria-expanded={adding}>
+        <Plus aria-hidden /> Add a platform
+      </Button>
+      <Button variant="outline" onClick={() => void seedProfiles(projectId)} title="Adds any of the default platforms this client does not have yet">
+        <ListChecks aria-hidden /> Add missing defaults
+      </Button>
+    </>
   );
-}
-
-function ProfileRow({ e }: { e: ProfileEntry }) {
-  const [url, setUrl] = React.useState(e.profileUrl ?? "");
-  React.useEffect(() => setUrl(e.profileUrl ?? ""), [e.profileUrl]);
-  const save = (p: Partial<ProfileEntry>) => void upsertProfile({ ...e, ...p });
 
   return (
-    <tr className="hover:bg-muted/20">
-      <td className="w-56 px-3 py-2 font-medium">{e.platform}</td>
-      <td className="w-20 px-1 py-2 text-center">
-        <input
-          type="checkbox"
-          checked={!!e.haveIt}
-          onChange={(ev) => save({ haveIt: ev.target.checked })}
-          title="The client controls this profile"
-        />
-      </td>
-      <td className="w-44 px-3 py-2">
-        <select
-          value={e.status}
-          onChange={(ev) => save({ status: ev.target.value as ProfileStatus })}
-          className="h-8 w-full rounded-md border bg-background px-1.5 text-xs"
-        >
-          {(Object.keys(PROFILE_STATUS_LABEL) as ProfileStatus[]).map((s) => (
-            <option key={s} value={s}>{PROFILE_STATUS_LABEL[s]}</option>
-          ))}
-        </select>
-      </td>
-      <td className="px-3 py-2">
-        <Input
-          className="h-8"
-          value={url}
-          placeholder="Profile URL"
-          onChange={(ev) => setUrl(ev.target.value)}
-          onBlur={() => save({ profileUrl: url.trim() || undefined })}
-        />
-      </td>
-      <td className="w-24 px-1 py-2 text-center">
-        <input
-          type="checkbox"
-          checked={!!e.bioLinksToSite}
-          onChange={(ev) => save({ bioLinksToSite: ev.target.checked })}
-          title="The profile's bio links back to the client's site"
-        />
-      </td>
-      <td className="w-24 px-1 py-2 text-center">
-        <input
-          type="checkbox"
-          checked={!!e.inLiveSchemaSameAs}
-          onChange={(ev) => save({ inLiveSchemaSameAs: ev.target.checked })}
-          title="Already present in the live site's schema sameAs"
-        />
-      </td>
-      <td className="w-32 px-3 py-2">
-        <Input
-          type="date"
-          className="h-8"
-          value={e.lastVerified ?? ""}
-          onChange={(ev) => save({ lastVerified: ev.target.value || undefined })}
-        />
-      </td>
-      <td className="w-8 px-1 py-2">
-        <button
-          className="text-muted-foreground hover:text-destructive"
-          title="Remove"
-          onClick={() => void deleteProfile(e.id)}
-        >
-          <Trash2 className="h-3.5 w-3.5" />
-        </button>
-      </td>
-    </tr>
+    <div className="space-y-3">
+      <p className="text-sm text-muted-foreground">
+        <span className="font-semibold text-foreground">{live}</span> of {entries.length} live · {never} never checked
+      </p>
+
+      {adding && (
+        <Card className="p-4">
+          <div className="grid items-end gap-3 sm:grid-cols-[12rem_minmax(0,1fr)_auto]">
+            <Field label="List">
+              <Select className="w-full" value={addGroup} onChange={(e) => setAddGroup(e.target.value as ProfileOwner)}>
+                {ORDER.map((g) => (
+                  <option key={g} value={g}>
+                    {PROFILE_OWNER_LABEL[g]}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field
+              label="Platform name"
+              help={isTaken ? <span className="text-warning">{newName.trim()} is already in this list. Edit that row instead.</span> : "Press Enter to add. Escape closes."}
+            >
+              <Input
+                autoFocus
+                value={newName}
+                placeholder="Platform name"
+                onChange={(e) => setNewName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    setNewName("");
+                    setAdding(false);
+                  }
+                  if (e.key === "Enter") addNow();
+                }}
+              />
+            </Field>
+            <div className="flex gap-2">
+              <Button disabled={!newName.trim() || isTaken} onClick={addNow}>
+                Add
+              </Button>
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  setNewName("");
+                  setAdding(false);
+                }}
+              >
+                Done
+              </Button>
+            </div>
+          </div>
+        </Card>
+      )}
+
+      {wide ? (
+        <TableFrame rows={sorted.length} density="standard" groups={new Set(sorted.map((e) => e.belongsTo)).size}>
+          <DataTable<ProfileEntry>
+            data={sorted}
+            columns={columns}
+            getRowId={(e) => e.id}
+            searchText={(e) => `${e.platform} ${e.profileUrl ?? ""}`}
+            searchPlaceholder="Find a platform…"
+            exportName="ranklens-client-profiles"
+            density="standard"
+            toolbarLeft={actions}
+            groupBy={{ key: (e) => PROFILE_OWNER_LABEL[e.belongsTo], heading: (name, rs) => `${name} · ${rs.length}` }}
+          />
+        </TableFrame>
+      ) : (
+        <div className="space-y-2">
+          <Toolbar left={actions} />
+          <SearchInput value={cardSearch} onChange={setCardSearch} placeholder="Find a platform…" label="Find a platform" className="sm:max-w-none" />
+          <ProfileCards rows={cardRows} onRemove={setRemoving} />
+        </div>
+      )}
+      <p className="text-xs text-muted-foreground">Everything on this tab saves as you change it.</p>
+
+      <Dialog open={!!removing} onOpenChange={(v) => !v && setRemoving(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Remove {removing?.platform}?</DialogTitle>
+            <DialogDescription>It comes off this list, along with its link, status and ticks. This can't be undone.</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setRemoving(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => {
+                if (removing) void deleteProfile(removing.id);
+                setRemoving(null);
+              }}
+            >
+              Remove
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
   );
 }

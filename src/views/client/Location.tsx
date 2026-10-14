@@ -9,15 +9,18 @@ import { Check, Loader2, MapPin, Move, Search } from "lucide-react";
 import type { Project } from "@/lib/db";
 import { db } from "@/lib/db";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { ConfirmCost } from "@/components/ui/confirm-cost";
+import { Field } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { Note } from "@/components/ui/note";
 import { PinMap, type PinMarker } from "@/components/PinMap";
 import { findListing, findListingEstimate, ownListings, type OwnListing } from "@/lib/market/client";
 import { toSerpLocation } from "@/lib/serp/location";
 import { validPoint, type HomePoint } from "@/lib/serp/point";
 import { projectDomain } from "@/lib/projectDomain";
-import { cn } from "@/lib/utils";
-
-const usd = (n: number) => `$${n < 0.01 ? n.toFixed(4) : n.toFixed(2)}`;
-const day = (ms: number) => new Date(ms).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+import { fmtDate, fmtMoney } from "@/lib/ui/format";
+import { ICON } from "@/lib/ui/sizes";
 
 function cityOf(p: Project): string | null {
   const b = p.business;
@@ -32,25 +35,31 @@ export function Location({ project }: { project: Project }) {
     () => ({ domain: projectDomain(project) ?? undefined, names: [...new Set([project.business?.gmbName, project.business?.legalName, project.name].filter((n): n is string => !!n))] }),
     [project],
   );
+  const whoRef = React.useRef(who);
+  whoRef.current = who;
   const [listings, setListings] = React.useState<OwnListing[] | null>(null);
   const [error, setError] = React.useState("");
   const [busy, setBusy] = React.useState(false);
   const [moving, setMoving] = React.useState<{ lat: number; lng: number } | null>(null);
   const [picking, setPicking] = React.useState(false);
   const [findCost, setFindCost] = React.useState<number | null>(null);
+  const [findFailed, setFindFailed] = React.useState(false);
   const [manual, setManual] = React.useState({ lat: "", lng: "" });
 
-  const load = React.useCallback(async () => {
-    try {
-      setListings(await ownListings(project.id, who));
-    } catch (e) {
-      setListings([]);
-      setError(e instanceof Error ? e.message : String(e));
-    }
-  }, [project.id, who]);
+  // The stored map checks for this client. A slower answer for a client you have already left is ignored.
   React.useEffect(() => {
-    void load();
-  }, [load]);
+    let alive = true;
+    ownListings(project.id, who)
+      .then((l) => alive && setListings(l))
+      .catch(() => {
+        if (!alive) return;
+        setListings([]);
+        setError("Couldn't read the stored map checks. Reload to try again.");
+      });
+    return () => {
+      alive = false;
+    };
+  }, [project.id, who]);
 
   async function save(next: HomePoint | undefined) {
     setBusy(true);
@@ -59,8 +68,8 @@ export function Location({ project }: { project: Project }) {
       await db.project.update(project.id, { homePoint: next, updatedAt: Date.now() });
       setMoving(null);
       setPicking(false);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+    } catch {
+      setError("Couldn't save the pin. Try again.");
     } finally {
       setBusy(false);
     }
@@ -71,28 +80,18 @@ export function Location({ project }: { project: Project }) {
   const suggestion = home ?? (listings && listings[0] ? fromListing(listings[0]) : null);
   const confirmed = !!home?.confirmedAt;
 
-  async function askFind() {
-    setError("");
-    const loc = city ? toSerpLocation(city) : null;
-    if (!loc) return setError("Add the shop's city and state under Business first: the search needs them.");
-    try {
-      setFindCost(await findListingEstimate(project.id, who, `${who.names[0]} ${project.business?.addressLocality ?? ""}`.trim(), loc.locationName));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    }
-  }
+  const loc = city ? toSerpLocation(city) : null;
+  const findQuery = `${who.names[0]} ${project.business?.addressLocality ?? ""}`.trim();
   async function doFind() {
-    const loc = city ? toSerpLocation(city) : null;
     if (!loc) return;
     setBusy(true);
     setError("");
     try {
-      const r = await findListing(project.id, who, `${who.names[0]} ${project.business?.addressLocality ?? ""}`.trim(), loc.locationName);
+      const r = await findListing(project.id, who, findQuery, loc.locationName);
       setListings(r.listings);
-      setFindCost(null);
       if (!r.listings.length) setError(`Google Maps returned ${r.businesses} businesses and none looked like this one. Place the pin by hand below.`);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+    } catch {
+      setError("Couldn't look for the listing. Try again in a minute.");
     } finally {
       setBusy(false);
     }
@@ -103,22 +102,34 @@ export function Location({ project }: { project: Project }) {
   if (center) markers.push({ id: "shop", lat: center.lat, lng: center.lng, label: suggestion?.title ?? "Shop", kind: "shop", draggable: !!moving });
   if (picking) for (const l of listings ?? []) markers.push({ id: `l:${l.cid ?? l.placeId ?? l.title}`, lat: l.lat, lng: l.lng, label: l.title, kind: "other" });
 
+  // The price of looking for the listing is worked out when the button appears (a free preview), so the button can say it.
+  const wantsFind = listings !== null && !center && !!loc;
+  const locName = loc?.locationName ?? "";
+  React.useEffect(() => {
+    if (!wantsFind) return;
+    let alive = true;
+    setFindCost(null);
+    setFindFailed(false);
+    findListingEstimate(project.id, whoRef.current, findQuery, locName)
+      .then((c) => alive && setFindCost(c))
+      .catch(() => alive && setFindFailed(true));
+    return () => {
+      alive = false;
+    };
+  }, [wantsFind, project.id, findQuery, locName]);
+
   return (
-    <section className="space-y-3 rounded-xl border bg-card p-4 shadow-soft">
+    <Card className="space-y-3 p-4">
       <div>
-        <h3 className="flex items-center gap-1.5 font-semibold leading-tight">
-          <MapPin className="h-4 w-4" aria-hidden /> Where rankings are checked from
+        <h3 className="flex items-center gap-2 text-sm font-semibold">
+          <MapPin className={ICON.card} aria-hidden /> Where rankings are checked from
         </h3>
         <p className="mt-0.5 text-xs text-muted-foreground">
           Google shows different results a mile apart. The shop's pin makes every check run from the shop itself instead of the middle of {city ?? "the city"}.
         </p>
       </div>
 
-      {!confirmed && (
-        <div role="status" className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100">
-          Rankings are checked from the middle of {city ?? "the city"}. Confirm your shop's pin for exact results.
-        </div>
-      )}
+      {!confirmed && <Note tone="warning">Rankings are checked from the middle of {city ?? "the city"}. Confirm your shop's pin for exact results.</Note>}
 
       {center ? (
         <>
@@ -138,7 +149,7 @@ export function Location({ project }: { project: Project }) {
             {suggestion?.address && <div className="text-muted-foreground">{suggestion.address}</div>}
             <div className="text-xs text-muted-foreground">
               {confirmed
-                ? `Confirmed ${day(home!.confirmedAt!)}${home!.source === "gbp" ? " · from your Google listing" : " · placed by hand"}.`
+                ? `Confirmed ${fmtDate(home!.confirmedAt!)}${home!.source === "gbp" ? " · from your Google listing" : " · placed by hand"}.`
                 : home
                   ? "Suggested, not confirmed yet."
                   : "Found from your Google listing."}
@@ -149,10 +160,10 @@ export function Location({ project }: { project: Project }) {
           <div className="flex flex-wrap items-center gap-2">
             {moving ? (
               <>
-                <Button size="sm" disabled={busy} onClick={() => void save({ ...(home ?? suggestion!), ...moving, source: "manual", confirmedAt: undefined })}>
+                <Button disabled={busy} onClick={() => void save({ ...(home ?? suggestion!), ...moving, source: "manual", confirmedAt: undefined })}>
                   Save this position
                 </Button>
-                <Button size="sm" variant="ghost" onClick={() => setMoving(null)}>
+                <Button variant="ghost" onClick={() => setMoving(null)}>
                   Cancel
                 </Button>
                 <span className="text-xs text-muted-foreground">You'll confirm it after saving.</span>
@@ -160,20 +171,20 @@ export function Location({ project }: { project: Project }) {
             ) : (
               <>
                 {!confirmed && suggestion && (
-                  <Button size="sm" disabled={busy} onClick={() => void save({ ...suggestion, confirmedAt: Date.now() })}>
-                    <Check className="mr-1 h-4 w-4" aria-hidden /> Confirm this is the shop
+                  <Button disabled={busy} onClick={() => void save({ ...suggestion, confirmedAt: Date.now() })}>
+                    <Check aria-hidden /> Confirm this is the shop
                   </Button>
                 )}
-                <Button size="sm" variant="outline" disabled={busy} onClick={() => setMoving({ lat: center.lat, lng: center.lng })}>
-                  <Move className="mr-1 h-4 w-4" aria-hidden /> Move pin
+                <Button variant="outline" disabled={busy} onClick={() => setMoving({ lat: center.lat, lng: center.lng })}>
+                  <Move aria-hidden /> Move pin
                 </Button>
                 {(listings?.length ?? 0) > 0 && (
-                  <Button size="sm" variant="outline" disabled={busy} onClick={() => setPicking((v) => !v)}>
+                  <Button variant="outline" disabled={busy} onClick={() => setPicking((v) => !v)}>
                     Use another listing
                   </Button>
                 )}
                 {home && (
-                  <Button size="sm" variant="ghost" disabled={busy} onClick={() => void save(undefined)}>
+                  <Button variant="ghost" disabled={busy} onClick={() => void save(undefined)}>
                     Stop using this pin
                   </Button>
                 )}
@@ -190,26 +201,28 @@ export function Location({ project }: { project: Project }) {
           </p>
           {listings !== null && (
             <div className="flex flex-wrap items-center gap-2">
-              {findCost === null ? (
-                <Button size="sm" variant="outline" disabled={busy} onClick={() => void askFind()}>
-                  <Search className="mr-1 h-4 w-4" aria-hidden /> Find my listing
-                </Button>
-              ) : (
+              {!loc ? (
                 <>
-                  <span className="text-sm">One Google Maps check, about {usd(findCost)}.</span>
-                  <Button size="sm" disabled={busy} onClick={() => void doFind()}>
-                    {busy && <Loader2 className="mr-1 h-4 w-4 animate-spin" aria-hidden />} Yes, look for it ({usd(findCost)})
+                  <Button variant="outline" disabled>
+                    <Search aria-hidden /> Find my listing
                   </Button>
-                  <Button size="sm" variant="ghost" onClick={() => setFindCost(null)}>
-                    Cancel
-                  </Button>
+                  <span className="text-xs text-muted-foreground">Add the shop's city and state under Business first: the search needs them.</span>
                 </>
+              ) : findCost !== null ? (
+                <>
+                  <ConfirmCost variant="outline" icon={<Search aria-hidden />} label="Find my listing" cost={`about ${fmtMoney(findCost)}`} busy={busy} onConfirm={doFind} />
+                  <span className="text-xs text-muted-foreground">One Google Maps check.</span>
+                </>
+              ) : (
+                <Button variant="outline" disabled>
+                  {findFailed ? <Search aria-hidden /> : <Loader2 className="animate-spin" aria-hidden />} Find my listing
+                  {findFailed ? "" : " · working out the cost…"}
+                </Button>
               )}
             </div>
           )}
           {project.business?.latitude != null && project.business?.longitude != null && (
             <Button
-              size="sm"
               variant="outline"
               disabled={busy}
               onClick={() => {
@@ -220,35 +233,29 @@ export function Location({ project }: { project: Project }) {
               Use the coordinates saved under Business
             </Button>
           )}
-          <div className="flex flex-wrap items-end gap-2 text-sm">
-            <label className="flex flex-col gap-0.5 text-xs text-muted-foreground">
-              Latitude
-              <input value={manual.lat} onChange={(e) => setManual((m) => ({ ...m, lat: e.target.value }))} inputMode="decimal" placeholder="26.1420" className="h-8 w-28 rounded-md border bg-background px-2 text-sm text-foreground" />
-            </label>
-            <label className="flex flex-col gap-0.5 text-xs text-muted-foreground">
-              Longitude
-              <input value={manual.lng} onChange={(e) => setManual((m) => ({ ...m, lng: e.target.value }))} inputMode="decimal" placeholder="-81.7948" className="h-8 w-28 rounded-md border bg-background px-2 text-sm text-foreground" />
-            </label>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={busy || !validPoint(manual.lat, manual.lng)}
-              onClick={() => {
-                const pt = validPoint(manual.lat, manual.lng);
-                if (pt) void save({ ...pt, source: "manual" });
-              }}
-            >
-              Place the pin
-            </Button>
+          <div className="grid max-w-md gap-3 sm:grid-cols-2">
+            <Field label="Latitude">
+              <Input value={manual.lat} onChange={(e) => setManual((m) => ({ ...m, lat: e.target.value }))} inputMode="decimal" placeholder="26.1420" />
+            </Field>
+            <Field label="Longitude">
+              <Input value={manual.lng} onChange={(e) => setManual((m) => ({ ...m, lng: e.target.value }))} inputMode="decimal" placeholder="-81.7948" />
+            </Field>
           </div>
+          <Button
+            variant="outline"
+            disabled={busy || !validPoint(manual.lat, manual.lng)}
+            onClick={() => {
+              const pt = validPoint(manual.lat, manual.lng);
+              if (pt) void save({ ...pt, source: "manual" });
+            }}
+          >
+            Place the pin
+          </Button>
         </div>
       )}
 
-      {error && (
-        <p role="alert" className={cn("text-sm text-destructive")}>
-          {error}
-        </p>
-      )}
-    </section>
+      {findFailed && !center && listings !== null && <Note tone="warning">Couldn't work out the price of the search. Reload to try again.</Note>}
+      {error && <Note tone="bad">{error}</Note>}
+    </Card>
   );
 }
