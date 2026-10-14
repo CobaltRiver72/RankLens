@@ -33,6 +33,20 @@
     --ring: 243 75% 59%;
 
     --radius: 0.75rem;
+
+    /* Meaning colours (docs/DESIGN-SYSTEM.md §1.1). Each has a text colour and a soft background; a chip, a delta or a row
+       tint takes both from here, so a status reads the same on every page. Light values: the app has no dark theme yet. */
+    --good: 161 94% 30%;
+    --good-soft: 152 81% 96%;
+    --warning: 32 95% 44%;
+    --warning-soft: 48 100% 96%;
+    --bad: 0 74% 42%;
+    --bad-soft: 0 86% 97%;
+    --info: 224 76% 48%;
+    --info-soft: 214 100% 97%;
+    /* The ✦ Claude mark and the ★ main-keyword star. */
+    --claude: 258 90% 66%;
+    --main: 38 92% 50%;
   }
 }
 

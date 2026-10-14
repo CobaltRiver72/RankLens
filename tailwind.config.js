@@ -46,6 +46,13 @@ export default {
           DEFAULT: "hsl(var(--card))",
           foreground: "hsl(var(--card-foreground))",
         },
+        // Meaning colours: text + soft background (docs/DESIGN-SYSTEM.md §1.1)
+        good: { DEFAULT: "hsl(var(--good))", soft: "hsl(var(--good-soft))" },
+        warning: { DEFAULT: "hsl(var(--warning))", soft: "hsl(var(--warning-soft))" },
+        bad: { DEFAULT: "hsl(var(--bad))", soft: "hsl(var(--bad-soft))" },
+        info: { DEFAULT: "hsl(var(--info))", soft: "hsl(var(--info-soft))" },
+        claude: "hsl(var(--claude))",
+        main: "hsl(var(--main))",
         // Position color bands
         pos: {
           top: "hsl(142 71% 45%)", // green <=3
