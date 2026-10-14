@@ -18,6 +18,11 @@ import type { ObservedQuota } from "@/lib/marketplace/linkDetective";
 import { PRICING_CHUNK_SIZE } from "@/lib/marketplace/importRun";
 import { TagPicker } from "@/views/marketplace/TagPicker";
 import { Button } from "@/components/ui/button";
+import { CheckRow } from "@/components/ui/field";
+import { ConfirmCost } from "@/components/ui/confirm-cost";
+import { Note } from "@/components/ui/note";
+import { StatCard } from "@/components/ui/stat-card";
+import { fmtAgo } from "@/lib/ui/format";
 import { fmtInt } from "@/lib/utils";
 import {
   Dialog,
@@ -28,7 +33,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 
-/** Above this many domains, the Run button stops being a normal button. */
+/** Above this many domains, the Run button asks for a tick first. */
 const EXPENSIVE_QUOTA = 1000;
 
 export interface ImportConfirmValues {
@@ -37,25 +42,17 @@ export interface ImportConfirmValues {
   includeAlreadyAsked: boolean;
 }
 
+const lookups = (n: number) => `${fmtInt(n)} ${n === 1 ? "lookup" : "lookups"}`;
+
 function Row({ label, value, hint }: { label: string; value: React.ReactNode; hint?: string }) {
   return (
-    <div className="flex items-baseline justify-between gap-4 py-1">
-      <span className="min-w-0 text-xs text-muted-foreground" title={hint}>
+    <div className="flex items-baseline justify-between gap-4 py-1.5 text-sm">
+      <span className="min-w-0 text-muted-foreground" title={hint}>
         {label}
       </span>
-      <span className="shrink-0 text-sm tabular-nums">{value}</span>
+      <span className="shrink-0 tabular-nums">{value}</span>
     </div>
   );
-}
-
-function relativeTime(ms: number): string {
-  const mins = Math.round((Date.now() - ms) / 60_000);
-  if (mins < 1) return "just now";
-  if (mins < 60) return `${mins} minute${mins === 1 ? "" : "s"} ago`;
-  const hours = Math.round(mins / 60);
-  if (hours < 24) return `${hours} hour${hours === 1 ? "" : "s"} ago`;
-  const days = Math.round(hours / 24);
-  return `${days} day${days === 1 ? "" : "s"} ago`;
 }
 
 /**
@@ -167,27 +164,31 @@ export function ImportConfirmDialog({
     directKind === "retry"
       ? "Retry failed domains"
       : directKind === "refresh"
-        ? "Refresh from LinkDetective"
+        ? "Refresh prices"
         : directKind === "lookup"
-          ? "Look up domains on LinkDetective"
+          ? "Look up domains"
           : "Import referring domains";
+
+  // One line for the number that matters: what this uses, out of what is left.
+  const costMeta = quota
+    ? `${fmtInt(quota.quota.remaining)} left of ${fmtInt(quota.quota.limit)} this ${quota.quota.period}${
+        cost > 0 && !overdraws ? ` · about ${fmtInt(quota.quota.remaining - cost)} after` : ""
+      } · seen ${fmtAgo(quota.observedAt)}`
+    : "How many are left is not known yet";
 
   return (
     <Dialog open={open} onOpenChange={busy ? () => {} : onOpenChange}>
-      <DialogContent
-        className={"max-w-xl " + (expensive ? "border-2 border-amber-400" : "")}
-        onEscapeKeyDown={(e) => busy && e.preventDefault()}
-      >
+      <DialogContent className="max-w-xl" onEscapeKeyDown={(e) => busy && e.preventDefault()}>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            {expensive && <AlertTriangle className="h-4 w-4 text-amber-600" aria-hidden="true" />}
+            {expensive && <AlertTriangle className="h-4 w-4 text-warning" aria-hidden="true" />}
             {title}
           </DialogTitle>
           <DialogDescription className="break-all">
             {directKind === "retry"
-              ? "These domains had no answer in a previous run. Retrying sends them to LinkDetective again."
+              ? "These domains had no answer in an earlier run. Retrying asks LinkDetective again."
               : directKind === "refresh"
-                ? "The vendors shown in the table below — search and filters applied — that still need an answer."
+                ? "The vendors in the table that still need an answer."
                 : directKind === "lookup"
                   ? "The domains you pasted that still need an answer."
                   : filename}
@@ -200,158 +201,84 @@ export function ImportConfirmDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="max-h-[60vh] space-y-3 overflow-auto scrollbar-thin pr-1">
-          {/* The cost, as the largest thing in the dialog when it's large. */}
-          <div className={"rounded-lg border px-3 py-2 " + (expensive ? "border-amber-300 bg-amber-50" : "bg-muted/30")}>
-            <div className="text-xs text-muted-foreground">LinkDetective quota this run will spend</div>
-            <div className={"tabular-nums font-semibold " + (expensive ? "text-3xl text-amber-800" : "text-xl")}>
-              {fmtInt(cost)} <span className="text-sm font-normal">domain{cost === 1 ? "" : "s"}</span>
-            </div>
-            {cost > 0 && (
-              <>
-                <div className="mt-0.5 text-[11px] text-muted-foreground">
-                  {fmtInt(plan.upstreamCalls)} LinkDetective call{plan.upstreamCalls === 1 ? "" : "s"} of{" "}
-                  {PRICING_CHUNK_SIZE} · {durationRange(plan.upstreamCalls)}. Quota is billed per DOMAIN, so the call
-                  count is throughput, not cost.
-                </div>
-                {/* Both mitigations, stated BEFORE the commitment rather than
-                    discovered after it. durationRange exists because someone who
-                    doesn't expect 40 minutes closes the tab — and telling them
-                    the duration without telling them that's survivable is how
-                    they decide not to start at all. */}
-                <div className="mt-1 text-[11px] text-muted-foreground">
-                  You can stop after any batch, and everything already answered is saved and resumable — including if
-                  the tab is closed or the browser crashes mid-run.
-                </div>
-              </>
-            )}
-            {cost === 0 && (
-              <div className="mt-0.5 text-[11px] text-muted-foreground">
-                Nothing will be sent to LinkDetective. Metrics and tags only — free.
-              </div>
-            )}
-          </div>
+        <div className="space-y-3">
+          {/* The one fact that matters, first: what this run uses, out of what is left. */}
+          <StatCard
+            label="Lookups this run will use"
+            value={fmtInt(cost)}
+            meta={costMeta}
+            title={costMeta}
+            tone={expensive ? "warning" : "neutral"}
+          />
 
-          {/* Quota, or an honest admission that we don't know it. */}
-          <div className="rounded-lg border bg-card px-3 py-2 text-xs">
-            {quota ? (
-              <>
-                Last seen <span className="font-medium tabular-nums">{fmtInt(quota.quota.remaining)}</span> remaining of{" "}
-                <span className="tabular-nums">{fmtInt(quota.quota.limit)}</span> this {quota.quota.period}, observed{" "}
-                {relativeTime(quota.observedAt)}.{" "}
-                {cost > 0 && (
-                  <>
-                    After this run: <span className="tabular-nums">~{fmtInt(quota.quota.remaining - cost)}</span> remaining.
-                  </>
-                )}
-                {overdraws && (
-                  <div className="mt-1 font-medium text-amber-800">
-                    That is more than the quota last seen remaining.{" "}
-                    {directMode
-                      ? "Tick the acknowledgement below to run it anyway — batches past the limit will simply fail, and everything answered before that is kept."
-                      : '"Skip pricing lookups" has been switched on for you. Uncheck it deliberately if you believe the figure above is out of date.'}
-                  </div>
-                )}
-              </>
-            ) : (
-              <>
-                No LinkDetective quota figure has ever been observed in this browser — remaining quota is{" "}
-                <span className="font-medium">unknown</span>. This run will send {fmtInt(cost)} domain
-                {cost === 1 ? "" : "s"}.
-              </>
-            )}
-          </div>
+          {cost > 0 ? (
+            <p className="text-xs text-muted-foreground">
+              {fmtInt(plan.upstreamCalls)} {plan.upstreamCalls === 1 ? "batch" : "batches"} of {PRICING_CHUNK_SIZE}, {durationRange(plan.upstreamCalls)}. You can stop after any batch.
+              Everything already answered is saved and can be resumed, even if the tab is closed.
+            </p>
+          ) : (
+            <p className="text-xs text-muted-foreground">Nothing will be sent to LinkDetective. DR, traffic and tags only, so it is free.</p>
+          )}
+
+          {overdraws && (
+            <Note tone="warning">
+              That is more than the lookups last seen left.{" "}
+              {directMode
+                ? "Tick the box below to run it anyway. Batches past the limit will fail, and everything answered before that is kept."
+                : "Pricing lookups are switched off for you. Untick that only if you think the figure is out of date."}
+            </Note>
+          )}
 
           {directMode && skippedAlreadyKnown > 0 && (
-            <div className="rounded-lg border bg-card px-3 py-2 text-xs text-muted-foreground">
-              <span className="font-medium tabular-nums text-foreground">{fmtInt(skippedAlreadyKnown)}</span> domain
-              {skippedAlreadyKnown === 1 ? " was" : "s were"} left out — already priced, already answered by
-              LinkDetective, or rejected. They cost nothing. "Force re-check" in the toolbar includes the priced and
-              answered ones; rejected vendors are never re-priced.
-            </div>
+            <p className="text-xs text-muted-foreground">
+              <span className="font-medium tabular-nums text-foreground">{fmtInt(skippedAlreadyKnown)}</span> {skippedAlreadyKnown === 1 ? "domain was" : "domains were"} left out: already priced,
+              already answered, or rejected. They cost nothing. Tick "Include domains already priced or answered" before you refresh to ask about those again; rejected ones are never priced again.
+            </p>
           )}
 
           {!directMode && (
-            <div className="rounded-lg border bg-card px-3 py-2">
-              <Row label="Rows in file" value={fmtInt(plan.totalRows)} />
+            <div className="divide-y rounded-lg border px-3">
+              <Row label="Rows in the file" value={fmtInt(plan.totalRows)} />
               <Row
-                label="Unusable rows (no domain-shaped value)"
-                value={fmtInt(plan.unusableRows)}
-                hint="Ahrefs ref-domains exports are essentially always domain-shaped, so this is normally 0."
-              />
-              <Row label="Duplicate rows in file (collapsed)" value={fmtInt(plan.duplicateRows)} />
-              <div className="my-1.5 border-t" />
-              <Row
-                label="Already a vendor, has pricing — metrics + tags only"
+                label="Already a vendor with a price: DR, traffic and tags only"
                 value={fmtInt(plan.bucketPricedExisting.length)}
-                hint="Never re-priced: we already have a price on file for these."
+                hint="Never priced again: there is already a price on file for these."
               />
-              <Row
-                label="Already a vendor, no pricing, never asked — will be priced"
-                value={fmtInt(plan.bucketUnpricedNeverAsked.length)}
-              />
-              <Row label="Not in the marketplace — added, then priced" value={fmtInt(plan.bucketNew.length)} />
-              {plan.bucketUnpricedAlreadyAsked.length > 0 && (
-                <label className="mt-1.5 flex items-start gap-2 rounded border border-dashed px-2 py-1.5 text-xs">
-                  <input
-                    type="checkbox"
-                    checked={values.includeAlreadyAsked}
-                    disabled={busy || values.skipPricing}
-                    onChange={(e) => onValuesChange({ ...values, includeAlreadyAsked: e.target.checked })}
-                    className="mt-0.5 h-3.5 w-3.5 shrink-0 rounded border-input"
-                  />
-                  <span>
-                    Also re-ask LinkDetective about{" "}
-                    <span className="font-medium tabular-nums">{fmtInt(plan.bucketUnpricedAlreadyAsked.length)}</span>{" "}
-                    domain{plan.bucketUnpricedAlreadyAsked.length === 1 ? "" : "s"} it previously had no pricing for
-                    <span className="text-muted-foreground">
-                      {" "}
-                      (+{fmtInt(plan.bucketUnpricedAlreadyAsked.length)} quota)
-                    </span>
-                    . Off by default — these were already asked and answered. Prices do appear over time, so it's worth
-                    doing occasionally, just not by accident.
-                  </span>
-                </label>
-              )}
-              {plan.newRowCount > 0 && (
-                <p className="mt-2 text-[11px] text-muted-foreground">
-                  This adds <span className="tabular-nums">{fmtInt(plan.newRowCount)}</span> rows — marketplace{" "}
-                  <span className="tabular-nums">{fmtInt(existingVendorCount)}</span> →{" "}
-                  <span className="tabular-nums">{fmtInt(existingVendorCount + plan.newRowCount)}</span>. Free in quota,
-                  but permanent: every later save mirrors a bigger snapshot, and search runs over more rows.
-                </p>
-              )}
+              <Row label="Already a vendor, no price, never asked: will be priced" value={fmtInt(plan.bucketUnpricedNeverAsked.length)} />
+              <Row label="Not a vendor yet: added, then priced" value={fmtInt(plan.bucketNew.length)} />
             </div>
           )}
 
-          {/* The free path, prominent, default off. Hidden in directMode: for a
-              retry / refresh / lookup the lookup IS the operation, so "skip it"
-              is just Cancel with extra steps — and letting the overdraw guard
-              tick it made Run a silent no-op. */}
+          {!directMode && plan.bucketUnpricedAlreadyAsked.length > 0 && (
+            <CheckRow
+              checked={values.includeAlreadyAsked}
+              disabled={busy || values.skipPricing}
+              onChange={(v) => onValuesChange({ ...values, includeAlreadyAsked: v })}
+              label={
+                <>
+                  Ask again about <span className="font-medium tabular-nums">{fmtInt(plan.bucketUnpricedAlreadyAsked.length)}</span> domain
+                  {plan.bucketUnpricedAlreadyAsked.length === 1 ? "" : "s"} that had no price last time
+                </>
+              }
+              help={`${lookups(plan.bucketUnpricedAlreadyAsked.length)} more. Off by default. Prices do turn up over time, so do it now and then, not by accident.`}
+            />
+          )}
+
+          {/* The free path, default off. Hidden in directMode: for a retry / refresh / lookup the lookup IS the operation, so "skip it" is
+              just Cancel with extra steps — and letting the overdraw guard tick it made Run a silent no-op. */}
           {!directMode && (
-            <label className="flex items-start gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-sm">
-              <input
-                type="checkbox"
-                checked={values.skipPricing}
-                disabled={busy}
-                onChange={(e) => onValuesChange({ ...values, skipPricing: e.target.checked })}
-                className="mt-0.5 h-4 w-4 shrink-0 rounded border-input"
-              />
-              <span>
-                <span className="font-medium">Skip pricing lookups — import metrics and tags only</span>
-                <span className="block text-xs text-muted-foreground">
-                  Costs nothing. Every domain still gets its DR/Traffic and tags; price them later with "Refresh from
-                  LinkDetective" on the Needs data tab, which asks only about vendors never looked up.
-                </span>
-              </span>
-            </label>
+            <CheckRow
+              checked={values.skipPricing}
+              disabled={busy}
+              onChange={(v) => onValuesChange({ ...values, skipPricing: v })}
+              label="Skip pricing lookups: import DR, traffic and tags only"
+              help="Costs nothing. Price them later with Refresh prices on the Needs data tab, which only asks about vendors never looked up."
+            />
           )}
 
           {!directMode && (
-            <div className="rounded-lg border bg-card px-3 py-2">
-              <div className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                Tags to apply to every vendor this import touches
-              </div>
+            <div className="space-y-2">
+              <div className="text-sm font-medium">Tags for every vendor this import touches</div>
               <TagPicker
                 value={values.tags}
                 onChange={(tags) => onValuesChange({ ...values, tags })}
@@ -360,40 +287,42 @@ export function ImportConfirmDialog({
               />
             </div>
           )}
-        </div>
 
-        {/* The acknowledgement lives OUTSIDE the max-h-[60vh] scroller, pinned
-            beside Run. Inside it, it was the last child of a region that a
-            25,000-domain plan reliably overflows — so the only case that raises
-            the checkbox is the one case it was scrolled off-screen for, leaving a
-            greyed-out "Run — spend 24,981 quota" and no visible reason. A
-            correct guardrail nobody can find reads as a broken dialog. */}
-        {expensive && (
-          <label className="flex items-start gap-2 rounded-lg border-2 border-amber-400 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-            <input
-              type="checkbox"
-              checked={acknowledged}
-              disabled={busy}
-              onChange={(e) => setAcknowledged(e.target.checked)}
-              className="mt-0.5 h-4 w-4 shrink-0 rounded border-amber-400"
-            />
-            <span className="font-medium">
-              I understand this spends {fmtInt(cost)} LinkDetective quota
-              {overdraws && observedRemaining != null && (
-                <span className="block font-normal">
-                  — more than the {fmtInt(observedRemaining)} last seen remaining.
-                </span>
+          {!directMode && (plan.unusableRows > 0 || plan.duplicateRows > 0 || plan.newRowCount > 0) && (
+            <details className="text-sm">
+              <summary className="cursor-pointer text-muted-foreground">Details</summary>
+              <div className="mt-1 divide-y">
+                <Row label="Rows with no domain" value={fmtInt(plan.unusableRows)} hint="An Ahrefs referring-domains export is almost always all domains, so this is normally 0." />
+                <Row label="Repeated rows (combined)" value={fmtInt(plan.duplicateRows)} />
+              </div>
+              {plan.newRowCount > 0 && (
+                <p className="mt-2 text-xs text-muted-foreground">
+                  This adds <span className="tabular-nums">{fmtInt(plan.newRowCount)}</span> vendors, from <span className="tabular-nums">{fmtInt(existingVendorCount)}</span> to{" "}
+                  <span className="tabular-nums">{fmtInt(existingVendorCount + plan.newRowCount)}</span>. That is free in lookups, but permanent: the list gets bigger to save and to search.
+                </p>
               )}
-            </span>
-          </label>
-        )}
+            </details>
+          )}
+
+          {/* The tick sits above Run, outside any scroller, so the one case that needs it (a very large run) can never hide it. */}
+          {expensive && (
+            <Note tone="warning">
+              <CheckRow
+                checked={acknowledged}
+                disabled={busy}
+                onChange={setAcknowledged}
+                label={<span className="font-medium">I understand this uses {lookups(cost)}</span>}
+                help={overdraws && observedRemaining != null ? `That is more than the ${fmtInt(observedRemaining)} last seen left.` : undefined}
+              />
+            </Note>
+          )}
+        </div>
 
         <DialogFooter className="items-center">
           {needsAck && (
             // Disabled buttons are out of the tab order, so there is nothing to
-            // focus that could carry the reason — it has to be adjacent text,
-            // wired with aria-describedby so a screen reader gets it too.
-            <span id={hintId} className="mr-auto text-xs text-amber-800">
+            // focus that could carry the reason — it has to be adjacent text.
+            <span id={hintId} className="mr-auto text-xs text-warning">
               Tick the box above to enable Run.
             </span>
           )}
@@ -402,16 +331,14 @@ export function ImportConfirmDialog({
           <Button variant="ghost" autoFocus disabled={busy} onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button
-            variant={expensive ? "outline" : "default"}
-            className={expensive ? "border-amber-500 bg-amber-100 text-amber-900 hover:bg-amber-200" : ""}
-            disabled={runDisabled}
-            aria-describedby={needsAck ? hintId : undefined}
-            onClick={onRun}
-          >
-            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
-            {cost === 0 ? "Run — no quota spent" : `Run — spend ${fmtInt(cost)} quota`}
-          </Button>
+          {cost === 0 ? (
+            <Button disabled={runDisabled} onClick={onRun}>
+              {busy ? <Loader2 className="animate-spin" aria-hidden /> : <Play aria-hidden />}
+              Run · nothing spent
+            </Button>
+          ) : (
+            <ConfirmCost label="Run" cost={lookups(cost)} icon={<Play aria-hidden />} busy={busy} disabled={runDisabled} onConfirm={onRun} />
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>

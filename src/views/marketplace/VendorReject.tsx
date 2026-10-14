@@ -17,7 +17,7 @@
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
-import { ThumbsDown } from "lucide-react";
+import { ThumbsDown, TriangleAlert } from "lucide-react";
 import { db } from "@/lib/db";
 import type { LinkVendor, VendorStatus } from "@/lib/marketplace/types";
 import { VENDOR_STATUS_LABEL, vendorIsRejected } from "@/lib/marketplace/types";
@@ -96,7 +96,6 @@ export function VendorRejectButton({ vendor: row, className }: { vendor: LinkVen
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setSaveError(msg);
-      console.error("VendorRejectButton: failed to write status", vendor.domain, err);
     }
   }
 
@@ -111,21 +110,19 @@ export function VendorRejectButton({ vendor: row, className }: { vendor: LinkVen
         // Matches the star's 32x32 in a 44px row — over the 24px WCAG 2.5.8
         // floor, and enough of the cell that a near-miss doesn't hit the row
         // and throw up the modal sheet mid-triage.
-        "inline-flex h-8 w-8 items-center justify-center rounded transition-colors",
+        "inline-flex h-8 w-8 items-center justify-center rounded-md transition-colors",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         saveError
-          ? "text-destructive"
+          ? "text-bad"
           : rejected
-            ? // Filled + red-600 (4.5:1 on card) rather than a hue-only shift:
-              // the earlier UX review found several sub-3:1 states in this
-              // codebase where the "on" state read fainter than "off". The
-              // fill is the state; the colour only reinforces it.
-              "text-red-600 hover:text-red-700"
-            : "text-muted-foreground hover:text-red-600",
+            ? // Filled rather than a hue-only shift: the fill is the state; the colour only reinforces it.
+              "text-bad"
+            : "text-muted-foreground hover:text-bad",
         className,
       )}
     >
-      <ThumbsDown className={cn("h-4 w-4", rejected && "fill-current")} aria-hidden="true" />
+      {/* A failed save is a different SHAPE too (a warning triangle), not only a different colour. */}
+      {saveError ? <TriangleAlert className="h-4 w-4" aria-hidden="true" /> : <ThumbsDown className={cn("h-4 w-4", rejected && "fill-current")} aria-hidden="true" />}
     </button>
   );
 }

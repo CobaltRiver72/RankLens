@@ -12,7 +12,7 @@
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
-import { Star, StarOff } from "lucide-react";
+import { Star, StarOff, TriangleAlert } from "lucide-react";
 import { db } from "@/lib/db";
 import type { LinkVendor, VendorStatus } from "@/lib/marketplace/types";
 import { VENDOR_STATUS_LABEL, vendorIsStarred } from "@/lib/marketplace/types";
@@ -161,7 +161,6 @@ export function VendorStarButton({ vendor: row, className }: { vendor: LinkVendo
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setSaveError(msg);
-      console.error("VendorStarButton: failed to write status", vendor.domain, err);
     }
   }
 
@@ -170,7 +169,8 @@ export function VendorStarButton({ vendor: row, className }: { vendor: LinkVendo
   // other) — so on a Contacted row the user clicked what looked exactly like
   // the thousands of live stars, got nothing, and had only `cursor-not-allowed`
   // to tell them it was deliberate. A slashed star says it at a glance.
-  const Glyph = locked ? StarOff : Star;
+  // A failed save is a different SHAPE too (a warning triangle), not only a different colour.
+  const Glyph = saveError ? TriangleAlert : locked ? StarOff : Star;
 
   return (
     <button
@@ -192,10 +192,10 @@ export function VendorStarButton({ vendor: row, className }: { vendor: LinkVendo
         // and stands 32px tall in a 44px row: over the 24px WCAG 2.5.8 floor,
         // and it leaves far less dead space where a near-miss hits the row and
         // throws up the modal detail sheet mid-triage.
-        "inline-flex h-8 w-8 items-center justify-center rounded transition-colors",
+        "inline-flex h-8 w-8 items-center justify-center rounded-md transition-colors",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         saveError
-          ? "text-destructive"
+          ? "text-bad"
           : locked
             ? // No cursor override. In the table a locked click legitimately
               // opens the sheet, so it inherits the row's cursor-pointer;
@@ -204,15 +204,13 @@ export function VendorStarButton({ vendor: row, className }: { vendor: LinkVendo
               // one place something does.
               "text-muted-foreground/60"
             : starred
-              ? // amber-600, not amber-500: the "on" state was LOWER contrast
-                // than the "off" state (2.15:1 vs 2.33:1 on card), so starred
-                // rows could read as the fainter ones.
-                "text-amber-600 hover:text-amber-700"
-              : "text-muted-foreground hover:text-amber-600",
+              ? // The shortlist star is the same ★ colour as the main keyword's (design guide §13).
+                "text-main"
+              : "text-muted-foreground hover:text-main",
         className,
       )}
     >
-      <Glyph className={cn("h-4 w-4", starred && "fill-current")} aria-hidden="true" />
+      <Glyph className={cn("h-4 w-4", starred && !saveError && "fill-current")} aria-hidden="true" />
     </button>
   );
 }

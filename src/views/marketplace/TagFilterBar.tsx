@@ -52,7 +52,7 @@ export function TagFilterBar({
    *
    * The filter persists across reloads, so a tag that was later removed from
    * every vendor left the dropdown showing nothing checked while the table
-   * showed 0 rows — an unexplained empty table whose only escape was the `clear`
+   * showed 0 rows — an unexplained empty table whose only escape was the Clear
    * button. A selected tag is always listed, even at count 0, so it can be
    * unticked where it was ticked.
    */
@@ -72,7 +72,7 @@ export function TagFilterBar({
 
   // Named, then counted. The full join is unbounded inside a whitespace-nowrap
   // button with no max-width, so four preset names produced a ~500px trigger and
-  // eight pushed the match count and `clear` off the row entirely.
+  // eight pushed the match count and Clear off the row entirely.
   const chosen = [...value.tags, ...(value.untagged ? ["No tags"] : [])];
   const label = chosen.length <= 2 ? chosen.join(", ") : `${chosen.slice(0, 2).join(", ")} +${chosen.length - 2}`;
 
@@ -81,12 +81,12 @@ export function TagFilterBar({
       <DropdownMenu.Root>
         <DropdownMenu.Trigger asChild>
           <Button
-            variant={active ? "default" : "outline"}
+            variant={active ? "secondary" : "outline"}
             size="sm"
             className="max-w-[20rem]"
             title={active ? `Filtering by: ${chosen.join(", ")}` : "Filter by tag — matches ANY selected tag"}
           >
-            <Tags className="h-4 w-4 shrink-0" />
+            <Tags />
             <span className="truncate">{active ? `Tags: ${label}` : "Filter by tag"}</span>
           </Button>
         </DropdownMenu.Trigger>
@@ -129,7 +129,7 @@ export function TagFilterBar({
 
             {listed.length === 0 && (
               <div className="px-2 py-3 text-center text-xs text-muted-foreground">
-                No tags in use yet — apply some on an import, or in a vendor's sidebar.
+                No tags in use yet. Add some on an import, or in a vendor's sheet.
               </div>
             )}
           </DropdownMenu.Content>
@@ -142,14 +142,9 @@ export function TagFilterBar({
             <span className="tabular-nums">{fmtInt(matched)}</span> of{" "}
             <span className="tabular-nums">{fmtInt(total)}</span> vendors match
           </span>
-          {/* py-1 px-2 takes this from ~20px tall to the 24×24 minimum. */}
-          <button
-            type="button"
-            onClick={() => onChange(EMPTY_TAG_FILTER)}
-            className="flex items-center gap-1 rounded border px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
-          >
-            <X className="h-3 w-3" /> clear
-          </button>
+          <Button type="button" variant="ghost" size="sm" onClick={() => onChange(EMPTY_TAG_FILTER)}>
+            <X /> Clear
+          </Button>
         </>
       )}
     </div>

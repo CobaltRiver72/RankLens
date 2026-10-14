@@ -20,10 +20,12 @@ import * as React from "react";
 import { db } from "@/lib/db";
 import type { LinkVendor } from "@/lib/marketplace/types";
 import { Input } from "@/components/ui/input";
+import { Field } from "@/components/ui/field";
+import { Note } from "@/components/ui/note";
 
 /** Which numeric fields this editor owns. Kept narrow: DR/traffic have their own provenance rules (import vs live) and don't belong here. */
 const FIELDS = [
-  { key: "minPrice", label: "Min price", hint: "What you'd actually pay" },
+  { key: "minPrice", label: "Min price", hint: "What you would actually pay" },
   { key: "avgPrice", label: "Avg price", hint: "" },
   { key: "medianPrice", label: "Median price", hint: "" },
   { key: "sellersCount", label: "Sellers", hint: "How many sellers offer it" },
@@ -45,8 +47,8 @@ function parseEntry(raw: string): { ok: true; value: number | undefined } | { ok
   const trimmed = raw.trim().replace(/[$,\s]/g, "");
   if (trimmed === "") return { ok: true, value: undefined };
   const n = Number(trimmed);
-  if (Number.isNaN(n)) return { ok: false, error: "Not a number" };
-  if (n < 0) return { ok: false, error: "Can't be negative" };
+  if (Number.isNaN(n)) return { ok: false, error: "Type a number, like 150" };
+  if (n < 0) return { ok: false, error: "Type a number that is 0 or more" };
   return { ok: true, value: n };
 }
 
@@ -60,13 +62,22 @@ export function VendorPricingEditor({ vendor }: { vendor: LinkVendor }) {
   // when a value changes underneath us (an import touching this row).
   const [draft, setDraft] = React.useState<Record<string, string>>({});
   const [errors, setErrors] = React.useState<Record<string, string>>({});
-  const [savedAt, setSavedAt] = React.useState(0);
+  const [saved, setSaved] = React.useState(false);
+  // The raw reason behind a "Couldn't save", for the tooltip only.
+  const [failed, setFailed] = React.useState<Record<string, string>>({});
 
   const signature = FIELDS.map((f) => display(vendor[f.key])).join("|");
   React.useEffect(() => {
     setDraft(Object.fromEntries(FIELDS.map((f) => [f.key, display(vendor[f.key])])));
     setErrors({});
   }, [vendor.id, signature]);
+
+  // "Saved" clears itself.
+  React.useEffect(() => {
+    if (!saved) return;
+    const id = setTimeout(() => setSaved(false), 2000);
+    return () => clearTimeout(id);
+  }, [saved]);
 
   async function commit(key: FieldKey) {
     const parsed = parseEntry(draft[key] ?? "");
@@ -91,29 +102,30 @@ export function VendorPricingEditor({ vendor }: { vendor: LinkVendor }) {
       }
       const updated = await db.linkVendor.update(vendor.id, patch);
       if (updated === 0) {
-        setErrors((e) => ({ ...e, [key]: "Vendor no longer in the database" }));
+        setErrors((e) => ({ ...e, [key]: "This vendor is no longer in the list. Close the sheet and try again." }));
         return;
       }
       setErrors((e) => ({ ...e, [key]: "" }));
-      setSavedAt(Date.now());
+      setSaved(true);
     } catch (err) {
       // Never let a failed write look like a successful one — same rule as the
       // star and reject buttons.
-      setErrors((e) => ({ ...e, [key]: err instanceof Error ? err.message : String(err) }));
-      console.error("VendorPricingEditor: failed to write", key, vendor.domain, err);
+      // The reason stays in the tooltip (the box says what to do).
+      setFailed((f) => ({ ...f, [key]: err instanceof Error ? err.message : String(err) }));
+      setErrors((e) => ({ ...e, [key]: "Couldn't save that. Try again." }));
     }
   }
 
-  const justSaved = savedAt > 0 && Date.now() - savedAt < 2000;
-
   return (
-    <div className="space-y-2">
-      {FIELDS.map((f) => (
-        <div key={f.key} className="flex items-center justify-between gap-3">
-          <label htmlFor={`price-${f.key}-${vendor.id}`} className="shrink-0 text-xs font-medium text-muted-foreground">
-            {f.label}
-          </label>
-          <div className="flex min-w-0 flex-col items-end">
+    <div className="space-y-3">
+      <div className="grid gap-3 sm:grid-cols-2">
+        {FIELDS.map((f) => (
+          <Field
+            key={f.key}
+            label={f.label}
+            help={f.hint || undefined}
+            error={errors[f.key] ? <span title={failed[f.key]}>{errors[f.key]}</span> : undefined}
+          >
             <Input
               id={`price-${f.key}-${vendor.id}`}
               value={draft[f.key] ?? ""}
@@ -135,22 +147,13 @@ export function VendorPricingEditor({ vendor }: { vendor: LinkVendor }) {
               inputMode="decimal"
               placeholder="—"
               aria-invalid={errors[f.key] ? true : undefined}
-              aria-describedby={errors[f.key] ? `price-${f.key}-${vendor.id}-err` : undefined}
-              className="h-8 w-28 text-right tabular-nums"
+              className="tabular-nums"
             />
-            {errors[f.key] && (
-              <span id={`price-${f.key}-${vendor.id}-err`} className="mt-0.5 text-[11px] text-destructive">
-                {errors[f.key]}
-              </span>
-            )}
-          </div>
-        </div>
-      ))}
-      <p className="pt-1 text-[11px] text-muted-foreground" aria-live="polite">
-        {justSaved
-          ? "Saved."
-          : "Enter or click away to save; Esc cancels. Clearing a box sets it back to “no price on file”, which returns the vendor to Needs data."}
-      </p>
+          </Field>
+        ))}
+      </div>
+      {saved && <Note tone="good">Saved.</Note>}
+      <p className="text-xs text-muted-foreground">Saves when you click away. Clear a box to say there is no price.</p>
     </div>
   );
 }

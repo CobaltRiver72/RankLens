@@ -19,10 +19,13 @@
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
-import { Loader2, Play, Trash2, AlertTriangle } from "lucide-react";
+import { Loader2, Play } from "lucide-react";
 import type { RunProgress } from "@/lib/marketplace/importRun";
 import type { ResumableRun } from "@/lib/marketplace/importRun";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { ConfirmCost } from "@/components/ui/confirm-cost";
+import { Note } from "@/components/ui/note";
 import { fmtInt } from "@/lib/utils";
 import { Tip } from "@/components/charts/BarTip";
 import { shareText } from "@/lib/charts/chartMath";
@@ -81,6 +84,15 @@ function useLiveElapsed(reportedMs: number | undefined): number {
   return anchor.current.reported + (Date.now() - anchor.current.at);
 }
 
+/** "1 batch", "3 batches": the real plural, never "batch(es)". */
+function count(n: number, one: string, many: string): string {
+  return `${fmtInt(n)} ${n === 1 ? one : many}`;
+}
+
+/**
+ * The run in progress: one line of status, a bar, one line of detail. A Card, not a Note: a Note is announced to a screen reader each
+ * time it changes, and this changes every batch. The spoken update is the throttled sentence above.
+ */
 export function ImportProgressPanel({
   progress,
   onStopAfterBatch,
@@ -96,31 +108,29 @@ export function ImportProgressPanel({
     const done = progress.metricsWritten ?? 0;
     const total = progress.metricsTotal ?? 0;
     return (
-      <div className="rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-xs">
-        <ThrottledStatus message={`Writing metrics and tags: ${fmtInt(done)} of ${fmtInt(total)} rows. Nothing sent to LinkDetective yet.`} />
-        <div className="flex items-center gap-2 font-medium">
-          <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-          Writing metrics + tags — {fmtInt(done)}/{fmtInt(total)} rows
+      <Card className="space-y-2 p-4">
+        <ThrottledStatus message={`Saving DR, traffic and tags: ${fmtInt(done)} of ${fmtInt(total)} rows. Nothing sent to LinkDetective yet.`} />
+        <div className="flex items-center gap-2 text-sm font-medium">
+          <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+          Saving DR, traffic and tags · {fmtInt(done)} of {fmtInt(total)} rows
         </div>
         <Tip
           role="progressbar"
-          label="Writing metrics and tags"
+          label="Saving DR, traffic and tags"
           aria-valuemin={0}
           aria-valuemax={total}
           aria-valuenow={done}
           aria-valuetext={`${fmtInt(done)} of ${fmtInt(total)} rows`}
-          className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-primary/15"
-          tip={{ title: "Writing metrics and tags", rows: [{ label: "Rows written", value: shareText(done, total, "row"), swatchClass: "bg-primary", strong: true }] }}
+          className="h-2 w-full overflow-hidden rounded-full bg-primary/15"
+          tip={{ title: "Saving DR, traffic and tags", rows: [{ label: "Rows saved", value: shareText(done, total, "row"), swatchClass: "bg-primary", strong: true }] }}
         >
           <div
             className="h-full rounded-full bg-primary transition-[width]"
             style={{ width: `${total > 0 ? Math.round((done / total) * 100) : 0}%` }}
           />
         </Tip>
-        <div className="mt-0.5 text-muted-foreground">
-          Free, and not cancellable — it costs nothing and finishes in seconds. Nothing has been sent to LinkDetective yet.
-        </div>
-      </div>
+        <p className="text-xs text-muted-foreground">Free, and over in seconds. Nothing has been sent to LinkDetective yet.</p>
+      </Card>
     );
   }
 
@@ -135,20 +145,22 @@ export function ImportProgressPanel({
       )} seconds. ${retrying.reason}`
     : `Batch ${fmtInt(chunksDone)} of ${fmtInt(chunksTotal)}. ${fmtInt(progress.priced ?? 0)} priced, ${fmtInt(
         progress.noPricing ?? 0,
-      )} with no pricing${progress.failedChunks ? `, ${fmtInt(progress.failedChunks)} batches failed` : ""}.${
+      )} with no price${progress.failedChunks ? `, ${count(progress.failedChunks, "batch", "batches")} failed` : ""}.${
         progress.etaMs != null ? ` About ${duration(progress.etaMs)} left.` : ""
       }`;
 
+  // How long a batch takes, in plain words ("about 3 seconds a batch"), not as percentiles.
+  const perBatch = progress.p50ChunkMs != null ? Math.max(1, Math.round(progress.p50ChunkMs / 1000)) : null;
+
   return (
-    <div className="rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-xs">
+    <Card className="space-y-2 p-4">
       <ThrottledStatus message={announcement} />
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2 font-medium">
-          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
+        <div className="flex min-w-0 items-center gap-2 text-sm font-medium">
+          <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
           <span className="truncate">
-            Pricing — batch {fmtInt(chunksDone)}/{fmtInt(chunksTotal)} · {fmtInt(progress.priced ?? 0)} priced ·{" "}
-            {fmtInt(progress.noPricing ?? 0)} with no pricing
-            {progress.failedChunks ? ` · ${fmtInt(progress.failedChunks)} batch(es) failed` : ""}
+            Pricing · batch {fmtInt(chunksDone)} of {fmtInt(chunksTotal)} · {fmtInt(progress.priced ?? 0)} priced · {fmtInt(progress.noPricing ?? 0)} with no price
+            {progress.failedChunks ? ` · ${count(progress.failedChunks, "batch", "batches")} failed` : ""}
           </span>
         </div>
         <Button variant="outline" size="sm" onClick={onStopAfterBatch} disabled={stopping}>
@@ -163,13 +175,13 @@ export function ImportProgressPanel({
         aria-valuemax={chunksTotal}
         aria-valuenow={chunksDone}
         aria-valuetext={`Batch ${fmtInt(chunksDone)} of ${fmtInt(chunksTotal)}`}
-        className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-primary/15"
+        className="h-2 w-full overflow-hidden rounded-full bg-primary/15"
         tip={{
           title: "LinkDetective pricing",
           rows: [
             { label: "Batches done", value: shareText(chunksDone, chunksTotal, "batch"), swatchClass: "bg-primary", strong: true },
             { label: "Priced", value: fmtInt(progress.priced ?? 0) },
-            { label: "No pricing", value: fmtInt(progress.noPricing ?? 0) },
+            { label: "No price", value: fmtInt(progress.noPricing ?? 0) },
             ...(progress.failedChunks ? [{ label: "Batches failed", value: fmtInt(progress.failedChunks) }] : []),
           ],
         }}
@@ -181,29 +193,24 @@ export function ImportProgressPanel({
           an unchanged batch number, an unchanged ETA, and a spinner, on exactly
           the operation the user was told not to close. */}
       {retrying && (
-        <div className="mt-1 font-medium text-amber-800">
-          Batch {fmtInt(retrying.chunkIndex)} failed — retry {retrying.attempt} of {retrying.maxAttempts} in{" "}
-          {Math.max(1, Math.round(retrying.waitMs / 1000))}s. Nothing was charged for it.{" "}
+        <p className="text-sm font-medium text-warning">
+          Batch {fmtInt(retrying.chunkIndex)} failed. Trying again ({retrying.attempt} of {retrying.maxAttempts}) in {Math.max(1, Math.round(retrying.waitMs / 1000))} seconds. Nothing was charged for it.{" "}
           <span className="font-normal text-muted-foreground">{retrying.reason}</span>
-        </div>
+        </p>
       )}
 
-      <div className="mt-1 text-muted-foreground">
+      <p className="text-xs text-muted-foreground">
         Elapsed {duration(elapsed)}
-        {progress.etaMs != null && ` · ~${duration(progress.etaMs)} left`}
-        {progress.p50ChunkMs != null &&
-          ` · p50 ${(progress.p50ChunkMs / 1000).toFixed(1)}s/batch${
-            progress.p95ChunkMs != null ? `, p95 ${(progress.p95ChunkMs / 1000).toFixed(1)}s` : ""
-          }`}
-        . Every finished batch is already saved — stopping, reloading, or losing the tab keeps everything priced so far.
-      </div>
-    </div>
+        {progress.etaMs != null && ` · about ${duration(progress.etaMs)} left`}
+        {perBatch != null && ` · about ${count(perBatch, "second", "seconds")} a batch`}. Every finished batch is already saved, so stopping or closing the tab keeps what is priced.
+      </p>
+    </Card>
   );
 }
 
 /**
  * The resume offer. Never auto-resumes: resuming spends quota, so it takes an
- * explicit click, exactly like starting a run does.
+ * explicit click (and a second one, the price on the button), exactly like starting a run does.
  */
 export function ResumeRunBanner({
   resumable,
@@ -225,91 +232,61 @@ export function ResumeRunBanner({
   // (it may already have been charged), so it isn't part of the spend offered.
   const lost = run.inFlight && run.inFlight.from === run.cursor ? run.inFlight : undefined;
   const toSpend = Math.max(0, remaining - (lost ? lost.to - lost.from : 0));
-  const [confirmingDiscard, setConfirmingDiscard] = React.useState(false);
-
-  // A fresh banner (different run) starts un-armed.
-  React.useEffect(() => setConfirmingDiscard(false), [run.id]);
 
   return (
-    <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-      <div className="flex items-start gap-2">
-        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-        <div className="min-w-0 flex-1">
-          <div className="font-medium">
-            An unfinished pricing run from <span className="break-all">{run.sourceFile}</span> stopped with{" "}
-            <span className="tabular-nums">{fmtInt(remaining)}</span> of{" "}
-            <span className="tabular-nums">{fmtInt(run.pricingQueue.length)}</span> domains left.
-          </div>
-          <div className="mt-0.5">
-            {fmtInt(answered)} answered by LinkDetective — <span className="tabular-nums">{fmtInt(run.pricedCount)}</span>{" "}
-            priced, <span className="tabular-nums">{fmtInt(run.noPricingCount)}</span> with no pricing, all saved.
-            {run.failed.length > 0 && <> {fmtInt(run.failed.length)} batch(es) failed and can be retried after.</>}
-            {run.tags.length > 0 && <> Tags: {run.tags.join(", ")}.</>}
-          </div>
-          {lost && (
-            <div className="mt-1">
-              The batch of {fmtInt(lost.domains.length)} domain(s) being sent when the tab closed may already have been
-              answered and charged, so resuming won't re-send it — it will be listed as a failed batch you can retry
-              deliberately.
-            </div>
-          )}
-          {liveElsewhere ? (
-            <div className="mt-1 font-medium">
-              This run looks ACTIVE in another tab (it checked in seconds ago). Resuming here would send every remaining
-              batch twice and spend the quota twice — finish or stop it there instead. Both actions are disabled until
-              it goes quiet.
-            </div>
-          ) : (
-            <div className="mt-1">
-              Resuming spends at most <span className="font-medium tabular-nums">{fmtInt(toSpend)}</span> quota and
-              re-sends nothing already sent — domains another run has answered since are skipped for free. Discarding
-              keeps every row already written and just forgets the queue.
-            </div>
-          )}
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              className="border-amber-400 bg-amber-100 text-amber-900 hover:bg-amber-200"
-              disabled={busy || liveElsewhere}
-              onClick={onResume}
-            >
-              <Play className="h-3.5 w-3.5" /> Resume — spend up to {fmtInt(toSpend)} quota
-            </Button>
-            {/* Two-step, and disabled alongside Resume in the liveElsewhere
-                state. The queue is the ONLY record of which domains remain — the
-                File is long gone — so a mis-click permanently forfeits the
-                ability to finish the run. Leaving the destructive action as the
-                sole enabled control in a banner that just said "don't act here"
-                is the worst possible arrangement of those two facts. */}
-            {confirmingDiscard ? (
-              <>
-                <span className="text-amber-900">
-                  Discard {fmtInt(remaining)} unspent domain{remaining === 1 ? "" : "s"}? Rows already written are kept.
-                </span>
-                <Button variant="outline" size="sm" className="border-amber-400" disabled={busy} onClick={onDiscard}>
-                  Yes, discard
-                </Button>
-                <Button variant="ghost" size="sm" onClick={() => setConfirmingDiscard(false)}>
-                  Keep it
-                </Button>
-              </>
-            ) : (
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={busy || liveElsewhere}
-                onClick={() => setConfirmingDiscard(true)}
-              >
-                <Trash2 className="h-3.5 w-3.5" /> Discard
-              </Button>
-            )}
-          </div>
+    <Note
+      tone="warning"
+      actions={
+        <>
+          {/* The queue is the ONLY record of which domains remain — the File is long gone — so a mis-click would forfeit the ability to
+              finish the run. Both are disabled together while the run is live in another tab: the destructive one must not be the only
+              enabled control in a banner that just said "don't act here". */}
+          <ConfirmCost
+            label="Resume"
+            cost={`up to ${count(toSpend, "lookup", "lookups")}`}
+            size="sm"
+            icon={<Play aria-hidden />}
+            disabled={busy || liveElsewhere}
+            onConfirm={onResume}
+          />
+          <ConfirmCost label="Discard" variant="destructive" size="sm" disabled={busy || liveElsewhere} onConfirm={onDiscard} />
+        </>
+      }
+    >
+      <div className="space-y-1">
+        <div className="font-medium">
+          An unfinished pricing run from <span className="break-all">{run.sourceFile}</span> has{" "}
+          <span className="tabular-nums">{fmtInt(remaining)}</span> of <span className="tabular-nums">{fmtInt(run.pricingQueue.length)}</span> domains left.
         </div>
+        <div className="text-xs">
+          {fmtInt(answered)} were answered and saved: <span className="tabular-nums">{fmtInt(run.pricedCount)}</span> priced,{" "}
+          <span className="tabular-nums">{fmtInt(run.noPricingCount)}</span> with no price.
+          {run.failed.length > 0 && <> {count(run.failed.length, "batch", "batches")} failed and can be retried after.</>}
+          {run.tags.length > 0 && <> Tags: {run.tags.join(", ")}.</>}
+        </div>
+        {lost && (
+          <div className="text-xs">
+            The batch of {count(lost.domains.length, "domain", "domains")} being sent when the tab closed may already have been charged, so resuming won't send it
+            again. It will show as a failed batch you can retry yourself.
+          </div>
+        )}
+        {liveElsewhere ? (
+          <div className="text-xs font-medium">
+            This run is still going in another tab. Resuming here would send every batch twice, so wait for it to finish or stop it there.
+          </div>
+        ) : (
+          <div className="text-xs">
+            Resuming uses at most <span className="tabular-nums">{count(toSpend, "lookup", "lookups")}</span> and sends nothing twice. Domains another run has answered since are skipped for free.
+            Discarding keeps every row already written and forgets the rest of the queue.
+          </div>
+        )}
       </div>
-    </div>
+    </Note>
   );
 }
+
+/** How many failed batches are listed before "and N more". */
+const FAILURES_SHOWN = 3;
 
 /** Per-chunk failure report, with the affected domains so the user can retry just those. */
 export function RunFailureSummary({
@@ -337,34 +314,38 @@ export function RunFailureSummary({
     f.missingDomains?.length ?? f.to - f.from;
   const domains = failures.reduce((n, f) => n + unanswered(f), 0);
   const anyMayHaveCharged = failures.some((f) => f.mayHaveCharged);
+  const shown = failures.slice(0, FAILURES_SHOWN);
 
   return (
-    <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-      <div className="font-medium">
-        {failures.length} batch{failures.length === 1 ? "" : "es"} failed — {fmtInt(domains)} domain
-        {domains === 1 ? "" : "s"} weren't priced. Everything else was saved.
-      </div>
-      <ul className="mt-1 max-h-32 space-y-0.5 overflow-auto">
-        {failures.map((f) => (
-          <li key={`${f.from}-${f.to}-${f.reason}`} className="truncate" title={f.reason}>
-            domains {f.from + 1}–{f.to}
-            {f.missingDomains?.length ? ` (${fmtInt(f.missingDomains.length)} unanswered)` : ""}: {f.reason} (
-            {f.attempts} attempt{f.attempts === 1 ? "" : "s"})
-            {f.mayHaveCharged && " — may already have been charged"}
-          </li>
-        ))}
-      </ul>
-      {anyMayHaveCharged && (
-        <div className="mt-1">
-          A batch that timed out client-side may have been served and billed after we stopped listening, so retrying it
-          can charge again. That's why nothing here was retried automatically.
+    <Note
+      tone="warning"
+      actions={
+        onRetry && (
+          // Free to click: it opens the price first, like every other run.
+          <Button variant="outline" size="sm" disabled={busy} onClick={onRetry}>
+            Retry {count(domains, "domain", "domains")}
+          </Button>
+        )
+      }
+    >
+      <div className="space-y-1">
+        <div className="font-medium">
+          {count(failures.length, "batch", "batches")} failed, so {count(domains, "domain", "domains")} {domains === 1 ? "wasn't" : "weren't"} priced. Everything else was saved.
         </div>
-      )}
-      {onRetry && (
-        <Button variant="outline" size="sm" className="mt-2 border-amber-400" disabled={busy} onClick={onRetry}>
-          Retry {fmtInt(domains)} failed domain{domains === 1 ? "" : "s"}
-        </Button>
-      )}
-    </div>
+        <ul className="space-y-0.5 text-xs">
+          {shown.map((f) => (
+            <li key={`${f.from}-${f.to}-${f.reason}`} className="truncate" title={f.reason}>
+              Domains {f.from + 1}–{f.to}
+              {f.missingDomains?.length ? ` (${fmtInt(f.missingDomains.length)} unanswered)` : ""}: {f.reason} ({count(f.attempts, "attempt", "attempts")})
+              {f.mayHaveCharged && ", may already have been charged"}
+            </li>
+          ))}
+          {failures.length > shown.length && <li>and {fmtInt(failures.length - shown.length)} more</li>}
+        </ul>
+        {anyMayHaveCharged && (
+          <div className="text-xs">A batch that timed out may still have been billed after we stopped waiting, so retrying it can charge again. That is why nothing was retried for you.</div>
+        )}
+      </div>
+    </Note>
   );
 }
