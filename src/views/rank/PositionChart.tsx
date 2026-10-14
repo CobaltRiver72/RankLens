@@ -1,8 +1,8 @@
 // ---------------------------------------------------------------------------
 // One keyword's position over time, both sources on one chart, said apart: Search Console's daily average (free, Google's own data,
 // averaged over everything the keyword showed for) and the real Google checks (paid, where the client actually stood in one search at
-// one place on one device). A lower number is higher on Google, so the axis is flipped: up is better. Plain SVG: no measuring,
-// no chart library, so it draws the same inside a sheet at any width.
+// one place on one device). A lower number is higher on Google, so the axis is flipped: up is better. Plain SVG, no chart library: it is
+// CHART_H.panel tall (docs/DESIGN-SYSTEM.md §8) and draws at the width of the box it sits in, so the text is the same size in a sheet of any width.
 //
 // Interactive (docs/PROMPT-INTERACTIVE-CHARTS.md): hover, tap or the arrow keys show the day under the pointer with both sources'
 // numbers and a crosshair; the legend shows or hides each source; a history longer than 60 days gets range buttons (kept while the
@@ -10,6 +10,10 @@
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
+import { LineChart } from "lucide-react";
+import { EmptyState } from "@/components/EmptyState";
+import { CHART_H } from "@/lib/ui/sizes";
+import { fmtDate } from "@/lib/ui/format";
 import { ChartTooltipBox, FloatingTooltip, type TipRow } from "@/components/charts/ChartTooltip";
 import { useChartPointer } from "@/components/charts/useChartPointer";
 import { RangeButtons, shownRange, useChartRange } from "@/components/charts/RangeButtons";
@@ -34,8 +38,9 @@ export interface ScDay {
   impressions?: number;
 }
 
-const W = 640;
-const H = 200;
+/** The width it draws at before the box has been measured (and where nothing can be measured). */
+const W0 = 640;
+const H = CHART_H.panel;
 const PAD = { l: 34, r: 10, t: 10, b: 22 };
 
 const dayMs = (iso: string) => Date.parse(`${iso}T12:00:00Z`);
@@ -62,6 +67,22 @@ export function PositionChart({
   /** Keeps the range per chart while the page is open. */
   chartId?: string;
 }) {
+  // The width of the box it sits in: the chart draws at that width, so nothing is stretched.
+  const box = React.useRef<HTMLDivElement>(null);
+  const [W, setW] = React.useState(W0);
+  React.useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const measure = () => {
+      const w = Math.round(el.getBoundingClientRect().width);
+      if (w > 120) setW(w);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   const scAll = React.useMemo(() => searchConsole.filter((p) => p.position > 0).map((p) => ({ ...p, at: dayMs(p.date) })).sort((a, b) => a.at - b.at), [searchConsole]);
   const gcAll = React.useMemo(() => [...google].filter((p) => p.position >= 0).sort((a, b) => a.at - b.at), [google]);
   const [hidden, setHidden] = React.useState<string[]>([]);
@@ -106,13 +127,13 @@ export function PositionChart({
         {
           key: "sc",
           hidden: hidden.includes("sc"),
-          swatch: <span className="inline-block h-0.5 w-4 rounded bg-sky-500" aria-hidden />,
+          swatch: <span className="inline-block h-0.5 w-4 rounded bg-primary" aria-hidden />,
           label: <>Search Console average, by day (free){scAll.length === 0 ? ": none for this keyword" : ""}</>,
         },
         {
           key: "google",
           hidden: hidden.includes("google"),
-          swatch: <span className="inline-block h-2 w-2 rounded-full bg-emerald-500" aria-hidden />,
+          swatch: <span className="inline-block h-2 w-2 rounded-full bg-info" aria-hidden />,
           label: <>Google checks (paid){gcAll.length === 0 ? ": none stored" : ""}</>,
         },
       ]}
@@ -124,7 +145,17 @@ export function PositionChart({
 
   if (scAll.length + gcAll.length < 2) {
     const n = scAll.length + gcAll.length;
-    return <p className="text-xs text-muted-foreground">{n ? "One point so far: a line needs two or more days or checks." : "No positions yet: Search Console has no days for this keyword, and no Google check is stored."}</p>;
+    // The chart's own height, so the sheet does not jump when the first point arrives.
+    return (
+      <div ref={box} className="grid" style={{ minHeight: CHART_H.panel }}>
+        <EmptyState
+          compact
+          icon={LineChart}
+          title={n ? "One point so far" : "No positions yet"}
+          description={n ? "A line needs two or more days or checks." : "Search Console has no days for this keyword, and no Google check is stored."}
+        />
+      </div>
+    );
   }
 
   const maxPos = all.length ? Math.max(...all.map((q) => q.position)) : 10;
@@ -135,17 +166,16 @@ export function PositionChart({
   const y = (pos: number) => PAD.t + ((pos - top) / (bottom - top)) * (H - PAD.t - PAD.b);
   const line = (pts: readonly { at: number; position: number }[]) => pts.map((q) => `${x(q.at).toFixed(1)},${y(q.position).toFixed(1)}`).join(" ");
   const rungs = [top, Math.round(top + (bottom - top) / 2), bottom];
-  const fmt = (t: number) => new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
   const act = p.active != null ? targets[p.active] : null;
   // Both sources on the active day.
   const scDay = act ? sc.find((q) => q.date === act.day) : undefined;
   const gcDay = act ? gc.filter((q) => dayOf(q.at) === act.day) : [];
   const rows: TipRow[] = [];
-  if (scDay) rows.push({ label: "Search Console avg", value: posText(scDay.position), swatchClass: "bg-sky-500", note: scDay.clicks != null || scDay.impressions != null ? `${numText(scDay.clicks ?? 0)} click${scDay.clicks === 1 ? "" : "s"} · ${numText(scDay.impressions ?? 0)} impression${scDay.impressions === 1 ? "" : "s"}` : undefined });
+  if (scDay) rows.push({ label: "Search Console avg", value: posText(scDay.position), swatchClass: "bg-primary", note: scDay.clicks != null || scDay.impressions != null ? `${numText(scDay.clicks ?? 0)} click${scDay.clicks === 1 ? "" : "s"} · ${numText(scDay.impressions ?? 0)} impression${scDay.impressions === 1 ? "" : "s"}` : undefined });
   for (const g of gcDay) {
     const where = [g.location?.split(",")[0], g.device].filter(Boolean).join(", ");
-    rows.push({ label: "Google check", value: `${posText(g.position, 0)}${where ? `, ${where}` : ""}`, swatchClass: "bg-emerald-500", note: g.note ?? (gcDay.length > 1 ? new Date(g.at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : undefined) });
+    rows.push({ label: "Google check", value: `${posText(g.position, 0)}${where ? `, ${where}` : ""}`, swatchClass: "bg-info", note: g.note ?? (gcDay.length > 1 ? dateWords(g.at, { time: true }).split(", ")[1] : undefined) });
   }
   const canOpen = !!onGoogleClick && gcDay.length > 0;
   const anchor = (() => {
@@ -155,55 +185,58 @@ export function PositionChart({
   })();
 
   return (
-    <figure className="space-y-1.5">
-      {options.length > 0 && (
-        <div className="flex justify-end">
-          <RangeButtons options={options} value={range} onChange={setRange} label="Position over time: how far back" />
-        </div>
-      )}
-      <svg
-        ref={p.ref}
-        viewBox={`0 0 ${W} ${H}`}
-        className="h-auto w-full touch-pan-y rounded outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        role="img"
-        tabIndex={0}
-        aria-label="Position over time: Search Console's daily average and the Google checks. Use the arrow keys to read each day."
-        style={{ cursor: canOpen ? "pointer" : undefined }}
-        {...p.handlers}
-      >
-        {rungs.map((r) => (
-          <g key={r}>
-            <line x1={PAD.l} x2={W - PAD.r} y1={y(r)} y2={y(r)} className="stroke-border" strokeWidth="1" />
-            <text x={PAD.l - 6} y={y(r) + 3} textAnchor="end" className="fill-muted-foreground" fontSize="10">
-              {r}
-            </text>
-          </g>
-        ))}
-        {all.length > 0 && (
-          <>
-            <text x={PAD.l} y={H - 6} className="fill-muted-foreground" fontSize="10">
-              {fmt(t0)}
-            </text>
-            <text x={W - PAD.r} y={H - 6} textAnchor="end" className="fill-muted-foreground" fontSize="10">
-              {fmt(t1)}
-            </text>
-          </>
+    <div ref={box} className="min-w-0">
+      <figure className="space-y-1.5">
+        {options.length > 0 && (
+          <div className="flex justify-end">
+            <RangeButtons options={options} value={range} onChange={setRange} label="Position over time: how far back" />
+          </div>
         )}
-        {act && <line x1={x(act.at)} x2={x(act.at)} y1={PAD.t} y2={H - PAD.b} className="stroke-muted-foreground" strokeWidth="1" strokeDasharray="3 3" />}
-        {sc.length > 1 && <polyline points={line(sc)} fill="none" className="stroke-sky-500" strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" />}
-        {gc.length > 1 && <polyline points={line(gc)} fill="none" className="stroke-emerald-500" strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" />}
-        {sc.length === 1 && <circle cx={x(sc[0].at)} cy={y(sc[0].position)} r="2.5" className="fill-sky-500" />}
-        {gc.map((q) => (
-          <circle key={q.at} cx={x(q.at)} cy={y(q.position)} r={act && dayOf(q.at) === act.day ? 5 : 3} className="fill-emerald-500 stroke-background" strokeWidth={act && dayOf(q.at) === act.day ? 1.5 : 0} />
-        ))}
-        {scDay && <circle cx={x(scDay.at)} cy={y(scDay.position)} r="4" className="fill-sky-500 stroke-background" strokeWidth="1.5" />}
-      </svg>
-      {act && (
-        <FloatingTooltip anchor={anchor}>
-          <ChartTooltipBox title={dateWords(act.day)} rows={rows} footer={canOpen ? "Click, Enter or tap again to open the check" : undefined} />
-        </FloatingTooltip>
-      )}
-      <figcaption>{legend}</figcaption>
-    </figure>
+        <svg
+          ref={p.ref}
+          viewBox={`0 0 ${W} ${H}`}
+          height={H}
+          className="block w-full touch-pan-y rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          role="img"
+          tabIndex={0}
+          aria-label="Position over time: Search Console's daily average and the Google checks. Use the arrow keys to read each day."
+          style={{ cursor: canOpen ? "pointer" : undefined }}
+          {...p.handlers}
+        >
+          {rungs.map((r) => (
+            <g key={r}>
+              <line x1={PAD.l} x2={W - PAD.r} y1={y(r)} y2={y(r)} className="stroke-border" strokeWidth="1" />
+              <text x={PAD.l - 6} y={y(r) + 3} textAnchor="end" className="fill-muted-foreground" fontSize="11">
+                {r}
+              </text>
+            </g>
+          ))}
+          {all.length > 0 && (
+            <>
+              <text x={PAD.l} y={H - 6} className="fill-muted-foreground" fontSize="11">
+                {fmtDate(t0)}
+              </text>
+              <text x={W - PAD.r} y={H - 6} textAnchor="end" className="fill-muted-foreground" fontSize="11">
+                {fmtDate(t1)}
+              </text>
+            </>
+          )}
+          {act && <line x1={x(act.at)} x2={x(act.at)} y1={PAD.t} y2={H - PAD.b} className="stroke-muted-foreground" strokeWidth="1" strokeDasharray="3 3" />}
+          {sc.length > 1 && <polyline points={line(sc)} fill="none" className="stroke-primary" strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" />}
+          {gc.length > 1 && <polyline points={line(gc)} fill="none" className="stroke-info" strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" />}
+          {sc.length === 1 && <circle cx={x(sc[0].at)} cy={y(sc[0].position)} r="2.5" className="fill-primary" />}
+          {gc.map((q) => (
+            <circle key={q.at} cx={x(q.at)} cy={y(q.position)} r={act && dayOf(q.at) === act.day ? 5 : 3} className="fill-info stroke-background" strokeWidth={act && dayOf(q.at) === act.day ? 1.5 : 0} />
+          ))}
+          {scDay && <circle cx={x(scDay.at)} cy={y(scDay.position)} r="4" className="fill-primary stroke-background" strokeWidth="1.5" />}
+        </svg>
+        {act && (
+          <FloatingTooltip anchor={anchor}>
+            <ChartTooltipBox title={dateWords(act.day)} rows={rows} footer={canOpen ? "Click, Enter or tap again to open the check" : undefined} />
+          </FloatingTooltip>
+        )}
+        <figcaption>{legend}</figcaption>
+      </figure>
+    </div>
   );
 }

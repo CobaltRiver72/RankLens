@@ -3,7 +3,8 @@ import { Star } from "lucide-react";
 import { PositionBadge } from "@/components/PositionBadge";
 import type { ColumnMetaRL } from "@/components/DataTable";
 import type { KeywordCompare } from "@/lib/rank/series";
-import { cn, fmtPos } from "@/lib/utils";
+import { cn, fmtInt, fmtPos } from "@/lib/utils";
+import { COL_W, ICON } from "@/lib/ui/sizes";
 import { ChartTooltipBox, FloatingTooltip } from "@/components/charts/ChartTooltip";
 import { useChartPointer } from "@/components/charts/useChartPointer";
 import { dateWords, nearestIndex, posText, toViewX } from "@/lib/charts/chartMath";
@@ -65,40 +66,42 @@ export function MiniSpark({ values, labels, name = "Position", format = (v: numb
           points={pts}
           fill="none"
           strokeWidth="1.5"
-          className={improved ? "stroke-emerald-500" : "stroke-red-500"}
+          className={improved ? "stroke-good" : "stroke-bad"}
           strokeLinecap="round"
           strokeLinejoin="round"
         />
-        {a != null && <circle cx={xOf(a)} cy={yOf(values[a])} r="2.5" className={improved ? "fill-emerald-500" : "fill-red-500"} />}
+        {a != null && <circle cx={xOf(a)} cy={yOf(values[a])} r="2.5" className={improved ? "fill-good" : "fill-bad"} />}
       </svg>
       {a != null && (
         <FloatingTooltip anchor={anchor}>
-          <ChartTooltipBox title={labels?.[a] ? (/^\d{4}-\d{2}-\d{2}$/.test(labels[a]) ? dateWords(labels[a]) : labels[a]) : `Point ${a + 1} of ${n}`} rows={[{ label: name, value: format(values[a]), swatchClass: improved ? "bg-emerald-500" : "bg-red-500" }]} />
+          <ChartTooltipBox title={labels?.[a] ? (/^\d{4}-\d{2}-\d{2}$/.test(labels[a]) ? dateWords(labels[a]) : labels[a]) : `Point ${a + 1} of ${n}`} rows={[{ label: name, value: format(values[a]), swatchClass: improved ? "bg-good" : "bg-bad" }]} />
         </FloatingTooltip>
       )}
     </>
   );
 }
 
-function DeltaPos({ value }: { value: number | null }) {
+export function DeltaPos({ value }: { value: number | null }) {
   if (value == null) return <span className="text-muted-foreground">—</span>;
   if (Math.abs(value) < 0.05) return <span className="text-muted-foreground">0</span>;
   // Negative = the position number went down = ranked higher = good.
   const improved = value < 0;
+  // A difference of positions, not a position: fmtPos would show a gap under 1 as a dash.
+  const gap = Math.abs(value).toFixed(1);
   return (
-    <span className={cn("font-medium tabular-nums", improved ? "text-emerald-600" : "text-red-600")}>
-      {improved ? "▲" : "▼"} {Math.abs(value).toFixed(1)}
+    <span className={cn("font-medium tabular-nums", improved ? "text-good" : "text-bad")}>
+      {improved ? "▲" : "▼"} {gap}
     </span>
   );
 }
 
-function DeltaNum({ value }: { value: number }) {
+export function DeltaNum({ value }: { value: number }) {
   if (value === 0) return <span className="text-muted-foreground">0</span>;
   const up = value > 0;
   return (
-    <span className={cn("font-medium tabular-nums", up ? "text-emerald-600" : "text-red-600")}>
+    <span className={cn("font-medium tabular-nums", up ? "text-good" : "text-bad")}>
       {up ? "+" : "−"}
-      {Math.abs(value).toLocaleString()}
+      {fmtInt(Math.abs(value))}
     </span>
   );
 }
@@ -110,13 +113,32 @@ function DeltaNum({ value }: { value: number }) {
  * treating them as equivalent is the easiest way to overstate a movement. A
  * thin window should be visible at a glance rather than discoverable.
  */
-function DayCount({ n, of }: { n: number; of: number }) {
+export function DayCount({ n, of }: { n: number; of: number }) {
   const thin = n > 0 && n < Math.max(2, Math.round(of * 0.4));
   if (n === 0) return <span className="text-muted-foreground">none</span>;
   return (
-    <span className={cn("tabular-nums text-xs", thin ? "text-amber-600" : "text-muted-foreground")}>
+    <span className={cn("tabular-nums text-xs", thin ? "text-warning" : "text-muted-foreground")}>
       {n}/{of}
     </span>
+  );
+}
+
+/** The star that tracks or stops tracking a keyword: the same ★ in the main colour as everywhere a star is set by hand (docs/DESIGN-SYSTEM.md §13). */
+export function TrackStar({ query, tracked, onToggle }: { query: string; tracked: boolean; onToggle: (query: string, next: boolean) => void }) {
+  return (
+    <button
+      type="button"
+      onClick={(e) => {
+        e.stopPropagation();
+        onToggle(query, !tracked);
+      }}
+      title={tracked ? "Stop tracking this keyword" : "Track this keyword"}
+      aria-label={tracked ? `Stop tracking ${query}` : `Track ${query}`}
+      aria-pressed={tracked}
+      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-primary"
+    >
+      <Star className={cn(ICON.inline, tracked ? "fill-main text-main" : "text-muted-foreground/50")} />
+    </button>
   );
 }
 
@@ -135,42 +157,28 @@ export function rankColumns(
       id: "tracked",
       accessorFn: (r) => (r.tracked ? 1 : 0),
       header: "",
-      size: 40,
+      size: COL_W.narrow,
       enableSorting: true,
       meta: { label: "Tracked" } satisfies ColumnMetaRL,
-      cell: ({ row }) => {
-        const r = row.original;
-        return (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onToggleTrack(r.query, !r.tracked);
-            }}
-            title={r.tracked ? "Stop tracking this keyword" : "Track this keyword"}
-            aria-label={r.tracked ? `Stop tracking ${r.query}` : `Track ${r.query}`}
-            className="rounded p-0.5 outline-none transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-primary"
-          >
-            <Star
-              className={cn("h-3.5 w-3.5", r.tracked ? "fill-amber-400 text-amber-500" : "text-muted-foreground/50")}
-            />
-          </button>
-        );
-      },
+      cell: ({ row }) => <TrackStar query={row.original.query} tracked={row.original.tracked} onToggle={onToggleTrack} />,
     },
     {
       id: "query",
       accessorKey: "query",
       header: "Keyword",
-      size: 300,
+      size: COL_W.primary,
       meta: { label: "Keyword", filterType: "text" } satisfies ColumnMetaRL,
-      cell: ({ row }) => <span className="truncate font-medium">{row.original.query}</span>,
+      cell: ({ row }) => (
+        <span className="block truncate font-medium" title={row.original.query}>
+          {row.original.query}
+        </span>
+      ),
     },
     {
       id: "beforePos",
       accessorFn: (r) => r.beforePos ?? undefined,
       header: "Before",
-      size: 92,
+      size: COL_W.number,
       sortUndefined: "last",
       meta: { label: "Position before", align: "right", filterType: "number" } satisfies ColumnMetaRL,
       cell: ({ row }) => <PositionBadge position={row.original.beforePos} />,
@@ -179,7 +187,7 @@ export function rankColumns(
       id: "beforeDays",
       accessorFn: (r) => r.beforeDays,
       header: "Days",
-      size: 70,
+      size: COL_W.narrow,
       meta: { label: "Days with data (before)", align: "right" } satisfies ColumnMetaRL,
       cell: ({ row }) => <DayCount n={row.original.beforeDays} of={beforeLen} />,
     },
@@ -187,7 +195,7 @@ export function rankColumns(
       id: "afterPos",
       accessorFn: (r) => r.afterPos ?? undefined,
       header: "After",
-      size: 92,
+      size: COL_W.number,
       sortUndefined: "last",
       meta: { label: "Position after", align: "right", filterType: "number" } satisfies ColumnMetaRL,
       cell: ({ row }) => <PositionBadge position={row.original.afterPos} />,
@@ -196,15 +204,15 @@ export function rankColumns(
       id: "afterDays",
       accessorFn: (r) => r.afterDays,
       header: "Days",
-      size: 70,
+      size: COL_W.narrow,
       meta: { label: "Days with data (after)", align: "right" } satisfies ColumnMetaRL,
       cell: ({ row }) => <DayCount n={row.original.afterDays} of={afterLen} />,
     },
     {
       id: "deltaPos",
       accessorFn: (r) => r.deltaPos ?? undefined,
-      header: "Δ Position",
-      size: 104,
+      header: "Position change",
+      size: COL_W.status,
       sortUndefined: "last",
       meta: { label: "Position change", align: "right", filterType: "number" } satisfies ColumnMetaRL,
       cell: ({ row }) => <DeltaPos value={row.original.deltaPos} />,
@@ -213,7 +221,7 @@ export function rankColumns(
       id: "trend",
       accessorFn: (r) => r.series.length,
       header: "Trend",
-      size: 76,
+      size: COL_W.number,
       enableSorting: false,
       meta: { label: "Trend (after window)" } satisfies ColumnMetaRL,
       cell: ({ row }) => <MiniSpark values={row.original.series} labels={row.original.seriesDays} name="Search Console avg" />,
@@ -221,8 +229,8 @@ export function rankColumns(
     {
       id: "deltaClicks",
       accessorFn: (r) => r.deltaClicks,
-      header: "Δ Clicks",
-      size: 96,
+      header: "Click change",
+      size: COL_W.status,
       meta: { label: "Click change", align: "right", filterType: "number" } satisfies ColumnMetaRL,
       cell: ({ row }) => <DeltaNum value={row.original.deltaClicks} />,
     },
@@ -230,23 +238,23 @@ export function rankColumns(
       id: "afterClicks",
       accessorFn: (r) => r.afterClicks,
       header: "Clicks",
-      size: 88,
+      size: COL_W.number,
       meta: { label: "Clicks after", align: "right", filterType: "number" } satisfies ColumnMetaRL,
-      cell: ({ row }) => <span className="tabular-nums">{row.original.afterClicks.toLocaleString()}</span>,
+      cell: ({ row }) => <span className="tabular-nums">{fmtInt(row.original.afterClicks)}</span>,
     },
     {
       id: "afterImpr",
       accessorFn: (r) => r.afterImpr,
-      header: "Impr.",
-      size: 92,
+      header: "Impressions",
+      size: COL_W.number,
       meta: { label: "Impressions after", align: "right", defaultHidden: true } satisfies ColumnMetaRL,
-      cell: ({ row }) => <span className="tabular-nums">{row.original.afterImpr.toLocaleString()}</span>,
+      cell: ({ row }) => <span className="tabular-nums">{fmtInt(row.original.afterImpr)}</span>,
     },
     {
       id: "bestAfter",
       accessorFn: (r) => r.bestAfter ?? undefined,
       header: "Best",
-      size: 80,
+      size: COL_W.number,
       sortUndefined: "last",
       meta: { label: "Best single day (after)", align: "right", defaultHidden: true } satisfies ColumnMetaRL,
       cell: ({ row }) => {

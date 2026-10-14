@@ -3,7 +3,7 @@
 // many are ready, the latest Google check, the automatic checks with "Set up tracking →"), a banner for keywords with no location,
 // and one row per tracked keyword: where it ranks on Google (the paid check, "Google check"), its own Google Maps position from the
 // map check with the 3-pack under it ("Maps"), Search Console's 7-day average (free, Google's own data, said as such) and what needs
-// attention. Searches and worth, competitors, the Local Finder and the rest are in the Columns menu. A row opens the keyword's panel
+// attention. Searches and worth, competitors, the More businesses rank and the rest are in the Columns menu. A row opens the keyword's panel
 // (CompetitorsSheet: overview chart, location, competitors, what it takes, backlink gap, page changes, checks). Below the desktop
 // width the rows are cards: no sideways page scroll.
 //
@@ -20,7 +20,7 @@
 import * as React from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { useLiveQuery } from "dexie-react-hooks";
-import { ArrowDown, ArrowUp, ChevronRight, MapPinOff, TriangleAlert } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronRight, LineChart, MapPinOff, TriangleAlert } from "lucide-react";
 import { db, type Project, type TrackedKeyword } from "@/lib/db";
 import { confirmedHome, resolveCheckPoint } from "@/lib/serp/point";
 import { addDays, keywordHistory, useLiveGsc } from "@/lib/gsc/live";
@@ -43,6 +43,7 @@ import type { SerpResultItem } from "@/lib/serp/types";
 import { MiniSpark } from "@/views/rank/columns";
 import { dateWords, posText } from "@/lib/charts/chartMath";
 import { useMediaQuery } from "@/lib/useMediaQuery";
+import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
 import { Chip, chipVariants } from "@/components/ui/chip";
 import { MoveMark } from "@/components/ui/move";
@@ -78,7 +79,7 @@ interface Row {
   /** The latest Google check for this keyword (server market store), and the client's domain. */
   g?: MarketCheck | null;
   own?: string;
-  /** The latest Local Finder ("More places") check for this keyword, when that switch is on. */
+  /** The latest "More businesses" check (the list behind the 3-pack) for this keyword, when that switch is on. */
   f?: MarketCheck | null;
   /** Its searches a month in its own city, and what #1 is worth (phase D). */
   vol?: VolumeRow;
@@ -87,7 +88,7 @@ interface Row {
   /** The client's positions in this keyword's stored Google checks, oldest first (the trend line), and when each check ran. */
   trend?: number[];
   trendAt?: number[];
-  /** The latest map check for this keyword (Map pack top 10, Google Maps read 100 deep) and the client's own place in it. */
+  /** The latest Google Maps check for this keyword (read 100 deep) and the client's own place in it. */
   mc?: MarketCheck | null;
   mp?: MapsRead | null;
   /** The client's service it belongs to (the table's heading), and whether it is that service's main keyword. */
@@ -131,7 +132,7 @@ function Attention({ r, onLocation }: { r: Row; onLocation?: (id: string) => voi
   const target = r.k.pageUrl;
   const flags = hasDays(s) && (s.cannibalization || s.urlSwaps.length > 0);
   if (!loc && !flags) return <span className="text-muted-foreground">{hasDays(s) ? "none" : "—"}</span>;
-  const top = hasDays(s) ? s.byUrl.slice(0, 3).map((u) => `${pathOf(u.page)} · #${u.position.toFixed(1)} · ${fmtInt(u.impressions)} impr${u.isTarget ? " (target)" : ""}`).join("\n") : undefined;
+  const top = hasDays(s) ? s.byUrl.slice(0, 3).map((u) => `${pathOf(u.page)} · #${fmtPos(u.position)} · ${fmtInt(u.impressions)} impr${u.isTarget ? " (target)" : ""}`).join("\n") : undefined;
   return (
     <div className="flex flex-wrap items-center gap-1 text-[11px]" title={top}>
       {loc && (
@@ -194,7 +195,7 @@ function GoogleCell({ r, inCard = false }: { r: Row; inCard?: boolean }) {
   const before = g.previous && own ? positionOf(g.previous.items, own) : undefined;
   const lsa = lsaOf(g.items, own, project?.business ? { phone: project.business.telephone, name: project.business.gmbName } : undefined);
   return (
-    <div className="text-xs" title={`${g.location} · ${g.device === "mobile" ? "phone" : "computer"} · ${new Date(g.checkedAt).toLocaleString()} (${g.source})`}>
+    <div className="text-xs" title={`${g.location} · ${g.device === "mobile" ? "phone" : "computer"} · ${fmtDate(g.checkedAt)} (${g.source})`}>
       {/* A flex row ignores the column's text-right: in the table it is pushed right, to line up with the date under it. */}
       <div className={cn("flex items-center gap-2", !inCard && "justify-end")}>
         <Moved now={now} before={before} depth={g.depth} />
@@ -233,7 +234,7 @@ function PackCell({ r }: { r: Row }) {
 }
 
 /**
- * The client's own place on Google Maps, from the latest map check (Map pack top 10 reads Google Maps 100 deep): "#14" with its move
+ * The client's own place on Google Maps, from the latest Google Maps check (read 100 deep): "#14" with its move
  * since the map check before, or "Not in top 100". Under it, the 3-pack from the Google check. Without a map check: the 3-pack alone,
  * as before.
  */
@@ -243,7 +244,7 @@ function MapsCell({ r }: { r: Row }) {
   const m = mapPack(r);
   const pack = m ? (m.pos != null ? `3-pack #${m.pos}` : m.shown ? "Not in 3-pack" : "No 3-pack shown") : null;
   return (
-    <div className="text-xs" title={`Your place on Google Maps (read ${mp.depth} deep${r.mc ? `, ${r.mc.location}` : ""}), ${new Date(mp.checkedAt).toLocaleString()}. The 3-pack line is from the Google check.`}>
+    <div className="text-xs" title={`Your place on Google Maps (read ${mp.depth} deep${r.mc ? `, ${r.mc.location}` : ""}), ${fmtDate(mp.checkedAt)}. The 3-pack line is from the Google check.`}>
       {mp.position != null ? (
         <span className="text-sm font-medium">
           <Moved now={mp.position} before={mp.previous} depth={mp.depth} />
@@ -263,7 +264,7 @@ function SearchConsoleCell({ r }: { r: Row }) {
   return (
     <div className="text-xs" title="Search Console's average position over the last 7 days with data (free, Google's own data). It averages every search that showed the page, so it is not one search's rank.">
       <Position s={r.s} />
-      {r.s && r.s.latestPosition != null && <div className="text-[11px] text-muted-foreground">{fmtInt(r.s.clicks)} clicks · 28 d</div>}
+      {r.s && r.s.latestPosition != null && <div className="text-[11px] text-muted-foreground">{fmtInt(r.s.clicks)} clicks</div>}
     </div>
   );
 }
@@ -273,18 +274,34 @@ function SearchesCell({ r }: { r: Row }) {
   if (!v) return <span className="text-[11px] text-muted-foreground" title="Keyword volumes is off, or has not been answered yet">—</span>;
   if (v.volume == null) return <span className="text-[11px] text-muted-foreground" title={`Google Ads has no number for this keyword, not even for ${v.area}`}>no data</span>;
   return (
-    <div className="text-xs" title={`Google Ads searches a month for ${v.areaName}, ${new Date(v.fetchedAt).toLocaleDateString()}${v.level !== "city" ? `. The city had no number, so this is the ${v.level}'s: far more than the city alone.` : ""}${v.worth != null ? ` Worth: an estimate: ${fmtInt(v.volume)} searches × 28% of clicks at #1 × the Google Ads CPC of $${v.cpc?.toFixed(2)}. For ordering keywords by value, not a forecast.` : ""}`}>
-      <span className="tabular-nums">{fmtInt(v.volume)} a month</span>
-      <div className={cn("text-[11px]", v.level === "city" ? "text-muted-foreground" : "font-medium text-warning")}>
-        {v.worth != null ? `worth $${fmtInt(v.worth)} at #1` : v.level === "city" ? v.area : `${v.area} (${v.level})`}
-      </div>
+    <div className="text-xs" title={`Google Ads searches a month for ${v.areaName}, ${fmtDate(v.fetchedAt)}${v.level !== "city" ? `. The city had no number, so this is the ${v.level}'s: far more than the city alone.` : ""}${v.worth != null ? ` Worth: an estimate: ${fmtInt(v.volume)} searches × 28% of clicks at #1 × the Google Ads CPC of ${fmtMoney(v.cpc)}. For ordering keywords by value, not a forecast.` : ""}`}>
+      <span className="tabular-nums">{fmtInt(v.volume)}</span>
+      {/* The city is the keyword's own place, said above the table; a row names the area only when Google had no number for the city. */}
+      {(v.worth != null || v.level !== "city") && (
+        <div className={cn("text-[11px]", v.level === "city" ? "text-muted-foreground" : "font-medium text-warning")}>
+          {v.worth != null ? `worth ${fmtMoney(v.worth)} at #1` : `${v.area} (${v.level})`}
+        </div>
+      )}
     </div>
   );
 }
 
-function CompetitorsCell({ r }: { r: Row }) {
+function CompetitorsCell({ r, onOpen }: { r: Row; onOpen?: (id: string) => void }) {
   const list = r.k.competitors ?? [];
-  if (!list.length) return <span className="text-xs text-primary">Choose…</span>;
+  if (!list.length)
+    return (
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          onOpen?.(r.k.id);
+        }}
+        className="text-xs font-medium text-primary hover:underline"
+        title="Open the keyword to choose its competitors"
+      >
+        Choose…
+      </button>
+    );
   // The best-placed of them in the latest check, so the count says something.
   const best = r.g
     ? list
@@ -308,7 +325,7 @@ interface Selection {
   toggle: (id: string) => void;
 }
 
-function makeColumns(onLocation: (id: string) => void, sel: Selection): ColumnDef<Row, unknown>[] {
+function makeColumns(onLocation: (id: string) => void, onOpen: (id: string) => void, sel: Selection): ColumnDef<Row, unknown>[] {
   const extra: ColumnDef<Row, unknown>[] = [
     {
       id: "select",
@@ -374,9 +391,10 @@ function makeColumns(onLocation: (id: string) => void, sel: Selection): ColumnDe
         const now = own || cid ? finderPositionOf(f.items, own ?? "", names, cid) : null;
         const before = f.previous && (own || cid) ? finderPositionOf(f.previous.items, own ?? "", names, cid) : undefined;
         return (
-          <div className="text-xs" title={`The "More businesses" list behind Google's 3-pack · ${f.location} · ${new Date(f.checkedAt).toLocaleString()}`}>
+          <div className="text-xs" title={`The "More businesses" list behind Google's 3-pack · ${f.location} · ${fmtDate(f.checkedAt)}`}>
             <Moved now={now} before={before} depth={f.depth} />
-            <div className="text-[11px] text-muted-foreground">{fmtDate(f.checkedAt)}</div>
+            {/* The date is under the Google check already: a row says its own only when it is another day. */}
+            {(!row.original.g || fmtDate(row.original.g.checkedAt) !== fmtDate(f.checkedAt)) && <div className="text-[11px] text-muted-foreground">{fmtDate(f.checkedAt)}</div>}
           </div>
         );
       },
@@ -387,12 +405,12 @@ function makeColumns(onLocation: (id: string) => void, sel: Selection): ColumnDe
       header: "Competitors",
       size: COL_W.status,
       accessorFn: (r) => (r.k.competitors ?? []).map((c) => c.domain).join(" "),
-      cell: ({ row }) => <CompetitorsCell r={row.original} />,
+      cell: ({ row }) => <CompetitorsCell r={row.original} onOpen={onOpen} />,
       meta: { label: "Competitors (chosen, and the best placed)", filterType: "text", defaultHidden: true } satisfies ColumnMetaRL,
     },
     {
       id: "searches",
-      header: "Searches / worth",
+      header: "Searches a month",
       size: COL_W.status,
       accessorFn: (r) => r.vol?.volume ?? -1,
       cell: ({ row }) => <SearchesCell r={row.original} />,
@@ -406,7 +424,7 @@ function makeColumns(onLocation: (id: string) => void, sel: Selection): ColumnDe
       cell: ({ row }) => {
         const v = row.original.vol;
         if (!v || v.worth == null) return <span className="text-[11px] text-muted-foreground">—</span>;
-        return <span className="tabular-nums">${fmtInt(v.worth)}</span>;
+        return <span className="tabular-nums">{fmtMoney(v.worth)}</span>;
       },
       meta: { label: "Worth a month at #1 (estimate)", align: "right", defaultHidden: true, exportValue: (r: Row) => r.vol?.worth ?? undefined } satisfies ColumnMetaRL,
     },
@@ -448,7 +466,7 @@ const COLUMNS: ColumnDef<Row, unknown>[] = [
         <div className="truncate" title={row.original.k.pageUrl}>
           {pathOf(row.original.k.pageUrl)}
         </div>
-        {row.original.s?.targetPosition != null && <div className="text-muted-foreground">ranks #{row.original.s.targetPosition.toFixed(1)}</div>}
+        {row.original.s?.targetPosition != null && <div className="text-muted-foreground">ranks #{fmtPos(row.original.s.targetPosition)}</div>}
       </div>
     ),
     meta: { label: "Target page", filterType: "text", defaultHidden: true } satisfies ColumnMetaRL,
@@ -490,7 +508,7 @@ const COLUMNS: ColumnDef<Row, unknown>[] = [
       return (
         <div className="min-w-0 text-xs" title={s?.rankingUrl && s.rankingUrl !== now ? `Over all 28 days: ${s.rankingUrl}` : now ?? ""}>
           <div className={cn("truncate", offTarget && "text-warning")}>{pathOf(now)}</div>
-          {share && <div className="text-muted-foreground">#{share.position.toFixed(1)} over 28 d</div>}
+          {share && <div className="text-muted-foreground">#{fmtPos(share.position)} over 28 d</div>}
         </div>
       );
     },
@@ -553,7 +571,7 @@ function KeywordCell({ r }: { r: Row }) {
         {k.pageUrl ? (
           <>
             → {pathOf(k.pageUrl)}
-            {r.s?.targetPosition != null ? ` · ranks #${r.s.targetPosition.toFixed(1)}` : ""}
+            {r.s?.targetPosition != null ? ` · ranks #${fmtPos(r.s.targetPosition)}` : ""}
           </>
         ) : !second ? (
           "no target page"
@@ -565,7 +583,7 @@ function KeywordCell({ r }: { r: Row }) {
 
 // ---- phone cards ---------------------------------------------------------------------------------------------------------------------
 
-export function TrackedPanel({ projectId, onOpenSetup }: { projectId: string; onOpenSetup: () => void }) {
+export function TrackedPanel({ projectId, onOpenSetup, onOpenCompare }: { projectId: string; onOpenSetup: () => void; onOpenCompare?: () => void }) {
   const [by, setBy] = React.useState<ByFilter>("all");
   const [attentionOnly, setAttentionOnly] = React.useState(false);
   const [selected, setSelected] = React.useState<Set<string>>(new Set());
@@ -602,7 +620,7 @@ export function TrackedPanel({ projectId, onOpenSetup }: { projectId: string; on
       live = false;
     };
   }, [projectId, reload, project?.finderSchedule?.on]);
-  // The map checks (Map pack top 10, Google Maps 100 deep): the client's own Maps position. Read whether the switch is on or not, so the
+  // The Google Maps checks (100 deep): the client's own Maps position. Read whether the switch is on or not, so the
   // last reading stays on screen after it is switched off.
   const [maps, setMaps] = React.useState<MarketCheck[]>([]);
   React.useEffect(() => {
@@ -745,11 +763,16 @@ export function TrackedPanel({ projectId, onOpenSetup }: { projectId: string; on
   const shownRows = attentionOnly ? rows.filter((r) => attentionScore(r) > 0) : rows;
   shownIdsRef.current = shownRows.map((r) => r.k.id);
   const columns = React.useMemo(
-    () => makeColumns(openLocation, { ids: selected, toggle }),
-    [openLocation, selected, toggle],
+    () => makeColumns(openLocation, openSheet, { ids: selected, toggle }),
+    [openLocation, openSheet, selected, toggle],
   );
 
-  if (!tracked) return null;
+  if (!tracked)
+    return (
+      <TableFrame rows={0} density="twoLine" loading>
+        <span />
+      </TableFrame>
+    );
   const claude = tracked.filter((k) => k.createdBy === "claude").length;
   const lastCheck = (checks ?? []).reduce((m, c) => Math.max(m, c.checkedAt), 0);
   const noPlace = tracked.filter((k) => !!unschedulable(k)).sort((a, b) => (a.tier === "money" ? 0 : 1) - (b.tier === "money" ? 0 : 1) || a.query.localeCompare(b.query));
@@ -775,8 +798,8 @@ export function TrackedPanel({ projectId, onOpenSetup }: { projectId: string; on
   const finderOwn = normalizeFinderSchedule(project?.finderSchedule).cadence;
   const gridOn = project ? gridSchedule(project.mapGrid).length : 0;
   const others = [
-    project?.mapsSchedule?.on && (googleOn || mapsOwn) ? `map pack ${mapsOwn ? scheduleText({ cadence: mapsOwn }).toLowerCase() : "with Google"}` : null,
-    project?.finderSchedule?.on && (googleOn || finderOwn) ? `More businesses ${finderOwn ? scheduleText({ cadence: finderOwn }).toLowerCase() : "with Google"}` : null,
+    project?.mapsSchedule?.on && (googleOn || mapsOwn) ? `Google Maps rank ${mapsOwn ? scheduleText({ cadence: mapsOwn }).toLowerCase() : "with Google"}` : null,
+    project?.finderSchedule?.on && (googleOn || finderOwn) ? `More businesses rank ${finderOwn ? scheduleText({ cadence: finderOwn }).toLowerCase() : "with Google"}` : null,
     gridOn ? `map grid ${gridOn} keyword${gridOn === 1 ? "" : "s"}` : null,
   ].filter((x): x is string => !!x);
   const total = project ? trackingMonthlyCost(project, tracked).usd : 0;
@@ -784,7 +807,7 @@ export function TrackedPanel({ projectId, onOpenSetup }: { projectId: string; on
   const canCheck = googleOn || (!!project?.mapsSchedule?.on && !!mapsOwn) || (!!project?.finderSchedule?.on && !!finderOwn);
 
   const attentionButton = tracked.length > 0 && (
-    <Button size="sm" variant={attentionOnly ? "default" : "outline"} onClick={() => setAttentionOnly((v) => !v)} aria-pressed={attentionOnly} title="Only the keywords with something in the Attention column">
+    <Button size="sm" variant={attentionOnly ? "secondary" : "outline"} onClick={() => setAttentionOnly((v) => !v)} aria-pressed={attentionOnly} title="Only the keywords with something in the Attention column">
       <TriangleAlert className="h-3.5 w-3.5" aria-hidden />
       Needs attention{needAttention ? ` (${needAttention})` : ""}
     </Button>
@@ -799,7 +822,7 @@ export function TrackedPanel({ projectId, onOpenSetup }: { projectId: string; on
         </Button>
       )}
       {wide && tracked.length > 0 && (
-        <Button size="sm" variant={setLocationOpen ? "default" : "outline"} disabled={!picked.length} onClick={() => setSetLocationOpen((v) => !v)} title={picked.length ? undefined : "Tick keywords in the table first"}>
+        <Button size="sm" variant={setLocationOpen ? "secondary" : "outline"} disabled={!picked.length} onClick={() => setSetLocationOpen((v) => !v)} title={picked.length ? undefined : "Tick keywords in the table first"}>
           Set location…{picked.length ? ` (${picked.length})` : ""}
         </Button>
       )}
@@ -814,13 +837,13 @@ export function TrackedPanel({ projectId, onOpenSetup }: { projectId: string; on
         <StatCard
           label="Tracked keywords"
           value={tracked.length}
-          meta={tracked.length ? `${ready} ready${noPlace.length ? ` · ${noPlace.length} need${noPlace.length === 1 ? "s" : ""} a location` : ""}` : "star one on Compare around a date, or ask Claude to track one"}
+          meta={tracked.length ? `${ready} ready${noPlace.length ? ` · ${noPlace.length} need${noPlace.length === 1 ? "s" : ""} a location` : ""}` : "star one on Compare dates, or ask Claude to track one"}
         />
         <StatCard
           label="Latest Google check"
           value={lastCheck ? fmtAgo(lastCheck) : "none yet"}
           meta={lastCheck > 0 ? fmtDate(lastCheck) : "nothing has been checked on Google"}
-          title={lastCheck > 0 ? new Date(lastCheck).toLocaleString() : undefined}
+          title={lastCheck > 0 ? fmtDate(lastCheck) : undefined}
         />
         <StatCard
           label="Automatic checks"
@@ -887,7 +910,7 @@ export function TrackedPanel({ projectId, onOpenSetup }: { projectId: string; on
         <p className="text-xs text-muted-foreground">
           {rows.every((r) => r.placeShown == null) ? "All" : "Most"} checked in <span className="font-medium text-foreground">{commonPlace.replace(" · from ", ", from ")}</span>
           {rows.some((r) => r.placeShown != null) ? "; a row says so when it differs." : "."} <span className="text-main">★</span> main keyword ·{" "}
-          <span className="text-claude/70">✦</span> added by Claude
+          <span className="text-claude/70">✦</span> from Claude
         </p>
       )}
 
@@ -929,16 +952,30 @@ export function TrackedPanel({ projectId, onOpenSetup }: { projectId: string; on
                 { label: "Google Maps", value: <MapsCell r={r} /> },
                 { label: "GSC avg · 7d", value: <SearchConsoleCell r={r} /> },
                 { label: "Attention", value: <Attention r={r} onLocation={openLocation} /> },
-                { label: "Searches · worth", value: <SearchesCell r={r} /> },
-                { label: "Competitors", value: <CompetitorsCell r={r} /> },
+                { label: "Searches a month", value: <SearchesCell r={r} /> },
+                { label: "Competitors", value: <CompetitorsCell r={r} onOpen={openSheet} /> },
               ]}
               onOpen={(r) => openSheet(r.k.id)}
             />
             {cardRows.length === 0 && <p className="text-sm text-muted-foreground">{q ? `No tracked keyword matches “${cardSearch}”.` : "Nothing needs attention."}</p>}
           </div>
         ))}
+      {tracked.length === 0 && (
+        <EmptyState
+          icon={LineChart}
+          title="No tracked keywords yet"
+          description="Star a keyword on Compare dates, or ask Claude to track one. Each one is checked on Google, and on Google Maps if you switch that on."
+          action={
+            onOpenCompare && (
+              <Button variant="outline" onClick={onOpenCompare}>
+                Open Compare dates
+              </Button>
+            )
+          }
+        />
+      )}
       {attentionOnly && shown.length === 0 && wide && <p className="text-sm text-muted-foreground">Nothing needs attention.</p>}
-      <p className="text-xs text-muted-foreground">Google check = a position at one moment. GSC avg = Search Console's average over 7 days. Click a row to open the keyword.</p>
+      {tracked.length > 0 && <p className="text-xs text-muted-foreground">Google check = a position at one moment. GSC avg = Search Console's average over 7 days; its clicks are the last 28 days. Click a row to open the keyword.</p>}
       {project && (
         <CompetitorsSheet
           open={!!sheetFor}

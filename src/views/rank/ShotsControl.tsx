@@ -1,7 +1,7 @@
 // "Report screenshots" in SERP Tracker (docs/LOCAL-AND-AI-PLAN.md, phase R): a picture of what Google showed for the client's most important keywords,
 // once a month, kept in the file store for the client report. PAID ($0.004 a picture), per client, OFF until switched on: the switch shows the
-// monthly cost and asks a second click. Single pictures are taken from a check's detail ("Save a picture of this search").
-// `compact`: only "Take this month's set now…", the last set and the pictures, for under the Tracking setup's row (the form there
+// monthly cost and asks a second click (ConfirmCost). Single pictures are taken from a check's detail ("Save a picture of this search").
+// `compact`: only "See the price for this month's set", the last set and the pictures, for under the Tracking setup's row (the form there
 // switches it on and off and sets "up to N").
 
 import * as React from "react";
@@ -10,17 +10,21 @@ import { db, type Project } from "@/lib/db";
 import { listShots, shotsPlan, takeSetNow, type ShotView } from "@/lib/shots/client";
 import { monthlyShotsCost, normalizeReportShots } from "@/lib/shots/shots";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
+import { Card } from "@/components/ui/card";
+import { Chip } from "@/components/ui/chip";
+import { ConfirmCost } from "@/components/ui/confirm-cost";
+import { Note } from "@/components/ui/note";
+import { fmtDate, fmtMoney } from "@/lib/ui/format";
 
-const money = (n: number) => (n > 0 && n < 0.1 ? `$${n.toFixed(3)}` : `$${n.toFixed(2)}`);
-const day = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+/** The pictures shown under the control; the rest are kept for the report. */
+const SHOWN = 6;
 
 export function ShotsControl({ project, keywords, onChanged, compact = false }: { project: Project; keywords: number; onChanged: () => void; compact?: boolean }) {
   const on = !!project.reportShots?.on;
   const cfg = normalizeReportShots(project.reportShots);
   const cost = monthlyShotsCost({ on: true, max: cfg.max }, keywords);
-  const [confirm, setConfirm] = React.useState<null | "on" | "set">(null);
   const [busy, setBusy] = React.useState(false);
+  const [looking, setLooking] = React.useState(false);
   const [msg, setMsg] = React.useState("");
   const [error, setError] = React.useState("");
   const [shots, setShots] = React.useState<ShotView[]>([]);
@@ -37,116 +41,124 @@ export function ShotsControl({ project, keywords, onChanged, compact = false }: 
     };
   }, [project.id, on, tick]);
 
+  const failed = (e: unknown) => `That did not work. Try again in a minute. (${e instanceof Error ? e.message : String(e)})`;
+
   async function save(next: boolean) {
     setBusy(true);
     setError("");
     try {
       await db.project.update(project.id, { reportShots: next ? { on: true, max: cfg.max, since: Date.now() } : { on: false, max: cfg.max }, updatedAt: Date.now() });
-      setConfirm(null);
       onChanged();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(failed(e));
     } finally {
       setBusy(false);
     }
   }
+  // The free first click: how many pictures this month's set is, and what they cost.
   async function ask() {
     setError("");
     setMsg("");
+    setLooking(true);
     try {
       const r = await takeSetNow(project.id, false);
-      setSetCost({ pictures: r.pictures ?? 0, usd: r.costUsd });
-      setConfirm("set");
+      if (r.pictures) setSetCost({ pictures: r.pictures, usd: r.costUsd });
+      else setMsg("Nothing to take: this month's set has no new pictures.");
     } catch (e) {
-      setError(/off for this client/i.test(String(e)) ? "Still syncing the switch to the server: try again in a few seconds." : e instanceof Error ? e.message : String(e));
+      setError(/off for this client/i.test(String(e)) ? "Still syncing the switch to the server: try again in a few seconds." : failed(e));
+    } finally {
+      setLooking(false);
     }
   }
+  // The paid second click.
   async function take() {
     setBusy(true);
     setError("");
     try {
       const r = await takeSetNow(project.id, true);
-      setMsg(r.taken ? `Took ${r.taken} picture${r.taken === 1 ? "" : "s"} (${money(r.costUsd)}).` : "Nothing new to take.");
-      setConfirm(null);
+      setMsg(r.taken ? `Took ${r.taken} picture${r.taken === 1 ? "" : "s"} (${fmtMoney(r.costUsd)}).` : "Nothing new to take.");
+      setSetCost(null);
       setTick((n) => n + 1);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(failed(e));
     } finally {
       setBusy(false);
     }
   }
 
-  const takeSet =
-    confirm === "set" ? (
-      <>
-        <Button size="sm" disabled={busy || !setCost?.pictures} onClick={() => void take()}>
-          {busy && <Loader2 className="mr-1 h-4 w-4 animate-spin" aria-hidden />} {setCost?.pictures ? `Yes, take ${setCost.pictures} for ${money(setCost.usd)}` : "Nothing to take"}
-        </Button>
-        <Button size="sm" variant="ghost" onClick={() => setConfirm(null)}>Cancel</Button>
-      </>
-    ) : (
-      <Button size="sm" variant="outline" disabled={busy} onClick={() => void ask()}>Take this month's set now…</Button>
-    );
-  const lastSet = <span className="text-xs text-muted-foreground">{plan?.lastSetAt ? `Last set ${day(plan.lastSetAt)}.` : "No set yet: the first is taken within about 15 minutes of the next check."}</span>;
+  const takeSet = setCost ? (
+    <ConfirmCost size="sm" label={`Take ${setCost.pictures} picture${setCost.pictures === 1 ? "" : "s"}`} cost={`about ${fmtMoney(setCost.usd)}`} busy={busy} onConfirm={take} />
+  ) : (
+    <Button size="sm" variant="outline" disabled={busy || looking} onClick={() => void ask()} title="Shows how many pictures and the price first. Nothing is spent yet.">
+      {looking && <Loader2 className="animate-spin" aria-hidden />}
+      See the price for this month's set
+    </Button>
+  );
+  const lastSet = <span className="text-xs text-muted-foreground">{plan?.lastSetAt ? `Last set ${fmtDate(plan.lastSetAt)}.` : "No set yet: the first is taken within about 15 minutes of the next check."}</span>;
   const pictures =
     shots.length > 0 ? (
-      <ul className="flex gap-2 overflow-x-auto pb-1" aria-label="Pictures kept">
-        {shots.slice(0, 12).map((s) => (
-          <li key={s.checkId} className="w-32 shrink-0">
-            <a href={s.url} target="_blank" rel="noreferrer noopener" className="block overflow-hidden rounded border bg-background" title={`${s.keyword} · ${s.location ?? ""} · searched ${new Date(s.checkedAt).toLocaleString()}`}>
-              <img src={s.url} alt={`Google results for ${s.keyword}, ${day(s.checkedAt)}`} loading="lazy" className="h-20 w-full object-cover object-top" />
-            </a>
-            <div className="truncate text-[11px] text-muted-foreground">{s.keyword} · {day(s.checkedAt)}</div>
-          </li>
-        ))}
-      </ul>
+      <div className="space-y-1.5">
+        <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3" aria-label="Pictures kept">
+          {shots.slice(0, SHOWN).map((s) => (
+            <li key={s.checkId} className="min-w-0">
+              <a href={s.url} target="_blank" rel="noreferrer noopener" className="block overflow-hidden rounded-lg border bg-card" title={`${s.keyword} · ${s.location ?? ""} · searched ${fmtDate(s.checkedAt)}`}>
+                <img src={s.url} alt={`Google results for ${s.keyword}, ${fmtDate(s.checkedAt)}`} loading="lazy" className="h-20 w-full object-cover object-top" />
+              </a>
+              <div className="truncate text-[11px] text-muted-foreground">
+                {s.keyword} · {fmtDate(s.checkedAt)}
+              </div>
+            </li>
+          ))}
+        </ul>
+        {shots.length > SHOWN && <p className="text-xs text-muted-foreground">{shots.length - SHOWN} more are kept for the client report.</p>}
+      </div>
     ) : null;
+  const notes = (
+    <>
+      {msg && <Note tone="good">{msg}</Note>}
+      {error && <Note tone="bad">{error}</Note>}
+    </>
+  );
+
   if (compact) {
     return (
-      <div className="min-w-0 space-y-1.5 pl-6" aria-label="Report screenshots: this month's set">
+      <div className="min-w-0 space-y-2 pl-6" aria-label="Report screenshots: this month's set">
         <div className="flex flex-wrap items-center gap-2">
           {takeSet}
           {lastSet}
         </div>
         {pictures}
-        {msg && <p className="text-xs text-muted-foreground">{msg}</p>}
-        {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+        {notes}
       </div>
     );
   }
 
   return (
-    <div className="space-y-1.5 rounded-lg border bg-muted/30 p-3 text-sm" aria-label="Report screenshots">
+    <Card className="space-y-3 p-4 text-sm" aria-label="Report screenshots">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <Camera className="h-4 w-4" aria-hidden />
-        <span className="font-medium">Report screenshots</span>
-        <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-semibold", on ? "bg-emerald-100 text-emerald-900 dark:bg-emerald-500/20 dark:text-emerald-200" : "bg-muted text-muted-foreground")}>{on ? "On" : "Off"}</span>
+        <Camera className="h-5 w-5" aria-hidden />
+        <span className="text-sm font-semibold">Report screenshots</span>
+        <Chip variant={on ? "good" : "neutral"}>{on ? "On" : "Off"}</Chip>
         <span className="text-xs text-muted-foreground">A picture of Google's results for the most important keywords, once a month, for the client report. Paid; off until you switch it on.</span>
       </div>
-      <p className="text-xs">
-        Up to {cost.pictures} keyword{cost.pictures === 1 ? "" : "s"} a month: <strong>{money(cost.usd)} a month</strong> ({money(cost.perPicture)} a picture, kept in file storage), plus {money(cost.perPicture)} for each new keyword's first picture.
+      <p className="text-xs text-muted-foreground">
+        Up to {cost.pictures} keyword{cost.pictures === 1 ? "" : "s"} a month: <strong className="text-foreground">{fmtMoney(cost.usd)} a month</strong> ({fmtMoney(cost.perPicture)} a picture, kept in file storage), plus {fmtMoney(cost.perPicture)} for each new keyword's first picture.
       </p>
       <div className="flex flex-wrap items-center gap-2">
         {!on ? (
-          confirm === "on" ? (
-            <>
-              <Button size="sm" disabled={busy} onClick={() => void save(true)}>Yes, spend about {money(cost.usd)} a month</Button>
-              <Button size="sm" variant="ghost" onClick={() => setConfirm(null)}>Cancel</Button>
-            </>
-          ) : (
-            <Button size="sm" disabled={busy || keywords === 0} onClick={() => setConfirm("on")}>Switch on · about {money(cost.usd)} a month</Button>
-          )
+          <ConfirmCost size="sm" label="Switch on" cost={`${fmtMoney(0)} → about ${fmtMoney(cost.usd)} a month`} disabled={busy || keywords === 0} onConfirm={() => save(true)} />
         ) : (
           <>
             {takeSet}
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => void save(false)}>Switch off</Button>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => void save(false)}>
+              Switch off
+            </Button>
             {lastSet}
           </>
         )}
       </div>
       {pictures}
-      {msg && <p className="text-xs text-muted-foreground">{msg}</p>}
-      {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
-    </div>
+      {notes}
+    </Card>
   );
 }
