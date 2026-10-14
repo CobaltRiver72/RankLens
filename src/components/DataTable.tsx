@@ -214,7 +214,16 @@ interface DataTableProps<T> {
    * on the table. Scrolled to once when it first appears in the rows.
    */
   highlightRowId?: string | null;
+  /**
+   * Headings between groups of rows (SERP Tracker: one per service). Shown only in the table's own order: once a column is sorted
+   * the rows are one sorted list and the headings step aside. Rows keep the caller's order inside a group; groups come in the order
+   * their first row does.
+   */
+  groupBy?: { key: (row: T) => string; heading: (key: string, rows: T[]) => React.ReactNode };
 }
+
+/** The height of a group heading row. */
+const GROUP_HEAD_H = 34;
 
 export function DataTable<T>({
   data,
@@ -235,6 +244,7 @@ export function DataTable<T>({
   regexText,
   onVisibleRowsChange,
   highlightRowId,
+  groupBy,
 }: DataTableProps<T>) {
   // An external filter bar owns filtering for this table; the in-header inputs
   // would be a second, competing filter state. See the prop's doc comment.
@@ -394,11 +404,35 @@ export function DataTable<T>({
     })
     .join(" ");
 
+  // The rows as drawn: with a heading before each group when grouped (and not sorted by a column).
+  type Item = { head: string; count: number; rows: T[] } | { row: (typeof rows)[number] };
+  const items: Item[] = React.useMemo(() => {
+    if (!groupBy || sorting.length > 0) return rows.map((row) => ({ row }));
+    const order = new Map<string, number>();
+    for (const r of rows) {
+      const k = groupBy.key(r.original as T);
+      if (!order.has(k)) order.set(k, order.size);
+    }
+    const sorted = rows.map((r, i) => ({ r, i, g: order.get(groupBy.key(r.original as T)) ?? 0 })).sort((a, b) => a.g - b.g || a.i - b.i);
+    const out: Item[] = [];
+    let last: string | null = null;
+    for (const { r } of sorted) {
+      const k = groupBy.key(r.original as T);
+      if (k !== last) {
+        const members = sorted.filter((x) => groupBy.key(x.r.original as T) === k).map((x) => x.r.original as T);
+        out.push({ head: k, count: members.length, rows: members });
+        last = k;
+      }
+      out.push({ row: r });
+    }
+    return out;
+  }, [rows, groupBy, sorting]);
+
   const scrollRef = React.useRef<HTMLDivElement>(null);
   const virtualizer = useVirtualizer({
-    count: rows.length,
+    count: items.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => rowHeight,
+    estimateSize: (i) => ("head" in items[i] ? GROUP_HEAD_H : rowHeight),
     overscan: 12,
   });
   const virtualRows = virtualizer.getVirtualItems();
@@ -408,11 +442,11 @@ export function DataTable<T>({
   const scrolledTo = React.useRef<string | null>(null);
   React.useEffect(() => {
     if (!highlightRowId || scrolledTo.current === highlightRowId) return;
-    const i = rows.findIndex((r) => r.id === highlightRowId);
+    const i = items.findIndex((it) => "row" in it && it.row.id === highlightRowId);
     if (i < 0) return;
     scrolledTo.current = highlightRowId;
     virtualizer.scrollToIndex(i, { align: "center" });
-  }, [highlightRowId, rows, virtualizer]);
+  }, [highlightRowId, items, virtualizer]);
 
   const anyFilterable = columns.some((c) => (c.meta as ColumnMetaRL | undefined)?.filterType);
 
@@ -616,7 +650,18 @@ export function DataTable<T>({
           {/* Body */}
           <div style={{ height: totalSize, position: "relative", width: "max-content", minWidth: "100%" }}>
             {virtualRows.map((vr) => {
-              const row = rows[vr.index];
+              const item = items[vr.index];
+              if ("head" in item)
+                return (
+                  <div
+                    key={`head:${item.head}`}
+                    className="absolute left-0 flex items-end border-b bg-muted/40 px-3 pb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground"
+                    style={{ height: vr.size, transform: `translateY(${vr.start}px)`, width: "max-content", minWidth: "100%" }}
+                  >
+                    {groupBy?.heading(item.head, item.rows) ?? item.head}
+                  </div>
+                );
+              const row = item.row;
               return (
                 <div
                   key={row.id}

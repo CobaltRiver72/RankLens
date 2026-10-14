@@ -5,7 +5,6 @@
 // same way everywhere.
 // ---------------------------------------------------------------------------
 
-import { Bot } from "lucide-react";
 import type { Provenance } from "@/lib/provenance";
 import { safeHref } from "@/lib/safeHref";
 import { Segmented } from "@/components/ui/segmented";
@@ -13,22 +12,29 @@ import { cn } from "@/lib/utils";
 
 export const isByClaude = (r: Provenance | undefined | null): boolean => r?.createdBy === "claude";
 
-/** A small "Claude" marker for a record Claude created (or last changed, when `changed`). */
+/**
+ * A quiet ✦ after a record Claude created (or last changed): no box, no word. Hover or focus says who, and on what evidence.
+ * The "By Claude / By you" filter above each list is where Claude's records are picked out; the mark only confirms it on the row.
+ */
 export function ClaudeBadge({ row, className }: { row: Provenance | undefined | null; className?: string }) {
   const created = row?.createdBy === "claude";
   const changed = !created && row?.updatedBy === "claude";
   if (!created && !changed) return null;
+  const who = created ? "Added by Claude (RankLens MCP)" : "Last changed by Claude (RankLens MCP)";
+  const title = row?.evidence ? `${who}\nEvidence: ${row.evidence}` : who;
   return (
     <span
-      title={created ? "Created by Claude (RankLens MCP)" : "Last changed by Claude (RankLens MCP)"}
+      title={title}
+      aria-label={who}
+      role="img"
+      tabIndex={0}
       className={cn(
-        "inline-flex shrink-0 items-center gap-1 rounded border border-violet-300 bg-violet-50 px-1.5 py-px text-[10px] font-medium text-violet-800",
-        "dark:border-violet-800 dark:bg-violet-950/50 dark:text-violet-200",
+        "inline-flex shrink-0 cursor-help select-none items-center text-[13px] leading-none outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        created ? "text-violet-500/70 dark:text-violet-300/70" : "text-muted-foreground/60",
         className,
       )}
     >
-      <Bot className="h-3 w-3" />
-      {created ? "Claude" : "Edited by Claude"}
+      ✦
     </span>
   );
 }

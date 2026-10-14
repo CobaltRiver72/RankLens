@@ -50,6 +50,7 @@ import { CheckNow } from "@/views/rank/CheckNow";
 import { SetLocationPanel } from "@/views/rank/KeywordLocation";
 import { clientKeywordLocation } from "@/lib/rank/keywordLocation";
 import { locationLabel } from "@/lib/serp/location";
+import { keywordServiceOf, serviceOrder } from "@/lib/rank/keywordService";
 import { useAppState } from "@/store/appState";
 import { keywordVolumes, type VolumeRow, type VolumesResponse } from "@/lib/volumes/client";
 import { volumeFor as volumeForKeyword } from "@/lib/volumes/volumes";
@@ -80,6 +81,12 @@ interface Row {
   /** The latest map check for this keyword (Map pack top 10, Google Maps read 100 deep) and the client's own place in it. */
   mc?: MarketCheck | null;
   mp?: MapsRead | null;
+  /** The client's service it belongs to (the table's heading), and whether it is that service's main keyword. */
+  service: string;
+  main: boolean;
+  /** Where it is checked ("Wilmington, NC · from the shop"), and the same only when it differs from most rows (else null). */
+  place: string;
+  placeShown: string | null;
 }
 
 /** A position and its move since the check before (a lower number is higher on Google). */
@@ -102,7 +109,7 @@ const attentionScore = (r: Row) => (locationProblem(r.k) ? 4 : 0) + (hasDays(r.s
 const attentionText = (r: Row) =>
   [
     locationProblem(r.k),
-    hasDays(r.s) && r.s.cannibalization ? (r.k.pageUrl && r.s.targetPosition == null ? "Target not ranking" : `Wrong page ${r.s.daysOffTarget} of ${r.s.daysWithPages} days${r.s.targetRanksNow ? " (target ranks now)" : ""}`) : null,
+    hasDays(r.s) && r.s.cannibalization ? (r.k.pageUrl && r.s.targetPosition == null ? "Target not ranking" : `Wrong page · ${r.s.daysOffTarget}/${r.s.daysWithPages} days${r.s.targetRanksNow ? " (target ranks now)" : ""}`) : null,
     hasDays(r.s) && r.s.urlSwaps.length ? `${r.s.urlSwaps.length} URL swap${r.s.urlSwaps.length === 1 ? "" : "s"}` : null,
   ]
     .filter(Boolean)
@@ -142,7 +149,7 @@ function Attention({ r, onLocation }: { r: Row; onLocation?: (id: string) => voi
           title={`A page other than the target was the top page on ${s.daysOffTarget} of the ${s.daysWithPages} days with data.`}
         >
           <TriangleAlert className="h-3 w-3" />
-          {target && s.targetPosition == null ? "Target not ranking" : `Wrong page ${s.daysOffTarget} of ${s.daysWithPages} days`}
+          {target && s.targetPosition == null ? "Target not ranking" : `Wrong page · ${s.daysOffTarget}/${s.daysWithPages} days`}
         </span>
       )}
       {hasDays(s) && s.cannibalization && s.targetRanksNow && <span className="rounded bg-emerald-100 px-1.5 py-px text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200">target ranks now</span>}
@@ -501,31 +508,58 @@ const COLUMNS: ColumnDef<Row, unknown>[] = [
   },
 ];
 
-/** A table row: the keyword cell's three lines with room between them and around them, so rows don't run together. */
-const ROW_H = 86;
+/** "Wilmington, NC · from the shop": where a keyword is checked, in the words its row uses. */
+function placeOf(project: Project | undefined, k: TrackedKeyword): string {
+  const from = project ? resolveCheckPoint(project, k) : null;
+  const where = k.location ? locationLabel(k.location) ?? k.location : "no location";
+  return `${where}${from ? ` · from ${from.label.toLowerCase()}` : ""}`;
+}
+
+/** The value most rows share (null for none). */
+function mostCommon(xs: readonly string[]): string | null {
+  const n = new Map<string, number>();
+  for (const x of xs) n.set(x, (n.get(x) ?? 0) + 1);
+  let best: string | null = null;
+  for (const [x, c] of n) if (best == null || c > (n.get(best) ?? 0)) best = x;
+  return best;
+}
+
+/** A table row: the keyword's two lines with room around them, so rows don't run together. */
+const ROW_H = 74;
+
+/** Tags the row already says another way: "main" is the ★, "win" is nearly every keyword. */
+const QUIET_TAGS = new Set(["main", "win"]);
 
 function KeywordCell({ r }: { r: Row }) {
-  const { k, project } = r;
-  const from = project ? resolveCheckPoint(project, k) : null;
+  const { k } = r;
+  const tags = (k.tags ?? []).filter((t) => !QUIET_TAGS.has(t.toLowerCase()));
+  const second = [r.placeShown, k.device === "mobile" ? "phone" : undefined, ...tags].filter(Boolean).join(" · ");
   return (
-    <div className="min-w-0 space-y-1 py-1">
+    <div className="min-w-0 space-y-1.5 py-1">
       <div className="flex items-center gap-1.5">
-        <span className="min-w-0 truncate font-medium" title={k.evidence ? `${k.query}\nEvidence: ${k.evidence}` : k.query}>
+        {r.main && (
+          <span className="shrink-0 text-amber-500" title={`Main keyword for ${r.service}`} aria-label="Main keyword">
+            ★
+          </span>
+        )}
+        <span className="min-w-0 truncate font-medium" title={[k.query, k.priority && `${k.priority} priority`, k.evidence && `Evidence: ${k.evidence}`].filter(Boolean).join("\n")}>
           {k.query}
         </span>
-        {k.tier === "money" && <span className="shrink-0 rounded bg-emerald-100 px-1 text-[10px] font-medium text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200">money</span>}
         <ClaudeBadge row={k} />
+        {k.tier === "supporting" && <span className="shrink-0 rounded bg-muted px-1 text-[10px] font-medium text-muted-foreground">supporting</span>}
       </div>
-      <div className="truncate text-xs text-muted-foreground">
-        {[k.location && `${locationLabel(k.location) ?? k.location}${from ? ` · from ${from.label.toLowerCase()}` : ""}`, k.device === "mobile" ? "phone" : k.device === "desktop" ? "computer" : undefined, k.priority && `${k.priority} priority`, ...(k.tags ?? [])].filter(Boolean).join(" · ") || "no location / device set"}
+      <div className="truncate text-xs text-muted-foreground" title={k.pageUrl}>
+        {second && <span className="text-foreground/70">{second}</span>}
+        {second && k.pageUrl ? " · " : ""}
+        {k.pageUrl ? (
+          <>
+            → {pathOf(k.pageUrl)}
+            {r.s?.targetPosition != null ? ` · ranks #${r.s.targetPosition.toFixed(1)}` : ""}
+          </>
+        ) : !second ? (
+          "no target page"
+        ) : null}
       </div>
-      {k.pageUrl && (
-        <div className="truncate text-xs text-muted-foreground/80" title={k.pageUrl}>
-          → {pathOf(k.pageUrl)}
-          {r.s?.targetPosition != null ? ` · ranks #${r.s.targetPosition.toFixed(1)}` : ""}
-        </div>
-      )}
-      {/* Three lines fit the table's row; the evidence is in the keyword's tooltip (and on the phone card). */}
     </div>
   );
 }
@@ -593,6 +627,7 @@ export function TrackedPanel({ projectId, onOpenSetup }: { projectId: string; on
   const tracked = useLiveQuery(() => db.trackedKeyword.where("projectId").equals(projectId).filter((k) => k.status === "active").toArray(), [projectId]);
   const { mode, client } = useLiveGsc(projectId);
   const project = useLiveQuery(() => db.project.get(projectId), [projectId]);
+  const services = useLiveQuery(() => db.servicePage.where("projectId").equals(projectId).toArray(), [projectId]);
   const [checks, setChecks] = React.useState<MarketCheck[] | null>(null);
   const [checksError, setChecksError] = React.useState<string | null>(null);
   const [reload, setReload] = React.useState(0);
@@ -719,7 +754,7 @@ export function TrackedPanel({ projectId, onOpenSetup }: { projectId: string; on
 
   const rows: Row[] = React.useMemo(() => {
     const id = project ? mapsIdentity(project, projectDomain(project)) : null;
-    return (tracked ?? [])
+    const list = (tracked ?? [])
       .filter((k) => matchesBy(k, by))
       .map((k) => {
         const mc = maps.length ? checkFor(maps, k, project?.rankSchedule?.device) : null;
@@ -735,10 +770,26 @@ export function TrackedPanel({ projectId, onOpenSetup }: { projectId: string; on
           trendAt: trends.get(k.id)?.at,
           mc,
           mp: id ? mapsPositionRead(mc, id) : null,
+          ...keywordServiceOf(k, services ?? []),
+          place: placeOf(project, k),
+          placeShown: null as string | null,
         };
-      })
-      .sort((a, b) => (a.k.tier === "money" ? 0 : 1) - (b.k.tier === "money" ? 0 : 1) || a.k.query.localeCompare(b.k.query));
-  }, [tracked, summaries, by, checks, project, volumes, finder, trends, maps]);
+      });
+    // Where most keywords are checked is said once above the table; a row names its place only when it differs.
+    const common = mostCommon(list.map((r) => r.place));
+    const order = serviceOrder(services ?? []);
+    return list
+      .map((r) => ({ ...r, placeShown: r.place === common ? null : r.place }))
+      .sort(
+        (a, b) =>
+          order(a.service) - order(b.service) ||
+          a.service.localeCompare(b.service) ||
+          Number(b.main) - Number(a.main) ||
+          (a.k.tier === "money" ? 0 : 1) - (b.k.tier === "money" ? 0 : 1) ||
+          a.k.query.localeCompare(b.k.query),
+      );
+  }, [tracked, summaries, by, checks, project, volumes, finder, trends, maps, services]);
+  const commonPlace = React.useMemo(() => mostCommon(rows.map((r) => r.place)), [rows]);
 
   const shownRows = attentionOnly ? rows.filter((r) => attentionScore(r) > 0) : rows;
   shownIdsRef.current = shownRows.map((r) => r.k.id);
@@ -878,11 +929,18 @@ export function TrackedPanel({ projectId, onOpenSetup }: { projectId: string; on
         />
       )}
       {checksError && <p className="text-[11px] text-muted-foreground">Google checks couldn't be read: {checksError}</p>}
+      {commonPlace && rows.length > 1 && (
+        <p className="text-xs text-muted-foreground">
+          {rows.every((r) => r.placeShown == null) ? "All" : "Most"} checked in <span className="font-medium text-foreground">{commonPlace.replace(" · from ", ", from ")}</span>
+          {rows.some((r) => r.placeShown != null) ? "; a row says so when it differs." : "."} <span className="text-amber-500">★</span> main keyword ·{" "}
+          <span className="text-violet-500/70">✦</span> added by Claude
+        </p>
+      )}
 
       {tracked.length > 0 &&
         (wide ? (
           // Sized to the rows (up to a cap), so two keywords do not sit in a tall empty box.
-          <div style={{ height: `min(${130 + Math.max(shown.length, 1) * ROW_H}px, 52rem, 80vh)` }}>
+          <div style={{ height: `min(${130 + Math.max(shown.length, 1) * ROW_H + new Set(shown.map((r) => r.service)).size * 34}px, 56rem, 82vh)` }}>
             <DataTable<Row>
               data={shown}
               columns={columns}
@@ -892,6 +950,7 @@ export function TrackedPanel({ projectId, onOpenSetup }: { projectId: string; on
               exportName="ranklens-tracked-keywords"
               totalCount={tracked.length}
               rowHeight={ROW_H}
+              groupBy={{ key: (r) => r.service, heading: (name, rs) => `${name} · ${rs.length}` }}
               highlightRowId={focusId}
               onRowClick={(r) => openSheet(r.k.id)}
               toolbarLeft={toolbar}
@@ -908,8 +967,11 @@ export function TrackedPanel({ projectId, onOpenSetup }: { projectId: string; on
               className="h-9 w-full rounded-md border border-input bg-card px-3 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             />
             <ul className="space-y-2">
-              {cardRows.map((r) => (
-                <KeywordCard key={r.k.id} r={r} onOpen={() => openSheet(r.k.id)} onLocation={openLocation} />
+              {cardRows.map((r, i) => (
+                <React.Fragment key={r.k.id}>
+                  {r.service !== cardRows[i - 1]?.service && <li className="px-1 pt-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{r.service}</li>}
+                  <KeywordCard r={r} onOpen={() => openSheet(r.k.id)} onLocation={openLocation} />
+                </React.Fragment>
               ))}
             </ul>
             {cardRows.length === 0 && <p className="text-sm text-muted-foreground">{q ? `No tracked keyword matches “${cardSearch}”.` : "Nothing needs attention."}</p>}
