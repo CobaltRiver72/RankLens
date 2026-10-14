@@ -88,15 +88,15 @@ export function effectiveSchedule(
   return { everyDays: days, depth: normalizeSerpDepth(c.depth ?? DEFAULT_RANK_SCHEDULE.depth), device: kw.device ?? c.device ?? "desktop" };
 }
 
-/** The cadences a map pack or Local Finder check can have of its own. Absent = the same as the Google checks. */
+/** The cadences a map pack or Local Finder check can have of its own. Absent = the same as the SERP checks. */
 export type OwnCadence = "daily" | "weekly" | "biweekly" | "monthly";
 export const OWN_CADENCES: readonly OwnCadence[] = ["daily", "weekly", "biweekly", "monthly"];
 export const isOwnCadence = (c: unknown): c is OwnCadence => (OWN_CADENCES as readonly unknown[]).includes(c);
 
 /**
- * When one keyword's map pack or Local Finder check runs. Without a cadence of its own it follows the keyword's Google check
- * exactly (its own cadence over the client's; nothing when the Google checks are off), as it always did. With one, it runs that
- * often whether the Google checks are on or not; a keyword switched off on its own ("off") or retired stays off. Either way a
+ * When one keyword's map pack or Local Finder check runs. Without a cadence of its own it follows the keyword's SERP check
+ * exactly (its own cadence over the client's; nothing when the SERP checks are off), as it always did. With one, it runs that
+ * often whether the SERP checks are on or not; a keyword switched off on its own ("off") or retired stays off. Either way a
  * keyword without a readable location is skipped by the caller (unschedulable).
  */
 export function followSchedule(

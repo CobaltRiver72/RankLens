@@ -307,7 +307,7 @@ export function BacklinkGapPanel({ project, keyword, check }: { project: Project
     })();
   }, [pending, domains, ourLinks, ready, check, spamOf, keyword, project, ourClassify, sitePages, ourDomains]);
 
-  if (!check) return <p className="text-xs text-muted-foreground">Needs a Google check of this keyword first.</p>;
+  if (!check) return <p className="text-xs text-muted-foreground">Needs a SERP check of this keyword first.</p>;
   if (!(keyword.competitors ?? []).length) return <p className="text-xs text-muted-foreground">Choose competitors above first.</p>;
   if (!result)
     return (

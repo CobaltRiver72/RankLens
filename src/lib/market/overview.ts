@@ -65,10 +65,10 @@ export interface OverviewInputs {
   aiRuns: readonly RunRow[];
   /**
    * The answers to each tracked KEYWORD as typed (src/lib/ai/keywords.ts), the last ~45 days, brand keywords already left out: the paid runs (AI Mode and
-   * the chat assistants) and Google's AI Overview read out of the Google checks (`platform: "ai_overview"`, id `serp|<check id>`). Absent: none read.
+   * the chat assistants) and Google's AI Overview read out of the SERP checks (`platform: "ai_overview"`, id `serp|<check id>`). Absent: none read.
    */
   aiKeywordRuns?: readonly KeywordRun[];
-  /** What each Google check said about the AI Overview on its keyword: shown / none / unread. Lets the cell say "Google showed none on 3 of 4". */
+  /** What each SERP check said about the AI Overview on its keyword: shown / none / unread. Lets the cell say "Google showed none on 3 of 4". */
   aiKeywordOverviews?: readonly { keyword: string; state: OverviewState; at: number; checkId: string }[];
   volumes: readonly StoredVolumeIn[];
   /** Miles from each keyword's check point to the shop (rosterKey → miles); absent when either is unknown. */
@@ -146,7 +146,7 @@ export function buildOverview(i: OverviewInputs): MarketOverview {
     const id = byKeyword ?? marketForText(pr.text, intents, rules);
     if (id) promptMarket.set(pr.id, id);
   }
-  // --- AI for the keyword itself: the newest answer per keyword × platform (a paid run, or Google's AI Overview from the newest Google check) ---
+  // --- AI for the keyword itself: the newest answer per keyword × platform (a paid run, or Google's AI Overview from the newest SERP check) ---
   const kwWindowStart = i.now - 45 * 86_400_000;
   const kwNewest = new Map<string, KeywordRun>();
   for (const r of i.aiKeywordRuns ?? []) {
@@ -203,7 +203,7 @@ export function buildOverview(i: OverviewInputs): MarketOverview {
       const pick = runs.find((r) => r.mentioned) ?? runs[0];
       cells[place] = aiCell({ hits, of: runs.length, checkedAt: last, place: m.area === "near me" ? null : `${m.area}`, detail: `${prompts} prompt${prompts === 1 ? "" : "s"}, ${runs.length} answer${runs.length === 1 ? "" : "s"}; ${plats.join(", ")}`, proof: { kind: "ai", id: `${pick.promptId}|${pick.platform}` }, noun: "answers" });
     }
-    // AI for the keyword as typed: Google's AI Overview on it (free, from the Google check), AI Mode and the chat assistants given it.
+    // AI for the keyword as typed: Google's AI Overview on it (free, from the SERP check), AI Mode and the chat assistants given it.
     {
       const reads = kwReadsOf(m.id);
       if (!reads.length) cells.aiKeyword = offCell();
@@ -406,7 +406,7 @@ export function buildOverview(i: OverviewInputs): MarketOverview {
   if (!pinOk && topFrom) notes.push("The shop's pin is not confirmed: checks are made from the city, not the shop.");
   if (i.aiRuns.length) notes.push("AI answers exclude the client's own brand checks, as AI Visibility does.");
   if (countCycles === 1) notes.push("AI has one reading: a single cycle can swing; the cell shows how many answers it is made of.");
-  if (kwNewest.size) notes.push("AI · keyword counts each tracked keyword as typed, brand keywords left out; Google's AI Overview comes from the Google check, the other platforms from the keyword switch.");
+  if (kwNewest.size) notes.push("AI · keyword counts each tracked keyword as typed, brand keywords left out; Google's AI Overview comes from the SERP check, the other platforms from the keyword switch.");
 
   return { client: { id: p.id, name: p.name, domain: p.domain }, asOf: iso(i.now), checkedFrom, coverage, markets, competitors, chosenCheck, causes, moves, competitorMap, timeline, notes };
 }

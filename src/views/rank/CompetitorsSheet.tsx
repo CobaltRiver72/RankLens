@@ -2,7 +2,7 @@
 // One keyword's panel (the SERP Tracker's hub, opened from a row): tabs for Overview (positions over time, both sources, one chart),
 // Competitors, What it takes, Backlink gap, Page changes and Checks (this keyword's SERP Explorer history, with "Check again").
 // It began as the competitors sheet (docs/COMPETITOR-PLAN.md, Phase 1): who holds the
-// top 4 in the latest Google check, suggestions to tick (the client's own site
+// top 4 in the latest SERP check, suggestions to tick (the client's own site
 // left out, directories marked), the keyword's own check cadence, and our
 // position against each chosen competitor's, check by check, from the server's
 // market store. Opened from the Tracked keywords table; writes only the
@@ -259,7 +259,7 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, 
     const position = own ? pt.positions[own] : undefined;
     return typeof position === "number" ? [{ at: pt.checkedAt, position, location: pt.location, device: pt.device === "mobile" ? "phone" : pt.device === "desktop" ? "computer" : pt.device }] : [];
   });
-  // A Google check point opens that check: its snapshot here when this browser holds it, else SERP Explorer on the keyword.
+  // A SERP check point opens that check: its snapshot here when this browser holds it, else SERP Explorer on the keyword.
   const openCheck = (p: ChartPoint) => {
     const row = kwRows.filter((r) => Math.abs(r.checkedAt - p.at) < 5 * 60_000).sort((a, b) => Math.abs(a.checkedAt - p.at) - Math.abs(b.checkedAt - p.at))[0];
     if (row) setSnap(row);
@@ -306,7 +306,7 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, 
               <SheetPart title="Position over time">
                 {sc === null && gscClient?.gscProperty ? <p className="text-xs text-muted-foreground">Reading Search Console…</p> : <PositionChart searchConsole={sc ?? []} google={googlePoints} onGoogleClick={openCheck} chartId="keyword-position-over-time" />}
                 <p className="mt-1.5 text-xs text-muted-foreground">
-                  The two lines answer different questions. Search Console's number is an average over every search that showed this keyword's page. A Google check is where the client stood in one search, at one place, on one device.
+                  The two lines answer different questions. Search Console's number is an average over every search that showed this keyword's page. A SERP check is where the client stood in one search, at one place, on one device.
                 </p>
               </SheetPart>
               <SheetPart title="Location">
@@ -458,7 +458,7 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, 
                   </Note>
                 )}
               </SheetPart>
-              <SheetPart title="This keyword's Google checks">
+              <SheetPart title="This keyword's SERP checks">
                 {kwRows.length === 0 ? (
                   <p className="text-xs text-muted-foreground">No check of this keyword is stored in this browser yet. Run one from SERP Explorer → Check now.</p>
                 ) : (

@@ -259,7 +259,7 @@ export function SerpDetailSheet({
                   ))}
                 </ul>
               )}
-              <p className="text-xs text-muted-foreground">Read free from every Google check. These are paid ads, so a competitor listed here is buying the leads you want.</p>
+              <p className="text-xs text-muted-foreground">Read free from every SERP check. These are paid ads, so a competitor listed here is buying the leads you want.</p>
             </Section>
           )}
 

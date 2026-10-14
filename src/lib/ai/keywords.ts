@@ -1,7 +1,7 @@
 // ---------------------------------------------------------------------------
 // AI visibility for a KEYWORD, exactly as typed ("ppf naples"), next to AI visibility for the client's PROMPTS (docs/MARKET-PLAN-2.md §2).
 //
-//   Google AI Overview   read from the Google check that already runs (the box's text, the pages it cites): no extra cost, never a paid run.
+//   Google AI Overview   read from the SERP check that already runs (the box's text, the pages it cites): no extra cost, never a paid run.
 //   AI Mode, ChatGPT, Gemini, Copilot, Claude, Perplexity   the keyword sent as the prompt: paid per keyword per platform, per client switch
 //                        (`aiTracking.keywords`, OFF by default), one sample each, in their own weekly (or monthly) cycle.
 //
@@ -30,12 +30,12 @@ export const isKeywordId = (id: string | null | undefined): boolean => !!id && i
 /** The keyword (roster key) a keyword prompt id stands for. */
 export const keywordOfId = (id: string): string => (isKeywordId(id) ? id.slice(KW_PREFIX.length) : id);
 
-/** Google's AI Overview, read from the Google check: the platform id its runs carry. */
+/** Google's AI Overview, read from the SERP check: the platform id its runs carry. */
 export const OVERVIEW_PLATFORM: PlatformId = "ai_overview";
-/** The paid platforms a keyword goes to by default (the AI Overview comes free with the Google check). Claude and Perplexity wait for the price pilot. */
+/** The paid platforms a keyword goes to by default (the AI Overview comes free with the SERP check). Claude and Perplexity wait for the price pilot. */
 export const KEYWORD_PLATFORMS: PlatformId[] = ["ai_mode", "chatgpt", "gemini", "copilot", "claude", "perplexity"];
 /**
- * The first day a Google check kept its AI Overview (the check's trimming, docs/MARKET-PLAN-2.md §2). A check made before it has no `ai_overview`
+ * The first day a SERP check kept its AI Overview (the check's trimming, docs/MARKET-PLAN-2.md §2). A check made before it has no `ai_overview`
  * item whether or not Google showed one, so it says nothing: only a check made on or after this day reads "no AI Overview on this search".
  * Set to the day the change is deployed.
  */
@@ -111,7 +111,7 @@ export function keywordPlan(o: { tracking: Partial<AiTracking> | null | undefine
   return planRuns({ tracking: keywordTracking(o.tracking), prompts: keywordPrompts(o.keywords), existing: o.existing.filter((e) => isKeywordId(e.promptId)), now: o.now, force: o.force });
 }
 
-// --- Google's AI Overview, read out of a Google check ---------------------------------------------------------------------------
+// --- Google's AI Overview, read out of a SERP check ---------------------------------------------------------------------------
 
 /** A check's item as far as the AI Overview goes (the serp item shape: `description` is the text, `references` the pages cited). */
 export interface OverviewItem {
@@ -156,7 +156,7 @@ const sourcesOfRefs = (refs: OverviewItem["references"]): Source[] => {
 };
 
 /**
- * What a Google check says about the AI Overview on its keyword: none, unread (a box with no text and no pages kept: Google loads it late, and the
+ * What a SERP check says about the AI Overview on its keyword: none, unread (a box with no text and no pages kept: Google loads it late, and the
  * check did not wait), or shown, with the overview read like any AI answer (who it names, in order, whose pages it cites). A check made before
  * RankLens kept the box has no `ai_overview` item and would read "none": a check made before `OVERVIEW_KEPT_FROM` is left out by the caller.
  */
@@ -192,7 +192,7 @@ export function overviewRead(check: OverviewCheck, client: Identity, competitors
 
 export interface KeywordRead {
   platform: PlatformId;
-  /** The run id (`serp|<check id>` for Google's AI Overview read from a Google check). */
+  /** The run id (`serp|<check id>` for Google's AI Overview read from a SERP check). */
   runId: string;
   at: number;
   mentioned: boolean;
@@ -200,9 +200,9 @@ export interface KeywordRead {
   cited: boolean;
   named: { name: string; who: string | null }[];
   sources: { domain: string; url?: string; rank: number }[];
-  /** True for the AI Overview read from the Google check (free); false for a paid run. */
+  /** True for the AI Overview read from the SERP check (free); false for a paid run. */
   fromGoogleCheck: boolean;
-  /** Google's AI Overview: its text as kept (up to 1200 characters), and the Google check it was read from. */
+  /** Google's AI Overview: its text as kept (up to 1200 characters), and the SERP check it was read from. */
   text?: string;
   checkId?: string;
 }
@@ -213,7 +213,7 @@ export interface KeywordBoardRow {
   id: string;
   /** The newest answer per platform; a platform not asked (or whose answer is still on its way) has none. */
   reads: Partial<Record<PlatformId, KeywordRead>>;
-  /** What Google's check says about the AI Overview on this keyword: absent when no Google check was read. */
+  /** What Google's check says about the AI Overview on this keyword: absent when no SERP check was read. */
   overview: { state: OverviewState; at: number; checkId: string } | null;
   /** Named in how many of the platforms read. */
   named: Rate;

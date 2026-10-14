@@ -31,7 +31,7 @@ export interface AiKeywords {
   preview: AiKeywordsPreview;
   status: AiStatus;
   clientDomain: string | null;
-  /** The day Google checks began keeping the AI Overview ("2026-10-14"). */
+  /** The day SERP checks began keeping the AI Overview ("2026-10-14"). */
   overviewKeptFrom: string;
 }
 

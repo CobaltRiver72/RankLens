@@ -146,7 +146,7 @@ export function EnrichmentRulesDialog({
       const checks = await db.serpCheck.where("projectId").equals(project.id).toArray();
       const found = suggestCompetitorNames(checks, projectDomain(project), competitors);
       setSuggestedCompetitors(found);
-      if (!found.length) setStatus({ tone: "info", text: "No new competitor names found in this client's Google checks." });
+      if (!found.length) setStatus({ tone: "info", text: "No new competitor names found in this client's SERP checks." });
     } catch (e) {
       console.error("[ranklens] competitor suggestions failed:", e);
       setStatus({ tone: "bad", text: "Could not look for competitor names. Try again." });
@@ -218,7 +218,7 @@ export function EnrichmentRulesDialog({
               onChange={setCompetitors}
             />
             <Button type="button" variant="outline" onClick={suggestCompetitors} disabled={busy || !project}>
-              <Sparkles /> Suggest from Google checks
+              <Sparkles /> Suggest from SERP checks
             </Button>
             {suggestedCompetitors.length > 0 && (
               <div className="space-y-2 rounded-lg border border-dashed p-3">

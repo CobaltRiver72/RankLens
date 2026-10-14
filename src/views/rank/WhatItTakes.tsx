@@ -391,7 +391,7 @@ export function WhatItTakesPanel({ project, keyword, check }: { project: Project
   // A target page chosen here, before the keyword row comes back from the database.
   const [chosenPage, setChosenPage] = React.useState<string | null>(null);
   const targetPage = keyword.pageUrl ?? chosenPage;
-  // Where the numbers came from and when: the Google check, the map pack check, and each competitor's link import.
+  // Where the numbers came from and when: the SERP check, the map pack check, and each competitor's link import.
   const [sources, setSources] = React.useState<{ checkedAt: number; mapsAt: number | null; links: string[] } | null>(null);
   const chosenKey = (keyword.competitors ?? []).map((c) => c.domain).sort().join(",");
 
@@ -487,7 +487,7 @@ export function WhatItTakesPanel({ project, keyword, check }: { project: Project
     }
   }
 
-  if (!check) return <p className="text-xs text-muted-foreground">Needs a Google check of this keyword first.</p>;
+  if (!check) return <p className="text-xs text-muted-foreground">Needs a SERP check of this keyword first.</p>;
   if (!(keyword.competitors ?? []).length) return <p className="text-xs text-muted-foreground">Choose competitors above first.</p>;
   if (!result)
     return (
@@ -586,7 +586,7 @@ export function WhatItTakesPanel({ project, keyword, check }: { project: Project
       )}
       {sources && (
         <p className="text-xs text-muted-foreground">
-          Source: Google check of {fmtDate(sources.checkedAt)}
+          Source: SERP check of {fmtDate(sources.checkedAt)}
           {sources.mapsAt ? `, Google Maps check of ${fmtDate(sources.mapsAt)}` : ""}
           {sources.links.length ? `. Links: ${sources.links.join("; ")}` : ""}.
         </p>

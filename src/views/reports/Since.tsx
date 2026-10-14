@@ -162,7 +162,7 @@ function SincePanel({ kind, row, preparedBy, onChanged }: { kind: PageKind; row:
   const none = "not available";
   const parts: { label: string; text: string }[] = [
     { label: "Search Console", text: s.search ? `${fmtInt(s.search.clicks)} clicks, ${fmtInt(s.search.impressions)} impressions (${fmtRange(s.search.period.start, s.search.period.end)})` : none },
-    { label: "Google checks", text: s.rankings ? `${fmtInt(s.rankings.tracked)} keywords, ${fmtInt(s.rankings.googlePage1)} on page 1 (from ${fmtDate(s.rankings.day)})` : none },
+    { label: "SERP checks", text: s.rankings ? `${fmtInt(s.rankings.tracked)} keywords, ${fmtInt(s.rankings.googlePage1)} on page 1 (from ${fmtDate(s.rankings.day)})` : none },
     { label: "Map grid", text: s.mapGrid ? `${s.mapGrid.scans.length} keyword${s.mapGrid.scans.length === 1 ? "" : "s"} (first scan ${fmtDate(s.mapGrid.day)})` : none },
     { label: "AI Visibility", text: s.ai ? `named in ${s.ai.named.hits} of ${s.ai.named.of} (round of ${fmtDate(s.ai.day)})` : none },
     { label: "Reviews", text: s.gbp ? `${s.gbp.reviews != null ? fmtInt(s.gbp.reviews) : "—"} reviews, rating ${s.gbp.rating != null ? s.gbp.rating : "—"} (${fmtDate(s.gbp.day)})` : none },

@@ -50,7 +50,7 @@ export function sourceText(source: string, detail?: string | null): string {
 // --- what was bought ---------------------------------------------------------------------------------------------------------
 
 export const FEATURE_NAME: Record<string, string> = {
-  "google-check": "Google check",
+  "google-check": "SERP check",
   "map-pack": "Google Maps rank",
   "local-finder": "More businesses rank",
   "map-grid": "Map grid",

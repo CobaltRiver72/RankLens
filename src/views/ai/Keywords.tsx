@@ -1,5 +1,5 @@
 // AI Visibility → Keywords: each tracked keyword exactly as typed ("ppf naples"), down; the places that answer it, across. Google's AI Overview on the
-// keyword comes free from the Google check; AI Mode and the chat assistants (ChatGPT, Gemini, Copilot, Claude, Perplexity) are the keyword switch,
+// keyword comes free from the SERP check; AI Mode and the chat assistants (ChatGPT, Gemini, Copilot, Claude, Perplexity) are the keyword switch,
 // which is off until switched on in Settings (it shows the cost first). Each cell: named or not, the position, whether the site is cited; a click opens
 // the answer. docs/MARKET-PLAN-2.md §2.
 //
@@ -40,7 +40,7 @@ function OverviewDrawer({ row, read, onClose }: { row: KeywordBoardRow; read: Ke
       <SheetContent width="max-w-2xl">
         <div className="border-b p-4 pr-12">
           <h3 className="text-base font-semibold [overflow-wrap:anywhere]">{row.keyword}</h3>
-          <p className="mt-0.5 text-xs text-muted-foreground">Google's AI Overview on this search, read from the Google check of {when(read.at)} (no extra cost). The text is kept up to 1,200 characters.</p>
+          <p className="mt-0.5 text-xs text-muted-foreground">Google's AI Overview on this search, read from the SERP check of {when(read.at)} (no extra cost). The text is kept up to 1,200 characters.</p>
         </div>
         <div className="min-h-0 flex-1 space-y-4 overflow-auto p-4 text-sm scrollbar-thin">
           <Note tone={read.mentioned ? "good" : "bad"}>
@@ -170,7 +170,7 @@ export function Keywords({ project, goSettings }: { project: Project; goSettings
       <EmptyState
         icon={KeyRound}
         title="No tracked keywords yet"
-        description="Add keywords in the SERP Tracker. Each one, exactly as typed, is read for Google's AI Overview with its Google check."
+        description="Add keywords in the SERP Tracker. Each one, exactly as typed, is read for Google's AI Overview with its SERP check."
         action={
           <Button variant="outline" onClick={() => setView("ranktracker")}>
             Open SERP Tracker
@@ -237,7 +237,7 @@ export function Keywords({ project, goSettings }: { project: Project; goSettings
             </Button>
           }
         >
-          <p className="font-medium">Google's AI Overview is read from the Google checks, free. AI Mode and the chat assistants are off.</p>
+          <p className="font-medium">Google's AI Overview is read from the SERP checks, free. AI Mode and the chat assistants are off.</p>
           <p className="mt-1 text-xs">
             Switching them on asks each of the {preview.keywords} keywords, as typed, of {preview.platforms.length} AIs every {project.aiTracking?.cadence === "monthly" ? "month" : "week"}: about {fmtMoney(preview.cost.monthlyUsd)} a month
             {preview.cost.estimate ? " (an estimate until Claude's and Perplexity's price is measured)" : ""}. Nothing is sent until you switch it on in Settings.

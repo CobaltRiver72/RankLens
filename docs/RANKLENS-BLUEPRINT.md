@@ -21,14 +21,14 @@ tracked keywords. Pick one in the sidebar's client switcher; every page shows th
 |---|---|---|
 | The vault | What you and Claude type and decide: clients, keywords, services, work items, Link Plan, issues, notes, settings | On the server; each browser keeps a synced copy (the sync status line at the bottom of the sidebar says if it's saved) |
 | Search Console store | Google's own clicks, impressions and average positions, every day, for connected clients | Server database, synced in the background |
-| Market store | Every Google check (results page, map pack, AI Overview), map grid scans, competitor backlinks, business-profile reads, LinkMap's internal-link posts, page patches | Server database |
+| Market store | Every SERP check (results page, map pack, AI Overview), map grid scans, competitor backlinks, business-profile reads, LinkMap's internal-link posts, page patches | Server database |
 | AI store | Every AI answer (ChatGPT, Gemini, AI Overview, AI Mode, Copilot; questions and keywords) | Server database |
 | History, costs, reports | Issue history, the cost ledger, monthly report drafts and approved reports | Server databases |
 
 Everything is backed up daily to off-site storage and kept at least a year.
 
 **What runs on its own** (per client, only when switched on):
-- Google checks of the tracked keywords (daily, weekly or monthly);
+- SERP checks of the tracked keywords (daily, weekly or monthly);
 - the map pack top 10;
 - map grid scans;
 - AI tracking (questions and keywords);
@@ -48,7 +48,7 @@ What's on, what it costs and how to switch it: `docs/SWITCHES.md`, and each page
 - **Jev:** LinkMap's AI decision-maker. Its business-profile decisions come back as Decisions cards marked owner only.
 - **CloudPush:** the cloud sites and blogs. **It is not connected to RankLens.** The cloud-blog drip and the G-Stack after a
   profile change are notes only (`docs/GBP-BOOST-NOTES.md`).
-- **DataForSEO:** pays for the Google checks, the map grid, AI answers, backlinks and business profiles. Ahrefs and Semrush are
+- **DataForSEO:** pays for the SERP checks, the map grid, AI answers, backlinks and business profiles. Ahrefs and Semrush are
   used through their own exports or API keys.
 
 ## The rules (for people and Claude)
@@ -69,7 +69,7 @@ What's on, what it costs and how to switch it: `docs/SWITCHES.md`, and each page
 ## Glossary
 - **Tracked keyword:** a search the client wants to win. It has a target page, a place, a device, a tier (money or supporting) and
   up to 10 chosen competitors.
-- **Google check (SERP check):** one paid look at Google's results for a search at a place, saved whole. SERP Explorer shows
+- **SERP check (SERP check):** one paid look at Google's results for a search at a place, saved whole. SERP Explorer shows
   them; SERP Tracker follows the positions.
 - **Map pack:** the 3 businesses with the map at the top of Google. **Map grid:** the same search run from a grid of points across
   the area, showing where on the map the shop shows up.
@@ -218,7 +218,7 @@ and the line at the bottom of the sidebar that says whether your data is backed 
   - Each chart can be focused (Tab): the arrow keys move point by point (Home, End), Enter opens what the point is about, Escape hides.
   - A legend item shows or hides its line (the last one shown stays). Time charts longer than 60 days get **30 d / 90 d / 6 m / 1 y /
     All** buttons, kept per chart while the page is open.
-  - Click-through where it means something: a Google check point opens that check; a Timeline point opens that day's events; a Work Plan
+  - Click-through where it means something: a SERP check point opens that check; a Timeline point opens that day's events; a Work Plan
     progress segment or an anchor-type segment filters the list; a map grid trend point shows that scan; a map grid dot lists its top 10.
   - Free: nothing is read or bought by looking.
 
@@ -535,7 +535,7 @@ shows who beats the client, why, and what to do next. Market itself never spends
 | Did it work? timeline | `market_overview` (sections: timeline) | Read |
 | Who owns what, by service | `competitor_map` | Read |
 | Every client's markets at once | `market_fleet` | Read |
-| Cell proof: Google check | `serp_snapshot`, `list_serp_checks` | Read |
+| Cell proof: SERP check | `serp_snapshot`, `list_serp_checks` | Read |
 | Cell proof: map grid | `grid_results`, `grid_competitors` | Read |
 | Cell proof: AI answers | `ai_answer`, `ai_visibility` | Read |
 | Switch on Google rank checks | `set_rank_schedule` (paid; cost first, `confirm: true` after the user's yes) | Write |
@@ -562,7 +562,7 @@ is tracked automatically and what that costs a month. Each keyword opens a panel
 would take to pass them, and its check history.
 
 **Where the data comes from.**
-- Google checks of the tracked keywords: DataForSEO, from the server's market store. **Paid**, only when the Google checks are on.
+- SERP checks of the tracked keywords: DataForSEO, from the server's market store. **Paid**, only when the SERP checks are on.
 - Google Maps rank (Google Maps, read 100 deep: the client's own Maps position) and Local Finder ("More places") checks:
   DataForSEO. **Paid**, each its own switch and its own frequency.
 - Map grid scans: one Google Maps check from every point around the confirmed shop pin. **Paid** per scan.
@@ -579,8 +579,8 @@ would take to pass them, and its check history.
 
 *Keywords tab, three cards*
 - **Tracked keywords**: the count, with "8 ready · 1 needs a location".
-- **Latest Google check**: how long ago, with the date.
-- **Automatic checks**: the Google checks' frequency ("Daily", "Every 2 weeks", "Off"), what else runs on its own (map pack,
+- **Latest SERP check**: how long ago, with the date.
+- **Automatic checks**: the SERP checks' frequency ("Daily", "Every 2 weeks", "Off"), what else runs on its own (map pack,
   Local Finder, map grid) and the monthly total, with **Set up tracking →** (opens the Tracking setup tab).
 
 *Keywords tab, location banner* (only when a keyword has no readable location)
@@ -597,19 +597,19 @@ would take to pass them, and its check history.
   runs on its own; paid: $0.0006 per 10 results a keyword, asks first), **Filter tracked keywords…**, **Columns** and **Export**
   (CSV).
 - Default columns: a tick box, **Keyword / target page** (with "money" tag, where it is checked: "Wilmington, NC", "NC statewide"
-  or "Nationwide", phone/computer, priority, tags, and the target page with where it ranks), **Google check** (position, move since the check before, a small trend line, the check date, "Ads" tag when
+  or "Nationwide", phone/computer, priority, tags, and the target page with where it ranks), **SERP check** (position, move since the check before, a small trend line, the check date, "Ads" tag when
   Local Services Ads show), **Maps** (the client's own Google Maps position from the latest map check, "#14" or "Not in top 100",
-  with its move; "3-pack #2", "Not in 3-pack" or "No 3-pack shown" under it from the Google check; without map checks the 3-pack
+  with its move; "3-pack #2", "Not in 3-pack" or "No 3-pack shown" under it from the SERP check; without map checks the 3-pack
   alone), **GSC avg · 7d** (free; with 28-day clicks), **Attention** ("Missing location" or "Location can't be read", which opens
   the keyword's Location box; "Wrong page 5 of 28 days", "Target not ranking", "target ranks now", URL swaps).
 - **Columns** menu: Searches / worth, Competitors ("3 chosen, best: rival.com #2"), Local Finder, Worth / mo, 28-day avg, Clicks,
   Ranking now (7 d), Target page, 3-pack, Source.
-- Under the table: "Google check = a position at one moment. GSC avg = Search Console's average over 7 days."
+- Under the table: "SERP check = a position at one moment. GSC avg = Search Console's average over 7 days."
 - Click a row (or the › at its end) to open the keyword panel.
 
 *Keyword panel* (header: place, device, check date, depth, searches a month and worth)
 - **Overview** tab:
-  - **Position over time**: one chart with two lines: Search Console's average and the paid Google checks.
+  - **Position over time**: one chart with two lines: Search Console's average and the paid SERP checks.
   - **Location**: "Now: Wilmington, NC" (or "no location"), then **Client default (Wilmington, NC)**, **Another city** (a city
     box), **The state (North Carolina, statewide)** or **Nationwide (the whole country)**, and **Save location** (an unreadable
     city, or a state typed as a city, shows an error). "A state or the whole country costs the same per check, but a city keyword
@@ -642,7 +642,7 @@ would take to pass them, and its check history.
   **Ask LinkMap** / **Look again** queues a job (needs Send to LinkMap on). Each suggestion has **Apply**, **Add to Work Plan** and
   **Dismiss** (Apply and Add show the change first).
 - **Checks** tab: **How often this keyword is checked** (Same as the client, Daily, Weekly, Every 2 weeks, Monthly, Off; with no
-  location a link back to Overview to set one); **This keyword's Google checks** (grouped history with **Check again**, see SERP
+  location a link back to Overview to set one); **This keyword's SERP checks** (grouped history with **Check again**, see SERP
   Explorer); **Open SERP Explorer**.
 
 *Compare around a date tab*
@@ -661,8 +661,8 @@ would take to pass them, and its check history.
   depth** (top 10 to 100, with the price a check), the monthly cost, "8 keywords ready · 1 missing a location", and the server's
   last run (or "This server has no DataForSEO key"). (paid: $0.0006 per 10 results a keyword a check)
 - **Local visibility**: **Google Maps rank** and **More businesses rank**, each with **Include** and **Frequency** ("Same
-  as Google checks", the default, or Daily, Weekly, Every 2 weeks, Monthly), with the monthly cost (or "off · about $X a month if
-  included"). A frequency of its own runs whether the Google checks are on or not; "Same as Google checks" with the Google checks
+  as SERP checks", the default, or Daily, Weekly, Every 2 weeks, Monthly), with the monthly cost (or "off · about $X a month if
+  included"). A frequency of its own runs whether the SERP checks are on or not; "Same as SERP checks" with the SERP checks
   off runs nothing and says so. A keyword still needs a location. (paid: map $0.0006 a check, Local Finder $0.0012 a check at 20)
 - **Map grid**: the grid size and the cost a scan ("7 × 7 grid, 1 mile apart: $0.029 a keyword a scan", the size is changed on
   Local → Map grid), a checkbox per tracked keyword and a frequency each: **One time now**, Weekly, Every 2 weeks, Monthly. "One
@@ -682,9 +682,9 @@ would take to pass them, and its check history.
 **How to use it.**
 1. Track keywords (star them on Compare around a date, or ask Claude), and give each one a city (the keyword panel's **Location**,
    or **Review keyword** on the banner) and a target page.
-2. Open **Tracking setup**: Google checks daily at top 20, **Google Maps rank** for local keywords (weekly is often enough), and
+2. Open **Tracking setup**: SERP checks daily at top 20, **Google Maps rank** for local keywords (weekly is often enough), and
    the map grid every 2 weeks or monthly for the 2–3 money keywords. Check the monthly total and **Save settings**.
-3. Read the Keywords tab each week: Google check, Maps (and the 3-pack under it), and **Needs attention**.
+3. Read the Keywords tab each week: SERP check, Maps (and the 3-pack under it), and **Needs attention**.
 4. Open a money keyword: choose 3–4 competitors, then **What it takes** and **Add N to Link Plan** for the links you agree with.
 5. After a relaunch or big change, use **Compare around a date** with that date and lead with clicks.
 
@@ -696,7 +696,7 @@ would take to pass them, and its check history.
 | Add, change or stop tracking a keyword (star, tier, priority, tags, location, device) | `add_tracked_keyword`, `update_tracked_keyword` | Write |
 | Set the target page and check which page really ranks | `set_target_page` | Write |
 | Where a keyword is checked from | `set_keyword_check_from`, `set_home_point` | Write |
-| Google checks: frequency (incl. `biweekly`), depth, per-keyword cadence and its cost | `rank_schedule`, `set_rank_schedule` | Read / Write (paid, confirm) |
+| SERP checks: frequency (incl. `biweekly`), depth, per-keyword cadence and its cost | `rank_schedule`, `set_rank_schedule` | Read / Write (paid, confirm) |
 | Google Maps rank switch and its frequency (`cadence`: same / daily / weekly / biweekly / monthly) | `set_maps_schedule` | Write (paid, confirm) |
 | Local Finder switch, its frequency (`cadence`) and ranks | `set_local_finder`, `local_finder_ranks` | Write (paid, confirm) / Read |
 | Map grid keywords and a frequency each (`schedule`), "One time now" | `set_grid_schedule`, `grid_scan` | Write (paid, confirm) |
@@ -740,7 +740,7 @@ Link Plan" lands), Backlinks (competitor links), Client → Location (the shop p
 each check cost. It is also where you run a one-off check of any keyword.
 
 **Where the data comes from.**
-- Google checks (results page and map pack in one call): DataForSEO. **Paid** per check.
+- SERP checks (results page and map pack in one call): DataForSEO. **Paid** per check.
 - The history: every stored check for the client (scheduled and by hand), kept forever, never overwritten.
 - DataForSEO balance: read from DataForSEO's account. Free to read.
 - LinkMap's requests: searches LinkMap asks the owner to check. Running them is **paid**.
@@ -750,7 +750,7 @@ each check cost. It is also where you run a one-off check of any keyword.
 *Top*
 - **Check now** button (top right): opens the Check now tab.
 - **DataForSEO balance** card with **Refresh**.
-- **Google checks this month · this client**: dollars and number of checks ("~" where older checks use list prices).
+- **SERP checks this month · this client**: dollars and number of checks ("~" where older checks use list prices).
 
 *Tabs: **History**, **Check now**, and **LinkMap asks (N)** (shown only when LinkMap has open requests).*
 
@@ -1012,7 +1012,7 @@ and Claude and Perplexity after a price check), how high, whether its site is ci
 
 **Where the data comes from.**
 - AI answers to saved questions: DataForSEO (and the model providers for Claude and Perplexity). **Paid**, off until switched on.
-- Each tracked keyword as typed: Google's AI Overview is read from the daily Google check (**free**); AI Mode and the chat
+- Each tracked keyword as typed: Google's AI Overview is read from the daily SERP check (**free**); AI Mode and the chat
   assistants are their own switch (**paid**).
 - Monthly discovery: DataForSEO's database of AI Overview and ChatGPT answers. **Paid.**
 - Sentiment: one small model call per sentence that names the client. **Paid** (fractions of a cent).

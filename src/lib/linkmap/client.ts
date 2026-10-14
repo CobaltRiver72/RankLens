@@ -123,7 +123,7 @@ export const lmSitePlan = (client: string) => call<SitePlanView>("GET", `site-pl
 export const lmVerifyRedirects = (client: string) => call<{ checked: number }>("POST", `site-plan/verify?client=${q(client)}`);
 
 // --- the Planning workspace (docs/LINKMAP-API-CONTRACT.md §15; server/lmWorkspace.mjs) ----------------------------------------------------
-/** A Google check LinkMap asked the owner for. Nothing runs until the owner presses Run in SERP Explorer. */
+/** A SERP check LinkMap asked the owner for. Nothing runs until the owner presses Run in SERP Explorer. */
 export interface LmSerpRequest {
   id: string;
   query: string;

@@ -295,7 +295,7 @@ function MonthDetail({ d, onShow }: { d: SpendMonth; onShow: (f: SpendCallFilter
     {
       id: "onplan",
       header: "On plan lines",
-      hint: "Charged on the lines the plan covers (Google checks, 3-pack, More businesses rank, map grid, volumes, screenshots)",
+      hint: "Charged on the lines the plan covers (SERP checks, 3-pack, More businesses rank, map grid, volumes, screenshots)",
       width: "number",
       right: true,
       cell: (c) => (c.plan ? <span className={c.plan.overPlan ? BAD : undefined}>{usd(c.plan.chargedOnPlanLines)}</span> : "—"),

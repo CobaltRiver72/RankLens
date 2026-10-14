@@ -71,7 +71,7 @@ export function coverageRows(i: CoverageInputs): CoverageRow[] {
   const rank = i.project.rankSchedule ?? null;
   const rankOn = !!rank && rank.cadence !== "off";
   const mapsOn = !!i.project.mapsSchedule?.on;
-  // The map pack runs on its own cadence when it has one, else with the Google checks (lib/rank/schedule.ts, followSchedule).
+  // The map pack runs on its own cadence when it has one, else with the SERP checks (lib/rank/schedule.ts, followSchedule).
   const mapsOwn = normalizeMapsSchedule(i.project.mapsSchedule).cadence;
   const mapsRuns = mapsOn && (rankOn || !!mapsOwn);
   const gridList = gridSchedule(i.project.mapGrid);
@@ -153,7 +153,7 @@ export function coverageRows(i: CoverageInputs): CoverageRow[] {
   };
 
   // --- AI for the keyword as typed ---
-  // Google's AI Overview on the keyword is read from the Google check (free); AI Mode and the chat assistants are the keyword switch (its own cost).
+  // Google's AI Overview on the keyword is read from the SERP check (free); AI Mode and the chat assistants are the keyword switch (its own cost).
   const kwIn = i.aiKeyword ?? { answers: 0, paid: 0, overviews: 0, cycles: 0, lastAt: null };
   const kwOn = keywordsOn(ai);
   const kwState: CoverageState = kwIn.answers <= 0 ? "off" : kwOn && kwIn.paid > 0 && kwIn.cycles >= 2 ? "measured" : "partial";
@@ -166,7 +166,7 @@ export function coverageRows(i: CoverageInputs): CoverageRow[] {
   const aiKeyword: CoverageRow = {
     place: "aiKeyword",
     state: kwState,
-    cadence: kwOn ? (ai.cadence ?? "weekly") : kwIn.answers ? "with each Google check" : "off",
+    cadence: kwOn ? (ai.cadence ?? "weekly") : kwIn.answers ? "with each SERP check" : "off",
     lastAt: iso(kwIn.lastAt),
     costPerMonthUsd: kwOn ? null : usd2(kwCost),
     switch: kwOn ? null : SWITCH.aiKeywords,
@@ -188,7 +188,7 @@ export function coverageRows(i: CoverageInputs): CoverageRow[] {
   return [organic, mapPack, grid, aiRow, aiKeyword, ao, demand];
 }
 
-/** What it costs a month to switch on every place that is off, once each (the AI Overview rides on the AI switch, and Google's AI Overview on a keyword on the Google check). */
+/** What it costs a month to switch on every place that is off, once each (the AI Overview rides on the AI switch, and Google's AI Overview on a keyword on the SERP check). */
 export const switchOnTotalUsd = (rows: readonly CoverageRow[]): number => usd2(rows.reduce((n, r) => n + (r.costPerMonthUsd ?? 0), 0));
 
 export const isMeasured = (rows: readonly CoverageRow[], place: CoveragePlace) => rows.find((r) => r.place === place)?.state !== "off";

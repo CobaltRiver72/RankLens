@@ -40,7 +40,7 @@ export function Competitors() {
     <ScrollView>
       <PageHeader title="Competitors" subtitle="Who ranks against this client on Google and in the 3-pack." />
       {!projectId || !project ? (
-        <EmptyState icon={Swords} title="Pick a client" description="Competitors are read from the client's stored Google checks." />
+        <EmptyState icon={Swords} title="Pick a client" description="Competitors are read from the client's stored SERP checks." />
       ) : (
         <>
           <Tabs label="Competitors" tabs={TABS} value={tab} onChange={setTab} />

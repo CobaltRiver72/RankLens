@@ -1,7 +1,7 @@
 // ---------------------------------------------------------------------------
 // SERP Tracker → Tracking setup (docs/PROMPT-SERP-TRACKER-REDESIGN.md, part 1): one form, "Automatic tracking" (choose what to collect
-// and how often), for every paid switch of the page: the Google checks (frequency, depth), the map pack top 10 and the Local Finder
-// (each its own frequency, or the same as the Google checks), the map grid (which keywords, how often, or one time now), and the
+// and how often), for every paid switch of the page: the SERP checks (frequency, depth), the map pack top 10 and the Local Finder
+// (each its own frequency, or the same as the SERP checks), the map grid (which keywords, how often, or one time now), and the
 // monthly extras (keyword volumes, report screenshots).
 //
 // Nothing is saved until "Save settings". The footer shows this client's monthly total before → after, from the cost function each
@@ -258,8 +258,8 @@ export function TrackingSetup({ projectId, onChanged }: { projectId: string; onC
         <Section title="Automatic tracking" description="Choose what to collect and how often." actions={<Chip variant="neutral">Saved · {scheduleText(project.rankSchedule)}</Chip>} />
       </div>
 
-      {/* ---- Google rankings ---- */}
-      <Block icon={CalendarClock} title="Google rankings">
+      {/* ---- SERP rankings ---- */}
+      <Block icon={CalendarClock} title="SERP rankings (Google results)">
         <div className="flex flex-wrap items-end gap-3">
           <Field label="Check frequency">
             <Select value={d.cadence} onChange={(e) => set({ cadence: e.target.value as RankCadence })}>
@@ -344,7 +344,7 @@ export function TrackingSetup({ projectId, onChanged }: { projectId: string; onC
             </div>
             <Field label="How often" className="w-full sm:w-auto">
               <Select value={row.cadence} disabled={!row.on} onChange={(e) => row.setCadence(e.target.value as ListCadence)} aria-label={`${row.label}: how often`}>
-                <option value="same">Same as Google checks</option>
+                <option value="same">Same as SERP checks</option>
                 {OWN_CADENCES.map((c) => (
                   <option key={c} value={c}>
                     {CADENCE_LABEL[c]}
@@ -354,12 +354,12 @@ export function TrackingSetup({ projectId, onChanged }: { projectId: string; onC
             </Field>
             {row.on && row.cadence === "same" && !googleOn && (
               <Note tone="warning" className="basis-full">
-                The Google checks are off, so this runs nothing: choose a frequency of its own, or switch the Google checks on.
+                The SERP checks are off, so this runs nothing: choose a frequency of its own, or switch the SERP checks on.
               </Note>
             )}
           </div>
         ))}
-        <p className="text-xs text-muted-foreground">A frequency of its own runs whether the Google checks are on or not. Either way a keyword needs a location.</p>
+        <p className="text-xs text-muted-foreground">A frequency of its own runs whether the SERP checks are on or not. Either way a keyword needs a location.</p>
       </Block>
 
       {/* ---- Map grid ---- */}

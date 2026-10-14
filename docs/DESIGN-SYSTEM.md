@@ -345,7 +345,7 @@ replaced. This guide only fixes the frame around it.
   Google search), **More businesses rank** (the list behind its "More businesses" button; the code calls it `finder`) and **Google
   Maps rank** / **Google Maps** (a search on Google Maps itself, read 100 deep; the code calls it `maps`). Never "Map pack top 10",
   "Local Finder" or "More places" in the UI.
-- **One name for one thing** (use these exactly): **SERP Tracker**, **SERP Explorer**, **Google check**, **3-pack**, **More businesses rank**,
+- **One name for one thing** (use these exactly): **SERP Tracker**, **SERP Explorer**, **SERP check** (the column is "SERP"), **3-pack**, **More businesses rank**,
   **Google Maps rank**, **Map grid**, **Search Console** (in a tight column header "GSC"), **AI Visibility**, **LinkMap**, **Work Plan**, **Game Plan**,
   **Link Plan**, **Link Marketplace**, **Monthly PR**. The page's title is its sidebar name.
 - **One verb for one action:** **Check now** (a read from Google, Maps, an AI engine), **Sync** (Search Console), **Import** (a file),

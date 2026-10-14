@@ -341,7 +341,7 @@ export function AiSettingsTab({ project, onDirty }: { project: Project; onDirty?
             help={
               <>
                 Each tracked keyword, exactly as typed ("ppf naples"), goes to AI Mode and the chat assistants chosen below, once a {tracking.cadence === "monthly" ? "month" : "week"}: {kwCost.cycleRuns} answers a check, about <strong className="text-foreground">{fmtMoney(kwCost.monthlyUsd)}</strong> a month
-                {kwCost.estimate ? " (an estimate)" : ""}. Google's AI Overview on each keyword is read from the Google checks and costs nothing. It does not need the tracking switch above.
+                {kwCost.estimate ? " (an estimate)" : ""}. Google's AI Overview on each keyword is read from the SERP checks and costs nothing. It does not need the tracking switch above.
               </>
             }
           />

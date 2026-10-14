@@ -49,7 +49,7 @@ interface Line {
   name: string;
   domain: string | null;
   group: string;
-  /** Null for a competitor only AI names (it has no stored Google check). */
+  /** Null for a competitor only AI names (it has no stored SERP check). */
   row: CompetitorRow | null;
   fp: CompetitorFootprint | null;
   bestOrganic: number | null;
@@ -337,8 +337,8 @@ export function CompetitorList({ project }: { project: Project }) {
     return (
       <EmptyState
         icon={Swords}
-        title="No Google checks yet"
-        description="Competitors are read from the stored Google checks. Switch the checks on in Tracking setup, or run a SERP check."
+        title="No SERP checks yet"
+        description="Competitors are read from the stored SERP checks. Switch the checks on in Tracking setup, or run a SERP check."
         action={
           <Button variant="outline" onClick={() => setView("ranktracker") && setScreenTab("setup")}>
             Open Tracking setup

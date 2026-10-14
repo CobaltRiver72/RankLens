@@ -51,7 +51,7 @@ export interface AiTracking {
   sentiment?: boolean;
   /**
    * Also ask each tracked KEYWORD, exactly as typed, of AI Mode and the chat assistants (docs/MARKET-PLAN-2.md §2; src/lib/ai/keywords.ts). OFF by
-   * default; its own cost per keyword per platform; independent of `on`. Google's AI Overview on the keyword is read from the Google check for free.
+   * default; its own cost per keyword per platform; independent of `on`. Google's AI Overview on the keyword is read from the SERP check for free.
    */
   keywords?: boolean;
   /** Which platforms the keywords go to, when not the default six (AI Mode, ChatGPT, Gemini, Copilot, Claude, Perplexity). */

@@ -1,7 +1,7 @@
 // ---------------------------------------------------------------------------
 // Tracked keywords — the SERP Tracker's Keywords tab (docs/PROMPT-SERP-TRACKER-REDESIGN.md): three cards (tracked keywords and how
-// many are ready, the latest Google check, the automatic checks with "Set up tracking →"), a banner for keywords with no location,
-// and one row per tracked keyword: where it ranks on Google (the paid check, "Google check"), its own Google Maps position from the
+// many are ready, the latest SERP check, the automatic checks with "Set up tracking →"), a banner for keywords with no location,
+// and one row per tracked keyword: where it ranks on Google (the paid check, "SERP check"), its own Google Maps position from the
 // map check with the 3-pack under it ("Maps"), Search Console's 7-day average (free, Google's own data, said as such) and what needs
 // attention. Searches and worth, competitors, the More businesses rank and the rest are in the Columns menu. A row opens the keyword's panel
 // (CompetitorsSheet: overview chart, location, competitors, what it takes, backlink gap, page changes, checks). Below the desktop
@@ -76,7 +76,7 @@ interface Row {
   s: TrackedSummary | null;
   source: "store" | "local" | "none";
   error?: string;
-  /** The latest Google check for this keyword (server market store), and the client's domain. */
+  /** The latest SERP check for this keyword (server market store), and the client's domain. */
   g?: MarketCheck | null;
   own?: string;
   /** The latest "More businesses" check (the list behind the 3-pack) for this keyword, when that switch is on. */
@@ -85,7 +85,7 @@ interface Row {
   vol?: VolumeRow;
   /** For where the keyword is checked from (the shop's pin, its own point). */
   project?: Project;
-  /** The client's positions in this keyword's stored Google checks, oldest first (the trend line), and when each check ran. */
+  /** The client's positions in this keyword's stored SERP checks, oldest first (the trend line), and when each check ran. */
   trend?: number[];
   trendAt?: number[];
   /** The latest Google Maps check for this keyword (read 100 deep) and the client's own place in it. */
@@ -199,7 +199,7 @@ function GoogleCell({ r, inCard = false }: { r: Row; inCard?: boolean }) {
       {/* A flex row ignores the column's text-right: in the table it is pushed right, to line up with the date under it. */}
       <div className={cn("flex items-center gap-2", !inCard && "justify-end")}>
         <Moved now={now} before={before} depth={g.depth} />
-        {r.trend && r.trend.length > 1 && <MiniSpark values={r.trend} labels={r.trendAt?.map((t) => dateWords(t, { time: true }))} name="Google check" format={(v) => posText(v, 0)} />}
+        {r.trend && r.trend.length > 1 && <MiniSpark values={r.trend} labels={r.trendAt?.map((t) => dateWords(t, { time: true }))} name="SERP check" format={(v) => posText(v, 0)} />}
       </div>
       <div className="text-[11px] text-muted-foreground">checked {fmtDate(g.checkedAt)}</div>
       {lsa.shown && (
@@ -213,7 +213,7 @@ function GoogleCell({ r, inCard = false }: { r: Row; inCard?: boolean }) {
   );
 }
 
-/** Where the client is in the map pack in the latest Google check: its position, "not in pack", or nothing shown. */
+/** Where the client is in the map pack in the latest SERP check: its position, "not in pack", or nothing shown. */
 function mapPack(r: Row): { pos: number | null; shown: boolean } | null {
   if (!r.g) return null;
   const items = r.g.items as unknown as SerpResultItem[];
@@ -225,7 +225,7 @@ const mapPos = (r: Row) => mapPack(r)?.pos ?? null;
 /** The Maps column's sort key: the own Maps position when there is a map check, else the 3-pack; nothing known last. */
 const mapsSort = (r: Row) => (r.mp ? r.mp.position ?? 500 : r.g ? mapPos(r) ?? 900 : 1000);
 
-/** The 3-pack on the Google results page, from the latest Google check: "#2", "Not in pack", "No pack shown". */
+/** The 3-pack on the Google results page, from the latest SERP check: "#2", "Not in pack", "No pack shown". */
 function PackCell({ r }: { r: Row }) {
   const m = mapPack(r);
   if (!m) return <span className="text-[11px] text-muted-foreground">—</span>;
@@ -235,7 +235,7 @@ function PackCell({ r }: { r: Row }) {
 
 /**
  * The client's own place on Google Maps, from the latest Google Maps check (read 100 deep): "#14" with its move
- * since the map check before, or "Not in top 100". Under it, the 3-pack from the Google check. Without a map check: the 3-pack alone,
+ * since the map check before, or "Not in top 100". Under it, the 3-pack from the SERP check. Without a map check: the 3-pack alone,
  * as before.
  */
 function MapsCell({ r }: { r: Row }) {
@@ -244,7 +244,7 @@ function MapsCell({ r }: { r: Row }) {
   const m = mapPack(r);
   const pack = m ? (m.pos != null ? `3-pack #${m.pos}` : m.shown ? "Not in 3-pack" : "No 3-pack shown") : null;
   return (
-    <div className="text-xs" title={`Your place on Google Maps (read ${mp.depth} deep${r.mc ? `, ${r.mc.location}` : ""}), ${fmtDate(mp.checkedAt)}. The 3-pack line is from the Google check.`}>
+    <div className="text-xs" title={`Your place on Google Maps (read ${mp.depth} deep${r.mc ? `, ${r.mc.location}` : ""}), ${fmtDate(mp.checkedAt)}. The 3-pack line is from the SERP check.`}>
       {mp.position != null ? (
         <span className="text-sm font-medium">
           <Moved now={mp.position} before={mp.previous} depth={mp.depth} />
@@ -348,11 +348,11 @@ function makeColumns(onLocation: (id: string) => void, onOpen: (id: string) => v
     },
     {
       id: "google",
-      header: "Google check",
+      header: "SERP",
       size: COL_W.status,
       accessorFn: (r) => (r.g && r.own ? googlePos(r) ?? 999 : 1000),
       cell: ({ row }) => <GoogleCell r={row.original} />,
-      meta: { label: "Google check (a position at one moment, paid)", align: "right", exportValue: (r: Row) => googlePos(r) ?? undefined } satisfies ColumnMetaRL,
+      meta: { label: "SERP (Google results: a position at one moment, paid)", align: "right", exportValue: (r: Row) => googlePos(r) ?? undefined } satisfies ColumnMetaRL,
     },
     {
       id: "maps",
@@ -368,7 +368,7 @@ function makeColumns(onLocation: (id: string) => void, onOpen: (id: string) => v
       size: COL_W.number,
       accessorFn: (r) => (r.g ? mapPos(r) ?? 99 : 1000),
       cell: ({ row }) => <PackCell r={row.original} />,
-      meta: { label: "3-pack (latest Google check)", align: "right", defaultHidden: true, exportValue: (r: Row) => mapPos(r) ?? undefined } satisfies ColumnMetaRL,
+      meta: { label: "3-pack (latest SERP check)", align: "right", defaultHidden: true, exportValue: (r: Row) => mapPos(r) ?? undefined } satisfies ColumnMetaRL,
     },
     {
       id: "attention",
@@ -393,7 +393,7 @@ function makeColumns(onLocation: (id: string) => void, onOpen: (id: string) => v
         return (
           <div className="text-xs" title={`The "More businesses" list behind Google's 3-pack · ${f.location} · ${fmtDate(f.checkedAt)}`}>
             <Moved now={now} before={before} depth={f.depth} />
-            {/* The date is under the Google check already: a row says its own only when it is another day. */}
+            {/* The date is under the SERP check already: a row says its own only when it is another day. */}
             {(!row.original.g || fmtDate(row.original.g.checkedAt) !== fmtDate(f.checkedAt)) && <div className="text-[11px] text-muted-foreground">{fmtDate(f.checkedAt)}</div>}
           </div>
         );
@@ -695,7 +695,7 @@ export function TrackedPanel({ projectId, onOpenSetup, onOpenCompare }: { projec
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [keys, mode, client?.clientId, start, end, projectId]);
 
-  // The trend lines: the client's position in each keyword's stored Google checks (one small read per keyword, from the server's market store).
+  // The trend lines: the client's position in each keyword's stored SERP checks (one small read per keyword, from the server's market store).
   const own = project ? projectDomain(project) : undefined;
   const [trends, setTrends] = React.useState<Map<string, { values: number[]; at: number[] }>>(new Map());
   React.useEffect(() => {
@@ -832,7 +832,7 @@ export function TrackedPanel({ projectId, onOpenSetup, onOpenCompare }: { projec
 
   return (
     <section className="min-w-0 space-y-3">
-      {/* ---- Three cards: how many are tracked and ready, the latest Google check, the automatic checks ---- */}
+      {/* ---- Three cards: how many are tracked and ready, the latest SERP check, the automatic checks ---- */}
       <StatGrid cols={3}>
         <StatCard
           label="Tracked keywords"
@@ -840,7 +840,7 @@ export function TrackedPanel({ projectId, onOpenSetup, onOpenCompare }: { projec
           meta={tracked.length ? `${ready} ready${noPlace.length ? ` · ${noPlace.length} need${noPlace.length === 1 ? "s" : ""} a location` : ""}` : "star one on Compare dates, or ask Claude to track one"}
         />
         <StatCard
-          label="Latest Google check"
+          label="Latest SERP check"
           value={lastCheck ? fmtAgo(lastCheck) : "none yet"}
           meta={lastCheck > 0 ? fmtDate(lastCheck) : "nothing has been checked on Google"}
           title={lastCheck > 0 ? fmtDate(lastCheck) : undefined}
@@ -905,7 +905,7 @@ export function TrackedPanel({ projectId, onOpenSetup, onOpenCompare }: { projec
           }}
         />
       )}
-      {checksError && <Note tone="warning">Google checks couldn't be read, so the Google check and Maps columns may be empty. Reload to try again. ({checksError})</Note>}
+      {checksError && <Note tone="warning">SERP checks couldn't be read, so the SERP check and Maps columns may be empty. Reload to try again. ({checksError})</Note>}
       {commonPlace && rows.length > 1 && (
         <p className="text-xs text-muted-foreground">
           {rows.every((r) => r.placeShown == null) ? "All" : "Most"} checked in <span className="font-medium text-foreground">{commonPlace.replace(" · from ", ", from ")}</span>
@@ -948,7 +948,7 @@ export function TrackedPanel({ projectId, onOpenSetup, onOpenCompare }: { projec
                 </>
               )}
               stats={(r) => [
-                { label: "Google check", value: <GoogleCell r={r} inCard /> },
+                { label: "SERP", value: <GoogleCell r={r} inCard /> },
                 { label: "Google Maps", value: <MapsCell r={r} /> },
                 { label: "GSC avg · 7d", value: <SearchConsoleCell r={r} /> },
                 { label: "Attention", value: <Attention r={r} onLocation={openLocation} /> },
@@ -975,7 +975,7 @@ export function TrackedPanel({ projectId, onOpenSetup, onOpenCompare }: { projec
         />
       )}
       {attentionOnly && shown.length === 0 && wide && <p className="text-sm text-muted-foreground">Nothing needs attention.</p>}
-      {tracked.length > 0 && <p className="text-xs text-muted-foreground">Google check = a position at one moment. GSC avg = Search Console's average over 7 days; its clicks are the last 28 days. Click a row to open the keyword.</p>}
+      {tracked.length > 0 && <p className="text-xs text-muted-foreground">SERP = where the client stood in one Google search, at one moment (a paid SERP check). GSC avg = Search Console's average over 7 days; its clicks are the last 28 days. Click a row to open the keyword.</p>}
       {project && (
         <CompetitorsSheet
           open={!!sheetFor}

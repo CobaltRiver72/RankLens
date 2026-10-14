@@ -151,7 +151,7 @@ export function SerpTracker() {
         <EmptyState
           icon={Search}
           title="Select or create a project first"
-          description="Google checks belong to one client's keywords and domain. Pick a project from the sidebar."
+          description="SERP checks belong to one client's keywords and domain. Pick a project from the sidebar."
         />
       </FillView>
     );
@@ -217,7 +217,7 @@ export function SerpTracker() {
           />
         )}
         <StatCard
-          label="Google checks this month · this client"
+          label="SERP checks this month · this client"
           value={`${spend.estimated ? "~" : ""}${fmtMoney(spend.usd)}`}
           meta={`${spend.checks} check${spend.checks === 1 ? "" : "s"} · ${spend.estimated ? "includes list prices (~)" : "DataForSEO's own prices"}`}
           title={spend.estimated ? "Includes the list price for checks made before DataForSEO's own price was kept (13 Oct 2026)" : "What DataForSEO charged"}

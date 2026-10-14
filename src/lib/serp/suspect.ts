@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// Is a scheduled Google check broken? (docs/HANDOFF-2026-10-06-serp-changes-maps.md, item A.)
+// Is a scheduled SERP check broken? (docs/HANDOFF-2026-10-06-serp-changes-maps.md, item A.)
 //
 // On 2026-10-06 the 06:02 UTC daily run came back with results from other
 // states for every SFSC keyword; the client and its competitors vanished from

@@ -8,7 +8,7 @@
 
 /**
  * The places a customer finds a shop. "ai" = the AI answers to the client's PROMPTS (questions people ask a chatbot); "aiKeyword" = the AI
- * answers to the tracked KEYWORD as typed ("ppf naples"): Google's AI Overview on that search (read from the Google check), AI Mode and the
+ * answers to the tracked KEYWORD as typed ("ppf naples"): Google's AI Overview on that search (read from the SERP check), AI Mode and the
  * chat assistants given the keyword (docs/MARKET-PLAN-2.md §2).
  */
 export const PLACES = ["organic", "mapPack", "grid", "ai", "aiKeyword", "aiOverview"] as const;
@@ -31,7 +31,7 @@ export type CellState = "win" | "close" | "losing" | "off" | "hardToWin";
 export type CoverageState = "measured" | "partial" | "off";
 export type MarketTier = "money" | "supporting" | "unsorted";
 
-/** What a cell opens: the SERP Explorer check, the grid heat map, or the AI answer. `id` is the check id, the scan id, or `${promptId}|${platform}` (a keyword run's promptId starts "kw:"; Google's AI Overview on a keyword opens its Google check, kind "serp"). */
+/** What a cell opens: the SERP Explorer check, the grid heat map, or the AI answer. `id` is the check id, the scan id, or `${promptId}|${platform}` (a keyword run's promptId starts "kw:"; Google's AI Overview on a keyword opens its SERP check, kind "serp"). */
 export interface Proof {
   kind: "serp" | "map" | "grid" | "ai";
   id: string;

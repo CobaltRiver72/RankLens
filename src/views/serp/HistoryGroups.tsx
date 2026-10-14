@@ -47,7 +47,7 @@ function packText(g: SerpGroup): React.ReactNode {
   return <span className={g.packShown ? "text-warning" : "text-muted-foreground"}>{localPackLabel(g.latestGood.items, undefined)}</span>;
 }
 
-const trendOf = (g: SerpGroup) => <MiniSpark values={g.trend} labels={g.trendAt.map((t) => dateWords(t, { time: true }))} name="Google check" format={(v) => posText(v, 0)} />;
+const trendOf = (g: SerpGroup) => <MiniSpark values={g.trend} labels={g.trendAt.map((t) => dateWords(t, { time: true }))} name="SERP check" format={(v) => posText(v, 0)} />;
 
 const costTitle = (g: SerpGroup) => (g.estimated ? "Includes list prices (~) for checks made before DataForSEO's own price was kept" : "What DataForSEO charged");
 const costText = (g: SerpGroup) => `${g.estimated ? "~" : ""}${fmtMoney(g.usd)}`;

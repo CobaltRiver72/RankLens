@@ -5,7 +5,7 @@
 // Google Maps results come from DataForSEO's Maps SERP endpoint (the organic
 // SERP only carries the 3-result local pack). By default it follows the
 // client's rank schedule: a keyword's map check is due as often as its Google
-// check, so the client's Google checks must be on. With a cadence of its own
+// check, so the client's SERP checks must be on. With a cadence of its own
 // (daily / weekly / every 2 weeks / monthly) it runs that often instead, Google
 // checks on or not (schedule.ts, followSchedule). One map check costs $0.0006 (standard
 // queue; src/lib/serp/depth.ts), so SFSC's 16 keywords daily are about $0.29 a
@@ -25,7 +25,7 @@ export interface MapsSchedule {
   zoom?: number;
   /** false = send `search_places: false` ("near me" and service searches: Google's place search may interfere). Default: not sent. */
   searchPlaces?: boolean;
-  /** How often, when not the same as the Google checks. Absent = the same as the Google checks (and off when they are off). */
+  /** How often, when not the same as the SERP checks. Absent = the same as the SERP checks (and off when they are off). */
   cadence?: OwnCadence;
 }
 
@@ -45,7 +45,7 @@ export function normalizeMapsSchedule(s: Partial<MapsSchedule> | null | undefine
   };
 }
 
-/** What a keyword's map check gets: its own cadence or its Google check's, the device, the map depth. Null = no map checks for it. */
+/** What a keyword's map check gets: its own cadence or its SERP check's, the device, the map depth. Null = no map checks for it. */
 export function effectiveMapsSchedule(
   client: { rankSchedule?: RankSchedule | null; mapsSchedule?: MapsSchedule | null },
   kw: { schedule?: KeywordSchedule | null; device?: "desktop" | "mobile"; status?: string },

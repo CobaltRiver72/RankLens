@@ -1,12 +1,12 @@
 // ---------------------------------------------------------------------------
 // One keyword's position over time, both sources on one chart, said apart: Search Console's daily average (free, Google's own data,
-// averaged over everything the keyword showed for) and the real Google checks (paid, where the client actually stood in one search at
+// averaged over everything the keyword showed for) and the real SERP checks (paid, where the client actually stood in one search at
 // one place on one device). A lower number is higher on Google, so the axis is flipped: up is better. Plain SVG, no chart library: it is
 // CHART_H.panel tall (docs/DESIGN-SYSTEM.md §8) and draws at the width of the box it sits in, so the text is the same size in a sheet of any width.
 //
 // Interactive (docs/PROMPT-INTERACTIVE-CHARTS.md): hover, tap or the arrow keys show the day under the pointer with both sources'
 // numbers and a crosshair; the legend shows or hides each source; a history longer than 60 days gets range buttons (kept while the
-// page is open); a Google check point opens that check (`onGoogleClick`).
+// page is open); a SERP check point opens that check (`onGoogleClick`).
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
@@ -62,7 +62,7 @@ export function PositionChart({
 }: {
   searchConsole: readonly ScDay[];
   google: readonly ChartPoint[];
-  /** Open a Google check (a click, Enter, or a second tap on its point). */
+  /** Open a SERP check (a click, Enter, or a second tap on its point). */
   onGoogleClick?: (p: ChartPoint) => void;
   /** Keeps the range per chart while the page is open. */
   chartId?: string;
@@ -95,7 +95,7 @@ export function PositionChart({
   const gc = hidden.includes("google") ? [] : gcAll.filter((p) => inRange(p.at));
   const all = [...sc, ...gc];
 
-  // Every point the pointer can land on, in time order: a Search Console day or a Google check.
+  // Every point the pointer can land on, in time order: a Search Console day or a SERP check.
   const targets: Target[] = [...sc.map((q) => ({ kind: "sc" as const, at: q.at, position: q.position, day: q.date })), ...gc.map((q) => ({ kind: "google" as const, at: q.at, position: q.position, day: dayOf(q.at) }))].sort((a, b) => a.at - b.at || (a.kind === "sc" ? -1 : 1));
 
   const t0 = all.length ? Math.min(...all.map((p) => p.at)) : 0;
@@ -114,7 +114,7 @@ export function PositionChart({
     onActivate: onGoogleClick
       ? (i) => {
           const t = targets[i];
-          // A Search Console day with a Google check on it opens that check too.
+          // A Search Console day with a SERP check on it opens that check too.
           const g = t.kind === "google" ? gc.find((c) => c.at === t.at) : gc.find((c) => dayOf(c.at) === t.day);
           if (g) onGoogleClick(g);
         }
@@ -134,7 +134,7 @@ export function PositionChart({
           key: "google",
           hidden: hidden.includes("google"),
           swatch: <span className="inline-block h-2 w-2 rounded-full bg-info" aria-hidden />,
-          label: <>Google checks (paid){gcAll.length === 0 ? ": none stored" : ""}</>,
+          label: <>SERP checks (paid){gcAll.length === 0 ? ": none stored" : ""}</>,
         },
       ]}
       onToggle={(k) => setHidden((h) => toggleSeries(h, k, SERIES.filter((s) => (s === "sc" ? scAll.length : gcAll.length) > 0)))}
@@ -152,7 +152,7 @@ export function PositionChart({
           compact
           icon={LineChart}
           title={n ? "One point so far" : "No positions yet"}
-          description={n ? "A line needs two or more days or checks." : "Search Console has no days for this keyword, and no Google check is stored."}
+          description={n ? "A line needs two or more days or checks." : "Search Console has no days for this keyword, and no SERP check is stored."}
         />
       </div>
     );
@@ -175,7 +175,7 @@ export function PositionChart({
   if (scDay) rows.push({ label: "Search Console avg", value: posText(scDay.position), swatchClass: "bg-primary", note: scDay.clicks != null || scDay.impressions != null ? `${numText(scDay.clicks ?? 0)} click${scDay.clicks === 1 ? "" : "s"} · ${numText(scDay.impressions ?? 0)} impression${scDay.impressions === 1 ? "" : "s"}` : undefined });
   for (const g of gcDay) {
     const where = [g.location?.split(",")[0], g.device].filter(Boolean).join(", ");
-    rows.push({ label: "Google check", value: `${posText(g.position, 0)}${where ? `, ${where}` : ""}`, swatchClass: "bg-info", note: g.note ?? (gcDay.length > 1 ? dateWords(g.at, { time: true }).split(", ")[1] : undefined) });
+    rows.push({ label: "SERP check", value: `${posText(g.position, 0)}${where ? `, ${where}` : ""}`, swatchClass: "bg-info", note: g.note ?? (gcDay.length > 1 ? dateWords(g.at, { time: true }).split(", ")[1] : undefined) });
   }
   const canOpen = !!onGoogleClick && gcDay.length > 0;
   const anchor = (() => {
@@ -199,7 +199,7 @@ export function PositionChart({
           className="block w-full touch-pan-y rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring"
           role="img"
           tabIndex={0}
-          aria-label="Position over time: Search Console's daily average and the Google checks. Use the arrow keys to read each day."
+          aria-label="Position over time: Search Console's daily average and the SERP checks. Use the arrow keys to read each day."
           style={{ cursor: canOpen ? "pointer" : undefined }}
           {...p.handlers}
         >
