@@ -301,7 +301,7 @@ function makeColumns(onLocation: (id: string) => void, sel: Selection): ColumnDe
   const extra: ColumnDef<Row, unknown>[] = [
     {
       id: "select",
-      size: 36,
+      size: 48,
       enableSorting: false,
       accessorFn: (r) => (sel.ids.has(r.k.id) ? 1 : 0),
       // The header is drawn inside the table's sort button, where a checkbox can't be clicked: "Tick all" is in the toolbar.
@@ -422,7 +422,7 @@ const COLUMNS: ColumnDef<Row, unknown>[] = [
   {
     id: "keyword",
     header: "Keyword / target page",
-    size: 300,
+    size: 380,
     accessorFn: (r) => r.k.query,
     cell: ({ row }) => <KeywordCell r={row.original} />,
     meta: { label: "Keyword / target page", filterType: "text" } satisfies ColumnMetaRL,
@@ -505,7 +505,7 @@ function KeywordCell({ r }: { r: Row }) {
   return (
     <div className="min-w-0">
       <div className="flex items-center gap-1.5">
-        <span className="min-w-0 truncate font-medium" title={k.query}>
+        <span className="min-w-0 truncate font-medium" title={k.evidence ? `${k.query}\nEvidence: ${k.evidence}` : k.query}>
           {k.query}
         </span>
         {k.tier === "money" && <span className="shrink-0 rounded bg-emerald-100 px-1 text-[10px] font-medium text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200">money</span>}
@@ -520,7 +520,7 @@ function KeywordCell({ r }: { r: Row }) {
           {r.s?.targetPosition != null ? ` · ranks #${r.s.targetPosition.toFixed(1)}` : ""}
         </div>
       )}
-      <EvidenceLine evidence={k.evidence} />
+      {/* Three lines fit the table's row; the evidence is in the keyword's tooltip (and on the phone card). */}
     </div>
   );
 }
@@ -541,6 +541,7 @@ function KeywordCard({ r, onOpen, onLocation }: { r: Row; onOpen: () => void; on
   return (
     <li className="rounded-xl border bg-card p-3 shadow-soft">
       <KeywordCell r={r} />
+      <EvidenceLine evidence={r.k.evidence} />
       <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-2">
         <Stat label="Google check">
           <GoogleCell r={r} />
