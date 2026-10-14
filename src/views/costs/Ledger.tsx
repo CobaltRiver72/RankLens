@@ -2,21 +2,29 @@
 // stopped, a line voided with a reason, and one month corrected without touching the others. Costs RankLens measures itself are on the Overview.
 
 import * as React from "react";
-import { Loader2, Plus } from "lucide-react";
+import { Loader2, Plus, Wallet } from "lucide-react";
 import { categoryLabel, formatMoney, isMonth, type CostLine, type MonthOverride } from "@/lib/costs/model";
 import { PAYMENT_REFUSAL, paymentDetailsIn } from "@/lib/costs/guard";
 import { fileUrl } from "@/lib/files/files";
 import { costLineHistory, costLines, costUpdate, type CostChange, type CostClient, type CostEvent } from "@/lib/costs/client";
 import { Button } from "@/components/ui/button";
+import { ConfirmCost } from "@/components/ui/confirm-cost";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { CheckRow, Field, Select } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Note } from "@/components/ui/note";
+import { Section } from "@/components/ui/section";
 import { Segmented } from "@/components/ui/segmented";
+import { ClaudeBadge } from "@/components/Provenance";
+import { fmtDate } from "@/lib/ui/format";
+import { fmtInt } from "@/lib/utils";
 import { AddCost } from "./AddCost";
-import { TableBox, labelClass, monthLong, td, tdn, th, thn } from "./ui";
+import { CostTable, TwoLines, monthLong, monthMid, type CostCol } from "./ui";
 
 const repeats = (l: CostLine) => (l.recurrence === "once" ? "once" : l.recurrence === "monthly" ? "every month" : "every year, 1/12 a month");
-const span = (l: CostLine) => (l.recurrence === "once" ? l.month : `${l.month} → ${l.endMonth ?? "now"}`);
-const when = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+const repeatsShort = (l: CostLine) => (l.recurrence === "once" ? "Once" : l.recurrence === "monthly" ? "Every month" : "Every year");
+const span = (l: CostLine) => (l.recurrence === "once" ? monthMid(l.month) : `${monthMid(l.month)} – ${l.endMonth ? monthMid(l.endMonth) : "now"}`);
+const when = (ms: number) => fmtDate(ms);
 
 type Kind = "correct" | "stop" | "void" | "edit";
 
@@ -95,7 +103,7 @@ function ChangeDialog({ line, overrides, clientName, clients, onClose, onChanged
   const mine = overrides.filter((o) => o.lineId === line.id);
   return (
     <Dialog open onOpenChange={(o) => !o && !busy && onClose()}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto">
+      <DialogContent>
         <DialogHeader>
           <DialogTitle>{line.vendor}</DialogTitle>
           <DialogDescription>
@@ -105,72 +113,80 @@ function ChangeDialog({ line, overrides, clientName, clients, onClose, onChanged
         <Segmented value={kind} onChange={(v) => setKind(v as Kind)} options={options} />
         {kind === "correct" && (
           <div className="grid gap-3 sm:grid-cols-2">
-            <label className="flex flex-col gap-1">
-              <span className={labelClass}>Month</span>
+            <Field label="Month">
               <Input type="month" value={month} onChange={(e) => setMonth(e.target.value)} />
-            </label>
-            <label className="flex flex-col gap-1">
-              <span className={labelClass}>That month's amount ({line.currency})</span>
+            </Field>
+            <Field label={`That month's amount (${line.currency})`}>
               <Input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
-            </label>
+            </Field>
             <p className="text-xs text-muted-foreground sm:col-span-2">Only this month changes; the other months keep the line's own amount. For a new price from now on, stop this line and add a new one.</p>
           </div>
         )}
         {kind === "stop" && (
-          <label className="flex flex-col gap-1">
-            <span className={labelClass}>Last month it is charged for (empty: it runs on)</span>
+          <Field label="Last month it is charged for" help="Empty: it runs on.">
             <Input type="month" value={stopAfter} onChange={(e) => setStopAfter(e.target.value)} />
-          </label>
+          </Field>
         )}
         {kind === "void" && (
-          <label className="flex flex-col gap-1">
-            <span className={labelClass}>Why is it void?</span>
+          <Field label="Why is it void?" help="It stops counting everywhere and stays on record with this reason.">
             <Input value={reason} maxLength={300} onChange={(e) => setReason(e.target.value)} placeholder="A duplicate, entered in error…" />
-            <span className="text-xs text-muted-foreground">It stops counting everywhere and stays on record with this reason.</span>
-          </label>
+          </Field>
         )}
         {kind === "edit" && (
           <div className="grid gap-3 sm:grid-cols-2">
-            <label className="flex flex-col gap-1 sm:col-span-2">
-              <span className={labelClass}>Note</span>
+            <Field label="Note" className="sm:col-span-2">
               <Input value={note} maxLength={300} onChange={(e) => setNote(e.target.value)} />
-            </label>
-            <label className="flex flex-col gap-1">
-              <span className={labelClass}>Invoice number</span>
+            </Field>
+            <Field label="Invoice number">
               <Input value={invoiceRef} maxLength={120} onChange={(e) => setInvoiceRef(e.target.value)} />
-            </label>
-            <label className="flex flex-col gap-1">
-              <span className={labelClass}>For</span>
-              <select className="h-9 rounded-md border border-input bg-card px-2 text-sm" value={client} onChange={(e) => setClient(e.target.value)}>
+            </Field>
+            <Field label="For">
+              <Select className="w-full" value={client} onChange={(e) => setClient(e.target.value)}>
                 <option value="">Shared: split across the active clients</option>
-                {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </select>
-            </label>
+                {clients.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </Select>
+            </Field>
           </div>
         )}
-        {mine.length > 0 && (
-          <p className="text-xs text-muted-foreground">Corrected months: {mine.map((o) => `${monthLong(o.month)} ${formatMoney({ [line.currency]: o.amount })}`).join(", ")}.</p>
-        )}
+        {mine.length > 0 && <p className="text-xs text-muted-foreground">Corrected months: {mine.map((o) => `${monthLong(o.month)} ${formatMoney({ [line.currency]: o.amount })}`).join(", ")}.</p>}
         {history.length > 0 && (
           <details className="text-xs text-muted-foreground">
             <summary className="cursor-pointer">History of this line</summary>
             <ul className="mt-1 space-y-0.5">
-              {history.map((h) => <li key={h.id}>{when(h.at)} · {h.kind} · {h.by}{h.reason ? ` · ${h.reason}` : ""}</li>)}
+              {history.map((h) => (
+                <li key={h.id}>
+                  {when(h.at)} · {h.kind} · {h.by}
+                  {h.reason ? ` · ${h.reason}` : ""}
+                </li>
+              ))}
             </ul>
           </details>
         )}
-        {error && <p className="text-sm text-rose-600">{error}</p>}
+        {error && <Note tone="bad">{error}</Note>}
         <DialogFooter>
-          <Button variant="outline" disabled={busy} onClick={onClose}>Close</Button>
-          <Button variant={kind === "void" ? "destructive" : "default"} disabled={busy} onClick={() => void apply()}>
-            {busy && <Loader2 className="h-3 w-3 animate-spin" />}
-            {kind === "correct" ? "Correct the month" : kind === "stop" ? "Save" : kind === "void" ? "Void this line" : "Save details"}
+          <Button variant="outline" disabled={busy} onClick={onClose}>
+            Close
           </Button>
+          {kind === "void" ? (
+            <ConfirmCost variant="destructive" label="Void this line" busy={busy} onConfirm={() => apply()} />
+          ) : (
+            <Button disabled={busy} onClick={() => void apply()}>
+              {busy && <Loader2 className="animate-spin" />}
+              {kind === "correct" ? "Correct the month" : kind === "stop" ? "Save" : "Save details"}
+            </Button>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>
   );
 }
+
+type Row = CostLine;
+const dim = (l: CostLine) => (l.voidedAt != null ? "text-muted-foreground line-through decoration-muted-foreground/40" : "");
 
 export function Ledger({ clients, refreshKey, onChanged }: { clients: CostClient[]; refreshKey: number; onChanged: () => void }) {
   const [data, setData] = React.useState<{ lines: CostLine[]; overrides: MonthOverride[]; gridLines: number } | null>(null);
@@ -189,73 +205,128 @@ export function Ledger({ clients, refreshKey, onChanged }: { clients: CostClient
   }, [refreshKey]);
   const names = React.useMemo(() => new Map(clients.map((c) => [c.id, c.name])), [clients]);
   const clientName = (id: string | null) => (id ? (names.get(id) ?? "an unknown client") : "all clients (shared)");
+  const forWho = (id: string | null) => (id ? (names.get(id) ?? "Unknown client") : "Shared");
   const lines = (data?.lines ?? []).filter((l) => showVoided || l.voidedAt == null);
   const voided = (data?.lines ?? []).filter((l) => l.voidedAt != null).length;
+
+  const cols = React.useMemo<CostCol<Row>[]>(
+    () => [
+      {
+        id: "vendor",
+        header: "Vendor",
+        width: "primary",
+        cell: (l) => (
+          <div className={dim(l)}>
+            <div className="flex min-w-0 items-center gap-1.5 font-medium">
+              <span className="truncate" title={l.vendor}>
+                {l.vendor}
+              </span>
+              <ClaudeBadge row={{ createdBy: l.createdBy }} />
+            </div>
+            <div className="truncate text-xs text-muted-foreground" title={l.voidedAt != null ? (l.voidReason ?? "") : l.note}>
+              {l.voidedAt != null ? `Void: ${l.voidReason ?? ""}` : [categoryLabel(l.category), l.note].filter(Boolean).join(" · ")}
+            </div>
+          </div>
+        ),
+        value: (l) => l.vendor,
+      },
+      { id: "amount", header: "Amount", width: "number", right: true, cell: (l) => <span className={dim(l)}>{formatMoney({ [l.currency]: l.amount })}</span>, value: (l) => l.amount, csv: (l) => formatMoney({ [l.currency]: l.amount }) },
+      {
+        id: "repeats",
+        header: "Repeats",
+        width: "status",
+        cell: (l) => (
+          <div className={dim(l)} title={`${repeats(l)} · ${span(l)}`}>
+            <TwoLines top={repeatsShort(l)} bottom={span(l)} />
+          </div>
+        ),
+        value: (l) => repeats(l),
+      },
+      { id: "for", header: "For", width: "status", cell: (l) => <span className={dim(l)} title={clientName(l.client)}>{forWho(l.client)}</span>, value: (l) => forWho(l.client) },
+      {
+        id: "invoice",
+        header: "Invoice",
+        width: "status",
+        cell: (l) =>
+          l.invoiceFile || l.invoiceRef ? (
+            <TwoLines
+              top={l.invoiceFile ? <a className="text-primary underline-offset-4 hover:underline" href={fileUrl(l.invoiceFile)} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>{l.invoiceFile.name ?? "Invoice"}</a> : (l.invoiceRef ?? "")}
+              bottom={l.invoiceFile ? (l.invoiceRef ?? undefined) : undefined}
+            />
+          ) : (
+            "—"
+          ),
+        value: (l) => l.invoiceRef ?? l.invoiceFile?.name ?? null,
+      },
+      { id: "added", header: "Added", width: "number", right: true, cell: (l) => <span className={dim(l)}>{fmtDate(l.createdAt)}</span>, value: (l) => l.createdAt, csv: (l) => fmtDate(l.createdAt) },
+      {
+        id: "change",
+        header: "",
+        width: "number",
+        right: true,
+        cell: (l) =>
+          l.voidedAt == null ? (
+            <Button size="xs" variant="outline" onClick={() => setChanging(l)}>
+              Change
+            </Button>
+          ) : (
+            ""
+          ),
+        phone: "hide",
+      },
+    ],
+    // clientName and forWho read the client names only
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [names],
+  );
+
   return (
-    <div className="space-y-3 pb-6">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="min-w-[14rem] flex-1 text-xs text-muted-foreground">
-          What you pay by hand. A yearly cost is shown as 1/12 a month, and a shared cost is split across the active clients. Nothing is deleted: stop a line, correct one month, or void it with a reason.
-        </p>
-        <div className="flex items-center gap-3">
-          {voided > 0 && (
-            <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              <input type="checkbox" checked={showVoided} onChange={(e) => setShowVoided(e.target.checked)} /> Show {voided} voided
-            </label>
-          )}
-          <Button size="sm" onClick={() => setAdding(true)}>
-            <Plus className="h-4 w-4" />Add cost
+    <div className="space-y-6">
+      <Section
+        description="What you pay by hand. A yearly cost shows as 1/12 a month; a shared cost is split across the active clients. Nothing is deleted: stop a line, correct a month, or void it."
+        actions={
+          <Button onClick={() => setAdding(true)}>
+            <Plus />
+            Add cost
           </Button>
-        </div>
-      </div>
-      {error && <p className="text-sm text-rose-600">{error}</p>}
-      {data && data.gridLines > 0 && <p className="text-xs text-muted-foreground">The {data.gridLines.toLocaleString("en-US")} CloudPush platform amounts are not listed here: they are in the Platforms tab, one grid a month, and they count in the Overview like any other cost.</p>}
-      {!data && !error && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-label="Loading" />}
-      {data && (
-        <TableBox>
-          <table className="w-full text-sm">
-            <thead>
-              <tr>
-                <th className={th}>Vendor</th>
-                <th className={th}>Category</th>
-                <th className={thn}>Amount</th>
-                <th className={th}>Repeats</th>
-                <th className={th}>Months</th>
-                <th className={th}>For</th>
-                <th className={th}>Note</th>
-                <th className={th}>Invoice</th>
-                <th className={th} />
-              </tr>
-            </thead>
-            <tbody className="divide-y">
-              {lines.map((l) => (
-                <tr key={l.id} className={l.voidedAt != null ? "text-muted-foreground line-through decoration-muted-foreground/40" : ""}>
-                  <td className={`${td} max-w-[12rem] truncate font-medium`} title={l.vendor}>{l.vendor}</td>
-                  <td className={`${td} whitespace-nowrap`}>{categoryLabel(l.category)}</td>
-                  <td className={tdn}>{formatMoney({ [l.currency]: l.amount })}</td>
-                  <td className={`${td} whitespace-nowrap text-xs`}>{repeats(l)}</td>
-                  <td className={`${td} whitespace-nowrap text-xs`}>{span(l)}</td>
-                  <td className={`${td} max-w-[10rem] truncate text-xs`} title={clientName(l.client)}>{clientName(l.client)}</td>
-                  <td className={`${td} max-w-[16rem] text-xs`}>
-                    {l.voidedAt != null ? <span title={l.voidReason ?? ""}>void: {l.voidReason}</span> : l.note}
-                    <span className="block text-[10px] text-muted-foreground no-underline">{l.createdBy === "claude" ? "added by Claude" : "added by you"} · {when(l.createdAt)}</span>
-                  </td>
-                  <td className={`${td} text-xs`}>
-                    {l.invoiceFile ? <a className="text-primary underline-offset-4 hover:underline" href={fileUrl(l.invoiceFile)} target="_blank" rel="noreferrer">{l.invoiceFile.name ?? "Invoice"}</a> : null}
-                    {l.invoiceRef ? <span className="block text-muted-foreground">{l.invoiceRef}</span> : null}
-                  </td>
-                  <td className={td}>{l.voidedAt == null && <Button size="sm" variant="outline" onClick={() => setChanging(l)}>Change</Button>}</td>
-                </tr>
-              ))}
-              {!lines.length && (
-                <tr>
-                  <td className={td} colSpan={9}>No cost entered yet. Add the subscriptions and fees you pay (Ahrefs, hosting, a CloudPush platform…); what RankLens measures itself is on the Overview.</td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </TableBox>
-      )}
+        }
+      >
+        {error && <Note tone="bad">Couldn't read the ledger: {error}. Reload to try again.</Note>}
+        {data && data.gridLines > 0 && <p className="text-xs text-muted-foreground">The {fmtInt(data.gridLines)} CloudPush platform amounts are not listed here: they are in the Platforms tab, one grid a month, and they count in the Overview like any other cost.</p>}
+        {!(error && !data) && (
+          <CostTable
+            rows={lines}
+            cols={cols}
+            getId={(l) => l.id}
+            searchText={(l) => `${l.vendor} ${categoryLabel(l.category)} ${l.note} ${forWho(l.client)} ${l.invoiceRef ?? ""}`}
+            density="twoLine"
+            exportName="ranklens-cost-ledger"
+            loading={!data}
+            empty={{
+              icon: Wallet,
+              title: "No cost entered yet",
+              description: "Add the subscriptions and fees you pay (Ahrefs, hosting, a CloudPush platform…). What RankLens measures itself is on the Overview.",
+            }}
+            toolbarLeft={voided > 0 ? <CheckRow checked={showVoided} onChange={setShowVoided} label={`Show ${voided} voided`} /> : undefined}
+            phoneTitle={(l) => (
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <div className={`flex min-w-0 items-center gap-1.5 font-medium ${dim(l)}`}>
+                    <span className="truncate">{l.vendor}</span>
+                    <ClaudeBadge row={{ createdBy: l.createdBy }} />
+                  </div>
+                  <div className="truncate text-xs text-muted-foreground">{l.voidedAt != null ? `Void: ${l.voidReason ?? ""}` : [categoryLabel(l.category), l.note].filter(Boolean).join(" · ")}</div>
+                </div>
+                {l.voidedAt == null && (
+                  <Button size="xs" variant="outline" onClick={() => setChanging(l)}>
+                    Change
+                  </Button>
+                )}
+              </div>
+            )}
+          />
+        )}
+      </Section>
       <AddCost open={adding} onOpenChange={setAdding} clients={clients} onAdded={onChanged} />
       <ChangeDialog line={changing} overrides={data?.overrides ?? []} clientName={clientName} clients={clients} onClose={() => setChanging(null)} onChanged={onChanged} />
     </div>
