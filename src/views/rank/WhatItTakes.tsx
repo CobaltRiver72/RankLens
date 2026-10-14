@@ -24,9 +24,22 @@ import { addLinkPlanItem } from "@/lib/linkplan/store";
 import { positionOf } from "@/lib/rank/competitors";
 import { projectDomain } from "@/lib/projectDomain";
 import { useClassifier, useReportLinks } from "@/views/backlinks/Anchors";
-import { ResultLink } from "@/components/ResultLink";
+import { readableUrl } from "@/components/ResultLink";
+import { safeHref } from "@/lib/safeHref";
+import { DataTable, type ColumnMetaRL } from "@/components/DataTable";
+import type { ColumnDef } from "@tanstack/react-table";
 import { Button } from "@/components/ui/button";
+import { Chip } from "@/components/ui/chip";
+import { ConfirmCost } from "@/components/ui/confirm-cost";
+import { Input } from "@/components/ui/input";
+import { Note } from "@/components/ui/note";
+import { PhoneCards } from "@/components/ui/phone-cards";
+import { Select } from "@/components/ui/field";
+import { TableFrame } from "@/components/ui/table-frame";
 import { cn, fmtInt } from "@/lib/utils";
+import { fmtDate, fmtMoney } from "@/lib/ui/format";
+import { useMediaQuery } from "@/lib/useMediaQuery";
+import { COL_W, TABLE_MEDIA } from "@/lib/ui/sizes";
 
 const ANCHOR_LABEL: Record<string, string> = { branded: "branded", naked: "naked URL", exact: "exact match", partial: "partial match", generic: "generic", other: "other" };
 const pct = (x: number | null | undefined) => (x == null ? "—" : `${Math.round(x * 100)}%`);
@@ -63,30 +76,44 @@ function PullMissing({ projectId, domains, onPulled }: { projectId: string; doma
   const [busy, setBusy] = React.useState<string | null>(null);
   const [note, setNote] = React.useState<{ ok: boolean; text: string } | null>(null);
   React.useEffect(() => {
+    let live = true;
     void pullSources().then(
       (s) => {
+        if (!live) return;
         setSources(s);
         setSource((["dataforseo", "ahrefs", "semrush"] as const).find((x) => s[x]) ?? null);
       },
-      () => setSources(null),
+      () => live && setSources(null),
     );
+    return () => {
+      live = false;
+    };
   }, []);
   React.useEffect(() => setEstimate(null), [source, domains.join(",")]);
   if (!sources) return null;
   if (!source) return <p className="text-muted-foreground">No backlink API key saved yet (Imports → API connections), so their links can only be imported from an export.</p>;
 
-  async function go() {
+  // Free: the price of pulling all of them. Nothing is spent until the confirm after it.
+  async function getPrice() {
     if (!source) return;
     setNote(null);
     try {
-      if (!estimate) {
-        setBusy("Estimating…");
-        const all = await Promise.all(domains.map((d) => pullEstimate(projectId, d, source, false, 1000)));
-        const usd = all.reduce((n, e) => n + (e.dataforseoUsd ?? 0), 0);
-        const units = all.reduce((n, e) => n + (e.ahrefsUnits ?? e.semrushUnits ?? 0), 0);
-        setEstimate(source === "dataforseo" ? `up to $${usd.toFixed(2)}` : `up to ${fmtInt(units)} ${SOURCE_LABEL[source]} units`);
-        return;
-      }
+      setBusy("Working out the price…");
+      const all = await Promise.all(domains.map((d) => pullEstimate(projectId, d, source, false, 1000)));
+      const usd = all.reduce((n, e) => n + (e.dataforseoUsd ?? 0), 0);
+      const units = all.reduce((n, e) => n + (e.ahrefsUnits ?? e.semrushUnits ?? 0), 0);
+      setEstimate(source === "dataforseo" ? `up to ${fmtMoney(usd)}` : `up to ${fmtInt(units)} ${SOURCE_LABEL[source]} units`);
+    } catch {
+      setNote({ ok: false, text: "Couldn't get the price. Try again in a minute." });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function pullAll() {
+    if (!source) return;
+    setNote(null);
+    try {
       const done: string[] = [];
       const failed: string[] = [];
       for (const [i, d] of domains.entries()) {
@@ -95,71 +122,198 @@ function PullMissing({ projectId, domains, onPulled }: { projectId: string; doma
           const r = await pullNow(projectId, d, source, false, 1000);
           if (r.ok) done.push(`${d} ${fmtInt(r.rows ?? 0)}`);
           else failed.push(`${d}: ${r.stopped ?? r.message ?? "refused"}`);
-        } catch (e) {
-          failed.push(`${d}: ${e instanceof Error ? e.message : String(e)}`);
+        } catch {
+          failed.push(`${d}: it didn't answer`);
         }
       }
       setEstimate(null);
       setNote({ ok: !failed.length, text: [done.length ? `Pulled links: ${done.join(", ")}.` : "", failed.length ? `Not pulled: ${failed.join("; ")}.` : ""].filter(Boolean).join(" ") });
       if (done.length) onPulled();
-    } catch (e) {
-      setNote({ ok: false, text: e instanceof Error ? e.message : String(e) });
+    } catch {
+      setNote({ ok: false, text: "Couldn't pull the links. Try again." });
     } finally {
       setBusy(null);
     }
   }
 
   return (
-    <div className="space-y-1.5 rounded-md border border-amber-300/60 bg-amber-50/60 p-3 dark:border-amber-800/60 dark:bg-amber-950/20">
-      <p>
-        <strong>{domains.length === 1 ? "1 competitor above you has" : `${domains.length} competitors above you have`} no link data yet</strong> ({domains.join(", ")}). Pull up to 1,000 links each to compare.
-      </p>
-      <div className="flex flex-wrap items-center gap-2">
-        <select value={source} onChange={(e) => setSource(e.target.value as PullSource)} className="h-8 min-w-0 max-w-full rounded-md border bg-background px-2" aria-label="API">
-          {(Object.keys(SOURCE_LABEL) as PullSource[]).map((x) => (
-            <option key={x} value={x} disabled={!sources[x]}>
-              {SOURCE_LABEL[x]}
-              {sources[x] ? "" : " (no key)"}
-            </option>
-          ))}
-        </select>
-        <Button size="sm" variant={estimate ? "default" : "outline"} onClick={() => void go()} disabled={!!busy}>
-          {busy && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}
-          {busy ?? (estimate ? `Yes, pull ${domains.length} (${estimate})` : `Estimate pulling ${domains.length === 1 ? "it" : `all ${domains.length}`}`)}
-        </Button>
-        {estimate && !busy && (
-          <Button size="sm" variant="ghost" onClick={() => setEstimate(null)}>
-            Cancel
-          </Button>
-        )}
-      </div>
-      {note && <p className={note.ok ? "text-emerald-700 dark:text-emerald-300" : "text-rose-600"}>{note.text}</p>}
+    <div className="space-y-2">
+      <Note
+        tone="warning"
+        actions={
+          <>
+            <Select size="sm" value={source} onChange={(e) => setSource(e.target.value as PullSource)} aria-label="API">
+              {(Object.keys(SOURCE_LABEL) as PullSource[]).map((x) => (
+                <option key={x} value={x} disabled={!sources[x]}>
+                  {SOURCE_LABEL[x]}
+                  {sources[x] ? "" : " (no key)"}
+                </option>
+              ))}
+            </Select>
+            {busy ? (
+              <Button size="sm" variant="outline" disabled>
+                <Loader2 className="animate-spin" aria-hidden />
+                {busy}
+              </Button>
+            ) : estimate ? (
+              <ConfirmCost size="sm" label={`Pull links for ${domains.length === 1 ? "it" : `all ${domains.length}`}`} cost={estimate} onConfirm={pullAll} />
+            ) : (
+              <Button size="sm" variant="outline" onClick={() => void getPrice()}>
+                See the price
+              </Button>
+            )}
+          </>
+        }
+      >
+        <span className="font-medium">{domains.length === 1 ? "1 competitor above you has" : `${domains.length} competitors above you have`} no link data yet</span> ({domains.join(", ")}). Pull up to 1,000 links each to compare.
+      </Note>
+      {note && <Note tone={note.ok ? "good" : "bad"}>{note.text}</Note>}
     </div>
   );
 }
 
-function SiteRow({ s, you, target, mapsChecked }: { s: WitSite | { domain: string; pageDomains: number; strongPageDomains: number; siteDomains: number; dofollowShare: number | null; perMonth: number; pageMix: Mix | null; position?: number | null; mapsPosition?: number | null; page?: string | null; hasLinkData?: boolean }; you?: boolean; target?: boolean; mapsChecked?: boolean }) {
-  const has = !("hasLinkData" in s) || s.hasLinkData !== false;
+/** One line of the comparison: the client, a competitor, or the target the plan aims at. */
+type SiteLike = Pick<WitSite, "domain" | "pageDomains" | "siteDomains" | "strongPageDomains" | "dofollowShare" | "perMonth" | "pageMix"> & Partial<Pick<WitSite, "position" | "mapsPosition" | "page" | "hasLinkData">>;
+interface SiteData {
+  id: string;
+  kind: "you" | "competitor" | "target";
+  s: SiteLike;
+}
+
+const num = (n: number, has: boolean) => (has ? fmtInt(n) : "—");
+const hasData = (s: SiteLike) => s.hasLinkData !== false;
+
+/** The ranking page as one truncated line (ResultLink wraps, which a table row cannot hold). */
+function PageLink({ url }: { url: string }) {
+  const href = safeHref(url);
+  if (!href) return null;
   return (
-    <tr className={cn("border-t align-top", you && "bg-emerald-50/50 dark:bg-emerald-950/20", target && "bg-muted/50 font-medium")}>
-      <td className="px-2 py-1.5">
-        <div className="[overflow-wrap:anywhere]">{target ? "Target (the competitors above you)" : you ? `You (${s.domain})` : s.domain}</div>
-        {!target && (
-          <div className="text-[10px] text-muted-foreground">
-            {"position" in s && s.position != null ? `${mapsChecked ? "organic " : ""}#${s.position}` : mapsChecked ? "not in the organic results" : "not in the results"}
-            {mapsChecked ? ` · ${"mapsPosition" in s && s.mapsPosition != null ? `Google Maps #${s.mapsPosition}` : "not on Google Maps"}` : ""}
-            {"hasLinkData" in s && s.hasLinkData === false ? " · no link data" : ""}
-          </div>
-        )}
-        {!target && "page" in s && s.page && <ResultLink url={s.page} className="text-[10px]" />}
-      </td>
-      <td className="px-2 py-1.5 text-right tabular-nums">{num(s.pageDomains, has)}</td>
-      <td className="px-2 py-1.5 text-right tabular-nums">{num(s.strongPageDomains, has)}</td>
-      <td className="px-2 py-1.5 text-right tabular-nums">{num(s.siteDomains, has)}</td>
-      <td className="px-2 py-1.5 text-right tabular-nums">{pct(s.dofollowShare)}</td>
-      <td className="px-2 py-1.5 text-right tabular-nums">{num(s.perMonth, has)}</td>
-      <td className="px-2 py-1.5 text-[11px] text-muted-foreground">{topMix(s.pageMix)}</td>
-    </tr>
+    <a href={href} target="_blank" rel="noopener noreferrer nofollow" title={href} className="block truncate text-[11px] text-primary underline-offset-4 hover:underline" onClick={(e) => e.stopPropagation()}>
+      {readableUrl(href)}
+      <span className="sr-only">(opens in a new tab)</span>
+    </a>
+  );
+}
+
+function SiteCell({ r, mapsChecked }: { r: SiteData; mapsChecked: boolean }) {
+  const { s } = r;
+  if (r.kind === "target") return <div className="truncate font-medium">Target (the competitors above you)</div>;
+  const name = r.kind === "you" ? `You (${s.domain})` : s.domain;
+  const line = [
+    s.position != null ? `${mapsChecked ? "organic " : ""}#${s.position}` : mapsChecked ? "not in the organic results" : "not in the results",
+    ...(mapsChecked ? [s.mapsPosition != null ? `Google Maps #${s.mapsPosition}` : "not on Google Maps"] : []),
+    ...(s.hasLinkData === false ? ["no link data"] : []),
+  ].join(" · ");
+  return (
+    <div className="min-w-0">
+      <div className={cn("truncate", r.kind === "you" && "font-medium")} title={name}>
+        {name}
+      </div>
+      <div className="truncate text-[11px] text-muted-foreground" title={line}>
+        {line}
+      </div>
+      {s.page && <PageLink url={s.page} />}
+    </div>
+  );
+}
+
+/** The comparison table from 1100 px, cards below. Not sortable: the client stays first and the target last. */
+function SitesTable({ rows, mapsChecked }: { rows: SiteData[]; mapsChecked: boolean }) {
+  const wide = useMediaQuery(TABLE_MEDIA);
+  const bold = (r: SiteData, node: React.ReactNode) => (r.kind === "competitor" ? node : <span className="font-medium">{node}</span>);
+  const columns = React.useMemo<ColumnDef<SiteData, unknown>[]>(
+    () => [
+      {
+        id: "site",
+        header: "Site",
+        size: COL_W.text,
+        enableSorting: false,
+        accessorFn: (r) => r.s.domain,
+        cell: ({ row }) => <SiteCell r={row.original} mapsChecked={mapsChecked} />,
+        meta: { label: "Site", sticky: true } satisfies ColumnMetaRL,
+      },
+      {
+        id: "page",
+        header: () => <span title="Referring domains linking to the page that ranks (for you: the target page)">To the page</span>,
+        size: COL_W.number,
+        enableSorting: false,
+        accessorFn: (r) => r.s.pageDomains,
+        cell: ({ row }) => bold(row.original, num(row.original.s.pageDomains, hasData(row.original.s))),
+        meta: { label: "To the page", align: "right" } satisfies ColumnMetaRL,
+      },
+      {
+        id: "strong",
+        header: () => <span title="Of those, Domain Rating 40 or more">Strong</span>,
+        size: COL_W.narrow,
+        enableSorting: false,
+        accessorFn: (r) => r.s.strongPageDomains,
+        cell: ({ row }) => bold(row.original, num(row.original.s.strongPageDomains, hasData(row.original.s))),
+        meta: { label: "Strong (Domain Rating 40 or more)", align: "right" } satisfies ColumnMetaRL,
+      },
+      {
+        id: "site-wide",
+        header: () => <span title="Referring domains linking anywhere on the site">Whole site</span>,
+        size: COL_W.number,
+        enableSorting: false,
+        accessorFn: (r) => r.s.siteDomains,
+        cell: ({ row }) => bold(row.original, num(row.original.s.siteDomains, hasData(row.original.s))),
+        meta: { label: "Whole site", align: "right" } satisfies ColumnMetaRL,
+      },
+      {
+        id: "dofollow",
+        header: "Dofollow",
+        size: COL_W.number,
+        enableSorting: false,
+        accessorFn: (r) => r.s.dofollowShare ?? -1,
+        cell: ({ row }) => bold(row.original, pct(row.original.s.dofollowShare)),
+        meta: { label: "Dofollow", align: "right" } satisfies ColumnMetaRL,
+      },
+      {
+        id: "pace",
+        header: () => <span title="New referring domains a month, last 90 days">New / month</span>,
+        size: COL_W.number,
+        enableSorting: false,
+        accessorFn: (r) => r.s.perMonth,
+        cell: ({ row }) => bold(row.original, num(row.original.s.perMonth, hasData(row.original.s))),
+        meta: { label: "New / month", align: "right" } satisfies ColumnMetaRL,
+      },
+      {
+        id: "anchors",
+        header: "Anchors to the page",
+        size: COL_W.text,
+        enableSorting: false,
+        accessorFn: (r) => topMix(r.s.pageMix),
+        cell: ({ row }) => (
+          <span className="text-xs text-muted-foreground" title={topMix(row.original.s.pageMix)}>
+            {topMix(row.original.s.pageMix)}
+          </span>
+        ),
+        meta: { label: "Anchors to the page" } satisfies ColumnMetaRL,
+      },
+    ],
+    [mapsChecked],
+  );
+  if (!wide) {
+    return (
+      <PhoneCards
+        rows={rows}
+        getId={(r) => r.id}
+        title={(r) => <SiteCell r={r} mapsChecked={mapsChecked} />}
+        stats={(r) => [
+          { label: "To the page", value: num(r.s.pageDomains, hasData(r.s)) },
+          { label: "Strong", value: num(r.s.strongPageDomains, hasData(r.s)) },
+          { label: "Whole site", value: num(r.s.siteDomains, hasData(r.s)) },
+          { label: "Dofollow", value: pct(r.s.dofollowShare) },
+          { label: "New / month", value: num(r.s.perMonth, hasData(r.s)) },
+          { label: "Anchors to the page", value: topMix(r.s.pageMix) },
+        ]}
+      />
+    );
+  }
+  return (
+    <TableFrame rows={rows.length} density="twoLine">
+      <DataTable<SiteData> data={rows} columns={columns} getRowId={(r) => r.id} searchText={(r) => r.s.domain} searchPlaceholder="Filter sites…" exportName="ranklens-what-it-takes" density="twoLine" />
+    </TableFrame>
   );
 }
 
@@ -193,19 +347,19 @@ function TargetPagePicker({ project, keyword, onSaved }: { project: Project; key
     try {
       await db.trackedKeyword.update(keyword.id, { pageUrl: url, updatedAt: Date.now() });
       onSaved(url);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+    } catch {
+      setError("Couldn't save the target page. Try again.");
     }
   }
 
   const listId = `wit-pages-${keyword.id}`;
   return (
-    <div className="space-y-1.5">
+    <div className="space-y-2">
       <p>
-        <strong>First, choose the page that should rank for "{keyword.query}".</strong> The links in this plan point at it.
+        <span className="font-medium">First, choose the page that should rank for "{keyword.query}".</span> The links in this plan point at it.
       </p>
       <div className="flex flex-wrap items-center gap-2">
-        <input list={listId} value={value} onChange={(e) => setValue(e.target.value)} placeholder="Pick a page or type its address" className="h-8 min-w-0 flex-1 rounded-md border bg-background px-2" aria-label="Target page" />
+        <Input list={listId} value={value} onChange={(e) => setValue(e.target.value)} placeholder="Pick a page or type its address" className="min-w-[12rem] flex-1" aria-label="Target page" />
         <datalist id={listId}>
           {(pages ?? []).map(([url, name]) => (
             <option key={url} value={url}>
@@ -213,16 +367,14 @@ function TargetPagePicker({ project, keyword, onSaved }: { project: Project; key
             </option>
           ))}
         </datalist>
-        <Button size="sm" onClick={() => void save()} disabled={!value.trim()}>
+        <Button onClick={() => void save()} disabled={!value.trim()}>
           Save target page
         </Button>
       </div>
-      {error && <p className="text-rose-600">{error}</p>}
+      {error && <Note tone="bad">{error}</Note>}
     </div>
   );
 }
-
-const num = (n: number, has: boolean) => (has ? fmtInt(n) : "—");
 
 export function WhatItTakesPanel({ project, keyword, check }: { project: Project; keyword: TrackedKeyword; check: MarketCheck | null }) {
   const ourLinks = useReportLinks(project.id);
@@ -262,8 +414,8 @@ export function WhatItTakesPanel({ project, keyword, check }: { project: Project
       setMapsCheck(maps.filter((c) => c.keyword === rosterKey(keyword.query)).sort((a, b) => b.checkedAt - a.checkedAt)[0] ?? null);
       setDomains(await competitorDomains(project.id));
       setPending(true);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+    } catch {
+      setError("Couldn't read the competitors' links. Try again.");
       setBusy(false);
     }
   }
@@ -310,8 +462,8 @@ export function WhatItTakesPanel({ project, keyword, check }: { project: Project
             competitors,
           }),
         );
-      } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
+      } catch {
+        setError("Couldn't work it out. Try again.");
       } finally {
         setBusy(false);
       }
@@ -330,8 +482,8 @@ export function WhatItTakesPanel({ project, keyword, check }: { project: Project
         n++;
       }
       setAdded(n);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+    } catch {
+      setError("Couldn't add them to the Link Plan. Try again.");
     }
   }
 
@@ -339,12 +491,12 @@ export function WhatItTakesPanel({ project, keyword, check }: { project: Project
   if (!(keyword.competitors ?? []).length) return <p className="text-xs text-muted-foreground">Choose competitors above first.</p>;
   if (!result)
     return (
-      <div className="space-y-1">
+      <div className="space-y-2">
         <p className="text-xs text-muted-foreground">Compares this keyword's target page with the chosen competitors that rank above it (real links only, spam left out), and works out the links that would close the gap.</p>
         <Button size="sm" variant="outline" onClick={() => void start()} disabled={busy}>
-          {busy && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}Work it out
+          {busy && <Loader2 className="animate-spin" aria-hidden />}Work it out
         </Button>
-        {error && <p className="text-xs text-rose-600">{error}</p>}
+        {error && <Note tone="bad">{error}</Note>}
       </div>
     );
 
@@ -353,38 +505,22 @@ export function WhatItTakesPanel({ project, keyword, check }: { project: Project
   const missing = r.competitors
     .filter((c) => !c.hasLinkData && ((c.position != null && (r.client.position == null || c.position < r.client.position)) || (mapsChecked && c.mapsPosition != null && (r.client.mapsPosition == null || c.mapsPosition < r.client.mapsPosition))))
     .map((c) => c.domain);
+  const siteRows: SiteData[] = [
+    { id: "you", kind: "you", s: r.client },
+    ...r.competitors.map((c): SiteData => ({ id: c.domain, kind: "competitor", s: c })),
+    ...(r.target ? [{ id: "target", kind: "target", s: { domain: "", ...r.target, pageMix: r.target.mix } } as SiteData] : []),
+  ];
   return (
-    <div className="space-y-3 text-xs">
-      <div className="overflow-x-auto rounded-md border">
-        <table className="w-full min-w-[38rem]">
-          <thead className="bg-muted/40 text-muted-foreground">
-            <tr>
-              <th className="px-2 py-1.5 text-left font-medium">Site</th>
-              <th className="px-2 py-1.5 text-right font-medium" title="Referring domains linking to the page that ranks (for you: the target page)">To the page</th>
-              <th className="px-2 py-1.5 text-right font-medium" title="Of those, DR 40 or more">Strong</th>
-              <th className="px-2 py-1.5 text-right font-medium" title="Referring domains linking anywhere on the site">Whole site</th>
-              <th className="px-2 py-1.5 text-right font-medium">Dofollow</th>
-              <th className="px-2 py-1.5 text-right font-medium" title="New referring domains a month, last 90 days">New / month</th>
-              <th className="px-2 py-1.5 text-left font-medium">Anchors to the page</th>
-            </tr>
-          </thead>
-          <tbody>
-            <SiteRow s={r.client} you mapsChecked={mapsChecked} />
-            {r.competitors.map((c) => (
-              <SiteRow key={c.domain} s={c} mapsChecked={mapsChecked} />
-            ))}
-            {r.target && <SiteRow target s={{ domain: "", ...r.target, pageMix: r.target.mix }} />}
-          </tbody>
-        </table>
-      </div>
-      {r.basis.length > 0 && <p className="text-muted-foreground">Worked out from {r.basis.join(", ")}: {r.basis.length === 1 ? "the chosen competitor ranking above you that has" : "the chosen competitors ranking above you that have"} link data.</p>}
+    <div className="space-y-3 text-sm">
+      <SitesTable rows={siteRows} mapsChecked={mapsChecked} />
+      {r.basis.length > 0 && <p className="text-xs text-muted-foreground">Worked out from {r.basis.join(", ")}: {r.basis.length === 1 ? "the chosen competitor ranking above you that has" : "the chosen competitors ranking above you that have"} link data.</p>}
 
       {missing.length > 0 && <PullMissing projectId={project.id} domains={missing} onPulled={() => void start()} />}
 
       {r.need && r.need.pageDomains > 0 && (
-        <div className="space-y-2 rounded-md border border-primary/30 bg-primary/5 p-3">
-          <p className="text-sm">
-            <strong>About {fmtInt(r.need.pageDomains)} more sites linking to your page</strong> — {r.need.perMonth} a month for {r.need.months} month{r.need.months === 1 ? "" : "s"}.
+        <div className="space-y-2 rounded-lg border border-primary/30 bg-primary/5 p-3">
+          <p>
+            <span className="font-medium">About {fmtInt(r.need.pageDomains)} more sites linking to your page</span> — {r.need.perMonth} a month for {r.need.months} month{r.need.months === 1 ? "" : "s"}.
           </p>
           <p>
             Anchors for them:{" "}
@@ -392,17 +528,17 @@ export function WhatItTakesPanel({ project, keyword, check }: { project: Project
               .filter(([, n]) => n)
               .map(([t, n]) => `${n} ${ANCHOR_LABEL[t]}`)
               .join(" · ")}
-            . Exact match stays within the Link Plan's rule (20% of the page's linking sites from 5 of them; below that, one a month).
+            . Exact-match anchors are kept within the Link Plan's limit.
           </p>
           {r.anchorIdeas.length > 0 && (
-            <p>
-              Keyword anchors that worked for them:{" "}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span>Keyword anchors that worked for them:</span>
               {r.anchorIdeas.map((i) => (
-                <span key={i.anchor} className="mr-1.5 inline-block rounded bg-background px-1.5 py-0.5">
-                  {i.anchor} <span className="text-muted-foreground">({i.sites})</span>
-                </span>
+                <Chip key={i.anchor} variant="tag">
+                  {i.anchor} ({i.sites})
+                </Chip>
               ))}
-            </p>
+            </div>
           )}
           {!targetPage ? (
             <TargetPagePicker
@@ -414,26 +550,26 @@ export function WhatItTakesPanel({ project, keyword, check }: { project: Project
               }}
             />
           ) : (
-          <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" onClick={() => void addToPlan()} disabled={added !== null}>
-              {added !== null ? `Added ${added} to Link Plan` : `Add ${r.plan.length} to Link Plan`}
-            </Button>
-            <span className="text-muted-foreground">Planned items for {targetPage}, with the reason in their notes and the site to ask first. Adding again adds nothing.</span>
-          </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button size="sm" onClick={() => void addToPlan()} disabled={added !== null}>
+                {added !== null ? `Added ${added} to Link Plan` : `Add ${r.plan.length} to Link Plan`}
+              </Button>
+              <span className="min-w-0 text-xs text-muted-foreground [overflow-wrap:anywhere]">Planned items for {targetPage}, with the reason in their notes and the site to ask first. Adding again adds nothing.</span>
+            </div>
           )}
-          {error && <p className="text-rose-600">{error}</p>}
+          {error && <Note tone="bad">{error}</Note>}
         </div>
       )}
 
       {r.sitesFirst.length > 0 && (
         <div className="space-y-1">
-          <h5 className="font-medium">Sites first</h5>
-          <ul className="space-y-0.5">
+          <h4 className="text-sm font-semibold">Sites first</h4>
+          <ul className="space-y-1">
             {r.sitesFirst.map((s) => (
               <li key={s.domain} className="flex flex-wrap items-baseline gap-x-2">
                 <span className="font-medium">{s.domain}</span>
-                <span className="text-muted-foreground">
-                  {s.dr != null ? `DR ${s.dr} · ` : ""}links to {s.linksTo.join(", ")}
+                <span className="text-xs text-muted-foreground">
+                  {s.dr != null ? `Domain Rating ${s.dr} · ` : ""}links to {s.linksTo.join(", ")}
                   {s.toRankingPage ? " (the ranking page)" : ""}
                 </span>
               </li>
@@ -442,20 +578,20 @@ export function WhatItTakesPanel({ project, keyword, check }: { project: Project
         </div>
       )}
       {r.notes.length > 0 && (
-        <ul className="list-disc space-y-0.5 pl-4 text-muted-foreground">
+        <ul className="list-disc space-y-0.5 pl-4 text-xs text-muted-foreground">
           {r.notes.map((n) => (
             <li key={n}>{n}</li>
           ))}
         </ul>
       )}
       {sources && (
-        <p className="text-[11px] text-muted-foreground">
-          Source: Google check of {new Date(sources.checkedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
-          {sources.mapsAt ? `, map pack check of ${new Date(sources.mapsAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}` : ""}
+        <p className="text-xs text-muted-foreground">
+          Source: Google check of {fmtDate(sources.checkedAt)}
+          {sources.mapsAt ? `, Google Maps check of ${fmtDate(sources.mapsAt)}` : ""}
           {sources.links.length ? `. Links: ${sources.links.join("; ")}` : ""}.
         </p>
       )}
-      <p className="text-[11px] text-muted-foreground">Indicative: links are one input. The page itself, the map pack and reviews matter too.</p>
+      <p className="text-xs text-muted-foreground">Indicative: links are one input. The page itself, Google Maps and reviews matter too.</p>
     </div>
   );
 }

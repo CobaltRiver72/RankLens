@@ -1,6 +1,6 @@
 // ---------------------------------------------------------------------------
-// SERP Tracker → Tracking setup (docs/PROMPT-SERP-TRACKER-REDESIGN.md, part 1): one form, "Automatic tracking: choose what to collect
-// and how often", for every paid switch of the page: the Google checks (frequency, depth), the map pack top 10 and the Local Finder
+// SERP Tracker → Tracking setup (docs/PROMPT-SERP-TRACKER-REDESIGN.md, part 1): one form, "Automatic tracking" (choose what to collect
+// and how often), for every paid switch of the page: the Google checks (frequency, depth), the map pack top 10 and the Local Finder
 // (each its own frequency, or the same as the Google checks), the map grid (which keywords, how often, or one time now), and the
 // monthly extras (keyword volumes, report screenshots).
 //
@@ -16,7 +16,14 @@ import { Camera, CalendarClock, Grid3x3, Info, Loader2, MapPin, TrendingUp } fro
 import { db, type Project, type TrackedKeyword } from "@/lib/db";
 import { useAppState } from "@/store/appState";
 import { Button } from "@/components/ui/button";
+import { Chip } from "@/components/ui/chip";
+import { ConfirmCost } from "@/components/ui/confirm-cost";
+import { CheckRow, Field, Select } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { Note } from "@/components/ui/note";
+import { Section } from "@/components/ui/section";
 import { cn } from "@/lib/utils";
+import { fmtAgo, fmtMoney } from "@/lib/ui/format";
 import { CADENCE_LABEL, DEFAULT_RANK_SCHEDULE, OWN_CADENCES, normalizeSchedule, scheduleText, unschedulable, type OwnCadence, type RankCadence } from "@/lib/rank/schedule";
 import { mapsMonthlyCost, normalizeMapsSchedule } from "@/lib/rank/mapsSchedule";
 import { finderMonthlyCost, normalizeFinderSchedule } from "@/lib/rank/finderSchedule";
@@ -36,12 +43,8 @@ import { ShotsControl } from "@/views/rank/ShotsControl";
 
 const GOOGLE_CADENCES: RankCadence[] = ["off", "daily", "weekly", "biweekly", "monthly", "custom"];
 const DEPTHS = [10, 20, ...SERP_DEPTHS.filter((d) => d > 20)];
-// Small sums keep their digits: three checks at top 20 are $0.0036, never "$0.00".
-const money = (n: number) => (n > 0 && n < 0.01 ? `$${n.toFixed(4)}` : `$${n < 10 ? n.toFixed(2) : n.toFixed(0)}`);
-const ago = (ms: number) => {
-  const m = Math.round((Date.now() - ms) / 60_000);
-  return m < 60 ? `${Math.max(m, 1)} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`;
-};
+// Small sums keep their digits: three checks at top 20 are $0.0036, never "$0.00" (fmtMoney does that).
+const money = fmtMoney;
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 type ListCadence = OwnCadence | "same";
@@ -112,9 +115,9 @@ function InfoNote({ id, children }: { id: string; children: React.ReactNode }) {
   const [open, setOpen] = React.useState(false);
   return (
     <>
-      <button type="button" className="inline-flex h-5 w-5 items-center justify-center rounded-full text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-expanded={open} aria-controls={id} aria-label="What is this?" onClick={() => setOpen((v) => !v)}>
-        <Info className="h-3.5 w-3.5" aria-hidden />
-      </button>
+      <Button type="button" variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-foreground" aria-expanded={open} aria-controls={id} aria-label="What is this?" title="What is this?" onClick={() => setOpen((v) => !v)}>
+        <Info aria-hidden />
+      </Button>
       {open && (
         <span id={id} role="note" className="basis-full text-xs text-muted-foreground">
           {children}
@@ -135,14 +138,11 @@ function Block({ icon: Icon, title, children }: { icon: React.ComponentType<{ cl
   );
 }
 
-const selectClass = "h-8 max-w-full rounded-md border bg-background px-2 text-sm text-foreground disabled:opacity-60";
-
 export function TrackingSetup({ projectId, onChanged }: { projectId: string; onChanged?: () => void }) {
   const project = useLiveQuery(() => db.project.get(projectId), [projectId]);
   const tracked = useLiveQuery(() => db.trackedKeyword.where("projectId").equals(projectId).filter((k) => k.status === "active").toArray(), [projectId]);
   const { setView, setScreenTab, registerNavGuard } = useAppState();
   const [draft, setDraft] = React.useState<Draft | null>(null);
-  const [confirming, setConfirming] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [note, setNote] = React.useState<string | null>(null);
@@ -151,7 +151,6 @@ export function TrackingSetup({ projectId, onChanged }: { projectId: string; onC
   const [tick, setTick] = React.useState(0);
   // Grid keywords ticked for "One time now": an action, not a setting.
   const [once, setOnce] = React.useState<Set<string>>(new Set());
-  const [confirmScan, setConfirmScan] = React.useState(false);
   const [scanNote, setScanNote] = React.useState<string | null>(null);
 
   React.useEffect(() => {
@@ -190,7 +189,6 @@ export function TrackingSetup({ projectId, onChanged }: { projectId: string; onC
 
   const set = (patch: Partial<Draft>) => {
     setDraft({ ...d, ...patch });
-    setConfirming(false);
     setNote(null);
     setError(null);
   };
@@ -213,31 +211,22 @@ export function TrackingSetup({ projectId, onChanged }: { projectId: string; onC
 
   async function save() {
     if (!project || !applied || applied.invalid || !dirty) return;
-    if (change.raised.length && !confirming) {
-      setConfirming(true);
-      return;
-    }
     setBusy(true);
     setError(null);
     try {
       await db.project.update(project.id, { ...applied.patch, updatedAt: Date.now() });
       setDraft(null);
-      setConfirming(false);
       setNote("Saved. The server picks it up within a few minutes.");
       setTick((n) => n + 1);
       onChanged?.();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+    } catch {
+      setError("Couldn't save the settings. Try again.");
     } finally {
       setBusy(false);
     }
   }
   async function scanOnce() {
     if (!project || !once.size) return;
-    if (!confirmScan) {
-      setConfirmScan(true);
-      return;
-    }
     setBusy(true);
     setError(null);
     try {
@@ -245,9 +234,8 @@ export function TrackingSetup({ projectId, onChanged }: { projectId: string; onC
       const r = await gridStart(project.id, kws, { size: cfg.size, spacingMiles: cfg.spacingMiles, zoom: cfg.zoom });
       setScanNote(`Started ${plural(r.started.length, "scan")} (${money(r.costUsd)}). Each takes a few minutes: the maps are on Local → Map grid.`);
       setOnce(new Set());
-      setConfirmScan(false);
     } catch (e) {
-      setError(/pin first/i.test(String(e)) ? "The server hasn't received the confirmed pin yet: try again in a few seconds." : e instanceof Error ? e.message : String(e));
+      setError(/pin first/i.test(String(e)) ? "The server hasn't received the confirmed pin yet: try again in a few seconds." : "Couldn't start the scans. Try again.");
     } finally {
       setBusy(false);
     }
@@ -260,59 +248,53 @@ export function TrackingSetup({ projectId, onChanged }: { projectId: string; onC
     if (pick === "once") next.add(key);
     else if (pick) grid[key] = pick;
     setOnce(next);
-    setConfirmScan(false);
     set({ grid });
   };
   const raisedNames = change.raised.map((r) => TRACKING_LINE_LABEL[r.line]).join(", ");
 
   return (
     <div className="min-w-0 rounded-xl border bg-card shadow-soft">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 sm:px-5">
-        <h2 className="text-base font-semibold">Automatic tracking: choose what to collect and how often</h2>
-        <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-semibold text-muted-foreground">Saved · {scheduleText(project.rankSchedule)}</span>
+      <div className="px-4 py-3 sm:px-5">
+        <Section title="Automatic tracking" description="Choose what to collect and how often." actions={<Chip variant="neutral">Saved · {scheduleText(project.rankSchedule)}</Chip>} />
       </div>
 
       {/* ---- Google rankings ---- */}
       <Block icon={CalendarClock} title="Google rankings">
         <div className="flex flex-wrap items-end gap-3">
-          <label className="flex flex-col gap-0.5 text-xs text-muted-foreground">
-            Check frequency
-            <select value={d.cadence} onChange={(e) => set({ cadence: e.target.value as RankCadence })} className={selectClass}>
+          <Field label="Check frequency">
+            <Select value={d.cadence} onChange={(e) => set({ cadence: e.target.value as RankCadence })}>
               {GOOGLE_CADENCES.map((c) => (
                 <option key={c} value={c}>
                   {c === "custom" ? "Custom (every N days)" : CADENCE_LABEL[c]}
                 </option>
               ))}
-            </select>
-          </label>
+            </Select>
+          </Field>
           {d.cadence === "custom" && (
-            <label className="flex flex-col gap-0.5 text-xs text-muted-foreground">
-              Every how many days
-              <input type="number" min={1} max={90} value={d.everyDays} onChange={(e) => set({ everyDays: Number(e.target.value) })} className={cn(selectClass, "w-20")} />
-            </label>
+            <Field label="Every how many days">
+              <Input type="number" min={1} max={90} value={d.everyDays} onChange={(e) => set({ everyDays: Number(e.target.value) })} className="w-24" />
+            </Field>
           )}
-          <label className="flex flex-col gap-0.5 text-xs text-muted-foreground">
-            Search depth
-            <select value={d.depth} disabled={!googleOn} onChange={(e) => set({ depth: Number(e.target.value) })} className={selectClass}>
+          <Field label="Search depth">
+            <Select value={d.depth} disabled={!googleOn} onChange={(e) => set({ depth: Number(e.target.value) })}>
               {DEPTHS.map((n) => (
                 <option key={n} value={n}>
                   Top {n} ({money(serpCheckCost(n))} a check)
                 </option>
               ))}
-            </select>
-          </label>
-          <div className="flex flex-wrap items-center gap-1 pb-1 text-xs text-muted-foreground">
-            {googleOn ? <>about <strong className="text-foreground">{money(lines.google)}</strong> a month</> : "nothing checked or spent"}
+            </Select>
+          </Field>
+          <div className="flex flex-wrap items-center gap-1 pb-2 text-xs text-muted-foreground">
+            {googleOn ? <>about <span className="font-medium text-foreground">{money(lines.google)}</span> a month</> : "nothing checked or spent"}
             <InfoNote id="info-google">A real Google search for each keyword from its city (or the shop's pin), reading the top {d.depth} results: where the client stood at that moment. {money(serpCheckCost(d.depth))} a keyword a check.</InfoNote>
           </div>
         </div>
-        <p className={cn("text-xs", missing ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground")}>
-          {plural(ready, "keyword")} ready{missing ? ` · ${missing} missing a location (skipped by every automatic check: set it in the keyword's panel)` : ""}.
-        </p>
-        {applied.invalid && <p className="text-xs text-rose-600">{applied.invalid}</p>}
+        <p className="text-xs text-muted-foreground">{plural(ready, "keyword")} ready.</p>
+        {missing > 0 && <Note tone="warning">{plural(missing, "keyword")} missing a location, so every automatic check skips {missing === 1 ? "it" : "them"}. Set it in the keyword's panel.</Note>}
+        {applied.invalid && <Note tone="bad">{applied.invalid}</Note>}
         {(status?.lastRunAt || (status && !status.dataforseo)) && (
           <p className="text-xs text-muted-foreground">
-            {status?.lastRunAt ? `The server's last run: ${ago(status.lastRunAt)}${status.lastError ? ` (${status.lastError.message})` : ""}.` : ""}
+            {status?.lastRunAt ? `The server's last run: ${fmtAgo(status.lastRunAt)}${status.lastError ? ` (${status.lastError.message})` : ""}.` : ""}
             {status && !status.dataforseo && !/DataForSEO key/.test(status.lastError?.message ?? "") ? " This server has no DataForSEO key." : ""}
           </p>
         )}
@@ -346,34 +328,34 @@ export function TrackingSetup({ projectId, onChanged }: { projectId: string; onC
             },
           ] as const
         ).map((row) => (
-          <div key={row.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-            <label className="flex min-w-[13rem] items-center gap-2 text-sm font-medium">
-              <input type="checkbox" className="h-4 w-4" checked={row.on} onChange={(e) => row.setOn(e.target.checked)} aria-label={`Include ${row.label}`} />
-              {row.label}
-            </label>
-            <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              Frequency
-              <select value={row.cadence} disabled={!row.on} onChange={(e) => row.setCadence(e.target.value as ListCadence)} className={selectClass} aria-label={`${row.label}: how often`}>
+          <div key={row.id} className="flex flex-wrap items-end gap-x-4 gap-y-2">
+            <div className="min-w-[13rem] flex-1 space-y-1">
+              <CheckRow checked={row.on} onChange={row.setOn} label={<span className="font-medium">{row.label}</span>} />
+              <div className="flex flex-wrap items-center gap-1 pl-6 text-xs text-muted-foreground">
+                {row.on ? (
+                  <>
+                    about <span className="font-medium text-foreground">{money(row.cost)}</span> a month
+                  </>
+                ) : (
+                  `off · about ${money(row.ifOn.usd)} a month if included`
+                )}
+                <InfoNote id={`info-${row.id}`}>{row.info}</InfoNote>
+              </div>
+            </div>
+            <Field label="How often" className="w-full sm:w-auto">
+              <Select value={row.cadence} disabled={!row.on} onChange={(e) => row.setCadence(e.target.value as ListCadence)} aria-label={`${row.label}: how often`}>
                 <option value="same">Same as Google checks</option>
                 {OWN_CADENCES.map((c) => (
                   <option key={c} value={c}>
                     {CADENCE_LABEL[c]}
                   </option>
                 ))}
-              </select>
-            </label>
-            <span className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
-              {row.on ? (
-                <>
-                  about <strong className="text-foreground">{money(row.cost)}</strong> a month
-                </>
-              ) : (
-                `off · about ${money(row.ifOn.usd)} a month if included`
-              )}
-              <InfoNote id={`info-${row.id}`}>{row.info}</InfoNote>
-            </span>
+              </Select>
+            </Field>
             {row.on && row.cadence === "same" && !googleOn && (
-              <p className="basis-full text-xs text-amber-700 dark:text-amber-400">The Google checks are off, so this runs nothing: choose a frequency of its own, or switch the Google checks on.</p>
+              <Note tone="warning" className="basis-full">
+                The Google checks are off, so this runs nothing: choose a frequency of its own, or switch the Google checks on.
+              </Note>
             )}
           </div>
         ))}
@@ -384,39 +366,48 @@ export function TrackingSetup({ projectId, onChanged }: { projectId: string; onC
       <Block icon={Grid3x3} title="Map grid">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
           <span>
-            {cfg.size} × {cfg.size} grid, {cfg.spacingMiles} mile{cfg.spacingMiles === 1 ? "" : "s"} apart ({gridSpanMiles(cfg)} × {gridSpanMiles(cfg)} miles around the shop): <strong className="text-foreground">{money(perScan)}</strong> a keyword a scan.
+            {cfg.size} × {cfg.size} grid, {cfg.spacingMiles} mile{cfg.spacingMiles === 1 ? "" : "s"} apart ({gridSpanMiles(cfg)} × {gridSpanMiles(cfg)} miles around the shop): <span className="font-medium text-foreground">{money(perScan)}</span> a keyword a scan.
           </span>
-          <button type="button" className="underline" onClick={() => setView("local") && setScreenTab("grid")}>
+          <Button type="button" variant="link" size="sm" className="h-auto p-0" onClick={() => setView("local") && setScreenTab("grid")}>
             Size and the maps: Local → Map grid
-          </button>
+          </Button>
           <InfoNote id="info-grid">One Google Maps check from every point of a square around the shop's pin, so you see where the shop ranks across the area, point by point.</InfoNote>
         </div>
         {!home && (
-          <div className="flex flex-wrap items-center gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
+          <Note
+            tone="warning"
+            actions={
+              <Button size="sm" variant="outline" onClick={() => setView("client") && setScreenTab("location")}>
+                Open Client → Location
+              </Button>
+            }
+          >
             The grid is centered on the shop's confirmed pin, and it isn't confirmed yet: nothing can be scanned.
-            <Button size="sm" variant="outline" onClick={() => setView("client") && setScreenTab("location")}>
-              Open Client → Location
-            </Button>
-          </div>
+          </Note>
         )}
         {gridRows.length === 0 ? (
           <p className="text-xs text-muted-foreground">No tracked keywords yet.</p>
         ) : (
-          <ul className="grid gap-1.5 sm:grid-cols-2" aria-label="Keywords for the map grid">
+          <ul className="grid gap-x-4 sm:grid-cols-2" aria-label="Keywords for the map grid">
             {gridRows.map((r) => {
               const pick: GridPick | null = d.grid[r.key] ?? (once.has(r.key) ? "once" : null);
               const canAdd = !!home && r.tracked;
               return (
-                <li key={r.key} className="flex min-w-0 flex-wrap items-center gap-2">
-                  <label className="flex min-w-0 flex-1 items-center gap-2 text-sm">
-                    <input type="checkbox" className="h-4 w-4 shrink-0" checked={!!pick} disabled={!pick && !canAdd} onChange={(e) => pickGrid(r.key, e.target.checked ? "once" : null)} aria-label={`Scan ${r.label} on the map grid`} />
-                    <span className="min-w-0 truncate" title={r.label}>
-                      {r.label}
-                      {!r.tracked && <span className="text-xs text-muted-foreground"> (no longer tracked)</span>}
-                    </span>
-                  </label>
+                <li key={r.key} className="flex min-h-11 min-w-0 flex-wrap items-center gap-2">
+                  <CheckRow
+                    className="min-w-0 flex-1"
+                    checked={!!pick}
+                    disabled={!pick && !canAdd}
+                    onChange={(v) => pickGrid(r.key, v ? "once" : null)}
+                    label={
+                      <span className="block truncate" title={r.label}>
+                        {r.label}
+                        {!r.tracked && <span className="text-xs text-muted-foreground"> (no longer tracked)</span>}
+                      </span>
+                    }
+                  />
                   {pick && (
-                    <select value={pick} onChange={(e) => pickGrid(r.key, e.target.value as GridPick)} className={selectClass} aria-label={`${r.label}: how often on the map grid`}>
+                    <Select size="sm" value={pick} onChange={(e) => pickGrid(r.key, e.target.value as GridPick)} aria-label={`${r.label}: how often on the map grid`}>
                       <option value="once" disabled={!canAdd}>
                         One time now
                       </option>
@@ -425,7 +416,7 @@ export function TrackingSetup({ projectId, onChanged }: { projectId: string; onC
                           {GRID_CADENCE_LABEL[c]}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   )}
                 </li>
               );
@@ -435,73 +426,63 @@ export function TrackingSetup({ projectId, onChanged }: { projectId: string; onC
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           {gridList.length ? (
             <span>
-              {plural(gridList.length, "keyword")} on a schedule: about <strong className="text-foreground">{money(gridCost.usd)}</strong> a month.
+              {plural(gridList.length, "keyword")} on a schedule: about <span className="font-medium text-foreground">{money(gridCost.usd)}</span> a month.
             </span>
           ) : (
             <span>No keyword is scanned on a schedule.</span>
           )}
-          {once.size > 0 &&
-            (confirmScan ? (
-              <>
-                <Button size="sm" disabled={busy} onClick={() => void scanOnce()}>
-                  {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />} Yes, scan {plural(once.size, "keyword")} for {money(scanCost(cfg, once.size).usd)}
-                </Button>
-                <Button size="sm" variant="ghost" onClick={() => setConfirmScan(false)}>
-                  Cancel
-                </Button>
-              </>
-            ) : (
-              <Button size="sm" variant="outline" disabled={busy || !home} onClick={() => void scanOnce()}>
-                Scan {plural(once.size, "keyword")} now · {money(scanCost(cfg, once.size).usd)}
-              </Button>
-            ))}
+          {once.size > 0 && <ConfirmCost key={once.size} size="sm" variant="outline" label={`Scan ${plural(once.size, "keyword")} now`} cost={money(scanCost(cfg, once.size).usd)} busy={busy} disabled={!home} onConfirm={scanOnce} />}
         </div>
         {once.size > 0 && <p className="text-xs text-muted-foreground">“One time now” isn't saved: it scans once when you press the button.</p>}
-        {scanNote && <p className="text-xs text-emerald-700 dark:text-emerald-300">{scanNote}</p>}
+        {scanNote && <Note tone="good">{scanNote}</Note>}
       </Block>
 
       {/* ---- Monthly extras ---- */}
       <Block icon={TrendingUp} title="Monthly extras">
-        <div className="space-y-1.5">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <label className="flex min-w-[13rem] items-center gap-2 text-sm font-medium">
-              <input type="checkbox" className="h-4 w-4" checked={d.volumes} onChange={(e) => set({ volumes: e.target.checked })} aria-label="Include keyword volumes" />
-              Keyword volumes
-            </label>
-            <span className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
-              {d.volumes ? (
-                <>
-                  about <strong className="text-foreground">{money(lines.volumes)}</strong> a month ({plural(volIf.places, "city", "cities")})
-                </>
-              ) : (
-                `off · about ${money(volIf.usd)} a month if included`
-              )}
-              <InfoNote id="info-volumes">Google Ads monthly searches for each keyword in its own city, and what #1 is worth, at {money(volumesCost(1))} a city a month. The numbers come in 1–3 hours after asking.</InfoNote>
-            </span>
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
+            <div className="min-w-[13rem] flex-1 space-y-1">
+              <CheckRow checked={d.volumes} onChange={(v) => set({ volumes: v })} label={<span className="font-medium">Keyword volumes</span>} />
+              <div className="flex flex-wrap items-center gap-1 pl-6 text-xs text-muted-foreground">
+                {d.volumes ? (
+                  <>
+                    about <span className="font-medium text-foreground">{money(lines.volumes)}</span> a month ({plural(volIf.places, "city", "cities")})
+                  </>
+                ) : (
+                  `off · about ${money(volIf.usd)} a month if included`
+                )}
+                <InfoNote id="info-volumes">Google Ads monthly searches for each keyword in its own city, and what #1 is worth, at {money(volumesCost(1))} a city a month. The numbers come in 1–3 hours after asking.</InfoNote>
+              </div>
+            </div>
           </div>
           {saved.volumes && d.volumes && <VolumesControl project={project} data={volumes} onChanged={() => setTick((n) => n + 1)} compact />}
         </div>
-        <div className="space-y-1.5">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <label className="flex min-w-[13rem] items-center gap-2 text-sm font-medium">
-              <input type="checkbox" className="h-4 w-4" checked={d.shots} onChange={(e) => set({ shots: e.target.checked })} aria-label="Include report screenshots" />
-              <Camera className="h-3.5 w-3.5 text-muted-foreground" aria-hidden /> Report screenshots
-            </label>
-            <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              up to
-              <input type="number" min={1} max={MAX_SHOTS} value={d.shotsMax} disabled={!d.shots} onChange={(e) => set({ shotsMax: Math.min(MAX_SHOTS, Math.max(1, Math.round(Number(e.target.value) || 1))) })} className={cn(selectClass, "w-16")} aria-label="Screenshots: up to how many keywords" />
-              keywords
-            </label>
-            <span className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
-              {d.shots ? (
-                <>
-                  about <strong className="text-foreground">{money(lines.shots)}</strong> a month, plus {money(shotsIf.perPicture)} for each new keyword's first picture
-                </>
-              ) : (
-                `off · about ${money(shotsIf.usd)} a month if included, plus ${money(shotsIf.perPicture)} for each new keyword's first picture`
-              )}
-              <InfoNote id="info-shots">A picture of the Google results for the top keywords every 28 days, at {money(shotsIf.perPicture)} each, kept in file storage for the client report. Each keyword added while this is on also gets one picture after its first check: its “before” picture.</InfoNote>
-            </span>
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
+            <div className="min-w-[13rem] flex-1 space-y-1">
+              <CheckRow
+                checked={d.shots}
+                onChange={(v) => set({ shots: v })}
+                label={
+                  <span className="inline-flex items-center gap-1.5 font-medium">
+                    <Camera className="h-3.5 w-3.5 text-muted-foreground" aria-hidden /> Report screenshots
+                  </span>
+                }
+              />
+              <div className="flex flex-wrap items-center gap-1 pl-6 text-xs text-muted-foreground">
+                {d.shots ? (
+                  <>
+                    about <span className="font-medium text-foreground">{money(lines.shots)}</span> a month, plus {money(shotsIf.perPicture)} for each new keyword's first picture
+                  </>
+                ) : (
+                  `off · about ${money(shotsIf.usd)} a month if included, plus ${money(shotsIf.perPicture)} for each new keyword's first picture`
+                )}
+                <InfoNote id="info-shots">A picture of the Google results for the top keywords every 28 days, at {money(shotsIf.perPicture)} each, kept in file storage for the client report. Each keyword added while this is on also gets one picture after its first check: its “before” picture.</InfoNote>
+              </div>
+            </div>
+            <Field label="Up to how many keywords">
+              <Input type="number" min={1} max={MAX_SHOTS} value={d.shotsMax} disabled={!d.shots} onChange={(e) => set({ shotsMax: Math.min(MAX_SHOTS, Math.max(1, Math.round(Number(e.target.value) || 1))) })} className="w-24" />
+            </Field>
           </div>
           {saved.shots && d.shots && <ShotsControl project={project} keywords={keywords.length} onChanged={() => setTick((n) => n + 1)} compact />}
         </div>
@@ -510,54 +491,55 @@ export function TrackingSetup({ projectId, onChanged }: { projectId: string; onC
       {/* ---- Footer: unsaved, the monthly total before → after, save ---- */}
       {/* On a phone the bar stays put only while there is something to save: otherwise it would cover a quarter of the screen. */}
       <div className={cn("bottom-0 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-b-xl border-t bg-card/95 px-4 py-3 backdrop-blur sm:sticky sm:px-5", dirty && "sticky")}>
-        {dirty ? (
-          <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900 dark:bg-amber-500/20 dark:text-amber-200">Unsaved changes</span>
-        ) : (
-          <span className="text-xs text-muted-foreground">No unsaved changes.</span>
-        )}
+        {dirty ? <Chip variant="warning">Unsaved changes</Chip> : <span className="text-xs text-muted-foreground">No unsaved changes.</span>}
         <span className="text-sm">
           Monthly total for this client:{" "}
           {dirty ? (
             <>
-              <strong className="tabular-nums">{money(change.before)}</strong> → <strong className="tabular-nums">{money(change.after)}</strong>
+              <span className="font-medium tabular-nums">{money(change.before)}</span> → <span className="font-medium tabular-nums">{money(change.after)}</span>
             </>
           ) : (
-            <strong className="tabular-nums">{money(change.before)}</strong>
+            <span className="font-medium tabular-nums">{money(change.before)}</span>
           )}
         </span>
         <div className="ml-auto flex flex-wrap items-center gap-2">
-          {confirming ? (
+          {dirty && (
+            <Button size="sm" variant="ghost" onClick={() => (setDraft(null), setNote(null), setError(null))}>
+              Discard
+            </Button>
+          )}
+          {dirty && change.raised.length > 0 ? (
+            // Spend goes up: Save asks once more, with the monthly change on the button.
             <>
-              <span className="text-sm" role="alert">
-                {change.delta > 0 ? `This adds about ${money(change.delta)} a month. Save?` : `This switches on or raises ${raisedNames}; the total still goes to ${money(change.after)} a month. Save?`}
-              </span>
-              <Button size="sm" disabled={busy} onClick={() => void save()}>
-                {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />} Yes, save
-              </Button>
-              <Button size="sm" variant="ghost" onClick={() => setConfirming(false)}>
-                Cancel
-              </Button>
+              <span className="text-sm">{change.delta > 0 ? `This adds about ${money(change.delta)} a month.` : `This switches on or raises ${raisedNames}.`}</span>
+              <ConfirmCost
+                key={JSON.stringify(applied.patch)}
+                size="sm"
+                label="Save settings"
+                cost={change.delta > 0 ? `adds about ${money(change.delta)} a month` : `${money(change.after)} a month in all`}
+                busy={busy}
+                disabled={busy || !!applied.invalid}
+                onConfirm={save}
+              />
             </>
           ) : (
-            <>
-              {dirty && (
-                <Button size="sm" variant="ghost" onClick={() => (setDraft(null), setNote(null), setError(null))}>
-                  Discard
-                </Button>
-              )}
-              <Button size="sm" disabled={!dirty || busy || !!applied.invalid} onClick={() => void save()}>
-                Save settings
-              </Button>
-            </>
+            <Button size="sm" disabled={!dirty || busy || !!applied.invalid} onClick={() => void save()}>
+              {busy && <Loader2 className="animate-spin" aria-hidden />}
+              Save settings
+            </Button>
           )}
         </div>
-        {note && <p className="basis-full text-xs text-emerald-700 dark:text-emerald-300">{note}</p>}
-        {error && (
-          <p role="alert" className="basis-full text-xs text-rose-600">
-            {error}
-          </p>
+        {note && (
+          <Note tone="good" className="basis-full">
+            {note}
+          </Note>
         )}
-        <p className="basis-full text-[11px] text-muted-foreground">Every check also stays inside the server's daily DataForSEO limit.</p>
+        {error && (
+          <Note tone="bad" className="basis-full">
+            {error}
+          </Note>
+        )}
+        <p className="basis-full text-xs text-muted-foreground">Every check also stays inside the server's daily DataForSEO limit.</p>
       </div>
     </div>
   );

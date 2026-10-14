@@ -20,7 +20,19 @@ import { positionOf, suggestCompetitors, topDomains, topOrganicPick, withCompeti
 import { CADENCE_LABEL, type RankCadence } from "@/lib/rank/schedule";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
+import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/field";
+import { Note } from "@/components/ui/note";
+import { PhoneCards } from "@/components/ui/phone-cards";
+import { Section } from "@/components/ui/section";
+import { TableFrame } from "@/components/ui/table-frame";
+import { Tabs } from "@/components/ui/tabs";
+import { DataTable, type ColumnMetaRL } from "@/components/DataTable";
+import type { ColumnDef } from "@tanstack/react-table";
+import { cn, fmtInt } from "@/lib/utils";
+import { fmtAgo, fmtDate, fmtMoney } from "@/lib/ui/format";
+import { useMediaQuery } from "@/lib/useMediaQuery";
+import { COL_W, TABLE_MEDIA } from "@/lib/ui/sizes";
 import { ResultLink } from "@/components/ResultLink";
 import { WhatItTakesPanel } from "@/views/rank/WhatItTakes";
 import { BacklinkGapPanel } from "@/views/rank/BacklinkGap";
@@ -41,18 +53,16 @@ import { useCompetitorMap } from "@/lib/market/useCompetitorMap";
 import { CompetitorChips } from "@/views/market/Chips";
 import { serviceLabel } from "@/views/market/format";
 import { useAppState } from "@/store/appState";
-import { tabsListClass, tabsTriggerClass } from "@/components/ui/segmented";
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+/** One titled part of the keyword's panel: the shared section title, with the sheet's side padding and a rule between parts. */
+function SheetPart({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <div className="border-t px-4 py-3 first:border-t-0 sm:px-6">
-      <h4 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</h4>
-      {children}
+    <div className="border-t px-4 py-4 first:border-t-0 sm:px-6">
+      <Section title={title}>{children}</Section>
     </div>
   );
 }
 
-const fmtDate = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 const posText = (p: number | null | undefined, depth?: number) => (p == null ? (depth ? `>${depth}` : "—") : `#${p}`);
 
 /** The competitors of this keyword's service, the biggest threat first, with their chips; a click ticks one for this keyword (saved with "Save competitors"). */
@@ -61,7 +71,7 @@ function ServiceCompetitors({ group, map, picked, onAdd }: { group: NonNullable<
   const rows = group.competitors.map((id) => byId.get(id)).filter((c): c is NonNullable<typeof c> => !!c).slice(0, 8);
   if (rows.length === 0) return null;
   return (
-    <div className="mb-3 rounded-md border bg-muted/20 p-2">
+    <div className="mb-3 rounded-lg border bg-muted/20 p-3">
       <p className="text-xs font-medium">Who competes in {serviceLabel(group.service)} (the biggest threat first)</p>
       <ul className="mt-1.5 space-y-1.5">
         {rows.map((c) => {
@@ -73,9 +83,9 @@ function ServiceCompetitors({ group, map, picked, onAdd }: { group: NonNullable<
                 <span className="min-w-0 font-medium [overflow-wrap:anywhere]">{c.name}</span>
                 {taken ? <span className="text-xs text-muted-foreground">· chosen for this keyword</span> : c.chosen ? <span className="text-xs text-muted-foreground">· chosen for the client</span> : null}
                 {domain && !taken && (
-                  <button type="button" className="text-xs text-primary hover:underline" onClick={() => onAdd(domain)} aria-label={`Choose ${domain} for this keyword`}>
+                  <Button type="button" variant="link" size="xs" className="h-auto p-0" onClick={() => onAdd(domain)} aria-label={`Choose ${domain} for this keyword`}>
                     Choose
-                  </button>
+                  </Button>
                 )}
               </div>
               <CompetitorChips tags={c.tags} service={group.service} className="mt-0.5" />
@@ -84,6 +94,69 @@ function ServiceCompetitors({ group, map, picked, onAdd }: { group: NonNullable<
         })}
       </ul>
     </div>
+  );
+}
+
+type PosPoint = Awaited<ReturnType<typeof competitorPositions>>[number];
+
+/** "You against the chosen competitors", check by check: a table from 1100 px, cards below (a matrix of dates by sites). */
+function PositionsTable({ own, domains, points }: { own: string | null | undefined; domains: string[]; points: PosPoint[] }) {
+  const wide = useMediaQuery(TABLE_MEDIA);
+  const rows = React.useMemo(() => [...points].reverse().slice(0, 30), [points]);
+  const domainKey = domains.join("|");
+  const columns = React.useMemo<ColumnDef<PosPoint, unknown>[]>(
+    () => [
+      {
+        id: "checked",
+        header: "Checked",
+        size: COL_W.number,
+        accessorFn: (pt) => pt.checkedAt,
+        cell: ({ row }) => fmtDate(row.original.checkedAt),
+        meta: { label: "Checked", sticky: true } satisfies ColumnMetaRL,
+      },
+      ...domains.map(
+        (d): ColumnDef<PosPoint, unknown> => ({
+          id: `site:${d}`,
+          header: () => (
+            <span className="block max-w-[5.25rem] truncate" title={d}>
+              {d === own ? "You" : d}
+            </span>
+          ),
+          size: COL_W.number,
+          accessorFn: (pt) => pt.positions[d] ?? 999,
+          cell: ({ row }) => <span className={cn(d === own && "font-medium")}>{posText(row.original.positions[d], row.original.depth)}</span>,
+          meta: { label: d === own ? "You" : d, align: "right" } satisfies ColumnMetaRL,
+        }),
+      ),
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [domainKey, own],
+  );
+  if (!wide) {
+    const shown = rows.slice(0, 10);
+    return (
+      <div className="space-y-2">
+        <PhoneCards
+          rows={shown}
+          getId={(pt) => String(pt.checkedAt)}
+          title={(pt) => <span className="font-medium">{fmtDate(pt.checkedAt)}</span>}
+          stats={(pt) => domains.map((d) => ({ label: d === own ? "You" : d, value: posText(pt.positions[d], pt.depth) }))}
+        />
+        {rows.length > shown.length && <p className="text-xs text-muted-foreground">Showing the latest {shown.length} of {rows.length} checks.</p>}
+      </div>
+    );
+  }
+  return (
+    <TableFrame rows={rows.length}>
+      <DataTable<PosPoint>
+        data={rows}
+        columns={columns}
+        getRowId={(pt) => String(pt.checkedAt)}
+        searchText={(pt) => fmtDate(pt.checkedAt)}
+        searchPlaceholder="Filter checks…"
+        exportName="ranklens-competitor-positions"
+      />
+    </TableFrame>
   );
 }
 
@@ -109,7 +182,7 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, 
     let live = true;
     competitorPositions(project.id, keyword.query, list).then(
       (p) => live && setPoints(p),
-      (e) => live && setError(e instanceof Error ? e.message : String(e)),
+      () => live && setError("Couldn't read the stored checks. Reload to try again."),
     );
     return () => {
       live = false;
@@ -171,8 +244,8 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, 
         const added = competitors.map((c) => c.domain).filter((d) => !known.includes(d));
         if (added.length) await db.project.update(project.id, { competitorDomains: [...known, ...added], updatedAt: now });
       });
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+    } catch {
+      setError("Couldn't save the competitors. Try again.");
     }
   }
 
@@ -209,48 +282,44 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, 
         <div className="border-b px-4 py-4 pr-12 sm:px-6">
           <h3 className="truncate text-base font-semibold">{keyword.query}</h3>
           <p className="mt-0.5 truncate text-xs text-muted-foreground">
-            {check ? `${check.location} · ${check.device === "mobile" ? "phone" : "computer"} · checked ${new Date(check.checkedAt).toLocaleString()} · top ${check.depth}` : "Not checked on Google yet: switch the schedule on, or check it in SERP Explorer."}
+            {check ? `${check.location} · ${check.device === "mobile" ? "phone" : "computer"} · checked ${fmtAgo(check.checkedAt)} · top ${check.depth}` : "Not checked on Google yet: switch the schedule on, or check it in SERP Explorer."}
           </p>
           {volume?.volume != null && (
             <p className="mt-0.5 text-xs text-muted-foreground">
-              {volume.volume.toLocaleString()} searches a month in {volume.area}{volume.level !== "city" ? ` (the ${volume.level}'s number: the city had none)` : ""}
-              {volume.worth != null ? ` · ranking #1 is worth about $${volume.worth.toLocaleString()} a month (estimate: searches × 28% × the $${volume.cpc?.toFixed(2)} CPC)` : ""}.
+              {fmtInt(volume.volume)} searches a month in {volume.area}{volume.level !== "city" ? ` (the ${volume.level}'s number: the city had none)` : ""}
+              {volume.worth != null ? ` · ranking #1 is worth about ${fmtMoney(volume.worth)} a month (estimate: searches × 28% × ${fmtMoney(volume.cpc)} a click)` : ""}.
             </p>
           )}
-          <div className={cn(tabsListClass, "mt-3")} role="tablist" aria-label="This keyword">
-            {tabs.map((t) => (
-              <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} data-state={tab === t.id ? "active" : "inactive"} onClick={() => setTab(t.id)} className={cn(tabsTriggerClass, "px-2.5")}>
-                {t.label}
-              </button>
-            ))}
-          </div>
+          <Tabs label="This keyword" tabs={tabs} value={tab} onChange={setTab} className="mt-3" />
         </div>
         <div className="min-h-0 flex-1 overflow-auto scrollbar-thin py-1">
           {check?.setAside && (
-            <div className="mx-4 mt-3 rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900 sm:mx-6">
-              A newer check ({new Date(check.setAside.checkedAt).toLocaleString()}) looked wrong{check.setAside.suspect ? `: ${check.setAside.suspect}` : ""}. It is kept, flagged, and not used here: this is the last good check.
+            <div className="mx-4 mt-3 sm:mx-6">
+              <Note tone="warning">
+                A newer check ({fmtAgo(check.setAside.checkedAt)}) looked wrong{check.setAside.suspect ? `: ${check.setAside.suspect}` : ""}. It is kept, flagged, and not used here: this is the last good check.
+              </Note>
             </div>
           )}
 
           {tab === "overview" && (
             <>
-              <Section title="Position over time">
+              <SheetPart title="Position over time">
                 {sc === null && gscClient?.gscProperty ? <p className="text-xs text-muted-foreground">Reading Search Console…</p> : <PositionChart searchConsole={sc ?? []} google={googlePoints} onGoogleClick={openCheck} chartId="keyword-position-over-time" />}
-                <p className="mt-1.5 text-[11px] text-muted-foreground">
+                <p className="mt-1.5 text-xs text-muted-foreground">
                   The two lines answer different questions. Search Console's number is an average over every search that showed this keyword's page. A Google check is where the client stood in one search, at one place, on one device.
                 </p>
-              </Section>
-              <Section title="Location">
+              </SheetPart>
+              <SheetPart title="Location">
                 <KeywordLocationEditor project={project} keyword={keyword} autoFocus={open && focus === "location"} />
-              </Section>
-              <Section title="Checked from">
+              </SheetPart>
+              <SheetPart title="Checked from">
                 <CheckedFromEditor project={project} keyword={keyword} />
-              </Section>
+              </SheetPart>
               {check && (
-                <Section title="Top 4 now">
+                <SheetPart title="Top 4 now">
                   <ol className="space-y-1 text-sm">
                     {topDomains(check.items, 4).map((t) => (
-                      <li key={t.domain} className={cn("flex min-w-0 items-baseline gap-2", t.domain === normalizeDomain(own) && "font-semibold text-emerald-700 dark:text-emerald-300")}>
+                      <li key={t.domain} className={cn("flex min-w-0 items-baseline gap-2", t.domain === normalizeDomain(own) && "font-semibold text-good")}>
                         <span className="w-7 shrink-0 tabular-nums text-muted-foreground">#{t.position}</span>
                         <span className="min-w-0 flex-1">
                           <span className="block [overflow-wrap:anywhere]">
@@ -263,14 +332,14 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, 
                     ))}
                   </ol>
                   <p className="mt-1 text-xs text-muted-foreground">You: {posText(own ? positionOf(check.items, own) : null, check.depth)}</p>
-                </Section>
+                </SheetPart>
               )}
             </>
           )}
 
           {tab === "competitors" && (
             <>
-              <Section title="Competitors for this keyword">
+              <SheetPart title="Competitors for this keyword">
                 <p className="mb-2 text-xs text-muted-foreground">Tick the ones that matter. Suggestions are the latest top 10 without your own site; directories and social sites are marked.</p>
                 {top5.length > 0 && (
                   <Button size="sm" variant="outline" className="mb-2" onClick={() => setPicked(top5)} disabled={picked.join(",") === top5.join(",")} title={top5.join(", ")}>
@@ -302,13 +371,12 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, 
                   })}
                 </ul>
                 <div className="mt-2 flex flex-wrap items-center gap-2">
-                  <input value={extra} onChange={(e) => setExtra(e.target.value)} placeholder="Add a domain, e.g. rival.com" className="h-8 min-w-0 flex-1 rounded-md border bg-background px-2 text-sm" aria-label="Add a competitor domain" />
+                  <Input value={extra} onChange={(e) => setExtra(e.target.value)} placeholder="Add a domain, e.g. rival.com" className="min-w-[12rem] flex-1" aria-label="Add a competitor domain" />
                   <Button
-                    size="sm"
                     variant="outline"
                     onClick={() => {
                       const d = normalizeDomain(extra);
-                      if (!d) return setError(`"${extra}" is not a domain`);
+                      if (!d) return setError(`"${extra}" isn't a website address. Type one like rival.com.`);
                       setPicked((p) => (p.includes(d) ? p : [...p, d]));
                       setExtra("");
                     }}
@@ -316,19 +384,23 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, 
                   >
                     Add
                   </Button>
-                  {dirty && picked.length > 0 && <span className="text-xs text-amber-700">Not saved yet</span>}
-                  <Button size="sm" onClick={() => void save()} disabled={!dirty}>
+                  {dirty && picked.length > 0 && <span className="text-xs text-warning">Not saved yet</span>}
+                  <Button onClick={() => void save()} disabled={!dirty}>
                     Save competitors
                   </Button>
                 </div>
-                {error && <p className="mt-1 text-xs text-rose-600">{error}</p>}
-              </Section>
+                {error && (
+                  <Note tone="bad" className="mt-2">
+                    {error}
+                  </Note>
+                )}
+              </SheetPart>
 
-              <Section title="Google Maps competitors (business profile)">
+              <SheetPart title="Google Maps competitors (business profile)">
                 <MapCompetitorsSection project={project} keyword={keyword} open={open} />
-              </Section>
+              </SheetPart>
 
-              <Section title="You vs the chosen competitors">
+              <SheetPart title="You vs the chosen competitors">
                 {!chosen.length ? (
                   <p className="text-xs text-muted-foreground">Choose competitors above to follow their positions here.</p>
                 ) : !points ? (
@@ -336,84 +408,66 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, 
                 ) : !points.length ? (
                   <p className="text-xs text-muted-foreground">No stored checks in the last 90 days.</p>
                 ) : (
-                  <div className="overflow-x-auto rounded-md border">
-                    <table className="w-full text-xs">
-                      <thead className="bg-muted/40 text-muted-foreground">
-                        <tr>
-                          <th className="px-2 py-1.5 text-left font-medium">Checked</th>
-                          {[own, ...chosen.map((c) => c.domain)].filter(Boolean).map((d) => (
-                            <th key={d} className="max-w-[8rem] truncate px-2 py-1.5 text-right font-medium" title={d}>
-                              {d === own ? "You" : d}
-                            </th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {[...points].reverse().slice(0, 30).map((pt) => (
-                          <tr key={pt.checkedAt} className="border-t">
-                            <td className="whitespace-nowrap px-2 py-1">{fmtDate(pt.checkedAt)}</td>
-                            {[own, ...chosen.map((c) => c.domain)].filter(Boolean).map((d) => (
-                              <td key={d} className={cn("px-2 py-1 text-right tabular-nums", d === own && "font-semibold")}>
-                                {posText(pt.positions[d as string], pt.depth)}
-                              </td>
-                            ))}
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                  <PositionsTable own={own} domains={[own, ...chosen.map((c) => c.domain)].filter(Boolean) as string[]} points={points} />
                 )}
-              </Section>
+              </SheetPart>
             </>
           )}
 
           {tab === "ittakes" && (
-            <Section title="What it takes">
+            <SheetPart title="What it takes">
               <WhatItTakesPanel project={project} keyword={keyword} check={check} />
-            </Section>
+            </SheetPart>
           )}
 
           {tab === "gap" && (
-            <Section title="Backlink gap">
+            <SheetPart title="Backlink gap">
               <BacklinkGapPanel project={project} keyword={keyword} check={check} />
-            </Section>
+            </SheetPart>
           )}
 
           {tab === "changes" && keyword.pageUrl && (
-            <Section title="Page changes">
+            <SheetPart title="Page changes">
               <PageChangesCard projectId={project.id} pageUrl={keyword.pageUrl} keyword={keyword.query} />
-            </Section>
+            </SheetPart>
           )}
 
           {tab === "checks" && (
             <>
-              <Section title="How often this keyword is checked">
-                <label className="flex flex-wrap items-center gap-2 text-sm">
-                  <select value={keyword.schedule?.cadence ?? "client"} onChange={(e) => void setCadence(e.target.value)} className="h-8 rounded-md border bg-background px-2" aria-label="How often this keyword is checked">
+              <SheetPart title="How often this keyword is checked">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Select size="sm" value={keyword.schedule?.cadence ?? "client"} onChange={(e) => void setCadence(e.target.value)} aria-label="How often this keyword is checked">
                     <option value="client">Same as the client ({CADENCE_LABEL[project.rankSchedule?.cadence ?? "off"]})</option>
                     {(["daily", "weekly", "biweekly", "monthly", "off"] as const).map((c) => (
                       <option key={c} value={c}>
                         {CADENCE_LABEL[c]}
                       </option>
                     ))}
-                  </select>
-                  {!keyword.location && (
-                    <button type="button" className="text-xs text-amber-700 underline" onClick={() => setTab("overview")}>
-                      No location set: it can't be checked on Google. Set one on Overview.
-                    </button>
-                  )}
-                </label>
-              </Section>
-              <Section title="This keyword's Google checks">
+                  </Select>
+                </div>
+                {!keyword.location && (
+                  <Note
+                    tone="warning"
+                    actions={
+                      <Button size="sm" variant="outline" onClick={() => setTab("overview")}>
+                        Set a location
+                      </Button>
+                    }
+                  >
+                    No location set: it can't be checked on Google.
+                  </Note>
+                )}
+              </SheetPart>
+              <SheetPart title="This keyword's Google checks">
                 {kwRows.length === 0 ? (
                   <p className="text-xs text-muted-foreground">No check of this keyword is stored in this browser yet. Run one from SERP Explorer → Check now.</p>
                 ) : (
                   <HistoryGroups rows={kwRows} search="" onOpenCheck={setSnap} onRan={() => {}} />
                 )}
-                <button type="button" className="mt-2 text-xs underline" onClick={() => { onOpenChange(false); setView("serp"); }}>
+                <Button type="button" variant="link" size="sm" className="h-auto p-0" onClick={() => { onOpenChange(false); setView("serp"); }}>
                   Open SERP Explorer
-                </button>
-              </Section>
+                </Button>
+              </SheetPart>
             </>
           )}
         </div>
