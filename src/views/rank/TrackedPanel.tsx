@@ -844,7 +844,7 @@ export function TrackedPanel({ projectId, onOpenSetup }: { projectId: string; on
             </Button>
           ) : (
             !def && (
-              <Button size="sm" variant="outline" className="bg-background" onClick={() => (setView("client"), setScreenTab("location"))}>
+              <Button size="sm" variant="outline" className="bg-background" onClick={() => setView("client") && setScreenTab("location")}>
                 Set the client's keyword location
               </Button>
             )

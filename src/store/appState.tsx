@@ -58,7 +58,8 @@ interface AppStateContextValue {
   compareSnapshotId: string | null;
   navPayload: NavPayload | null;
   setProjectId: (id: string) => void;
-  setView: (view: ViewKey, payload?: NavPayload) => void;
+  /** False when a dirty form kept the screen (its guard said no): a tab set right after must not be set then. */
+  setView: (view: ViewKey, payload?: NavPayload) => boolean;
   /**
    * Register a veto over leaving the current view.
    *
@@ -389,13 +390,14 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       .catch(() => {});
   }, []);
 
-  const setView = React.useCallback((next: ViewKey, payload?: NavPayload) => {
-    if (navGuardRef.current && navGuardRef.current() === false) return;
+  const setView = React.useCallback((next: ViewKey, payload?: NavPayload): boolean => {
+    if (navGuardRef.current && navGuardRef.current() === false) return false;
     navRef.current = payload ?? null;
     stepPayload.current = replayable(payload);
     if (next !== viewRef.current) setScreenTabState(null);
     setViewState(next);
     forceNav((n) => n + 1);
+    return true;
   }, []);
 
   const openPageKeywords = React.useCallback((page: string) => {

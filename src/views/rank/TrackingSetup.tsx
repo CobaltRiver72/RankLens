@@ -386,7 +386,7 @@ export function TrackingSetup({ projectId, onChanged }: { projectId: string; onC
           <span>
             {cfg.size} × {cfg.size} grid, {cfg.spacingMiles} mile{cfg.spacingMiles === 1 ? "" : "s"} apart ({gridSpanMiles(cfg)} × {gridSpanMiles(cfg)} miles around the shop): <strong className="text-foreground">{money(perScan)}</strong> a keyword a scan.
           </span>
-          <button type="button" className="underline" onClick={() => (setView("local"), setScreenTab("grid"))}>
+          <button type="button" className="underline" onClick={() => setView("local") && setScreenTab("grid")}>
             Size and the maps: Local → Map grid
           </button>
           <InfoNote id="info-grid">One Google Maps check from every point of a square around the shop's pin, so you see where the shop ranks across the area, point by point.</InfoNote>
@@ -394,7 +394,7 @@ export function TrackingSetup({ projectId, onChanged }: { projectId: string; onC
         {!home && (
           <div className="flex flex-wrap items-center gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
             The grid is centered on the shop's confirmed pin, and it isn't confirmed yet: nothing can be scanned.
-            <Button size="sm" variant="outline" onClick={() => (setView("client"), setScreenTab("location"))}>
+            <Button size="sm" variant="outline" onClick={() => setView("client") && setScreenTab("location")}>
               Open Client → Location
             </Button>
           </div>
@@ -508,7 +508,8 @@ export function TrackingSetup({ projectId, onChanged }: { projectId: string; onC
       </Block>
 
       {/* ---- Footer: unsaved, the monthly total before → after, save ---- */}
-      <div className="sticky bottom-0 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-b-xl border-t bg-card/95 px-4 py-3 backdrop-blur sm:px-5">
+      {/* On a phone the bar stays put only while there is something to save: otherwise it would cover a quarter of the screen. */}
+      <div className={cn("bottom-0 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-b-xl border-t bg-card/95 px-4 py-3 backdrop-blur sm:sticky sm:px-5", dirty && "sticky")}>
         {dirty ? (
           <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900 dark:bg-amber-500/20 dark:text-amber-200">Unsaved changes</span>
         ) : (

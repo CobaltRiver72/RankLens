@@ -530,7 +530,7 @@ Set a client's map grid (size 5/7/9, miles between points, zoom) and which keywo
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
-| `schedule` | object[] |  | Keywords and how often each is scanned; "off" takes a keyword off. Keywords not named keep their cadence. Each: `keyword` (string), `cadence` (`weekly` \| `biweekly` \| `monthly` \| `off`). |
+| `schedule` | { keyword: string, cadence: `weekly` \| `biweekly` \| `monthly` \| `off` }[] |  | Keywords and how often each is scanned; "off" takes a keyword off. Keywords not named keep their cadence. |
 | `weekly` | string[] |  | The old way: the keywords to scan every week, replacing the whole schedule; [] switches every scan off. Omit to leave as is. |
 | `size` | `5` \| `7` \| `9` |  |  |
 | `spacing` | number |  |  |

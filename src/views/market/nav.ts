@@ -20,12 +20,10 @@ export interface MarketNav {
 export function useMarketNav(): MarketNav {
   const { setView, setScreenTab } = useAppState();
   const toAi = (tab: "prompts" | "keywords" | "sources" | "settings") => {
-    setView("ai");
-    setScreenTab(tab, { quiet: true });
+    if (setView("ai")) setScreenTab(tab, { quiet: true });
   };
   const toGrid = () => {
-    setView("local");
-    setScreenTab("grid", { quiet: true });
+    if (setView("local")) setScreenTab("grid", { quiet: true });
   };
   return {
     openProof: (p) => {
@@ -40,13 +38,11 @@ export function useMarketNav(): MarketNav {
       else if (kind === "none") return;
       // rankSchedule, mapsSchedule and volumes are all on the SERP Tracker's Tracking setup tab.
       else {
-        setView("ranktracker");
-        setScreenTab("setup", { quiet: true });
+        if (setView("ranktracker")) setScreenTab("setup", { quiet: true });
       }
     },
     toCompetitors: (tab) => {
-      setView("competitors");
-      if (tab) setScreenTab(tab, { quiet: true });
+      if (setView("competitors") && tab) setScreenTab(tab, { quiet: true });
     },
     toAiSources: () => toAi("sources"),
     toLinkPlan: () => setView("linkplan"),
