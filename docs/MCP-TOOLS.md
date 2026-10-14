@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 245 tools: 226 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 247 tools: 228 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -2147,13 +2147,14 @@ Read-only. For the newest cycle: per platform, in how many answers the client wa
 
 ### `ai_answer`
 
-Read-only. One prompt on one platform: every run for the newest cycles with the answer text, whether the client was named, at what rank, cited or not, which competitors were named, the sources, the model and where it was asked from, and the provider's check link. Platform ids: chatgpt, gemini, ai_overview, ai_mode, copilot (and claude, perplexity when on).
+Read-only. One prompt on one platform: every run for the newest cycles with the answer text, whether the client was named, at what rank, cited or not, which competitors were named, the sources, the model and where it was asked from, and the provider's check link. Platform ids: chatgpt, gemini, ai_overview, ai_mode, copilot (and claude, perplexity when on). It also reads a KEYWORD run (the keyword exactly as typed, asked of a platform): pass keyword: true and the keyword as `prompt` (or its id, which starts 'kw:'). Google's AI Overview on a keyword is read from the Google check, not run: see ai_keyword_visibility.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
-| `prompt` | string | yes | The prompt's id (from ai_prompts) or its exact text. |
+| `prompt` | string | yes | The prompt's id (from ai_prompts) or its exact text; with keyword: true, the tracked keyword. |
 | `platform` | string | yes |  |
+| `keyword` | boolean |  | true: `prompt` is a tracked keyword (a keyword run), not a saved prompt. |
 
 ### `ai_sources`
 
@@ -2198,9 +2199,28 @@ Switching ON spends money from then on (weekly or monthly runs), so it is a dry 
 | `apiPromptLimit` | integer |  |  |
 | `mentions` | boolean |  | Monthly LLM Mentions discovery (about $0.62 a month). Switching it ON costs money: confirm. |
 | `sentiment` | boolean |  | Read the sentiment of each sentence that names the client (about $0.001 each). Switching it ON costs money: confirm. |
+| `keywords` | boolean |  | Ask each tracked keyword, exactly as typed, of AI Mode and the chat assistants (its own cost per keyword per platform; independent of `on`). Switching it ON costs money: confirm. Google's AI Overview on each keyword is read from the Google check for free whether or not this is on. |
+| `keywordPlatforms` | string[] |  | Which platforms the keywords go to: any of ai_mode, chatgpt, gemini, copilot, claude, perplexity (default all six; claude and perplexity wait for run_ai_pilot). |
 | `samples` | object |  | Answers collected per prompt each cycle, by platform, e.g. { "chatgpt": 3 } (1-5; more samples = a steadier number and a higher cost: confirm when tracking is ON). Platforms not named keep theirs. |
 | `confirm` | boolean |  |  |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `ai_keyword_visibility`
+
+Read-only. Each tracked keyword exactly as typed ("ppf naples"), across the places that answer it: Google's AI Overview on that search (read from the Google check: free, no run), AI Mode and the chat assistants (ChatGPT, Gemini, Copilot, Claude, Perplexity: the keyword switch, off until the user turns it on). Per keyword and platform: named or not, the position among the businesses named, whether the client's site is cited, when. 'named on 3 of 5' counts the platforms read, never a bare percentage. A keyword that names the client is a brand check and is not counted. googleAiOverview says 'shown', 'none' (Google showed no AI Overview on that search) or 'unread' (shown, but it loads late and the check did not read it); checks made before the box was kept say nothing. Different from ai_visibility, which is about the saved prompts (questions).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+
+### `run_ai_keyword_check`
+
+Costs money (DataForSEO, and the model providers for Claude and Perplexity): a dry run until confirm: true, so always call it first without confirm, show the user the number of runs and the cost, and run it only on their yes. Needs the client's keyword switch ON (set_ai_tracking with keywords: true, after the user's yes). A new cycle: every tracked keyword exactly as typed on every keyword platform. Answers arrive within minutes to an hour; read them with ai_keyword_visibility. The server's daily AI spend limit still applies. Google's AI Overview is not run here: it comes free with each Google check.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `confirm` | boolean |  | true: send the runs. Omit: only say what it would cost. |
 
 ### `ai_discovery`
 

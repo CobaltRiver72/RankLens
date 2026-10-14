@@ -154,8 +154,10 @@ const call = async (method, url) => {
 {
   const out = [];
   const base = { projectOf: async (id) => ({ ...project, id }), passRateLimit: (fn) => fn(), envelope: (p) => ({ ok: true, schemaVersion: 1, client: { id: p.id, name: p.name, domain: p.domain }, asOf: new Date(NOW).toISOString() }) };
-  const { routes } = createV1Market({ base, overview: async () => mo, sendJson: (res, status, body) => out.push({ status, body }) });
-  assert.equal(routes.length, 1);
+  const { routes: all } = createV1Market({ base, overview: async () => mo, sendJson: (res, status, body) => out.push({ status, body }) });
+  // Two reads now: the overview and the competitor map (MARKET-PLAN-2 part 1).
+  assert.equal(all.length, 2);
+  const routes = [all.find((r) => r.path.exec("/api/v1/clients/sfsc/market"))];
   assert.equal(routes[0].scope, "read");
   const m = routes[0].path.exec("/api/v1/clients/sfsc/market");
   assert.ok(m && routes[0].path.exec("/api/v1/clients/sfsc/market/x") === null);

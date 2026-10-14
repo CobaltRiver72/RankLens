@@ -87,7 +87,6 @@ export function readClient(markets: readonly ClientMarketIn[], o: { own: string 
 // --- one competitor, one place, one market ----------------------------------------------------------------------------------------
 
 type Rate = { named: number; of: number } | undefined;
-const rateOf = (r: Rate) => (r && r.of > 0 ? r.named / r.of : 0);
 
 /** Is the competitor present in this place of this market, and does it beat the client there (null: the client is not measured there). */
 function compare(place: FootPlace, rival: MarketReading, client: ClientReading | undefined): { present: boolean; beats: boolean | null } {

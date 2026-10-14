@@ -31,7 +31,7 @@ const call = async (name, args) => {
 };
 
 {
-  assert.deepEqual([...tools.keys()].sort(), ["market_fleet", "market_overview"]);
+  assert.deepEqual([...tools.keys()].sort(), ["competitor_map", "market_fleet", "market_overview"]);
   for (const [name, t] of tools) {
     const shape = t.def.inputSchema ?? {};
     assert.ok(!("dryRun" in shape) && !("confirm" in shape), `${name} is read-only: nothing to confirm`);
@@ -45,7 +45,7 @@ const call = async (name, args) => {
   assert.equal(r.error, false);
   assert.equal(r.body.project.id, "sfsc");
   assert.equal(r.body.markets.length, FIXTURE.markets.length);
-  assert.equal(r.body.coverage.length, 6);
+  assert.equal(r.body.coverage.length, 7, "six places (AI · keyword included) and demand");
   assert.ok(r.body.competitors.length > 0 && r.body.moves.length > 0 && r.body.causes.length > 0);
   assert.equal(r.body.timeline, undefined, "the timeline is long: only when asked for");
   assert.ok(r.body.notes.length > 0);

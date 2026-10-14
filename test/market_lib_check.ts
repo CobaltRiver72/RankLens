@@ -151,7 +151,7 @@ const SFSC_PROJECT = { id: "sfsc", name: "SFSC", domain: "sfsc.example", names: 
     volumes: { read: 0, lastAt: null },
   });
   const by = Object.fromEntries(rows.map((r) => [r.place, r]));
-  assert.deepEqual(rows.map((r) => r.place), ["organic", "mapPack", "grid", "ai", "aiOverview", "demand"]);
+  assert.deepEqual(rows.map((r) => r.place), ["organic", "mapPack", "grid", "ai", "aiKeyword", "aiOverview", "demand"]);
   assert.equal(by.organic.state, "measured");
   assert.equal(by.organic.switch, null, "already on: no switch");
   assert.equal(by.organic.costPerMonthUsd, null);
@@ -166,7 +166,7 @@ const SFSC_PROJECT = { id: "sfsc", name: "SFSC", domain: "sfsc.example", names: 
     assert.ok(by[p].switch?.tool, `${p}: names the tool`);
   }
   assert.ok(switchOnTotalUsd(rows) > 0);
-  const onRows = coverageRows({ project: { ...SFSC_PROJECT, mapsSchedule: { on: true }, mapGrid: { weekly: ["ppf naples"] }, aiTracking: { on: true }, keywordVolumes: { on: true } }, keywords: KEYWORDS, aiPrompts: [], organic: { read: 3, lastAt: NOW }, maps: { read: 3, lastAt: NOW }, grid: { read: 1, lastAt: NOW }, ai: { answers: 90, cycles: 3, lastAt: NOW, aoAnswers: 10, aoLastAt: NOW }, volumes: { read: 3, lastAt: NOW } });
+  const onRows = coverageRows({ project: { ...SFSC_PROJECT, mapsSchedule: { on: true }, mapGrid: { weekly: ["ppf naples"] }, aiTracking: { on: true, keywords: true }, keywordVolumes: { on: true } }, keywords: KEYWORDS, aiPrompts: [], organic: { read: 3, lastAt: NOW }, maps: { read: 3, lastAt: NOW }, grid: { read: 1, lastAt: NOW }, ai: { answers: 90, cycles: 3, lastAt: NOW, aoAnswers: 10, aoLastAt: NOW }, aiKeyword: { answers: 40, paid: 30, overviews: 10, cycles: 3, lastAt: NOW }, volumes: { read: 3, lastAt: NOW } });
   assert.ok(onRows.every((r) => r.state === "measured" && r.costPerMonthUsd == null), "everything on and read: measured, nothing to switch");
   ok("coverage: map pack, grid and demand off with their cost and tool; AI one reading is partial; everything on is measured");
 }
@@ -397,7 +397,7 @@ const run = (id: string, promptId: string, platform: any, mentioned: boolean, na
   assert.equal(svc.won, 1);
   assert.equal(svc.gainedThisWeek, 1, "ceramic Naples went from close to won this week");
   assert.equal(row.services.find((s) => s.service === "PPF")!.lostThisWeek, 0);
-  assert.deepEqual(row.coverage, { measured: 1, partial: 1, off: 3 }, "organic measured; AI partial; map pack, grid and AI Overview off");
+  assert.deepEqual(row.coverage, { measured: 1, partial: 1, off: 4 }, "organic measured; AI partial; map pack, grid, AI keyword and AI Overview off");
   ok("overview on SFSC's state: map pack and grid 'off' not 0, AI partial with its sample, chosen-but-not-ranking flagged per place, the AI-sources cause says 0 of 6, the fleet counts a market won this week");
 }
 
