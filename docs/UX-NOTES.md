@@ -49,3 +49,20 @@ Ideas and friction found while using RankLens. Not built yet unless marked. Newe
 - Tracking settings are spread over SERP Tracker (Google, map pack, Local Finder, volumes, screenshots), Local → Map grid (grid
   scans), AI Visibility (questions, keyword runs) and Market (reads all of them). Plan them as one: what each client tracks,
   where it is switched on, what it costs in total. The SERP Tracker "Tracking setup" tab is the first step.
+
+## 2026-10-14 (Kalraj's decisions on volumes and screenshots)
+
+### Keyword volumes: a one-time check that lives in SERP Explorer, not a monthly switch
+- Volume barely changes, so it is **checked once**, and **rechecked only when Kalraj asks**. Nothing refreshes it every month.
+- **All the sources side by side:** Ahrefs, Semrush, Mangools, DataForSEO and Search Console (impressions) for the same keyword
+  (this replaces item C above).
+- **It belongs in SERP Explorer** (looking things up), not SERP Tracker (what is tracked over time). SERP Tracker reads the
+  numbers from Explorer whenever it shows them.
+- **Until built:** leave SERP Tracker's monthly "Keyword volumes" switch off. Build later.
+
+### Report screenshots: a first picture, then pictures of wins only
+- **No schedule:** no daily, weekly, every-2-weeks or monthly picture set.
+- **A first picture** of each keyword when it is added (the "before"). Already built.
+- **A picture whenever a ranking improves** (a gain worth showing in the report, e.g. a better Google position, into the 3-pack,
+  up on Google Maps), never when it drops.
+- **Until built:** leave the monthly set off.
