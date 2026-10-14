@@ -15,17 +15,28 @@
 
 import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { Megaphone, Plus, Trash2, Check, Loader2, Archive } from "lucide-react";
+import { Megaphone, Plus, Trash2, Check, Loader2, Archive, X } from "lucide-react";
 import { db } from "@/lib/db";
 import { useAppState } from "@/store/appState";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
-import { FillView } from "@/components/ViewContainer";
+import { Card } from "@/components/ui/card";
+import { Chip } from "@/components/ui/chip";
+import { ConfirmCost } from "@/components/ui/confirm-cost";
+import { Field, Select } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { Note } from "@/components/ui/note";
+import { PhoneCards } from "@/components/ui/phone-cards";
+import { TableFrame } from "@/components/ui/table-frame";
+import { ScrollView } from "@/components/ViewContainer";
 import { cn } from "@/lib/utils";
 import { Segmented } from "@/components/ui/segmented";
 import { ClaudeBadge, EvidenceLine } from "@/components/Provenance";
 import { useFocusRecord } from "@/lib/recordNav";
+import { useMediaQuery } from "@/lib/useMediaQuery";
+import { TABLE_MEDIA } from "@/lib/ui/sizes";
+import { fmtDate } from "@/lib/ui/format";
 import { AREA_LABEL, WORK_KINDS, WORK_KIND_BY_KEY, kindLabel, type WorkItem, type WorkStatus } from "@/lib/work/types";
 import { horizonMonths, monthKey, monthLabel, updateWork } from "@/lib/work/store";
 import {
@@ -44,7 +55,7 @@ import {
 } from "@/lib/work/playbook";
 
 /** Click order: planned -> doing -> done, and there it stops. Dropped is a
- *  right-click alternative rather than part of the cycle, so a stray extra
+ *  separate "Drop" control rather than part of the cycle, so a stray extra
  *  click on a finished cell cannot silently mark work abandoned.
  *
  *  Done does not cycle back either. It used to go to planned, which erased the
@@ -58,15 +69,70 @@ const NEXT: Record<WorkStatus, WorkStatus> = {
   dropped: "planned",
 };
 
+/** The word a cell shows: a state is never colour alone. */
+const STATUS_WORD: Record<WorkStatus, string> = { planned: "Planned", doing: "Doing", done: "Done", dropped: "Dropped" };
+
 const CELL: Record<WorkStatus, string> = {
-  planned: "bg-muted/50 text-muted-foreground hover:bg-accent",
-  doing: "bg-amber-200 text-amber-950 hover:bg-amber-300 dark:bg-amber-900/70 dark:text-amber-100",
-  done: "bg-emerald-500 text-white hover:bg-emerald-600 dark:bg-emerald-700",
-  dropped: "bg-card text-muted-foreground/50 line-through hover:bg-accent",
+  planned: "bg-muted text-muted-foreground hover:bg-accent",
+  doing: "bg-warning-soft text-warning hover:brightness-95",
+  done: "bg-good-soft text-good",
+  dropped: "bg-card text-muted-foreground line-through hover:bg-accent",
 };
+
+/**
+ * One step of one client: the state in words (click it to move it on) and a Drop control. Used by the grid and by the phone cards,
+ * so the two behave the same. A finished step stays finished here (reopen it from the client's Work Plan).
+ */
+function StatusCell({ item, client }: { item: WorkItem; client: string }) {
+  const done = item.status === "done";
+  const next = NEXT[item.status];
+  const advance = () => {
+    if (!done) void updateWork(item.id, { status: next });
+  };
+  return (
+    <div className="flex items-center gap-1">
+      <button
+        type="button"
+        onClick={advance}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          // Dropping finished work would erase its date the same way.
+          if (!done) void updateWork(item.id, { status: "dropped" });
+        }}
+        aria-label={done ? `${client}: ${item.title}, done` : `${client}: ${item.title}, ${STATUS_WORD[item.status].toLowerCase()}. Mark it ${STATUS_WORD[next].toLowerCase()}`}
+        title={
+          done
+            ? `${item.title} — done on ${item.doneOn ? fmtDate(item.doneOn) : "an unrecorded date"}\nTo reopen it, use this client's Work Plan (Log tab)`
+            : `${item.title} — ${STATUS_WORD[item.status].toLowerCase()}\nClick to mark it ${STATUS_WORD[next].toLowerCase()}`
+        }
+        className={cn(
+          "h-8 min-w-0 flex-1 rounded-md px-2 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          CELL[item.status],
+          done && "cursor-default",
+        )}
+      >
+        {done ? "✓ Done" : STATUS_WORD[item.status]}
+      </button>
+      {!done && item.status !== "dropped" && (
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost"
+          className="h-8 w-7 shrink-0 px-0"
+          aria-label={`Drop ${item.title} for ${client}`}
+          title="Drop this step for this client"
+          onClick={() => void updateWork(item.id, { status: "dropped" })}
+        >
+          <X />
+        </Button>
+      )}
+    </div>
+  );
+}
 
 export function Campaigns() {
   const { setView, setProjectId } = useAppState();
+  const wide = useMediaQuery(TABLE_MEDIA);
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
   const [month, setMonth] = React.useState(monthKey(new Date()));
   const [busy, setBusy] = React.useState(false);
@@ -136,7 +202,7 @@ export function Campaigns() {
 
   if (playbooks.length === 0) {
     return (
-      <FillView>
+      <ScrollView>
         <PageHeader title="Campaigns" subtitle="One playbook, applied across every client" />
         <EmptyState
           icon={Megaphone}
@@ -144,12 +210,30 @@ export function Campaigns() {
           description="A playbook is the set of things you do for every client this month. Define it once, apply it to all of them, then watch one grid instead of 34 lists."
           action={<Button onClick={() => void seed()}>Start from this month's plan</Button>}
         />
-      </FillView>
+      </ScrollView>
     );
   }
 
+  // The clients the grid lists, and how many steps are still open under each step.
+  const shownProjects = grid ? projects.filter((proj) => grid.has(proj.id) || whoShown === "all") : [];
+  const stillToDo = steps.map((s) => {
+    let outstanding = 0;
+    let present = 0;
+    for (const row of grid?.values() ?? []) {
+      const it = row.get(s.key);
+      if (it) present += 1;
+      if (it && it.status !== "done" && it.status !== "dropped") outstanding += 1;
+    }
+    return { step: s, outstanding, present };
+  });
+  const stepName = (s: (typeof steps)[number]) => s.title || kindLabel(s.kind);
+  const openWorkPlan = (id: string) => {
+    setProjectId(id);
+    setView("workplan");
+  };
+
   return (
-    <FillView>
+    <ScrollView>
       <PageHeader
         title="Campaigns"
         subtitle={selected ? `${steps.length} steps · ${projects.length} clients` : undefined}
@@ -159,7 +243,7 @@ export function Campaigns() {
               {editing ? "Done editing" : "Edit steps"}
             </Button>
             <Button onClick={() => void doApply()} disabled={busy || !selected}>
-              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
+              {busy ? <Loader2 className="animate-spin" /> : <Check />}
               Apply to all {projects.length}
             </Button>
           </>
@@ -167,302 +251,240 @@ export function Campaigns() {
       />
 
       <div className="flex flex-wrap items-end gap-3">
-        <div className="flex min-w-0 max-w-full flex-col gap-1">
-          <label htmlFor="cp-pb" className="text-xs font-medium text-muted-foreground">
-            Playbook
-          </label>
-          <select
-            id="cp-pb"
-            value={selected?.id ?? ""}
-            onChange={(e) => setSelectedId(e.target.value)}
-            className="h-9 min-w-[min(18rem,100%)] rounded-md border bg-background px-2 text-sm"
-          >
+        <Field label="Playbook" className="max-w-full">
+          <Select value={selected?.id ?? ""} onChange={(e) => setSelectedId(e.target.value)} className="min-w-[min(18rem,100%)]">
             {playbooks.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
-                {p.createdBy === "claude" ? " · by Claude" : ""}
               </option>
             ))}
-          </select>
-        </div>
+          </Select>
+        </Field>
         {selected && (selected.createdBy === "claude" || selected.updatedBy === "claude") && (
           <div className="flex h-9 flex-col justify-center">
             <ClaudeBadge row={selected} />
             <EvidenceLine evidence={selected.evidence} />
           </div>
         )}
-        <div className="flex min-w-0 max-w-full flex-col gap-1">
-          <label htmlFor="cp-month" className="text-xs font-medium text-muted-foreground">
-            Month
-          </label>
-          <select
-            id="cp-month"
+        <Field label="Month" className="max-w-full">
+          <Select
             value={month}
             onChange={(e) => {
               setMonth(e.target.value);
               setApplied(null);
             }}
-            className="h-9 rounded-md border bg-background px-2 text-sm"
           >
             {months.map((m) => (
               <option key={m} value={m}>
                 {monthLabel(m)}
               </option>
             ))}
-          </select>
-        </div>
+          </Select>
+        </Field>
         <Button variant="outline" onClick={() => void seed()} disabled={seeding}>
-          <Plus className="h-4 w-4" /> New playbook
+          <Plus /> New playbook
         </Button>
       </div>
 
-      {grid && grid.size > 0 && (
-        <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
-          <Segmented
-            size="sm"
-            label="Clients shown"
-            value={whoShown}
-            onChange={setWhoShown}
-            options={[
-              { value: "applied", label: `Applied to (${grid.size})` },
-              { value: "all", label: `All clients (${projects.length})` },
-            ]}
-          />
-          <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block h-3 w-5 rounded border border-dashed border-muted-foreground/50 bg-[repeating-linear-gradient(135deg,transparent,transparent_3px,hsl(var(--muted))_3px,hsl(var(--muted))_5px)]" /> not applied
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block h-3 w-5 rounded border bg-muted/50" /> planned
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block h-3 w-5 rounded bg-amber-200 dark:bg-amber-900/70" /> doing
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block h-3 w-5 rounded bg-emerald-500" /> done
-          </span>
-        </div>
-      )}
-      {applied && <p className="text-xs text-muted-foreground">{applied}</p>}
+      {applied && <Note tone="good">{applied}</Note>}
       <p className="text-xs text-muted-foreground">
-        Applying only creates what is missing — it never resets a step you have already finished, so it is safe to
-        press again any time. That is the recurrence mechanism: no timer to trust.
+        Applying only adds what is missing. It never resets a step you have already finished, so it is safe to press again any time.
       </p>
 
       {editing && selected && <StepEditor playbook={selected} />}
 
-      {!grid || grid.size === 0 ? (
-        <EmptyState
-          icon={Megaphone}
-          title={`Nothing applied for ${monthLabel(month)}`}
-          description={`Press "Apply to all ${projects.length}" to create this playbook's steps for every client.`}
+      {grid && grid.size > 0 && (
+        <Segmented
+          size="sm"
+          label="Clients shown"
+          value={whoShown}
+          onChange={setWhoShown}
+          options={[
+            { value: "applied", label: `Applied to (${grid.size})` },
+            { value: "all", label: `All clients (${projects.length})` },
+          ]}
         />
-      ) : (
-        <div className="min-h-0 flex-1 overflow-auto rounded-lg border scrollbar-thin">
-          <table className="w-full border-collapse text-sm">
-            <thead className="sticky top-0 z-10 bg-muted">
-              <tr>
-                <th className="sticky left-0 z-20 border-b border-r bg-muted px-3 py-2 text-left text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-                  Client
-                </th>
-                {steps.map((s) => (
-                  <th
-                    key={s.key}
-                    className="border-b border-r px-2 py-2 text-left text-[11px] font-medium text-muted-foreground"
-                    title={`${AREA_LABEL[WORK_KIND_BY_KEY.get(s.kind)?.area ?? "onpage"]} · ${kindLabel(s.kind)}`}
-                  >
-                    <span className="block max-w-[7.5rem] leading-tight">{s.title || kindLabel(s.kind)}</span>
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {projects.map((proj) => {
-                const row = grid.get(proj.id);
-                if (!row && whoShown === "applied") return null;
-                return (
-                  <tr key={proj.id} className="hover:bg-accent/30">
-                    <td className="sticky left-0 z-10 border-b border-r bg-card px-3 py-1.5">
-                      <button
-                        onClick={() => {
-                          setProjectId(proj.id);
-                          setView("workplan");
-                        }}
-                        className="max-w-[13rem] truncate text-left text-sm hover:underline"
-                        title={`Open ${proj.name}'s work plan`}
-                      >
-                        {proj.name}
-                      </button>
-                    </td>
-                    {steps.map((s) => {
-                      const item = row?.get(s.key);
-                      if (!item)
+      )}
+
+      {grid === undefined || grid.size === 0 ? (
+        <TableFrame
+          rows={0}
+          loading={grid === undefined}
+          empty={{
+            icon: Megaphone,
+            title: `Nothing applied for ${monthLabel(month)}`,
+            description: `Press "Apply to all ${projects.length}" to create this playbook's steps for every client.`,
+          }}
+        >
+          {null}
+        </TableFrame>
+      ) : wide ? (
+        // A matrix (docs §3, case 2): it may scroll sideways inside its own box, the first column stays, only the header sticks.
+        <TableFrame rows={shownProjects.length + 1} density="compact">
+          <div className="h-full overflow-auto rounded-xl border bg-card shadow-soft scrollbar-thin">
+            <table className="w-full border-collapse text-sm">
+              <thead className="sticky top-0 z-10 bg-muted">
+                <tr>
+                  <th className="sticky left-0 z-20 min-w-[12rem] border-b border-r bg-muted px-3 py-2 text-left text-xs font-medium text-muted-foreground">Client</th>
+                  {steps.map((s) => (
+                    <th
+                      key={s.key}
+                      className="min-w-[7.5rem] border-b border-r px-2 py-2 text-left text-xs font-medium text-muted-foreground"
+                      title={`${AREA_LABEL[WORK_KIND_BY_KEY.get(s.kind)?.area ?? "onpage"]} · ${kindLabel(s.kind)}`}
+                    >
+                      <span className="block max-w-[9rem] leading-tight">{stepName(s)}</span>
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {shownProjects.map((proj) => {
+                  const row = grid.get(proj.id);
+                  return (
+                    <tr key={proj.id} className="h-11 hover:bg-accent/30">
+                      <td className="sticky left-0 z-10 border-b border-r bg-card px-3">
+                        <button onClick={() => openWorkPlan(proj.id)} className="max-w-[14rem] truncate text-left text-sm hover:underline" title={`Open ${proj.name}'s Work Plan`}>
+                          {proj.name}
+                        </button>
+                      </td>
+                      {steps.map((s) => {
+                        const item = row?.get(s.key);
                         return (
-                          <td key={s.key} className="border-b border-r p-1">
-                            <span
-                              className="flex h-6 items-center justify-center rounded border border-dashed border-muted-foreground/40 bg-[repeating-linear-gradient(135deg,transparent,transparent_3px,hsl(var(--muted))_3px,hsl(var(--muted))_5px)] text-[10px] text-muted-foreground"
-                              title={`Not applied: ${proj.name} has no "${s.title || kindLabel(s.kind)}" item for ${monthLabel(month)}. Press "Apply" to create it.`}
-                            >
-                              –
-                            </span>
+                          <td key={s.key} className="border-b border-r px-2">
+                            {item ? (
+                              <StatusCell item={item} client={proj.name} />
+                            ) : (
+                              <span
+                                className="block text-center text-[11px] text-muted-foreground"
+                                title={`Not applied: ${proj.name} has no "${stepName(s)}" item for ${monthLabel(month)}. Press "Apply" to create it.`}
+                              >
+                                Not applied
+                              </span>
+                            )}
                           </td>
                         );
-                      const done = item.status === "done";
-                      return (
-                        <td key={s.key} className="border-b border-r p-1">
-                          <button
-                            onClick={() => {
-                              if (!done) void updateWork(item.id, { status: NEXT[item.status] });
-                            }}
-                            onContextMenu={(e) => {
-                              e.preventDefault();
-                              // Dropping finished work would erase its date the same way.
-                              if (!done) void updateWork(item.id, { status: "dropped" });
-                            }}
-                            title={
-                              done
-                                ? `${item.title} — done on ${item.doneOn ?? "an unrecorded date"}\nTo reopen it, use this client's Work Plan (Log tab)`
-                                : `${item.title} — ${item.status}\nClick to advance, right-click to drop`
-                            }
-                            className={cn(
-                              "block h-6 w-full rounded text-[10px] font-medium transition-colors",
-                              CELL[item.status],
-                            )}
-                          >
-                            {item.status === "done" ? "✓" : item.status === "doing" ? "···" : ""}
-                          </button>
-                        </td>
-                      );
-                    })}
-                  </tr>
-                );
-              })}
-            </tbody>
-            <tfoot className="sticky bottom-0 bg-muted">
-              <tr>
-                <td className="sticky left-0 z-20 border-t border-r bg-muted px-3 py-1.5 text-[11px] font-medium text-muted-foreground">
-                  Still to do
-                </td>
-                {steps.map((s) => {
-                  let outstanding = 0;
-                  let present = 0;
-                  for (const row of grid.values()) {
-                    const it = row.get(s.key);
-                    if (it) present += 1;
-                    if (it && it.status !== "done" && it.status !== "dropped") outstanding += 1;
-                  }
-                  // A step no client has (added after Apply) isn't "all done": nothing was made for it yet.
-                  if (present === 0)
-                    return (
-                      <td key={s.key} className="border-t border-r px-2 py-1.5 text-center text-xs text-muted-foreground" title={`No client has this step for ${monthLabel(month)} yet: press "Apply" to create it.`}>
-                        not applied
-                      </td>
-                    );
-                  return (
-                    <td
-                      key={s.key}
-                      className={cn(
-                        "border-t border-r px-2 py-1.5 text-center text-xs font-semibold tabular-nums",
-                        outstanding === 0 ? "text-emerald-600" : "text-amber-600",
-                      )}
-                    >
-                      {outstanding === 0 ? "all done" : outstanding}
-                    </td>
+                      })}
+                    </tr>
                   );
                 })}
-              </tr>
-            </tfoot>
-          </table>
+                <tr className="h-11 bg-muted/50">
+                  <td className="sticky left-0 z-10 border-r bg-muted px-3 text-xs font-medium text-muted-foreground">Still to do</td>
+                  {stillToDo.map(({ step, outstanding, present }) =>
+                    // A step no client has (added after Apply) isn't "all done": nothing was made for it yet.
+                    present === 0 ? (
+                      <td key={step.key} className="border-r px-2 text-center text-xs text-muted-foreground" title={`No client has this step for ${monthLabel(month)} yet: press "Apply" to create it.`}>
+                        Not applied
+                      </td>
+                    ) : (
+                      <td key={step.key} className={cn("border-r px-2 text-center text-xs font-semibold tabular-nums", outstanding === 0 ? "text-good" : "text-warning")}>
+                        {outstanding === 0 ? "All done" : outstanding}
+                      </td>
+                    ),
+                  )}
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </TableFrame>
+      ) : (
+        <div className="space-y-3">
+          <PhoneCards
+            rows={shownProjects}
+            getId={(proj) => proj.id}
+            title={(proj) => (
+              <span className="block truncate text-sm font-medium" title={proj.name}>
+                {proj.name}
+              </span>
+            )}
+            stats={(proj) => {
+              const row = grid.get(proj.id);
+              return steps.map((s) => {
+                const item = row?.get(s.key);
+                return { label: stepName(s), value: item ? <StatusCell item={item} client={proj.name} /> : <span className="text-xs text-muted-foreground">Not applied</span> };
+              });
+            }}
+            onOpen={(proj) => openWorkPlan(proj.id)}
+            openLabel="Open Work Plan"
+          />
+          <p className="text-xs text-muted-foreground">
+            Still to do:{" "}
+            {stillToDo.map(({ step, outstanding, present }) => `${stepName(step)} ${present === 0 ? "not applied" : outstanding === 0 ? "all done" : outstanding}`).join(" · ")}
+          </p>
         </div>
       )}
-    </FillView>
+    </ScrollView>
   );
 }
 
 function StepEditor({ playbook }: { playbook: Playbook }) {
   const [name, setName] = React.useState(playbook.name);
   const [addKind, setAddKind] = React.useState(WORK_KINDS[0].key);
+  const [saved, setSaved] = React.useState(false);
 
   React.useEffect(() => setName(playbook.name), [playbook.id, playbook.name]);
+  // "Saved" clears itself, so it only ever says what the last save did.
+  React.useEffect(() => {
+    if (!saved) return;
+    const t = setTimeout(() => setSaved(false), 2500);
+    return () => clearTimeout(t);
+  }, [saved]);
 
   return (
-    <div className="rounded-lg border bg-card p-4">
+    <Card className="space-y-3 p-4">
       <div className="flex flex-wrap items-end gap-3">
-        <div className="flex flex-col gap-1">
-          <label htmlFor="pb-name" className="text-xs font-medium text-muted-foreground">
-            Playbook name
-          </label>
-          <input
-            id="pb-name"
+        <Field label="Playbook name" className="w-full sm:w-80">
+          <Input
             value={name}
-            onChange={(e) => setName(e.target.value)}
-            onBlur={() => void savePlaybook({ ...playbook, name: name.trim() || playbook.name })}
-            className="h-9 w-80 rounded-md border bg-background px-2 text-sm"
+            onChange={(e) => {
+              setName(e.target.value);
+              setSaved(false);
+            }}
+            onBlur={() => {
+              void savePlaybook({ ...playbook, name: name.trim() || playbook.name }).then(() => setSaved(true));
+            }}
           />
-        </div>
+        </Field>
         {/* max-w-full: a select is as wide as its longest option (357px here),
             and uncapped it ran out of the card and slid the page sideways on a phone. */}
-        <div className="flex min-w-0 max-w-full flex-col gap-1">
-          <label htmlFor="pb-add" className="text-xs font-medium text-muted-foreground">
-            Add a step
-          </label>
-          <select
-            id="pb-add"
-            value={addKind}
-            onChange={(e) => setAddKind(e.target.value)}
-            className="h-9 w-full min-w-[min(16rem,100%)] max-w-full rounded-md border bg-background px-2 text-sm"
-          >
+        <Field label="Add a step" className="max-w-full">
+          <Select value={addKind} onChange={(e) => setAddKind(e.target.value)} className="min-w-[min(16rem,100%)]">
             {WORK_KINDS.map((k) => (
               <option key={k.key} value={k.key}>
                 {AREA_LABEL[k.area]} · {k.label}
               </option>
             ))}
-          </select>
-        </div>
-        <Button
-          variant="outline"
-          onClick={() => void savePlaybook({ ...playbook, steps: withStepAdded(playbook, addKind) })}
-        >
-          <Plus className="h-4 w-4" /> Add
+          </Select>
+        </Field>
+        <Button variant="outline" onClick={() => void savePlaybook({ ...playbook, steps: withStepAdded(playbook, addKind) })}>
+          <Plus /> Add
         </Button>
-        <Button
-          variant="outline"
-          onClick={() => {
-            // One click used to take the playbook and every month of its grid
-            // with it. The work items survive either way; the grid does not.
-            if (
-              window.confirm(
-                `Archive the playbook "${playbook.name}"?\n\nIt leaves the list and its grid is hidden. Nothing is deleted: the work already created from it stays in each client's Work Plan.`,
-              )
-            ) {
-              void deletePlaybook(playbook.id);
-            }
-          }}
-          className="text-destructive hover:bg-destructive/10"
-        >
-          <Archive className="h-4 w-4" /> Archive playbook
-        </Button>
+        {/* One click used to take the playbook and every month of its grid with it. The work items survive either way; the grid does not. */}
+        <ConfirmCost label="Archive playbook" variant="destructive" icon={<Archive />} onConfirm={() => void deletePlaybook(playbook.id)} />
       </div>
+      {saved && <Note tone="good">Saved</Note>}
 
-      <ul className="mt-3 flex flex-wrap gap-2">
+      <ul className="flex flex-wrap gap-2 border-t pt-3">
         {activeSteps(playbook).map((s, i) => (
-          <li key={s.key} className="flex items-center gap-2 rounded-md border bg-background px-2 py-1 text-xs">
-            <span className="tabular-nums text-muted-foreground">{i + 1}</span>
-            <span>{s.title || kindLabel(s.kind)}</span>
-            <button
-              onClick={() => void savePlaybook({ ...playbook, steps: withStepRemoved(playbook, s.key) })}
-              aria-label={`Remove ${kindLabel(s.kind)}`}
-              className="text-muted-foreground hover:text-destructive"
-            >
-              <Trash2 className="h-3 w-3" />
-            </button>
+          <li key={s.key}>
+            <Chip variant="tag" className="gap-1.5">
+              <span className="tabular-nums">{i + 1}</span>
+              <span>{s.title || kindLabel(s.kind)}</span>
+              <button
+                onClick={() => void savePlaybook({ ...playbook, steps: withStepRemoved(playbook, s.key) })}
+                aria-label={`Remove ${kindLabel(s.kind)}`}
+                title={`Remove ${kindLabel(s.kind)}`}
+                className="text-muted-foreground hover:text-bad"
+              >
+                <Trash2 className="h-3 w-3" />
+              </button>
+            </Chip>
           </li>
         ))}
       </ul>
-      <p className="mt-2 text-[11px] text-muted-foreground">
-        Removing a step here does not delete work already created from it — those items stay in each client's Work
-        Plan. Steps keep their identity when renamed, so a column does not reset, and adding a removed kind back brings
-        its old column back rather than creating the work again.
+      <p className="text-xs text-muted-foreground">
+        Archiving or removing a step does not delete work already created from it: those items stay in each client's Work Plan. Steps keep their identity when renamed,
+        so a column does not reset, and adding a removed kind back brings its old column back rather than creating the work again.
       </p>
-    </div>
+    </Card>
   );
 }

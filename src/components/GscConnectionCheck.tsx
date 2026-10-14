@@ -17,6 +17,31 @@ import { listSites } from "@/lib/gsc/api";
 import { matchProperties, type PropertyMatch } from "@/lib/gsc/matchProperties";
 import { projectDomain } from "@/lib/projectDomain";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Chip } from "@/components/ui/chip";
+import { Note } from "@/components/ui/note";
+
+/** One client that is not connected. The row opens that client on Imports; it says more only after "Check my Google account". */
+function ClientRow({ p, found, onOpen }: { p: Project; found: PropertyMatch | undefined; onOpen: (projectId: string) => void }) {
+  const note = found?.candidates.length
+    ? { variant: "good" as const, text: `In your Google account: ${found.candidates[0]}` }
+    : found?.noAccess
+      ? { variant: "warning" as const, text: "Added in your Google account, not verified" }
+      : found
+        ? { variant: "neutral" as const, text: found.domain ? "Not in your Google account" : "No domain set to look for" }
+        : null;
+  return (
+    <li>
+      <button type="button" onClick={() => onOpen(p.id)} className="flex min-h-11 w-full flex-wrap items-center gap-x-3 gap-y-1 px-1 py-2 text-left text-sm hover:bg-accent/50" title={`Open ${p.name} on Imports`}>
+        <span className="min-w-[10rem] flex-1 truncate">
+          <span className="font-medium">{p.name}</span>
+          <span className="text-muted-foreground"> · {projectDomain(p) ?? "no domain set"}</span>
+        </span>
+        {note && <Chip variant={note.variant}>{note.text}</Chip>}
+      </button>
+    </li>
+  );
+}
 
 export function GscConnectionCheck({ projects, onOpen }: { projects: Project[]; onOpen: (projectId: string) => void }) {
   const live = projects.filter((p) => !p.trashedAt);
@@ -38,29 +63,15 @@ export function GscConnectionCheck({ projects, onOpen }: { projects: Project[]; 
       );
       setFound(new Map(m.map((x) => [x.projectId, x])));
       setOpen(true);
-    } catch (e) {
-      const why = (e instanceof Error ? e.message : String(e)).replace(/\.+$/, "");
-      setError(`Couldn't read your Search Console properties: ${why}. Connect Google on the Imports page first.`);
+    } catch {
+      setError("Couldn't read your Search Console properties. Connect Google on the Imports page first.");
     } finally {
       setLoading(false);
     }
   };
 
-  const Row = ({ p, note }: { p: Project; note: React.ReactNode }) => (
-    <div className="flex flex-wrap items-center gap-2 px-3 py-1.5 text-xs">
-      <div className="min-w-[10rem] flex-1 truncate">
-        <span className="font-medium">{p.name}</span>
-        <span className="text-muted-foreground"> · {projectDomain(p) ?? "no domain set"}</span>
-      </div>
-      <span className="min-w-0 max-w-full truncate text-muted-foreground">{note}</span>
-      <Button size="sm" variant="outline" onClick={() => onOpen(p.id)}>
-        Open in Imports
-      </Button>
-    </div>
-  );
-
   return (
-    <div className="rounded-lg border bg-card p-4">
+    <Card className="space-y-3 p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-[14rem] flex-1">
           <div className="text-sm font-semibold">Search Console connection check</div>
@@ -72,40 +83,27 @@ export function GscConnectionCheck({ projects, onOpen }: { projects: Project[]; 
           <Button size="sm" variant="outline" onClick={() => setOpen((v) => !v)}>
             {open ? "Hide" : "Show"}
           </Button>
-          {notConnected.length > 0 && (
-            <Button size="sm" variant="ghost" disabled={loading} onClick={() => void look()}>
-              {loading ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <Search className="mr-1 h-3 w-3" />}
-              Check my Google account
-            </Button>
-          )}
+          <Button size="sm" variant="ghost" disabled={loading} onClick={() => void look()}>
+            {loading ? <Loader2 className="animate-spin" /> : <Search />}
+            Check my Google account
+          </Button>
         </div>
       </div>
-      {error && <div className="mt-2 text-xs text-rose-600">{error}</div>}
+      {error && <Note tone="bad">{error}</Note>}
       {open && (
-        <div className="mt-3 space-y-3">
-          {notConnected.length > 0 && (
-            <div>
-              <div className="text-xs font-semibold">Not connected</div>
-              {!found && <div className="mt-0.5 text-xs text-muted-foreground">"Check my Google account" shows, for each, whether your Google login can see a property for its domain. It only reads; connecting stays on Imports.</div>}
-              <div className="mt-1 divide-y rounded-md border">
-                {notConnected.map((p) => {
-                  const f = found?.get(p.id);
-                  const note = !found
-                    ? "No property"
-                    : f?.candidates.length
-                      ? `In your Google account: ${f.candidates[0]}`
-                      : f?.noAccess
-                        ? "Added in your Google account, not verified"
-                        : f?.domain
-                          ? "Not in your Google account"
-                          : "No domain set to look for";
-                  return <Row key={p.id} p={p} note={note} />;
-                })}
-              </div>
-            </div>
-          )}
+        <div className="space-y-2 border-t pt-3">
+          <p className="text-xs text-muted-foreground">
+            {found
+              ? "Click a client to connect it on Imports."
+              : '"Check my Google account" shows, for each, whether your Google login can see a property for its domain. It only reads; connecting stays on Imports.'}
+          </p>
+          <ul className="divide-y">
+            {notConnected.map((p) => (
+              <ClientRow key={p.id} p={p} found={found?.get(p.id)} onOpen={onOpen} />
+            ))}
+          </ul>
         </div>
       )}
-    </div>
+    </Card>
   );
 }
