@@ -8,6 +8,7 @@ import {
   OVER_MIN,
   aggregateRows,
   balanceIntervals,
+  DEDUCT_LAG_MS,
   beforeLedger,
   callsCsv,
   dayOf,
@@ -74,12 +75,13 @@ const charges = [
   { at: 1600, runId: "A", charged: 0 },
 ];
 assert.equal(isShared("A", { from: 1000, to: 2000 }, charges), true, "B charged inside A's window");
-assert.equal(isShared("B", { from: 1400, to: 1550 }, charges), false, "only B's own charge inside B's window");
+assert.equal(isShared("B", { from: 1400, to: 1550 }, charges), true, "A charged just before B's window: its deduction can land inside it");
+assert.equal(isShared("B", { from: 1100 + DEDUCT_LAG_MS + 1, to: 1100 + DEDUCT_LAG_MS + 50 }, [{ at: 1100, runId: "A", charged: 0.01 }]), false, "a charge older than the lag is not shared");
 assert.equal(isShared("A", { from: 3000, to: 3200 }, charges), true, "a call that belongs to no run also shares the account");
-assert.equal(isShared("A", { from: 2000.5, to: 3000 }, charges), false, "nothing else in that window");
+assert.equal(isShared("A", { from: 3100 + DEDUCT_LAG_MS + 1, to: 3100 + DEDUCT_LAG_MS + 900 }, charges), false, "nothing else in that window or the lag before it");
 assert.equal(isShared("A", { from: 1550, to: 1700 }, [{ at: 1600, runId: "B", charged: 0 }]), false, "a free call changes no balance");
-assert.deepEqual([...sharedRunIds([{ id: "A", before: 1000, after: 2000 }, { id: "B", before: 1400, after: 1550 }], charges)], ["A"]);
-ok("shared-run detection: another run's (or an unscoped call's) charge inside the window");
+assert.deepEqual([...sharedRunIds([{ id: "A", before: 1000, after: 2000 }, { id: "B", before: 1400, after: 1550 }], charges)].sort(), ["A", "B"]);
+ok("shared-run detection: another run's (or an unscoped call's) charge inside the window, or within the deduction lag before it");
 
 // --- top-ups, spending and the unexplained -------------------------------------------------------------------------------------------
 const H = 3_600_000;
@@ -126,6 +128,21 @@ assert.equal(withLm[0].unexplained, 0, "a reported call explains the fall");
 const split = unexplainedByHour(balanceIntervals([{ at: t0, balance: 5 }, { at: t0 + H, balance: 5 }, { at: t0 + 2 * H, balance: 4.5 }], []));
 assert.deepEqual(split.filter((b) => b.unexplained > 0).map((b) => b.key), [hourOf(t0 + 2 * H)], "the unexplained money is in the hour it left");
 ok("unexplained per hour and per day: the hour points to when; a reported call subtracts");
+
+// DataForSEO takes some charges off a few minutes late (seen live 2026-10-14: charged $0.0162, the balance down $0.0108 a minute
+// later). The late part is paid out of what is owed, never "unexplained"; something still owed after the lag is let go.
+const m = 60_000;
+const late = balanceIntervals(
+  [{ at: t0, balance: 47.05474 }, { at: t0 + 2 * m, balance: 47.04394 }, { at: t0 + 6 * m, balance: 47.03854 }],
+  [{ at: t0 + 1 * m, charged: 0.0162 }],
+);
+near(late[0].spent, 0.0108);
+assert.equal(late[0].unexplained, 0);
+near(late[1].spent, 0.0054);
+assert.equal(late[1].unexplained, 0, "the late $0.0054 was owed, not unexplained");
+const stale = balanceIntervals([{ at: t0, balance: 10 }, { at: t0 + 20 * m, balance: 10 }, { at: t0 + 40 * m, balance: 9.98 }], [{ at: t0 + 1 * m, charged: 0.02 }]);
+near(stale[1].unexplained, 0.02, "a charge never deducted within the lag does not hide a later unexplained fall");
+ok("a late deduction is paid from what is owed; owed charges expire after the lag");
 
 // --- month totals per client, feature and source -----------------------------------------------------------------------------------------
 const row = (o) => ({ id: Math.random().toString(36), at: Date.parse("2026-10-05T12:00:00Z"), client: "c1", feature: "google-check", action: null, endpoint: "/v3/serp/google/organic/task_post", queue: "standard", taskId: null, what: "kw", depth: 100, source: "schedule", sourceDetail: null, expected: 0.006, estimate: false, charged: 0.006, status: "ok", runId: null, ...o });

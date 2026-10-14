@@ -51,8 +51,8 @@ export function sourceText(source: string, detail?: string | null): string {
 
 export const FEATURE_NAME: Record<string, string> = {
   "google-check": "Google check",
-  "map-pack": "Map pack",
-  "local-finder": "Local Finder",
+  "map-pack": "Google Maps rank",
+  "local-finder": "More businesses rank",
   "map-grid": "Map grid",
   "ai-questions": "AI · questions",
   "ai-keyword": "AI · keyword",
@@ -208,8 +208,15 @@ export function runFlags(r: SpendRun): RunFlags {
  * charge made in between, its own or not: when another run's call (or a call that belongs to no run) landed inside the window, the
  * comparison is "shared" and is not judged. `window` is when the two balance readings were taken.
  */
+/**
+ * How long after a call DataForSEO may take to take its charge off the balance. Seen live on the first run (2026-10-14): a run
+ * charged $0.0162 and the balance had fallen $0.0108 a minute later, the rest landing after. A charge is "owed" for this long.
+ */
+export const DEDUCT_LAG_MS = 10 * 60_000;
+
 export function isShared(runId: string, window: { from: number; to: number }, charges: readonly { at: number; runId: string | null; charged: number }[]): boolean {
-  return charges.some((c) => c.runId !== runId && c.charged > 0 && c.at >= window.from && c.at <= window.to);
+  // Another run's charge inside the window, or shortly before it (its deduction can land inside), makes the drop not this run's alone.
+  return charges.some((c) => c.runId !== runId && c.charged > 0 && c.at >= window.from - DEDUCT_LAG_MS && c.at <= window.to);
 }
 /** The runs (with the time of their two readings) that shared the account with another run's charges. */
 export function sharedRunIds(
@@ -254,18 +261,35 @@ export function balanceIntervals(points: readonly BalancePoint[], charges: reado
   let k = 0;
   // skip charges at or before the first reading
   while (k < ch.length && pts.length && ch[k].at <= pts[0].at) k++;
+  // Charges DataForSEO has not taken off the balance yet (it can lag a few minutes): a later drop pays them first, so a late
+  // deduction is never "unexplained". One that is still owed after DEDUCT_LAG_MS is let go (it was never deducted).
+  let owed: { at: number; left: number }[] = [];
   for (let i = 1; i < pts.length; i++) {
     const p0 = pts[i - 1];
     const p1 = pts[i];
     let g = 0;
-    while (k < ch.length && ch[k].at <= p1.at) g += ch[k++].charged;
+    while (k < ch.length && ch[k].at <= p1.at) {
+      g += ch[k].charged;
+      if (ch[k].charged > 0) owed.push({ at: ch[k].at, left: ch[k].charged });
+      k++;
+    }
     g = round6(g);
     const change = round6(p1.balance - p0.balance);
     if (change > BALANCE_EPS) out.push({ from: p0.at, to: p1.at, change, charged: g, spent: 0, topUp: round6(change + g), unexplained: 0 });
     else {
       const spent = round6(Math.max(0, -change));
-      out.push({ from: p0.at, to: p1.at, change, charged: g, spent, topUp: 0, unexplained: round6(Math.max(0, spent - g)) });
+      let rest = spent;
+      // Only a charge whose lag reaches into this stretch can have been taken off in it.
+      owed = owed.filter((o) => o.left > 1e-9 && o.at + DEDUCT_LAG_MS > p0.at);
+      for (const o of owed) {
+        if (rest <= 0) break;
+        const take = Math.min(o.left, rest);
+        o.left -= take;
+        rest -= take;
+      }
+      out.push({ from: p0.at, to: p1.at, change, charged: g, spent, topUp: 0, unexplained: round6(Math.max(0, rest)) });
     }
+    owed = owed.filter((o) => o.left > 1e-9 && p1.at - o.at < DEDUCT_LAG_MS);
   }
   return out;
 }
