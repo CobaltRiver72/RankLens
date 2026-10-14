@@ -20,8 +20,8 @@ const text = (h: string) => h.replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").rep
   assert.match(t, /^Naples Ceramic Coatings leads local options with a 4\.9\/5 rating across 299 reviews/);
   assert.equal((h.match(/<a /g) ?? []).length, 3, "the three names are links");
   assert.match(h, /<strong[^>]*><a [^>]*href="https:\/\/www\.google\.com\/searchviewer[^"]*"[^>]*title="Google listing"/, "bold, linked, titled 'Google listing'");
-  assert.match(h, /<mark class="[^"]*emerald[^"]*">So Fresh &amp; So Clean<\/mark>/, "the client, written with '&', is marked green");
-  assert.match(h, /<mark class="[^"]*amber[^"]*">Naples Ceramic Coatings<\/mark>/, "a competitor amber, inside its link");
+  assert.match(h, /<mark class="[^"]*good[^"]*">So Fresh &amp; So Clean<\/mark>/, "the client, written with '&', is marked green");
+  assert.match(h, /<mark class="[^"]*warning[^"]*">Naples Ceramic Coatings<\/mark>/, "a competitor amber, inside its link");
   ok("AI Overview: the business names read as bold links (no ** and no Google address); you green, a competitor amber");
 }
 

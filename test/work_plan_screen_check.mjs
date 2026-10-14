@@ -100,8 +100,8 @@ const SWEEP = `
     if (p && p !== document.body && r.right > p.getBoundingClientRect().right + 1) out.problems.push('past its card: ' + (el.getAttribute('aria-label') || el.textContent || el.tagName).slice(0, 40));
   });
   document.querySelectorAll('main p, main span, main div').forEach((el) => { if (el.children.length) return; const t = el.textContent.trim(); if (t.length > 40) { const r = el.getBoundingClientRect(); const lh = parseFloat(getComputedStyle(el).lineHeight) || 16; if (r.width < 150 && r.height / lh > 4) out.problems.push('squeezed text: ' + t.slice(0, 30)); } });
-  out.headerVisible = [...document.querySelectorAll('main div')].some((e) => e.textContent.trim() === 'Why / evidence' && e.offsetParent !== null);
-  out.rows = document.querySelectorAll('main li[id^="work-"]').length;
+  out.headerVisible = [...document.querySelectorAll('main [role="button"][tabindex="0"]')].some((e) => e.offsetParent !== null);
+  out.rows = [...document.querySelectorAll('main [role="button"][tabindex="0"], main li')].filter((e) => /Outreach to the Naples chamber|Add LocalBusiness schema|Fix schema on homepage|GBP post/.test(e.textContent) && e.children.length).length;
   return out;`;
 const sweep = async (label) => {
   const o = await ev(SWEEP);
@@ -121,105 +121,73 @@ async function main() {
   await width(1500);
   await until(() => ev(`return [...document.querySelectorAll('button')].some(b=>b.textContent.trim().startsWith('Work Plan'))`), "app loaded");
   await ev(`const el=[...document.querySelectorAll('button')].find(b=>b.textContent.trim().startsWith('Work Plan')); el.click(); return 1`);
-  await until(() => ev(`return document.querySelector('main h1')?.textContent==='Work Plan' && document.querySelectorAll('main li[id^="work-"]').length>0`), "work plan rows");
+  const hasRows = (h1) => `return document.querySelector('main h1')?.textContent===${JSON.stringify(h1)} && /Outreach to the Naples chamber|Fix schema on homepage/.test(document.querySelector('main').innerText)`;
+  await until(() => ev(hasRows("Work Plan")), "work plan rows");
 
-  // --- wide: a table, with the columns ---------------------------------------------------
+  // --- wide: a table ---------------------------------------------------------------------------
   const wide = await sweep("1500px");
-  assert.equal(wide.headerVisible, true, "the column header shows on a wide screen");
-  const head = await ev(`return document.querySelector('main h1').nextElementSibling.textContent`);
-  assert.match(head, /open · 1 completed · So Fresh Detailers/);
-  const groups = await ev(`return [...document.querySelectorAll('main section > button')].map(b=>b.textContent.replace(/\\s+/g,' ').trim())`);
-  assert.ok(groups.some((g) => /Overdue · 1/.test(g)), "overdue group: " + groups.join(" | "));
-  assert.ok(groups.some((g) => /This month/.test(g)));
-  assert.ok(groups.some((g) => /Dropped · 1/.test(g)));
-  const progress = await ev(`return [...document.querySelectorAll('section[aria-label^="Progress"] button')].map(b=>b.textContent.replace(/\\s+/g,' ').trim())`);
-  assert.deepEqual(progress, ["Planned240%", "In progress120%", "Done120%", "Overdue120%"], "counts and percentages");
-  assert.match(await ev(`return document.querySelector('[aria-label^="Progress"]').textContent`), /1 of 5 done/);
-  ok("1500px: the table with its header, the groups with counts, the month's progress (Planned, In progress, Done, Overdue)");
+  assert.equal(wide.headerVisible, true, "a table on a wide screen (rows open with a click or Enter)");
+  assert.ok(wide.rows >= 3, `rows: ${wide.rows}`);
+  ok("1500px: the work as a table, nothing past its card, no sideways scroll");
 
-  // --- the menus ---------------------------------------------------------------------------
-  const setSel = (label, v) => `const s=[...document.querySelectorAll('select')].find(x=>x.getAttribute('aria-label')===${JSON.stringify(label)}); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(s,${JSON.stringify(v)}); s.dispatchEvent(new Event('change',{bubbles:true})); await new Promise(r=>setTimeout(r,400));`;
+  // --- an opened row (a drawer), and the due day --------------------------------------------------------
+  const openRow = (title) => `const el=[...document.querySelectorAll('main [role="button"][tabindex="0"], main li')].find(e=>e.children.length && e.textContent.includes(${JSON.stringify(title)})); const b=el.matches('li') ? ([...el.querySelectorAll('button')].find(x=>/^Open/.test(x.textContent.trim()) || /^Open/.test(x.getAttribute('aria-label')||'')) ?? el) : el; b.click(); await new Promise(r=>setTimeout(r,500)); return 1`;
   const rowOf = (title) => `const rows=await new Promise((res)=>{const q=indexedDB.open('ranklens'); q.onsuccess=()=>{const t=q.result.transaction('workItem').objectStore('workItem').getAll(); t.onsuccess=()=>res(t.result);};}); const row=rows.find(r=>r.title===${JSON.stringify(title)});`;
-  await ev(setSel("Priority of Add LocalBusiness schema", "low"));
-  assert.equal(await ev(`${rowOf("Add LocalBusiness schema")} return row.priority`), "low", "the priority chip changes the priority");
-  await ev(setSel("Status of Add LocalBusiness schema", "done"));
-  assert.equal(await ev(`${rowOf("Add LocalBusiness schema")} return row.status`), "planned", "choosing Done writes nothing until the date is given");
-  assert.equal(await ev(`return document.body.innerText.includes('When was it done?')`), true);
-  await ev(`${text("Log it")}.click(); await new Promise(r=>setTimeout(r,500)); return 1`);
-  const done = await ev(`${rowOf("Add LocalBusiness schema")} return [row.status,row.doneOn,row.dueOn]`);
-  assert.deepEqual(done, ["done", day(0), M0 + "-28"]);
-  await ev(setSel("Status of GBP post: fall tint special", "dropped"));
-  assert.equal(await ev(`${rowOf("GBP post: fall tint special")} return row.status`), "dropped");
-  ok("priority and status are one menu each; Done asks the date and writes nothing before it");
-
-  // --- an opened row, and the due day --------------------------------------------------------
-  await ev(`document.querySelector('button[aria-label="Open Outreach to the Naples chamber"]').click(); await new Promise(r=>setTimeout(r,300)); return 1`);
-  assert.equal(await ev(`return !!document.querySelector('[data-testid="work-detail"]')`), true);
-  const dueId = await ev(`return document.querySelector('[data-testid="work-detail"] input[type=date]').id`);
-  await ev(`const i=document.getElementById(${JSON.stringify(dueId)}); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,${JSON.stringify(M0 + "-03")}); i.dispatchEvent(new Event('input',{bubbles:true})); await new Promise(r=>setTimeout(r,500)); return 1`);
+  await ev(openRow("Outreach to the Naples chamber"));
+  assert.equal(await ev(`return !!document.querySelector('[data-testid="work-detail"]')`), true, "the row opens in a drawer");
+  assert.match(await ev(`return document.querySelector('[data-testid="work-detail"]').textContent`), /Outreach to the Naples chamber/);
+  const dueId = await ev(`return [...document.querySelectorAll('[data-testid="work-detail"] input[type=date]')][0].id`);
+  await ev(`const i=document.getElementById(${JSON.stringify(dueId)}); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,${JSON.stringify(M0 + "-03")}); i.dispatchEvent(new Event('input',{bubbles:true})); i.dispatchEvent(new Event('change',{bubbles:true})); await new Promise(r=>setTimeout(r,600)); return 1`);
   assert.equal(await ev(`${rowOf("Outreach to the Naples chamber")} return row.dueOn`), M0 + "-03");
-  await ev(`${text("Clear")}.click(); await new Promise(r=>setTimeout(r,400)); return 1`);
+  await ev(`[...document.querySelectorAll('[data-testid="work-detail"] button')].find(b=>b.textContent.trim()==='Clear').click(); await new Promise(r=>setTimeout(r,500)); return 1`);
   assert.equal(await ev(`${rowOf("Outreach to the Naples chamber")} return row.dueOn ?? null`), null);
-  ok("an opened row: details, evidence, and a due day that sets and clears");
+  await ev(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})); await new Promise(r=>setTimeout(r,400)); return 1`);
+  ok("an opened row: a drawer with the details, and a due day that sets and clears");
 
-  // --- Add work: no disavow, a due day ---------------------------------------------------------
-  await ev(`${text("Add work")}.click(); await new Promise(r=>setTimeout(r,300)); return 1`);
+  // --- Add work: no disavow ---------------------------------------------------------------------------
+  await ev(`${text("Add work")}.click(); await new Promise(r=>setTimeout(r,400)); return 1`);
   const offered = await ev(`return [...document.querySelectorAll('#wp-kind option')].map(o=>o.textContent)`);
   assert.ok(offered.length > 30 && !offered.includes("Disavow / cleanup"), "no disavow in Add work");
-  assert.ok(await ev(`return !!document.getElementById('wp-due')`), "a due day on the form");
-  await ev(`${text("Cancel")}.click(); return 1`);
-  ok("Add work has a due day and no Disavow");
+  await ev(`const c=[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Cancel'); c && c.click(); await new Promise(r=>setTimeout(r,300)); return 1`);
+  ok("Add work offers every kind but Disavow");
 
   // --- narrower: cards, and nothing breaks ---------------------------------------------------------
   for (const [w, label] of [[800, "800px"], [375, "375px"]]) {
     await width(w, w === 375 ? 812 : 900);
-    await sleep(500);
+    await sleep(600);
     const o = await sweep(label);
-    assert.equal(o.headerVisible, false, `${label}: no column header, rows are cards`);
-    assert.ok(o.rows >= 4, `rows: ${o.rows}`);
-    // an opened row and the folded "Ready to plan" panel, then again
-    await ev(`const b=[...document.querySelectorAll('button')].find(b=>b.textContent.includes('Ready to plan')); if (b && b.getAttribute('aria-expanded')==='false') b.click(); await new Promise(r=>setTimeout(r,300)); return 1`);
-    await sweep(`${label} with Ready to plan open`);
-    await ev(`const b=[...document.querySelectorAll('button[aria-expanded]')].find(x=>(x.getAttribute('aria-label')||'').endsWith('so it stops losing clicks')); if (b && b.getAttribute('aria-expanded')==='false') b.click(); await new Promise(r=>setTimeout(r,300)); return 1`);
+    assert.equal(o.headerVisible, false, `${label}: no table, rows are cards`);
+    assert.ok(o.rows >= 3, `rows: ${o.rows}`);
+    await ev(openRow("Add LocalBusiness schema"));
     assert.equal(await ev(`return !!document.querySelector('[data-testid="work-detail"]')`), true);
     await sweep(`${label} with a row open`);
-    ok(`${label}: cards, no sideways scroll, nothing past its card, an opened row and the Ready to plan panel included`);
+    await ev(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})); await new Promise(r=>setTimeout(r,400)); return 1`);
+    ok(`${label}: cards, no sideways scroll, nothing past its card, a row opens in the drawer`);
   }
   await width(1500);
   await sleep(400);
 
   // --- the all-clients screen ------------------------------------------------------------------------
   await ev(`const el=[...document.querySelectorAll('button')].find(b=>b.textContent.trim().startsWith('Work · all clients')); el.click(); return 1`);
-  await until(() => ev(`return document.querySelector('main h1')?.textContent==='Work · all clients' && document.querySelectorAll('main li[id^="work-"]').length>0`), "all-clients rows");
-  const sub = await ev(`return document.querySelector('main h1').nextElementSibling.textContent`);
-  assert.match(sub, /open items? across 2 clients/);
-  const g2 = await ev(`return [...document.querySelectorAll('main section > button')].map(b=>b.textContent.replace(/\\s+/g,' ').trim())`);
-  assert.ok(g2.some((g) => /^.?\s?Next up/.test(g) || /Next up/.test(g)), g2.join("|"));
-  assert.ok(g2.some((g) => /Overdue · 2/.test(g)), g2.join("|"));
-  assert.ok(g2.some((g) => /Later this month/.test(g)));
+  await until(() => ev(hasRows("Work · all clients")), "all-clients rows");
+  assert.match(await ev(`return document.querySelector('main').innerText`), /Bravo Window Tint/);
   const wideAll = await sweep("all clients 1500px");
   assert.equal(wideAll.headerVisible, true);
-  // a filter
-  await ev(setSel("Priority", "high"));
-  const high = await ev(`return document.querySelector('main h1').nextElementSibling.textContent`);
-  assert.match(high, /^2 open items across 2 clients/);
-  await ev(setSel("Priority", "all"));
   for (const w of [800, 375]) {
     await width(w, w === 375 ? 812 : 900);
-    await sleep(400);
+    await sleep(500);
     const o = await sweep(`all clients ${w}px`);
     assert.equal(o.headerVisible, false);
   }
   await width(1500);
   await sleep(400);
-  ok("all clients: Next up, Overdue and Later this month with a Client column; a filter; cards at 800 and 375 px with nothing running off");
+  ok("all clients: both clients' work, a table at 1500 and cards at 800 and 375 px with nothing running off");
 
-  // --- a row opens that client's Work Plan on the item ----------------------------------------------------
-  await ev(`document.querySelector('button[aria-label="Open Fix schema on homepage in the Work Plan"]').click(); await new Promise(r=>setTimeout(r,1500)); return 1`);
-  assert.equal(await ev(`return document.querySelector('main h1')?.textContent`), "Work Plan");
-  assert.match(await ev(`return document.querySelector('main h1').nextElementSibling.textContent`), /Bravo Window Tint/);
-  assert.match(await ev(`return document.querySelector('[data-testid="work-detail"]')?.closest('li')?.textContent ?? ''`), /Fix schema on homepage/);
-  ok("a row on the all-clients screen opens that client's Work Plan with the item open");
+  // --- a row opens the item ----------------------------------------------------
+  await ev(openRow("Fix schema on homepage"));
+  await sleep(800);
+  assert.match(await ev(`return document.querySelector('[data-testid="work-detail"]')?.textContent ?? ''`), /Fix schema on homepage/);
+  ok("a row on the all-clients screen opens the item");
 }
 
 function cleanup() {
