@@ -10,23 +10,37 @@
 // ---------------------------------------------------------------------------
 
 import { useLiveQuery } from "dexie-react-hooks";
-import { Loader2, Target } from "lucide-react";
+import { Target } from "lucide-react";
 import { db } from "@/lib/db";
 import { useAppState } from "@/store/appState";
-import { FillView } from "@/components/ViewContainer";
+import { ScrollView } from "@/components/ViewContainer";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { Note } from "@/components/ui/note";
+import { fmtDate } from "@/lib/ui/format";
 import { Coverage } from "@/views/market/Coverage";
 import { Scoreboard } from "@/views/market/Scoreboard";
 import { Owners } from "@/views/market/Owners";
 import { Causes } from "@/views/market/Causes";
 import { Moves } from "@/views/market/Moves";
 import { DidItWork } from "@/views/market/DidItWork";
-import { fmtDay } from "@/views/market/format";
 import { useMarketNav } from "@/views/market/nav";
 import { useMarketOverview } from "@/views/market/useMarketOverview";
+
+/** What the page looks like while the first read is on its way: a block per section, so nothing jumps when it arrives. */
+function Reading() {
+  return (
+    <div className="space-y-6" role="status" aria-label="Reading the markets">
+      {[0, 1, 2].map((i) => (
+        <div key={i} className="space-y-3">
+          <div className="h-5 w-48 animate-pulse rounded bg-muted" />
+          <div className="h-40 animate-pulse rounded-xl border bg-muted/50" />
+        </div>
+      ))}
+    </div>
+  );
+}
 
 export function Market() {
   const { projectId } = useAppState();
@@ -34,42 +48,44 @@ export function Market() {
   const nav = useMarketNav();
   const { data, error, loading, sample, reload } = useMarketOverview(projectId);
   return (
-    <FillView>
-      <PageHeader
-        title="Market"
-        subtitle="How much of each market the client owns across Google, the map pack, the map grid, AI answers and AI Overview, who is ahead, why, and what to do next."
-      />
+    <ScrollView>
+      <PageHeader title="Market" subtitle="How much of each market the client owns, who is ahead and what to do next." />
       {!projectId || !project ? (
         <EmptyState icon={Target} title="Pick a client" description="Markets are read per client, from its checks, grid scans and AI answers." />
       ) : error && !data ? (
-        <Card className="space-y-3 p-6">
-          <p className="text-sm font-medium">The Market page could not read {project.name}.</p>
-          <p className="text-sm text-red-700">{error}</p>
-          <Button size="sm" variant="outline" onClick={reload}>
-            Try again
-          </Button>
-        </Card>
+        <Note
+          tone="bad"
+          actions={
+            <Button size="sm" variant="outline" onClick={reload}>
+              Try again
+            </Button>
+          }
+        >
+          Couldn't read the markets for {project.name}. Try again in a minute.
+        </Note>
       ) : !data ? (
-        <p className="flex items-center gap-2 text-sm text-muted-foreground">
-          <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> Reading the markets…
-        </p>
+        <Reading />
       ) : (
-        <div className="space-y-8 pb-6">
+        <>
           {sample && (
-            <Card className="border-dashed bg-muted/30 p-3 text-sm text-muted-foreground">
-              Sample data (a developer's aid): {data.client.name}'s markets on {fmtDay(data.asOf)}, and some of the numbers are illustrative. Nothing on this page is written to {project.name}.
-            </Card>
+            <Note tone="info">
+              Sample data (a developer's aid): {data.client.name}'s markets on {fmtDate(data.asOf)}, and some of the numbers are made up. Nothing on this page is written to {project.name}.
+            </Note>
           )}
           {error && (
-            <Card className="flex flex-wrap items-center justify-between gap-2 border-red-200 bg-red-50 p-3 text-sm text-red-800">
-              <span>The refresh failed: {error}. These numbers are from the last good read.</span>
-              <Button size="sm" variant="outline" onClick={reload}>
-                Try again
-              </Button>
-            </Card>
+            <Note
+              tone="bad"
+              actions={
+                <Button size="sm" variant="outline" onClick={reload}>
+                  Try again
+                </Button>
+              }
+            >
+              Couldn't refresh the markets. These numbers are from the last good read.
+            </Note>
           )}
           <p className="text-xs text-muted-foreground">
-            As of {fmtDay(data.asOf)} · checks made from {data.checkedFrom}
+            As of {fmtDate(data.asOf)} · checks made from {data.checkedFrom}
             {loading ? " · refreshing…" : ""}
           </p>
           <Coverage data={data} nav={nav} />
@@ -78,8 +94,8 @@ export function Market() {
           <Causes data={data} nav={nav} />
           <Moves data={data} project={project} sample={sample} nav={nav} />
           <DidItWork data={data} />
-        </div>
+        </>
       )}
-    </FillView>
+    </ScrollView>
   );
 }
