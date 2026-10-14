@@ -227,7 +227,7 @@ export function CompetitorList({ project }: { project: Project }) {
       </section>
       {!view.hasMaps && (
         <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
-          The map pack's top 10 isn't tracked for this client. Switch it on in SERP Tracker → Tracking setup ("Map pack top 10"): {money(mapCost.perCheck)} a check, about {money(mapCost.usd)} over 30 days. Until then only Google's organic results are listed here.
+          Google Maps isn't tracked for this client. Switch it on in SERP Tracker → Tracking setup ("Google Maps rank"): {money(mapCost.perCheck)} a check, about {money(mapCost.usd)} over 30 days. Until then only Google's organic results are listed here.
         </p>
       )}
       {map && map.services.some((g) => g.competitors.length > 0) && (
@@ -254,12 +254,12 @@ export function CompetitorList({ project }: { project: Project }) {
         chosen={chosen}
         onChoose={choose}
         busy={busy}
-        empty={view.hasMaps ? "Nobody ranks in both lists on these keywords." : "Needs the map pack top 10 to compare."}
+        empty={view.hasMaps ? "Nobody ranks in both lists on these keywords." : "Needs the Google Maps checks to compare."}
         map={map}
         service={service}
       />
       <Section title="Organic competitors" icon={<Search className="h-4 w-4" aria-hidden />} hint="In Google's organic top 10 only. Real businesses first, directories last." rows={view.organicOnly} chosen={chosen} onChoose={choose} busy={busy} empty="None." map={map} service={service} />
-      <Section title="Map competitors" icon={<MapPin className="h-4 w-4" aria-hidden />} hint="In the map pack's top 10 only. A business with no website is listed by its name." rows={view.mapsOnly} chosen={chosen} onChoose={choose} busy={busy} empty={view.hasMaps ? "None." : "The map pack top 10 isn't tracked yet."} map={map} service={service} />
+      <Section title="Map competitors" icon={<MapPin className="h-4 w-4" aria-hidden />} hint="In Google Maps' top 10 only. A business with no website is listed by its name." rows={view.mapsOnly} chosen={chosen} onChoose={choose} busy={busy} empty={view.hasMaps ? "None." : "The map pack top 10 isn't tracked yet."} map={map} service={service} />
       <AiOnly map={map} rows={[...view.both, ...view.organicOnly, ...view.mapsOnly]} service={service} />
     </div>
   );

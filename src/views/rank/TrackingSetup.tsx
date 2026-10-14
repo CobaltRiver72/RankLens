@@ -324,7 +324,7 @@ export function TrackingSetup({ projectId, onChanged }: { projectId: string; onC
           [
             {
               id: "maps",
-              label: "Map pack top 10 (Google Maps)",
+              label: "Google Maps rank",
               on: d.maps,
               cadence: d.mapsCadence,
               cost: lines.maps,
@@ -335,12 +335,12 @@ export function TrackingSetup({ projectId, onChanged }: { projectId: string; onC
             },
             {
               id: "finder",
-              label: "Local Finder rank",
+              label: "More businesses rank",
               on: d.finder,
               cadence: d.finderCadence,
               cost: lines.finder,
               ifOn: finderIf,
-              info: <>Google's “More places” list behind the 3-pack, read {normalizeFinderSchedule(project.finderSchedule).depth} deep; its order differs from the map's. {money(finderIf.perCheck)} a check.</>,
+              info: <>The list behind the “More businesses” button under Google's 3-pack, read {normalizeFinderSchedule(project.finderSchedule).depth} deep; its order differs from the map's. {money(finderIf.perCheck)} a check.</>,
               setOn: (v: boolean) => set({ finder: v }),
               setCadence: (v: ListCadence) => set({ finderCadence: v }),
             },

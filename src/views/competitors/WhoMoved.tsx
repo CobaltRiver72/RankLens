@@ -50,7 +50,7 @@ export function WhoMoved({ project }: { project: Project }) {
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2 text-xs">
-        <Segmented<"organic" | "maps"> value={kind} onChange={setKind} options={[{ value: "organic", label: "Organic" }, { value: "maps", label: "Map pack" }]} size="sm" label="Organic or map pack" />
+        <Segmented<"organic" | "maps"> value={kind} onChange={setKind} options={[{ value: "organic", label: "Organic" }, { value: "maps", label: "Google Maps" }]} size="sm" label="Organic or map pack" />
         <Segmented<string> value={String(days)} onChange={(v) => setDays(Number(v))} options={RANGES.map((r) => ({ value: String(r), label: `${r} days` }))} size="sm" label="How far back" />
         <select value={keyword} onChange={(e) => setKeyword(e.target.value)} className="h-8 max-w-[16rem] rounded-md border bg-background px-2" aria-label="Keyword">
           <option value="">All keywords (each one's best position)</option>
@@ -66,7 +66,7 @@ export function WhoMoved({ project }: { project: Project }) {
       ) : !tl ? (
         <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Reading the stored checks…</p>
       ) : tl.dates.length === 0 ? (
-        <p className="text-sm text-muted-foreground">{kind === "maps" ? "No map pack checks stored yet: switch the map pack top 10 on in SERP Tracker → Tracking setup." : "No checks stored in this period."}</p>
+        <p className="text-sm text-muted-foreground">{kind === "maps" ? "No Google Maps checks stored yet: switch on “Google Maps rank” in SERP Tracker → Tracking setup." : "No checks stored in this period."}</p>
       ) : (
         <div className="min-h-0 flex-1 overflow-auto rounded-xl border bg-card shadow-soft scrollbar-thin">
           <table className="w-max min-w-full text-xs">

@@ -46,7 +46,7 @@ function FixBox({ g }: { g: GbpCompareResponse }) {
       </h3>
       {g.fixes.length === 0 ? (
         <p className="mt-1 text-sm text-muted-foreground">
-          {g.table.competitors.length < 2 ? "Not enough competitors in the map pack yet to compare with: it needs at least two." : "Nothing stands out: your profile is level with its competitors on everything compared here."}
+          {g.table.competitors.length < 2 ? "Not enough competitors on Google Maps yet to compare with: it needs at least two." : "Nothing stands out: your profile is level with its competitors on everything compared here."}
         </p>
       ) : (
         <ul className="mt-2 space-y-2">
@@ -227,7 +227,7 @@ function Tracking({ project, g, onChanged }: { project: Project; g: GbpCompareRe
       </div>
 
       {!g.hasMaps ? (
-        <p className="text-sm text-muted-foreground">Needs the map pack checks first: switch on “Map pack top 10” in SERP Tracker → Tracking setup (about $0.0006 a check). They say which businesses to read.</p>
+        <p className="text-sm text-muted-foreground">Needs the Google Maps checks first: switch on “Google Maps rank” in SERP Tracker → Tracking setup (about $0.0006 a check). They say which businesses to read.</p>
       ) : (
         <>
           <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
@@ -328,7 +328,7 @@ export function BusinessProfiles({ project }: { project: Project }) {
   if (!g.hasMaps || !g.table.rows.length) {
     return (
       <div className="space-y-4">
-        <EmptyState icon={MapPin} title="No map pack checks stored yet" description="This tab compares your Google Business Profile with your competitors' using the map pack checks. Switch on “Map pack top 10” in SERP Tracker → Tracking setup (about $0.0006 a check, $0.07 a month for 4 keywords) and it fills in after the first check." />
+        <EmptyState icon={MapPin} title="No Google Maps checks stored yet" description="This tab compares your Google Business Profile with your competitors' using the Google Maps checks. Switch on “Google Maps rank” in SERP Tracker → Tracking setup (about $0.0006 a check, $0.07 a month for 4 keywords) and it fills in after the first check." />
         <Tracking project={project} g={g} onChanged={() => setN((x) => x + 1)} />
       </div>
     );
@@ -356,7 +356,7 @@ export function BusinessProfiles({ project }: { project: Project }) {
     <div className="space-y-4 pb-6">
       {tabs}
       <p className="text-xs text-muted-foreground">
-        {g.table.rows.length - (you ? 1 : 0)} competitor{g.table.rows.length - (you ? 1 : 0) === 1 ? "" : "s"}: the businesses in both the organic and the map top 10, then the map pack's busiest. Numbers are from the map checks of {g.table.checkedAt ? day(g.table.checkedAt) : "—"}
+        {g.table.rows.length - (you ? 1 : 0)} competitor{g.table.rows.length - (you ? 1 : 0) === 1 ? "" : "s"}: the businesses in both the organic and the map top 10, then Google Maps' busiest. Numbers are from the map checks of {g.table.checkedAt ? day(g.table.checkedAt) : "—"}
         {g.table.hasPaid ? ", with daily profile snapshots and weekly reviews and posts where GBP tracking has read them" : ""}. Hover a number for its source.
       </p>
       {!you && <p role="status" className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100">Your own listing isn't in the stored map checks yet (it has to rank in the map pack's top 20 for one of the keywords). Confirm the shop's pin under Client → Location, or wait for a check where you appear.</p>}

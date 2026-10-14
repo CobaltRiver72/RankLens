@@ -44,7 +44,7 @@ export function monthlyShotsCost(cfg: Partial<ReportShots> | null | undefined, k
 /** Why a check cannot be photographed, or null. `now` in ms. */
 export function cannotShoot(check: { kind?: string; taskId?: string | null; checkedAt: number; error?: string | null; suspect?: string | null } | null | undefined, now: number): string | null {
   if (!check) return "that check is not in the server's store yet (it is copied in within an hour)";
-  if (check.kind && check.kind !== "organic") return "only a Google results page can be photographed, not a map or Local Finder list";
+  if (check.kind && check.kind !== "organic") return "only a Google results page can be photographed, not a map or the More businesses list";
   if (check.error) return "that check failed, so there is no page to photograph";
   if (!check.taskId) return "that check has no DataForSEO task id (checks made before 8 Oct 2026 did not keep it), so a picture cannot be asked for";
   if (now - check.checkedAt > TASK_KEPT_DAYS * 86_400_000) return `DataForSEO keeps a search for 30 days, and that one is older`;

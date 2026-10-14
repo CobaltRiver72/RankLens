@@ -37,8 +37,8 @@ export type TrackingLine = "google" | "maps" | "finder" | "grid" | "volumes" | "
 export const TRACKING_LINES: readonly TrackingLine[] = ["google", "maps", "finder", "grid", "volumes", "shots"];
 export const TRACKING_LINE_LABEL: Record<TrackingLine, string> = {
   google: "Google rankings",
-  maps: "Map pack top 10",
-  finder: "Local Finder rank",
+  maps: "Google Maps rank",
+  finder: "More businesses rank",
   grid: "Map grid",
   volumes: "Keyword volumes",
   shots: "Report screenshots",

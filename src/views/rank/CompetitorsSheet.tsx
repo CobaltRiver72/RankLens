@@ -324,7 +324,7 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, 
                 {error && <p className="mt-1 text-xs text-rose-600">{error}</p>}
               </Section>
 
-              <Section title="Map pack competitors (business profile)">
+              <Section title="Google Maps competitors (business profile)">
                 <MapCompetitorsSection project={project} keyword={keyword} open={open} />
               </Section>
 

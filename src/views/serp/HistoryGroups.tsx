@@ -74,7 +74,7 @@ function GroupCard({ g, open, onToggle, onOpenCheck, onRan }: { g: SerpGroup; op
             {googleText(g)}
             <Moved by={g.moved} />
           </Stat>
-          <Stat label="Map pack">{mapText(g)}</Stat>
+          <Stat label="3-pack">{mapText(g)}</Stat>
           <Stat label="Trend">
             <MiniSpark values={g.trend} labels={g.trendAt.map((t) => dateWords(t, { time: true }))} name="Google check" format={(v) => posText(v, 0)} />
           </Stat>
@@ -108,7 +108,7 @@ function GroupCard({ g, open, onToggle, onOpenCheck, onRan }: { g: SerpGroup; op
                   ) : (
                     <>
                       <span className="tabular-nums">Google: {c.domainMatch.featuredSnippet ? "Snippet" : organicLabel(c.items, c.domainMatch.organicPosition)}</span>
-                      <span className="tabular-nums">Map pack: {localPackLabel(c.items, c.domainMatch.localPackPosition)}</span>
+                      <span className="tabular-nums">3-pack: {localPackLabel(c.items, c.domainMatch.localPackPosition)}</span>
                     </>
                   )}
                   <span className="text-xs text-muted-foreground">top {c.depth ?? 10}</span>

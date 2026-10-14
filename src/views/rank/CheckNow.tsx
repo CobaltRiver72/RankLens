@@ -50,7 +50,7 @@ export function CheckNow({ projectId, onChecked }: { projectId: string; onChecke
     <div className="flex flex-wrap items-center gap-2">
       <Button size="sm" variant={any ? "default" : "outline"} onClick={() => void click()} disabled={busy}>
         {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <RefreshCw className="h-3.5 w-3.5" aria-hidden />}
-        {due ? (any ? `Check ${due.due}${due.mapsDue ? ` + ${due.mapsDue} map` : ""}${due.finderDue ? ` + ${due.finderDue} Local Finder` : ""} now (${money(due.costUsd)})` : "Nothing due") : "Check now…"}
+        {due ? (any ? `Check ${due.due}${due.mapsDue ? ` + ${due.mapsDue} map` : ""}${due.finderDue ? ` + ${due.finderDue} More businesses` : ""} now (${money(due.costUsd)})` : "Nothing due") : "Check now…"}
       </Button>
       {due && any && !busy && (
         <Button size="sm" variant="ghost" onClick={() => setDue(null)}>

@@ -329,7 +329,7 @@ async function main() {
   assert.equal(wit.client.mapsPosition, 2, "our map pack position, found by our business name");
   assert.deepEqual(wit.mapPack.above.map((c) => [c.domain, c.position]), [["rival.invalid", 1]], "the competitor above us in the map pack");
   assert.equal(wit.competitors.find((c) => c.domain === "rival.invalid").mapsPosition, 1);
-  assert.ok(wit.notes.some((n) => /Map pack: you are #2; above you: rival\.invalid \(#1\)/.test(n)));
+  assert.ok(wit.notes.some((n) => /Google Maps: you are #2; above you: rival\.invalid \(#1\)/.test(n)));
   assert.ok(wit.mapCheck?.checkedAt);
   await call("what_it_takes", { project: P.id, keyword: "no location" }, { expectError: true });
   log("  ok: what_it_takes — the basis, ranking pages and counts from the latest check and the competitors' real links");

@@ -487,7 +487,7 @@ shows who beats the client, why, and what to do next. Market itself never spends
 - *What is measured* (seven cards: Google results, Map pack, Map grid, AI · questions, AI · keyword, AI Overview, Demand)
   - Each says Measured, Partly measured or Not measured, how often it is read, when it was last read, and what it covers.
   - **Switch button** on a place that is not fully on, with its monthly cost: Google rank checks (daily, top 20) (paid: ~$0.58 a month),
-    Map pack top 10 (daily) (paid: ~$0.29 a month), Map grid scans (weekly, every 2 weeks or monthly) (paid: ~$0.13 a keyword a month weekly), AI visibility Core (weekly)
+    Google Maps rank (daily) (paid: ~$0.29 a month), Map grid scans (weekly, every 2 weeks or monthly) (paid: ~$0.13 a keyword a month weekly), AI visibility Core (weekly)
     (paid: ~$1.30 a month), AI for each keyword (paid: ~$0.40 a month for 16 keywords), Keyword volumes + $ worth (monthly) (paid: ~$0.06 a
     city). Costs are for a client with 16 keywords; the card shows this client's own figure. The button does not spend: it opens the page
     that holds the switch (SERP Tracker → Tracking setup, Local → Map grid, or AI Visibility → Settings), which shows the estimate and asks a second click.
@@ -563,7 +563,7 @@ would take to pass them, and its check history.
 
 **Where the data comes from.**
 - Google checks of the tracked keywords: DataForSEO, from the server's market store. **Paid**, only when the Google checks are on.
-- Map pack top 10 (Google Maps, read 100 deep: the client's own Maps position) and Local Finder ("More places") checks:
+- Google Maps rank (Google Maps, read 100 deep: the client's own Maps position) and Local Finder ("More places") checks:
   DataForSEO. **Paid**, each its own switch and its own frequency.
 - Map grid scans: one Google Maps check from every point around the confirmed shop pin. **Paid** per scan.
 - Search Console average position, clicks and the page that ranks: the server's Search Console store. **Free.**
@@ -660,7 +660,7 @@ would take to pass them, and its check history.
 - **Google rankings**: **Check frequency** (Off, Daily, Weekly, Every 2 weeks, Monthly, Custom with **every N days**), **Search
   depth** (top 10 to 100, with the price a check), the monthly cost, "8 keywords ready · 1 missing a location", and the server's
   last run (or "This server has no DataForSEO key"). (paid: $0.0006 per 10 results a keyword a check)
-- **Local visibility**: **Map pack top 10 (Google Maps)** and **Local Finder rank**, each with **Include** and **Frequency** ("Same
+- **Local visibility**: **Google Maps rank** and **More businesses rank**, each with **Include** and **Frequency** ("Same
   as Google checks", the default, or Daily, Weekly, Every 2 weeks, Monthly), with the monthly cost (or "off · about $X a month if
   included"). A frequency of its own runs whether the Google checks are on or not; "Same as Google checks" with the Google checks
   off runs nothing and says so. A keyword still needs a location. (paid: map $0.0006 a check, Local Finder $0.0012 a check at 20)
@@ -682,7 +682,7 @@ would take to pass them, and its check history.
 **How to use it.**
 1. Track keywords (star them on Compare around a date, or ask Claude), and give each one a city (the keyword panel's **Location**,
    or **Review keyword** on the banner) and a target page.
-2. Open **Tracking setup**: Google checks daily at top 20, **Map pack top 10** for local keywords (weekly is often enough), and
+2. Open **Tracking setup**: Google checks daily at top 20, **Google Maps rank** for local keywords (weekly is often enough), and
    the map grid every 2 weeks or monthly for the 2–3 money keywords. Check the monthly total and **Save settings**.
 3. Read the Keywords tab each week: Google check, Maps (and the 3-pack under it), and **Needs attention**.
 4. Open a money keyword: choose 3–4 competitors, then **What it takes** and **Add N to Link Plan** for the links you agree with.
@@ -697,7 +697,7 @@ would take to pass them, and its check history.
 | Set the target page and check which page really ranks | `set_target_page` | Write |
 | Where a keyword is checked from | `set_keyword_check_from`, `set_home_point` | Write |
 | Google checks: frequency (incl. `biweekly`), depth, per-keyword cadence and its cost | `rank_schedule`, `set_rank_schedule` | Read / Write (paid, confirm) |
-| Map pack top 10 switch and its frequency (`cadence`: same / daily / weekly / biweekly / monthly) | `set_maps_schedule` | Write (paid, confirm) |
+| Google Maps rank switch and its frequency (`cadence`: same / daily / weekly / biweekly / monthly) | `set_maps_schedule` | Write (paid, confirm) |
 | Local Finder switch, its frequency (`cadence`) and ranks | `set_local_finder`, `local_finder_ranks` | Write (paid, confirm) / Read |
 | Map grid keywords and a frequency each (`schedule`), "One time now" | `set_grid_schedule`, `grid_scan` | Write (paid, confirm) |
 | "Check now…" (what is due) | `run_due_checks` | Write (paid, confirm) |

@@ -96,7 +96,7 @@ const store = (await openMarketStore(path.join(dir, "market.sqlite"))).store;
   const c = finderMonthlyCost({ ...client, finderSchedule: { on: true } }, kws);
   assert.equal(c.usd, 0.58, "SFSC: 16 keywords, daily, 20 results = about $0.58 a month");
   assert.equal(c.perCheck, 0.0012);
-  assert.match(assessMaps({ kind: "finder", items: [{ type: "finder", rankGroup: 1 }], previous: Array.from({ length: 10 }, (_, i) => ({ type: "finder", rankGroup: i + 1 })) }).suspect, /only 1 businesses came back from the Local Finder, 10 the time before/);
+  assert.match(assessMaps({ kind: "finder", items: [{ type: "finder", rankGroup: 1 }], previous: Array.from({ length: 10 }, (_, i) => ({ type: "finder", rankGroup: i + 1 })) }).suspect, /only 1 businesses came back from the More businesses list, 10 the time before/);
   ok("Local Finder: $0.0006 per 10 (20 results shown as $0.0012), OFF by default, follows the Google schedule, SFSC about $0.58 a month, judged like the map list");
 
   const calls = [];

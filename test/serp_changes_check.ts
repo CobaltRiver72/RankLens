@@ -98,10 +98,10 @@ const check = (id: string, at: string, items: object[], itemTypes: string[] = ["
   const b = check("m2", "2026-10-06T06:00:00Z", maps([["Rival Two", "rival2.example"], ["Newcomer", undefined, "c9"], ["Rival One", "rival1.example"], ["B", "b.example"], ["C", "c.example"], ["D", "d.example"], ["Garage Guy", undefined, "c1"], ["So Fresh So Clean Detailers", undefined, "9"], ["F", "f.example"], ["G", "g.example"], ["E", "e.example"]]));
   const ev = diffMaps(a, b, ctx);
   assert.ok(ev.some((e) => e.kind === "maps-enter" && e.who === "Newcomer"), "a business with no website entering the top 10");
-  assert.ok(ev.some((e) => e.kind === "maps-move" && e.who === "Garage Guy" && /fell in the map pack from #3 to #7/.test(e.summary)));
+  assert.ok(ev.some((e) => e.kind === "maps-move" && e.who === "Garage Guy" && /fell on Google Maps from #3 to #7/.test(e.summary)));
   assert.ok(ev.some((e) => e.kind === "maps-move" && e.who === "Rival Two" && /rose/.test(e.summary)), "#4 → #1");
   const mine = ev.find((e) => e.kind === "own-maps-move")!;
-  assert.match(mine.summary, /You fell in the map pack from #2 to #8/, "our own listing, found by its name (no website)");
+  assert.match(mine.summary, /You fell on Google Maps from #2 to #8/, "our own listing, found by its name (no website)");
   assert.ok(diffMaps(null, b, ctx).length === 0);
   ok("the map pack: entered, left, moved 3+, and our own listing found by name when it has no website");
 }

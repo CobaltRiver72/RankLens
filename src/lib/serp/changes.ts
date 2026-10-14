@@ -275,17 +275,17 @@ export function diffMaps(prev: DiffCheck | null, cur: DiffCheck, ctx: DiffContex
     const p = was.get(k)?.pos;
     if (p == null) {
       const before = posAny(prev.items, k);
-      ev("maps-enter", "normal", `${v.name} entered the map pack top 10 at #${v.pos} (${before == null ? "it was not listed before" : `it was #${before}`}).`, v.name, { position: v.pos, before });
+      ev("maps-enter", "normal", `${v.name} entered Google Maps' top 10 at #${v.pos} (${before == null ? "it was not listed before" : `it was #${before}`}).`, v.name, { position: v.pos, before });
     } else if (Math.abs(p - v.pos) >= MOVE_MIN) {
-      ev("maps-move", "normal", `${v.name} ${v.pos < p ? "rose" : "fell"} in the map pack from #${p} to #${v.pos}.`, v.name, { before: p, after: v.pos });
+      ev("maps-move", "normal", `${v.name} ${v.pos < p ? "rose" : "fell"} on Google Maps from #${p} to #${v.pos}.`, v.name, { before: p, after: v.pos });
     }
   }
   for (const [k, v] of was) {
     if (isOwn(k, v.name) || now.has(k)) continue;
-    ev("maps-leave", "normal", `${v.name} left the map pack top 10 (was #${v.pos}, now ${ordinal(posAny(cur.items, k), cur.depth)}).`, v.name, { position: v.pos });
+    ev("maps-leave", "normal", `${v.name} left Google Maps' top 10 (was #${v.pos}, now ${ordinal(posAny(cur.items, k), cur.depth)}).`, v.name, { position: v.pos });
   }
   if (own && ownBefore !== ownNow) {
-    const summary = ownBefore == null ? `You entered the map pack top 10 at #${ownNow}.` : ownNow == null ? `You dropped out of the map pack top 10 (was #${ownBefore}).` : `You ${ownNow < ownBefore ? "rose" : "fell"} in the map pack from #${ownBefore} to #${ownNow}.`;
+    const summary = ownBefore == null ? `You entered Google Maps' top 10 at #${ownNow}.` : ownNow == null ? `You dropped out of Google Maps' top 10 (was #${ownBefore}).` : `You ${ownNow < ownBefore ? "rose" : "fell"} on Google Maps from #${ownBefore} to #${ownNow}.`;
     ev("own-maps-move", ownBefore == null || ownNow == null || Math.abs(ownBefore - ownNow) >= MOVE_MIN ? "high" : "normal", summary, own, { before: ownBefore, after: ownNow });
   }
   return out;

@@ -213,6 +213,6 @@ export function assessMaps(c: { items: readonly RankedItem[]; previous: readonly
   const got = count(c.items);
   const was = count(c.previous);
   if (was < 5 || got >= was / 2) return {};
-  const reason = `only ${got} businesses came back from ${type === "finder" ? "the Local Finder" : "Google Maps"}, ${was} the time before`;
+  const reason = `only ${got} businesses came back from ${type === "finder" ? "the More businesses list" : "Google Maps"}, ${was} the time before`;
   return (c.earlierSuspects ?? 0) >= ACCEPT_AFTER_SUSPECTS ? { accepted: `unusual (${reason}) but it held after ${c.earlierSuspects} checks, so it is taken as real` } : { suspect: reason };
 }

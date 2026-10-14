@@ -154,7 +154,7 @@ export function BusinessDrawer({ project, row, you, tracking, onClose }: { proje
               <dd>{row.hoursPerWeek != null ? `${row.hoursPerWeek} hours a week, open ${row.openDays} day${row.openDays === 1 ? "" : "s"}` : "none listed"}</dd>
               <dt className="text-muted-foreground">Claimed</dt>
               <dd>{row.claimed == null ? "—" : row.claimed ? "Yes" : "No"}</dd>
-              <dt className="text-muted-foreground">Map pack</dt>
+              <dt className="text-muted-foreground">Google Maps</dt>
               <dd>{row.mapKeywords ? `top 10 for ${row.mapKeywords} keyword${row.mapKeywords === 1 ? "" : "s"}, best #${row.bestMaps}` : "not in the top 10"}</dd>
             </dl>
             {row.distribution && Object.keys(row.distribution).length > 0 && <div className="mt-2"><Spread dist={row.distribution} /></div>}

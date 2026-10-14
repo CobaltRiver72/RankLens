@@ -365,7 +365,7 @@ export function CheckNow({ projectId, projectDomain, identity, defaults, onRan }
                         <>
                           Last checked {new Date(r.last.checkedAt).toLocaleDateString()} · top {r.last.depth ?? LEGACY_SERP_DEPTH} ·{" "}
                           <span className={cn(r.match?.organicPosition == null && "text-amber-700")}>Google {organicLabel(r.last.items, r.match?.organicPosition)}</span> ·{" "}
-                          <span className={cn(r.match?.localPackPosition == null && r.last.items.some((it) => it.type === "local_pack") && "text-amber-700")}>Map pack {localPackLabel(r.last.items, r.match?.localPackPosition)}</span>
+                          <span className={cn(r.match?.localPackPosition == null && r.last.items.some((it) => it.type === "local_pack") && "text-amber-700")}>3-pack {localPackLabel(r.last.items, r.match?.localPackPosition)}</span>
                         </>
                       ) : (
                         <span className="font-medium text-amber-700">never checked</span>

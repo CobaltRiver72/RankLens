@@ -101,21 +101,21 @@ ok("already ahead, already #1, and the per-month exact-match rule for a page wit
   assert.equal(w.mapPack.clientPosition, 5);
   assert.equal(w.client.mapsPosition, 5);
   assert.deepEqual(w.basis, ["a.example", "d.example"], "organic #1 and the map-pack competitor with a ranking page are the basis; the one with no ranking page is not");
-  assert.ok(w.notes.some((n) => /Map pack: you are #5; above you: mapfirst\.example \(#1\), d\.example \(#2\)/.test(n)));
-  assert.ok(w.notes.some((n) => /mapfirst\.example is above you in the map pack but has no page in Google's organic results/.test(n)));
+  assert.ok(w.notes.some((n) => /Google Maps: you are #5; above you: mapfirst\.example \(#1\), d\.example \(#2\)/.test(n)));
+  assert.ok(w.notes.some((n) => /mapfirst\.example is above you on Google Maps but has no page in Google's organic results/.test(n)));
   assert.equal(w.competitors.find((c) => c.domain === "mapfirst.example").mapsPosition, 1, "shown in the table, not 'not in the results'");
   // Without the map check, nothing changes: the map-only competitor isn't above anyone.
   const plain = whatItTakes({ ...mapsInput, mapsChecked: false });
   assert.equal(plain.mapPack, null);
   assert.deepEqual(plain.basis, ["a.example"], "organic only, as before");
-  assert.ok(!plain.notes.some((n) => /Map pack/.test(n)));
+  assert.ok(!plain.notes.some((n) => /Google Maps:/.test(n)));
   // A client not listed in the pack at all.
   const unlisted = whatItTakes({ ...mapsInput, client: { ...mapsInput.client, mapsPosition: null } });
   assert.ok(unlisted.mapPack.above.some((c) => c.domain === "low.example"), "not listed: every listed competitor is above you");
   assert.ok(unlisted.notes.some((n) => /you are not listed/.test(n)));
   // The note about missing link data names both positions when the map pack is counted.
   const noLinks = whatItTakes({ ...mapsInput, competitors: [{ ...mapsInput.competitors[2], hasLinkData: false, links: [] }] });
-  assert.ok(noLinks.notes.some((n) => /d\.example \(organic #12 · map pack #2\) ranks above you but has no link data yet/.test(n)));
+  assert.ok(noLinks.notes.some((n) => /d\.example \(organic #12 · Google Maps #2\) ranks above you but has no link data yet/.test(n)));
   ok("the map pack counts: competitors above you there join the comparison, shown with both positions; one with no ranking page adds a note, not page numbers; no map check, no change");
 }
 

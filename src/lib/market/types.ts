@@ -18,7 +18,7 @@ export type CoveragePlace = Place | "demand";
 
 export const PLACE_LABEL: Record<CoveragePlace, string> = {
   organic: "Google results",
-  mapPack: "Map pack",
+  mapPack: "Google Maps",
   grid: "Map grid",
   ai: "AI · questions",
   aiKeyword: "AI · keyword",
@@ -242,7 +242,7 @@ export type FootPlace = Place | "aiKeyword";
 export const FOOT_PLACES: readonly FootPlace[] = ["organic", "mapPack", "grid", "ai", "aiKeyword", "aiOverview"];
 export const FOOT_LABEL: Record<FootPlace, string> = {
   organic: "Google results",
-  mapPack: "Map pack",
+  mapPack: "Google Maps",
   grid: "Map grid",
   ai: "AI · questions",
   aiKeyword: "AI · keyword",

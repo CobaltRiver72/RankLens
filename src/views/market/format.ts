@@ -82,7 +82,7 @@ function shortWhy(why: string): string {
   let m = /^#(\d+) in Google results/.exec(why);
   if (m) return `Google #${m[1]}`;
   m = /^#(\d+) in the map pack/.exec(why);
-  if (m) return `Map pack #${m[1]}`;
+  if (m) return `Google Maps #${m[1]}`;
   m = /^named in (\d+) of (\d+) AI answers?/.exec(why);
   if (m) return `AI ${m[1]} of ${m[2]}`;
   m = /^top 3 at (\d+)% of grid points/.exec(why);

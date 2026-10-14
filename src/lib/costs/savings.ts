@@ -56,7 +56,7 @@ export const SEED_COMPARISON: Omit<ComparisonRow, "updatedAt">[] = [
     currency: "USD",
     quantity: null,
     matches: ["feature:rankings-maps", "feature:rankings-finder", "feature:grid", "feature:area"],
-    replaces: "Map pack tracking, the map grid and the shops-nearby list",
+    replaces: "Google Maps tracking, the map grid and the shops-nearby list",
     note: "About $39–49 a location a month, by plan.",
     source: SEEDED_FROM,
     checkedOn: "2026-10-09",

@@ -167,7 +167,7 @@ export function measureSite(s: WitSiteInput, today: string): WitSite {
 
 /** "organic #4 · map pack #1" for a site, from what the checks show. */
 const whereRanks = (c: { position: number | null; mapsPosition: number | null }, mapsChecked: boolean) =>
-  [c.position != null ? `organic #${c.position}` : "not in the organic results", ...(mapsChecked ? [c.mapsPosition != null ? `map pack #${c.mapsPosition}` : "not in the map pack"] : [])].join(" · ");
+  [c.position != null ? `organic #${c.position}` : "not in the organic results", ...(mapsChecked ? [c.mapsPosition != null ? `Google Maps #${c.mapsPosition}` : "not on Google Maps"] : [])].join(" · ");
 
 export function whatItTakes(input: { keyword: string; today: string; client: WitSiteInput; competitors: readonly WitSiteInput[]; maxPlanItems?: number; /** A map check exists for this keyword: its positions count too. */ mapsChecked?: boolean }): WhatItTakes {
   const notes: string[] = [];
@@ -191,10 +191,10 @@ export function whatItTakes(input: { keyword: string; today: string; client: Wit
   if (mapPack) {
     notes.push(
       mapPack.above.length
-        ? `Map pack: you are ${client.mapsPosition != null ? `#${client.mapsPosition}` : "not listed"}; above you: ${mapPack.above.map((c) => `${c.domain} (#${c.position})`).join(", ")}. The map pack follows the Business Profile (categories, reviews, distance) more than page links, so links alone won't move it.`
+        ? `Google Maps: you are ${client.mapsPosition != null ? `#${client.mapsPosition}` : "not listed"}; above you: ${mapPack.above.map((c) => `${c.domain} (#${c.position})`).join(", ")}. Google Maps follows the Business Profile (categories, reviews, distance) more than page links, so links alone won't move it.`
         : client.mapsPosition != null
-          ? `Map pack: you are #${client.mapsPosition}; no chosen competitor is above you there.`
-          : "Map pack: you are not listed, and none of the chosen competitors is listed above you.",
+          ? `Google Maps: you are #${client.mapsPosition}; no chosen competitor is above you there.`
+          : "Google Maps: you are not listed, and none of the chosen competitors is listed above you.",
     );
   }
   const noData = above.filter((c) => !c.hasLinkData);
@@ -206,7 +206,7 @@ export function whatItTakes(input: { keyword: string; today: string; client: Wit
   // results to compare, so it adds to the picture (the table, the notes) but not to the page numbers.
   const mapOnly = above.filter((c) => c.hasLinkData && !c.page);
   const basis = above.filter((c) => c.hasLinkData && !!c.page).slice(0, 3);
-  if (mapOnly.length) notes.push(`${mapOnly.map((c) => c.domain).join(", ")} ${mapOnly.length === 1 ? "is" : "are"} above you in the map pack but ${mapOnly.length === 1 ? "has" : "have"} no page in Google's organic results, so ${mapOnly.length === 1 ? "its" : "their"} links aren't counted into the page numbers.`);
+  if (mapOnly.length) notes.push(`${mapOnly.map((c) => c.domain).join(", ")} ${mapOnly.length === 1 ? "is" : "are"} above you on Google Maps but ${mapOnly.length === 1 ? "has" : "have"} no page in Google's organic results, so ${mapOnly.length === 1 ? "its" : "their"} links aren't counted into the page numbers.`);
   const empty = { keyword: input.keyword, client, competitors, mapPack, basis: basis.map((b) => b.domain), anchorPlan: {}, anchorIdeas: [], sitesFirst: [], plan: [], notes };
   if (!client.page) notes.push("This keyword has no target page: set one (SERP Tracker → Target page) so links are counted to the page that should win.");
   if (!basis.length) {

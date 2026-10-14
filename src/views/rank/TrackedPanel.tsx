@@ -339,7 +339,7 @@ function makeColumns(onLocation: (id: string) => void, sel: Selection): ColumnDe
     },
     {
       id: "maps",
-      header: "Maps",
+      header: "Google Maps",
       size: COL_W.status,
       accessorFn: mapsSort,
       cell: ({ row }) => <MapsCell r={row.original} />,
@@ -363,24 +363,24 @@ function makeColumns(onLocation: (id: string) => void, sel: Selection): ColumnDe
     },
     {
       id: "finder",
-      header: "Local Finder",
+      header: "More businesses",
       size: COL_W.number,
       accessorFn: (r) => (r.f && (r.own || r.project) ? finderPos(r) ?? 999 : 1000),
       cell: ({ row }) => {
         const { f, own, project } = row.original;
-        if (!f) return <span className="text-[11px] text-muted-foreground" title="Local Finder checks are off, or have not run yet">—</span>;
+        if (!f) return <span className="text-[11px] text-muted-foreground" title="More businesses checks are off, or have not run yet">—</span>;
         const names = [project?.business?.gmbName, project?.name].filter((n): n is string => !!n);
         const cid = project ? confirmedHome(project)?.cid : null;
         const now = own || cid ? finderPositionOf(f.items, own ?? "", names, cid) : null;
         const before = f.previous && (own || cid) ? finderPositionOf(f.previous.items, own ?? "", names, cid) : undefined;
         return (
-          <div className="text-xs" title={`Google's "More places" list behind the 3-pack · ${f.location} · ${new Date(f.checkedAt).toLocaleString()}`}>
+          <div className="text-xs" title={`The "More businesses" list behind Google's 3-pack · ${f.location} · ${new Date(f.checkedAt).toLocaleString()}`}>
             <Moved now={now} before={before} depth={f.depth} />
             <div className="text-[11px] text-muted-foreground">{fmtDate(f.checkedAt)}</div>
           </div>
         );
       },
-      meta: { label: "Local Finder rank (\"More places\")", align: "right", defaultHidden: true, exportValue: (r: Row) => finderPos(r) ?? undefined } satisfies ColumnMetaRL,
+      meta: { label: "More businesses rank (the list behind Google's 3-pack)", align: "right", defaultHidden: true, exportValue: (r: Row) => finderPos(r) ?? undefined } satisfies ColumnMetaRL,
     },
     {
       id: "competitors",
@@ -776,7 +776,7 @@ export function TrackedPanel({ projectId, onOpenSetup }: { projectId: string; on
   const gridOn = project ? gridSchedule(project.mapGrid).length : 0;
   const others = [
     project?.mapsSchedule?.on && (googleOn || mapsOwn) ? `map pack ${mapsOwn ? scheduleText({ cadence: mapsOwn }).toLowerCase() : "with Google"}` : null,
-    project?.finderSchedule?.on && (googleOn || finderOwn) ? `Local Finder ${finderOwn ? scheduleText({ cadence: finderOwn }).toLowerCase() : "with Google"}` : null,
+    project?.finderSchedule?.on && (googleOn || finderOwn) ? `More businesses ${finderOwn ? scheduleText({ cadence: finderOwn }).toLowerCase() : "with Google"}` : null,
     gridOn ? `map grid ${gridOn} keyword${gridOn === 1 ? "" : "s"}` : null,
   ].filter((x): x is string => !!x);
   const total = project ? trackingMonthlyCost(project, tracked).usd : 0;
@@ -926,7 +926,7 @@ export function TrackedPanel({ projectId, onOpenSetup }: { projectId: string; on
               )}
               stats={(r) => [
                 { label: "Google check", value: <GoogleCell r={r} inCard /> },
-                { label: "Maps", value: <MapsCell r={r} /> },
+                { label: "Google Maps", value: <MapsCell r={r} /> },
                 { label: "GSC avg · 7d", value: <SearchConsoleCell r={r} /> },
                 { label: "Attention", value: <Attention r={r} onLocation={openLocation} /> },
                 { label: "Searches · worth", value: <SearchesCell r={r} /> },

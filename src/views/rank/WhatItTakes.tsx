@@ -147,7 +147,7 @@ function SiteRow({ s, you, target, mapsChecked }: { s: WitSite | { domain: strin
         {!target && (
           <div className="text-[10px] text-muted-foreground">
             {"position" in s && s.position != null ? `${mapsChecked ? "organic " : ""}#${s.position}` : mapsChecked ? "not in the organic results" : "not in the results"}
-            {mapsChecked ? ` · ${"mapsPosition" in s && s.mapsPosition != null ? `map pack #${s.mapsPosition}` : "not in the map pack"}` : ""}
+            {mapsChecked ? ` · ${"mapsPosition" in s && s.mapsPosition != null ? `Google Maps #${s.mapsPosition}` : "not on Google Maps"}` : ""}
             {"hasLinkData" in s && s.hasLinkData === false ? " · no link data" : ""}
           </div>
         )}

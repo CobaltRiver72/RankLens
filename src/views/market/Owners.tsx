@@ -214,7 +214,7 @@ function ByService({ data }: { data: MarketOverview }) {
           <div className={cn("hidden border-b bg-muted/40 px-4 py-2 text-xs font-medium text-muted-foreground", COLS)}>
             <span>Competitor, the biggest threat first</span>
             <span>{FOOT_LABEL.organic}</span>
-            <span>Map pack and grid</span>
+            <span>Google Maps and grid</span>
             <span>AI</span>
             <span>Why they win here</span>
           </div>
@@ -319,7 +319,7 @@ export function Owners({ data, project, sample, nav }: { data: MarketOverview; p
           <div className={cn("hidden border-b bg-muted/40 px-4 py-2 text-xs font-medium text-muted-foreground", COLS)}>
             <span>Competitor</span>
             <span>{PLACE_LABEL.organic}</span>
-            <span>Map pack and grid</span>
+            <span>Google Maps and grid</span>
             <span>{PLACE_LABEL.ai}</span>
             <span>What makes it strong</span>
           </div>

@@ -26,7 +26,7 @@ import { useCompetitorMap } from "@/lib/market/useCompetitorMap";
 import { CompetitorChips } from "@/views/market/Chips";
 
 /** The kinds of result Google shows, in plain words (DataForSEO's own names are the fallback, spaced). */
-const ITEM_WORDS: Record<string, string> = { organic: "Google result", local_pack: "Map pack", featured_snippet: "Featured snippet", people_also_ask: "People also ask", paid: "Ad", images: "Images", video: "Video", knowledge_graph: "Knowledge panel", top_stories: "Top stories", local_services: "Local Services Ads" };
+const ITEM_WORDS: Record<string, string> = { organic: "Google result", local_pack: "3-pack", featured_snippet: "Featured snippet", people_also_ask: "People also ask", paid: "Ad", images: "Images", video: "Video", knowledge_graph: "Knowledge panel", top_stories: "Top stories", local_services: "Local Services Ads" };
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (

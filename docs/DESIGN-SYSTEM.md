@@ -341,8 +341,12 @@ replaced. This guide only fixes the frame around it.
 ## 10. Words
 
 - **Sentence case** everywhere: "Check now", "Tracking setup", not "Check Now".
-- **One name for one thing** (use these exactly): **SERP Tracker**, **SERP Explorer**, **Google check**, **Map pack**, **Local Finder**,
-  **Map grid**, **Search Console** (in a tight column header "GSC"), **AI Visibility**, **LinkMap**, **Work Plan**, **Game Plan**,
+- **The three local rankings (Kalraj, 2026-10-14), named as Google shows them:** **3-pack** (the "Businesses" box of three on a
+  Google search), **More businesses rank** (the list behind its "More businesses" button; the code calls it `finder`) and **Google
+  Maps rank** / **Google Maps** (a search on Google Maps itself, read 100 deep; the code calls it `maps`). Never "Map pack top 10",
+  "Local Finder" or "More places" in the UI.
+- **One name for one thing** (use these exactly): **SERP Tracker**, **SERP Explorer**, **Google check**, **3-pack**, **More businesses rank**,
+  **Google Maps rank**, **Map grid**, **Search Console** (in a tight column header "GSC"), **AI Visibility**, **LinkMap**, **Work Plan**, **Game Plan**,
   **Link Plan**, **Link Marketplace**, **Monthly PR**. The page's title is its sidebar name.
 - **One verb for one action:** **Check now** (a read from Google, Maps, an AI engine), **Sync** (Search Console), **Import** (a file),
   **Add**, **Save**, **Remove** (takes it off a list), **Delete** (cannot be undone). Not "Pull", "Read now", "Fetch" or "Run" for the same thing.

@@ -57,7 +57,7 @@ const MAX_GRID_KEYWORDS = 5;
 
 const SWITCH = {
   rankSchedule: { kind: "rankSchedule", label: "Google rank checks (daily, top 20)", tool: "set_rank_schedule" },
-  mapsSchedule: { kind: "mapsSchedule", label: "Map pack top 10 (daily)", tool: "set_maps_schedule" },
+  mapsSchedule: { kind: "mapsSchedule", label: "Google Maps rank (daily)", tool: "set_maps_schedule" },
   gridSchedule: { kind: "gridSchedule", label: "Map grid scans (weekly, every 2 weeks or monthly)", tool: "set_grid_schedule" },
   aiTracking: { kind: "aiTracking", label: "AI visibility Core (weekly)", tool: "set_ai_tracking" },
   aiOverview: { kind: "aiTracking", label: "Included in AI visibility Core", tool: "set_ai_tracking" },

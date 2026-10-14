@@ -126,8 +126,8 @@ export interface CostItem {
 /** The features RankLens measures, in plain words. */
 export const FEATURE_LABELS: Record<string, string> = {
   rankings: "Rank checks (Google results)",
-  "rankings-maps": "Map pack checks",
-  "rankings-finder": "Local Finder checks",
+  "rankings-maps": "Google Maps checks",
+  "rankings-finder": "More businesses checks",
   grid: "Map grid scans",
   area: "Shops nearby",
   volumes: "Search volumes",
