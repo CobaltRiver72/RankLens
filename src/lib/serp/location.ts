@@ -37,18 +37,24 @@ function stateName(raw: string): string | null {
 }
 
 export interface SerpLocation {
-  /** "local" for a city, "state" for a whole state. */
-  scope: "local" | "state";
+  /** "local" for a city, "state" for a whole state, "national" for the whole country (chosen, never a default). */
+  scope: "local" | "state" | "national";
   /** DataForSEO location_name, e.g. "Naples,Florida,United States". */
   locationName: string;
-  /** Set for a state, whose location code is pinned in usStates.ts. */
+  /** Set for a state, whose location code is pinned in usStates.ts, and for the whole country (2840). */
   locationCode?: number;
 }
+
+/** The whole United States: DataForSEO's location 2840. */
+export const NATIONWIDE: SerpLocation = { scope: "national", locationName: "United States", locationCode: 2840 };
+const NATIONWIDE_RE = /^(?:the )?(?:united states(?: of america)?|usa|u\.s\.a?\.?|us|nationwide|the whole country)$/i;
 
 /** "Naples, FL" → { scope: "local", locationName: "Naples,Florida,United States" }; null when it cannot tell. */
 export function toSerpLocation(raw: string | undefined | null): SerpLocation | null {
   const s = String(raw ?? "").trim().replace(/\s+/g, " ");
   if (!s) return null;
+  // The whole country: only when it is asked for.
+  if (NATIONWIDE_RE.test(s)) return { ...NATIONWIDE };
   // Already DataForSEO's own form.
   if (/,\s*United States$/i.test(s)) {
     const parts = s.split(",").map((p) => p.trim());
@@ -81,4 +87,25 @@ export function toSerpLocation(raw: string | undefined | null): SerpLocation | n
   }
   if (!city || !state) return null;
   return { scope: "local", locationName: `${titleCase(city)},${state},United States` };
+}
+
+const ABBR_OF: Record<string, string> = Object.fromEntries(Object.entries(ABBR).map(([a, n]) => [n, a]));
+
+/** A state's two letters ("North Carolina" → "NC"), or the name when it has none. */
+export const stateAbbr = (name: string) => ABBR_OF[name] ?? name;
+
+/** A state's full name from its name or two letters, or null. */
+export const stateFullName = (raw: string | null | undefined): string | null => (raw ? stateName(String(raw)) : null);
+
+/**
+ * How a keyword's location reads on a row: "Wilmington, NC", "NC statewide", "Nationwide". Null when it can't be read (or there
+ * is none).
+ */
+export function locationLabel(raw: string | null | undefined): string | null {
+  const l = toSerpLocation(raw);
+  if (!l) return null;
+  if (l.scope === "national") return "Nationwide";
+  const parts = l.locationName.split(",");
+  if (l.scope === "state") return `${stateAbbr(parts[0])} statewide`;
+  return `${parts[0]}, ${stateAbbr(parts[1] ?? "")}`;
 }

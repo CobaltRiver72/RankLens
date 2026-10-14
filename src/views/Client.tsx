@@ -49,6 +49,7 @@ import { importClientRecords, parseClientImport } from "@/lib/client/import";
 import { Services } from "@/views/client/Services";
 import { StartDate } from "@/views/client/StartDate";
 import { Location } from "@/views/client/Location";
+import { KeywordLocationSetting } from "@/views/client/KeywordLocation";
 import { Intake } from "@/views/client/Intake";
 import { FillFromIntake } from "@/views/client/FillFromIntake";
 import { tabsListClass, tabsTriggerClass } from "@/components/ui/segmented";
@@ -349,8 +350,9 @@ export function Client() {
             <BusinessForm key={formKey} b={current.business} onPatch={editBusiness} matchedDomain={projectDomain(project)} />
           </Tabs.Content>
 
-          <Tabs.Content value="location" className="outline-none">
+          <Tabs.Content value="location" className="space-y-4 outline-none">
             <Location project={project} />
+            <KeywordLocationSetting project={project} />
           </Tabs.Content>
 
           <Tabs.Content value="owner" className="outline-none">

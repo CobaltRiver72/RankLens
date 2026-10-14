@@ -46,6 +46,10 @@ import { Button } from "@/components/ui/button";
 import { lsaOf } from "@/lib/serp/lsa";
 import { projectDomain } from "@/lib/projectDomain";
 import { CheckNow } from "@/views/rank/CheckNow";
+import { SetLocationPanel } from "@/views/rank/KeywordLocation";
+import { clientKeywordLocation } from "@/lib/rank/keywordLocation";
+import { locationLabel } from "@/lib/serp/location";
+import { useAppState } from "@/store/appState";
 import { keywordVolumes, type VolumeRow, type VolumesResponse } from "@/lib/volumes/client";
 import { volumeFor as volumeForKeyword } from "@/lib/volumes/volumes";
 import { CompetitorsSheet } from "@/views/rank/CompetitorsSheet";
@@ -285,10 +289,35 @@ function CompetitorsCell({ r }: { r: Row }) {
   );
 }
 
-const COUNT_FIRST = ["keyword", "google", "maps", "position", "attention", "searches", "competitors", "finder", "worth", "avg", "clicks", "ranking", "target", "pack", "source", "open"];
+const COUNT_FIRST = ["select", "keyword", "google", "maps", "position", "attention", "searches", "competitors", "finder", "worth", "avg", "clicks", "ranking", "target", "pack", "source", "open"];
 
-function makeColumns(onLocation: (id: string) => void): ColumnDef<Row, unknown>[] {
+/** The ticked rows, for "Set location…" (the table's own selection: the DataTable has none). */
+interface Selection {
+  ids: ReadonlySet<string>;
+  toggle: (id: string) => void;
+}
+
+function makeColumns(onLocation: (id: string) => void, sel: Selection): ColumnDef<Row, unknown>[] {
   const extra: ColumnDef<Row, unknown>[] = [
+    {
+      id: "select",
+      size: 36,
+      enableSorting: false,
+      accessorFn: (r) => (sel.ids.has(r.k.id) ? 1 : 0),
+      // The header is drawn inside the table's sort button, where a checkbox can't be clicked: "Tick all" is in the toolbar.
+      header: "",
+      cell: ({ row }) => (
+        <input
+          type="checkbox"
+          className="h-4 w-4"
+          checked={sel.ids.has(row.original.k.id)}
+          onChange={() => sel.toggle(row.original.k.id)}
+          onClick={(e) => e.stopPropagation()}
+          aria-label={`Tick ${row.original.k.query}`}
+        />
+      ),
+      meta: { exportSkip: true } satisfies ColumnMetaRL,
+    },
     {
       id: "google",
       header: "Google check",
@@ -483,7 +512,7 @@ function KeywordCell({ r }: { r: Row }) {
         <ClaudeBadge row={k} />
       </div>
       <div className="truncate text-[11px] text-muted-foreground">
-        {[k.location && `${k.location}${from ? ` · from ${from.label.toLowerCase()}` : ""}`, k.device === "mobile" ? "phone" : k.device === "desktop" ? "computer" : undefined, k.priority && `${k.priority} priority`, ...(k.tags ?? [])].filter(Boolean).join(" · ") || "no location / device set"}
+        {[k.location && `${locationLabel(k.location) ?? k.location}${from ? ` · from ${from.label.toLowerCase()}` : ""}`, k.device === "mobile" ? "phone" : k.device === "desktop" ? "computer" : undefined, k.priority && `${k.priority} priority`, ...(k.tags ?? [])].filter(Boolean).join(" · ") || "no location / device set"}
       </div>
       {k.pageUrl && (
         <div className="truncate text-[11px] text-muted-foreground" title={k.pageUrl}>
@@ -548,6 +577,10 @@ const money = (n: number) => (n > 0 && n < 0.01 ? `$${n.toFixed(4)}` : `$${n < 1
 export function TrackedPanel({ projectId, onOpenSetup }: { projectId: string; onOpenSetup: () => void }) {
   const [by, setBy] = React.useState<ByFilter>("all");
   const [attentionOnly, setAttentionOnly] = React.useState(false);
+  const [selected, setSelected] = React.useState<Set<string>>(new Set());
+  const [setLocationOpen, setSetLocationOpen] = React.useState(false);
+  const [note, setNote] = React.useState<string | null>(null);
+  const { setView, setScreenTab } = useAppState();
   const [cardSearch, setCardSearch] = React.useState("");
   const wide = useMediaQuery("(min-width: 1100px)");
   const { focusId } = useFocusRecord();
@@ -608,7 +641,15 @@ export function TrackedPanel({ projectId, onOpenSetup }: { projectId: string; on
       live = false;
     };
   }, [projectId, reload]);
-  const columns = React.useMemo(() => makeColumns(openLocation), [openLocation]);
+  // Rows ticked on another client, or no longer tracked, never count.
+  React.useEffect(() => {
+    setSelected(new Set());
+    setSetLocationOpen(false);
+    setNote(null);
+  }, [projectId]);
+  const shownIdsRef = React.useRef<string[]>([]);
+  const toggle = React.useCallback((id: string) => setSelected((s) => (s.has(id) ? new Set([...s].filter((x) => x !== id)) : new Set([...s, id]))), []);
+  const setAll = React.useCallback((on: boolean) => setSelected(on ? new Set(shownIdsRef.current) : new Set()), []);
   const [summaries, setSummaries] = React.useState<Map<string, { s: TrackedSummary | null; source: Row["source"]; error?: string }>>(new Map());
 
   const end = client?.stored?.lastDay ?? addDays(new Date().toISOString().slice(0, 10), -3);
@@ -698,12 +739,30 @@ export function TrackedPanel({ projectId, onOpenSetup }: { projectId: string; on
       .sort((a, b) => (a.k.tier === "money" ? 0 : 1) - (b.k.tier === "money" ? 0 : 1) || a.k.query.localeCompare(b.k.query));
   }, [tracked, summaries, by, checks, project, volumes, finder, trends, maps]);
 
+  const shownRows = attentionOnly ? rows.filter((r) => attentionScore(r) > 0) : rows;
+  shownIdsRef.current = shownRows.map((r) => r.k.id);
+  const columns = React.useMemo(
+    () => makeColumns(openLocation, { ids: selected, toggle }),
+    [openLocation, selected, toggle],
+  );
+
   if (!tracked) return null;
   const claude = tracked.filter((k) => k.createdBy === "claude").length;
   const lastCheck = (checks ?? []).reduce((m, c) => Math.max(m, c.checkedAt), 0);
   const noPlace = tracked.filter((k) => !!unschedulable(k)).sort((a, b) => (a.tier === "money" ? 0 : 1) - (b.tier === "money" ? 0 : 1) || a.query.localeCompare(b.query));
   const ready = tracked.length - noPlace.length;
-  const shown = attentionOnly ? rows.filter((r) => attentionScore(r) > 0) : rows;
+  const shown = shownRows;
+  const def = project ? clientKeywordLocation(project) : null;
+  const noLocation = tracked.filter((k) => !k.location);
+  const picked = tracked.filter((k) => selected.has(k.id));
+  async function applyDefault() {
+    if (!def || !noLocation.length) return;
+    const now = Date.now();
+    await db.transaction("rw", db.trackedKeyword, async () => {
+      for (const k of noLocation) await db.trackedKeyword.update(k.id, { location: def.location, updatedAt: now });
+    });
+    setNote(`${noLocation.length} keyword${noLocation.length === 1 ? " is" : "s are"} now checked in ${locationLabel(def.location)}.`);
+  }
   const needAttention = rows.filter((r) => attentionScore(r) > 0).length;
   const q = cardSearch.trim().toLowerCase();
   const cardRows = q ? shown.filter((r) => `${r.k.query} ${r.k.pageUrl ?? ""} ${(r.k.tags ?? []).join(" ")}`.toLowerCase().includes(q)) : shown;
@@ -731,6 +790,16 @@ export function TrackedPanel({ projectId, onOpenSetup }: { projectId: string; on
     <div className="flex flex-wrap items-center gap-2">
       {tracked.length > 0 && <ByFilterSwitch size="sm" value={by} onChange={setBy} counts={{ claude, total: tracked.length }} />}
       {attentionButton}
+      {wide && tracked.length > 0 && (
+        <Button size="sm" variant="ghost" onClick={() => setAll(!(shown.length > 0 && shown.every((r) => selected.has(r.k.id))))}>
+          {shown.length > 0 && shown.every((r) => selected.has(r.k.id)) ? "Untick all" : "Tick all"}
+        </Button>
+      )}
+      {wide && tracked.length > 0 && (
+        <Button size="sm" variant={setLocationOpen ? "default" : "outline"} disabled={!picked.length} onClick={() => setSetLocationOpen((v) => !v)} title={picked.length ? undefined : "Tick keywords in the table first"}>
+          Set location…{picked.length ? ` (${picked.length})` : ""}
+        </Button>
+      )}
       {canCheck && tracked.length > 0 && <CheckNow projectId={projectId} onChecked={() => setReload((n) => n + 1)} />}
     </div>
   );
@@ -769,6 +838,17 @@ export function TrackedPanel({ projectId, onOpenSetup }: { projectId: string; on
             {noPlace.length === 1 ? "1 keyword needs a location. It will be skipped by automatic checks." : `${noPlace.length} keywords need a location. They will be skipped by automatic checks.`}
             {noPlace.length === 1 && <span className="text-xs opacity-80"> ({noPlace[0].query})</span>}
           </span>
+          {def && noLocation.length > 0 ? (
+            <Button size="sm" onClick={() => void applyDefault()} title={def.fromAddress ? "From the business address (Client → Location)" : "The client's keyword location (Client → Location)"}>
+              Use {locationLabel(def.location)} for {noLocation.length} keyword{noLocation.length === 1 ? "" : "s"}
+            </Button>
+          ) : (
+            !def && (
+              <Button size="sm" variant="outline" className="bg-background" onClick={() => (setView("client"), setScreenTab("location"))}>
+                Set the client's keyword location
+              </Button>
+            )
+          )}
           <Button size="sm" variant="outline" className="bg-background" onClick={() => openSheet(noPlace[0].id, "location")}>
             Review keyword{noPlace.length > 1 ? ` (${noPlace[0].query})` : ""}
           </Button>
@@ -778,6 +858,23 @@ export function TrackedPanel({ projectId, onOpenSetup }: { projectId: string; on
             </Button>
           )}
         </div>
+      )}
+      {note && (
+        <p className="text-xs text-emerald-700 dark:text-emerald-300" role="status">
+          {note}
+        </p>
+      )}
+      {setLocationOpen && project && picked.length > 0 && (
+        <SetLocationPanel
+          project={project}
+          keywords={picked}
+          onCancel={() => setSetLocationOpen(false)}
+          onDone={(msg) => {
+            setNote(msg);
+            setSetLocationOpen(false);
+            setSelected(new Set());
+          }}
+        />
       )}
       {checksError && <p className="text-[11px] text-muted-foreground">Google checks couldn't be read: {checksError}</p>}
 

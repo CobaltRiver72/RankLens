@@ -36,6 +36,7 @@ import type { BusinessFacts, OwnerIdentity } from "@/lib/client/types";
 import type { HomePoint } from "./serp/point";
 import type { GbpTracking } from "./gbp/types";
 import type { MapGridSetting } from "./grid/schedule";
+import type { KeywordLocationSetting } from "./rank/keywordLocation";
 import type { AreaConfig } from "./area/area";
 import type { VolumesConfig } from "./volumes/volumes";
 import type { Issue } from "@/lib/issues/model";
@@ -156,6 +157,11 @@ export interface Project {
    * nothing is scanned unless a person starts it.
    */
   mapGrid?: MapGridSetting;
+  /**
+   * Where the client's keywords are checked by default (lib/rank/keywordLocation.ts): a city (the default, pre-filled from the business
+   * address), the state, or the whole country. New keywords are given it; absent = the business address's city.
+   */
+  keywordLocation?: KeywordLocationSetting;
   /** "Keyword volumes" (lib/volumes/volumes.ts): each tracked keyword's searches a month in its own city, monthly, and what #1 is worth (an estimate). Absent = off: nothing spends until it is switched on. */
   keywordVolumes?: VolumesConfig;
   /** "All shops nearby" (lib/area/area.ts): a monthly search of every business in the client's categories around the shop. Absent = off: nothing spends until it is switched on. */

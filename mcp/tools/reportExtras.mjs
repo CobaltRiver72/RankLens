@@ -151,7 +151,7 @@ export function registerReportExtraTools(server) {
     {
       title: "Switch a client's monthly report screenshots on or off",
       description:
-        "The per-client \"Report screenshots\" switch (OFF for every client until the user turns it on): every 28 days the server takes a picture of Google's results for the client's most important tracked keywords (money keywords first, then the most valuable), up to `max` (default 6), $0.004 each, kept in file storage for the client report. Switching on SPENDS: without confirm: true it returns only the monthly cost. Off needs no confirm. Agree it with the user first.",
+        "The per-client \"Report screenshots\" switch (OFF for every client until the user turns it on): every 28 days the server takes a picture of Google's results for the client's most important tracked keywords (money keywords first, then the most valuable), up to `max` (default 6), $0.004 each, kept in file storage for the client report; plus $0.004 for the first picture of each keyword added while it is on (its \"before\" picture, taken after its first check). Switching on SPENDS: without confirm: true it returns only the monthly cost. Off needs no confirm. Agree it with the user first.",
       inputSchema: { project: PROJECT, on: z.boolean(), max: z.number().int().min(1).max(20).optional().describe("Keywords photographed per month (default 6)."), confirm: z.boolean().optional().describe("Must be true to switch on."), dryRun: DRY_RUN },
     },
     guarded(async ({ project, on, max, confirm, dryRun }) => {

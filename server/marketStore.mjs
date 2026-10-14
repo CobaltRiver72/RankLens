@@ -1118,6 +1118,8 @@ function createMarketStore(db, file) {
   };
   /** A client's screenshots, newest first. */
   const shotsOf = (client, { from = 0, limit = 100 } = {}) => prep("SELECT * FROM serp_shot WHERE client = ? AND shot_at >= ? ORDER BY shot_at DESC LIMIT ?").all(String(client), Math.floor(from), limit).map(shotOut);
+  /** Every keyword of this client with at least one picture (first pictures are taken once per keyword). */
+  const shotKeywords = (client) => new Set(prep("SELECT DISTINCT keyword FROM serp_shot WHERE client = ?").all(String(client)).map((r) => r.keyword));
   /** When this client's monthly report set was last taken (0 = never). */
   const lastShotSetAt = (client) => prep("SELECT MAX(shot_at) AS at FROM serp_shot WHERE client = ? AND source = 'set'").get(String(client))?.at ?? 0;
 
@@ -1387,5 +1389,5 @@ function createMarketStore(db, file) {
     return r?.at ?? null;
   }
 
-  return { file, db, addCheck, has, latest, newestCheck, history, positions, lastChecked, failedChecks, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, createScan, addGridPoints, addGridTasks, gridTasksOf, finishGridTask, runningScans, scanProgress, addListTask, pendingListTasks, finishListTask, finishScan, markGridBaselines, scansOf, scanById, scanPoints, lastScans, failStaleScans, recentScans, addVolumeTask, pendingVolumeTasks, volumeTasks, finishVolumeTask, putVolumes, volumesOf, checkRow, addShot, shotOf, shotsOf, lastShotSetAt, putArea, areaShops, areaPulls, firstAreaPull, suspectsBefore, markSuspect, noteCheck, goodChecksSince, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, competitorSummaries, competitorDomains, competitorLinks, addInternal, internalOf, close: () => db.close() };
+  return { file, db, addCheck, has, latest, newestCheck, history, positions, lastChecked, failedChecks, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, createScan, addGridPoints, addGridTasks, gridTasksOf, finishGridTask, runningScans, scanProgress, addListTask, pendingListTasks, finishListTask, finishScan, markGridBaselines, scansOf, scanById, scanPoints, lastScans, failStaleScans, recentScans, addVolumeTask, pendingVolumeTasks, volumeTasks, finishVolumeTask, putVolumes, volumesOf, checkRow, addShot, shotOf, shotsOf, shotKeywords, lastShotSetAt, putArea, areaShops, areaPulls, firstAreaPull, suspectsBefore, markSuspect, noteCheck, goodChecksSince, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, competitorSummaries, competitorDomains, competitorLinks, addInternal, internalOf, close: () => db.close() };
 }

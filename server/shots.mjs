@@ -7,11 +7,14 @@
 // A check already photographed is returned, never bought twice.
 //
 // `run` is the monthly set, for clients whose switch is ON: the few most important keywords' latest scheduled checks, once every 28
-// days; a set that produced nothing waits a day. Nothing here runs for a client whose switch is off; nothing here deletes.
+// days; a set that produced nothing waits a day. Before it, the FIRST picture of each keyword added while the switch is on (the
+// "before" picture for the report, docs/PROMPT-SERP-TRACKER-REDESIGN.md part 6): one picture of its earliest check that can still be
+// photographed, $0.004, through the same spend guard. A first picture that was bought and failed is not bought again on its own.
+// Nothing here runs for a client whose switch is off; nothing here deletes.
 // ---------------------------------------------------------------------------
 
 import { volumeFor, worthPerMonth } from "../src/lib/volumes/volumes.ts";
-import { SET_EVERY_DAYS, cannotShoot, normalizeReportShots, pickForSet, shotsCost } from "../src/lib/shots/shots.ts";
+import { FIRST_PICTURES_PER_PASS, SET_EVERY_DAYS, cannotShoot, firstShootable, needsFirstPicture, normalizeReportShots, pickForSet, shotsCost } from "../src/lib/shots/shots.ts";
 import { SCREENSHOT } from "../src/lib/dataforseo/prices.ts";
 import { rosterKey } from "../src/lib/rank/types.ts";
 
@@ -87,7 +90,41 @@ export function createShotTracker({ store, spend, files, provider, now = Date.no
     return out;
   }
 
-  /** The monthly report set, for clients whose switch is on. */
+  /**
+   * The first picture of each keyword added while the switch is on. `out` gets shotsFirst (pictures taken); a bought picture that failed
+   * is marked given up (gbp_run "kw:<keyword>|firstshot") and left for a person; a refusal before spending (no check yet, the ceiling) is
+   * tried again on a later pass.
+   */
+  async function firstPictures(p, tables, out) {
+    const runs = store.gbpRuns(p.id);
+    const gaveUp = new Set(
+      Object.entries(runs)
+        .filter(([k, r]) => k.endsWith("|firstshot") && r.failAt && (!r.okAt || r.failAt > r.okAt) && /^gave up/.test(r.failReason ?? ""))
+        .map(([k]) => k.slice(3, -"|firstshot".length)),
+    );
+    const kws = (tables.trackedKeyword || []).filter((k) => k.projectId === p.id);
+    const todo = needsFirstPicture(kws, { since: p.reportShots?.since ?? null, pictured: store.shotKeywords(p.id), gaveUp, keyOf: rosterKey }).slice(0, FIRST_PICTURES_PER_PASS);
+    for (const k of todo) {
+      if (out.stopped) return;
+      const key = rosterKey(k.query);
+      const c = firstShootable(store.history(p.id, k.query, { from: k.addedAt ?? 0, to: now(), items: 0, limit: 60 }), k.addedAt ?? 0, now());
+      if (!c) continue; // no check yet (or none that can be photographed): the next pass looks again
+      const r = await shoot({ client: p.id, checkId: c.id, source: "first" });
+      out.shotsCostUsd = +((out.shotsCostUsd ?? 0) + (r.costUsd || 0)).toFixed(6);
+      out.costUsd = +((out.costUsd ?? 0) + (r.costUsd || 0)).toFixed(6);
+      if (r.ok) {
+        out.shotsFirst = (out.shotsFirst ?? 0) + 1;
+        store.markGbpRun(p.id, `kw:${key}`, "firstshot", true, now());
+      } else if (r.code === "ceiling") {
+        out.stopped = r.message;
+        return;
+      } else if (r.costUsd > 0) {
+        store.markGbpRun(p.id, `kw:${key}`, "firstshot", false, now(), `gave up: ${r.message}`);
+      }
+    }
+  }
+
+  /** The first pictures of new keywords, then the monthly report set, for clients whose switch is on. */
   async function run(tables, out, { projectId = null, force = false } = {}) {
     const clients = (tables.project || []).filter((p) => p && !p.trashedAt && !p.deletedAt && p.reportShots?.on && (!projectId || p.id === projectId));
     if (!clients.length) return;
@@ -98,6 +135,8 @@ export function createShotTracker({ store, spend, files, provider, now = Date.no
     out.shotsTaken = 0;
     out.shotsCostUsd = 0;
     for (const p of clients) {
+      if (out.stopped) return;
+      await firstPictures(p, tables, out);
       if (out.stopped) return;
       const runs = store.gbpRuns(p.id)["-|shots"];
       const last = Math.max(store.lastShotSetAt(p.id), runs?.okAt ?? 0);

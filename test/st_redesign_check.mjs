@@ -21,6 +21,12 @@ import { monthlyShotsCost } from "../src/lib/shots/shots.ts";
 import { openMarketStore } from "../server/marketStore.mjs";
 import { createRankScheduler } from "../server/rankScheduler.mjs";
 import { createGridScanner, weeklyDue } from "../server/gridScanner.mjs";
+import { createShotTracker } from "../server/shots.mjs";
+import { NATIONWIDE, locationLabel, toSerpLocation } from "../src/lib/serp/location.ts";
+import { checkedFromLabel, resolveCheckPoint } from "../src/lib/serp/point.ts";
+import { addressLocation, clientKeywordLocation, keywordScopeOf, resolveKeywordLocation, samePlace, stateOf } from "../src/lib/rank/keywordLocation.ts";
+import { firstShootable, needsFirstPicture } from "../src/lib/shots/shots.ts";
+import { rosterKey } from "../src/lib/rank/types.ts";
 
 const ok = (m) => console.log(`  ✓ ${m}`);
 const DAY = 86_400_000;
@@ -253,6 +259,109 @@ const KW = (query, extra = {}) => ({ query, status: "active", location: "Naples,
   // A 3-pack item in the same list is not the Maps position.
   assert.equal(mapsPositionRead({ items: [{ type: "local_pack", rankGroup: 1, cid: "42" }, ...maps([[20, { cid: "42" }]])], depth: 100, checkedAt: 1 }, id).position, 20);
   ok("Maps position: matched by the confirmed listing id, the website or the business name; #1–100 with its move, or not in the top 100");
+}
+
+// --- where keywords are checked: local by default, the state or the whole country when chosen ------------------------------------------
+{
+  // Nationwide is readable, and only when asked for.
+  for (const t of ["United States", "USA", "US", "nationwide", "The whole country"]) assert.deepEqual(toSerpLocation(t), NATIONWIDE, t);
+  assert.equal(toSerpLocation("Wilmington, NC").scope, "local", "a city is still a city");
+  assert.equal(toSerpLocation("Wilmington,North Carolina,United States").locationName, "Wilmington,North Carolina,United States");
+  assert.equal(locationLabel("Wilmington, North Carolina"), "Wilmington, NC");
+  assert.equal(locationLabel("North Carolina"), "NC statewide");
+  assert.equal(locationLabel("United States"), "Nationwide");
+  assert.equal(locationLabel("Nowhere at all"), null);
+  // The client's default: the business address's city until one is saved.
+  const business = { addressLocality: "Wilmington", addressRegion: "NC" };
+  assert.equal(addressLocation(business), "Wilmington, NC");
+  assert.equal(addressLocation({ addressLocality: "Wilmington", addressRegion: "North Carolina" }), "Wilmington, NC");
+  assert.equal(addressLocation({ addressRegion: "NC" }), null, "no city: nothing");
+  assert.deepEqual(clientKeywordLocation({ business }), { location: "Wilmington, NC", scope: "local", serp: toSerpLocation("Wilmington, NC"), fromAddress: true });
+  assert.equal(clientKeywordLocation({ business, keywordLocation: { scope: "local", place: "Leland, NC" } }).location, "Leland, NC");
+  assert.equal(clientKeywordLocation({ business, keywordLocation: { scope: "state" } }).location, "North Carolina", "the state: the address's state when none is typed");
+  assert.equal(clientKeywordLocation({ business, keywordLocation: { scope: "nationwide" } }).location, "United States");
+  assert.equal(clientKeywordLocation({}), null);
+  assert.equal(resolveKeywordLocation({ scope: "local", place: "North Carolina" }).ok, false, "a state is not a city");
+  assert.match(resolveKeywordLocation({ scope: "local", place: "Atlantis" }).error, /can't be read/);
+  assert.equal(stateOf("Wilmington, NC"), "North Carolina");
+  assert.equal(stateOf("United States"), null);
+  assert.equal(samePlace("Wilmington, NC", "Wilmington,North Carolina,United States"), true);
+  assert.equal(samePlace("Wilmington, NC", "Leland, NC"), false);
+  assert.deepEqual(["Wilmington, NC", "NC", "USA", ""].map(keywordScopeOf), ["local", "state", "nationwide", null]);
+  // A state or nationwide keyword is never moved to the shop's pin, even "near me".
+  const pinned = { homePoint: { lat: 34.2, lng: -77.9, confirmedAt: 1 }, business: { addressLocality: "Wilmington" } };
+  assert.equal(resolveCheckPoint(pinned, { query: "tint near me", location: "Wilmington, NC" })?.kind, "home");
+  assert.equal(resolveCheckPoint(pinned, { query: "tint near me", location: "North Carolina" }), null);
+  assert.equal(resolveCheckPoint(pinned, { query: "ppf wilmington", location: "United States" }), null);
+  assert.equal(checkedFromLabel(null, "United States"), "The whole country");
+  assert.equal(checkedFromLabel(null, "North Carolina"), "North Carolina (the whole state)");
+  // A nationwide keyword can be scheduled and is priced like any other check.
+  assert.equal(monthlyCost({ rankSchedule: { cadence: "daily", depth: 20 } }, [{ query: "a", status: "active", location: "United States" }]).keywords, 1);
+  ok("keyword location: the business address's city by default, the state or the whole country when chosen; labels for the rows; never the shop's pin for a wider search");
+}
+
+// --- the first picture of each new keyword ------------------------------------------------------------------------------------------
+{
+  const T0 = Date.parse("2026-10-10T06:00:00Z");
+  // The rule.
+  const kws = [
+    { query: "before the switch", status: "active", addedAt: T0 - DAY },
+    { query: "New One", status: "active", addedAt: T0 + 3_600_000 },
+    { query: "already pictured", status: "active", addedAt: T0 + 3_600_000 },
+    { query: "retired", status: "retired", addedAt: T0 + 3_600_000 },
+    { query: "given up", status: "active", addedAt: T0 + 3_600_000 },
+  ];
+  const need = needsFirstPicture(kws, { since: T0, pictured: new Set(["already pictured"]), gaveUp: new Set(["given up"]), keyOf: rosterKey });
+  assert.deepEqual(need.map((k) => k.query), ["New One"], "only a keyword added while the switch was on, not pictured, not given up");
+  assert.deepEqual(needsFirstPicture(kws, { since: null, pictured: new Set(), keyOf: rosterKey }), [], "no 'since': none (never a burst on old data)");
+  const now = T0 + 2 * DAY;
+  const checks = [
+    { id: "late", checkedAt: T0 + DAY, taskId: "B" },
+    { id: "early", checkedAt: T0 + 2 * 3_600_000, taskId: "A" },
+    { id: "before", checkedAt: T0 - DAY, taskId: "Z" },
+    { id: "notask", checkedAt: T0 + 3 * 3_600_000 },
+  ];
+  assert.equal(firstShootable(checks, T0 + 3_600_000, now).id, "early", "the earliest check since it was added that can be photographed");
+  assert.equal(firstShootable([{ id: "x", checkedAt: T0 + 2 * 3_600_000, taskId: "A", suspect: "looked wrong" }], T0, now), null, "never a check set aside");
+
+  // Through the tracker: one picture of the new keyword, through the spend guard; none again; a bought failure is not bought twice.
+  let clock = now;
+  const st = (await openMarketStore(path.join(dir, "first.sqlite"))).store;
+  const add = (id, keyword, at, taskId) => st.addCheck({ id, projectId: "fp", keyword, locationName: NAPLES, device: "desktop", depth: 20, checkedAt: at, items: [{ type: "organic", rankGroup: 1, domain: "o.example", url: "https://o.example/" }], itemTypes: ["organic"], taskId }, "schedule");
+  add("o-old", "before the switch", T0 + 3_600_000, "T-old");
+  add("o-new", "new one", T0 + 2 * 3_600_000, "T-new");
+  add("o-bad", "broken one", T0 + 2 * 3_600_000, "T-bad");
+  st.markGbpRun("fp", "-", "shots", true, clock); // the monthly set was just taken: this test is about first pictures only
+  const reserved = [];
+  const spend = { async reserve({ dataforseoUsd }) { reserved.push(dataforseoUsd); return { ok: true }; } };
+  const bought = [];
+  const provider = { available: () => true, async shoot(taskId) { bought.push(taskId); if (taskId === "T-bad") throw new Error("no picture"); return { bytes: Buffer.from(`png-${taskId}`), contentType: "image/png" }; } };
+  const files = { configured: true, async put(bytes) { return { sha256: (await import("node:crypto")).createHash("sha256").update(bytes).digest("hex"), size: bytes.length, contentType: "image/png" }; } };
+  const tracker = createShotTracker({ store: st, spend, files, provider, now: () => clock });
+  const tables = {
+    project: [{ id: "fp", name: "First Pictures", reportShots: { on: true, max: 6, since: T0 } }],
+    trackedKeyword: [
+      { id: "fp|a", projectId: "fp", query: "before the switch", status: "active", addedAt: T0 - DAY },
+      { id: "fp|b", projectId: "fp", query: "new one", status: "active", addedAt: T0 + 3_600_000 },
+      { id: "fp|c", projectId: "fp", query: "broken one", status: "active", addedAt: T0 + 3_600_000 },
+      { id: "fp|d", projectId: "fp", query: "no check yet", status: "active", addedAt: T0 + 3_600_000 },
+    ],
+  };
+  const out1 = {};
+  await tracker.run(tables, out1);
+  assert.deepEqual(bought.sort(), ["T-bad", "T-new"], "the two new keywords with a check; not the one added before the switch, not the one with no check yet");
+  assert.equal(out1.shotsFirst, 1);
+  assert.deepEqual(reserved, [0.004, 0.004], "each through the spend guard first");
+  assert.equal(st.shotOf("o-new").source, "first");
+  bought.length = 0;
+  clock += DAY;
+  await tracker.run(tables, {});
+  assert.deepEqual(bought, [], "pictured: never again; bought and failed: given up, left for a person");
+  // Its first check lands later: the next pass takes it.
+  add("o-later", "no check yet", clock - 3_600_000, "T-later");
+  await tracker.run(tables, {});
+  assert.deepEqual(bought, ["T-later"]);
+  ok("first pictures: one for each keyword added while the switch is on, after its first check, through the spend guard; never twice; a failure bought once is not retried");
 }
 
 console.log("st_redesign_check: all passed");

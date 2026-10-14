@@ -495,12 +495,12 @@ export function TrackingSetup({ projectId, onChanged }: { projectId: string; onC
             <span className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
               {d.shots ? (
                 <>
-                  about <strong className="text-foreground">{money(lines.shots)}</strong> a month
+                  about <strong className="text-foreground">{money(lines.shots)}</strong> a month, plus {money(shotsIf.perPicture)} for each new keyword's first picture
                 </>
               ) : (
-                `off · about ${money(shotsIf.usd)} a month if included`
+                `off · about ${money(shotsIf.usd)} a month if included, plus ${money(shotsIf.perPicture)} for each new keyword's first picture`
               )}
-              <InfoNote id="info-shots">A picture of the Google results for the top keywords every 28 days, at {money(shotsIf.perPicture)} each, kept in file storage for the client report.</InfoNote>
+              <InfoNote id="info-shots">A picture of the Google results for the top keywords every 28 days, at {money(shotsIf.perPicture)} each, kept in file storage for the client report. Each keyword added while this is on also gets one picture after its first check: its “before” picture.</InfoNote>
             </span>
           </div>
           {saved.shots && d.shots && <ShotsControl project={project} keywords={keywords.length} onChanged={() => setTick((n) => n + 1)} compact />}

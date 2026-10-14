@@ -9,6 +9,7 @@
 
 import { db } from "@/lib/db";
 import { rosterKey, trackedKeywordId, type TrackedKeyword } from "@/lib/rank/types";
+import { clientKeywordLocation } from "@/lib/rank/keywordLocation";
 
 /**
  * Every roster row for one keyword, whatever case it was written in.
@@ -32,25 +33,34 @@ async function rowsFor(projectId: string, key: string): Promise<TrackedKeyword[]
  *
  * Re-tracking a retired keyword revives it and keeps its tier and page; it does
  * not start a fresh row, because the history hanging off the old one is the
- * reason retiring was chosen over deleting in the first place.
+ * reason retiring was chosen over deleting in the first place. The canonical
+ * row keeps everything else it had too (its location, device, competitors,
+ * schedule): rebuilt from scratch, a second star wiped them.
+ *
+ * A keyword with no location of its own is given the client's keyword location
+ * (Client → Location; the business address's city until one is saved), so it
+ * is checked locally instead of being skipped by every scheduled check.
  */
 export async function trackKeyword(
   projectId: string,
   query: string,
-  patch: Partial<Pick<TrackedKeyword, "tier" | "pageUrl">> = {},
+  patch: Partial<Pick<TrackedKeyword, "tier" | "pageUrl" | "location">> = {},
 ): Promise<void> {
   const key = rosterKey(query);
   if (!key) return;
+  const fallback = clientKeywordLocation(await db.project.get(projectId))?.location;
   await db.transaction("rw", db.trackedKeyword, async () => {
     const rows = await rowsFor(projectId, key);
     const id = trackedKeywordId(projectId, key);
     const tier = patch.tier ?? rows.find((r) => r.tier)?.tier;
     const pageUrl = patch.pageUrl ?? rows.find((r) => r.pageUrl)?.pageUrl;
+    const location = patch.location ?? rows.find((r) => r.location)?.location ?? fallback;
     const addedAt = rows.length > 0 ? Math.min(...rows.map((r) => r.addedAt)) : Date.now();
+    const cur = rows.find((r) => r.id === id);
     const next: TrackedKeyword[] = rows
       .filter((r) => r.id !== id)
-      .map((r) => ({ ...r, status: "active" as const, tier, pageUrl }));
-    next.push({ id, projectId, query: key, addedAt, status: "active", tier, pageUrl });
+      .map((r) => ({ ...r, status: "active" as const, tier, pageUrl, ...(location ? { location } : {}) }));
+    next.push({ ...cur, id, projectId, query: key, addedAt, status: "active", tier, pageUrl, ...(location ? { location } : {}) });
     await db.trackedKeyword.bulkPut(next);
   });
 }

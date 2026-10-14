@@ -20,7 +20,7 @@ export type SerpDevice = "desktop" | "mobile";
 
 /** Which mode the check was run under — informational grouping for the UI's
  *  history table/filters. Not sent to DataForSEO; only locationCode/Name are. */
-export type SerpLocationScope = "local" | "state";
+export type SerpLocationScope = "local" | "state" | "national";
 
 /**
  * One SERP result element, trimmed from DataForSEO's raw `items[]` to the

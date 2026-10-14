@@ -239,7 +239,7 @@ Log a dated event on a client's timeline: a launch, redirect, title/meta/content
 
 ### `add_tracked_keyword`
 
-Add a keyword to a client's SERP Tracker roster (idempotent: an active one is returned as is; a retired one is reactivated).
+Add a keyword to a client's SERP Tracker roster (idempotent: an active one is returned as is; a retired one is reactivated). Without a location it is given the client's keyword location (Client → Location; the business address's city until one is saved), as the app does, so it is checked locally rather than skipped.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -587,7 +587,7 @@ SPENDS $0.004. A picture of the latest stored Google check for a tracked keyword
 
 ### `set_report_screenshots`
 
-The per-client "Report screenshots" switch (OFF for every client until the user turns it on): every 28 days the server takes a picture of Google's results for the client's most important tracked keywords (money keywords first, then the most valuable), up to `max` (default 6), $0.004 each, kept in file storage for the client report. Switching on SPENDS: without confirm: true it returns only the monthly cost. Off needs no confirm. Agree it with the user first.
+The per-client "Report screenshots" switch (OFF for every client until the user turns it on): every 28 days the server takes a picture of Google's results for the client's most important tracked keywords (money keywords first, then the most valuable), up to `max` (default 6), $0.004 each, kept in file storage for the client report; plus $0.004 for the first picture of each keyword added while it is on (its "before" picture, taken after its first check). Switching on SPENDS: without confirm: true it returns only the monthly cost. Off needs no confirm. Agree it with the user first.
 
 | Field | Type | Required | Description |
 |---|---|---|---|

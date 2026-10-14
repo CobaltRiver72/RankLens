@@ -14,6 +14,8 @@
 // Pure: the server, the app and the MCP load it.
 // ---------------------------------------------------------------------------
 
+import { toSerpLocation } from "./location.ts";
+
 /** The shop's pin: where rankings are checked from. */
 export interface HomePoint {
   lat: number;
@@ -150,6 +152,9 @@ export function resolveCheckPoint(
     return null;
   }
   if (!home) return null;
+  // A keyword checked across its state or the whole country is never moved to the shop: that was chosen to see the wider results.
+  const scope = toSerpLocation(keyword?.location)?.scope;
+  if (scope === "state" || scope === "national") return null;
   if (NEAR_ME_RE.test(String(keyword?.query ?? ""))) return { lat: home.lat, lng: home.lng, kind: "home", label: "Shop", why: "a “near me” search is checked from the shop" };
   const own = ownCity(project);
   const kwCity = cityOf(keyword?.location);
@@ -160,6 +165,9 @@ export function resolveCheckPoint(
 /** The label the app shows for where a keyword is checked from, with no point resolved ("Naples (city)"). */
 export function checkedFromLabel(r: ResolvedPoint | null, location?: string): string {
   if (r) return r.label;
+  const loc = toSerpLocation(location);
+  if (loc?.scope === "national") return "The whole country";
+  if (loc?.scope === "state") return `${loc.locationName.split(",")[0]} (the whole state)`;
   const c = String(location ?? "").split(",")[0]?.trim();
   return c ? `${c} (city center)` : "The whole country";
 }

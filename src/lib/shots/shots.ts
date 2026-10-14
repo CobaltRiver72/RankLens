@@ -69,3 +69,24 @@ export function pickForSet(cands: readonly ShotCandidate[], max: number): ShotCa
     .sort((a, b) => Number(b.tier === "money") - Number(a.tier === "money") || (b.worth ?? -1) - (a.worth ?? -1) || a.keyword.localeCompare(b.keyword))
     .slice(0, Math.max(0, max));
 }
+
+/** First pictures one pass takes at most for one client (a burst of new keywords waits for the next pass). */
+export const FIRST_PICTURES_PER_PASS = 20;
+
+/**
+ * The keywords that still need their FIRST picture (docs/PROMPT-SERP-TRACKER-REDESIGN.md, part 6): the "before" picture for the
+ * report. Only keywords added while Report screenshots was on (`addedAt` at or after `since`; no `since`, none), still active, with
+ * no picture of any of their checks yet, and not given up on (a picture that was bought and failed is not bought again on its own).
+ */
+export function needsFirstPicture<K extends { query: string; status?: string; addedAt?: number }>(
+  keywords: readonly K[],
+  o: { since?: number | null; pictured: ReadonlySet<string>; gaveUp?: ReadonlySet<string>; keyOf: (q: string) => string },
+): K[] {
+  if (!o.since) return [];
+  return keywords.filter((k) => (!k.status || k.status === "active") && (k.addedAt ?? 0) >= (o.since as number) && !o.pictured.has(o.keyOf(k.query)) && !o.gaveUp?.has(o.keyOf(k.query)));
+}
+
+/** The check a first picture is taken of: the keyword's earliest check since it was added that can still be photographed. */
+export function firstShootable<C extends { checkedAt: number; kind?: string; taskId?: string | null; error?: string | null; suspect?: string | null }>(checks: readonly C[], addedAt: number, now: number): C | null {
+  return [...checks].filter((c) => c.checkedAt >= addedAt && !c.suspect && !cannotShoot(c, now)).sort((a, b) => a.checkedAt - b.checkedAt)[0] ?? null;
+}

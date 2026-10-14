@@ -124,7 +124,7 @@ export function ShotsControl({ project, keywords, onChanged, compact = false }: 
         <span className="text-xs text-muted-foreground">A picture of Google's results for the most important keywords, once a month, for the client report. Paid; off until you switch it on.</span>
       </div>
       <p className="text-xs">
-        Up to {cost.pictures} keyword{cost.pictures === 1 ? "" : "s"} a month: <strong>{money(cost.usd)} a month</strong> ({money(cost.perPicture)} a picture, kept in file storage).
+        Up to {cost.pictures} keyword{cost.pictures === 1 ? "" : "s"} a month: <strong>{money(cost.usd)} a month</strong> ({money(cost.perPicture)} a picture, kept in file storage), plus {money(cost.perPicture)} for each new keyword's first picture.
       </p>
       <div className="flex flex-wrap items-center gap-2">
         {!on ? (

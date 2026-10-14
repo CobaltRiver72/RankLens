@@ -26,8 +26,10 @@ Ideas and friction found while using RankLens. Not built yet unless marked. Newe
 - A keyword's location can only be set through the MCP (`add_tracked_keyword`, `update_tracked_keyword`). "Checked from" in the
   keyword panel moves the point the check is made from, not the keyword's city. A keyword with no city is skipped by every
   scheduled check ("1 without a location can't be checked").
-- **Built 2026-10-14** (branch `claude/st-redesign`): the keyword panel's Overview has **Location** (city, device, priority), and
-  the Keywords tab's banner and "Missing location" flag open it.
+- **Built 2026-10-14** (branch `claude/st-redesign`): Client → Location has a **Keyword location** (local by default, from the
+  business address; State or Nationwide when chosen) that new keywords take; the SERP Tracker banner gives it to keywords with
+  none in one click; the keyword panel's **Location** chooses client default / another city / the state / nationwide (with device
+  and priority); **Set location…** does several at once. Per-service locations are not built.
 
 ### D. "Where do we stand right now?" on the map
 - The map pack check reads Google Maps 100 deep, but SERP Tracker only shows the 3-pack position from the Google check. The

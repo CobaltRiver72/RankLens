@@ -13,7 +13,7 @@ import { checkCost, fmtUsd } from "@/lib/serp/balance";
 /** A SerpCheck row with the project-domain match pre-computed (see SerpTracker.tsx) — kept out of the stored row itself since it's derived, not raw data. */
 export type SerpCheckRow = SerpCheck & { domainMatch: DomainMatch };
 
-const SCOPE_LABEL: Record<SerpLocationScope, string> = { local: "At a place", state: "Across a state" };
+const SCOPE_LABEL: Record<SerpLocationScope, string> = { local: "At a place", state: "Across a state", national: "Across the country" };
 
 /**
  * A check that failed — a bad location name, a timeout, an empty DataForSEO

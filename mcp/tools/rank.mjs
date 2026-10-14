@@ -21,6 +21,7 @@ import { toSerpLocation } from "../../src/lib/serp/location.ts";
 import { authedFetch } from "../vaultSource.mjs";
 import { mapsPositionOut, moversExtras, trackedWithPositions } from "./rankTable.mjs";
 import { mapsIdentity, mapsPositionRead } from "../../src/lib/rank/mapsPosition.ts";
+import { clientKeywordLocation } from "../../src/lib/rank/keywordLocation.ts";
 import { market } from "./competitors.mjs";
 import { organicCoordinate, resolveCheckPoint, checkedFromLabel } from "../../src/lib/serp/point.ts";
 
@@ -443,21 +444,23 @@ export function registerRankTools(server) {
     "add_tracked_keyword",
     {
       title: "Track a keyword",
-      description: "Add a keyword to a client's SERP Tracker roster (idempotent: an active one is returned as is; a retired one is reactivated).",
+      description: "Add a keyword to a client's SERP Tracker roster (idempotent: an active one is returned as is; a retired one is reactivated). Without a location it is given the client's keyword location (Client → Location; the business address's city until one is saved), as the app does, so it is checked locally rather than skipped.",
       inputSchema: { project: PROJECT, keyword: z.string().min(1).max(300), ...TRACK_FIELDS, dryRun: DRY_RUN },
     },
     guarded(async ({ project, keyword, dryRun, ...rest }) => {
       const p = await resolveProject(project);
       const out = await writeTables(
-        ["trackedKeyword"],
+        ["trackedKeyword", "project"],
         (t) => {
           const key = rosterKey(keyword);
           const prior = (t.trackedKeyword || []).find((k) => k.projectId === p.id && rosterKey(k.query) === key);
           const { now } = clock();
           if (prior && prior.status === "active") return { ops: [{ op: "insert", table: "trackedKeyword", row: prior }] };
+          // No location given and none on the old row: the client's keyword location (the app's trackKeyword does the same).
+          const fallback = rest.location || prior?.location ? null : clientKeywordLocation((t.project || []).find((x) => x.id === p.id) ?? p)?.location;
           const row = prior
-            ? { ...prior, ...trackedPatch(rest), status: "active", updatedAt: now, updatedBy: CLAUDE }
-            : { id: trackedKeywordId(p.id, key), projectId: p.id, query: key, addedAt: now, status: "active", ...trackedPatch(rest), createdBy: CLAUDE, updatedBy: CLAUDE, updatedAt: now };
+            ? { ...prior, ...trackedPatch(rest), ...(fallback ? { location: fallback } : {}), status: "active", updatedAt: now, updatedBy: CLAUDE }
+            : { id: trackedKeywordId(p.id, key), projectId: p.id, query: key, addedAt: now, status: "active", ...trackedPatch(rest), ...(fallback ? { location: fallback } : {}), createdBy: CLAUDE, updatedBy: CLAUDE, updatedAt: now };
           return { ops: [{ op: "put", table: "trackedKeyword", row }] };
         },
         { dryRun },

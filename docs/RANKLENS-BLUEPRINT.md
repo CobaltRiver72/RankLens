@@ -573,16 +573,20 @@ would take to pass them, and its check history.
   Local Finder, map grid) and the monthly total, with **Set up tracking →** (opens the Tracking setup tab).
 
 *Keywords tab, location banner* (only when a keyword has no readable location)
-- "1 keyword needs a location. It will be skipped by automatic checks." **Review keyword** opens that keyword's panel on its
-  Location box. With more than one: **Show them** turns on Needs attention.
+- "1 keyword needs a location. It will be skipped by automatic checks." **Use Wilmington, NC for N keywords** gives the client's
+  keyword location (Client → Location; the business address's city until one is saved) to every keyword with none, in one click;
+  with no client location at all, **Set the client's keyword location** opens Client → Location instead. **Review keyword** opens
+  that keyword's panel on its Location box. With more than one: **Show them** turns on Needs attention.
 
 *Keywords tab, the table* (cards on a phone)
-- Toolbar: **All / By Claude**, **Needs attention (N)** (only rows with something in Attention), **Check now…** (shows what is
+- Toolbar: **All / By Claude**, **Needs attention (N)** (only rows with something in Attention), **Tick all** / **Untick all** and
+  **Set location… (N)** for the ticked rows (a checkbox on each row; desktop table only): the same choices as the panel's Location,
+  then **Apply to N** / **Cancel** (free; each moved keyword starts a new baseline), **Check now…** (shows what is
   due and its price, "Check 12 + 12 map now ($0.02)"; a second click runs it; **Nothing due** when nothing is; shown when anything
   runs on its own; paid: $0.0006 per 10 results a keyword, asks first), **Filter tracked keywords…**, **Columns** and **Export**
   (CSV).
-- Default columns: **Keyword / target page** (with "money" tag, place, phone/computer, priority, tags, and the target page with
-  where it ranks), **Google check** (position, move since the check before, a small trend line, the check date, "Ads" tag when
+- Default columns: a tick box, **Keyword / target page** (with "money" tag, where it is checked: "Wilmington, NC", "NC statewide"
+  or "Nationwide", phone/computer, priority, tags, and the target page with where it ranks), **Google check** (position, move since the check before, a small trend line, the check date, "Ads" tag when
   Local Services Ads show), **Maps** (the client's own Google Maps position from the latest map check, "#14" or "Not in top 100",
   with its move; "3-pack #2", "Not in 3-pack" or "No 3-pack shown" under it from the Google check; without map checks the 3-pack
   alone), **GSC avg · 7d** (free; with 28-day clicks), **Attention** ("Missing location" or "Location can't be read", which opens
@@ -595,10 +599,12 @@ would take to pass them, and its check history.
 *Keyword panel* (header: place, device, check date, depth, searches a month and worth)
 - **Overview** tab:
   - **Position over time**: one chart with two lines: Search Console's average and the paid Google checks.
-  - **Location**: **City** box ("Wilmington, NC", a state, or "Wilmington,North Carolina,United States") with **Save** (shows
-    where it will be checked; an unreadable city shows an error and can't be saved), **Device** (the client's default, Computer,
-    Phone) and **Priority** (None, High, Medium, Low). Saving moves the next check there; the change log starts a new baseline
-    (it compares a check only with the one before at the same place and device). Free.
+  - **Location**: "Now: Wilmington, NC" (or "no location"), then **Client default (Wilmington, NC)**, **Another city** (a city
+    box), **The state (North Carolina, statewide)** or **Nationwide (the whole country)**, and **Save location** (an unreadable
+    city, or a state typed as a city, shows an error). "A state or the whole country costs the same per check, but a city keyword
+    gives the local result people see." **Device** (the client's default, Computer, Phone) and **Priority** (None, High, Medium,
+    Low) save at once. Saving moves the next check there; the change log starts a new baseline (it compares a check only with the
+    one before at the same place and device). A state or nationwide keyword is never checked from the shop's pin. Free.
   - **Checked from**: **Automatic**, **The shop** (needs the confirmed pin), **Another city's center…** (type a city, **Look
     up**, then **Use …**) or **A point I choose…** (latitude, longitude, name, **Save**). Changing it starts a new baseline.
   - **Top 4 now**: who holds the top 4 in the latest check, and your position.
@@ -653,8 +659,10 @@ would take to pass them, and its check history.
   shop pin it says so, with **Open Client → Location**. (paid: ~$0.029 a scan at 7 × 7: ~$0.13 a month weekly, $0.06 every 2
   weeks, $0.03 monthly)
 - **Monthly extras**: **Keyword volumes** (Include; $0.06 a city a month; when saved on, **Refresh now…** then **Yes, ask now for
-  $X**) and **Report screenshots** (Include, **up to N keywords**; $0.004 a picture every 28 days; when saved on, **Take this
-  month's set now…** then **Yes, take N for $X**, and the pictures already taken).
+  $X**) and **Report screenshots** (Include, **up to N keywords**; $0.004 a picture every 28 days, "plus $0.004 for each new
+  keyword's first picture"; when saved on, **Take this month's set now…** then **Yes, take N for $X**, and the pictures already
+  taken). While it is on, each keyword added to the tracker gets one picture of its earliest check (its "before" picture for the
+  report), through the spend guard; one bought that failed is not bought again on its own.
 - Footer: "Unsaved changes", **Monthly total for this client: $A → $B** (from the cost function each switch uses), **Discard** and
   **Save settings**. A save that raises any line asks **This adds about $X a month. Save?** then **Yes, save** (also when another
   line falls by more: "This switches on or raises …"). Lowering or switching off saves at once. Leaving the page with unsaved
@@ -707,6 +715,10 @@ would take to pass them, and its check history.
 - **Export** (CSV file) of the tracked table and the comparison table. The MCP returns the same rows as data, not a file.
 - The Tracking setup's one-call total before → after: the MCP has each switch's own cost (`rank_schedule`, and each `set_*` dry
   run), not one call for the whole form.
+- The client's **Keyword location** has no tool of its own (by the brief, the MCP stays as it is): `update_tracked_keyword`
+  sets one keyword's location, and `add_tracked_keyword` gives new keywords the client default.
+- **Per service location** (Client → Services, "PPF: Wilmington, NC"): not built. Keywords take the client default; a service's
+  keywords can be moved with **Set location…**.
 
 **Related pages.** SERP Explorer (every check), Competitors (the client-wide view), Local (map grid), Link Plan (where "Add to
 Link Plan" lands), Backlinks (competitor links), Client → Location (the shop pin the grid and "The shop" need).
@@ -2040,6 +2052,12 @@ hold, and what they wrote in their intake form. Every other page reads it.
   - With no listing found: **Find my listing** → shows the cost → **Yes, look for it ($X)** / **Cancel**
     (paid: ~$0.002, asks first). **Use the coordinates saved under Business**. Or type **Latitude** / **Longitude** and
     **Place the pin**.
+  - **Keyword location** card: where the client's keywords are checked by default. **Local (city)** (the default, pre-filled
+    from the business address: "Wilmington, NC"), **State** or **Nationwide**, with the place it resolves to (or an error), and
+    **Save keyword location**. New keywords (SERP Tracker star, Keywords $, Services, the MCP's `add_tracked_keyword`) take it;
+    keywords with their own location keep it. After a save: **Use Wilmington, NC for N** (the keywords with no location) and **Move N
+    to …** / **Keep them** (the keywords on the old default). Free. Per-service locations are not built (see the SERP Tracker
+    section).
 - Owner tab: **First name**, **Last name**, **Goes by**, **Role** (Owner, Founder, CEO, Other), **Job title shown**,
   **Photo URL**, **Phone**, **Email**, **Gender** (for your reference only), **Date of birth**, **Education**, **Occupation**,
   **Disambiguating description**, **Short bio**.
@@ -2093,6 +2111,7 @@ hold, and what they wrote in their intake form. Every other page reads it.
 | Matched domain | `set_project_domain` (or `update_project` `domain`) | Write |
 | Prefill from project | `update_project` with the name and website | Write |
 | Shop pin: show it, suggest one, find the listing | `set_home_point` (`listing` or `lat`/`lng`; `find: true` + `confirm: true` spends ~$0.002) | Read / Write |
+| A keyword's location (the client default has no tool: see below) | `update_tracked_keyword` (`location`); `add_tracked_keyword` gives new keywords the client default | Write |
 | List services | `list_services` | Read |
 | Add or change a service (name, confirm, page, brands, keywords, tiers, notes, Core, main keyword) | `upsert_service` | Write |
 | Pages to pick from | `list_site_pages` | Read |
@@ -2118,6 +2137,8 @@ hold, and what they wrote in their intake form. Every other page reads it.
 - **Add N from the crawl** in one click (Claude can add services one at a time with `upsert_service`).
 - **New** brand into the brand catalogue (with its official site and category).
 - **Remove** a profile row (trash icon).
+- The client's **Keyword location** (Client → Location): no tool sets it (the SERP Tracker brief kept the MCP as it was);
+  `update_tracked_keyword` sets one keyword's location.
 
 **Related pages.** Imports (Search Console, files, keys), Schema (crawl and page kinds the Services tab uses), SERP Tracker
 (tracked keywords), Link Plan (LinkMap switch), Reports (baseline, "Since we started").

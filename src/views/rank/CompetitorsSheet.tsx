@@ -229,7 +229,7 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, 
                 </p>
               </Section>
               <Section title="Location">
-                <KeywordLocationEditor keyword={keyword} autoFocus={open && focus === "location"} />
+                <KeywordLocationEditor project={project} keyword={keyword} autoFocus={open && focus === "location"} />
               </Section>
               <Section title="Checked from">
                 <CheckedFromEditor project={project} keyword={keyword} />
