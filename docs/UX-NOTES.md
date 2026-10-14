@@ -29,3 +29,14 @@ Ideas and friction found while using RankLens. Not built yet unless marked. Newe
 - The map pack check reads Google Maps 100 deep, but SERP Tracker only shows the 3-pack position from the Google check. The
   client's own Google Maps position (#1–#100) is read and not shown.
 - The map grid only runs on demand or weekly per keyword; no one-time baseline, bi-weekly or monthly choice.
+
+## 2026-10-14 (later)
+
+### More screenshots for chosen keywords
+- Beyond the first picture of each new keyword and the monthly set: take extra pictures of certain keywords when Kalraj picks them
+  (for example weekly for a main keyword during a campaign). Later.
+
+### One plan for what is tracked where
+- Tracking settings are spread over SERP Tracker (Google, map pack, Local Finder, volumes, screenshots), Local → Map grid (grid
+  scans), AI Visibility (questions, keyword runs) and Market (reads all of them). Plan them as one: what each client tracks,
+  where it is switched on, what it costs in total. The SERP Tracker "Tracking setup" tab is the first step.

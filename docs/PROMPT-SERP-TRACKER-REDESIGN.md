@@ -78,13 +78,31 @@ Every figure comes from the existing functions: `monthlyCost` (`schedule.ts`), `
 `finderMonthlyCost`, `volumesCost`, `monthlyShotsCost`, and `scanCost` (`src/lib/grid/geometry.ts`), all computed for this client's keywords and
 the chosen cadences. Keep the server's daily DataForSEO spend guard as it is.
 
-## 3. Set a keyword's location in the app
-There is no UI for it today; only the MCP `update_tracked_keyword` sets it.
-- **Where:** in the keyword panel's Overview tab, next to "Checked from", add **Location**: a city box ("Wilmington, NC") with
-  **Save**.
-- **Validation:** check the city with `toSerpLocation` and show an error when it can't be read.
-- **What saving changes:** the next check runs there, and the change log starts a new baseline, the same rule as Checked from.
-- **Also:** editing device and priority there is welcome, if it is small.
+## 3. Where keywords are checked: local by default, state or nationwide only when chosen
+Kalraj: service keywords (window tinting, PPF, ceramic coating) bring leads only from local searches, so they are checked in the
+client's city. Some keywords (blogs, other strategy keywords) may be checked statewide or nationwide; that is a choice, never a
+default. Today there is no UI for a keyword's location at all (only the MCP `update_tracked_keyword`), and a keyword without
+one is skipped by every scheduled check.
+
+- **The client's keyword location (Client → Location):** a **Keyword location** setting.
+  - It is pre-filled from the business address (`business.addressLocality`, `addressRegion` → "Wilmington, NC").
+  - Its scope is **Local (city)**, with **State** and **Nationwide** as options.
+  - It is the default for every tracked keyword that has no location of its own.
+  - Show which city it resolves to (`toSerpLocation`) and an error when it can't be read.
+- **New keywords:** added from SERP Tracker, Keywords (the $ star), Services or anywhere else, they take the client's keyword
+  location unless one is given.
+- **Keywords with no location today:** the SERP Tracker banner offers one click, "Use Wilmington, NC for 1 keyword". **Review
+  keyword** still opens the keyword itself.
+- **Per keyword (the keyword panel, Overview tab, next to "Checked from"):** **Location**.
+  - The choices: "Client default (Wilmington, NC)" / another city / the state / Nationwide.
+  - Saving starts a new baseline, the same rule as Checked from.
+  - The table shows the scope on the row ("Wilmington, NC", "NC statewide", "Nationwide").
+- **Several at once:** a **Set location…** action for the selected rows in the SERP Tracker table, with the same choices.
+- **Per service (optional, Client → Services):** a service can carry its own location ("PPF: Wilmington, NC"). Its keywords use
+  it before the client default. Build it only if it stays small; otherwise leave a note.
+- **Cost:** nationwide or statewide checks cost the same per check, but say on screen that a city keyword gives the local
+  result people see.
+- Leave the MCP as it is (`update_tracked_keyword` already sets the location); only the screens are new.
 
 ## 4. Maps column: the client's own Google Maps position
 - **What's missing:** the map check (Map pack top 10) reads Google Maps 100 deep, but the table only shows the 3-pack position
@@ -106,6 +124,16 @@ Every new setting gets an MCP write (dry run first, as the others):
 
 Update `docs/MCP-TOOLS.md` if your tooling regenerates it. Update the SERP Tracker and Local → Map grid sections of
 `docs/RANKLENS-BLUEPRINT.md`.
+
+## 6. Screenshots: a first picture of every new keyword
+When **Report screenshots** is on and a keyword is added to the tracker, take one picture of its Google results after its first
+check lands. That is the "before" picture for the report.
+- **How:** the same server path the MCP `save_serp_screenshot` uses, at $0.004 each. The picture must be taken within 29 days of the check
+  (TASK_KEPT_DAYS).
+- **Cost:** say it on the switch: "plus $0.004 for each new keyword's first picture".
+- **The guard:** count it through the spend guard like the monthly set.
+- **The existing set:** it stays as is (the top N every 28 days).
+- **Not now:** extra pictures for chosen keywords come later; they are in `docs/UX-NOTES.md`.
 
 ## Rules
 - Keep the visual language of the current app (shadcn/Tailwind tokens, light and dark). The concept screenshots are dark-mode
