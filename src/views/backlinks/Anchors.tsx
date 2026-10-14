@@ -47,23 +47,32 @@ import { MODEL_VERSION } from "@/lib/filters/model";
 import { useAppState } from "@/store/appState";
 import { DataTable, type ColumnMetaRL } from "@/components/DataTable";
 import { EmptyState } from "@/components/EmptyState";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Chip } from "@/components/ui/chip";
+import { CheckRow } from "@/components/ui/field";
+import { PhoneCards } from "@/components/ui/phone-cards";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
-import { cn, fmtInt } from "@/lib/utils";
+import { TableFrame } from "@/components/ui/table-frame";
+import { SearchInput } from "@/components/ui/toolbar";
+import { COL_W, TABLE_MEDIA } from "@/lib/ui/sizes";
+import { fmtDate } from "@/lib/ui/format";
+import { useMediaQuery } from "@/lib/useMediaQuery";
+import { cn, fmtInt, fmtPct } from "@/lib/utils";
 import { RelBadge, ToolChips } from "./badges";
 import { Segmented } from "@/components/ui/segmented";
 import { useOpenLinksToPage } from "./openLinksToPage";
 import { StackedBar } from "@/components/charts/BarTip";
 
+/** One kind of anchor is one step of the brand colour, then greys, and every one is named beside it (§8: one colour plus words, not a rainbow). */
 export const TYPE_COLOR: Record<AnchorType, string> = {
-  branded: "bg-emerald-500",
-  naked: "bg-sky-500",
-  exact: "bg-rose-500",
-  partial: "bg-amber-500",
-  generic: "bg-violet-500",
-  empty: "bg-slate-400",
-  other: "bg-slate-300 dark:bg-slate-600",
+  branded: "bg-primary",
+  naked: "bg-primary/75",
+  exact: "bg-primary/55",
+  partial: "bg-primary/40",
+  generic: "bg-muted-foreground/60",
+  empty: "bg-muted-foreground/40",
+  other: "bg-muted-foreground/25",
 };
 
 export type ReportLink = LinkEntity & { quarantined: boolean };
@@ -150,6 +159,8 @@ export function Anchors({ projectId }: { projectId: string }) {
     ANCHOR_TYPES.some((t) => t.type === saved.type) ? (saved.type as AnchorType) : "all",
   );
   const [selected, setSelected] = React.useState<AnchorRow | null>(null);
+  const wide = useMediaQuery(TABLE_MEDIA);
+  const [cardSearch, setCardSearch] = React.useState("");
   React.useEffect(() => {
     setFilter("backlinksAnchors", { view, includeSpam, type: typeFilter });
   }, [view, includeSpam, typeFilter, setFilter]);
@@ -167,7 +178,13 @@ export function Anchors({ projectId }: { projectId: string }) {
     [anchorRows, typeFilter],
   );
 
-  if (!all || !ready) return <div className="p-6 text-sm text-muted-foreground">Reading anchors…</div>;
+  if (!all || !ready) {
+    return (
+      <TableFrame rows={0} loading>
+        {null}
+      </TableFrame>
+    );
+  }
   if (all.length === 0) {
     return (
       <EmptyState
@@ -178,36 +195,115 @@ export function Anchors({ projectId }: { projectId: string }) {
     );
   }
 
+  const q = cardSearch.trim().toLowerCase();
+  const cardAnchors = q ? shownAnchors.filter((r) => r.anchor.toLowerCase().includes(q)) : shownAnchors;
+  const cardTargets = q ? targetRows.filter((r) => r.url.toLowerCase().includes(q)) : targetRows;
+  const switches = <Switches view={view} onView={setView} includeSpam={includeSpam} onSpam={setIncludeSpam} />;
+
   return (
-    <div className="flex h-full min-h-0 flex-col gap-3">
+    <div className="space-y-3">
       <ProfileCard profile={profile} spamHidden={spamHidden} keywordSource={keywordSource} typeFilter={typeFilter} onType={setTypeFilter} />
 
-      <div className="min-h-0 flex-1">
-        {view === "anchors" ? (
-          <DataTable<AnchorRow>
-            data={shownAnchors}
-            columns={ANCHOR_COLUMNS}
-            getRowId={rowIdOf}
-            searchText={anchorText}
-            onRowClick={setSelected}
-            searchPlaceholder="Search anchors…"
-            exportName="ranklens-anchors"
-            totalCount={anchorRows.length}
-            toolbarLeft={<Toolbar view={view} onView={setView} includeSpam={includeSpam} onSpam={setIncludeSpam} />}
+      {wide ? (
+        <>
+          {/* Sized to the rows (up to 12), so a few anchors do not sit in a tall empty box. */}
+          <TableFrame rows={view === "anchors" ? shownAnchors.length : targetRows.length} density="standard">
+            {view === "anchors" ? (
+              <DataTable<AnchorRow>
+                data={shownAnchors}
+                columns={ANCHOR_COLUMNS}
+                getRowId={rowIdOf}
+                searchText={anchorText}
+                onRowClick={setSelected}
+                searchPlaceholder="Search anchors…"
+                exportName="ranklens-anchors"
+                totalCount={anchorRows.length}
+                density="standard"
+                toolbarLeft={switches}
+              />
+            ) : (
+              <DataTable<TargetRow>
+                data={targetRows}
+                columns={TARGET_COLUMNS}
+                getRowId={targetIdOf}
+                searchText={targetText}
+                onRowClick={(r) => openLinksToPage(r.url)}
+                searchPlaceholder="Search target pages…"
+                exportName="ranklens-anchors-by-page"
+                density="standard"
+                toolbarLeft={switches}
+              />
+            )}
+          </TableFrame>
+          <p className="text-xs text-muted-foreground">
+            {view === "anchors" ? "Click a row to see the links that use that anchor." : "Click a row to see every link to that page."}
+          </p>
+        </>
+      ) : (
+        <div className="space-y-2">
+          {switches}
+          <SearchInput
+            value={cardSearch}
+            onChange={setCardSearch}
+            placeholder={view === "anchors" ? "Search anchors…" : "Search target pages…"}
+            className="sm:max-w-none"
           />
-        ) : (
-          <DataTable<TargetRow>
-            data={targetRows}
-            columns={TARGET_COLUMNS}
-            getRowId={targetIdOf}
-            searchText={targetText}
-            onRowClick={(r) => openLinksToPage(r.url)}
-            searchPlaceholder="Search target pages…"
-            exportName="ranklens-anchors-by-page"
-            toolbarLeft={<Toolbar view={view} onView={setView} includeSpam={includeSpam} onSpam={setIncludeSpam} />}
-          />
-        )}
-      </div>
+          {view === "anchors" ? (
+            <PhoneCards
+              rows={cardAnchors}
+              getId={rowIdOf}
+              title={(r) =>
+                r.key ? (
+                  <span className="block truncate font-medium" title={r.anchor}>
+                    {r.anchor}
+                  </span>
+                ) : (
+                  <span className="italic text-muted-foreground">(no text)</span>
+                )
+              }
+              stats={(r) => [
+                { label: "Type", value: <TypeBadge type={r.type} /> },
+                { label: "Linking sites", value: <span className="tabular-nums">{fmtInt(r.domains)}</span> },
+                { label: "Links", value: <span className="tabular-nums">{fmtInt(r.links)}</span> },
+                { label: "Followed", value: <span className="tabular-nums">{fmtPct(r.links ? r.dofollow / r.links : 0, 0)}</span> },
+                { label: "Best domain rating", value: r.bestDr === null ? "—" : <span className="tabular-nums">{r.bestDr}</span> },
+                { label: "Top target", value: r.targets.length ? <span className="block truncate font-mono text-xs" title={r.targets[0].url}>{pathOf(r.targets[0].url)}</span> : null },
+                { label: "Found by", value: foundBy(r) },
+              ]}
+              onOpen={setSelected}
+              openLabel="See the links"
+              empty="No anchor matches."
+            />
+          ) : (
+            <PhoneCards
+              rows={cardTargets}
+              getId={targetIdOf}
+              title={(r) => (
+                <span className="block truncate font-mono text-xs" title={r.url}>
+                  {pathOf(r.url)}
+                </span>
+              )}
+              stats={(r) => [
+                { label: "Linking sites", value: <span className="tabular-nums">{fmtInt(r.domains)}</span> },
+                { label: "Links", value: <span className="tabular-nums">{fmtInt(r.links)}</span> },
+                { label: "Anchors", value: <span className="tabular-nums">{fmtInt(r.anchors)}</span> },
+                { label: "Exact match", value: <span className="tabular-nums">{fmtPct(r.exactShare, 0)}</span> },
+                {
+                  label: "Top anchors",
+                  value: (
+                    <span className="block truncate text-xs" title={topAnchorsText(r)}>
+                      {topAnchorsText(r) || "—"}
+                    </span>
+                  ),
+                },
+              ]}
+              onOpen={(r) => openLinksToPage(r.url)}
+              openLabel="See the links"
+              empty="No page matches."
+            />
+          )}
+        </div>
+      )}
 
       <AnchorSheet
         projectId={projectId}
@@ -233,7 +329,7 @@ const anchorText = (r: AnchorRow) => r.anchor;
 const targetIdOf = (r: TargetRow) => r.url;
 const targetText = (r: TargetRow) => r.url;
 
-function Toolbar({
+function Switches({
   view,
   onView,
   includeSpam,
@@ -245,7 +341,7 @@ function Toolbar({
   onSpam: (v: boolean) => void;
 }) {
   return (
-    <div className="flex items-center gap-3">
+    <div className="flex flex-wrap items-center gap-3">
       <Segmented
         options={[
           { value: "anchors", label: "By anchor" },
@@ -256,12 +352,33 @@ function Toolbar({
         size="default"
         label="Group anchors"
       />
-      <label className="flex cursor-pointer items-center gap-1.5 text-sm text-muted-foreground">
-        <input type="checkbox" className="h-4 w-4 accent-primary" checked={includeSpam} onChange={(e) => onSpam(e.target.checked)} />
-        Include spam
-      </label>
+      <CheckRow checked={includeSpam} onChange={onSpam} label="Include spam" />
     </div>
   );
+}
+
+/** Who found an anchor: the tools' names, with how many links each one saw on hover. */
+function foundBy(r: AnchorRow): React.ReactNode {
+  const t = r.tools;
+  const found = (
+    [
+      ["Ahrefs", t.ahrefs],
+      ["Semrush", t.semrush],
+      ["Mangools", t.mangools],
+      ["DataForSEO", t.dataforseo],
+    ] as const
+  ).filter(([, n]) => n > 0);
+  if (!found.length) return "—";
+  return (
+    <span className="block truncate" title={found.map(([name, n]) => `${name}: ${fmtInt(n)} links`).join("\n")}>
+      {found.map(([name]) => name).join(", ")}
+    </span>
+  );
+}
+
+/** "click here ×4 · brand ×3": the few anchors a page gets most, as one line. */
+function topAnchorsText(r: TargetRow): string {
+  return r.topAnchors.map((a) => `${a.anchor || "(no text)"} ×${a.links}`).join(" · ");
 }
 
 function ProfileCard({
@@ -277,13 +394,13 @@ function ProfileCard({
   typeFilter: AnchorType | "all";
   onType: (t: AnchorType | "all") => void;
 }) {
-  const pct = (n: number) => (profile.links ? `${((n / profile.links) * 100).toFixed(1)}%` : "0%");
+  const pct = (n: number) => fmtPct(profile.links ? n / profile.links : 0);
   return (
-    <div className="rounded-xl border bg-card p-4 shadow-soft">
+    <Card className="p-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h3 className="text-sm font-semibold">Anchor profile</h3>
         <p className="text-xs text-muted-foreground">
-          {fmtInt(profile.links)} links · {fmtInt(profile.domains)} referring domains · {fmtInt(profile.anchors)} distinct anchors
+          {fmtInt(profile.links)} links · {fmtInt(profile.domains)} linking sites · {fmtInt(profile.anchors)} distinct anchors
           {spamHidden > 0 ? ` · ${fmtInt(spamHidden)} spam links hidden` : ""}
           {profile.noAnchorData ? ` · ${fmtInt(profile.noAnchorData)} Search Console links left out (no anchor text reported)` : ""}
         </p>
@@ -293,7 +410,7 @@ function ProfileCard({
         title="Share of links by anchor type"
         unit="link"
         total={profile.links}
-        segments={ANCHOR_TYPES.map(({ type }) => ({ key: type, label: ANCHOR_LABEL[type], value: profile.byType[type].links, className: TYPE_COLOR[type], note: `${fmtInt(profile.byType[type].domains)} domains · ${fmtInt(profile.byType[type].anchors)} anchors · click to show only these` }))}
+        segments={ANCHOR_TYPES.map(({ type }) => ({ key: type, label: ANCHOR_LABEL[type], value: profile.byType[type].links, className: TYPE_COLOR[type], note: `${fmtInt(profile.byType[type].domains)} sites · ${fmtInt(profile.byType[type].anchors)} anchors · click to show only these` }))}
         onPick={(k) => onType(typeFilter === k ? "all" : (k as AnchorType))}
       />
       <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
@@ -303,6 +420,8 @@ function ProfileCard({
           return (
             <button
               key={type}
+              type="button"
+              aria-pressed={on}
               title={`${hint}. Click to show only these anchors.`}
               onClick={() => onType(on ? "all" : type)}
               className={cn("rounded-lg border p-2 text-left transition-colors hover:bg-accent", on && "border-primary bg-accent")}
@@ -310,15 +429,15 @@ function ProfileCard({
               <div className="flex items-center gap-1.5 text-xs font-medium">
                 <span className={cn("h-2 w-2 rounded-full", TYPE_COLOR[type])} /> {label}
               </div>
-              <div className="mt-1 text-lg font-semibold tabular-nums">{pct(t.links)}</div>
+              <div className="mt-1 text-sm font-semibold tabular-nums">{pct(t.links)}</div>
               <div className="text-[11px] tabular-nums text-muted-foreground">
-                {fmtInt(t.links)} links · {fmtInt(t.domains)} domains
+                {fmtInt(t.links)} links · {fmtInt(t.domains)} sites
               </div>
             </button>
           );
         })}
       </div>
-      <p className="mt-2 text-[11px] text-muted-foreground">
+      <p className="mt-2 text-xs text-muted-foreground">
         Shares are of links. Exact and partial match use{" "}
         {keywordSource.queries
           ? `this client's top ${fmtInt(keywordSource.queries)} non-branded Search Console keywords${keywordSource.live ? " (all stored history)" : ""}`
@@ -327,7 +446,7 @@ function ProfileCard({
         {keywordSource.brandTerms.length ? keywordSource.brandTerms.map((t) => `“${t}”`).join(", ") : "no brand terms"} — edit
         these in the client&apos;s enrichment rules.
       </p>
-    </div>
+    </Card>
   );
 }
 
@@ -347,10 +466,10 @@ const ANCHOR_COLUMNS: ColumnDef<AnchorRow, unknown>[] = [
     id: "anchor",
     header: "Anchor text",
     accessorFn: (r) => r.anchor,
-    size: 340,
+    size: COL_W.text,
     cell: ({ row }) =>
       row.original.key ? (
-        <span className="line-clamp-2 break-words" title={row.original.anchor}>
+        <span className="block truncate" title={row.original.anchor}>
           {row.original.anchor}
         </span>
       ) : (
@@ -358,37 +477,37 @@ const ANCHOR_COLUMNS: ColumnDef<AnchorRow, unknown>[] = [
       ),
     meta: meta({ label: "Anchor text" }),
   },
-  { id: "type", header: "Type", accessorFn: (r) => ANCHOR_LABEL[r.type], size: 120, cell: ({ row }) => <TypeBadge type={row.original.type} />, meta: meta({ label: "Type" }) },
-  { id: "domains", header: "Ref. domains", accessorFn: (r) => r.domains, size: 100, cell: ({ getValue }) => fmtInt(getValue() as number), meta: meta({ label: "Ref. domains", align: "right" }) },
-  { id: "links", header: "Links", accessorFn: (r) => r.links, size: 80, cell: ({ getValue }) => fmtInt(getValue() as number), meta: meta({ label: "Links", align: "right" }) },
+  { id: "type", header: "Type", accessorFn: (r) => ANCHOR_LABEL[r.type], size: COL_W.status, cell: ({ row }) => <TypeBadge type={row.original.type} />, meta: meta({ label: "Type" }) },
+  { id: "domains", header: "Linking sites", accessorFn: (r) => r.domains, size: COL_W.number, cell: ({ getValue }) => fmtInt(getValue() as number), meta: meta({ label: "Linking sites", align: "right" }) },
+  { id: "links", header: "Links", accessorFn: (r) => r.links, size: COL_W.narrow, cell: ({ getValue }) => fmtInt(getValue() as number), meta: meta({ label: "Links", align: "right" }) },
   {
     id: "dofollow",
-    header: "Dofollow",
+    header: "Followed",
     accessorFn: (r) => (r.links ? r.dofollow / r.links : 0),
-    size: 90,
-    cell: ({ row }) => `${Math.round((row.original.dofollow / row.original.links) * 100)}%`,
-    meta: meta({ label: "Dofollow %", align: "right", exportValue: (r: AnchorRow) => r.dofollow }),
+    size: COL_W.number,
+    cell: ({ row }) => fmtPct(row.original.links ? row.original.dofollow / row.original.links : 0, 0),
+    meta: meta({ label: "Followed %", align: "right", exportValue: (r: AnchorRow) => r.dofollow }),
   },
   {
     id: "dr",
-    header: "Best DR",
+    header: "Domain rating",
     accessorFn: (r) => r.bestDr ?? -1,
-    size: 80,
+    size: COL_W.number,
     cell: ({ row }) => (row.original.bestDr === null ? <span className="text-muted-foreground">—</span> : row.original.bestDr),
-    meta: meta({ label: "Best DR", align: "right", exportValue: (r: AnchorRow) => r.bestDr ?? "" }),
+    meta: meta({ label: "Best domain rating", align: "right", exportValue: (r: AnchorRow) => r.bestDr ?? "" }),
   },
   {
     id: "target",
     header: "Top target",
     accessorFn: (r) => r.targets[0]?.url ?? "",
-    size: 240,
+    size: COL_W.text,
     cell: ({ row }) => {
       const t = row.original.targets;
-      if (!t.length) return null;
+      if (!t.length) return <span className="text-muted-foreground">—</span>;
       return (
         <span className="flex min-w-0 items-center gap-1.5">
           <span className="truncate font-mono text-xs" title={t[0].url}>{pathOf(t[0].url)}</span>
-          {t.length > 1 && <Badge variant="muted">+{t.length - 1}</Badge>}
+          {t.length > 1 && <Chip variant="neutral" title={`Points at ${t.length} pages`}>+{t.length - 1}</Chip>}
         </span>
       );
     },
@@ -398,35 +517,28 @@ const ANCHOR_COLUMNS: ColumnDef<AnchorRow, unknown>[] = [
     id: "tools",
     header: "Found by",
     accessorFn: (r) => r.tools.ahrefs + r.tools.semrush + r.tools.mangools + r.tools.dataforseo,
-    size: 150,
-    cell: ({ row }) => {
-      const t = row.original.tools;
-      return (
-        <span className="text-xs tabular-nums text-muted-foreground">
-          {[t.ahrefs && `Ahrefs ${t.ahrefs}`, t.semrush && `Semrush ${t.semrush}`, t.mangools && `Mangools ${t.mangools}`, t.dataforseo && `DataForSEO ${t.dataforseo}`].filter(Boolean).join(" · ") || "—"}
-        </span>
-      );
-    },
+    size: COL_W.status,
+    cell: ({ row }) => <span className="text-xs text-muted-foreground">{foundBy(row.original)}</span>,
     meta: meta({ label: "Found by", exportValue: (r: AnchorRow) => `ahrefs ${r.tools.ahrefs}; semrush ${r.tools.semrush}; mangools ${r.tools.mangools}; dataforseo ${r.tools.dataforseo}` }),
   },
-  { id: "lost", header: "Lost", accessorFn: (r) => r.lost, size: 60, cell: ({ getValue }) => ((getValue() as number) ? fmtInt(getValue() as number) : ""), meta: meta({ label: "Lost", align: "right", defaultHidden: true }) },
-  { id: "first", header: "First seen", accessorFn: (r) => r.firstSeen ?? "", size: 100, meta: meta({ label: "First seen" }) },
-  { id: "last", header: "Last seen", accessorFn: (r) => r.lastSeen ?? "", size: 100, meta: meta({ label: "Last seen", defaultHidden: true }) },
+  { id: "lost", header: "Lost", accessorFn: (r) => r.lost, size: COL_W.narrow, cell: ({ getValue }) => ((getValue() as number) ? fmtInt(getValue() as number) : "—"), meta: meta({ label: "Lost", align: "right", defaultHidden: true }) },
+  { id: "first", header: "First seen", accessorFn: (r) => r.firstSeen ?? "", size: COL_W.number, cell: ({ row }) => fmtDate(row.original.firstSeen), meta: meta({ label: "First seen", align: "right", exportValue: (r: AnchorRow) => r.firstSeen ?? "" }) },
+  { id: "last", header: "Last seen", accessorFn: (r) => r.lastSeen ?? "", size: COL_W.number, cell: ({ row }) => fmtDate(row.original.lastSeen), meta: meta({ label: "Last seen", align: "right", defaultHidden: true, exportValue: (r: AnchorRow) => r.lastSeen ?? "" }) },
 ];
 
 const TARGET_COLUMNS: ColumnDef<TargetRow, unknown>[] = [
-  { id: "url", header: "Target page", accessorFn: (r) => r.url, size: 300, cell: ({ row }) => <span className="truncate font-mono text-xs" title={row.original.url}>{pathOf(row.original.url)}</span>, meta: meta({ label: "Target page" }) },
-  { id: "domains", header: "Ref. domains", accessorFn: (r) => r.domains, size: 100, cell: ({ getValue }) => fmtInt(getValue() as number), meta: meta({ label: "Ref. domains", align: "right" }) },
-  { id: "links", header: "Links", accessorFn: (r) => r.links, size: 80, cell: ({ getValue }) => fmtInt(getValue() as number), meta: meta({ label: "Links", align: "right" }) },
-  { id: "anchors", header: "Anchors", accessorFn: (r) => r.anchors, size: 80, cell: ({ getValue }) => fmtInt(getValue() as number), meta: meta({ label: "Distinct anchors", align: "right" }) },
+  { id: "url", header: "Target page", accessorFn: (r) => r.url, size: COL_W.primary, cell: ({ row }) => <span className="block truncate font-mono text-xs" title={row.original.url}>{pathOf(row.original.url)}</span>, meta: meta({ label: "Target page" }) },
+  { id: "domains", header: "Linking sites", accessorFn: (r) => r.domains, size: COL_W.number, cell: ({ getValue }) => fmtInt(getValue() as number), meta: meta({ label: "Linking sites", align: "right" }) },
+  { id: "links", header: "Links", accessorFn: (r) => r.links, size: COL_W.narrow, cell: ({ getValue }) => fmtInt(getValue() as number), meta: meta({ label: "Links", align: "right" }) },
+  { id: "anchors", header: "Anchors", accessorFn: (r) => r.anchors, size: COL_W.narrow, cell: ({ getValue }) => fmtInt(getValue() as number), meta: meta({ label: "Distinct anchors", align: "right" }) },
   {
     id: "mix",
     header: "Anchor mix",
     accessorFn: (r) => r.mix.branded / Math.max(1, r.links),
-    size: 180,
+    size: COL_W.status,
     cell: ({ row }) => (
       <StackedBar
-        className="flex h-2.5 w-40 overflow-hidden rounded-full bg-muted"
+        className="flex h-2.5 w-full overflow-hidden rounded-full bg-muted"
         title="Anchor mix"
         unit="link"
         total={row.original.links}
@@ -439,23 +551,18 @@ const TARGET_COLUMNS: ColumnDef<TargetRow, unknown>[] = [
     id: "exact",
     header: "Exact match",
     accessorFn: (r) => r.exactShare,
-    size: 100,
-    cell: ({ row }) => (row.original.exactShare ? `${Math.round(row.original.exactShare * 100)}%` : <span className="text-muted-foreground">0%</span>),
+    size: COL_W.number,
+    cell: ({ row }) => fmtPct(row.original.exactShare, 0),
     meta: meta({ label: "Exact match %", align: "right", exportValue: (r: TargetRow) => Math.round(r.exactShare * 100) }),
   },
   {
     id: "top",
     header: "Top anchors",
     accessorFn: (r) => r.topAnchors.map((a) => a.anchor).join(" · "),
-    size: 360,
+    size: COL_W.text,
     cell: ({ row }) => (
-      <span className="line-clamp-2 text-xs text-muted-foreground">
-        {row.original.topAnchors.map((a, i) => (
-          <span key={i}>
-            {i > 0 && " · "}
-            <span className="text-foreground">{a.anchor || "(no text)"}</span> ×{a.links}
-          </span>
-        ))}
+      <span className="block truncate text-xs text-muted-foreground" title={topAnchorsText(row.original)}>
+        {topAnchorsText(row.original) || "—"}
       </span>
     ),
     meta: meta({ label: "Top anchors" }),
@@ -524,17 +631,17 @@ function AnchorSheet({
       <SheetContent width="max-w-2xl">
         {row && (
           <div className="flex h-full min-h-0 flex-col">
-            <div className="border-b p-5 pr-12">
+            <div className="border-b p-4 pr-12">
               <DialogPrimitive.Title className="break-words text-base font-semibold">
                 {row.key ? row.anchor : <span className="italic text-muted-foreground">(no anchor text)</span>}
               </DialogPrimitive.Title>
               <DialogPrimitive.Description className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
                 <TypeBadge type={row.type} />
-                <span>{fmtInt(row.domains)} referring domains</span>
+                <span>{fmtInt(row.domains)} linking sites</span>
                 <span>{fmtInt(row.links)} links</span>
-                <span>{Math.round((row.dofollow / row.links) * 100)}% dofollow</span>
-                {row.bestDr !== null && <span>best DR {row.bestDr}</span>}
-                {row.firstSeen && <span>first seen {row.firstSeen}</span>}
+                <span>{fmtPct(row.links ? row.dofollow / row.links : 0, 0)} followed</span>
+                {row.bestDr !== null && <span>best domain rating {row.bestDr}</span>}
+                {row.firstSeen && <span>first seen {fmtDate(row.firstSeen)}</span>}
               </DialogPrimitive.Description>
               {row.targets.length > 1 && (
                 <p className="mt-2 text-xs text-muted-foreground">
@@ -549,15 +656,15 @@ function AnchorSheet({
                 </p>
               )}
               {row.key && (
-                <Button variant="outline" size="sm" className="mt-3" onClick={() => onOpenInAllLinks(row.key)} title="All Links filtered to anchors containing this text">
-                  <Filter className="h-3.5 w-3.5" /> Open in All Links
+                <Button variant="outline" size="sm" className="mt-3" onClick={() => onOpenInAllLinks(row.key)} title="All links, filtered to anchors containing this text">
+                  <Filter /> Open in All links
                 </Button>
               )}
             </div>
-            <div className="min-h-0 flex-1 overflow-auto p-5">
+            <div className="min-h-0 flex-1 overflow-auto p-4">
               {links.length > DETAIL_LIMIT && (
                 <p className="mb-3 text-xs text-muted-foreground">
-                  Showing the {DETAIL_LIMIT} highest-DR of {fmtInt(links.length)} links. Open in All Links for every one.
+                  Showing the {DETAIL_LIMIT} with the highest domain rating, of {fmtInt(links.length)} links. Open in All links to see every one.
                 </p>
               )}
               <ul className="space-y-3">
@@ -573,7 +680,7 @@ function AnchorSheet({
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0">
                           <a href={l.displayUrl.startsWith("http") ? l.displayUrl : `https://${l.displayUrl}`} target="_blank" rel="noopener noreferrer nofollow" className="flex items-center gap-1 break-all text-sm text-primary hover:underline">
-                            <ExternalLink className="h-3.5 w-3.5 shrink-0" /> {l.displayUrl}
+                            <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden /> {l.displayUrl}
                           </a>
                           {title && <p className="mt-0.5 line-clamp-1 text-xs text-muted-foreground" title={title}>{title}</p>}
                         </div>
@@ -582,7 +689,7 @@ function AnchorSheet({
                       {(left || right) && (
                         <p className="mt-2 rounded-md bg-muted/50 px-2 py-1.5 text-xs leading-relaxed">
                           <span className="text-muted-foreground">{left ? `…${left.slice(-160)} ` : ""}</span>
-                          <mark className="rounded bg-amber-200/70 px-0.5 text-foreground dark:bg-amber-500/30">{l.anchor || "[link]"}</mark>
+                          <mark className="rounded bg-warning-soft px-0.5 text-foreground">{l.anchor || "[link]"}</mark>
                           <span className="text-muted-foreground">{right ? ` ${right.slice(0, 160)}…` : ""}</span>
                         </p>
                       )}
@@ -591,13 +698,12 @@ function AnchorSheet({
                           → <span className="font-mono">{pathOf(l.targetDisplayUrl ?? l.targetUrlKey ?? "")}</span>
                         </span>
                         <RelBadge nofollow={!!l.nofollow} ugc={!!l.ugc} sponsored={!!l.sponsored} mixed={l.relDisagreement} />
-                        {typeof l.domainRating === "number" && <span>DR {l.domainRating}</span>}
-                        {image && <Badge variant="muted">Image link</Badge>}
-                        {sitewide && <Badge variant="muted">Sitewide</Badge>}
-                        {l.quarantined && <Badge variant="danger">Spam</Badge>}
-                        {l.linkLive === "lost" && <Badge variant="warning">Lost</Badge>}
-                        {l.firstSeen && <span>first {l.firstSeen}</span>}
-                        {l.lastSeen && <span>last {l.lastSeen}</span>}
+                        {typeof l.domainRating === "number" && <span>domain rating {l.domainRating}</span>}
+                        {(image || sitewide) && <span>{[image && "image link", sitewide && "sitewide"].filter(Boolean).join(", ")}</span>}
+                        {l.quarantined && <span className="font-medium text-bad">Spam</span>}
+                        {l.linkLive === "lost" && <span className="font-medium text-warning">Lost</span>}
+                        {l.firstSeen && <span>first {fmtDate(l.firstSeen)}</span>}
+                        {l.lastSeen && <span>last {fmtDate(l.lastSeen)}</span>}
                       </div>
                     </li>
                   );

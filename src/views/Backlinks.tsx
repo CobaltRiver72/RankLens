@@ -1,14 +1,12 @@
 // ---------------------------------------------------------------------------
 // Backlinks module shell — tabbed reconciliation workspace.
 //
-// Tabs: Overview / All Links / Domains / Spam / Anchors / Links to a page /
-// Redirects / Sources / Action Queue. Reconcile GSC, Ahrefs &
-// Semrush exports — every row from every tool, nothing hidden. See
-// docs/Backlinks-Reconciliation-Plan.md §9.
+// Tabs: Overview / All links / Domains / Spam / Anchors / Links to a page /
+// Redirects / Sources / Action queue. Every link from Search Console, Ahrefs and
+// Semrush, nothing hidden. See docs/Backlinks-Reconciliation-Plan.md §9.
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
-import * as Tabs from "@radix-ui/react-tabs";
 import { Link2, Upload, ShieldCheck, FileText, RefreshCw, Loader2 } from "lucide-react";
 import { useAppState, useScreenTab } from "@/store/appState";
 import { useBacklinkImports } from "@/lib/useBacklinks";
@@ -18,6 +16,8 @@ import { FillView } from "@/components/ViewContainer";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
+import { Note } from "@/components/ui/note";
+import { Tabs } from "@/components/ui/tabs";
 import { ImportBacklinksDialog } from "@/views/backlinks/ImportBacklinksDialog";
 import { VerifySettings } from "@/views/backlinks/VerifySettings";
 import { ReportModal } from "@/views/backlinks/ReportModal";
@@ -30,41 +30,43 @@ import { Redirects } from "@/views/backlinks/Redirects";
 import { PageLinks } from "@/views/backlinks/PageLinks";
 import { Sources } from "@/views/backlinks/Sources";
 import { ActionQueue } from "@/views/backlinks/ActionQueue";
-import { tabsListClass, tabsTriggerClass } from "@/components/ui/segmented";
 
 type BacklinkTab = "overview" | "all" | "domains" | "spam" | "anchors" | "compare" | "page" | "redirects" | "sources" | "queue";
 
-const TABS: { key: BacklinkTab; label: string }[] = [
-  { key: "overview", label: "Overview" },
-  { key: "all", label: "All Links" },
-  { key: "domains", label: "Domains" },
+const TABS: { id: BacklinkTab; label: string }[] = [
+  { id: "overview", label: "Overview" },
+  { id: "all", label: "All links" },
+  { id: "domains", label: "Domains" },
   // Immediately after Domains: it is the other half of the same list, and the
   // pairing is the point — what you are looking at, and what has been set aside.
-  { key: "spam", label: "Spam" },
+  { id: "spam", label: "Spam" },
   // What the links say: the anchor profile, every anchor, and each page's mix.
-  { key: "anchors", label: "Anchors" },
+  { id: "anchors", label: "Anchors" },
   // This client against its competitors (their links from the market store) and the link gap.
-  { key: "compare", label: "Compare" },
+  { id: "compare", label: "Compare" },
   // One page's links: paste a URL, see everything that reaches it.
-  { key: "page", label: "Links to a page" },
-  { key: "redirects", label: "Redirects" },
-  { key: "sources", label: "Sources" },
-  { key: "queue", label: "Action Queue" },
+  { id: "page", label: "Links to a page" },
+  { id: "redirects", label: "Redirects" },
+  { id: "sources", label: "Sources" },
+  { id: "queue", label: "Action queue" },
 ];
 
 export function Backlinks() {
   const { projectId, filters, setFilter } = useAppState();
   const saved = (filters.backlinks as { tab?: BacklinkTab } | undefined) ?? {};
-  const [tab, setTab] = useScreenTab<BacklinkTab>(saved.tab ?? "overview", TABS.map((t) => t.key));
+  const [tab, setTab] = useScreenTab<BacklinkTab>(saved.tab ?? "overview", TABS.map((t) => t.id));
   const [dialogOpen, setDialogOpen] = React.useState(false);
   const [verifyOpen, setVerifyOpen] = React.useState(false);
   const [reportOpen, setReportOpen] = React.useState(false);
   const [loadingSample, setLoadingSample] = React.useState(false);
+  // What went wrong with a header action, said in the place it was clicked (never a browser alert).
+  const [failure, setFailure] = React.useState<string | null>(null);
 
   const imports = useBacklinkImports(projectId);
 
-  const onTabChange = (v: string) => {
-    const next = v as BacklinkTab;
+  // The tab is kept in the screen's own tab (reload, back button) and, because other screens and tabs open a tab by writing the
+  // "backlinks" filter (Links to a page, "See the Domains tab"), in that filter too: the effect below follows it.
+  const onTabChange = (next: BacklinkTab) => {
     setTab(next);
     setFilter("backlinks", { tab: next });
   };
@@ -83,10 +85,11 @@ export function Backlinks() {
   async function onLoadSample() {
     if (!projectId) return;
     setLoadingSample(true);
+    setFailure(null);
     try {
       await loadSampleBacklinks(projectId);
-    } catch (e) {
-      window.alert(`Could not load the sample backlinks: ${e instanceof Error ? e.message : String(e)}`);
+    } catch {
+      setFailure("Couldn't load the sample backlinks. Try again.");
     } finally {
       setLoadingSample(false);
     }
@@ -96,10 +99,11 @@ export function Backlinks() {
   async function rebuild() {
     if (!projectId) return;
     setRebuilding(true);
+    setFailure(null);
     try {
       await recomputeBacklinks(projectId);
-    } catch (e) {
-      window.alert(`Rebuild failed: ${e instanceof Error ? e.message : String(e)}`);
+    } catch {
+      setFailure("Couldn't rebuild the lists. Try again.");
     } finally {
       setRebuilding(false);
     }
@@ -109,18 +113,18 @@ export function Backlinks() {
     <FillView>
       <PageHeader
         title="Backlinks"
-        subtitle="Reconcile GSC, Ahrefs & Semrush — every row from every tool, nothing hidden."
+        subtitle="Every link to this site, from Search Console, Ahrefs and Semrush, in one place."
         actions={
           projectId && (
             <div className="flex flex-wrap items-center gap-2 sm:justify-end">
               <Button
                 variant="outline"
                 size="icon"
-                title="Verify settings"
-                aria-label="Verify settings"
+                title="Verification settings"
+                aria-label="Verification settings"
                 onClick={() => setVerifyOpen(true)}
               >
-                <ShieldCheck className="h-4 w-4" />
+                <ShieldCheck />
               </Button>
               {/* Rebuild the derived layer from the raw rows already imported.
                   Reconciliation runs on import, verify and manual add, so a fix
@@ -129,82 +133,58 @@ export function Backlinks() {
                   re-importing everything. Reads no API and costs nothing: the
                   raw rows are the record, the entities are just a view of them. */}
               <Button variant="outline" onClick={rebuild} disabled={rebuilding} title="Re-match imported rows into domains and links">
-                {rebuilding ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />} Rebuild
+                {rebuilding ? <Loader2 className="animate-spin" /> : <RefreshCw />} Rebuild
               </Button>
               <Button variant="outline" onClick={() => setReportOpen(true)}>
-                <FileText className="h-4 w-4" /> Report
+                <FileText /> Report
               </Button>
               <Button onClick={() => setDialogOpen(true)}>
-                <Upload className="h-4 w-4" /> Import backlinks
+                <Upload /> Import backlinks
               </Button>
             </div>
           )
         }
       />
 
+      {failure && <Note tone="bad">{failure}</Note>}
+
       {imports.length === 0 ? (
         <EmptyState
           icon={Link2}
-          title="Import backlink exports"
-          description="Reconcile GSC, Ahrefs & Semrush exports into one deduplicated view — every row from every tool, nothing hidden."
+          title="No backlinks yet"
+          description="Import your Search Console, Ahrefs and Semrush exports to see every link in one list, each one once."
           action={
             <div className="flex flex-wrap items-center justify-center gap-2">
               <Button onClick={() => setDialogOpen(true)} disabled={!projectId}>
-                <Upload className="h-4 w-4" /> Import backlinks
+                <Upload /> Import backlinks
               </Button>
               <Button variant="outline" onClick={onLoadSample} disabled={!projectId || loadingSample}>
-                {loadingSample ? "Loading…" : "Load sample backlinks"}
+                {loadingSample && <Loader2 className="animate-spin" aria-hidden />} Load sample backlinks
               </Button>
             </div>
           }
         />
       ) : (
-        <Tabs.Root value={tab} onValueChange={onTabChange} className="flex min-h-0 flex-1 flex-col gap-4">
-          <Tabs.List className={tabsListClass}>
-            {TABS.map((t) => (
-              <Tabs.Trigger key={t.key} value={t.key} className={tabsTriggerClass}>
-                {t.label}
-              </Tabs.Trigger>
-            ))}
-          </Tabs.List>
+        <>
+          <Tabs label="Backlinks" tabs={TABS} value={tab} onChange={onTabChange} />
 
           {projectId && (
-            <>
-              <Tabs.Content value="overview" className="min-h-0 flex-1 outline-none">
-                <Overview projectId={projectId} />
-              </Tabs.Content>
-              <Tabs.Content value="all" className="min-h-0 flex-1 outline-none">
-                <AllLinks projectId={projectId} />
-              </Tabs.Content>
-              <Tabs.Content value="domains" className="min-h-0 flex-1 outline-none">
-                <Domains projectId={projectId} mode="clean" />
-              </Tabs.Content>
-              <Tabs.Content value="spam" className="min-h-0 flex-1 outline-none">
-                {/* Same component, other half of the split — so every filter,
-                    column and paid check works here too, by construction. */}
-                <Domains projectId={projectId} mode="spam" />
-              </Tabs.Content>
-              <Tabs.Content value="anchors" className="min-h-0 flex-1 outline-none">
-                <Anchors projectId={projectId} />
-              </Tabs.Content>
-              <Tabs.Content value="compare" className="min-h-0 flex-1 outline-none">
-                <Compare projectId={projectId} />
-              </Tabs.Content>
-              <Tabs.Content value="page" className="min-h-0 flex-1 outline-none">
-                <PageLinks projectId={projectId} />
-              </Tabs.Content>
-              <Tabs.Content value="redirects" className="min-h-0 flex-1 outline-none">
-                <Redirects />
-              </Tabs.Content>
-              <Tabs.Content value="sources" className="min-h-0 flex-1 outline-none">
-                <Sources projectId={projectId} />
-              </Tabs.Content>
-              <Tabs.Content value="queue" className="min-h-0 flex-1 outline-none">
-                <ActionQueue />
-              </Tabs.Content>
-            </>
+            <div className="min-w-0">
+              {tab === "overview" && <Overview projectId={projectId} />}
+              {tab === "all" && <AllLinks projectId={projectId} />}
+              {tab === "domains" && <Domains projectId={projectId} mode="clean" />}
+              {/* Same component, other half of the split — so every filter,
+                  column and paid check works here too, by construction. */}
+              {tab === "spam" && <Domains projectId={projectId} mode="spam" />}
+              {tab === "anchors" && <Anchors projectId={projectId} />}
+              {tab === "compare" && <Compare projectId={projectId} />}
+              {tab === "page" && <PageLinks projectId={projectId} />}
+              {tab === "redirects" && <Redirects />}
+              {tab === "sources" && <Sources projectId={projectId} />}
+              {tab === "queue" && <ActionQueue />}
+            </div>
           )}
-        </Tabs.Root>
+        </>
       )}
 
       {projectId && (

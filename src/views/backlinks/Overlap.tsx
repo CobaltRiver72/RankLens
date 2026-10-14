@@ -15,6 +15,8 @@
 import * as React from "react";
 import { useDomainEntities } from "@/lib/useBacklinks";
 import { TOOL_SHORT } from "@/lib/backlinks/copy";
+import { Link2 } from "lucide-react";
+import { EmptyState } from "@/components/EmptyState";
 import { fmtInt } from "@/lib/utils";
 import { Tip } from "@/components/charts/BarTip";
 import { ChartTooltipBox, FloatingTooltip } from "@/components/charts/ChartTooltip";
@@ -149,9 +151,10 @@ function VennDiagram({ r }: { r: OverlapRegions }) {
       tabIndex={0}
       {...p.handlers}
       viewBox="0 0 320 300"
-      className="h-auto w-full max-w-[380px] touch-pan-y rounded text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      // 235 px wide is 220 px tall (the panel chart height) at this viewBox.
+      className="h-auto w-full max-w-[235px] touch-pan-y rounded text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
       role="img"
-      aria-label={`Referring-domain tool overlap Venn diagram. ${G} plus ${A} plus ${S}: ${fmtInt(r.gas)}. ${G} plus ${A}: ${fmtInt(
+      aria-label={`Linking-site tool overlap Venn diagram. ${G} plus ${A} plus ${S}: ${fmtInt(r.gas)}. ${G} plus ${A}: ${fmtInt(
         r.ga,
       )}. ${G} plus ${S}: ${fmtInt(r.gs)}. ${A} plus ${S}: ${fmtInt(r.as)}. ${G} only: ${fmtInt(
         r.g,
@@ -216,7 +219,7 @@ function VennDiagram({ r }: { r: OverlapRegions }) {
     </svg>
     {act != null && (
       <FloatingTooltip anchor={anchor}>
-        <ChartTooltipBox title={rows[act].label} rows={[{ label: "Referring domains", value: shareText(rows[act].count, all, "domain"), strong: true }]} footer="Of every referring domain the three tools found." />
+        <ChartTooltipBox title={rows[act].label} rows={[{ label: "Linking sites", value: shareText(rows[act].count, all, "site"), strong: true }]} footer="Of every linking site the three tools found." />
       </FloatingTooltip>
     )}
     </>
@@ -228,7 +231,7 @@ function OverlapMatrix({ r }: { r: OverlapRegions }) {
   return (
     <dl className="divide-y divide-border text-sm">
       {matrixRows(r).map((row) => (
-        <div key={row.label} className="flex items-center justify-between py-1.5">
+        <div key={row.label} className="flex min-h-11 items-center justify-between">
           <dt className="text-muted-foreground">{row.label}</dt>
           <dd className="tabular-nums font-medium">{fmtInt(row.count)}</dd>
         </div>
@@ -246,10 +249,10 @@ type OverlapTool = "gsc" | "ahrefs" | "semrush" | "mangools" | "dataforseo";
 
 const TOOL_BAR_CLASS: Record<OverlapTool, string> = {
   gsc: "bg-primary/70",
-  ahrefs: "bg-blue-500/70",
-  semrush: "bg-amber-500/70",
-  mangools: "bg-violet-500/70",
-  dataforseo: "bg-cyan-500/70",
+  ahrefs: "bg-info/70",
+  semrush: "bg-muted-foreground/70",
+  mangools: "bg-muted-foreground/50",
+  dataforseo: "bg-muted-foreground/30",
 };
 
 interface MultiToolStats {
@@ -304,12 +307,12 @@ function MultiToolOverlap({ stats }: { stats: MultiToolStats }) {
             <span className="w-20 shrink-0 text-muted-foreground">{t.label}</span>
             <Tip
               className="h-4 flex-1 overflow-hidden rounded bg-muted"
-              label={`${t.label}: ${fmtInt(t.count)} referring domains`}
+              label={`${t.label}: ${fmtInt(t.count)} linking sites`}
               tip={{
                 title: t.label,
                 rows: [
-                  { label: "Referring domains", value: fmtInt(t.count), swatchClass: TOOL_BAR_CLASS[t.key], strong: true },
-                  { label: "Against the largest tool", value: shareText(t.count, stats.maxSet, "domain") },
+                  { label: "Linking sites", value: fmtInt(t.count), swatchClass: TOOL_BAR_CLASS[t.key], strong: true },
+                  { label: "Against the largest tool", value: shareText(t.count, stats.maxSet, "site") },
                 ],
               }}
             >
@@ -323,10 +326,10 @@ function MultiToolOverlap({ stats }: { stats: MultiToolStats }) {
         ))}
       </div>
       <div>
-        <p className="mb-1.5 text-xs font-medium text-muted-foreground">Referring domains shared across tools</p>
+        <p className="mb-1.5 text-xs font-medium text-muted-foreground">Linking sites shared across tools</p>
         <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm sm:grid-cols-4">
           {stats.byCount.map((c, i) => (
-            <div key={i} className="flex items-center justify-between rounded-md bg-muted/40 px-2 py-1">
+            <div key={i} className="flex min-h-11 items-center justify-between rounded-md bg-muted/40 px-3">
               <dt className="text-muted-foreground">{sharedLabels[i]}</dt>
               <dd className="tabular-nums font-medium">{fmtInt(c)}</dd>
             </div>
@@ -348,40 +351,24 @@ export function ToolOverlap({ projectId }: { projectId: string }) {
   const multi = React.useMemo(() => computeMultiTool(domains), [domains]);
 
   if (domains.length === 0) {
-    return <p className="text-sm text-muted-foreground">No referring domains yet.</p>;
+    return <EmptyState compact icon={Link2} title="No linking sites yet" description="Import a backlink export to see which tools found which sites." />;
   }
 
   // A 4th/5th tool (Mangools, DataForSEO) contributes domains → the 3-circle Venn
   // can't represent it. Show the scalable per-tool + shared-count view instead.
-  if (multi.hasExtraTool) {
-    return (
-      <div>
-        <p className="mb-3 text-xs text-muted-foreground">
-          Referring domains found by each tool. Domains are common to every report type, so this
-          reflects the full cross-tool overlap.
-        </p>
-        <MultiToolOverlap stats={multi} />
-      </div>
-    );
-  }
-
   const positive = [regions.setG, regions.setA, regions.setS].filter((v) => v > 0);
   const maxSet = positive.length > 0 ? Math.max(...positive) : 0;
   const minSet = positive.length > 0 ? Math.min(...positive) : 0;
   const skewed = positive.length >= 2 && minSet > 0 && maxSet / minSet > SKEW_RATIO;
 
   return (
-    <div>
-      <p className="mb-3 text-xs text-muted-foreground">
-        Referring domains found by each tool. Domains are common to every report type, so this
-        reflects the full cross-tool overlap.
-      </p>
-      {skewed ? (
+    <div className="space-y-3">
+      <p className="text-xs text-muted-foreground">How many linking sites each tool found, and how many they share.</p>
+      {multi.hasExtraTool ? (
+        <MultiToolOverlap stats={multi} />
+      ) : skewed ? (
         <>
-          <p className="mb-3 text-xs text-muted-foreground">
-            Set sizes are too skewed for a proportional diagram — showing the region counts
-            directly.
-          </p>
+          <p className="text-xs text-muted-foreground">The tools found very different amounts, so here are the counts rather than a diagram.</p>
           <OverlapMatrix r={regions} />
         </>
       ) : (

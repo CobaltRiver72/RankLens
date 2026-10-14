@@ -6,82 +6,28 @@
 // exception is the Phase 3 verification wording below (VERIFY_COPY), which is
 // local until the Verify step lands and promotes it into copy.ts.
 //
-// Tooltips use Radix (@radix-ui/react-tooltip) via the local <Tip> wrapper,
-// styled like the app's popovers (rounded border, bg-popover, shadow-md).
+// Hover text is the browser's own `title` (a table of a thousand rows used to mount a Radix tooltip provider per cell).
+// Labels are the quiet shared `Chip` (docs/DESIGN-SYSTEM.md §5), one per cell at most.
 // ---------------------------------------------------------------------------
 
-import type { ReactNode } from "react";
-import * as Tooltip from "@radix-ui/react-tooltip";
 import type { BacklinkTool, GscPresence, LinkBucket } from "@/lib/backlinks/types";
 import {
   BUCKET_LABEL,
   BUCKET_VARIANT,
   REL_TOOLTIP,
-  TOOL_CHIP,
+  TOOL_SHORT,
   bucketTooltip,
-  toolAbsentTooltip,
   toolPresentTooltip,
 } from "@/lib/backlinks/copy";
-import { Badge } from "@/components/ui/badge";
-import { cn } from "@/lib/utils";
+import { Chip, type ChipProps } from "@/components/ui/chip";
+import { fmtDate } from "@/lib/ui/format";
 import { Tip as BarTip } from "@/components/charts/BarTip";
 
 /**
- * Lightweight Radix tooltip wrapper. Wraps a single ref-forwarding child
- * (`asChild`) and renders `content` in a portal styled like our popovers.
+ * Which tools found it, said in words ("Ahrefs, Semrush"): only the tools that did, not five letters on every row. Hovering
+ * says where each one read it and as of when. Fixed order: GSC, Ahrefs, Semrush, Mangools, DataForSEO.
+ * inMangools/inDataforseo are optional so older callers (e.g. domain-only surfaces) still compile.
  */
-function Tip({ content, children }: { content: ReactNode; children: ReactNode }) {
-  return (
-    <Tooltip.Provider delayDuration={200}>
-      <Tooltip.Root>
-        <Tooltip.Trigger asChild>{children}</Tooltip.Trigger>
-        <Tooltip.Portal>
-          <Tooltip.Content
-            side="top"
-            sideOffset={4}
-            className="z-50 max-w-xs rounded-md border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-md"
-          >
-            {content}
-          </Tooltip.Content>
-        </Tooltip.Portal>
-      </Tooltip.Root>
-    </Tooltip.Provider>
-  );
-}
-
-/** Present-chip tint per tool: G=primary, A=blue, S=amber, M=violet, D=cyan. */
-const TOOL_PRESENT_CLASS: Record<BacklinkTool, string> = {
-  gsc: "border-primary/30 bg-primary/10 text-primary",
-  ahrefs: "border-blue-500/30 bg-blue-50 text-blue-700",
-  semrush: "border-amber-500/30 bg-amber-50 text-amber-700",
-  mangools: "border-violet-500/30 bg-violet-50 text-violet-700",
-  dataforseo: "border-cyan-500/30 bg-cyan-50 text-cyan-700",
-  // Emerald, and deliberately unlike the tool tints: this chip does not mean
-  // "a crawler found it", it means "we put it here" — usually because nothing has
-  // indexed it yet.
-  manual: "border-emerald-500/30 bg-emerald-50 text-emerald-700",
-};
-
-/** A single tool-presence chip (present = filled tint, absent = dashed ghost). */
-function ToolChip({ tool, present, asOf }: { tool: BacklinkTool; present: boolean; asOf?: string }) {
-  return (
-    <Tip content={present ? toolPresentTooltip(tool, asOf) : toolAbsentTooltip(tool)}>
-      <span
-        className={cn(
-          "inline-flex h-5 w-5 items-center justify-center rounded-full border text-[10px] font-semibold",
-          present
-            ? TOOL_PRESENT_CLASS[tool]
-            : "border-dashed border-border bg-transparent text-muted-foreground",
-        )}
-      >
-        {TOOL_CHIP[tool]}
-      </span>
-    </Tip>
-  );
-}
-
-/** Fixed-order tool chips: G A S M D. inMangools/inDataforseo are optional so older callers
- *  (e.g. domain-only surfaces) still compile; absent → dashed ghost chip. */
 export function ToolChips({
   gsc,
   inAhrefs,
@@ -105,20 +51,32 @@ export function ToolChips({
   mangoolsAsOf?: string;
   dataforseoAsOf?: string;
 }) {
+  const found: { tool: BacklinkTool; asOf?: string }[] = [
+    { tool: "gsc" as const, present: gsc !== "none", asOf: gscAsOf },
+    { tool: "ahrefs" as const, present: inAhrefs, asOf: ahrefsAsOf },
+    { tool: "semrush" as const, present: inSemrush, asOf: semrushAsOf },
+    { tool: "mangools" as const, present: inMangools, asOf: mangoolsAsOf },
+    { tool: "dataforseo" as const, present: inDataforseo, asOf: dataforseoAsOf },
+  ]
+    .filter((t) => t.present)
+    .map(({ tool, asOf }) => ({ tool, asOf }));
+  if (found.length === 0) {
+    return (
+      <span className="text-muted-foreground" title="No tool has this one yet.">
+        —
+      </span>
+    );
+  }
   return (
-    <div className="flex items-center gap-1">
-      <ToolChip tool="gsc" present={gsc !== "none"} asOf={gscAsOf} />
-      <ToolChip tool="ahrefs" present={inAhrefs} asOf={ahrefsAsOf} />
-      <ToolChip tool="semrush" present={inSemrush} asOf={semrushAsOf} />
-      <ToolChip tool="mangools" present={inMangools} asOf={mangoolsAsOf} />
-      <ToolChip tool="dataforseo" present={inDataforseo} asOf={dataforseoAsOf} />
-    </div>
+    <span className="block min-w-0 truncate text-sm" title={found.map((f) => toolPresentTooltip(f.tool, f.asOf)).join("\n")}>
+      {found.map((f) => TOOL_SHORT[f.tool]).join(", ")}
+    </span>
   );
 }
 
 /**
- * rel badge. Precedence: mixed → sponsored → ugc → nofollow → dofollow.
- * Dofollow renders as subtle muted text (no strong badge).
+ * Link type. Only the exceptions are marked (mixed, sponsored, UGC, nofollow); a normal link that passes ranking signals
+ * is quiet text, since nearly every row is one.
  */
 export function RelBadge({
   nofollow,
@@ -131,47 +89,32 @@ export function RelBadge({
   sponsored: boolean;
   mixed?: boolean;
 }) {
-  if (mixed) {
-    return (
-      <Tip content={REL_TOOLTIP.mixed}>
-        <Badge variant="secondary">Mixed</Badge>
-      </Tip>
-    );
-  }
-  if (sponsored) {
-    return (
-      <Tip content={REL_TOOLTIP.sponsored}>
-        <Badge variant="warning">Sponsored</Badge>
-      </Tip>
-    );
-  }
-  if (ugc) {
-    return (
-      <Tip content={REL_TOOLTIP.ugc}>
-        <Badge variant="warning">UGC</Badge>
-      </Tip>
-    );
-  }
-  if (nofollow) {
-    return (
-      <Tip content={REL_TOOLTIP.nofollow}>
-        <Badge variant="muted">Nofollow</Badge>
-      </Tip>
-    );
-  }
+  if (mixed) return <Chip variant="neutral" title={REL_TOOLTIP.mixed}>Mixed</Chip>;
+  if (sponsored) return <Chip variant="warning" title={REL_TOOLTIP.sponsored}>Sponsored</Chip>;
+  if (ugc) return <Chip variant="warning" title={REL_TOOLTIP.ugc}>UGC</Chip>;
+  if (nofollow) return <Chip variant="neutral" title={REL_TOOLTIP.nofollow}>Nofollow</Chip>;
   return (
-    <Tip content={REL_TOOLTIP.dofollow}>
-      <span className="text-xs text-muted-foreground">Dofollow</span>
-    </Tip>
+    <span className="text-xs text-muted-foreground" title={REL_TOOLTIP.dofollow}>
+      Followed
+    </span>
   );
 }
 
-/** Classification (presence/verification bucket) badge. */
+/** The one Chip colour for each old badge variant that copy.ts still names. */
+const BUCKET_CHIP: Record<(typeof BUCKET_VARIANT)[LinkBucket], NonNullable<ChipProps["variant"]>> = {
+  success: "good",
+  default: "info",
+  warning: "warning",
+  danger: "bad",
+  muted: "neutral",
+};
+
+/** Classification (presence/verification bucket) chip. */
 export function ClassificationBadge({ bucket, gsc }: { bucket: LinkBucket; gsc: GscPresence }) {
   return (
-    <Tip content={bucketTooltip(bucket, gsc)}>
-      <Badge variant={BUCKET_VARIANT[bucket]}>{BUCKET_LABEL[bucket]}</Badge>
-    </Tip>
+    <Chip variant={BUCKET_CHIP[BUCKET_VARIANT[bucket]]} title={bucketTooltip(bucket, gsc)}>
+      {BUCKET_LABEL[bucket]}
+    </Chip>
   );
 }
 
@@ -181,7 +124,7 @@ export function ClassificationBadge({ bucket, gsc }: { bucket: LinkBucket; gsc: 
  * the copy rules), never mere absence from a GSC export.
  */
 const VERIFY_COPY = {
-  never: "Verification runs in the Verify step (Phase 3).",
+  never: "Not checked yet.",
   indexed: "The linking page is indexed in Google (verified).",
   notIndexed: "The linking page was not found in Google (verified).",
   noindex: "The linking page carries a noindex directive (verified).",
@@ -189,17 +132,9 @@ const VERIFY_COPY = {
   lost: "The link was not found on the page at last check.",
 } as const;
 
-/** Format a verification timestamp (epoch ms) as a short local date. */
-function formatVerifiedAt(verifiedAt?: number): string | null {
-  if (verifiedAt == null) return null;
-  const d = new Date(verifiedAt);
-  if (Number.isNaN(d.getTime())) return null;
-  return d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
-}
-
 /**
- * Verification status. Forward-compatible for Phase 3: display-only, fetches
- * nothing. Shows the page-index result plus an optional live/lost chip.
+ * Verification status. Display-only, fetches nothing. Shows the page-index result plus an optional live/lost chip; the date of
+ * the check is in the hover text, not on the row.
  */
 export function VerificationBadge({
   pageIndexed,
@@ -212,36 +147,37 @@ export function VerificationBadge({
   linkLive?: "live" | "lost" | "unknown";
   verifiedAt?: number;
 }): JSX.Element {
-  // Never verified: nothing to show but the Phase 3 hint.
+  // Never verified: nothing to show.
   if (verifiedAt == null && pageIndexed == null) {
     return (
-      <Tip content={VERIFY_COPY.never}>
-        <span className="text-muted-foreground">—</span>
-      </Tip>
+      <span className="text-muted-foreground" title={VERIFY_COPY.never}>
+        —
+      </span>
     );
   }
 
-  const when = formatVerifiedAt(verifiedAt);
+  const when = verifiedAt == null ? null : fmtDate(verifiedAt);
+  const checked = when && when !== "—" ? ` Checked ${when}.` : "";
 
-  // Primary index-status badge (most specific state wins).
+  // Primary index-status chip (most specific state wins).
   let indexBadge: JSX.Element | null = null;
   if (pageNoindex) {
     indexBadge = (
-      <Tip content={VERIFY_COPY.noindex}>
-        <Badge variant="warning">Noindex</Badge>
-      </Tip>
+      <Chip variant="warning" title={VERIFY_COPY.noindex + checked}>
+        Noindex
+      </Chip>
     );
   } else if (pageIndexed === true) {
     indexBadge = (
-      <Tip content={when ? `${VERIFY_COPY.indexed} Checked ${when}.` : VERIFY_COPY.indexed}>
-        <Badge variant="success">{when ? `Indexed ✓ · ${when}` : "Indexed ✓"}</Badge>
-      </Tip>
+      <Chip variant="good" title={VERIFY_COPY.indexed + checked}>
+        Indexed
+      </Chip>
     );
   } else if (pageIndexed === false) {
     indexBadge = (
-      <Tip content={VERIFY_COPY.notIndexed}>
-        <Badge variant="danger">Not indexed</Badge>
-      </Tip>
+      <Chip variant="bad" title={VERIFY_COPY.notIndexed + checked}>
+        Not indexed
+      </Chip>
     );
   }
 
@@ -249,19 +185,15 @@ export function VerificationBadge({
   let liveChip: JSX.Element | null = null;
   if (linkLive === "live") {
     liveChip = (
-      <Tip content={VERIFY_COPY.live}>
-        <span className="inline-flex items-center rounded-full border border-transparent bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700">
-          Live
-        </span>
-      </Tip>
+      <Chip variant="good" title={VERIFY_COPY.live}>
+        Live
+      </Chip>
     );
   } else if (linkLive === "lost") {
     liveChip = (
-      <Tip content={VERIFY_COPY.lost}>
-        <span className="inline-flex items-center rounded-full border border-transparent bg-red-50 px-1.5 py-0.5 text-[10px] font-medium text-red-700">
-          Lost
-        </span>
-      </Tip>
+      <Chip variant="bad" title={VERIFY_COPY.lost}>
+        Lost
+      </Chip>
     );
   }
 
@@ -271,7 +203,7 @@ export function VerificationBadge({
   }
 
   return (
-    <span className="inline-flex items-center gap-1">
+    <span className="inline-flex flex-wrap items-center gap-1">
       {indexBadge}
       {liveChip}
     </span>

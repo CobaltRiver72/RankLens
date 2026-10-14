@@ -1,9 +1,10 @@
 import * as React from "react";
-import { PlugZap, CheckCircle2, AlertCircle, Loader2, ShieldCheck, Eye, EyeOff, X, Gauge, Lock } from "lucide-react";
+import { PlugZap, Loader2, Eye, EyeOff, X, Gauge, Lock } from "lucide-react";
 import { getVerifyConfig, setVerifyConfig, getCompanionToken, setCompanionToken, DEFAULT_COMPANION_URL, type VerifyConfig, SERVER_MANAGED, isProxiedCompanion } from "@/lib/backlinks/verifyConfig";
 import { checkCompanion, type CompanionStatus } from "@/lib/backlinks/verify";
 import { getAhrefsUsage, type AhrefsUsage } from "@/lib/backlinks/domainMetrics";
 import { fmtInt } from "@/lib/utils";
+import { fmtDate, fmtMoney } from "@/lib/ui/format";
 import {
   Dialog,
   DialogContent,
@@ -13,10 +14,10 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Field, Select } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-
-const selectClass =
-  "h-9 w-full rounded-md border border-input bg-card px-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+import { Note } from "@/components/ui/note";
 
 /**
  * A secret field that is ALWAYS re-editable: masked by default, with an
@@ -28,10 +29,13 @@ function SecretInput({
   value,
   onChange,
   placeholder,
+  id,
 }: {
   value: string;
   onChange: (v: string) => void;
   placeholder: string;
+  /** Set by `Field`, so its label points at this input. */
+  id?: string;
 }) {
   const [show, setShow] = React.useState(false);
 
@@ -40,16 +44,19 @@ function SecretInput({
   // and handle every credential field with one branch rather than five.
   if (value === SERVER_MANAGED) {
     return (
-      <div className="flex items-center gap-2 rounded-md border border-emerald-500/30 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
-        <Lock className="h-3.5 w-3.5 shrink-0" />
-        <span>Configured on the server — this browser never sees the key.</span>
-      </div>
+      <Note tone="good">
+        <span className="inline-flex items-center gap-2">
+          <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden />
+          <span>Set up on the server. This browser never sees the key.</span>
+        </span>
+      </Note>
     );
   }
 
   return (
     <div className="relative">
       <Input
+        id={id}
         type={show ? "text" : "password"}
         value={value}
         onChange={(e) => onChange(e.target.value)}
@@ -62,19 +69,21 @@ function SecretInput({
         <button
           type="button"
           title={show ? "Hide" : "Show"}
+          aria-label={show ? "Hide the value" : "Show the value"}
           onClick={() => setShow((s) => !s)}
           className="rounded p-1 text-muted-foreground hover:text-foreground"
         >
-          {show ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+          {show ? <EyeOff className="h-3.5 w-3.5" aria-hidden /> : <Eye className="h-3.5 w-3.5" aria-hidden />}
         </button>
         {value && (
           <button
             type="button"
             title="Clear"
+            aria-label="Clear the value"
             onClick={() => onChange("")}
-            className="rounded p-1 text-muted-foreground hover:text-destructive"
+            className="rounded p-1 text-muted-foreground hover:text-bad"
           >
-            <X className="h-3.5 w-3.5" />
+            <X className="h-3.5 w-3.5" aria-hidden />
           </button>
         )}
       </div>
@@ -83,13 +92,13 @@ function SecretInput({
 }
 
 /**
- * Verification settings dialog — configures the (optional) local companion and
+ * Verification settings dialog — configures the (optional) helper app ("companion") and
  * SERP provider used for index checks. Everything here is machine-local: the
  * provider config persists to localStorage, the companion token to sessionStorage.
  * Nothing here is ever included in exports (see verifyConfig.ts).
  *
- * Changes are persisted immediately (save-on-change) so "Test connection" always
- * probes the URL currently in the form.
+ * Changes are persisted immediately (save-on-change, with a small "Saved" note that clears itself) so
+ * "Test connection" always probes the URL currently in the form.
  */
 export function VerifySettings({
   open,
@@ -103,8 +112,15 @@ export function VerifySettings({
   const [testing, setTesting] = React.useState(false);
   const [status, setStatus] = React.useState<CompanionStatus | null>(null);
   const [ahrefsUsage, setAhrefsUsage] = React.useState<AhrefsUsage | null>(null);
-  const [ahrefsUsageError, setAhrefsUsageError] = React.useState("");
+  const [ahrefsUsageError, setAhrefsUsageError] = React.useState<{ text: string; detail: string } | null>(null);
   const [checkingUsage, setCheckingUsage] = React.useState(false);
+  // "Saved" after a change, cleared on its own a moment later.
+  const [saved, setSaved] = React.useState(0);
+  React.useEffect(() => {
+    if (!saved) return;
+    const t = setTimeout(() => setSaved(0), 2000);
+    return () => clearTimeout(t);
+  }, [saved]);
 
   // Re-read the stored config/token each time the dialog opens (another tab or a
   // prior session may have changed them) and clear any stale test result.
@@ -114,22 +130,24 @@ export function VerifySettings({
       setToken(getCompanionToken());
       setStatus(null);
       setAhrefsUsage(null);
-      setAhrefsUsageError("");
+      setAhrefsUsageError(null);
+      setSaved(0);
     }
   }, [open]);
 
   // Persist a config change immediately.
   function update(patch: Partial<VerifyConfig>) {
-    setCfg((prev) => {
-      const next = { ...prev, ...patch };
-      setVerifyConfig(next);
-      return next;
-    });
+    // Saved from the handler, not from inside the state updater (an updater runs twice in StrictMode).
+    const next = { ...cfg, ...patch };
+    setCfg(next);
+    setVerifyConfig(next);
+    setSaved((n) => n + 1);
   }
 
   function updateToken(v: string) {
     setToken(v);
     setCompanionToken(v);
+    setSaved((n) => n + 1);
   }
 
   async function testConnection() {
@@ -149,12 +167,12 @@ export function VerifySettings({
 
   async function checkAhrefsUsage() {
     setCheckingUsage(true);
-    setAhrefsUsageError("");
+    setAhrefsUsageError(null);
     setAhrefsUsage(null);
     try {
       setAhrefsUsage(await getAhrefsUsage());
     } catch (e) {
-      setAhrefsUsageError(e instanceof Error ? e.message : String(e));
+      setAhrefsUsageError({ text: "Couldn't read the plan usage. Check the Ahrefs key and try again.", detail: e instanceof Error ? e.message : String(e) });
     } finally {
       setCheckingUsage(false);
     }
@@ -162,137 +180,100 @@ export function VerifySettings({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[85vh] max-w-lg overflow-y-auto">
+      <DialogContent className="max-w-lg">
         <DialogHeader>
           <DialogTitle>Verification settings</DialogTitle>
           <DialogDescription>
             {proxied
-              ? "Verification runs through the RankLens server, which checks whether linking pages are indexed by Google and still carry your link."
-              : "Verification uses a small companion process on your own machine to check whether linking pages are indexed by Google and still carry your link. Everything below stays on this device."}
+              ? "Checks run through the RankLens server. They look at whether linking pages are in Google and still carry your link."
+              : "Checks use a small helper app on your own computer to look at whether linking pages are in Google and still carry your link. Everything below stays on this device."}
           </DialogDescription>
         </DialogHeader>
 
-        {/* Companion status + test */}
-        <div className="rounded-xl border bg-card p-4 shadow-soft">
+        {saved > 0 && <Note tone="good">Saved</Note>}
+
+        {/* Helper app status + test */}
+        <Card className="p-4">
           <div className="flex items-start gap-3">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-accent text-primary">
-              <PlugZap className="h-5 w-5" />
+              <PlugZap className="h-5 w-5" aria-hidden />
             </div>
-            <div className="min-w-0 flex-1">
+            <div className="min-w-0 flex-1 space-y-2">
               <div className="flex items-center justify-between gap-2">
-                <h3 className="font-semibold leading-tight">Local companion</h3>
+                <h3 className="text-sm font-semibold">Helper app</h3>
                 <Button variant="outline" size="sm" onClick={testConnection} disabled={testing}>
-                  {testing ? <Loader2 className="h-4 w-4 animate-spin" /> : <PlugZap className="h-4 w-4" />}
+                  {testing ? <Loader2 className="animate-spin" /> : <PlugZap />}
                   {testing ? "Testing…" : "Test connection"}
                 </Button>
               </div>
 
               {status?.available && status.tokenValid === false && (
-                <div className="mt-2 flex items-start gap-2 text-xs text-amber-700">
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                  <span>
-                    Companion is running, but the <strong>token is wrong</strong> — verification jobs will be
-                    rejected. Copy the token from the companion&apos;s terminal output and paste it below.
-                  </span>
-                </div>
+                <Note tone="warning">
+                  The helper app is running, but its <strong>code is wrong</strong>, so checks will be turned away. Copy the code the helper app prints when it starts and paste it below.
+                </Note>
               )}
 
               {status?.available && status.tokenValid !== false && (
-                <div className="mt-2 flex items-start gap-2 text-xs text-emerald-700">
-                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
-                  <span>
-                    Connected{status.tokenValid === true ? " · token OK" : ""}
-                    {status.capabilities.length > 0 && (
-                      <> · {status.capabilities.join(", ")}</>
-                    )}
+                <Note tone="good">
+                  <span title={status.capabilities.join(", ")}>
+                    Connected{status.tokenValid === true ? " · code accepted" : ""}
                     {status.tokenValid === undefined && (
                       <>
                         {" · "}
-                        {token
-                          ? "token not validated — companion is an older build, restart it"
-                          : "paste the token below to validate it"}
+                        {token ? "code not checked: the helper app is an older version, restart it" : "paste the code below to check it"}
                       </>
                     )}
                   </span>
-                </div>
+                </Note>
               )}
 
-              {status && !status.available && proxied && (
-                <div className="mt-2 flex items-start gap-2 text-xs text-muted-foreground">
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
-                  <span>{status.error ?? "The RankLens server didn't answer."}</span>
-                </div>
-              )}
+              {status && !status.available && proxied && <Note tone="warning">{status.error ?? "The RankLens server didn't answer. Try again in a minute."}</Note>}
 
               {status && !status.available && !proxied && (
-                <div className="mt-2 space-y-2 text-xs text-muted-foreground">
-                  <div className="flex items-start gap-2">
-                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
-                    <span>Not running{status.error ? ` (${status.error})` : ""}. Start it in a terminal:</span>
-                  </div>
-                  <pre className="overflow-x-auto rounded-md bg-muted px-3 py-2 text-[11px] leading-relaxed">
+                <div className="space-y-2">
+                  <Note tone="warning">Not running{status.error ? ` (${status.error})` : ""}. Start it in a terminal:</Note>
+                  <pre className="overflow-x-auto rounded-md bg-muted px-3 py-2 text-xs leading-relaxed">
                     <code>node companion/server.mjs</code>
                     {"\n"}
                     <code># or: npx ranklens-companion</code>
                   </pre>
-                  <p>It prints a bearer token on startup — paste it below.</p>
+                  <p className="text-xs text-muted-foreground">It prints a code when it starts. Paste it below.</p>
                 </div>
               )}
             </div>
           </div>
 
           <div className="mt-4 grid gap-3">
-            <label className="space-y-1">
-              <span className="text-xs text-muted-foreground">Companion URL</span>
-              <Input
-                value={cfg.companionUrl}
-                onChange={(e) => update({ companionUrl: e.target.value })}
-                placeholder={DEFAULT_COMPANION_URL}
-                spellCheck={false}
-              />
-            </label>
+            <Field label="Helper app address">
+              <Input value={cfg.companionUrl} onChange={(e) => update({ companionUrl: e.target.value })} placeholder={DEFAULT_COMPANION_URL} spellCheck={false} />
+            </Field>
             {!proxied && (
-              <label className="space-y-1">
-                <span className="text-xs text-muted-foreground">Companion token</span>
-                <SecretInput
-                  value={token}
-                  onChange={updateToken}
-                  placeholder="Bearer token printed on startup"
-                />
-                <span className="block text-[11px] text-muted-foreground">
-                  The companion prints a <em>new</em> token every time it starts — always paste the latest one.
-                </span>
-              </label>
+              <Field label="Helper app code" help="The helper app prints a new code every time it starts, so paste the latest one.">
+                <SecretInput value={token} onChange={updateToken} placeholder="The code it prints when it starts" />
+              </Field>
             )}
           </div>
-        </div>
+        </Card>
 
-        {/* Provider */}
-        <div className="rounded-xl border bg-card p-4 shadow-soft">
-          <h3 className="font-semibold leading-tight">Index-check provider</h3>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            A SERP provider is only needed for index checks (does the page appear in Google?). Live link checks
-            work without one.
-          </p>
+        {/* Index check service */}
+        <Card className="space-y-3 p-4">
+          <div>
+            <h3 className="text-sm font-semibold">Index check service</h3>
+            <p className="mt-0.5 text-xs text-muted-foreground">A search data service is only needed to check whether a page is in Google. Live link checks work without one.</p>
+          </div>
 
-          <div className="mt-3 grid gap-3">
-            <label className="space-y-1">
-              <span className="text-xs text-muted-foreground">Provider</span>
-              <select
-                value={cfg.provider}
-                onChange={(e) => update({ provider: e.target.value as VerifyConfig["provider"] })}
-                className={selectClass}
-              >
+          <div className="grid gap-3">
+            <Field label="Service">
+              <Select className="w-full" value={cfg.provider} onChange={(e) => update({ provider: e.target.value as VerifyConfig["provider"] })}>
                 <option value="none">None (live link checks only)</option>
                 <option value="dataforseo">DataForSEO</option>
                 <option value="serper">Serper</option>
-              </select>
-            </label>
+              </Select>
+            </Field>
 
             {cfg.provider === "dataforseo" && (
               <>
-                <label className="space-y-1">
-                  <span className="text-xs text-muted-foreground">Login</span>
+                <Field label="Login">
                   {cfg.dataforseoLogin === SERVER_MANAGED ? (
                     <SecretInput value={SERVER_MANAGED} onChange={() => {}} placeholder="" />
                   ) : (
@@ -304,88 +285,66 @@ export function VerifySettings({
                       spellCheck={false}
                     />
                   )}
-                </label>
-                <label className="space-y-1">
-                  <span className="text-xs text-muted-foreground">API password</span>
-                  <SecretInput
-                    value={cfg.dataforseoPassword ?? ""}
-                    onChange={(v) => update({ dataforseoPassword: v })}
-                    placeholder="DataForSEO API password"
-                  />
-                  <span className="block text-[11px] text-muted-foreground">
-                    This is the generated password from{" "}
-                    <a
-                      href="https://app.dataforseo.com/api-access"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="underline hover:text-foreground"
-                    >
-                      app.dataforseo.com → API Access
-                    </a>{" "}
-                    — not your dashboard login password.
-                  </span>
-                </label>
-                <label className="space-y-1">
-                  <span className="text-xs text-muted-foreground">Mode</span>
-                  <select
-                    value={cfg.dataforseoMode ?? "standard"}
-                    onChange={(e) => update({ dataforseoMode: e.target.value as "standard" | "live" })}
-                    className={selectClass}
-                  >
-                    <option value="standard">Standard (queued, cheaper — ~$0.003/query)</option>
-                    <option value="live">Live (instant — ~$0.01/query)</option>
-                  </select>
-                </label>
+                </Field>
+                <Field
+                  label="API password"
+                  help={
+                    <>
+                      This is the generated password from{" "}
+                      <a href="https://app.dataforseo.com/api-access" target="_blank" rel="noopener noreferrer" className="underline hover:text-foreground">
+                        app.dataforseo.com → API Access
+                      </a>
+                      , not your dashboard login password.
+                    </>
+                  }
+                >
+                  <SecretInput value={cfg.dataforseoPassword ?? ""} onChange={(v) => update({ dataforseoPassword: v })} placeholder="DataForSEO API password" />
+                </Field>
+                <Field label="Speed">
+                  <Select className="w-full" value={cfg.dataforseoMode ?? "standard"} onChange={(e) => update({ dataforseoMode: e.target.value as "standard" | "live" })}>
+                    <option value="standard">Standard (queued, cheaper) · about {fmtMoney(0.003)} a check</option>
+                    <option value="live">Live (instant) · about {fmtMoney(0.01)} a check</option>
+                  </Select>
+                </Field>
               </>
             )}
 
             {cfg.provider === "serper" && (
-              <label className="space-y-1">
-                <span className="text-xs text-muted-foreground">API key</span>
-                <SecretInput
-                  value={cfg.serperApiKey ?? ""}
-                  onChange={(v) => update({ serperApiKey: v })}
-                  placeholder="Serper API key"
-                />
-              </label>
+              <Field label="API key">
+                <SecretInput value={cfg.serperApiKey ?? ""} onChange={(v) => update({ serperApiKey: v })} placeholder="Serper API key" />
+              </Field>
             )}
           </div>
-        </div>
+        </Card>
 
-        {/* Ahrefs domain metrics */}
-        <div className="rounded-xl border bg-card p-4 shadow-soft">
-          <h3 className="font-semibold leading-tight">Domain metrics (Ahrefs)</h3>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            Powers the Domain Rating and traffic checks on the Domains tab. Separate from the index-check
-            provider above — this is domain-level authority/traffic, not page indexation.
-          </p>
+        {/* Ahrefs domain data */}
+        <Card className="space-y-3 p-4">
+          <div>
+            <h3 className="text-sm font-semibold">Ahrefs domain data</h3>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              Powers the domain rating and traffic checks on the Domains tab. Separate from the index check service above: this is how strong and busy a whole site is, not whether a page is in Google.
+            </p>
+          </div>
 
-          <div className="mt-3 grid gap-3">
-            <label className="space-y-1">
-              <span className="text-xs text-muted-foreground">Ahrefs API key</span>
-              <SecretInput
-                value={cfg.ahrefsApiKey ?? ""}
-                onChange={(v) => update({ ahrefsApiKey: v })}
-                placeholder="Ahrefs API v3 key"
-              />
-              <span className="block text-[11px] text-muted-foreground">
-                From Ahrefs Account settings → API keys (
-                <a
-                  href="https://docs.ahrefs.com/en/api/docs/api-keys-creation-and-management"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="underline hover:text-foreground"
-                >
-                  how to find it
-                </a>
-                ). Domain Rating checks are free (0 units); the traffic check costs 10 units/domain from your
-                account&apos;s shared monthly pool.
-              </span>
-            </label>
+          <div className="grid gap-3">
+            <Field
+              label="Ahrefs API key"
+              help={
+                <>
+                  From Ahrefs account settings → API keys (
+                  <a href="https://docs.ahrefs.com/en/api/docs/api-keys-creation-and-management" target="_blank" rel="noopener noreferrer" className="underline hover:text-foreground">
+                    how to find it
+                  </a>
+                  ). Domain rating checks are free; a traffic check uses 10 units a domain from your account&apos;s shared monthly pool.
+                </>
+              }
+            >
+              <SecretInput value={cfg.ahrefsApiKey ?? ""} onChange={(v) => update({ ahrefsApiKey: v })} placeholder="Ahrefs API v3 key" />
+            </Field>
 
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <Button variant="outline" size="sm" onClick={checkAhrefsUsage} disabled={checkingUsage}>
-                {checkingUsage ? <Loader2 className="h-4 w-4 animate-spin" /> : <Gauge className="h-4 w-4" />}
+                {checkingUsage ? <Loader2 className="animate-spin" /> : <Gauge />}
                 {checkingUsage ? "Checking…" : "Check plan usage"}
               </Button>
               {ahrefsUsage && (
@@ -394,53 +353,41 @@ export function VerifySettings({
                   {ahrefsUsage.unitsLimitWorkspace != null && (
                     <>
                       {" · "}
-                      {fmtInt(ahrefsUsage.unitsUsageWorkspace ?? 0)}/{fmtInt(ahrefsUsage.unitsLimitWorkspace)} units
-                      used
+                      {fmtInt(ahrefsUsage.unitsUsageWorkspace ?? 0)} of {fmtInt(ahrefsUsage.unitsLimitWorkspace)} units used
                     </>
                   )}
-                  {ahrefsUsage.usageResetDate && <> · resets {ahrefsUsage.usageResetDate.slice(0, 10)}</>}
+                  {ahrefsUsage.usageResetDate && <> · resets {fmtDate(ahrefsUsage.usageResetDate)}</>}
                 </span>
               )}
             </div>
-            {ahrefsUsageError && <p className="text-xs text-amber-700">{ahrefsUsageError}</p>}
+            {ahrefsUsageError && (
+              <Note tone="bad">
+                <span title={ahrefsUsageError.detail}>{ahrefsUsageError.text}</span>
+              </Note>
+            )}
           </div>
-        </div>
+        </Card>
 
         {/* Link Marketplace lookups */}
-        <div className="rounded-xl border bg-card p-4 shadow-soft">
-          <h3 className="font-semibold leading-tight">Link Marketplace (LinkDetective)</h3>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            Powers "Look up domains" and "Refresh from LinkDetective" on the Link Marketplace page — live
-            price/DR/traffic and seller contacts, no CSV export needed.
-          </p>
-
-          <div className="mt-3 grid gap-3">
-            <label className="space-y-1">
-              <span className="text-xs text-muted-foreground">LinkDetective API token</span>
-              <SecretInput
-                value={cfg.linkDetectiveApiKey ?? ""}
-                onChange={(v) => update({ linkDetectiveApiKey: v })}
-                placeholder="LinkDetective Bearer token"
-              />
-              <span className="block text-[11px] text-muted-foreground">
-                Generate one on your LinkDetective Profile page (requires a paid plan with API access — their
-                v2 endpoint returns 403 otherwise).
-              </span>
-            </label>
+        <Card className="space-y-3 p-4">
+          <div>
+            <h3 className="text-sm font-semibold">Link Marketplace (LinkDetective)</h3>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              Powers “Look up domains” and “Refresh from LinkDetective” on the Link Marketplace page: live price, rating, traffic and seller contacts, no file needed.
+            </p>
           </div>
-        </div>
 
-        <div className="flex items-start gap-2 rounded-lg border bg-muted/40 p-3 text-xs text-muted-foreground">
-          <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
-          <span>
-            {proxied
-              ? "Keys typed here are stored in this browser and sent to the RankLens server only to run a check; keys marked “configured on the server” never reach the browser. Never included in exports."
-              : "Stored only in this browser. Never included in exports."}{" "}
-            Index checks cost money (DataForSEO ~$3 per 1,000 URLs on standard — site: queries carry a 5×
-            operator surcharge); live link checks are free. Results are cached for 30 days, so pages aren&apos;t
-            re-billed unless you force a re-check.
-          </span>
-        </div>
+          <Field label="LinkDetective API token" help="Make one on your LinkDetective Profile page. It needs a paid plan with API access; without it LinkDetective refuses the request.">
+            <SecretInput value={cfg.linkDetectiveApiKey ?? ""} onChange={(v) => update({ linkDetectiveApiKey: v })} placeholder="LinkDetective API token" />
+          </Field>
+        </Card>
+
+        <Note tone="neutral">
+          {proxied
+            ? "Keys typed here are kept in this browser and sent to the RankLens server only to run a check; keys marked “set up on the server” never reach the browser. They are never included in exports."
+            : "Kept only in this browser. Never included in exports."}{" "}
+          Index checks cost money (DataForSEO about {fmtMoney(3)} per 1,000 pages on standard; a search for a whole site costs 5 times more). Live link checks are free. Results are kept for 30 days, so pages aren&apos;t paid for again unless you force a new check.
+        </Note>
 
         <DialogFooter>
           <Button onClick={() => onOpenChange(false)}>Done</Button>

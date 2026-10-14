@@ -1,9 +1,11 @@
+import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { ClipboardCheck, ClipboardPlus } from "lucide-react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { useAppState } from "@/store/appState";
 import { addDomainWork, openWorkForHost, DOMAIN_WORK_KINDS } from "@/lib/work/fromBacklinks";
 import { monthLabel, monthKey } from "@/lib/work/store";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 /**
@@ -26,30 +28,32 @@ export function AddDomainWorkButton({ host, compact }: { host: string; compact?:
   const planned = open ?? [];
   const has = planned.length > 0;
   const month = monthKey(new Date());
+  // A write that fails is said on the button itself (a note would not fit in a table cell); the next pick clears it.
+  const [failed, setFailed] = React.useState(false);
 
   if (!projectId || !host) return null;
 
   return (
     <DropdownMenu.Root>
       <DropdownMenu.Trigger asChild>
-        <button
+        <Button
+          type="button"
+          variant="outline"
+          size="xs"
           onClick={(e) => e.stopPropagation()}
           title={
-            has
-              ? `In Work Plan: ${planned.map((p) => p.title).join(", ")}`
-              : `Add work for ${host} to the Work Plan`
+            failed
+              ? "Couldn't add it to the Work Plan. Try again."
+              : has
+                ? `In Work Plan: ${planned.map((p) => p.title).join(", ")}`
+                : `Add work for ${host} to the Work Plan`
           }
           aria-label={has ? `${host} is in the Work Plan` : `Add ${host} to the Work Plan`}
-          className={cn(
-            "inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs transition-colors",
-            has
-              ? "border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300"
-              : "bg-card text-muted-foreground hover:bg-accent",
-          )}
+          className={cn(failed ? "text-bad" : has && "text-good")}
         >
-          {has ? <ClipboardCheck className="h-3.5 w-3.5" /> : <ClipboardPlus className="h-3.5 w-3.5" />}
-          {!compact && <span>{has ? "In plan" : "Plan"}</span>}
-        </button>
+          {has ? <ClipboardCheck /> : <ClipboardPlus />}
+          {!compact && <span>{failed ? "Couldn't add" : has ? "In Work Plan" : "Work Plan"}</span>}
+        </Button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content
@@ -58,7 +62,7 @@ export function AddDomainWorkButton({ host, compact }: { host: string; compact?:
           onClick={(e) => e.stopPropagation()}
           className="z-50 min-w-[15rem] rounded-lg border bg-popover p-1 text-popover-foreground shadow-md"
         >
-          <div className="px-2 py-1.5 text-[11px] text-muted-foreground">
+          <div className="px-2 py-1.5 text-xs text-muted-foreground">
             Add to {monthLabel(month)} for this client
           </div>
           {DOMAIN_WORK_KINDS.map((k) => {
@@ -68,7 +72,9 @@ export function AddDomainWorkButton({ host, compact }: { host: string; compact?:
                 key={k.kind}
                 disabled={already}
                 onSelect={() => {
-                  if (!already) void addDomainWork(projectId, host, k.kind);
+                  if (already) return;
+                  setFailed(false);
+                  addDomainWork(projectId, host, k.kind).catch(() => setFailed(true));
                 }}
                 className={cn(
                   "flex cursor-pointer items-center justify-between rounded-md px-2 py-1.5 text-sm outline-none",
@@ -76,7 +82,7 @@ export function AddDomainWorkButton({ host, compact }: { host: string; compact?:
                 )}
               >
                 <span>{k.verb}</span>
-                {already && <span className="text-[10px] uppercase tracking-wide">added</span>}
+                {already && <span className="text-[11px]">Added</span>}
               </DropdownMenu.Item>
             );
           })}

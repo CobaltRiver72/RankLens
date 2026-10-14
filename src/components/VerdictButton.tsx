@@ -4,6 +4,8 @@ import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { db } from "@/lib/db";
 import { useAppState } from "@/store/appState";
 import { setVerdict, clearVerdict, verdictId, VERDICTS, type VerdictValue } from "@/lib/backlinks/verdict";
+import { Button } from "@/components/ui/button";
+import { fmtDate } from "@/lib/ui/format";
 import { cn } from "@/lib/utils";
 
 const ICON: Record<VerdictValue, typeof Check> = {
@@ -16,9 +18,9 @@ const ICON: Record<VerdictValue, typeof Check> = {
 };
 
 const TONE: Record<string, string> = {
-  good: "border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300",
-  warn: "border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300",
-  bad: "border-red-300 bg-red-50 text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300",
+  good: "border-good/30 bg-good-soft text-good hover:bg-good-soft",
+  warn: "border-warning/30 bg-warning-soft text-warning hover:bg-warning-soft",
+  bad: "border-bad/30 bg-bad-soft text-bad hover:bg-bad-soft",
 };
 
 /**
@@ -67,11 +69,14 @@ export function VerdictButton({
   return (
     <DropdownMenu.Root>
       <DropdownMenu.Trigger asChild>
-        <button
+        <Button
+          type="button"
+          variant="outline"
+          size="xs"
           onClick={(e) => e.stopPropagation()}
           title={
             own && row
-              ? `${own.label} — ${own.hint}\nMarked ${new Date(row.checkedAt).toLocaleDateString()}. Click to change.`
+              ? `${own.label} — ${own.hint}\nMarked ${fmtDate(row.checkedAt)}. Click to change.`
               : inh
                 ? `${inh.label}, inherited from the domain — not set for this page.\nPick one to record what THIS page does.`
                 : "Not reviewed. Click to record what you found."
@@ -79,14 +84,11 @@ export function VerdictButton({
           aria-label={
             own ? `Verdict: ${own.label}` : inh ? `Inherited verdict: ${inh.label}` : "Set verdict"
           }
-          className={cn(
-            "inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs transition-colors",
-            own ? TONE[own.tone] : inh ? `${TONE[inh.tone]} border-dashed opacity-70` : "bg-card text-muted-foreground hover:bg-accent",
-          )}
+          className={cn(own ? TONE[own.tone] : inh ? `${TONE[inh.tone]} border-dashed opacity-70` : "text-muted-foreground")}
         >
-          <Icon className="h-3.5 w-3.5" />
+          <Icon />
           {!compact && <span>{own ? own.label : inh ? `${inh.label} (site)` : "Review"}</span>}
-        </button>
+        </Button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content
@@ -95,7 +97,7 @@ export function VerdictButton({
           onClick={(e) => e.stopPropagation()}
           className="z-50 min-w-[17rem] rounded-lg border bg-popover p-1 text-popover-foreground shadow-md"
         >
-          <div className="px-2 py-1.5 text-[11px] leading-snug text-muted-foreground">
+          <div className="px-2 py-1.5 text-xs leading-snug text-muted-foreground">
             What did you find on {subjectKind === "domain" ? "this site" : "this page"}?
             {inh && !own && (
               <span className="mt-0.5 block">
@@ -118,7 +120,7 @@ export function VerdictButton({
                 <I className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                 <span className="flex min-w-0 flex-col">
                   <span>{v.label}</span>
-                  <span className="text-[10px] leading-snug text-muted-foreground">{v.hint}</span>
+                  <span className="text-[11px] leading-snug text-muted-foreground">{v.hint}</span>
                 </span>
               </DropdownMenu.Item>
             );

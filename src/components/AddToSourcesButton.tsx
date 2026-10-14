@@ -13,7 +13,9 @@ import {
   toggleSourceCategory,
 } from "@/lib/backlinks/sourceFromDomain";
 import { deleteSource, setSourceActive } from "@/lib/backlinks/sources";
-import { CATEGORY_ORDER, categoryLabel, categoryShort, categoryTone } from "@/views/backlinks/SourceGapRow";
+import { CATEGORY_ORDER, categoryLabel, categoryShort } from "@/views/backlinks/SourceGapRow";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 
 /**
@@ -86,7 +88,10 @@ export function AddToSourcesButton({
   return (
     <DropdownMenu.Root onOpenChange={(o) => !o && setConfirmRemove(false)}>
       <DropdownMenu.Trigger asChild>
-        <button
+        <Button
+          type="button"
+          variant="outline"
+          size="xs"
           onClick={(e) => e.stopPropagation()}
           title={
             known
@@ -96,20 +101,17 @@ export function AddToSourcesButton({
               : `Add ${host} to your source library — reusable across every client`
           }
           aria-label={known ? `${host} is in your source library` : `Add ${host} to your source library`}
-          className={cn(
-            "inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium transition-colors",
-            known ? categoryTone(entry.category) : "bg-card font-normal text-muted-foreground hover:bg-accent",
-          )}
+          className={cn(!known && "font-normal text-muted-foreground")}
         >
           {known ? (
             <span className="truncate">{compact ? categoryShort(entry.category) : categoryLabel(entry.category)}</span>
           ) : (
             <>
-              <Icon className="h-3.5 w-3.5" />
+              <Icon />
               {!compact && <span>Source</span>}
             </>
           )}
-        </button>
+        </Button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content
@@ -128,14 +130,14 @@ export function AddToSourcesButton({
           style={{ maxHeight: "var(--radix-dropdown-menu-content-available-height)" }}
           className="z-50 flex min-w-[16rem] flex-col overflow-hidden rounded-lg border bg-popover p-1 text-popover-foreground shadow-md"
         >
-          <div className="px-2 py-1.5 text-[11px] leading-snug text-muted-foreground">
+          <div className="px-2 py-1.5 text-xs leading-snug text-muted-foreground">
             {known ? "Add or remove categories — the row keeps showing the primary" : "What kind of source is this?"}
             {exampleUrl && !entry?.exampleUrl && (
               <span className="mt-0.5 block truncate text-foreground">Example: {exampleUrl}</span>
             )}
             {!exampleUrl && !entry?.exampleUrl && (
-              <span className="mt-0.5 block text-amber-600">
-                No link URL on file — the entry will have no example for a VA to copy.
+              <span className="mt-0.5 block text-warning">
+                No link URL on file, so the entry will have no example for a helper to copy.
               </span>
             )}
           </div>
@@ -156,12 +158,12 @@ export function AddToSourcesButton({
                   }
                   void deleteSource(entry.id);
                 }}
-                className="cursor-pointer rounded-md px-2 py-1.5 text-sm text-destructive outline-none hover:bg-destructive/10"
+                className="cursor-pointer rounded-md px-2 py-1.5 text-sm text-bad outline-none hover:bg-bad-soft"
               >
-                {confirmRemove ? `Click again to remove ${entry.name} for every client` : "Remove from library — all clients"}
+                {confirmRemove ? `Yes, remove ${entry.name} for every client` : "Remove from library — all clients"}
               </DropdownMenu.Item>
               <DropdownMenu.Separator className="my-1 h-px bg-border" />
-              <div className="px-2 py-1 text-[11px] text-muted-foreground">Also list it under</div>
+              <div className="px-2 py-1 text-xs text-muted-foreground">Also list it under</div>
             </>
           )}
           <div className="min-h-0 flex-1 overflow-y-auto scrollbar-thin">
@@ -182,7 +184,7 @@ export function AddToSourcesButton({
           {options.custom.length > 0 && (
             <>
               <DropdownMenu.Separator className="my-1 h-px bg-border" />
-              <div className="px-2 py-1 text-[10px] uppercase tracking-wide text-muted-foreground">Yours</div>
+              <div className="px-2 py-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Yours</div>
               {options.custom.map((c) => (
                 <DropdownMenu.Item
                   key={c}
@@ -206,8 +208,9 @@ export function AddToSourcesButton({
               first keystroke and Radix's typeahead would swallow the typing.
               Outside the scroll area so naming a new category never requires
               scrolling past a long list to reach it. */}
-          <div className="flex shrink-0 items-center gap-1 px-2 py-1.5" onKeyDown={(e) => e.stopPropagation()}>
-            <input
+          <div className="flex shrink-0 items-center gap-2 px-2 py-1.5" onKeyDown={(e) => e.stopPropagation()}>
+            <Input
+              aria-label="New category"
               value={newCat}
               onChange={(e) => setNewCat(e.target.value)}
               onKeyDown={(e) => {
@@ -220,10 +223,11 @@ export function AddToSourcesButton({
                 }
               }}
               placeholder="New category…"
-              className="h-7 w-full rounded-md border bg-background px-2 text-xs"
             />
-            <button
+            <Button
               type="button"
+              variant="outline"
+              size="sm"
               disabled={!normalizeCategoryName(newCat)}
               onClick={() => {
                 const n = normalizeCategoryName(newCat);
@@ -232,10 +236,9 @@ export function AddToSourcesButton({
                   setNewCat("");
                 }
               }}
-              className="rounded-md border px-2 py-1 text-xs disabled:opacity-40"
             >
               Use
-            </button>
+            </Button>
           </div>
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
@@ -255,17 +258,17 @@ function CategoryMark({ entry, cat }: { entry?: { category: string; alsoCategori
   if (entry.category === cat) {
     return (
       <span
-        className="text-[10px] uppercase tracking-wide text-primary"
+        className="text-[11px] text-primary"
         title="Primary — this is what the Domains row shows. Remove the source and re-add it to change which."
       >
-        primary
+        Primary
       </span>
     );
   }
   if ((entry.alsoCategories ?? []).includes(cat)) {
     return (
-      <span className="text-[10px] uppercase tracking-wide text-muted-foreground" title="Also listed here. Click to remove.">
-        added
+      <span className="text-[11px] text-muted-foreground" title="Also listed here. Click to remove.">
+        Added
       </span>
     );
   }
