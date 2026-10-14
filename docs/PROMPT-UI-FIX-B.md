@@ -30,6 +30,7 @@ if the PM has merged it into `main` already, start from `main`). Push only `clau
 - **Cannibalisation** — `src/views/Cannibalisation.tsx`
 - **Imports** — `src/views/Imports.tsx` and `src/components/{ApiConnections,BacklinkImports,BackupsCard,GscConnect,GscStorageCard,IntegrationTokens,PropertyPicker}.tsx`
 - **Costs** — `src/views/Costs.tsx` and everything in `src/views/costs/`
+  - **New since the audit:** `src/views/costs/Spend.tsx` (the DataForSEO spend tab, built before the guide). It is on the allowlist with 7 hand-written tables, 4 bare selects, 5 palette colours and 2 dark: variants: move its lists to DataTable in TableFrame (the 6-number month summary can stay a small fixed grid), its filters to Select/Field, red flags to the `bad` token and Chip, the "calls made around RankLens" line to Note; then `--shrink`.
 
 Do not edit any file outside this list. Files of the other two groups and the shared parts below belong to someone else.
 

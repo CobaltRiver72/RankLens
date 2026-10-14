@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 247 tools: 228 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 249 tools: 230 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -2442,7 +2442,7 @@ What cost something in a month or a range of months, typed (entered) and counted
 
 ### `cost_report`
 
-One month's costs: the total, measured against entered, by category, vendor and client (each client's own costs plus its share of the shared ones, split evenly across the clients active that month), DataForSEO split by feature (rank checks, map pack, grids, AI…), against last month, the 12-month trend, and money saved against the comparison tools as a RANGE (never an exact figure). The same numbers as the Costs screen and the CEO report's 'Costs and savings' section. Internal: never put it in a client's report. A month in progress says so. Also `dataforseoChargedVsExpected`: what DataForSEO charged against the list price, the balance drop, the unexplained and the red flags (the spend ledger).
+One month's costs: the total, measured against entered, by category, vendor and client (each client's own costs plus its share of the shared ones, split evenly across the clients active that month), DataForSEO split by feature (rank checks, map pack, grids, AI…), against last month, the 12-month trend, and money saved against the comparison tools as a RANGE (never an exact figure). The same numbers as the Costs screen and the CEO report's 'Costs and savings' section. Internal: never put it in a client's report. A month in progress says so.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2458,10 +2458,10 @@ What DataForSEO CHARGED for a month (its own `cost` on every answer), next to wh
 | `month` | string |  | Default: this month. |
 | `project` | string |  | One client; omit for all (and for the account-wide numbers). |
 | `feature` | string |  | One feature: google-check, map-pack, local-finder, map-grid, ai-questions, ai-keyword, ai-overview, volumes, screenshots, gbp-read, backlinks-pull, shops-nearby, index-check… |
-| `source` | `schedule` \| `person` \| `claude-mcp` \| `linkmap-request` \| `linkmap-reported` |  | Who asked. |
+| `source` | `schedule` \| `person` \| `claude-mcp` \| `linkmap-request` \| `linkmap-reported` |  | Who asked: schedule, person, claude-mcp, linkmap-request, linkmap-reported. |
 | `flaggedOnly` | boolean |  | Only the calls charged over expected. |
 | `calls` | boolean |  | List the calls behind the numbers (implied by any filter). Default false. |
-| `limit` | number |  | Calls to list (default 100). |
+| `limit` | integer |  | Calls to list (default 100). |
 
 ### `dataforseo_runs`
 
@@ -2470,10 +2470,10 @@ Each run (a scheduler pass, a Check now, a map grid scan, a keyword-volume pull,
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `month` | string |  | Default: this month. |
-| `project` | string |  |  |
+| `project` | string |  | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `source` | `schedule` \| `person` \| `claude-mcp` \| `linkmap-request` \| `linkmap-reported` |  |  |
 | `flaggedOnly` | boolean |  | Only runs with a red flag. |
-| `limit` | number |  |  |
+| `limit` | integer |  |  |
 
 ### `cost_comparison`
 
@@ -2588,7 +2588,7 @@ Referring domains the app quarantines as spam for this client, and why: the oper
 
 ### `alerts`
 
-What needs attention, across every tracked client or one: clicks or impressions down last week against the four weeks before, top-10 keywords that slipped 5+ places or vanished, pages that lost half their clicks, clicks up 30%+ (a win to tell the client), and Search Console syncs that are failing or stale. Also the paid links and PR placements that need a look (source "placement"): a link that is gone or no longer dofollow, pointing somewhere else, or with a changed anchor, from the server's weekly re-check (a missing link is confirmed by a second look before it is raised). Worst first. Search Console alerts are worked out on the server from the lifetime GSC store, cached 30 minutes unless fresh.
+What needs attention, across every tracked client or one: clicks or impressions down last week against the four weeks before, top-10 keywords that slipped 5+ places or vanished, pages that lost half their clicks, clicks up 30%+ (a win to tell the client), and Search Console syncs that are failing or stale. Also what DataForSEO charged over what RankLens expected, money that left the account that no call explains, and a client over what its switches should cost (source "dataforseo-spend"). Also the paid links and PR placements that need a look (source "placement"): a link that is gone or no longer dofollow, pointing somewhere else, or with a changed anchor, from the server's weekly re-check (a missing link is confirmed by a second look before it is raised). Worst first. Search Console alerts are worked out on the server from the lifetime GSC store, cached 30 minutes unless fresh.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
