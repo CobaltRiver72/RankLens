@@ -2,6 +2,7 @@ import * as React from "react";
 import * as Popover from "@radix-ui/react-popover";
 import { Check, ChevronsUpDown, Search, Globe, Link2 } from "lucide-react";
 import type { SiteEntry } from "@/lib/gsc/api";
+import { Chip } from "@/components/ui/chip";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 
@@ -14,7 +15,10 @@ export function PropertyPicker({
   value,
   onChange,
   options,
+  id,
 }: {
+  /** The id a Field's label points at. */
+  id?: string;
   value: string;
   onChange: (siteUrl: string) => void;
   options: SiteEntry[];
@@ -35,7 +39,11 @@ export function PropertyPicker({
   return (
     <Popover.Root open={open} onOpenChange={(o) => { setOpen(o); if (o) setQ(""); }}>
       <Popover.Trigger asChild>
-        <button className="flex h-9 w-full items-center justify-between gap-2 rounded-md border border-input bg-card px-3 text-left text-sm shadow-sm transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <button
+          type="button"
+          id={id}
+          className="flex h-9 w-full items-center justify-between gap-2 rounded-md border border-input bg-card px-3 text-left text-sm shadow-sm transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
           <span className={cn("flex min-w-0 items-center gap-2", !value && "text-muted-foreground")}>
             {value &&
               (value.startsWith("sc-domain:") ? (
@@ -64,7 +72,7 @@ export function PropertyPicker({
               className="mb-1 h-8 pl-8 text-sm"
             />
           </div>
-          <div className="max-h-72 overflow-auto scrollbar-thin">
+          <div role="listbox" aria-label="Search Console properties" className="max-h-72 overflow-auto scrollbar-thin">
             {filtered.length === 0 && (
               <div className="px-2 py-3 text-center text-xs text-muted-foreground">No match.</div>
             )}
@@ -73,6 +81,9 @@ export function PropertyPicker({
               return (
                 <button
                   key={s.siteUrl}
+                  type="button"
+                  role="option"
+                  aria-selected={s.siteUrl === value}
                   onClick={() => {
                     onChange(s.siteUrl);
                     setOpen(false);
@@ -90,7 +101,7 @@ export function PropertyPicker({
                   <span className="min-w-0 flex-1 truncate" title={s.siteUrl}>
                     {label(s.siteUrl)}
                   </span>
-                  {isDomain && <span className="shrink-0 text-[10px] text-muted-foreground">domain</span>}
+                  {isDomain && <Chip variant="neutral">domain</Chip>}
                   {s.siteUrl === value && <Check className="h-3.5 w-3.5 shrink-0 text-primary" />}
                 </button>
               );

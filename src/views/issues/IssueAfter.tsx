@@ -25,9 +25,9 @@ export function pseudoWork(issue: Issue, events: readonly IssueEvent[], keywords
 }
 
 const TONE: Record<string, string> = {
-  improved: "text-emerald-700 dark:text-emerald-300",
-  declined: "text-rose-700 dark:text-rose-300",
-  mixed: "text-amber-700 dark:text-amber-300",
+  improved: "text-good",
+  declined: "text-bad",
+  mixed: "text-warning",
 };
 
 /** On the opened issue: the full reading, on one click. */

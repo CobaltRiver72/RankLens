@@ -19,21 +19,64 @@
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
+import type { ColumnDef } from "@tanstack/react-table";
 import { useLiveQuery } from "dexie-react-hooks";
-import { FileJson, Download, Copy, Check, AlertTriangle, Ban } from "lucide-react";
+import * as DialogPrimitive from "@radix-ui/react-dialog";
+import { FileJson, Download, Copy, Check, AlertTriangle } from "lucide-react";
 import { db } from "@/lib/db";
+import type { ColumnMetaRL } from "@/components/DataTable";
 import { Button } from "@/components/ui/button";
-import { generateForProject, blockJson, type GenerateResult } from "@/lib/schema/generate";
+import { Chip } from "@/components/ui/chip";
+import { CheckRow } from "@/components/ui/field";
+import { Note } from "@/components/ui/note";
+import { Section } from "@/components/ui/section";
+import { Sheet, SheetContent } from "@/components/ui/sheet";
+import { COL_W, ICON } from "@/lib/ui/sizes";
+import { cn, fmtInt } from "@/lib/utils";
+import { generateForProject, blockJson, type GeneratedBlock, type GenerateResult } from "@/lib/schema/generate";
+import { PAGE_KIND_LABEL } from "@/lib/schema/pageKinds";
+import { SmallTable } from "@/views/schema/SmallTable";
+
+const plural = (n: number, word: string) => `${fmtInt(n)} ${word}${n === 1 ? "" : "s"}`;
+
+/** The distinct problems, commonest first: how many pages each is on, and what it says. Shared with the live-site check. */
+export function ProblemList({ items }: { items: { code: string; severity: string; message: string; pages: number }[] }) {
+  return (
+    <ul className="space-y-2">
+      {items.map((c) => (
+        <li key={c.code} className="flex items-start gap-2 text-sm">
+          <Chip variant={c.severity === "error" ? "bad" : "warning"} className="mt-0.5" title={c.code}>
+            {plural(c.pages, "page")}
+          </Chip>
+          <span className="min-w-0 flex-1 text-muted-foreground [overflow-wrap:anywhere]">{c.message}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 export function GeneratePanel({ projectId, busy }: { projectId: string; busy: boolean }) {
   const [result, setResult] = React.useState<GenerateResult | null>(null);
   const [working, setWorking] = React.useState(false);
-  const [openPage, setOpenPage] = React.useState<string | null>(null);
+  const [openBlock, setOpenBlock] = React.useState<GeneratedBlock | null>(null);
   const [copied, setCopied] = React.useState<string | null>(null);
+  const [notice, setNotice] = React.useState<{ tone: "good" | "bad"; text: string } | null>(null);
+  const copyTimer = React.useRef<number | undefined>(undefined);
+  React.useEffect(() => () => window.clearTimeout(copyTimer.current), []);
+  // A "Saved" note clears itself (docs/DESIGN-SYSTEM.md §13).
+  React.useEffect(() => {
+    if (notice?.tone !== "good") return;
+    const t = window.setTimeout(() => setNotice(null), 5000);
+    return () => window.clearTimeout(t);
+  }, [notice]);
 
   // A result belongs to the client it was built for. Leaving it on screen after
   // a switch would show one business's markup under another's name.
-  React.useEffect(() => { setResult(null); setOpenPage(null); }, [projectId]);
+  React.useEffect(() => {
+    setResult(null);
+    setOpenBlock(null);
+    setNotice(null);
+  }, [projectId]);
   // …and so does a build still running when the switch happens. The effect
   // above clears the screen, then the old build lands on it: one client's
   // blocks under another's name, downloadable with the NEW client's id in the
@@ -51,6 +94,7 @@ export function GeneratePanel({ projectId, busy }: { projectId: string; busy: bo
       business: { ...(cur.business ?? {}), schemaVars: on ? "rankmath" : undefined },
     });
     setResult(null);
+    setNotice({ tone: "good", text: "Saved. Build the schema again to see the change." });
   }
 
   const errors = result?.findings.filter((f) => f.severity === "error") ?? [];
@@ -75,14 +119,15 @@ export function GeneratePanel({ projectId, busy }: { projectId: string; busy: bo
   async function build() {
     const pid = projectId;
     setWorking(true);
+    setNotice(null);
     try {
       const r = await generateForProject(pid);
       if (showing.current === pid) setResult(r);
-    } catch (e) {
+    } catch {
       if (showing.current !== pid) return;
       setResult({
         ok: false,
-        refusal: { code: "NO_PAGES", message: String((e as Error)?.message || e) },
+        refusal: { code: "NO_PAGES", message: "The schema could not be built. Try again; if it keeps failing, crawl the site again first." },
         blocks: [],
         findings: [],
         gaps: [],
@@ -103,101 +148,144 @@ export function GeneratePanel({ projectId, busy }: { projectId: string; busy: bo
     try {
       await navigator.clipboard.writeText(text);
       setCopied(key);
-      setTimeout(() => setCopied(null), 1500);
+      window.clearTimeout(copyTimer.current);
+      copyTimer.current = window.setTimeout(() => setCopied(null), 1500);
     } catch {
-      /* clipboard refused — the block is on screen to select by hand */
+      setNotice({ tone: "bad", text: "Couldn't copy. Open the block, select the text and copy it by hand." });
     }
   }
 
   async function downloadAll() {
     if (!result?.blocks.length) return;
-    const { default: JSZip } = await import("jszip");
-    const zip = new JSZip();
-    for (const b of result.blocks) zip.file(b.filename, blockJson(b.node));
-    // A manifest, because a filename should not be the only record of where a
-    // block goes. The old export renamed collisions to name-2.json and 100+
-    // files stopped identifying their own page.
-    zip.file(
-      "manifest.json",
-      blockJson({ generatedFor: projectId, blocks: result.blocks.map((b) => ({ file: b.filename, page: b.page, kind: b.kind })) }),
-    );
-    const blob = await zip.generateAsync({ type: "blob" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = "schema.zip";
-    a.click();
-    URL.revokeObjectURL(a.href);
+    try {
+      const { default: JSZip } = await import("jszip");
+      const zip = new JSZip();
+      for (const b of result.blocks) zip.file(b.filename, blockJson(b.node));
+      // A manifest, because a filename should not be the only record of where a
+      // block goes. The old export renamed collisions to name-2.json and 100+
+      // files stopped identifying their own page.
+      zip.file(
+        "manifest.json",
+        blockJson({ generatedFor: projectId, blocks: result.blocks.map((b) => ({ file: b.filename, page: b.page, kind: b.kind })) }),
+      );
+      const blob = await zip.generateAsync({ type: "blob" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "schema.zip";
+      a.click();
+      URL.revokeObjectURL(a.href);
+    } catch {
+      setNotice({ tone: "bad", text: "Couldn't make the zip file. Try again." });
+    }
   }
 
-  return (
-    <div className="overflow-hidden rounded-lg border">
-      <div className="flex flex-wrap items-center gap-2 border-b bg-muted/40 px-3 py-2">
-        <FileJson className="h-3.5 w-3.5 text-muted-foreground" />
-        <h3 className="text-xs font-semibold">Generated schema</h3>
-        <span className="text-xs text-muted-foreground">
-          {!result
-            ? "Built from the client record, the confirmed page kinds and the resolved places."
-            : result.refusal
-              ? "Nothing was built."
-              : `${result.blocks.length} block(s) · ${byCode.filter((c) => c.severity === "error").length} error(s) · ${byCode.filter((c) => c.severity === "warning").length} warning(s)`}
-        </span>
-        <span className="flex-1" />
-        {result && result.blocks.length > 0 && (
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={errors.length > 0}
-            title={errors.length > 0 ? "Fix the errors first — this would publish broken markup." : "Download every block plus a manifest"}
-            onClick={() => void downloadAll()}
-          >
-            <Download className="h-3.5 w-3.5" /> Download
-          </Button>
-        )}
-        <Button size="sm" disabled={busy || working} onClick={() => void build()}>
-          <FileJson className="h-3.5 w-3.5" /> {working ? "Building…" : "Build schema"}
-        </Button>
-      </div>
+  const blocks = result?.blocks ?? [];
+  const kb = (b: GeneratedBlock) => `${((texts.get(b.page) ?? "").length / 1024).toFixed(1)} KB`;
+  const kindOf = (b: GeneratedBlock) => PAGE_KIND_LABEL[b.kind] ?? b.kind;
 
-      <label className="flex items-start gap-2 border-b px-3 py-2 text-xs">
-        <input
-          type="checkbox"
-          className="mt-0.5"
-          checked={rankmath}
-          onChange={(e) => void toggleRankMath(e.target.checked)}
-        />
-        <span>
-          <span className="font-medium">This site runs Rank Math</span>
-          <span className="block text-muted-foreground">
-            Blog posts then carry <code className="rounded bg-muted px-1">%title%</code>,{" "}
-            <code className="rounded bg-muted px-1">%date(c)%</code>,{" "}
-            <code className="rounded bg-muted px-1">%modified(c)%</code>,{" "}
-            <code className="rounded bg-muted px-1">%name%</code> and{" "}
-            <code className="rounded bg-muted px-1">%post_thumbnail%</code>, and the page fills in
-            its own title, dates, author and image. Only turn this on if the blocks go into Rank
-            Math — pasted into raw HTML the variables publish as literal text.
+  // Copying one block into Rank Math IS publishing it, so the button is gated exactly like Download:
+  // a per-block button that ignored the errors made the Download gate a formality. The block stays readable.
+  const columns = React.useMemo<ColumnDef<GeneratedBlock, unknown>[]>(
+    () => [
+      {
+        id: "page",
+        header: "Page",
+        size: COL_W.primary,
+        accessorFn: (b) => pathOf(b.page),
+        cell: ({ row }) => (
+          <span className="block truncate font-medium" title={row.original.page}>
+            {pathOf(row.original.page)}
           </span>
-        </span>
-      </label>
+        ),
+        meta: { label: "Page" } satisfies ColumnMetaRL,
+      },
+      { id: "kind", header: "Kind", size: COL_W.status, accessorFn: (b) => kindOf(b), meta: { label: "Kind" } satisfies ColumnMetaRL },
+      {
+        id: "size",
+        header: "Size",
+        size: COL_W.number,
+        accessorFn: (b) => (texts.get(b.page) ?? "").length,
+        cell: ({ row }) => kb(row.original),
+        meta: { label: "Size", align: "right" } satisfies ColumnMetaRL,
+      },
+      {
+        id: "copy",
+        header: "Copy",
+        size: COL_W.narrow,
+        enableSorting: false,
+        cell: ({ row }) => (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label="Copy this block"
+            title={errors.length > 0 ? "Fix the errors first: this would publish broken markup." : "Copy this block"}
+            disabled={errors.length > 0}
+            onClick={(e) => {
+              e.stopPropagation();
+              void copy(texts.get(row.original.page) ?? "", row.original.page);
+            }}
+          >
+            {copied === row.original.page ? <Check className="text-good" /> : <Copy />}
+          </Button>
+        ),
+        meta: { label: "Copy", exportSkip: true } satisfies ColumnMetaRL,
+      },
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [texts, errors.length, copied],
+  );
 
-      {result?.refusal && (
-        <div className="flex items-start gap-2 border-b bg-destructive/5 px-3 py-2.5">
-          <Ban className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
-          <div>
-            <p className="text-xs font-medium text-destructive">{result.refusal.code}</p>
-            <p className="text-xs text-muted-foreground">{result.refusal.message}</p>
-          </div>
-        </div>
-      )}
+  const description = !result
+    ? "Built from the client record, the confirmed page kinds and the resolved places."
+    : result.refusal
+      ? "Nothing was built."
+      : `${plural(blocks.length, "block")} · ${plural(byCode.filter((c) => c.severity === "error").length, "error")} · ${plural(byCode.filter((c) => c.severity === "warning").length, "warning")}`;
+
+  const openJson = openBlock ? (texts.get(openBlock.page) ?? "") : "";
+
+  return (
+    <Section
+      title="Generated schema"
+      description={description}
+      actions={
+        <>
+          {blocks.length > 0 && (
+            <Button variant="outline" size="sm" disabled={errors.length > 0} title="Download every block plus a manifest" onClick={() => void downloadAll()}>
+              <Download /> Download
+            </Button>
+          )}
+          <Button variant="outline" size="sm" disabled={busy || working} onClick={() => void build()}>
+            <FileJson /> {working ? "Building…" : "Build schema"}
+          </Button>
+        </>
+      }
+    >
+      <CheckRow
+        checked={rankmath}
+        onChange={(on) => void toggleRankMath(on)}
+        label={<span className="font-medium">This site runs Rank Math</span>}
+        help={
+          <>
+            Blog posts then carry <code className="rounded-md bg-muted px-1">%title%</code>, <code className="rounded-md bg-muted px-1">%date(c)%</code>,{" "}
+            <code className="rounded-md bg-muted px-1">%modified(c)%</code>, <code className="rounded-md bg-muted px-1">%name%</code> and{" "}
+            <code className="rounded-md bg-muted px-1">%post_thumbnail%</code>, and the page fills in its own title, dates, author and image. Only turn this on if the
+            blocks go into Rank Math: pasted into raw HTML the variables publish as literal text.
+          </>
+        }
+      />
+
+      {notice && <Note tone={notice.tone}>{notice.text}</Note>}
+      {result?.refusal && <Note tone="bad">{result.refusal.message}</Note>}
+      {blocks.length > 0 && errors.length > 0 && <p className="text-xs text-muted-foreground">Download and Copy wait until the errors below are fixed: they would publish broken markup.</p>}
 
       {result && result.gaps.length > 0 && (
-        <div className="border-b px-3 py-2">
-          <p className="mb-1 text-[10px] uppercase tracking-wide text-muted-foreground">
-            Facts that would improve this
-          </p>
-          <ul className="space-y-0.5">
+        <div className="space-y-1">
+          <p className="text-sm font-medium">Facts that would improve this</p>
+          <ul className="space-y-1">
             {result.gaps.map((g, i) => (
-              <li key={i} className="flex items-start gap-1.5 text-xs text-muted-foreground">
-                <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-amber-500" />
+              <li key={i} className="flex items-start gap-1.5 text-sm text-muted-foreground">
+                <AlertTriangle className={cn(ICON.inline, "mt-0.5 shrink-0 text-warning")} aria-hidden />
                 {g}
               </li>
             ))}
@@ -205,72 +293,62 @@ export function GeneratePanel({ projectId, busy }: { projectId: string; busy: bo
         </div>
       )}
 
-      {result && byCode.length > 0 && (
-        <div className="divide-y border-b">
-          {byCode.map((c) => (
-            <div key={c.code} className="flex items-start gap-2 px-3 py-1.5 text-xs">
-              <span
-                className={
-                  "mt-0.5 shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium tabular-nums " +
-                  (c.severity === "error" ? "bg-destructive/10 text-destructive" : "bg-amber-500/10 text-amber-700 dark:text-amber-400")
-                }
-                title={`${c.code} — on ${c.pages} page(s)`}
-              >
-                {c.pages}
-              </span>
-              <span className="text-muted-foreground">{c.message}</span>
-            </div>
-          ))}
-        </div>
+      {result && byCode.length > 0 && <ProblemList items={byCode} />}
+
+      {blocks.length > 0 && (
+        <SmallTable<GeneratedBlock>
+          rows={blocks}
+          getId={(b) => b.page}
+          columns={columns}
+          searchText={(b) => `${pathOf(b.page)} ${kindOf(b)}`}
+          searchPlaceholder="Search blocks…"
+          exportName="ranklens-schema-blocks"
+          title={(b) => (
+            <span className="block truncate font-medium" title={b.page}>
+              {pathOf(b.page)}
+            </span>
+          )}
+          stats={(b) => [
+            { label: "Kind", value: kindOf(b) },
+            { label: "Size", value: kb(b) },
+          ]}
+          onOpen={setOpenBlock}
+          openLabel="Show the markup"
+          noun="blocks"
+          hint="Click a row to read the markup."
+        />
       )}
 
-      {result && result.blocks.length > 0 && (
-        <table className="w-full text-sm">
-          <tbody className="divide-y">
-            {result.blocks.map((b) => {
-              const json = texts.get(b.page) ?? "";
-              return (
-                <React.Fragment key={b.page}>
-                  <tr className="cursor-pointer hover:bg-muted/20" onClick={() => setOpenPage(openPage === b.page ? null : b.page)}>
-                    <td className="px-3 py-1.5 text-xs">
-                      <span className="break-all">{pathOf(b.page)}</span>
-                    </td>
-                    <td className="w-28 px-3 py-1.5 text-right text-xs text-muted-foreground">{b.kind}</td>
-                    <td className="w-20 px-3 py-1.5 text-right text-xs text-muted-foreground">
-                      {(json.length / 1024).toFixed(1)} KB
-                    </td>
-                    <td className="w-10 px-1 py-1.5">
-                      {/* Gated exactly like Download. Copying one block into
-                          Rank Math IS publishing it, and a per-block button
-                          that ignored the errors made the Download gate a
-                          formality. The block stays readable below. */}
-                      <button
-                        className={
-                          "text-muted-foreground " +
-                          (errors.length > 0 ? "cursor-not-allowed opacity-40" : "hover:text-foreground")
-                        }
-                        title={errors.length > 0 ? "Fix the errors first — this would publish broken markup." : "Copy this block"}
-                        disabled={errors.length > 0}
-                        onClick={(e) => { e.stopPropagation(); void copy(json, b.page); }}
-                      >
-                        {copied === b.page ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-                      </button>
-                    </td>
-                  </tr>
-                  {openPage === b.page && (
-                    <tr>
-                      <td colSpan={4} className="bg-muted/20 p-0">
-                        <pre className="max-h-96 overflow-auto p-3 text-[11px] leading-relaxed">{json}</pre>
-                      </td>
-                    </tr>
-                  )}
-                </React.Fragment>
-              );
-            })}
-          </tbody>
-        </table>
-      )}
-    </div>
+      <Sheet open={!!openBlock} onOpenChange={(o) => !o && setOpenBlock(null)}>
+        <SheetContent width="max-w-2xl">
+          {openBlock && (
+            <div className="flex h-full min-h-0 flex-col">
+              <div className="border-b p-4 pr-12">
+                <DialogPrimitive.Title className="break-words text-base font-semibold">{pathOf(openBlock.page)}</DialogPrimitive.Title>
+                <DialogPrimitive.Description className="mt-1 text-xs text-muted-foreground">
+                  {kindOf(openBlock)} · {kb(openBlock)}
+                </DialogPrimitive.Description>
+              </div>
+              <div className="min-h-0 flex-1 space-y-3 overflow-auto p-4 scrollbar-thin">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={errors.length > 0}
+                    onClick={() => void copy(openJson, openBlock.page)}
+                  >
+                    {copied === openBlock.page ? <Check className="text-good" /> : <Copy />} Copy this block
+                  </Button>
+                  {errors.length > 0 && <span className="text-xs text-muted-foreground">Fix the errors first: this would publish broken markup.</span>}
+                </div>
+                <pre className="overflow-x-auto rounded-md border bg-muted/30 p-3 text-[11px] leading-relaxed">{openJson}</pre>
+              </div>
+            </div>
+          )}
+        </SheetContent>
+      </Sheet>
+    </Section>
   );
 }
 

@@ -9,7 +9,13 @@
 import * as React from "react";
 import { KeyRound, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
+import { Card } from "@/components/ui/card";
+import { Chip } from "@/components/ui/chip";
+import { ConfirmCost } from "@/components/ui/confirm-cost";
+import { Field } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { Note } from "@/components/ui/note";
+import { ICON } from "@/lib/ui/sizes";
 
 type ProviderId = "dataforseo" | "ahrefs" | "semrush";
 interface ProviderStatus {
@@ -58,8 +64,12 @@ function ProviderRow({ id, status, onChange }: { id: ProviderId; status: Provide
         setEditing(false);
         setValues({});
         // Straight away: prove the key works.
-        const t = await api("POST", `/test?provider=${id}`);
-        setNote({ ok: t.result.ok, text: `Saved. ${t.result.message}` });
+        try {
+          const t = await api("POST", `/test?provider=${id}`);
+          setNote({ ok: t.result.ok, text: `Saved. ${t.result.message}` });
+        } catch {
+          setNote({ ok: false, text: "Saved, but the test did not go through. Press Test connection to try again." });
+        }
       } else if (kind === "test") {
         const t = await api("POST", `/test?provider=${id}`);
         setNote({ ok: t.result.ok, text: t.result.message });
@@ -69,68 +79,67 @@ function ProviderRow({ id, status, onChange }: { id: ProviderId; status: Provide
         setNote({ ok: true, text: "Removed from the app." });
       }
     } catch (e) {
-      setNote({ ok: false, text: e instanceof Error ? e.message : String(e) });
+      const why = e instanceof Error && e.message ? ` ${e.message}` : "";
+      setNote({ ok: false, text: (kind === "save" ? "The key was not saved." : kind === "test" ? "The test did not go through." : "The key was not removed.") + why });
     } finally {
       setBusy(null);
     }
   }
 
   return (
-    <li className="space-y-2 rounded-md border bg-background p-3">
+    <li className="space-y-3 py-3 first:pt-0 last:pb-0">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
           <div className="flex items-center gap-2 text-sm font-medium">
-            <span className={cn("h-2 w-2 shrink-0 rounded-full", status.configured ? "bg-emerald-500" : "bg-muted-foreground/40")} aria-hidden />
             {status.label}
+            <Chip variant={status.configured ? "good" : "neutral"}>{status.configured ? "Connected" : "No key"}</Chip>
           </div>
           <p className="text-xs text-muted-foreground">
-            {status.configured ? `Key ${status.hint ?? ""} · ${status.from}${status.login ? ` · ${status.login}` : ""}` : "No key yet"} · used for {USE[id]}
+            {status.configured ? `Key ${status.hint ?? ""} · ${status.from}${status.login ? ` · ${status.login}` : ""} · ` : ""}used for {USE[id]}
           </p>
         </div>
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex flex-wrap items-center gap-2">
           {status.configured && (
             <Button size="sm" variant="outline" onClick={() => void run("test")} disabled={!!busy}>
-              {busy === "test" && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}Test connection
+              {busy === "test" && <Loader2 className="animate-spin" />}Test connection
             </Button>
           )}
           <Button size="sm" variant="outline" onClick={() => setEditing((v) => !v)} disabled={!!busy}>
             {editing ? "Cancel" : status.configured ? "Replace key" : "Add key"}
           </Button>
           {status.from === "saved in the app" && (
-            <Button size="sm" variant="ghost" onClick={() => void run("remove")} disabled={!!busy}>
-              Remove
-            </Button>
+            <ConfirmCost size="sm" variant="destructive" label="Remove" busy={busy === "remove"} disabled={!!busy} title="Remove the saved key from the app" onConfirm={() => run("remove")} />
           )}
         </div>
       </div>
       {editing && (
         <form
-          className="flex flex-wrap items-end gap-2"
+          className="grid gap-3 sm:grid-cols-[repeat(auto-fit,minmax(12rem,1fr))] sm:items-end"
           onSubmit={(e) => {
             e.preventDefault();
             void run("save");
           }}
         >
           {FIELDS[id].map((f) => (
-            <label key={f.name} className="flex min-w-[10rem] flex-1 flex-col gap-1 text-xs">
-              <span className="text-muted-foreground">{f.label}</span>
-              <input
+            <Field key={f.name} label={f.label}>
+              <Input
                 type={f.secret ? "password" : "text"}
                 autoComplete="off"
                 spellCheck={false}
                 value={values[f.name] ?? ""}
                 onChange={(e) => setValues((v) => ({ ...v, [f.name]: e.target.value }))}
                 placeholder={f.placeholder}
-                className="h-9 w-full min-w-0 rounded-md border bg-background px-2 text-sm"
               />
-            </label>
+            </Field>
           ))}
-          <Button size="sm" type="submit" disabled={!!busy || FIELDS[id].some((f) => !(values[f.name] ?? "").trim())}>
-            {busy === "save" && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}Save and test
-          </Button>
+          <div>
+            <Button type="submit" disabled={!!busy || FIELDS[id].some((f) => !(values[f.name] ?? "").trim())}>
+              {busy === "save" && <Loader2 className="animate-spin" />}Save and test
+            </Button>
+          </div>
         </form>
       )}
-      {note && <p className={cn("text-xs", note.ok ? "text-emerald-700 dark:text-emerald-300" : "text-rose-600")}>{note.text}</p>}
+      {note && <Note tone={note.ok ? "good" : "bad"}>{note.text}</Note>}
     </li>
   );
 }
@@ -145,22 +154,22 @@ export function ApiConnections() {
     );
   }, []);
   return (
-    <section className="space-y-3 rounded-lg border bg-card p-4" aria-label="API connections">
+    <Card className="space-y-3 p-4" aria-label="API connections">
       <div className="flex items-start gap-2">
-        <KeyRound className="mt-0.5 h-4 w-4 text-muted-foreground" aria-hidden />
-        <div>
-          <h2 className="text-sm font-semibold">API connections</h2>
+        <KeyRound className={`mt-0.5 ${ICON.card} shrink-0 text-muted-foreground`} aria-hidden />
+        <div className="min-w-0">
+          <h3 className="text-sm font-semibold">API connections</h3>
           <p className="text-xs text-muted-foreground">Keys are kept on the RankLens server only and never shown again. Every paid call shows its cost first and stays inside the daily spend limit.</p>
         </div>
       </div>
-      {error && <p className="text-xs text-rose-600">{error}</p>}
+      {error && <Note tone="bad">The saved keys could not be read. Reload the page to try again.</Note>}
       {providers && (
-        <ul className="space-y-2">
+        <ul className="divide-y">
           {(Object.keys(providers) as ProviderId[]).map((id) => (
             <ProviderRow key={id} id={id} status={providers[id]} onChange={setProviders} />
           ))}
         </ul>
       )}
-    </section>
+    </Card>
   );
 }

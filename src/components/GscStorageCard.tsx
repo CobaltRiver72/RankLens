@@ -1,9 +1,20 @@
 import * as React from "react";
-import { HardDrive, AlertCircle, CheckCircle2 } from "lucide-react";
+import type { ColumnDef } from "@tanstack/react-table";
+import { HardDrive } from "lucide-react";
 import { gscHoldings, keepGscOnlyFor, type GscHoldings, type PruneReport } from "@/lib/gsc/prune";
+import { DataTable, type ColumnMetaRL } from "@/components/DataTable";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { CheckRow } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Note } from "@/components/ui/note";
+import { PhoneCards } from "@/components/ui/phone-cards";
+import { TableFrame } from "@/components/ui/table-frame";
+import { COL_W, ICON, ROW_H, TABLE_MEDIA } from "@/lib/ui/sizes";
+import { useMediaQuery } from "@/lib/useMediaQuery";
 import { fmtInt } from "@/lib/utils";
+
+const plural = (n: number, word: string) => `${fmtInt(n)} ${word}${n === 1 ? "" : "s"}`;
 
 /**
  * "Search Console data in this browser": how much each client holds, and a way
@@ -22,13 +33,20 @@ export function GscStorageCard() {
   const [report, setReport] = React.useState<PruneReport | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [oneEach, setOneEach] = React.useState(false);
+  const wide = useMediaQuery(TABLE_MEDIA);
 
   async function load() {
     setPhase("loading");
-    const h = await gscHoldings();
-    setRows(h);
-    setKeep(new Set());
-    setPhase("idle");
+    setError(null);
+    try {
+      const h = await gscHoldings();
+      setRows(h);
+      setKeep(new Set());
+      setPhase("idle");
+    } catch {
+      setError("Couldn't count the Search Console data in this browser. Try again.");
+      setPhase("error");
+    }
   }
 
   const withData = (rows ?? []).filter((r) => r.rows > 0 || r.snapshots > 0);
@@ -54,16 +72,66 @@ export function GscStorageCard() {
     }
   }
 
+  function setKept(projectId: string, on: boolean) {
+    const next = new Set(keep);
+    if (on) next.add(projectId);
+    else next.delete(projectId);
+    setKeep(next);
+  }
+
+  const running = phase === "running";
+  const columns = React.useMemo<ColumnDef<GscHoldings, unknown>[]>(
+    () => [
+      {
+        id: "keep",
+        header: "Keep",
+        size: COL_W.narrow,
+        enableSorting: false,
+        accessorFn: (r) => (keep.has(r.projectId) ? 1 : 0),
+        cell: ({ row }) => (
+          <input
+            type="checkbox"
+            aria-label={`Keep Search Console data for ${row.original.name}`}
+            className="h-4 w-4 accent-primary"
+            checked={keep.has(row.original.projectId)}
+            disabled={running}
+            onChange={(e) => setKept(row.original.projectId, e.target.checked)}
+          />
+        ),
+        meta: { label: "Keep", exportSkip: true } satisfies ColumnMetaRL,
+      },
+      {
+        id: "client",
+        header: "Client",
+        size: COL_W.primary,
+        accessorFn: (r) => r.name,
+        cell: ({ row }) => (
+          <span className="block truncate font-medium" title={row.original.name}>
+            {row.original.name}
+          </span>
+        ),
+        meta: { label: "Client", filterType: "text" } satisfies ColumnMetaRL,
+      },
+      { id: "snapshots", header: "Snapshots", size: COL_W.number, accessorFn: (r) => r.snapshots, cell: ({ row }) => fmtInt(row.original.snapshots), meta: { label: "Snapshots", align: "right" } satisfies ColumnMetaRL },
+      { id: "rows", header: "Search Console rows", size: COL_W.status, accessorFn: (r) => r.rows, cell: ({ row }) => fmtInt(row.original.rows), meta: { label: "Search Console rows", align: "right" } satisfies ColumnMetaRL },
+    ],
+    // setKept reads the current `keep`, which is a dependency.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [keep, running],
+  );
+
+  const keptNames = withData.filter((r) => keep.has(r.projectId)).map((r) => r.name).join(", ") || "none";
+
   return (
-    <div className="rounded-xl border bg-card p-5 shadow-soft">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h2 className="flex items-center gap-2 text-sm font-semibold">
-            <HardDrive className="h-4 w-4 text-muted-foreground" /> Search Console data in this browser
-          </h2>
+    <Card className="space-y-4 p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <h3 className="flex items-center gap-2 text-sm font-semibold">
+            <HardDrive className={`${ICON.card} text-muted-foreground`} aria-hidden /> Search Console data in this browser
+          </h3>
           <p className="mt-1 max-w-2xl text-xs text-muted-foreground">
-            Keep GSC data only for the clients you check. The rest is deleted here and on the server copy, and can be
-            re-synced from Google any time. Links, backlinks, the marketplace, work items and client profiles are not
+            Keep Search Console data only for the clients you check. The rest is deleted here and on the server copy, and can be
+            synced again from Google any time. Links, backlinks, the marketplace, work items and client profiles are not
             touched.
           </p>
         </div>
@@ -74,70 +142,53 @@ export function GscStorageCard() {
         )}
       </div>
 
+      {rows === null && phase === "error" && error && <Note tone="bad">{error}</Note>}
+
       {rows !== null && (
         <>
-          <div className="mt-4 max-h-80 overflow-auto rounded-lg border">
-            <table className="w-full text-sm">
-              <thead className="sticky top-0 bg-muted/60 text-xs text-muted-foreground">
-                <tr>
-                  <th className="px-3 py-2 text-left font-medium">Keep</th>
-                  <th className="px-3 py-2 text-left font-medium">Client</th>
-                  <th className="px-3 py-2 text-right font-medium">Snapshots</th>
-                  <th className="px-3 py-2 text-right font-medium">GSC rows</th>
-                </tr>
-              </thead>
-              <tbody>
-                {withData.map((r) => (
-                  <tr key={r.projectId} className="border-t">
-                    <td className="px-3 py-1.5">
-                      <input
-                        type="checkbox"
-                        aria-label={`Keep Search Console data for ${r.name}`}
-                        className="h-4 w-4 accent-primary"
-                        checked={keep.has(r.projectId)}
-                        disabled={phase === "running"}
-                        onChange={(e) => {
-                          const next = new Set(keep);
-                          if (e.target.checked) next.add(r.projectId);
-                          else next.delete(r.projectId);
-                          setKeep(next);
-                        }}
-                      />
-                    </td>
-                    <td className="px-3 py-1.5">{r.name}</td>
-                    <td className="px-3 py-1.5 text-right tabular-nums">{fmtInt(r.snapshots)}</td>
-                    <td className="px-3 py-1.5 text-right tabular-nums">{fmtInt(r.rows)}</td>
-                  </tr>
-                ))}
-                {withData.length === 0 && (
-                  <tr>
-                    <td colSpan={4} className="px-3 py-4 text-center text-muted-foreground">
-                      No Search Console data in this browser.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-
-          <label className="mt-3 flex cursor-pointer items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              aria-label="Kept clients keep only one snapshot each"
-              className="h-4 w-4 accent-primary"
-              checked={oneEach}
-              disabled={phase === "running"}
-              onChange={(e) => setOneEach(e.target.checked)}
+          {wide ? (
+            <TableFrame
+              rows={withData.length}
+              density="compact"
+              empty={{ icon: HardDrive, title: "No Search Console data in this browser", description: "Nothing here to keep or delete." }}
+            >
+              <DataTable<GscHoldings>
+                data={withData}
+                columns={columns}
+                getRowId={(r) => r.projectId}
+                searchText={(r) => r.name}
+                searchPlaceholder="Search clients…"
+                exportName="ranklens-gsc-holdings"
+                rowHeight={ROW_H.compact}
+              />
+            </TableFrame>
+          ) : withData.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No Search Console data in this browser.</p>
+          ) : (
+            <PhoneCards
+              rows={withData}
+              getId={(r) => r.projectId}
+              title={(r) => <CheckRow checked={keep.has(r.projectId)} disabled={running} onChange={(on) => setKept(r.projectId, on)} label={<span className="font-medium">{r.name}</span>} help="Keep its data" />}
+              stats={(r) => [
+                { label: "Snapshots", value: fmtInt(r.snapshots) },
+                { label: "Search Console rows", value: fmtInt(r.rows) },
+              ]}
             />
-            Kept clients keep only one snapshot each: their latest 28-day window
-          </label>
+          )}
+
+          <CheckRow
+            checked={oneEach}
+            disabled={running}
+            onChange={setOneEach}
+            label="Kept clients keep only one snapshot each: their latest 28-day window"
+          />
 
           {(removing.length > 0 || trimming) && phase !== "running" && phase !== "confirm" && (
-            <div className="mt-3 flex items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-xs text-muted-foreground">
                 Keeping {keep.size}
                 {trimming ? ", trimmed to one snapshot each" : ""}
-                {removing.length > 0 ? ` · deleting GSC data for ${removing.length} client(s), ${fmtInt(removingRows)} rows` : ""}.
+                {removing.length > 0 ? ` · deleting Search Console data for ${plural(removing.length, "client")}, ${fmtInt(removingRows)} rows` : ""}.
               </p>
               <Button variant="destructive" size="sm" onClick={() => setPhase("confirm")}>
                 Delete for unchecked clients
@@ -146,66 +197,53 @@ export function GscStorageCard() {
           )}
 
           {phase === "confirm" && (
-            <div className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+            <Note tone="bad">
               <p>
                 {removing.length > 0 ? (
                   <>
-                    Delete Search Console data for <b>{removing.length}</b> client(s) ({fmtInt(removingRows)} rows),
-                    keeping{" "}
+                    Delete Search Console data for <span className="font-medium">{plural(removing.length, "client")}</span> ({fmtInt(removingRows)} rows), keeping{" "}
                   </>
                 ) : (
                   <>Keep only the latest 28-day snapshot for </>
                 )}
-                <b>{withData.filter((r) => keep.has(r.projectId)).map((r) => r.name).join(", ") || "none"}</b>
-                {oneEach && removing.length > 0 ? " — each trimmed to its latest 28-day snapshot" : ""}? Type <b>DELETE</b> to
-                confirm.
+                <span className="font-medium">{keptNames}</span>
+                {oneEach && removing.length > 0 ? ", each trimmed to its latest 28-day snapshot" : ""}? Type <span className="font-medium">DELETE</span> to confirm.
               </p>
-              <div className="mt-2 flex items-center gap-2">
-                <Input
-                  aria-label="Type DELETE to confirm"
-                  value={typed}
-                  onChange={(e) => setTyped(e.target.value)}
-                  className="h-8 max-w-40 bg-white"
-                />
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <Input aria-label="Type DELETE to confirm" value={typed} onChange={(e) => setTyped(e.target.value)} className="max-w-40" />
                 <Button variant="destructive" size="sm" disabled={typed !== "DELETE"} onClick={run}>
                   Delete
                 </Button>
-                <Button variant="ghost" size="sm" onClick={() => { setPhase("idle"); setTyped(""); }}>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setPhase("idle");
+                    setTyped("");
+                  }}
+                >
                   Cancel
                 </Button>
               </div>
-            </div>
+            </Note>
           )}
 
-          {phase === "running" && (
-            <p className="mt-3 text-sm text-muted-foreground">
-              Deleting and saving… this can take a few minutes for a large database. Keep this tab open.
-            </p>
-          )}
+          {phase === "running" && <p className="text-sm text-muted-foreground">Deleting and saving. This can take a few minutes for a large database. Keep this tab open.</p>}
 
           {phase === "done" && report && (
-            <div className="mt-3 flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">
-              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
-              <p>
-                Done. Kept {report.kept.join(", ") || "none"}; removed {fmtInt(report.removedRows.snapshot ?? 0)}{" "}
-                snapshots and{" "}
-                {fmtInt(
-                  Object.entries(report.removedRows)
-                    .filter(([t]) => t !== "snapshot")
-                    .reduce((a, [, n]) => a + n, 0),
-                )}{" "}
-                GSC rows. Every other table is unchanged, and the server copy is saved.
-              </p>
-            </div>
+            <Note tone="good">
+              Done. Kept {report.kept.join(", ") || "none"}; removed {plural(report.removedRows.snapshot ?? 0, "snapshot")} and{" "}
+              {fmtInt(
+                Object.entries(report.removedRows)
+                  .filter(([t]) => t !== "snapshot")
+                  .reduce((a, [, n]) => a + n, 0),
+              )}{" "}
+              Search Console rows. Every other table is unchanged, and the server copy is saved.
+            </Note>
           )}
-          {phase === "error" && error && (
-            <div className="mt-3 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-              <p>{error}</p>
-            </div>
-          )}
+          {phase === "error" && error && <Note tone="bad">{error}</Note>}
         </>
       )}
-    </div>
+    </Card>
   );
 }

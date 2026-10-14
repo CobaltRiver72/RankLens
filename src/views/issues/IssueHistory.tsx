@@ -8,8 +8,14 @@ import * as React from "react";
 import { eventLine, newestFirst, whoLabel, SOURCE_NOTE, EDIT_FIELDS, type IssueEvent } from "@/lib/issues/history";
 import { fetchIssueEvents } from "@/lib/issues/store";
 import type { Issue } from "@/lib/issues/model";
+import { fmtAgo, fmtDate } from "@/lib/ui/format";
 
-const when = (at: number) => new Date(at).toLocaleString(undefined, { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+/** "5 min ago" for a recent change, the day for an older one (the day is in the line's title for the exact time). */
+const when = (at: number) => (Date.now() - at < 48 * 3_600_000 ? fmtAgo(at) : fmtDate(at));
+const exact = (at: number) => {
+  const d = new Date(at);
+  return `${fmtDate(at)} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+};
 
 export function IssueHistory({ issue }: { issue: Issue }) {
   const [events, setEvents] = React.useState<IssueEvent[] | null>(null);
@@ -36,9 +42,9 @@ export function IssueHistory({ issue }: { issue: Issue }) {
       ) : (
         <ol className="space-y-2">
           {list.map((e) => (
-            <li key={e.id} className="rounded-md border px-2.5 py-1.5">
+            <li key={e.id} className="rounded-md border px-3 py-2">
               <div className="flex flex-wrap items-baseline justify-between gap-x-3 text-xs text-muted-foreground">
-                <span>
+                <span title={exact(e.at)}>
                   {when(e.at)} · {whoLabel(e.who)}
                 </span>
                 {SOURCE_NOTE[e.source] ? <span className="italic">{SOURCE_NOTE[e.source]}</span> : null}

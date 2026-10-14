@@ -11,14 +11,21 @@
 
 import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { Link2, Loader2, Upload } from "lucide-react";
+import { Link2, Upload } from "lucide-react";
 import { db } from "@/lib/db";
 import { normalizeDomain, projectDomain } from "@/lib/projectDomain";
 import { importOwnFromApi, ownFetchEstimate, type ApiSource } from "@/lib/backlinks/apiImport";
 import { pullEstimate, pullNow, pullSources } from "@/lib/market/backlinks";
 import { ImportBacklinksDialog } from "@/views/backlinks/ImportBacklinksDialog";
 import { Button } from "@/components/ui/button";
-import { cn, fmtInt } from "@/lib/utils";
+import { Card } from "@/components/ui/card";
+import { CheckRow, Field, Select } from "@/components/ui/field";
+import { ConfirmCost } from "@/components/ui/confirm-cost";
+import { Input } from "@/components/ui/input";
+import { Note } from "@/components/ui/note";
+import { ICON } from "@/lib/ui/sizes";
+import { fmtMoney } from "@/lib/ui/format";
+import { fmtInt } from "@/lib/utils";
 
 const SOURCE_LABEL: Record<ApiSource, string> = { dataforseo: "DataForSEO", ahrefs: "Ahrefs", semrush: "Semrush" };
 const ROWS = [250, 1000, 2500, 5000, 10000, 20000];
@@ -54,15 +61,25 @@ export function BacklinkImports({ projectId }: { projectId: string }) {
   const competitor = whose === "client" ? null : whose === "__other__" ? normalizeDomain(other) ?? null : whose;
   const target = competitor ?? own ?? null;
 
-  async function go() {
+  // The price is free to look up; it is shown on the paid button, which asks once more before anything is spent.
+  async function seePrice() {
     if (!target) return;
     setNote(null);
     setBusy(true);
     try {
-      if (!estimate) {
-        setEstimate(competitor ? await pullEstimate(projectId, competitor, source, perDomain, limit) : await ownFetchEstimate(target, source, perDomain, limit));
-        return;
-      }
+      setEstimate(competitor ? await pullEstimate(projectId, competitor, source, perDomain, limit) : await ownFetchEstimate(target, source, perDomain, limit));
+    } catch (e) {
+      setNote({ ok: false, text: `Couldn't work out the price. ${e instanceof Error ? e.message : ""}`.trim() });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function fetchLinks() {
+    if (!target) return;
+    setNote(null);
+    setBusy(true);
+    try {
       setEstimate(null);
       if (competitor) {
         const r = await pullNow(projectId, competitor, source, perDomain, limit);
@@ -77,87 +94,90 @@ export function BacklinkImports({ projectId }: { projectId: string }) {
         else setNote({ ok: true, text: `${fmtInt(fetched.rows.length)} ${fetched.report === "refdomains" ? "referring domains" : "links"} from ${SOURCE_LABEL[source]}${totalText(fetched)}${spentText(fetched.spent)}, imported for ${target}: now ${fmtInt(summary.uniqueLinks)} links from ${fmtInt(summary.refDomains)} referring domains across every source.${fetched.stopped ? ` Stopped early: ${fetched.stopped}.` : ""}` });
       }
     } catch (e) {
-      setNote({ ok: false, text: e instanceof Error ? e.message : String(e) });
+      setNote({ ok: false, text: `Not fetched. ${e instanceof Error ? e.message : ""}`.trim() });
     } finally {
       setBusy(false);
     }
   }
 
+  const keyMissing = sources ? !sources[source] : false;
+
   return (
-    <section className="space-y-3 rounded-lg border bg-card p-4" aria-label="Backlinks">
+    <Card className="space-y-4 p-4" aria-label="Backlinks">
       <div className="flex items-start gap-2">
-        <Link2 className="mt-0.5 h-4 w-4 text-muted-foreground" aria-hidden />
-        <div>
-          <h2 className="text-sm font-semibold">Backlinks</h2>
+        <Link2 className={`mt-0.5 ${ICON.card} shrink-0 text-muted-foreground`} aria-hidden />
+        <div className="min-w-0">
+          <h3 className="text-sm font-semibold">Backlinks</h3>
           <p className="text-xs text-muted-foreground">Upload exports from Ahrefs, Semrush or Mangools, or fetch through an API with a saved key. For this client, or for a competitor (kept apart, compared in Backlinks → Compare).</p>
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2 text-sm">
-        <label htmlFor="bi-whose" className="font-medium">
-          Whose links
-        </label>
-        <select id="bi-whose" value={whose} onChange={(e) => setWhose(e.target.value)} className="h-9 min-w-0 max-w-full rounded-md border bg-background px-2">
-          <option value="client">This client{own ? ` (${own})` : ""}</option>
-          {(project?.competitorDomains ?? []).map((d) => (
-            <option key={d} value={d}>
-              Competitor: {d}
-            </option>
-          ))}
-          <option value="__other__">Another competitor…</option>
-        </select>
-        {whose === "__other__" && <input value={other} onChange={(e) => setOther(e.target.value)} placeholder="their domain, e.g. rival.com" className="h-9 min-w-0 flex-1 rounded-md border bg-background px-2" aria-label="Competitor domain" />}
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="Whose links">
+          <Select value={whose} onChange={(e) => setWhose(e.target.value)} className="w-full">
+            <option value="client">This client{own ? ` (${own})` : ""}</option>
+            {(project?.competitorDomains ?? []).map((d) => (
+              <option key={d} value={d}>
+                Competitor: {d}
+              </option>
+            ))}
+            <option value="__other__">Another competitor…</option>
+          </Select>
+        </Field>
+        {whose === "__other__" && (
+          <Field label="Competitor's domain">
+            <Input value={other} onChange={(e) => setOther(e.target.value)} placeholder="their domain, e.g. rival.com" />
+          </Field>
+        )}
       </div>
 
-      <div className="grid gap-3 md:grid-cols-2">
-        <div className="min-w-0 space-y-2 rounded-md border bg-background p-3">
-          <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Export files</h3>
-          <p className="text-xs text-muted-foreground">CSV, Excel or ZIP from Ahrefs, Semrush or Mangools{competitor ? "" : ", or Search Console's Links report"}. Several at once.</p>
-          <Button size="sm" variant="outline" onClick={() => setDialog(true)} disabled={!competitor && whose !== "client"}>
-            <Upload className="mr-1 h-3.5 w-3.5" /> Upload files
-          </Button>
-        </div>
+      <div className="space-y-2 border-t pt-4">
+        <h4 className="text-sm font-medium">Export files</h4>
+        <p className="text-xs text-muted-foreground">CSV, Excel or ZIP from Ahrefs, Semrush or Mangools{competitor ? "" : ", or Search Console's Links report"}. Several at once.</p>
+        <Button variant="outline" onClick={() => setDialog(true)} disabled={!competitor && whose !== "client"}>
+          <Upload /> Upload files
+        </Button>
+      </div>
 
-        <div className="min-w-0 space-y-2 rounded-md border bg-background p-3">
-          <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Fetch through an API</h3>
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <select value={source} onChange={(e) => setSource(e.target.value as ApiSource)} className="h-8 min-w-0 max-w-full rounded-md border bg-background px-2" aria-label="API">
+      <div className="space-y-3 border-t pt-4">
+        <h4 className="text-sm font-medium">Fetch through an API</h4>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="API">
+            <Select value={source} onChange={(e) => setSource(e.target.value as ApiSource)} className="w-full">
               {(Object.keys(SOURCE_LABEL) as ApiSource[]).map((s) => (
                 <option key={s} value={s} disabled={sources ? !sources[s] : false}>
                   {SOURCE_LABEL[s]}
                   {sources && !sources[s] ? " (no key yet)" : ""}
                 </option>
               ))}
-            </select>
-            <select value={limit} onChange={(e) => setLimit(Number(e.target.value))} className="h-8 rounded-md border bg-background px-2" aria-label="Rows">
+            </Select>
+          </Field>
+          <Field label="Rows">
+            <Select value={limit} onChange={(e) => setLimit(Number(e.target.value))} className="w-full">
               {ROWS.map((n) => (
                 <option key={n} value={n}>
                   up to {fmtInt(n)}
                 </option>
               ))}
-            </select>
-            <label className="flex items-center gap-1">
-              <input type="checkbox" className="h-4 w-4" checked={perDomain} onChange={(e) => setPerDomain(e.target.checked)} />
-              one per referring domain
-            </label>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" variant={estimate ? "default" : "outline"} className="h-auto min-h-8 max-w-full whitespace-normal text-left" onClick={() => void go()} disabled={busy || !target || (sources ? !sources[source] : false)}>
-              {busy && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}
-              {estimate ? `Yes, fetch (${estimate.label})` : `Estimate for ${target ?? "…"}`}
+            </Select>
+          </Field>
+        </div>
+        <CheckRow checked={perDomain} onChange={setPerDomain} label="One link per referring domain" />
+        <div className="flex flex-wrap items-center gap-2">
+          {estimate ? (
+            <ConfirmCost label="Fetch" cost={estimate.label} busy={busy} disabled={!target || keyMissing} onConfirm={fetchLinks} />
+          ) : (
+            <Button variant="outline" onClick={() => void seePrice()} disabled={busy || !target || keyMissing}>
+              {busy ? "Working out the price…" : `See the price for ${target ?? "…"}`}
             </Button>
-            {estimate && (
-              <Button size="sm" variant="ghost" onClick={() => setEstimate(null)}>
-                Cancel
-              </Button>
-            )}
-          </div>
+          )}
+          {keyMissing && <span className="text-xs text-muted-foreground">Add a {SOURCE_LABEL[source]} key under Keys and tokens first.</span>}
         </div>
       </div>
-      {note && <p className={cn("text-xs", note.ok ? "text-emerald-700 dark:text-emerald-300" : "text-rose-600")}>{note.text}</p>}
+      {note && <Note tone={note.ok ? "good" : "bad"}>{note.text}</Note>}
 
       <ImportBacklinksDialog open={dialog} onOpenChange={setDialog} projectId={projectId} initialOwner={competitor ?? "client"} />
-    </section>
+    </Card>
   );
 }
 
@@ -167,7 +187,7 @@ function totalText(r: { total?: number | null; pageCap?: number | null }) {
 }
 function spentText(s?: { dataforseoUsd?: number | null; ahrefsUnits?: number | null; semrushUnits?: number | null }) {
   if (!s) return "";
-  if (s.dataforseoUsd != null) return `, $${s.dataforseoUsd.toFixed(3)}`;
+  if (s.dataforseoUsd != null) return `, ${fmtMoney(s.dataforseoUsd)}`;
   if (s.ahrefsUnits != null) return `, ${fmtInt(s.ahrefsUnits)} Ahrefs units`;
   if (s.semrushUnits != null) return `, ${fmtInt(s.semrushUnits)} Semrush units`;
   return "";

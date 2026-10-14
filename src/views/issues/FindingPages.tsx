@@ -8,6 +8,9 @@ import * as React from "react";
 import { ExternalLink } from "lucide-react";
 import type { Issue } from "@/lib/issues/model";
 import { safeHref } from "@/lib/safeHref";
+import { ICON } from "@/lib/ui/sizes";
+import { fmtDate } from "@/lib/ui/format";
+import { cn } from "@/lib/utils";
 
 interface PagesData {
   snapshotId: string;
@@ -36,9 +39,8 @@ export function FindingPages({ issue }: { issue: Issue }) {
     <section className="space-y-2">
       <h3 className="text-sm font-semibold">What the crawl found</h3>
       <p className="text-xs text-muted-foreground">
-        Rule <span className="font-mono">{issue.rule}</span> · {issue.count ?? 0} page{issue.count === 1 ? "" : "s"}
-        {issue.lastSeenOn ? ` · last seen in the crawl of ${issue.lastSeenOn}` : ""}
-        {issue.lastSnapshotId ? ` (snapshot ${issue.lastSnapshotId})` : ""}
+        Found by the site crawl on {issue.count ?? 0} {issue.count === 1 ? "page" : "pages"}
+        {issue.lastSeenOn ? `, last seen in the crawl of ${fmtDate(issue.lastSeenOn)}` : ""}.
       </p>
       {data?.fix ? (
         <p>
@@ -55,10 +57,10 @@ export function FindingPages({ issue }: { issue: Issue }) {
           {data.items.map((p) => {
             const href = safeHref(p.url);
             return (
-              <li key={p.url} className="rounded border px-2 py-1">
+              <li key={p.url} className="rounded-md border px-3 py-2">
                 {href ? (
                   <a className="inline-flex items-center gap-1 break-all text-primary hover:underline" href={href} target="_blank" rel="noreferrer">
-                    {p.url} <ExternalLink className="h-3 w-3 shrink-0" />
+                    {p.url} <ExternalLink className={cn(ICON.inline, "shrink-0")} aria-hidden />
                   </a>
                 ) : (
                   <span className="break-all">{p.url}</span>
