@@ -4,113 +4,6 @@
     "off-scale-text": 1,
     "palette-colour": 4
   },
-  "src/views/Campaigns.tsx": {
-    "bare-select": 3,
-    "dark-variant": 3,
-    "off-scale-text": 2,
-    "old-claude-badge": 1,
-    "palette-colour": 5,
-    "second-table": 1
-  },
-  "src/views/Cannibalisation.tsx": {
-    "dark-variant": 7,
-    "off-scale-text": 1,
-    "palette-colour": 6,
-    "raw-height": 1
-  },
-  "src/views/Client.tsx": {
-    "bare-select": 4,
-    "dark-variant": 1,
-    "off-scale-text": 1,
-    "palette-colour": 3,
-    "second-table": 1
-  },
-  "src/views/Costs.tsx": {
-    "bare-select": 1,
-    "palette-colour": 1
-  },
-  "src/views/GamePlan.tsx": {
-    "bare-select": 1
-  },
-  "src/views/Imports.tsx": {
-    "palette-colour": 4
-  },
-  "src/views/Issues.tsx": {
-    "dark-variant": 1,
-    "off-scale-text": 1,
-    "palette-colour": 3,
-    "raw-height": 2
-  },
-  "src/views/Keywords.tsx": {
-    "palette-colour": 1
-  },
-  "src/views/LinkMarketplace.tsx": {
-    "palette-colour": 14
-  },
-  "src/views/LinkPlan.tsx": {
-    "bare-select": 4,
-    "dark-variant": 6,
-    "palette-colour": 14
-  },
-  "src/views/LinkSpend.tsx": {
-    "off-scale-text": 1,
-    "raw-height": 1
-  },
-  "src/views/Locations.tsx": {
-    "dark-variant": 2,
-    "off-scale-text": 1,
-    "palette-colour": 4
-  },
-  "src/views/Market.tsx": {
-    "palette-colour": 2
-  },
-  "src/views/Portfolio.tsx": {
-    "dark-variant": 8,
-    "off-scale-text": 1,
-    "palette-colour": 12,
-    "raw-height": 1
-  },
-  "src/views/PrReleases.tsx": {
-    "bare-select": 1,
-    "dark-variant": 3,
-    "old-claude-badge": 1,
-    "palette-colour": 25,
-    "second-table": 1
-  },
-  "src/views/RankTracker.tsx": {
-    "bare-select": 2,
-    "palette-colour": 1
-  },
-  "src/views/Reports.tsx": {
-    "bare-select": 1,
-    "dark-variant": 3,
-    "off-scale-text": 2,
-    "palette-colour": 10
-  },
-  "src/views/Schema.tsx": {
-    "bare-select": 1,
-    "dark-variant": 8,
-    "off-scale-text": 3,
-    "palette-colour": 9,
-    "second-table": 3
-  },
-  "src/views/SerpTracker.tsx": {
-    "inline-height": 1
-  },
-  "src/views/TodaysFocus.tsx": {
-    "palette-colour": 4
-  },
-  "src/views/WhatWorked.tsx": {
-    "bare-select": 2,
-    "palette-colour": 2,
-    "second-table": 3
-  },
-  "src/views/WorkAcross.tsx": {
-    "bare-select": 2
-  },
-  "src/views/WorkPlan.tsx": {
-    "bare-select": 1
-  },
   "src/views/ai/AnswerDrawer.tsx": {
     "dark-variant": 3,
     "off-scale-text": 1,
@@ -154,83 +47,29 @@
     "dark-variant": 2,
     "palette-colour": 3
   },
-  "src/views/backlinks/ActionQueue.tsx": {
-    "palette-colour": 3
-  },
-  "src/views/backlinks/AllLinks.tsx": {
-    "palette-colour": 4
-  },
-  "src/views/backlinks/Anchors.tsx": {
-    "dark-variant": 2,
-    "off-scale-text": 1,
-    "old-claude-badge": 1,
-    "palette-colour": 6
-  },
-  "src/views/backlinks/Compare.tsx": {
-    "bare-select": 7,
-    "dark-variant": 9,
-    "off-scale-text": 3,
-    "palette-colour": 12,
-    "raw-height": 1,
-    "second-table": 3
-  },
-  "src/views/backlinks/DetailSheet.tsx": {
-    "palette-colour": 5
-  },
-  "src/views/backlinks/Domains.tsx": {
-    "palette-colour": 6
-  },
-  "src/views/backlinks/ImportBacklinksDialog.tsx": {
-    "bare-select": 1,
-    "palette-colour": 10,
-    "raw-height": 1,
-    "second-table": 1
-  },
-  "src/views/backlinks/Overlap.tsx": {
-    "old-claude-badge": 1,
-    "palette-colour": 4
-  },
-  "src/views/backlinks/Overview.tsx": {
-    "palette-colour": 8
-  },
-  "src/views/backlinks/PageLinks.tsx": {
-    "dark-variant": 9,
-    "palette-colour": 10,
-    "raw-height": 1
-  },
-  "src/views/backlinks/QueueButton.tsx": {
-    "palette-colour": 1
-  },
-  "src/views/backlinks/Redirects.tsx": {
-    "palette-colour": 5,
-    "second-table": 2
-  },
   "src/views/backlinks/ReportModal.tsx": {
     "second-table": 2
   },
-  "src/views/backlinks/SourceGapRow.tsx": {
-    "dark-variant": 22,
+  "src/views/Campaigns.tsx": {
+    "bare-select": 3,
+    "dark-variant": 3,
     "off-scale-text": 2,
     "old-claude-badge": 1,
-    "palette-colour": 20
+    "palette-colour": 5,
+    "second-table": 1
   },
-  "src/views/backlinks/Sources.tsx": {
-    "bare-select": 1,
-    "palette-colour": 2
+  "src/views/Cannibalisation.tsx": {
+    "dark-variant": 7,
+    "off-scale-text": 1,
+    "palette-colour": 6,
+    "raw-height": 1
   },
-  "src/views/backlinks/VerifySettings.tsx": {
-    "bare-select": 2,
-    "palette-colour": 7
-  },
-  "src/views/backlinks/badges.tsx": {
-    "off-scale-text": 3,
-    "old-claude-badge": 1,
-    "palette-colour": 7
-  },
-  "src/views/backlinks/columns.tsx": {
-    "dark-variant": 2,
-    "off-scale-text": 6,
-    "palette-colour": 7
+  "src/views/Client.tsx": {
+    "bare-select": 4,
+    "dark-variant": 1,
+    "off-scale-text": 1,
+    "palette-colour": 3,
+    "second-table": 1
   },
   "src/views/client/FillFromIntake.tsx": {
     "dark-variant": 1,
@@ -301,6 +140,10 @@
     "palette-colour": 4,
     "second-table": 1
   },
+  "src/views/Costs.tsx": {
+    "bare-select": 1,
+    "palette-colour": 1
+  },
   "src/views/costs/AddCost.tsx": {
     "bare-select": 3,
     "palette-colour": 1
@@ -346,6 +189,18 @@
     "old-claude-badge": 1,
     "palette-colour": 1
   },
+  "src/views/GamePlan.tsx": {
+    "bare-select": 1
+  },
+  "src/views/Imports.tsx": {
+    "palette-colour": 4
+  },
+  "src/views/Issues.tsx": {
+    "dark-variant": 1,
+    "off-scale-text": 1,
+    "palette-colour": 3,
+    "raw-height": 2
+  },
   "src/views/issues/AddIssue.tsx": {
     "bare-select": 1,
     "palette-colour": 1
@@ -354,36 +209,11 @@
     "dark-variant": 3,
     "palette-colour": 3
   },
-  "src/views/linkplan/ChecksList.tsx": {
-    "dark-variant": 3,
-    "palette-colour": 4
-  },
-  "src/views/linkplan/KitAuthors.tsx": {
-    "palette-colour": 1
-  },
-  "src/views/linkplan/KitCopy.tsx": {
-    "palette-colour": 1
-  },
-  "src/views/linkplan/KitPanel.tsx": {
-    "bare-select": 2,
-    "palette-colour": 4
-  },
-  "src/views/linkplan/LinkCosts.tsx": {
-    "dark-variant": 1,
+  "src/views/Keywords.tsx": {
     "palette-colour": 1
   },
   "src/views/linkplan/LinkResults.tsx": {
-    "dark-variant": 1,
-    "palette-colour": 4,
     "second-table": 1
-  },
-  "src/views/linkplan/LinkmapRevisions.tsx": {
-    "dark-variant": 1,
-    "palette-colour": 3
-  },
-  "src/views/linkplan/PlannedPlacementField.tsx": {
-    "bare-select": 1,
-    "palette-colour": 1
   },
   "src/views/local/LocalCellDrawer.tsx": {
     "dark-variant": 2,
@@ -396,6 +226,14 @@
     "palette-colour": 5,
     "raw-height": 1,
     "second-table": 1
+  },
+  "src/views/Locations.tsx": {
+    "dark-variant": 2,
+    "off-scale-text": 1,
+    "palette-colour": 4
+  },
+  "src/views/Market.tsx": {
+    "palette-colour": 2
   },
   "src/views/market/Chips.tsx": {
     "dark-variant": 2,
@@ -414,43 +252,27 @@
     "dark-variant": 4,
     "palette-colour": 5
   },
-  "src/views/marketplace/ImportConfirmDialog.tsx": {
+  "src/views/Portfolio.tsx": {
+    "dark-variant": 8,
     "off-scale-text": 1,
-    "palette-colour": 9
-  },
-  "src/views/marketplace/ImportDropZone.tsx": {
-    "palette-colour": 1
-  },
-  "src/views/marketplace/ImportRunPanel.tsx": {
-    "palette-colour": 7
-  },
-  "src/views/marketplace/VendorDetailSheet.tsx": {
-    "bare-select": 1,
-    "off-scale-text": 1,
-    "palette-colour": 7
-  },
-  "src/views/marketplace/VendorReject.tsx": {
-    "palette-colour": 2
-  },
-  "src/views/marketplace/VendorStar.tsx": {
-    "palette-colour": 2
-  },
-  "src/views/marketplace/columns.tsx": {
-    "off-scale-text": 3,
-    "palette-colour": 5
+    "palette-colour": 12,
+    "raw-height": 1
   },
   "src/views/rank/BacklinkGap.tsx": {
     "dark-variant": 1,
     "off-scale-text": 1,
     "palette-colour": 2
   },
+  "src/views/rank/CheckedFrom.tsx": {
+    "bare-select": 1,
+    "off-scale-text": 1
+  },
   "src/views/rank/CheckNow.tsx": {
     "dark-variant": 1,
     "palette-colour": 2
   },
-  "src/views/rank/CheckedFrom.tsx": {
-    "bare-select": 1,
-    "off-scale-text": 1
+  "src/views/rank/columns.tsx": {
+    "palette-colour": 7
   },
   "src/views/rank/CompetitorsSheet.tsx": {
     "bare-select": 1,
@@ -492,8 +314,15 @@
     "palette-colour": 6,
     "second-table": 1
   },
-  "src/views/rank/columns.tsx": {
-    "palette-colour": 7
+  "src/views/RankTracker.tsx": {
+    "bare-select": 2,
+    "palette-colour": 1
+  },
+  "src/views/Reports.tsx": {
+    "bare-select": 1,
+    "dark-variant": 3,
+    "off-scale-text": 2,
+    "palette-colour": 10
   },
   "src/views/reports/PortfolioReport.tsx": {
     "palette-colour": 1
@@ -502,6 +331,13 @@
     "dark-variant": 4,
     "off-scale-text": 2,
     "palette-colour": 8
+  },
+  "src/views/Schema.tsx": {
+    "bare-select": 1,
+    "dark-variant": 8,
+    "off-scale-text": 3,
+    "palette-colour": 9,
+    "second-table": 3
   },
   "src/views/schema/GeneratePanel.tsx": {
     "dark-variant": 1,
@@ -512,6 +348,9 @@
   "src/views/serp/CheckNow.tsx": {
     "bare-select": 1,
     "palette-colour": 10
+  },
+  "src/views/serp/columns.tsx": {
+    "palette-colour": 8
   },
   "src/views/serp/DepthPicker.tsx": {
     "bare-select": 1
@@ -525,13 +364,21 @@
   "src/views/serp/SerpDetailSheet.tsx": {
     "palette-colour": 6
   },
-  "src/views/serp/columns.tsx": {
-    "palette-colour": 8
+  "src/views/SerpTracker.tsx": {
+    "inline-height": 1
   },
   "src/views/timeline/Timeline.tsx": {
     "bare-select": 1,
     "dark-variant": 2,
     "palette-colour": 2
+  },
+  "src/views/TodaysFocus.tsx": {
+    "palette-colour": 4
+  },
+  "src/views/WhatWorked.tsx": {
+    "bare-select": 2,
+    "palette-colour": 2,
+    "second-table": 3
   },
   "src/views/work/DidItWork.tsx": {
     "dark-variant": 3,
@@ -548,6 +395,12 @@
     "off-scale-text": 2,
     "palette-colour": 2
   },
+  "src/views/WorkAcross.tsx": {
+    "bare-select": 2
+  },
+  "src/views/WorkPlan.tsx": {
+    "bare-select": 1
+  },
   "src/views/workplan/AddWork.tsx": {
     "bare-select": 2,
     "palette-colour": 1
@@ -558,6 +411,13 @@
   "src/views/workplan/LogRow.tsx": {
     "dark-variant": 1,
     "palette-colour": 1
+  },
+  "src/views/workplan/parts.tsx": {
+    "bare-select": 2,
+    "dark-variant": 14,
+    "off-scale-text": 1,
+    "old-claude-badge": 2,
+    "palette-colour": 14
   },
   "src/views/workplan/Progress.tsx": {
     "dark-variant": 4,
@@ -572,12 +432,5 @@
     "bare-select": 1,
     "dark-variant": 1,
     "palette-colour": 5
-  },
-  "src/views/workplan/parts.tsx": {
-    "bare-select": 2,
-    "dark-variant": 14,
-    "off-scale-text": 1,
-    "old-claude-badge": 2,
-    "palette-colour": 14
   }
 }

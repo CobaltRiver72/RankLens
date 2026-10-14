@@ -2,7 +2,6 @@ import * as React from "react";
 import { addManualLinkPairs, parseLinkPairs } from "@/lib/backlinks/manualLinks";
 import { db } from "@/lib/db";
 import { useLiveQuery } from "dexie-react-hooks";
-import * as Select from "@radix-ui/react-select";
 import {
   Upload,
   FileSpreadsheet,
@@ -10,13 +9,11 @@ import {
   FileText,
   CheckCircle2,
   AlertCircle,
-  ChevronDown,
-  Check,
   Wand2,
 } from "lucide-react";
 import { parseBacklinkFiles, commitParsedBacklinks } from "@/lib/backlinks/importer";
 import { classifyBacklinkHeader } from "@/lib/backlinks/detect";
-import { TOOL_SHORT, capBadge } from "@/lib/backlinks/copy";
+import { capBadge } from "@/lib/backlinks/copy";
 import type {
   ParsedBacklinkImport,
   ParsedBacklinkFile,
@@ -37,8 +34,13 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { Chip } from "@/components/ui/chip";
+import { Field, Select } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { Note } from "@/components/ui/note";
 import { Progress } from "@/components/ui/progress";
-import { Badge } from "@/components/ui/badge";
+import { Section } from "@/components/ui/section";
+import { Textarea } from "@/components/ui/textarea";
 import { cn, fmtInt } from "@/lib/utils";
 import { competitorReportOf, uploadCompetitorFile } from "@/lib/market/backlinks";
 import { normalizeDomain, projectDomain } from "@/lib/projectDomain";
@@ -130,7 +132,9 @@ export function ImportBacklinksDialog({
   const [dragging, setDragging] = React.useState(false);
   const [pct, setPct] = React.useState(0);
   const [progressMsg, setProgressMsg] = React.useState("");
+  // What went wrong in plain words, and the tool's own text (kept for the hover).
   const [error, setError] = React.useState("");
+  const [errorRaw, setErrorRaw] = React.useState("");
   const [parsed, setParsed] = React.useState<ParsedBacklinkImport | null>(null);
   const [summary, setSummary] = React.useState<BacklinkImportSummary | null>(null);
   const [files, setFiles] = React.useState<File[]>([]);
@@ -151,6 +155,7 @@ export function ImportBacklinksDialog({
     setPct(0);
     setProgressMsg("");
     setError("");
+    setErrorRaw("");
     setParsed(null);
     setSummary(null);
     setFiles([]);
@@ -169,6 +174,12 @@ export function ImportBacklinksDialog({
     if (open) reset();
   }, [open]);
 
+  function fail(plain: string, raw?: unknown) {
+    setError(plain);
+    setErrorRaw(raw == null ? "" : raw instanceof Error ? raw.message : String(raw));
+    setPhase("error");
+  }
+
   function handleOpenChange(v: boolean) {
     if (!v) reset();
     onOpenChange(v);
@@ -182,6 +193,7 @@ export function ImportBacklinksDialog({
     setPhase("parsing");
     setPct(0);
     setError("");
+    setErrorRaw("");
     try {
       const result = await parseBacklinkFiles(picked, (p, m) => {
         setPct(p);
@@ -190,8 +202,7 @@ export function ImportBacklinksDialog({
       setParsed(result);
       setPhase("review");
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-      setPhase("error");
+      fail("We couldn't read those files. Check they are CSV, Excel or ZIP exports and try again.", e);
     }
   }
 
@@ -201,12 +212,12 @@ export function ImportBacklinksDialog({
     setManualMappings(next);
     setRemapping(true);
     setError("");
+    setErrorRaw("");
     try {
       const result = await parseBacklinkFiles(files, undefined, next);
       setParsed(result);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-      setPhase("error");
+      fail("We couldn't apply that column choice. Check the columns and try again.", e);
     } finally {
       setRemapping(false);
     }
@@ -217,17 +228,20 @@ export function ImportBacklinksDialog({
   async function runCompetitorImport(competitor: string) {
     if (!parsed) return;
     if (competitor === normalizeDomain(project ? projectDomain(project) : undefined)) {
-      setError("That is this client's own domain: choose \"This client\" instead.");
-      setPhase("error");
+      fail("That is this client's own domain. Choose \"This client\" instead.");
       return;
     }
     setPhase("committing");
     setPct(0);
     setError("");
+    setErrorRaw("");
     try {
       const usable = recognized.filter((f) => competitorReportOf(f));
       const skipped = recognized.filter((f) => !competitorReportOf(f)).map((f) => f.fileName);
-      if (!usable.length) throw new Error("None of these files can describe a competitor: use an Ahrefs, Semrush or Mangools backlinks or referring-domains export of their site.");
+      if (!usable.length) {
+        fail("None of these files can describe a competitor. Use an Ahrefs, Semrush or Mangools backlinks or referring-domains export of their site.");
+        return;
+      }
       let rows = 0;
       for (const [i, f] of usable.entries()) {
         setProgressMsg(`${f.fileName}…`);
@@ -240,8 +254,7 @@ export function ImportBacklinksDialog({
       setCompResult({ competitor, files: usable.length, rows, skipped });
       setPhase("summary");
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-      setPhase("error");
+      fail("The competitor's links couldn't be saved. Try again.", e);
     }
   }
 
@@ -251,6 +264,7 @@ export function ImportBacklinksDialog({
     setPhase("committing");
     setPct(0);
     setError("");
+    setErrorRaw("");
     try {
       const res = await commitParsedBacklinks(projectId, parsed, (p, m) => {
         setPct(p);
@@ -259,8 +273,7 @@ export function ImportBacklinksDialog({
       setSummary(res);
       setPhase("summary");
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-      setPhase("error");
+      fail("The import didn't finish. Try again.", e);
     }
   }
 
@@ -275,7 +288,7 @@ export function ImportBacklinksDialog({
   const [pasteOpen, setPasteOpen] = React.useState(false);
   const [pasteText, setPasteText] = React.useState("");
   const [pasteBusy, setPasteBusy] = React.useState(false);
-  const [pasteResult, setPasteResult] = React.useState<string | null>(null);
+  const [pasteResult, setPasteResult] = React.useState<{ tone: "good" | "bad"; text: string; raw?: string } | null>(null);
   /**
    * The page these links point at.
    *
@@ -306,10 +319,10 @@ export function ImportBacklinksDialog({
       if (mapped) bits.push(`${mapped} mapped to a page`);
       if (r.alreadyPresent) bits.push(`${r.alreadyPresent} already there`);
       if (rejected.length) bits.push(`${rejected.length} not a URL`);
-      setPasteResult(`${bits.join(" · ")} — reconciled into ${r.links} links across ${r.domains} domains.`);
+      setPasteResult({ tone: "good", text: `${bits.join(" · ")}. That makes ${fmtInt(r.links)} links across ${fmtInt(r.domains)} sites.` });
       setPasteText("");
     } catch (e) {
-      setPasteResult(e instanceof Error ? e.message : String(e));
+      setPasteResult({ tone: "bad", text: "Couldn't add those links. Check them and try again.", raw: e instanceof Error ? e.message : String(e) });
     } finally {
       setPasteBusy(false);
     }
@@ -321,79 +334,80 @@ export function ImportBacklinksDialog({
         <DialogHeader>
           <DialogTitle>Import backlinks</DialogTitle>
           <DialogDescription>
-            Drop your GSC, Ahrefs, and Semrush link exports. We auto-detect each report and reconcile
-            them across tools.
+            Drop your Search Console, Ahrefs and Semrush link exports. We spot each report and combine them across tools.
           </DialogDescription>
         </DialogHeader>
 
         {phase === "idle" && (
-          <div className="rounded-lg border bg-card p-3">
-            <div className="flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <div className="text-sm font-medium">Or paste a list of links</div>
-                <p className="text-xs text-muted-foreground">
-                  For URLs Search Console counted but did not export, and for links built too recently for any
-                  tool to have indexed them.
-                </p>
-              </div>
+          <Section
+            title="Or paste a list of links"
+            description="For links Search Console counted but did not export, and links built too recently for any tool to have found."
+            actions={
               <Button variant="outline" size="sm" onClick={() => setPasteOpen((v) => !v)}>
                 {pasteOpen ? "Hide" : "Paste links"}
               </Button>
-            </div>
+            }
+          >
             {pasteOpen && (
-              <div className="mt-3 space-y-2">
-                <textarea
-                  value={pasteText}
-                  onChange={(e) => setPasteText(e.target.value)}
-                  rows={5}
-                  placeholder={
-                    "One link per line. Add the page it points at after a comma:\n" +
-                    "https://forum.example.com/thread/99, https://yoursite.com/ceramic-coating\n" +
-                    "https://somesite.com/profile/you"
-                  }
-                  className="w-full rounded-md border bg-background p-2 font-mono text-xs"
-                />
+              <div className="space-y-3">
+                <Field label="Links" help="One link per line. To say which page of yours a link points at, add it after a comma.">
+                  <Textarea
+                    value={pasteText}
+                    onChange={(e) => setPasteText(e.target.value)}
+                    rows={5}
+                    className="font-mono text-xs"
+                    placeholder={
+                      "https://forum.example.com/thread/99, https://yoursite.com/ceramic-coating\n" +
+                      "https://somesite.com/profile/you"
+                    }
+                  />
+                </Field>
 
                 {/* The page a line with no target of its own falls back to. */}
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs text-muted-foreground">Points at</span>
-                  <input
+                <Field label="Points at" help="The page of yours that lines with no page of their own point at. Leave it empty to group them by site only.">
+                  <Input
                     list="ranklens-service-pages"
                     value={defaultTarget}
                     onChange={(e) => setDefaultTarget(e.target.value)}
-                    placeholder="(no page — grouped by domain only)"
-                    className="h-8 min-w-[18rem] flex-1 rounded-md border bg-background px-2 text-xs outline-none focus:ring-1 focus:ring-ring"
+                    placeholder="https://yoursite.com/ceramic-coating"
                   />
-                  <datalist id="ranklens-service-pages">
-                    {services
-                      .filter((sv) => sv.url)
-                      .map((sv) => (
-                        <option key={sv.id} value={sv.url}>
-                          {sv.name}
-                        </option>
-                      ))}
-                  </datalist>
-                </div>
+                </Field>
+                <datalist id="ranklens-service-pages">
+                  {services
+                    .filter((sv) => sv.url)
+                    .map((sv) => (
+                      <option key={sv.id} value={sv.url}>
+                        {sv.name}
+                      </option>
+                    ))}
+                </datalist>
 
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-xs text-muted-foreground">
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+                  <span className="min-w-0 text-xs text-muted-foreground">
                     {preview.pairs.length > 0
-                      ? `${preview.pairs.length} link${preview.pairs.length === 1 ? "" : "s"} recognised · ${preview.pairs.filter((x) => x.target).length} mapped to a page${preview.rejected.length ? ` · ${preview.rejected.length} ignored (not a URL)` : ""}`
-                      : "Full URLs. A mapped link counts towards that page's link total."}
+                      ? `${fmtInt(preview.pairs.length)} link${preview.pairs.length === 1 ? "" : "s"} recognised · ${fmtInt(preview.pairs.filter((x) => x.target).length)} matched to a page${preview.rejected.length ? ` · ${fmtInt(preview.rejected.length)} ignored (not a URL)` : ""}`
+                      : "Full URLs. A link matched to a page counts towards that page's link total."}
                   </span>
-                  <Button size="sm" disabled={pasteBusy || preview.pairs.length === 0} onClick={() => void runPaste()}>
+                  <Button disabled={pasteBusy || preview.pairs.length === 0} onClick={() => void runPaste()}>
                     {pasteBusy ? "Adding…" : `Add ${preview.pairs.length || ""} link${preview.pairs.length === 1 ? "" : "s"}`}
                   </Button>
                 </div>
-                {pasteResult && <p className="text-xs text-emerald-700">{pasteResult}</p>}
+                {pasteResult && (
+                  <Note tone={pasteResult.tone}>
+                    <span title={pasteResult.raw}>{pasteResult.text}</span>
+                  </Note>
+                )}
               </div>
             )}
-          </div>
+          </Section>
         )}
 
-        {/* Dropzone (idle) */}
+        {/* Dropzone (idle): a button for the keyboard too. */}
         {phase === "idle" && (
           <div
+            role="button"
+            tabIndex={0}
+            aria-label="Choose backlink export files"
             onDragOver={(e) => {
               e.preventDefault();
               setDragging(true);
@@ -405,8 +419,14 @@ export function ImportBacklinksDialog({
               void pickFiles(e.dataTransfer.files);
             }}
             onClick={() => fileInput.current?.click()}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                fileInput.current?.click();
+              }
+            }}
             className={cn(
-              "flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed bg-card/50 px-6 py-10 text-center transition-colors",
+              "flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed bg-card/50 px-6 py-10 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               dragging ? "border-primary bg-accent" : "hover:border-primary/50",
             )}
           >
@@ -419,26 +439,26 @@ export function ImportBacklinksDialog({
               onChange={(e) => void pickFiles(e.target.files)}
             />
             <div className="flex h-12 w-12 items-center justify-center rounded-full bg-accent text-primary">
-              <Upload className="h-6 w-6" />
+              <Upload className="h-6 w-6" aria-hidden />
             </div>
             <h3 className="mt-4 text-base font-semibold">Drop backlink exports here</h3>
             <p className="mt-1 max-w-md text-sm text-muted-foreground">
-              CSV, Excel, or ZIP from Google Search Console, Ahrefs, or Semrush. Import several at once.
+              CSV, Excel or ZIP from Google Search Console, Ahrefs or Semrush. You can import several at once.
             </p>
             <div className="mt-4 flex items-center gap-4 text-xs text-muted-foreground">
-              <span className="flex items-center gap-1"><FileText className="h-3.5 w-3.5" /> .csv</span>
-              <span className="flex items-center gap-1"><FileSpreadsheet className="h-3.5 w-3.5" /> .xlsx</span>
-              <span className="flex items-center gap-1"><FileArchive className="h-3.5 w-3.5" /> .zip</span>
+              <span className="flex items-center gap-1"><FileText className="h-3.5 w-3.5" aria-hidden /> .csv</span>
+              <span className="flex items-center gap-1"><FileSpreadsheet className="h-3.5 w-3.5" aria-hidden /> .xlsx</span>
+              <span className="flex items-center gap-1"><FileArchive className="h-3.5 w-3.5" aria-hidden /> .zip</span>
             </div>
           </div>
         )}
 
         {/* Progress (parsing / committing) */}
         {busy && (
-          <div className="rounded-xl border bg-card p-5 shadow-soft">
+          <div className="rounded-xl border bg-card p-4 shadow-soft">
             <div className="mb-2 flex items-center justify-between text-sm">
               <span className="font-medium">{phase === "parsing" ? "Detecting…" : "Importing…"}</span>
-              <span className="text-muted-foreground">{pct}%</span>
+              <span className="tabular-nums text-muted-foreground">{pct}%</span>
             </div>
             <Progress value={pct} />
             <p className="mt-2 text-xs text-muted-foreground">{progressMsg}</p>
@@ -447,31 +467,32 @@ export function ImportBacklinksDialog({
 
         {/* Detection review */}
         {phase === "review" && parsed && (
-          <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-card p-3 text-sm">
-            <label htmlFor="bl-owner" className="font-medium">
-              Whose links are these?
-            </label>
-            <select id="bl-owner" value={owner} onChange={(e) => setOwner(e.target.value)} className="h-8 min-w-0 max-w-full rounded-md border bg-background px-2 text-sm">
-              <option value="client">This client{project ? ` (${projectDomain(project) ?? project.name})` : ""}</option>
-              {(project?.competitorDomains ?? []).map((d) => (
-                <option key={d} value={d}>
-                  Competitor: {d}
-                </option>
-              ))}
-              <option value="__other__">Another competitor…</option>
-            </select>
+          <div className="space-y-3">
+            <Field label="Whose links are these?">
+              <Select value={owner} onChange={(e) => setOwner(e.target.value)} className="w-full">
+                <option value="client">This client{project ? ` (${projectDomain(project) ?? project.name})` : ""}</option>
+                {(project?.competitorDomains ?? []).map((d) => (
+                  <option key={d} value={d}>
+                    Competitor: {d}
+                  </option>
+                ))}
+                <option value="__other__">Another competitor…</option>
+              </Select>
+            </Field>
             {owner === "__other__" && (
-              <input value={ownerOther} onChange={(e) => setOwnerOther(e.target.value)} placeholder="their domain, e.g. rival.com" className="h-8 min-w-0 flex-1 rounded-md border bg-background px-2 text-sm" aria-label="Competitor domain" />
+              <Field label="Competitor's website">
+                <Input value={ownerOther} onChange={(e) => setOwnerOther(e.target.value)} placeholder="rival.com" />
+              </Field>
             )}
             {competitorDomain && (
-              <p className="w-full text-xs text-muted-foreground">
-                Kept apart from this client's own links, for comparing (Backlinks → Compare). Search Console exports can't describe a competitor and are skipped.
+              <p className="text-xs text-muted-foreground">
+                Kept apart from this client's own links, for comparing (Backlinks, then Compare). Search Console exports can't describe a competitor and are skipped.
               </p>
             )}
           </div>
         )}
         {phase === "review" && parsed && (
-          <div className="max-h-[60vh] space-y-2 overflow-y-auto">
+          <div className="space-y-2">
             {parsed.files.map((f, i) => {
               const cap = f.reportType ? capBadge(f.reportType) : null;
               const unrecognized = f.tool === null;
@@ -479,49 +500,47 @@ export function ImportBacklinksDialog({
               const mappable =
                 unrecognized && !wrongType && !!f.headers && f.headers.length > 0 && !!f.sampleRows;
               const mapped = !unrecognized && manualMappings[f.fileName] !== undefined;
+              const reportLabel = REPORT_OPTIONS.find((r) => r.value === f.reportType)?.label ?? "Backlinks report";
+              // One status chip a file, the most important one.
+              const chip = wrongType ? (
+                <Chip variant="neutral">Not backlinks</Chip>
+              ) : unrecognized ? (
+                <Chip variant="warning">Unrecognized</Chip>
+              ) : f.truncated ? (
+                <Chip variant="warning">Truncated</Chip>
+              ) : mapped ? (
+                <Chip variant="good">Mapped</Chip>
+              ) : null;
               return (
                 <div key={`${f.fileName}-${i}`} className="rounded-lg border bg-card text-sm shadow-soft">
-                  <div className="flex items-center justify-between gap-3 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3 p-3">
                     <div className="flex min-w-0 items-center gap-2">
                       {unrecognized ? (
-                        <AlertCircle className="h-4 w-4 shrink-0 text-amber-500" />
+                        <AlertCircle className="h-4 w-4 shrink-0 text-warning" aria-hidden />
                       ) : (
-                        <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" />
+                        <CheckCircle2 className="h-4 w-4 shrink-0 text-good" aria-hidden />
                       )}
                       <div className="min-w-0">
-                        <div className="truncate font-medium">{f.fileName}</div>
-                        <div className="text-xs text-muted-foreground">
+                        <div className="truncate font-medium" title={f.fileName}>{f.fileName}</div>
+                        <div className="text-xs text-muted-foreground" title={f.parseNote ?? cap?.tooltip}>
                           {wrongType === "gsc-performance"
-                            ? "GSC Search-performance export — not a backlinks file"
+                            ? "A Search Console performance export, not a backlinks file"
                             : f.parseNote
-                              ? `couldn't read: ${f.parseNote}`
+                              ? "Couldn't read this file"
                               : unrecognized
-                                ? "unrecognized format"
-                                : `${TOOL_SHORT[f.tool!]} · ${f.reportType} — ${fmtInt(f.rowCount)} rows`}
+                                ? "We don't recognise this format"
+                                : `${reportLabel} · ${fmtInt(f.rowCount)} rows${cap ? ` · ${cap.label}` : ""}`}
                         </div>
                       </div>
                     </div>
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      {mapped && <Badge variant="success">mapped</Badge>}
-                      {wrongType ? (
-                        <Badge variant="muted">not backlinks</Badge>
-                      ) : (
-                        unrecognized && <Badge variant="warning">unrecognized</Badge>
-                      )}
-                      {f.truncated && <Badge variant="warning">truncated</Badge>}
-                      {cap && (
-                        <Badge variant="muted" title={cap.tooltip}>
-                          {cap.label}
-                        </Badge>
-                      )}
-                    </div>
+                    {chip}
                   </div>
                   {wrongType === "gsc-performance" && (
                     <div className="border-t px-3 py-2 text-xs text-muted-foreground">
-                      This is a Search Console <strong>Performance-on-Search</strong> export (queries, pages,
-                      clicks &amp; impressions) — it contains no backlinks. Import it under{" "}
-                      <strong>Keywords / Pages</strong> instead. For GSC backlinks, use Search Console →{" "}
-                      <strong>Links</strong> → export (Top linking sites / Latest links).
+                      This is a Search Console <strong>Performance on Search</strong> export (queries, pages,
+                      clicks and impressions). It has no backlinks. Import it under{" "}
+                      <strong>Keywords / Pages</strong> instead. For Search Console backlinks, use Search Console →{" "}
+                      <strong>Links</strong> → export (Top linking sites or Latest links).
                     </div>
                   )}
                   {mappable && (
@@ -537,13 +556,13 @@ export function ImportBacklinksDialog({
             {recognized.length === 0 &&
               (parsed.files.some((f) => f.notBacklinks) ? (
                 <p className="text-sm text-muted-foreground">
-                  These look like Search Console performance exports, not backlink files — nothing to import
-                  here. Import them under Keywords / Pages, or drop a backlinks export (Ahrefs / Semrush
-                  “Backlinks”, or GSC “Links”).
+                  These look like Search Console performance exports, not backlink files, so there is nothing to import
+                  here. Import them under Keywords / Pages, or drop a backlinks export (Ahrefs or Semrush
+                  “Backlinks”, or Search Console “Links”).
                 </p>
               ) : (
                 <p className="text-sm text-muted-foreground">
-                  None of these files were auto-recognized. Use “Map columns” on a file below to import it, or
+                  We didn't recognise any of these files. Use “Choose columns” on a file below to import it, or
                   cancel.
                 </p>
               ))}
@@ -552,51 +571,40 @@ export function ImportBacklinksDialog({
 
         {/* Summary */}
         {phase === "summary" && compResult && (
-          <div className="flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800">
-            <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0" />
-            <div className="min-w-0">
-              <p className="font-medium">Saved as {compResult.competitor}'s links</p>
-              <p className="text-emerald-700">
-                {fmtInt(compResult.rows)} rows from {compResult.files} file{compResult.files === 1 ? "" : "s"}. This client's own backlinks are unchanged.
-                {compResult.skipped.length ? ` Skipped (not a competitor export): ${compResult.skipped.join(", ")}.` : ""}
-              </p>
-            </div>
-          </div>
+          <Note tone="good">
+            <p className="font-medium">Saved as {compResult.competitor}'s links</p>
+            <p>
+              {fmtInt(compResult.rows)} rows from {compResult.files} file{compResult.files === 1 ? "" : "s"}. This client's own backlinks are unchanged.
+              {compResult.skipped.length ? ` Skipped (not a competitor export): ${compResult.skipped.join(", ")}.` : ""}
+            </p>
+          </Note>
         )}
         {phase === "summary" && summary && (
           <div className="space-y-3">
-            <div className="flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800">
-              <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0" />
-              <div>
-                <p className="font-medium">Import complete</p>
-                <p className="text-emerald-700">
-                  {fmtInt(summary.totalRows)} rows · {fmtInt(summary.uniqueLinks)} unique links ·{" "}
-                  {fmtInt(summary.refDomains)} referring domains · {fmtInt(summary.matchedMultiTool)} matched
-                  across 2+ tools
-                </p>
-              </div>
-            </div>
+            <Note tone="good">
+              <p className="font-medium">Import complete</p>
+              <p>
+                {fmtInt(summary.totalRows)} rows · {fmtInt(summary.uniqueLinks)} unique links ·{" "}
+                {fmtInt(summary.refDomains)} referring sites · {fmtInt(summary.matchedMultiTool)} found by 2 or more tools
+              </p>
+            </Note>
             {summary.warnings.length > 0 && (
-              <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
-                <ul className="list-disc space-y-0.5 pl-4">
+              <Note tone="warning">
+                <ul className="list-disc space-y-0.5 pl-4 text-xs">
                   {summary.warnings.map((w, i) => (
                     <li key={i}>{w}</li>
                   ))}
                 </ul>
-              </div>
+              </Note>
             )}
           </div>
         )}
 
         {/* Error banner */}
         {phase === "error" && (
-          <div className="flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
-            <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
-            <div>
-              <p className="font-medium">Import problem</p>
-              <p className="text-red-700">{error}</p>
-            </div>
-          </div>
+          <Note tone="bad">
+            <span title={errorRaw || undefined}>{error || "The import didn't finish. Try again."}</span>
+          </Note>
         )}
 
         <DialogFooter>
@@ -617,7 +625,7 @@ export function ImportBacklinksDialog({
                 onOpenChange(false);
               }}
             >
-              {compResult ? "Done" : "View reconciliation"}
+              {compResult ? "Done" : "View links"}
             </Button>
           )}
           {phase === "error" && (
@@ -633,65 +641,10 @@ export function ImportBacklinksDialog({
 
 // --- Manual column mapping (unrecognized files) -----------------------------
 
-/** Small styled Radix Select wrapper (matches the app's inline selects). */
-function PickSelect({
-  value,
-  onValueChange,
-  placeholder,
-  className,
-  children,
-}: {
-  value: string;
-  onValueChange: (v: string) => void;
-  placeholder: string;
-  className?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <Select.Root value={value || undefined} onValueChange={onValueChange}>
-      <Select.Trigger
-        className={cn(
-          "inline-flex items-center justify-between gap-1 rounded-md border border-input bg-card px-2 py-1 text-xs outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring",
-          className,
-        )}
-      >
-        <Select.Value placeholder={placeholder} />
-        <Select.Icon>
-          <ChevronDown className="h-3 w-3 opacity-60" />
-        </Select.Icon>
-      </Select.Trigger>
-      <Select.Portal>
-        <Select.Content
-          position="popper"
-          sideOffset={4}
-          className="z-[60] max-h-64 overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-md"
-        >
-          <Select.Viewport className="p-1">{children}</Select.Viewport>
-        </Select.Content>
-      </Select.Portal>
-    </Select.Root>
-  );
-}
-
-function PickItem({ value, label }: { value: string; label: string }) {
-  return (
-    <Select.Item
-      value={value}
-      className="relative flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 pr-7 text-xs outline-none data-[highlighted]:bg-accent"
-    >
-      <Select.ItemText>{label}</Select.ItemText>
-      <Select.ItemIndicator className="absolute right-2">
-        <Check className="h-3 w-3 text-primary" />
-      </Select.ItemIndicator>
-    </Select.Item>
-  );
-}
-
 /**
- * Expander shown under an unrecognized file: pick a report type, map each column
- * to a logical field (pre-filled from a best-guess header match), then Apply to
- * re-parse the file with the mapping. Requires a source URL/domain (+ target for
- * link reports) before it can be applied.
+ * Expander shown under an unrecognized file: pick a report type, then say what each column is (pre-filled from a best-guess header
+ * match), then Apply to re-parse the file with the choice. Requires a source URL/domain (+ target for link reports) before it can be
+ * applied. One list, column by column, with a few sample values under each name: nothing scrolls sideways.
  */
 function ColumnMapper({
   file,
@@ -724,70 +677,61 @@ function ColumnMapper({
 
   return (
     <div className="border-t">
-      <button
-        type="button"
-        onClick={() => setOpen((o) => !o)}
-        className="flex w-full items-center gap-1.5 px-3 py-2 text-xs font-medium text-primary hover:bg-accent/50"
-      >
-        <Wand2 className="h-3.5 w-3.5" />
-        {open ? "Hide column mapping" : "Map columns"}
-      </button>
+      <Button type="button" variant="ghost" size="sm" className="w-full justify-start rounded-none text-primary" onClick={() => setOpen((o) => !o)}>
+        <Wand2 aria-hidden />
+        {open ? "Hide column choices" : "Choose columns"}
+      </Button>
       {open && (
         <div className="space-y-3 border-t p-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-medium text-muted-foreground">Report type</span>
-            <PickSelect
-              value={reportType}
-              onValueChange={(v) => setReportType(v as BacklinkReportType)}
-              placeholder="Choose report…"
-              className="min-w-56"
-            >
+          <Field label="Report type">
+            <Select value={reportType} onChange={(e) => setReportType(e.target.value as BacklinkReportType | "")} className="w-full">
+              <option value="">Choose a report…</option>
               {REPORT_OPTIONS.map((r) => (
-                <PickItem key={r.value} value={r.value} label={r.label} />
+                <option key={r.value} value={r.value}>
+                  {r.label}
+                </option>
               ))}
-            </PickSelect>
-          </div>
+            </Select>
+          </Field>
 
-          <div className="overflow-x-auto rounded-md border">
-            <table className="border-collapse text-left text-xs">
-              <thead>
-                <tr className="border-b bg-muted/40">
-                  {headers.map((h, i) => (
-                    <th key={i} className="min-w-40 p-2 align-top font-normal">
-                      <div className="mb-1 max-w-48 truncate font-medium" title={h}>
-                        {h || `Column ${i + 1}`}
-                      </div>
-                      <PickSelect
-                        value={fieldByCol[i] || IGNORE}
-                        onValueChange={(v) => setCol(i, v)}
-                        placeholder="Ignore"
-                        className="w-full"
-                      >
-                        <PickItem value={IGNORE} label="Ignore" />
-                        {FIELD_OPTIONS.map((f) => (
-                          <PickItem key={f.value} value={f.value} label={f.label} />
-                        ))}
-                      </PickSelect>
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {sample.map((row, ri) => (
-                  <tr key={ri} className="border-b last:border-0">
-                    {headers.map((_, ci) => (
-                      <td key={ci} className="max-w-48 truncate p-2 text-muted-foreground" title={row[ci] ?? ""}>
-                        {row[ci] ?? ""}
-                      </td>
+          <ul className="divide-y rounded-md border">
+            {headers.map((h, i) => {
+              const examples = sample
+                .map((row) => row[i] ?? "")
+                .filter(Boolean)
+                .slice(0, 3)
+                .join(" · ");
+              return (
+                <li key={i} className="grid gap-2 p-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,14rem)] sm:items-center">
+                  <div className="min-w-0">
+                    <div className="truncate text-sm font-medium" title={h}>
+                      {h || `Column ${i + 1}`}
+                    </div>
+                    <div className="truncate text-xs text-muted-foreground" title={examples}>
+                      {examples || "No sample values"}
+                    </div>
+                  </div>
+                  <Select
+                    size="sm"
+                    aria-label={`What is “${h || `column ${i + 1}`}”?`}
+                    value={fieldByCol[i] || IGNORE}
+                    onChange={(e) => setCol(i, e.target.value)}
+                    className="w-full"
+                  >
+                    <option value={IGNORE}>Ignore</option>
+                    {FIELD_OPTIONS.map((f) => (
+                      <option key={f.value} value={f.value}>
+                        {f.label}
+                      </option>
                     ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                  </Select>
+                </li>
+              );
+            })}
+          </ul>
 
-          <div className="flex items-center justify-between gap-3">
-            <p className="text-xs text-muted-foreground">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="min-w-0 text-xs text-muted-foreground">
               {report
                 ? valid
                   ? "Ready to import this file."
@@ -801,7 +745,7 @@ function ColumnMapper({
                 if (report) onApply({ tool: report.tool, reportType: report.value, columns });
               }}
             >
-              {busy ? "Applying…" : "Apply mapping"}
+              {busy ? "Applying…" : "Apply choices"}
             </Button>
           </div>
         </div>

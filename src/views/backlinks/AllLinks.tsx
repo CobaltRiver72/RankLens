@@ -4,19 +4,32 @@
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
-import { ShieldCheck, Loader2, CheckCircle2, AlertCircle, FileText, Filter, Link2, Globe, Download } from "lucide-react";
+import { ShieldCheck, Loader2, Filter, Link2, Download } from "lucide-react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "@/lib/db";
 import type { LinkEntity } from "@/lib/backlinks/types";
 import { fillMetricGaps, indexMetricRows } from "@/lib/metricsCache";
-import { useBacklinkImports, useLinkEntities, useDomainEntities } from "@/lib/useBacklinks";
+import { useBacklinkImports, useDomainEntities } from "@/lib/useBacklinks";
 import { verdictMap } from "@/lib/backlinks/verdict";
 import { domainFlagMap, isQuarantined } from "@/lib/backlinks/quarantine";
 import { useAppState } from "@/store/appState";
 import { DataTable } from "@/components/DataTable";
 import { EmptyState } from "@/components/EmptyState";
+import { VerdictButton } from "@/components/VerdictButton";
 import { Button } from "@/components/ui/button";
+import { CheckRow } from "@/components/ui/field";
+import { ConfirmCost } from "@/components/ui/confirm-cost";
+import { Note } from "@/components/ui/note";
+import { PhoneCards } from "@/components/ui/phone-cards";
 import { Progress } from "@/components/ui/progress";
+import { Segmented } from "@/components/ui/segmented";
+import { TableFrame } from "@/components/ui/table-frame";
+import { SearchInput, Toolbar } from "@/components/ui/toolbar";
+import { TABLE_MEDIA } from "@/lib/ui/sizes";
+import { fmtMoney } from "@/lib/ui/format";
+import { useMediaQuery } from "@/lib/useMediaQuery";
+import { fmtInt } from "@/lib/utils";
+import { rankStrings } from "@/lib/engine/search";
 import { checkCompanion, collectPaidResults, estimateVerify, verifyLinks } from "@/lib/backlinks/verify";
 import type { VerifyEstimate } from "@/lib/backlinks/verify";
 import { isEditableLink } from "@/lib/backlinks/linkType";
@@ -27,7 +40,9 @@ import { assertViewParity } from "@/lib/filters/parity";
 import { BACKLINK_PRESETS } from "./presets";
 import { useTableFilters } from "@/lib/filters/useTableFilters";
 import { FilterChipRow, FilterControls, type FilterUi } from "@/components/filters/FilterBar";
+import { ClassificationBadge } from "./badges";
 import { DetailSheet } from "./DetailSheet";
+import { QueueButton } from "./QueueButton";
 import { VerifySettings } from "./VerifySettings";
 
 /** Score a link as the representative for its domain: editable first, then DR,
@@ -55,27 +70,29 @@ const COLLAPSE_BY_PAGE = {
 };
 
 type LinkGrouping = "none" | "page" | "domain";
-// Icon-only: the three spelled-out labels cost ~155px of the one toolbar line,
-// which is a table row's worth of vertical space once the row wraps. The title
-// carries the full meaning, and the icons are the same vocabulary used elsewhere
-// (link / page / globe).
-const GROUPINGS: Array<{ value: LinkGrouping; label: string; title: string; Icon: typeof Link2 }> = [
-  { value: "none", label: "Every link", title: "Every link: one row per referring page → target page (a backlink)", Icon: Link2 },
-  { value: "page", label: "One per page", title: "One per page: collapse to one row per referring page", Icon: FileText },
-  { value: "domain", label: "One per domain", title: "One per domain: collapse to one representative link per referring domain", Icon: Globe },
+const GROUPINGS: Array<{ value: LinkGrouping; label: string; title: string }> = [
+  { value: "none", label: "Every link", title: "Every link: one row per referring page → target page (a backlink)" },
+  { value: "page", label: "One per page", title: "One per page: collapse to one row per referring page" },
+  { value: "domain", label: "One per domain", title: "One per domain: collapse to one representative link per referring domain" },
 ];
+
+/** The words for the checker being out of reach, kept in one place: what is wrong, and what to do. */
+const CHECKER_DOWN = "The checker isn't running. Start it, then try again.";
 
 /** Stable searchText (module-level: an inline lambda re-created per render
  *  defeated DataTable's search memo and re-ranked every row on each keystroke). */
 const linkSearchText = (e: LinkEntity) => `${e.displayUrl} ${e.anchor ?? ""}`;
 const linkRowId = (e: LinkEntity) => e.id;
 
+const NO_LINKS: LinkEntity[] = [];
+const CARDS_PAGE = 40;
+
 type VerifyPhase = "idle" | "checking" | "confirm" | "running" | "done" | "error";
 
 /**
  * Unobtrusive bar offering index verification for crawler-only links (found by
  * Ahrefs/Semrush but absent from GSC, and followed). Flow: probe the companion
- * → estimate scope + cost → confirm → run. verifyLinks() writes VerificationResult
+ * → estimate scope + cost (free) → confirm with the price on the button → run. verifyLinks() writes VerificationResult
  * rows and recomputes buckets, so the table re-renders reactively on completion.
  * Companion-absent is handled gracefully by pointing the user at Verify settings.
  */
@@ -90,7 +107,9 @@ function CrawlerVerifyBar({ projectId, entities }: { projectId: string; entities
   const [pct, setPct] = React.useState(0);
   const [msg, setMsg] = React.useState("");
   const [result, setResult] = React.useState<{ checked: number; errors: number; firstError?: string } | null>(null);
+  // What went wrong in plain words, and the tool's own text (kept for the hover).
   const [error, setError] = React.useState("");
+  const [errorRaw, setErrorRaw] = React.useState("");
   const [settingsOpen, setSettingsOpen] = React.useState(false);
 
   // Pages in the list now that the estimate on screen never looked at: an
@@ -109,27 +128,29 @@ function CrawlerVerifyBar({ projectId, entities }: { projectId: string; entities
   // Nothing to verify and nothing to report — render nothing.
   if (entities.length === 0 && phase === "idle") return null;
 
+  function fail(plain: string, raw?: unknown) {
+    setError(plain);
+    setErrorRaw(raw == null ? "" : raw instanceof Error ? raw.message : String(raw));
+    setPhase("error");
+  }
+
   async function onStart() {
     setPhase("checking");
     setError("");
+    setErrorRaw("");
     setResult(null);
     setForce(false);
     const status = await checkCompanion();
     if (!status.available) {
-      setError(status.error ?? "Companion unavailable.");
-      setPhase("error");
+      fail(CHECKER_DOWN, status.error);
       return;
     }
     if (!status.hasToken) {
-      setError(
-        "No companion token yet — the companion prints one when it starts. Open Verify settings and paste it.",
-      );
-      setPhase("error");
+      fail("The checker needs its key. Open Verify settings and paste the key it prints when it starts.");
       return;
     }
     if (status.tokenValid === false) {
-      setError("Companion is running but the token is wrong — open Verify settings and paste the token from the companion's terminal output.");
-      setPhase("error");
+      fail("The checker's key doesn't match. Open Verify settings and paste the key from the checker's terminal.");
       return;
     }
     try {
@@ -137,8 +158,7 @@ function CrawlerVerifyBar({ projectId, entities }: { projectId: string; entities
       setEstimate(est);
       setPhase("confirm");
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-      setPhase("error");
+      fail("Couldn't work out the price. Try again.", e);
     }
   }
 
@@ -155,27 +175,26 @@ function CrawlerVerifyBar({ projectId, entities }: { projectId: string; entities
   async function onCollect() {
     setPhase("running");
     setPct(0);
-    setMsg("Collecting already-paid results…");
+    setMsg("Collecting results you already paid for…");
     setError("");
+    setErrorRaw("");
     try {
       const res = await collectPaidResults(projectId, entities, (p, m) => {
         setPct(p);
         setMsg(m);
       });
       if (res.applied === 0) {
-        setError(
+        fail(
           res.collected === 0
-            ? "Nothing waiting at DataForSEO — every completed task has already been collected. (Results stay collectable for 3 days after a task finishes.)"
-            : `Found ${res.collected} completed task(s), but none matched a link in this project.`,
+            ? "Nothing is waiting at DataForSEO: every finished check has already been collected. Results can be collected for 3 days after a check finishes."
+            : `Found ${res.collected} finished check${res.collected === 1 ? "" : "s"}, but none matched a link for this client.`,
         );
-        setPhase("error");
         return;
       }
       setResult({ checked: res.applied, errors: 0 });
       setPhase("done");
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-      setPhase("error");
+      fail("Couldn't collect the results. Try again.", e);
     }
   }
 
@@ -199,137 +218,139 @@ function CrawlerVerifyBar({ projectId, entities }: { projectId: string; entities
       setResult(res);
       setPhase("done");
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-      setPhase("error");
+      fail("The check didn't finish. Try again.", e);
     }
   }
 
-  return (
-    <div className="rounded-lg border bg-card px-3 py-2 text-sm shadow-soft">
-      {/* Idle / checking — offer the action */}
-      {(phase === "idle" || phase === "checking") && (
-        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-          <span className="min-w-0 truncate text-muted-foreground">
-            {entities.length} crawler-only link{entities.length === 1 ? "" : "s"} not yet checked against Google
-            {uniquePageCount !== entities.length
-              ? ` · ${uniquePageCount} unique page${uniquePageCount === 1 ? "" : "s"} (billed once per page, never per link)`
-              : ""}
-            .
-          </span>
-          <div className="flex flex-wrap items-center gap-2">
+  // Idle / checking — offer the action. The price comes from a free look first ("See the price"); the paid button carries it.
+  if (phase === "idle" || phase === "checking") {
+    return (
+      <Note
+        tone="neutral"
+        actions={
+          <>
             <Button
               variant="ghost"
               size="sm"
               onClick={() => void onCollect()}
               disabled={busy}
-              title="Free — DataForSEO bills when a task is posted, not when its results are read. Recovers checks that were paid for but never landed (timeout, refresh, lost connection)."
+              title="Free. DataForSEO bills when a check is started, not when its results are read. This recovers checks that were paid for but never landed (a timeout, a refresh, a lost connection)."
             >
-              <Download className="h-4 w-4" /> Collect paid results (free)
+              <Download /> Collect paid results · free
             </Button>
-            <Button variant="outline" size="sm" onClick={onStart} disabled={busy}>
-              {phase === "checking" ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <ShieldCheck className="h-4 w-4" />
-              )}
-              {phase === "checking" ? "Checking companion…" : "Verify indexation"}
+            <Button variant="outline" size="sm" onClick={() => void onStart()} disabled={busy}>
+              {phase === "checking" ? <Loader2 className="animate-spin" /> : <ShieldCheck />}
+              {phase === "checking" ? "Checking…" : "See the price"}
             </Button>
-          </div>
-        </div>
-      )}
+          </>
+        }
+      >
+        {fmtInt(entities.length)} link{entities.length === 1 ? "" : "s"} found by other tools but not in Search Console, and not yet checked against Google
+        {uniquePageCount !== entities.length ? ` · ${fmtInt(uniquePageCount)} unique page${uniquePageCount === 1 ? "" : "s"} (you pay once per page, never per link)` : ""}.
+      </Note>
+    );
+  }
 
-      {/* Confirm — show scope + cost; verified pages are cached (30 days) and
-          skipped unless the user explicitly opts into a re-check. */}
-      {phase === "confirm" && estimate && (
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between gap-3">
-            <span className="min-w-0 text-muted-foreground">
-              {estimate.toCheck} unique page{estimate.toCheck === 1 ? "" : "s"} to check · est $
-              {estimate.estUsd.toFixed(2)}
-              {estimate.cachedFresh > 0 ? ` · ${estimate.cachedFresh} already checked (skipped, saved)` : ""}
-            </span>
-            <div className="flex shrink-0 items-center gap-2">
+  // Confirm — scope and cost; verified pages are cached (30 days) and skipped unless the user opts into a re-check.
+  if (phase === "confirm" && estimate) {
+    const cost = `about ${fmtMoney(estimate.estUsd)}`;
+    return (
+      <div className="space-y-2">
+        <Note
+          tone="neutral"
+          actions={
+            <>
               <Button variant="ghost" size="sm" onClick={() => setPhase("idle")}>
                 Cancel
               </Button>
-              <Button size="sm" onClick={onRun} disabled={estimate.toCheck === 0 || !!estimate.running}>
-                <ShieldCheck className="h-4 w-4" /> Run check
-              </Button>
+              <ConfirmCost
+                label="Verify indexation"
+                cost={cost}
+                size="sm"
+                icon={<ShieldCheck />}
+                disabled={estimate.toCheck === 0 || !!estimate.running}
+                onConfirm={onRun}
+              />
+            </>
+          }
+        >
+          <div className="space-y-1.5">
+            <div>
+              {fmtInt(estimate.toCheck)} unique page{estimate.toCheck === 1 ? "" : "s"} to check · {cost}
+              {estimate.cachedFresh > 0 ? ` · ${fmtInt(estimate.cachedFresh)} already checked (skipped, saved)` : ""}
             </div>
-          </div>
-          <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
-            <input
-              type="checkbox"
+            <CheckRow
               checked={force}
-              onChange={(e) => void onToggleForce(e.target.checked)}
-              className="h-3.5 w-3.5 accent-primary"
+              onChange={(next) => void onToggleForce(next)}
+              label="Check pages that were already verified again (paid again; otherwise results are kept for 30 days)"
             />
-            Re-check pages that were already verified (paid again — results are otherwise cached for 30 days)
-          </label>
-          {estimate.running && (
-            <p className="text-xs text-amber-700">
-              An indexation check is already running for this client (here or in another tab). It keeps going in the
-              background and its results appear when it finishes — running another now would pay for the same pages twice.
-            </p>
-          )}
-          {arrivedSinceEstimate > 0 && (
-            <p className="text-xs text-amber-700">
-              {arrivedSinceEstimate} page{arrivedSinceEstimate === 1 ? "" : "s"} arrived after this estimate (an import
-              finished) and {arrivedSinceEstimate === 1 ? "isn't" : "aren't"} included — Run checks only what is shown above.{" "}
-              <button className="font-medium underline underline-offset-2" onClick={() => void onToggleForce(force)}>
-                Re-estimate
-              </button>
-            </p>
-          )}
-        </div>
-      )}
+          </div>
+        </Note>
+        {estimate.running && (
+          <Note tone="warning">
+            A check is already running for this client (here or in another tab). Its results appear when it finishes. Starting another now would pay for the same pages twice.
+          </Note>
+        )}
+        {arrivedSinceEstimate > 0 && (
+          <Note
+            tone="warning"
+            actions={
+              <Button variant="outline" size="sm" onClick={() => void onToggleForce(force)}>
+                Work out the price again
+              </Button>
+            }
+          >
+            {fmtInt(arrivedSinceEstimate)} page{arrivedSinceEstimate === 1 ? "" : "s"} arrived after this price was worked out (an import finished) and {arrivedSinceEstimate === 1 ? "isn't" : "aren't"} included. The check covers only the pages counted above.
+          </Note>
+        )}
+      </div>
+    );
+  }
 
-      {/* Running — progress */}
-      {phase === "running" && (
+  // Running — progress
+  if (phase === "running") {
+    return (
+      <Note tone="neutral">
         <div className="space-y-1.5">
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>{msg || "Verifying…"}</span>
-            <span>{pct}%</span>
+          <div className="flex items-center justify-between gap-3 text-xs">
+            <span className="min-w-0 truncate">{msg || "Checking…"}</span>
+            <span className="tabular-nums">{pct}%</span>
           </div>
           <Progress value={pct} />
         </div>
-      )}
+      </Note>
+    );
+  }
 
-      {/* Done — all-errors renders amber with the failure reason, not a false green */}
-      {phase === "done" && result && (
-        <div className="space-y-1">
-          <div className="flex items-center justify-between gap-3">
-            <span
-              className={`flex min-w-0 items-center gap-2 ${
-                result.errors > 0 && result.errors >= result.checked ? "text-amber-700" : "text-emerald-700"
-              }`}
-            >
-              <CheckCircle2 className="h-4 w-4 shrink-0" />
-              Checked {result.checked} page{result.checked === 1 ? "" : "s"}
-              {result.errors > 0 ? ` · ${result.errors} error${result.errors === 1 ? "" : "s"}` : ""}.
-            </span>
-            <Button variant="ghost" size="sm" onClick={() => setPhase("idle")}>
-              Done
-            </Button>
-          </div>
-          {result.errors > 0 && result.firstError && (
-            <p className="truncate text-xs text-muted-foreground" title={result.firstError}>
-              Why: {result.firstError}
-            </p>
-          )}
-        </div>
-      )}
+  // Done — all-errors is a warning with the failure reason on hover, not a false green
+  if (phase === "done" && result) {
+    const allFailed = result.errors > 0 && result.errors >= result.checked;
+    return (
+      <Note
+        tone={allFailed ? "warning" : "good"}
+        actions={
+          <Button variant="ghost" size="sm" onClick={() => setPhase("idle")}>
+            Done
+          </Button>
+        }
+      >
+        <span title={result.firstError}>
+          Checked {fmtInt(result.checked)} page{result.checked === 1 ? "" : "s"}
+          {result.errors > 0 ? ` · ${fmtInt(result.errors)} didn't finish` : ""}.
+        </span>
+      </Note>
+    );
+  }
 
-      {/* Error — companion unreachable or job failure */}
-      {phase === "error" && (
-        <div className="flex items-center justify-between gap-3">
-          <span className="flex min-w-0 items-start gap-2 text-muted-foreground">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
-            <span className="min-w-0">{error || "Verification failed."}</span>
-          </span>
-          <div className="flex shrink-0 items-center gap-2">
+  // Error — the checker is out of reach, or a job failed
+  return (
+    <>
+      <Note
+        tone="bad"
+        actions={
+          <>
             <Button variant="ghost" size="sm" onClick={() => void onCollect()} disabled={busy}>
-              <Download className="h-4 w-4" /> Collect paid results
+              <Download /> Collect paid results
             </Button>
             <Button variant="outline" size="sm" onClick={() => setSettingsOpen(true)}>
               Verify settings
@@ -337,12 +358,13 @@ function CrawlerVerifyBar({ projectId, entities }: { projectId: string; entities
             <Button variant="ghost" size="sm" onClick={() => setPhase("idle")}>
               Dismiss
             </Button>
-          </div>
-        </div>
-      )}
-
+          </>
+        }
+      >
+        <span title={errorRaw || undefined}>{error || "The check didn't finish. Try again."}</span>
+      </Note>
       <VerifySettings open={settingsOpen} onOpenChange={setSettingsOpen} />
-    </div>
+    </>
   );
 }
 
@@ -359,8 +381,13 @@ export function AllLinks({ projectId }: { projectId: string }) {
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = React.useState(false);
 
-  const rawAll = useLinkEntities(projectId);
+  // Read here (not through useLinkEntities) so "still loading" stays different from "no links": the table shows a skeleton, not an empty box.
+  const rawLive = useLiveQuery(() => db.linkEntity.where("projectId").equals(projectId).toArray(), [projectId]);
+  const rawAll = rawLive ?? NO_LINKS;
   const domains = useDomainEntities(projectId);
+  const wide = useMediaQuery(TABLE_MEDIA);
+  // Phone cards show this many links, then "Show more": they are not virtualised like the table.
+  const [cardLimit, setCardLimit] = React.useState(CARDS_PAGE);
 
   /** Live-queried so a check that just finished lands here without a reload. */
   const metricRows = useLiveQuery(() => db.domainMetricsResult.toArray(), []) ?? [];
@@ -589,7 +616,8 @@ export function AllLinks({ projectId }: { projectId: string }) {
   // DEV-only console handle so the filter model can be asserted against the real
   // row set — including assertViewParity(), which is the only thing that proves
   // the eleven translated Views return exactly what the old chips did.
-  if (import.meta.env.DEV) {
+  React.useEffect(() => {
+    if (!import.meta.env.DEV) return;
     (window as unknown as Record<string, unknown>).__rlFilters = {
       all,
       filtered: data,
@@ -600,103 +628,161 @@ export function AllLinks({ projectId }: { projectId: string }) {
       applyFilters,
       assertViewParity,
     };
-  }
+  }, [all, data, tf.state]);
+
+  // The rows as the table would draw them, for phone cards (the table does its own search and collapse): ranked by the search words,
+  // then one representative per page or domain, the way the table collapses.
+  const collapseBy = grouping === "domain" ? COLLAPSE_BY_DOMAIN : grouping === "page" ? COLLAPSE_BY_PAGE : null;
+  const shownRows = React.useMemo(() => {
+    let rows = data;
+    if (!wide && search.trim()) {
+      const ranked = rankStrings(search, data.map(linkSearchText));
+      rows = ranked.map((r) => data[r.index]);
+    }
+    if (!collapseBy) return rows;
+    const best = new Map<string, LinkEntity>();
+    for (const r of rows) {
+      const k = collapseBy.key(r);
+      const cur = best.get(k);
+      if (!cur || collapseBy.score(r) > collapseBy.score(cur)) best.set(k, r);
+    }
+    return rows.filter((r) => best.get(collapseBy.key(r)) === r);
+  }, [data, search, wide, collapseBy]);
 
   // Domain-only import: reports were domain-granularity (GSC Top linking sites /
   // Ahrefs Referring domains) so reconcile produced domains but no per-URL links.
   // Show a helpful panel instead of a bare empty table, and point at the Domains tab.
   const domainOnly = all.length === 0 && domains.length > 0;
 
+  const filterControls = (
+    // wrap, never scroll: the filter controls, then the row switch, as one toolbar that wraps as a whole.
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <FilterControls ui={filterUi} />
+      <Segmented size="default" label="Rows shown" options={GROUPINGS} value={grouping} onChange={setGrouping} />
+    </div>
+  );
+
   return (
-    <div className="flex h-full min-h-0 flex-col gap-3">
+    <div className="space-y-3">
       <CrawlerVerifyBar projectId={projectId} entities={crawlerOnly} />
-      <div className="min-h-0 flex-1">
-        {data.length === 0 && all.length > 0 && tf.state.length > 0 ? (
-          <EmptyState
-            icon={Filter}
-            title={`No links match these ${tf.state.length} filter${tf.state.length === 1 ? "" : "s"}`}
-            description={
-              relaxation
-                ? `Dropping “${relaxation.label}” would show ${relaxation.rows.toLocaleString()} links.`
-                : "Every active filter would still have to be relaxed to show anything."
-            }
-            action={
-              <div className="flex flex-wrap items-center justify-center gap-2">
-                {relaxation && (
-                  <Button variant="outline" onClick={() => tf.setClause(relaxation.fieldId, null)}>
-                    Remove “{relaxation.label}”
-                  </Button>
-                )}
-                <Button variant="ghost" onClick={tf.clearAll}>
-                  Clear all filters
+      {data.length === 0 && all.length > 0 && tf.state.length > 0 ? (
+        <EmptyState
+          icon={Filter}
+          title={`No links match these ${tf.state.length} filter${tf.state.length === 1 ? "" : "s"}`}
+          description={
+            relaxation
+              ? `Dropping “${relaxation.label}” would show ${fmtInt(relaxation.rows)} links.`
+              : "Every active filter would still have to be relaxed to show anything."
+          }
+          action={
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {relaxation && (
+                <Button variant="outline" onClick={() => tf.setClause(relaxation.fieldId, null)}>
+                  Remove “{relaxation.label}”
                 </Button>
-              </div>
-            }
-          />
-        ) : domainOnly ? (
-          <EmptyState
-            icon={Link2}
-            title="No individual links yet"
-            description="The reports you imported are domain-level (GSC Top linking sites / Ahrefs Referring domains) and have no per-URL rows. Import Ahrefs 'Backlinks' or GSC 'Latest links / More sample links' for clickable link-level rows. Meanwhile, see the Domains tab."
-            action={
-              <Button variant="outline" onClick={() => setFilter("backlinks", { tab: "domains" })}>
-                See the Domains tab
+              )}
+              <Button variant="ghost" onClick={tf.clearAll}>
+                Clear all filters
               </Button>
-            }
-          />
-        ) : (
-          <DataTable<LinkEntity>
-            data={data}
-            columns={columns}
-            getRowId={linkRowId}
-            searchText={linkSearchText}
-            search={search}
-            onSearchChange={setSearch}
-            searchPlaceholder="Search by referring page or anchor…"
-            exportName="ranklens-backlinks"
-            totalCount={all.length}
-            filterBar={<FilterChipRow ui={filterUi} />}
-            collapse={
-              grouping === "domain" ? COLLAPSE_BY_DOMAIN : grouping === "page" ? COLLAPSE_BY_PAGE : undefined
-            }
-            toolbarLeft={
-              // shrink-0 so the filter controls keep their full width and the
-              // search box (flex-1, min 16rem) gives up space instead — without
-              // it, flexbox shrinks this side first and the pinned dropdowns
-              // scroll out of sight behind an overflow. flex-nowrap + overflow-x
-              // stay as the safety valve for genuinely narrow windows.
-              <div className="flex shrink-0 flex-nowrap items-center gap-2 overflow-x-auto">
-                <FilterControls ui={filterUi} />
-                <div className="inline-flex shrink-0 items-center rounded-full border border-border bg-card p-0.5">
-                  {GROUPINGS.map((g) => (
-                    <button
-                      key={g.value}
-                      type="button"
-                      onClick={() => setGrouping(g.value)}
-                      title={g.title}
-                      aria-label={g.label}
-                      aria-pressed={grouping === g.value}
-                      className={
-                        "inline-flex h-6 w-7 items-center justify-center rounded-full transition-colors " +
-                        (grouping === g.value
-                          ? "bg-primary text-primary-foreground"
-                          : "text-muted-foreground hover:bg-accent hover:text-foreground")
-                      }
-                    >
-                      <g.Icon className="h-3.5 w-3.5" />
-                    </button>
-                  ))}
-                </div>
-              </div>
-            }
-            onRowClick={(e) => {
+            </div>
+          }
+        />
+      ) : domainOnly ? (
+        <EmptyState
+          icon={Link2}
+          title="No individual links yet"
+          description="Your imports list sites, not pages. Import an Ahrefs Backlinks or Search Console Latest links export to see each link."
+          action={
+            <Button variant="outline" onClick={() => setFilter("backlinks", { tab: "domains" })}>
+              See the Domains tab
+            </Button>
+          }
+        />
+      ) : wide ? (
+        <>
+          {/* Sized to the rows (up to 12), then it scrolls inside: two links do not sit in a tall empty box. */}
+          <TableFrame
+            rows={shownRows.length}
+            density="twoLine"
+            loading={rawLive === undefined}
+            empty={{ icon: Link2, title: "No links yet", description: "Import a backlink export and every link shows up here." }}
+          >
+            <DataTable<LinkEntity>
+              data={data}
+              columns={columns}
+              getRowId={linkRowId}
+              searchText={linkSearchText}
+              search={search}
+              onSearchChange={setSearch}
+              searchPlaceholder="Search by referring page or anchor…"
+              exportName="ranklens-backlinks"
+              totalCount={all.length}
+              density="twoLine"
+              filterBar={<FilterChipRow ui={filterUi} />}
+              collapse={collapseBy ?? undefined}
+              toolbarLeft={filterControls}
+              onRowClick={(e) => {
+                setSelectedId(e.id);
+                setSheetOpen(true);
+              }}
+            />
+          </TableFrame>
+          <p className="text-xs text-muted-foreground">Click a row to open it.</p>
+        </>
+      ) : (
+        <div className="space-y-2">
+          <Toolbar left={filterControls} />
+          <FilterChipRow ui={filterUi} />
+          <SearchInput value={search} onChange={setSearch} placeholder="Search by referring page or anchor…" label="Search links" className="sm:max-w-none" />
+          <p className="text-xs text-muted-foreground" aria-live="polite">
+            {fmtInt(shownRows.length)}
+            {shownRows.length !== all.length ? ` of ${fmtInt(all.length)}` : ""} link{shownRows.length === 1 ? "" : "s"}
+          </p>
+          <PhoneCards<LinkEntity>
+            rows={shownRows.slice(0, cardLimit)}
+            getId={linkRowId}
+            title={(e) => <LinkCardTitle link={e} />}
+            stats={(e) => [
+              { label: "Classification", value: <ClassificationBadge bucket={e.bucket} gsc={e.gsc} /> },
+              { label: "DR", value: e.domainRating != null ? fmtInt(e.domainRating) : null },
+              { label: "Traffic", value: e.domainTraffic != null ? fmtInt(e.domainTraffic) : null },
+              { label: "Anchor", value: e.anchor ? <span className="block truncate" title={e.anchor}>{e.anchor}</span> : null },
+              { label: "Checked", value: <VerdictButton subjectKind="link" subjectKey={e.sourceUrlKey} compact /> },
+              { label: "Action queue", value: <QueueButton entity={e} /> },
+            ]}
+            onOpen={(e) => {
               setSelectedId(e.id);
               setSheetOpen(true);
             }}
+            empty="No links to show."
           />
-        )}
-      </div>
+          {shownRows.length > cardLimit && (
+            <Button variant="outline" className="w-full" onClick={() => setCardLimit((n) => n + CARDS_PAGE)}>
+              Show more ({fmtInt(shownRows.length - cardLimit)} left)
+            </Button>
+          )}
+        </div>
+      )}
       <DetailSheet open={sheetOpen} onOpenChange={setSheetOpen} link={selected} linkSiblings={selectedSiblings} />
+    </div>
+  );
+}
+
+/** A link's title line on a phone card: the referring page, and under it the page of yours it points at. */
+function LinkCardTitle({ link }: { link: LinkEntity }) {
+  const target = link.targetUrlKey;
+  const slash = target ? target.indexOf("/") : -1;
+  const path = target ? (slash >= 0 ? target.slice(slash) : "/") : "";
+  return (
+    <div className="min-w-0">
+      <div className="truncate text-sm font-medium" title={link.displayUrl}>
+        {link.displayUrl}
+      </div>
+      {path && (
+        <div className="truncate text-xs text-muted-foreground" title={target}>
+          → {path}
+        </div>
+      )}
     </div>
   );
 }

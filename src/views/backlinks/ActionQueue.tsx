@@ -7,28 +7,18 @@
 // force-index loop. Status/notes edits write straight to Dexie via the action
 // helpers; the list re-renders live.
 //
+// It is one table (cards on a narrow screen): link, since queued, status, type, date, note, remove.
+//
 // Queue-specific status wording is kept local (QUEUE_COPY) until it is promoted
 // into "@/lib/backlinks/copy" — same convention badges.tsx uses for VERIFY_COPY.
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
-import * as Select from "@radix-ui/react-select";
-import * as Checkbox from "@radix-ui/react-checkbox";
 import { useLiveQuery } from "dexie-react-hooks";
-import {
-  ArrowRight,
-  Check,
-  ChevronDown,
-  Download,
-  ExternalLink,
-  ListChecks,
-  Minus,
-  ShieldAlert,
-  Sparkles,
-  Trash2,
-} from "lucide-react";
+import type { ColumnDef } from "@tanstack/react-table";
+import { ExternalLink, ListChecks, ShieldAlert } from "lucide-react";
 import type { LinkAction, LinkActionStatus, LinkEntity } from "@/lib/backlinks/types";
-import { useLinkActions, useLinkEntities } from "@/lib/useBacklinks";
+import { useLinkEntities } from "@/lib/useBacklinks";
 import {
   bulkSetStatus,
   removeAction,
@@ -37,23 +27,32 @@ import {
   setActionKind,
   bulkSetKind,
 } from "@/lib/backlinks/actions";
-import { BUCKET_LABEL, BUCKET_VARIANT } from "@/lib/backlinks/copy";
+import { BUCKET_LABEL } from "@/lib/backlinks/copy";
 import { downloadDisavow, planDisavow, renderDisavow } from "@/lib/backlinks/disavow";
 import { safeHref } from "@/lib/safeHref";
 import { useAppState } from "@/store/appState";
 import { EmptyState } from "@/components/EmptyState";
+import { DataTable, type ColumnMetaRL } from "@/components/DataTable";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { downloadCsv, type CsvColumn } from "@/lib/export";
+import { Chip } from "@/components/ui/chip";
+import { ConfirmCost } from "@/components/ui/confirm-cost";
+import { CheckRow, Select } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { Note } from "@/components/ui/note";
+import { PhoneCards } from "@/components/ui/phone-cards";
+import { Segmented } from "@/components/ui/segmented";
+import { TableFrame } from "@/components/ui/table-frame";
+import { Toolbar } from "@/components/ui/toolbar";
+import { COL_W, TABLE_MEDIA } from "@/lib/ui/sizes";
+import { fmtDate } from "@/lib/ui/format";
+import { useMediaQuery } from "@/lib/useMediaQuery";
+import { fmtInt } from "@/lib/utils";
 import { db } from "@/lib/db";
-import { cn } from "@/lib/utils";
 
 // --- Local copy (promote into copy.ts when the queue wording is finalized) ---
 
 const QUEUE_COPY = {
-  empty: "No links queued yet — star a link in All Links to add it here.",
-  nowConfirmed: "now Confirmed!",
-  autoSuggest: "Detected in GSC — mark Indexed?",
+  empty: "Star a link in All links to add it here.",
   setStatus: "Set status…",
   selectAll: "Select all",
 } as const;
@@ -69,15 +68,6 @@ const STATUS_LABEL: Record<LinkActionStatus, string> = {
   dismissed: "Dismissed",
 };
 
-/** Trigger tint per status (mirrors the badge variants). */
-const STATUS_BADGE: Record<LinkActionStatus, string> = {
-  todo: "border-transparent bg-secondary text-secondary-foreground",
-  submitted: "border-transparent bg-primary/10 text-primary",
-  indexed: "border-transparent bg-emerald-50 text-emerald-700",
-  "gave-up": "border-transparent bg-muted text-muted-foreground",
-  dismissed: "border-transparent bg-muted text-muted-foreground",
-};
-
 type StatusFilter = LinkActionStatus | "all";
 
 /** An action joined to its current live entity (undefined if it left the set). */
@@ -86,11 +76,7 @@ interface QueueItem {
   entity?: LinkEntity;
 }
 
-function fmtDate(ms?: number): string {
-  if (ms == null) return "";
-  const d = new Date(ms);
-  return Number.isNaN(d.getTime()) ? "" : d.toISOString().slice(0, 10);
-}
+const NO_ACTIONS: LinkAction[] = [];
 
 function slugify(s: string): string {
   return s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "project";
@@ -102,155 +88,10 @@ function listSome(items: string[], max = 3): string {
   return items.length > max ? `${shown} and ${items.length - max} more` : shown;
 }
 
-// --- Small styled Radix primitives ------------------------------------------
+// --- Cells -------------------------------------------------------------------
 
-/** Styled Radix checkbox (supports the "indeterminate" header state). */
-function CheckboxBox({
-  checked,
-  onCheckedChange,
-  label,
-}: {
-  checked: boolean | "indeterminate";
-  onCheckedChange: (v: boolean | "indeterminate") => void;
-  label: string;
-}) {
-  return (
-    <Checkbox.Root
-      checked={checked}
-      onCheckedChange={onCheckedChange}
-      aria-label={label}
-      onClick={(e) => e.stopPropagation()}
-      className={cn(
-        "flex h-4 w-4 shrink-0 items-center justify-center rounded border border-input bg-card transition-colors",
-        "data-[state=checked]:border-transparent data-[state=checked]:bg-primary data-[state=checked]:text-primary-foreground",
-        "data-[state=indeterminate]:border-transparent data-[state=indeterminate]:bg-primary data-[state=indeterminate]:text-primary-foreground",
-      )}
-    >
-      <Checkbox.Indicator>
-        {checked === "indeterminate" ? <Minus className="h-3 w-3" /> : <Check className="h-3 w-3" />}
-      </Checkbox.Indicator>
-    </Checkbox.Root>
-  );
-}
-
-/** Inline status Select styled as a badge. */
-function StatusSelect({
-  value,
-  onChange,
-}: {
-  value: LinkActionStatus;
-  onChange: (s: LinkActionStatus) => void;
-}) {
-  return (
-    <Select.Root value={value} onValueChange={(v) => onChange(v as LinkActionStatus)}>
-      <Select.Trigger
-        onClick={(e) => e.stopPropagation()}
-        className={cn(
-          "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring",
-          STATUS_BADGE[value],
-        )}
-      >
-        <Select.Value />
-        <Select.Icon>
-          <ChevronDown className="h-3 w-3" />
-        </Select.Icon>
-      </Select.Trigger>
-      <Select.Portal>
-        <Select.Content
-          position="popper"
-          sideOffset={4}
-          className="z-50 overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-md"
-        >
-          <Select.Viewport className="p-1">
-            {STATUS_ORDER.map((s) => (
-              <Select.Item
-                key={s}
-                value={s}
-                className="relative flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 pr-8 text-sm outline-none data-[highlighted]:bg-accent"
-              >
-                <Select.ItemText>{STATUS_LABEL[s]}</Select.ItemText>
-                <Select.ItemIndicator className="absolute right-2">
-                  <Check className="h-3.5 w-3.5 text-primary" />
-                </Select.ItemIndicator>
-              </Select.Item>
-            ))}
-          </Select.Viewport>
-        </Select.Content>
-      </Select.Portal>
-    </Select.Root>
-  );
-}
-
-/** Action-style Select (bulk "set status"); never reflects a persistent value. */
-function BulkStatusSelect({ onPick }: { onPick: (s: LinkActionStatus) => void }) {
-  return (
-    <Select.Root value="" onValueChange={(v) => onPick(v as LinkActionStatus)}>
-      <Select.Trigger className="inline-flex h-8 items-center gap-1 rounded-md border border-input bg-card px-3 text-xs font-medium outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring">
-        <Select.Value placeholder={QUEUE_COPY.setStatus} />
-        <Select.Icon>
-          <ChevronDown className="h-3.5 w-3.5" />
-        </Select.Icon>
-      </Select.Trigger>
-      <Select.Portal>
-        <Select.Content
-          position="popper"
-          sideOffset={4}
-          className="z-50 overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-md"
-        >
-          <Select.Viewport className="p-1">
-            {STATUS_ORDER.map((s) => (
-              <Select.Item
-                key={s}
-                value={s}
-                className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 pr-8 text-sm outline-none data-[highlighted]:bg-accent"
-              >
-                <Select.ItemText>{STATUS_LABEL[s]}</Select.ItemText>
-              </Select.Item>
-            ))}
-          </Select.Viewport>
-        </Select.Content>
-      </Select.Portal>
-    </Select.Root>
-  );
-}
-
-/** Quick-filter chip for the status summary row. */
-function FilterChip({
-  active,
-  onClick,
-  children,
-}: {
-  active: boolean;
-  onClick: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={cn(
-        "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors",
-        active
-          ? "border-transparent bg-primary text-primary-foreground"
-          : "border-border bg-card text-muted-foreground hover:bg-accent hover:text-foreground",
-      )}
-    >
-      {children}
-    </button>
-  );
-}
-
-// --- One queued row ----------------------------------------------------------
-
-function QueueRow({
-  item,
-  selected,
-  onSelectedChange,
-}: {
-  item: QueueItem;
-  selected: boolean;
-  onSelectedChange: (v: boolean) => void;
-}) {
+/** The linking page (a link) and, under it, the page of yours it points at. */
+function LinkCell({ item }: { item: QueueItem }) {
   const { action, entity } = item;
   const displayUrl = entity?.displayUrl ?? action.subjectUrl ?? action.subjectKey;
   // subjectKey is a scheme-less canonical key — safeHref adds https:// so the
@@ -258,149 +99,183 @@ function QueueRow({
   // an export slipped in (then the URL is shown as text, not a link).
   const href = safeHref(displayUrl);
   const target = action.targetUrlKey ?? entity?.targetUrlKey;
+  return (
+    <div className="min-w-0">
+      {href ? (
+        <a href={href} target="_blank" rel="noreferrer" className="flex min-w-0 items-center gap-1 text-sm text-primary hover:underline" title={displayUrl}>
+          <span className="truncate">{displayUrl}</span>
+          <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden />
+        </a>
+      ) : (
+        <span className="block truncate text-sm" title={displayUrl}>
+          {displayUrl}
+        </span>
+      )}
+      {target && (
+        <div className="truncate text-xs text-muted-foreground" title={target}>
+          → {target}
+        </div>
+      )}
+    </div>
+  );
+}
 
-  // The payoff: queued as unconfirmed, now confirmed live.
-  const nowConfirmed =
-    entity?.bucket === "confirmed" && action.bucketAtQueueTime !== "confirmed";
-  // Auto-suggest (never auto-change): live-confirmed but not yet marked indexed.
-  const suggestIndexed = entity?.bucket === "confirmed" && action.status !== "indexed";
+/**
+ * What changed since it was queued: only said when it did. "Now confirmed" is the payoff (queued as unconfirmed, now confirmed live);
+ * and a link that is confirmed but not yet marked indexed gets a one-click suggestion (suggest, never auto-change).
+ */
+function SinceQueuedCell({ item }: { item: QueueItem }) {
+  const { action, entity } = item;
+  if (!entity) return <span className="text-muted-foreground">—</span>;
+  const nowConfirmed = entity.bucket === "confirmed" && action.bucketAtQueueTime !== "confirmed";
+  const changed = action.bucketAtQueueTime != null && action.bucketAtQueueTime !== entity.bucket;
+  const suggestIndexed = entity.bucket === "confirmed" && action.status !== "indexed";
+  if (!changed && !suggestIndexed) {
+    return (
+      <span className="text-muted-foreground" title={`Still ${BUCKET_LABEL[entity.bucket]}, as when you queued it`}>
+        —
+      </span>
+    );
+  }
+  return (
+    <div className="flex min-w-0 flex-col items-start gap-0.5">
+      {changed && (
+        <Chip variant={nowConfirmed ? "good" : "neutral"} title={`Was ${BUCKET_LABEL[action.bucketAtQueueTime!]} when you queued it; now ${BUCKET_LABEL[entity.bucket]}`}>
+          {nowConfirmed ? "Now confirmed" : `Now ${BUCKET_LABEL[entity.bucket]}`}
+        </Chip>
+      )}
+      {suggestIndexed && (
+        <Button
+          type="button"
+          variant="link"
+          size="xs"
+          className="h-auto p-0 text-xs"
+          title="Search Console now lists this link. Mark it indexed?"
+          onClick={() => void setActionStatus(action.id, "indexed")}
+        >
+          Mark as indexed
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function StatusCell({ action }: { action: LinkAction }) {
+  return (
+    <Select size="sm" className="w-full" aria-label="Status" value={action.status} onChange={(e) => void setActionStatus(action.id, e.target.value as LinkActionStatus)}>
+      {STATUS_ORDER.map((s) => (
+        <option key={s} value={s}>
+          {STATUS_LABEL[s]}
+        </option>
+      ))}
+    </Select>
+  );
+}
+
+/**
+ * What this queued item is FOR. Until this control existed every action was "force-index" and the disavow.txt export — builder,
+ * confirm dialog, safety rule and all — was unreachable behind a button that could never enable. Per-row rather than bulk-only,
+ * because disavowing is a judgement about ONE link.
+ */
+function KindCell({ action }: { action: LinkAction }) {
+  return (
+    <Select
+      size="sm"
+      className="w-full"
+      aria-label="What to do with this link"
+      value={action.kind === "disavow-review" ? "disavow-review" : "force-index"}
+      title={
+        action.kind === "disavow-review"
+          ? "Marked for disavow review. Only marked links go into disavow.txt."
+          : "Force index: ask Google to look at this link. Choose Disavow review to mark it for disavow.txt."
+      }
+      onChange={(e) => void setActionKind(action.id, e.target.value as "force-index" | "disavow-review")}
+    >
+      <option value="force-index">Force index</option>
+      <option value="disavow-review">Disavow review</option>
+    </Select>
+  );
+}
+
+/** A note on the link. Saved when you leave the box, and it says so; follows a change made elsewhere while you are not typing. */
+function NoteCell({ action }: { action: LinkAction }) {
+  const [value, setValue] = React.useState(action.notes ?? "");
+  const [saved, setSaved] = React.useState(false);
+  const typing = React.useRef(false);
+
+  React.useEffect(() => {
+    if (!typing.current) setValue(action.notes ?? "");
+  }, [action.notes]);
+  React.useEffect(() => {
+    if (!saved) return;
+    const t = setTimeout(() => setSaved(false), 2000);
+    return () => clearTimeout(t);
+  }, [saved]);
+
+  async function commit() {
+    typing.current = false;
+    if (value === (action.notes ?? "")) return;
+    await setActionNotes(action.id, value);
+    setSaved(true);
+  }
 
   return (
-    <div className="flex items-start gap-3 rounded-lg border bg-card p-3">
-      <CheckboxBox
-        checked={selected}
-        onCheckedChange={(v) => onSelectedChange(v === true)}
-        label="Select row"
-      />
-
-      <div className="min-w-0 flex-1">
-        {href ? (
-          <a
-            href={href}
-            target="_blank"
-            rel="noreferrer"
-            className="flex items-center gap-1 text-sm text-primary hover:underline"
-            title={displayUrl}
-          >
-            <span className="truncate">{displayUrl}</span>
-            <ExternalLink className="h-3.5 w-3.5 shrink-0" />
-          </a>
-        ) : (
-          <span className="block truncate text-sm" title={displayUrl}>
-            {displayUrl}
-          </span>
-        )}
-        {target && (
-          <div className="mt-0.5 flex items-center gap-1 truncate text-xs text-muted-foreground" title={target}>
-            <ArrowRight className="h-3 w-3 shrink-0" />
-            <span className="truncate">{target}</span>
-          </div>
-        )}
-
-        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-          {action.bucketAtQueueTime && (
-            <Badge variant={BUCKET_VARIANT[action.bucketAtQueueTime]}>
-              {BUCKET_LABEL[action.bucketAtQueueTime]}
-            </Badge>
-          )}
-          {entity && (
-            <>
-              <ArrowRight className="h-3 w-3 text-muted-foreground" />
-              <Badge variant={BUCKET_VARIANT[entity.bucket]}>{BUCKET_LABEL[entity.bucket]}</Badge>
-            </>
-          )}
-          {nowConfirmed && (
-            <span className="inline-flex items-center gap-1 rounded-full border border-transparent bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-700">
-              <Sparkles className="h-3 w-3" />
-              {QUEUE_COPY.nowConfirmed}
-            </span>
-          )}
-        </div>
-
-        {suggestIndexed && (
-          <button
-            type="button"
-            onClick={() => void setActionStatus(action.id, "indexed")}
-            className="mt-1.5 inline-flex items-center gap-1 rounded-md text-xs font-medium text-emerald-700 hover:underline"
-          >
-            <Sparkles className="h-3 w-3" />
-            {QUEUE_COPY.autoSuggest}
-          </button>
-        )}
-      </div>
-
-      <div className="flex shrink-0 flex-col items-end gap-1.5">
-        <StatusSelect value={action.status} onChange={(s) => void setActionStatus(action.id, s)} />
-        {/* What this queued item is FOR. Until this control existed every
-            action was "force-index" and the disavow.txt export — builder,
-            confirm dialog, safety rule and all — was unreachable behind a
-            button that could never enable. Per-row rather than bulk-only,
-            because disavowing is a judgement about ONE link. */}
-        <button
-          type="button"
-          onClick={() =>
-            void setActionKind(action.id, action.kind === "disavow-review" ? "force-index" : "disavow-review")
-          }
-          title={
-            action.kind === "disavow-review"
-              ? "Marked for disavow — click to put it back to force-index"
-              : "Mark this link for disavow review. Only marked links go into disavow.txt."
-          }
-          className={
-            "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors " +
-            (action.kind === "disavow-review"
-              ? "border-transparent bg-destructive/10 text-destructive"
-              : "border-border text-muted-foreground hover:bg-accent hover:text-foreground")
-          }
-        >
-          <ShieldAlert className="h-3 w-3" />
-          {action.kind === "disavow-review" ? "Disavow" : "Index"}
-        </button>
-        {action.submittedAt != null && (
-          <span className="text-[11px] tabular-nums text-muted-foreground">
-            {fmtDate(action.submittedAt)}
-          </span>
-        )}
-      </div>
-
-      <input
-        defaultValue={action.notes ?? ""}
-        placeholder="Note…"
-        onBlur={(e) => {
-          const next = e.target.value;
-          if (next !== (action.notes ?? "")) void setActionNotes(action.id, next);
+    <div className="min-w-0">
+      <Input
+        aria-label="Note"
+        placeholder="Add a note…"
+        value={value}
+        onFocus={() => {
+          typing.current = true;
         }}
-        className="h-8 w-40 shrink-0 rounded-md border border-input bg-card px-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        onChange={(e) => setValue(e.target.value)}
+        onBlur={() => void commit()}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+        }}
       />
-
-      <button
-        type="button"
-        onClick={() => void removeAction(action.id)}
-        title="Remove from queue"
-        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-card text-muted-foreground transition-colors hover:bg-destructive hover:text-destructive-foreground"
-      >
-        <Trash2 className="h-4 w-4" />
-      </button>
+      <p className="h-4 text-xs text-good" role="status">
+        {saved ? "Saved" : ""}
+      </p>
     </div>
+  );
+}
+
+/** Take one link out of the queue, with its notes and progress: asks first. */
+function RemoveCell({ action }: { action: LinkAction }) {
+  return (
+    <ConfirmCost
+      label="Remove"
+      variant="ghost"
+      size="xs"
+      className="text-bad hover:text-bad"
+      title="Take this link out of the queue. Its note and progress are deleted."
+      onConfirm={() => void removeAction(action.id)}
+    />
   );
 }
 
 // --- The queue view ----------------------------------------------------------
 
 export function ActionQueue({ projectId: projectIdProp }: { projectId?: string }) {
-  const { projectId: fallback } = useAppState();
+  const { projectId: fallback, filters, setFilter } = useAppState();
   const projectId = projectIdProp ?? fallback;
+  const wide = useMediaQuery(TABLE_MEDIA);
 
-  const actions = useLinkActions(projectId);
+  // Read here (not through useLinkActions) so "still loading" stays different from "nothing queued".
+  const actionsLive = useLiveQuery(
+    () => (projectId ? db.linkAction.where("projectId").equals(projectId).toArray() : NO_ACTIONS),
+    [projectId],
+  );
+  const actions = actionsLive ?? NO_ACTIONS;
   const entities = useLinkEntities(projectId);
   const project = useLiveQuery(
     () => (projectId ? db.project.get(projectId) : undefined),
     [projectId],
   );
 
-  const [filter, setFilter] = React.useState<StatusFilter>("all");
+  const [filter, setStatusFilter] = React.useState<StatusFilter>("all");
   const [selected, setSelected] = React.useState<Set<string>>(new Set());
-  const [confirmDisavow, setConfirmDisavow] = React.useState(false);
 
   const entityByKey = React.useMemo(() => {
     const m = new Map<string, LinkEntity>();
@@ -439,41 +314,25 @@ export function ActionQueue({ projectId: projectIdProp }: { projectId?: string }
     () => filteredIds.filter((id) => selected.has(id)),
     [filteredIds, selected],
   );
-  const headerChecked: boolean | "indeterminate" =
-    filteredIds.length > 0 && selectedIds.length === filteredIds.length
-      ? true
-      : selectedIds.length > 0
-        ? "indeterminate"
-        : false;
+  const allSelected = filteredIds.length > 0 && selectedIds.length === filteredIds.length;
 
-  function toggleAll(v: boolean | "indeterminate") {
+  function toggleAll(v: boolean) {
     setSelected((prev) => {
       const next = new Set(prev);
-      if (v === true) filteredIds.forEach((id) => next.add(id));
+      if (v) filteredIds.forEach((id) => next.add(id));
       else filteredIds.forEach((id) => next.delete(id));
       return next;
     });
   }
 
-  function toggleOne(id: string, v: boolean) {
+  const toggleOne = React.useCallback((id: string, v: boolean) => {
     setSelected((prev) => {
       const next = new Set(prev);
       if (v) next.add(id);
       else next.delete(id);
       return next;
     });
-  }
-
-  function exportCsv() {
-    const cols: CsvColumn<QueueItem>[] = [
-      { key: "referring", label: "Referring page", value: (i) => i.entity?.displayUrl ?? i.action.subjectKey },
-      { key: "target", label: "Target", value: (i) => i.action.targetUrlKey ?? i.entity?.targetUrlKey ?? "" },
-      { key: "status", label: "Status", value: (i) => STATUS_LABEL[i.action.status] },
-      { key: "submitted", label: "Submitted", value: (i) => fmtDate(i.action.submittedAt) },
-      { key: "note", label: "Note", value: (i) => i.action.notes ?? "" },
-    ];
-    downloadCsv("ranklens-backlink-queue", cols, filtered);
-  }
+  }, []);
 
   // All queued (non-dismissed) actions — both link and domain subjects. The
   // main queue list only shows link subjects, so disavow reads `actions` direct.
@@ -501,7 +360,7 @@ export function ActionQueue({ projectId: projectIdProp }: { projectId?: string }
   // ONLY explicit disavow-review actions. The old fallback ("everything queued")
   // produced a disavow.txt of force-index links — the links the user WANTS Google
   // to count — one upload away from disavowing their own profile. Planned here,
-  // not at click time, so the confirm can say what is being held back.
+  // not at click time, so the note can say what is being held back.
   const disavowPlan = React.useMemo(() => {
     const domains: string[] = [];
     const urls: string[] = [];
@@ -521,152 +380,260 @@ export function ActionQueue({ projectId: projectIdProp }: { projectId?: string }
     if (disavowLines === 0) return;
     const name = project?.name ?? "project";
     downloadDisavow(renderDisavow(disavowPlan, name), slugify(name));
-    setConfirmDisavow(false);
+  }
+
+  const columns = React.useMemo<ColumnDef<QueueItem, unknown>[]>(
+    () => [
+      {
+        id: "select",
+        header: "",
+        size: COL_W.narrow,
+        enableSorting: false,
+        // No meta.label: always on, out of the Columns menu; nothing to export.
+        meta: { exportSkip: true } satisfies ColumnMetaRL,
+        cell: ({ row }) => (
+          <CheckRow
+            checked={selected.has(row.original.action.id)}
+            onChange={(v) => toggleOne(row.original.action.id, v)}
+            label={<span className="sr-only">Select this link</span>}
+          />
+        ),
+      },
+      {
+        id: "link",
+        accessorFn: (i) => i.entity?.displayUrl ?? i.action.subjectUrl ?? i.action.subjectKey,
+        header: "Referring page",
+        size: COL_W.primary,
+        meta: { label: "Referring page" } satisfies ColumnMetaRL,
+        cell: ({ row }) => <LinkCell item={row.original} />,
+      },
+      {
+        id: "target",
+        accessorFn: (i) => i.action.targetUrlKey ?? i.entity?.targetUrlKey ?? "",
+        header: "Target",
+        size: COL_W.text,
+        meta: { label: "Target", defaultHidden: true, exportAlways: true } satisfies ColumnMetaRL,
+        cell: ({ getValue }) => <span className="block truncate">{(getValue() as string) || "—"}</span>,
+      },
+      {
+        id: "since",
+        accessorFn: (i) => (i.entity ? BUCKET_LABEL[i.entity.bucket] : ""),
+        header: "Since queued",
+        size: COL_W.status,
+        meta: { label: "Since queued", exportSkip: true } satisfies ColumnMetaRL,
+        cell: ({ row }) => <SinceQueuedCell item={row.original} />,
+      },
+      {
+        id: "status",
+        accessorFn: (i) => STATUS_LABEL[i.action.status],
+        header: "Status",
+        size: COL_W.status,
+        meta: { label: "Status" } satisfies ColumnMetaRL,
+        cell: ({ row }) => <StatusCell action={row.original.action} />,
+      },
+      {
+        id: "kind",
+        accessorFn: (i) => (i.action.kind === "disavow-review" ? "Disavow review" : "Force index"),
+        header: "What to do",
+        size: COL_W.status,
+        meta: { label: "What to do" } satisfies ColumnMetaRL,
+        cell: ({ row }) => <KindCell action={row.original.action} />,
+      },
+      {
+        id: "submitted",
+        accessorFn: (i) => i.action.submittedAt,
+        header: "Submitted",
+        size: COL_W.number,
+        sortDescFirst: true,
+        meta: { label: "Submitted", align: "right", exportValue: ((i: QueueItem) => (i.action.submittedAt != null ? fmtDate(i.action.submittedAt) : "")) as (row: never) => unknown } satisfies ColumnMetaRL,
+        cell: ({ row }) => (row.original.action.submittedAt != null ? <span className="tabular-nums">{fmtDate(row.original.action.submittedAt)}</span> : <span className="text-muted-foreground">—</span>),
+      },
+      {
+        id: "note",
+        accessorFn: (i) => i.action.notes ?? "",
+        header: "Note",
+        size: COL_W.text,
+        enableSorting: false,
+        meta: { label: "Note" } satisfies ColumnMetaRL,
+        cell: ({ row }) => <NoteCell action={row.original.action} />,
+      },
+      {
+        id: "remove",
+        header: "",
+        size: COL_W.number,
+        enableSorting: false,
+        meta: { align: "right", exportSkip: true } satisfies ColumnMetaRL,
+        cell: ({ row }) => (
+          <div className="flex justify-end">
+            <RemoveCell action={row.original.action} />
+          </div>
+        ),
+      },
+    ],
+    [selected, toggleOne],
+  );
+
+  // Still reading: a skeleton, not the empty page for a moment.
+  if (actionsLive === undefined && projectId) {
+    return (
+      <TableFrame rows={0} density="twoLine" loading>
+        <span />
+      </TableFrame>
+    );
   }
 
   if (items.length === 0) {
-    return <EmptyState icon={ListChecks} title="Action Queue" description={QUEUE_COPY.empty} />;
+    return (
+      <EmptyState
+        icon={ListChecks}
+        title="Nothing queued yet"
+        description={QUEUE_COPY.empty}
+        action={
+          <Button variant="outline" onClick={() => setFilter("backlinks", { ...((filters.backlinks as object | undefined) ?? {}), tab: "all" })}>
+            Go to All links
+          </Button>
+        }
+      />
+    );
   }
 
+  const statusFilter = (
+    <Segmented<StatusFilter>
+      size="default"
+      label="Status"
+      value={filter}
+      onChange={setStatusFilter}
+      options={[
+        { value: "all", label: `All ${fmtInt(items.length)}` },
+        ...STATUS_ORDER.map((s) => ({ value: s as StatusFilter, label: `${STATUS_LABEL[s]} ${fmtInt(counts[s])}` })),
+      ]}
+    />
+  );
+
   return (
-    <div className="flex h-full min-h-0 flex-col gap-3">
-      {/* Status summary chips + export */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <FilterChip active={filter === "all"} onClick={() => setFilter("all")}>
-            All <span className="tabular-nums opacity-70">{items.length}</span>
-          </FilterChip>
-          {STATUS_ORDER.map((s) => (
-            <FilterChip key={s} active={filter === s} onClick={() => setFilter(s)}>
-              {STATUS_LABEL[s]} <span className="tabular-nums opacity-70">{counts[s]}</span>
-            </FilterChip>
-          ))}
-        </div>
-        <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => setConfirmDisavow((v) => !v)}
-            disabled={disavowActions.length === 0}
-            title={
-              disavowActions.length === 0
-                ? "Mark links as 'Disavow review' first — only those are exported"
-                : "Export a Google disavow.txt of the disavow-review links"
-            }
-          >
-            <ShieldAlert className="h-4 w-4" /> Export disavow.txt
-          </Button>
-          <Button variant="outline" size="sm" onClick={exportCsv} title="Export queue to CSV">
-            <Download className="h-4 w-4" /> Export
-          </Button>
-        </div>
+    <div className="space-y-3">
+      {/* Disavow: only links marked "Disavow review" go into disavow.txt, and exporting asks first. */}
+      {disavowActions.length > 0 && (
+        <Note tone="warning">
+          <div className="space-y-1">
+            <p>
+              {fmtInt(disavowActions.length)} link{disavowActions.length === 1 ? " is" : "s are"} marked for disavow review. Exporting writes {fmtInt(disavowLines)} line
+              {disavowLines === 1 ? "" : "s"} for Google's disavow file. Disavowing tells Google to ignore a link; it can hurt rankings and is hard to undo, so only
+              disavow links you are sure are harmful.
+            </p>
+            {refusedOwn.length > 0 && <p>Left out because they are on this client's own sites: {listSome(refusedOwn)}</p>}
+            {refusedInvalid.length > 0 && <p>Left out because Google needs a full URL, one per line: {listSome(refusedInvalid)}</p>}
+          </div>
+        </Note>
+      )}
+      <Toolbar
+        left={
+          disavowActions.length === 0 ? <span className="text-xs text-muted-foreground">Mark links for disavow first; only marked links are exported.</span> : undefined
+        }
+        right={
+          <ConfirmCost
+            label="Export disavow.txt"
+            variant="destructive"
+            icon={<ShieldAlert aria-hidden />}
+            disabled={disavowLines === 0}
+            title={disavowLines === 0 ? "Mark links as Disavow review first: only those are exported" : "Download a Google disavow.txt of the links marked for disavow review"}
+            onConfirm={exportDisavow}
+          />
+        }
+      />
+
+      {/* Select, and what to do with the selection: one bar of one height. */}
+      <div className="flex min-h-9 flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-3 py-1">
+        <CheckRow
+          checked={allSelected}
+          onChange={toggleAll}
+          label={selectedIds.length > 0 ? `${fmtInt(selectedIds.length)} selected` : QUEUE_COPY.selectAll}
+        />
+        {selectedIds.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            <Select
+              size="sm"
+              aria-label="Set status for the selected links"
+              value=""
+              onChange={(e) => {
+                if (!e.target.value) return;
+                void bulkSetStatus(selectedIds, e.target.value as LinkActionStatus);
+                setSelected(new Set());
+              }}
+            >
+              <option value="">{QUEUE_COPY.setStatus}</option>
+              {STATUS_ORDER.map((s) => (
+                <option key={s} value={s}>
+                  {STATUS_LABEL[s]}
+                </option>
+              ))}
+            </Select>
+            <Button
+              variant="outline"
+              size="sm"
+              title="Mark every selected link for disavow review: only marked links go into disavow.txt"
+              onClick={() => {
+                void bulkSetKind(selectedIds, "disavow-review");
+                setSelected(new Set());
+              }}
+            >
+              <ShieldAlert aria-hidden /> Mark for disavow
+            </Button>
+            <ConfirmCost
+              label={`Remove ${fmtInt(selectedIds.length)}`}
+              variant="destructive"
+              size="sm"
+              title="Take the selected links out of the queue. Their notes and progress are deleted."
+              onConfirm={() => {
+                selectedIds.forEach((id) => void removeAction(id));
+                setSelected(new Set());
+              }}
+            />
+          </div>
+        )}
       </div>
 
-      {/* Disavow confirm — disavowing is destructive to rankings. */}
-      {confirmDisavow && (
-        <div className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-destructive/40 bg-destructive/5 p-3">
-          <div className="flex items-start gap-2 text-sm">
-            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
-            <p className="text-muted-foreground">
-              Disavowing tells Google to ignore these links — it can{" "}
-              <span className="font-medium text-foreground">hurt rankings</span> and is hard to
-              undo. Only disavow links you are confident are harmful.
-              {disavowActions.length > 0 ? (
-                <>
-                  {" "}
-                  Exporting{" "}
-                  <span className="font-medium text-foreground">{disavowLines}</span>{" "}
-                  line(s) from {disavowActions.length} link(s) marked for disavow review.
-                  {refusedOwn.length > 0 && (
-                    <span className="mt-1 block text-foreground">
-                      Left out — on this client's own domains, never disavowed: {listSome(refusedOwn)}
-                    </span>
-                  )}
-                  {refusedInvalid.length > 0 && (
-                    <span className="mt-1 block text-foreground">
-                      Left out — not a usable full URL (Google needs one per line): {listSome(refusedInvalid)}
-                    </span>
-                  )}
-                </>
-              ) : (
-                <>
-                  {" "}
-                  No links are marked for disavow review, so this would export nothing. Mark them
-                  with the Disavow toggle on each row first — the old behaviour of exporting
-                  everything queued produced a disavow.txt of the links you WANT Google to count.
-                </>
-              )}
-            </p>
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            <Button variant="ghost" size="sm" onClick={() => setConfirmDisavow(false)}>
-              Cancel
-            </Button>
-            <Button variant="destructive" size="sm" onClick={exportDisavow} disabled={disavowLines === 0}>
-              <ShieldAlert className="h-4 w-4" /> Download disavow.txt
-            </Button>
-          </div>
+      {filtered.length === 0 ? (
+        <div className="space-y-3">
+          <Toolbar left={statusFilter} />
+          <EmptyState icon={ListChecks} title="No links with this status" description="Pick another status above." compact />
+        </div>
+      ) : wide ? (
+        <TableFrame rows={filtered.length} density="twoLine">
+          <DataTable<QueueItem>
+            data={filtered}
+            columns={columns}
+            getRowId={(i) => i.action.id}
+            searchText={(i) => `${i.entity?.displayUrl ?? i.action.subjectUrl ?? i.action.subjectKey} ${i.action.targetUrlKey ?? i.entity?.targetUrlKey ?? ""} ${i.action.notes ?? ""}`}
+            searchPlaceholder="Search the queue…"
+            exportName="ranklens-backlink-queue"
+            totalCount={items.length}
+            density="twoLine"
+            toolbarLeft={statusFilter}
+          />
+        </TableFrame>
+      ) : (
+        <div className="space-y-2">
+          <Toolbar left={statusFilter} />
+          <PhoneCards<QueueItem>
+            rows={filtered}
+            getId={(i) => i.action.id}
+            title={(i) => <LinkCell item={i} />}
+            stats={(i) => [
+              { label: "Since queued", value: i.entity && (i.action.bucketAtQueueTime !== i.entity.bucket || i.entity.bucket === "confirmed") ? <SinceQueuedCell item={i} /> : null },
+              { label: "Status", value: <StatusCell action={i.action} /> },
+              { label: "What to do", value: <KindCell action={i.action} /> },
+              { label: "Submitted", value: i.action.submittedAt != null ? fmtDate(i.action.submittedAt) : null },
+              { label: "Note", value: <NoteCell action={i.action} /> },
+              {
+                label: "Select",
+                value: <CheckRow checked={selected.has(i.action.id)} onChange={(v) => toggleOne(i.action.id, v)} label="Include in the bar above" />,
+              },
+              { label: "Remove", value: <RemoveCell action={i.action} /> },
+            ]}
+          />
         </div>
       )}
-
-      {/* Header / bulk bar */}
-      <div className="flex items-center gap-3 rounded-lg border bg-card px-3 py-2">
-        <CheckboxBox checked={headerChecked} onCheckedChange={toggleAll} label="Select all rows" />
-        {selectedIds.length > 0 ? (
-          <>
-            <span className="text-sm">{selectedIds.length} selected</span>
-            <div className="ml-auto flex items-center gap-2">
-              <BulkStatusSelect
-                onPick={(s) => {
-                  void bulkSetStatus(selectedIds, s);
-                  setSelected(new Set());
-                }}
-              />
-              <Button
-                variant="outline"
-                size="sm"
-                title="Mark every selected link for disavow review — only marked links go into disavow.txt"
-                onClick={() => {
-                  void bulkSetKind(selectedIds, "disavow-review");
-                  setSelected(new Set());
-                }}
-              >
-                <ShieldAlert className="h-4 w-4" /> Mark for disavow
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  selectedIds.forEach((id) => void removeAction(id));
-                  setSelected(new Set());
-                }}
-              >
-                <Trash2 className="h-4 w-4" /> Remove
-              </Button>
-            </div>
-          </>
-        ) : (
-          <span className="text-sm text-muted-foreground">{QUEUE_COPY.selectAll}</span>
-        )}
-      </div>
-
-      {/* Rows */}
-      <div className="min-h-0 flex-1 space-y-2 overflow-auto scrollbar-thin pr-1">
-        {filtered.length === 0 ? (
-          <p className="px-1 py-6 text-center text-sm text-muted-foreground">
-            No links with this status.
-          </p>
-        ) : (
-          filtered.map((it) => (
-            <QueueRow
-              key={it.action.id}
-              item={it}
-              selected={selected.has(it.action.id)}
-              onSelectedChange={(v) => toggleOne(it.action.id, v)}
-            />
-          ))
-        )}
-      </div>
     </div>
   );
 }
