@@ -1,7 +1,7 @@
 // Rank tracking, the parts Claude couldn't do (docs/MCP-PARITY-PLAN.md §8):
 //   trackedWithPositions   every tracked keyword of a client with its positions in ONE call (list_tracked_keywords uses it): the
 //                          SERP Tracker's "Tracked keywords" table (src/views/rank/TrackedPanel.tsx) as data. Reads the stored
-//                          Search Console days and the stored Google / Local Finder checks. It never runs a check.
+//                          Search Console days and the stored Google / map / Local Finder checks. It never runs a check.
 //   moversExtras           the full before/after table, the mix-adjusted position and the Google-anomaly flag (rank_movers uses it)
 //   choose_competitor      the Competitors tab's "Choose": a competitor on every keyword it ranks for
 import { z } from "zod";
@@ -13,6 +13,7 @@ import { buildCompetitorView, finderPositionOf } from "../../src/lib/market/comp
 import { confirmedHome, resolveCheckPoint, checkedFromLabel } from "../../src/lib/serp/point.ts";
 import { toSerpLocation } from "../../src/lib/serp/location.ts";
 import { summarizeTracked } from "../../src/lib/rank/trackedPositions.ts";
+import { mapsIdentity, mapsPositionRead } from "../../src/lib/rank/mapsPosition.ts";
 import { gsc, gscClientForProject } from "../gscSource.mjs";
 import { CLAUDE, clock, writeTables } from "../vaultWrite.mjs";
 import { DRY_RUN, EVIDENCE, PROJECT, guarded, json, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
@@ -49,6 +50,13 @@ function checkFor(checks, k, defaultDevice = "desktop") {
 /** A position and how it moved since the check before (positive change = moved up). */
 const moved = (now, before) => ({ position: now, previous: before ?? null, change: now != null && before != null ? before - now : null });
 
+/** The client's own Google Maps position (1–100) in a keyword's latest map check, and its move since the one before; null without one. */
+export function mapsPositionOut(check, id) {
+  const r = mapsPositionRead(check, id);
+  if (!r) return null;
+  return { ...moved(r.position, r.previous), checkedAt: iso(r.checkedAt), depth: r.depth, location: check.location, ...(r.position == null ? { notIn: `not in the top ${r.depth}` } : {}) };
+}
+
 /**
  * @param {object} p  the client's project row
  * @param {object[]} roster  its tracked-keyword rows to show
@@ -81,12 +89,20 @@ export async function trackedWithPositions(p, roster, base) {
   // The stored Google checks, and the Local Finder ones when that switch is on. Nothing is run.
   let organic = [];
   let finder = [];
+  let maps = [];
   try {
     organic = (await market(`latest?client=${encodeURIComponent(p.id)}&items=100`)).checks;
     if (p.finderSchedule?.on) finder = (await market(`latest?client=${encodeURIComponent(p.id)}&items=100&kind=finder`)).checks;
   } catch (e) {
     notes.push(`Google checks could not be read: ${String(e?.message || e)}`);
   }
+  // The map checks (Map pack top 10 reads Google Maps 100 deep): the client's own Maps position. Kept after the switch goes off.
+  try {
+    maps = (await market(`latest?client=${encodeURIComponent(p.id)}&items=100&kind=maps`)).checks;
+  } catch (e) {
+    notes.push(`Map checks could not be read: ${String(e?.message || e)}`);
+  }
+  const mapsId = mapsIdentity(p, own);
   const cid = confirmedHome(p)?.cid ?? null;
   const names = [p.business?.gmbName, p.name].filter(Boolean);
 
@@ -130,6 +146,7 @@ export async function trackedWithPositions(p, roster, base) {
       google: g
         ? { ...moved(own ? positionOf(g.items, own) : null, g.previous && own ? positionOf(g.previous.items, own) : undefined), checkedAt: iso(g.checkedAt), previousCheckedAt: iso(g.previous?.checkedAt), location: g.location, device: g.device, depth: g.depth, source: g.source, ...(own && positionOf(g.items, own) == null ? { notIn: `not in the top ${g.depth}` } : {}) }
         : null,
+      mapsPosition: mapsPositionOut(maps.length ? checkFor(maps, k, p.rankSchedule?.device) : null, mapsId),
       localFinder: f ? { ...moved(own || cid ? finderPositionOf(f.items, own ?? "", names, cid) : null, f.previous && (own || cid) ? finderPositionOf(f.previous.items, own ?? "", names, cid) : undefined), checkedAt: iso(f.checkedAt), depth: f.depth } : null,
       competitors: (k.competitors ?? []).map((c) => ({ domain: c.domain, chosenBy: c.chosenBy ?? null, ...(g ? moved(positionOf(g.items, c.domain), g.previous ? positionOf(g.previous.items, c.domain) : undefined) : {}) })),
       checkFrom: checkedFromLabel(from, k.location),
@@ -144,6 +161,7 @@ export async function trackedWithPositions(p, roster, base) {
     sources: {
       rank: "Search Console, from the lifetime store: 7-day = the last 7 days with data, change7d vs the 7 days before (positive = moved up), 28-day over the range.",
       google: "the latest stored Google check for the keyword (its own location and device when it has them); localFinder only when that switch is on. Nothing is checked by this call.",
+      mapsPosition: "the client's own place on Google Maps (1–100) in the keyword's latest map check (Map pack top 10, read 100 deep), matched by its confirmed listing id, its website or its business name; change = places moved since the map check before (positive = up). The 3-pack on the Google results page is a different number.",
     },
   };
 }

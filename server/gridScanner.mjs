@@ -7,8 +7,9 @@
 // back ("who owns the map").
 //
 //   - Needs the shop's pin CONFIRMED by the user (Client → Location): the grid is centered on it. No pin, no scan.
-//   - Never starts on its own: a person starts a scan (cost shown first, a second click), or switches a keyword's weekly scan
-//     on (OFF by default, cost shown). Every scan is reserved through the spend guard BEFORE any check is posted.
+//   - Never starts on its own: a person starts a scan (cost shown first, a second click), or puts a keyword on a schedule
+//     (weekly, every 2 weeks or monthly; OFF by default, cost shown; src/lib/grid/schedule.ts, where an old `weekly` list still
+//     reads as weekly). Every scan is reserved through the spend guard BEFORE any check is posted.
 //   - A scan takes minutes (the standard queue), so it runs in the background and the app polls it.
 //   - A point whose check failed is kept, flagged, and left out of every number. Nothing here deletes.
 // ---------------------------------------------------------------------------
@@ -20,15 +21,12 @@ import { isOwnListing } from "../src/lib/gbp/compare.ts";
 import { confirmedHome } from "../src/lib/serp/point.ts";
 import { projectDomain } from "../src/lib/projectDomain.ts";
 import { rosterKey } from "../src/lib/rank/types.ts";
+import { GRID_CADENCE_DAYS, gridScanDue, gridSchedule } from "../src/lib/grid/schedule.ts";
 
 const DAY = 86_400_000;
 const BATCH = 100;
-/** Scans a weekly pass starts at most. */
+/** Scans a scheduled pass starts at most. */
 const SCANS_PER_PASS = 6;
-const WEEK_MS = 7 * DAY - 60 * 60_000;
-/** After a failed weekly scan: wait a day, and stop after this many failures in a row (a person looks, then scans by hand). */
-const FAIL_WAIT_MS = DAY;
-const MAX_FAILS_IN_A_ROW = 2;
 /** DataForSEO answers a standard-queue task within 45 minutes (usually 1-5); after that a point is given up on (its answer stays retrievable there for 30 days). */
 const DEADLINE_MS = 45 * 60_000;
 /** DataForSEO keeps a paid answer for 30 days: a scan whose open tasks are older than that can never be read. */
@@ -37,18 +35,11 @@ const RETRIEVABLE_MS = 30 * DAY;
 const POLL_RETRY_MS = 15_000;
 
 /**
- * Is a keyword's weekly scan due? Reads its newest scans: nothing while one is running; not within a week of the last one that worked;
- * after a failure, not for a day; and not at all after two failures in a row (it would be buying the same broken scan again).
+ * Is a keyword's weekly scan due? The rule of every scheduled scan (src/lib/grid/schedule.ts, gridScanDue) at 7 days: nothing while
+ * one is running; not within a week of the last one that worked; after a failure, not for a day; and not at all after two failures in
+ * a row (it would be buying the same broken scan again).
  */
-export function weeklyDue(scans, now) {
-  if (scans.some((s) => s.status === "running")) return { due: false, why: "running" };
-  const ok = scans.find((s) => s.status === "done" || s.status === "partial");
-  const failsSince = scans.filter((s) => s.status === "failed" && (!ok || s.startedAt > ok.startedAt));
-  if (failsSince.length >= MAX_FAILS_IN_A_ROW) return { due: false, why: "failed", stopped: true };
-  if (failsSince.length && now - failsSince[0].startedAt < FAIL_WAIT_MS) return { due: false, why: "backoff" };
-  if (ok && now - ok.startedAt < WEEK_MS) return { due: false, why: "fresh" };
-  return { due: true };
-}
+export const weeklyDue = (scans, now) => gridScanDue(scans, now, 7);
 const letters = (s) => String(s ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
 
 /** The key a business is known by in a scan: its Google cid, else its place id, else its name. */
@@ -345,8 +336,9 @@ export function createGridScanner({ store, spend, maps, now = Date.now, log = co
       return store.failStaleScans(now() - olderThanMs);
     },
     /**
-     * The weekly pass: for each client with keywords on the weekly switch (project.mapGrid.weekly) and a confirmed pin, start a
-     * scan for each keyword last scanned a week or more ago. At most a few a pass. Adds `run.grid`.
+     * The scheduled pass: for each client with keywords on a schedule (project.mapGrid.scheduled, and the old weekly list as weekly)
+     * and a confirmed pin, start a scan for each keyword whose last good scan is older than its cadence. At most a few a pass. Adds
+     * `run.grid`.
      */
     async run(tables, run, { projectId = null } = {}) {
       // A scan left running (no key then, a vault that could not be read, every start-up try failed) is picked up again on every pass; one whose tasks are
@@ -357,14 +349,14 @@ export function createGridScanner({ store, spend, maps, now = Date.now, log = co
       } catch (e) {
         log.warn?.(`[grid] resume: ${e?.message || e}`);
       }
-      const projects = (tables.project || []).filter((p) => p && !p.trashedAt && !p.deletedAt && p.mapGrid?.weekly?.length && (!projectId || p.id === projectId));
+      const projects = (tables.project || []).filter((p) => p && !p.trashedAt && !p.deletedAt && gridSchedule(p.mapGrid).length && (!projectId || p.id === projectId));
       if (!projects.length) return;
       const out = { scans: 0, costUsd: 0 };
       for (const p of projects) {
         if (!confirmedHome(p)) continue;
-        for (const kw of p.mapGrid.weekly) {
+        for (const { keyword: kw, cadence } of gridSchedule(p.mapGrid)) {
           if (out.scans >= SCANS_PER_PASS || out.stopped) break;
-          const d = weeklyDue(store.recentScans(p.id, kw), now());
+          const d = gridScanDue(store.recentScans(p.id, kw), now(), GRID_CADENCE_DAYS[cadence]);
           if (d.stopped) (out.gaveUp ??= []).push(kw);
           if (!d.due) continue;
           const device = (tables.trackedKeyword || []).find((k) => k.projectId === p.id && rosterKey(k.query) === rosterKey(kw))?.device ?? "desktop";

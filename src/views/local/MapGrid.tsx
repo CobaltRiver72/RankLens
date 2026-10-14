@@ -3,7 +3,8 @@
 // A scan asks Google Maps one keyword from every point of a square around the shop (7×7, a mile apart) and draws the rank at each
 // point: green 1–3, yellow 4–10, orange 11–20, grey not found. Four numbers say how well the shop is doing overall; pick a
 // competitor to see where THEY rank and where they beat you. A scan costs money (about $0.03 for 7×7), so it shows its cost
-// first and asks a second click; nothing is scanned unless a person starts it or puts a keyword on the weekly switch.
+// first and asks a second click; nothing is scanned unless a person starts it or puts a keyword on a schedule (weekly, every 2 weeks
+// or monthly: lib/grid/schedule.ts, the same setting as SERP Tracker → Tracking setup's "Map grid").
 
 import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
@@ -17,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { PinMap, type PinMarker } from "@/components/PinMap";
 import { gridPlan, gridScan, gridScans, gridStart, type GridPlan, type GridScanDetail, type GridScanRow } from "@/lib/grid/client";
 import { GRID_SIZES, gridSpanMiles, normalizeGrid, scanCost, type GridConfig } from "@/lib/grid/geometry";
+import { GRID_CADENCES, GRID_CADENCE_LABEL, gridCadenceOf, gridMonthlyCost, gridSchedule, withGridSchedule, type GridCadence } from "@/lib/grid/schedule";
 import { BAND_COLOR, changeBetween, deltaOf, metricsOver, rankBand, rankIn, sameGrid, type GridMetrics, type ScanPoint } from "@/lib/grid/metrics";
 import { confirmedHome } from "@/lib/serp/point";
 import { rosterKey } from "@/lib/rank/types";
@@ -114,8 +116,8 @@ export function MapGrid() {
   const [view, setViewKey] = React.useState("you");
   const [picked, setPicked] = React.useState<string | null>(null);
   const [plan, setPlan] = React.useState<GridPlan | null>(null);
-  const [confirm, setConfirm] = React.useState<null | "scan" | "weekly">(null);
-  // A bigger grid raises the cost of every weekly scan: it asks first (a size change while no keyword is weekly saves at once).
+  const [confirm, setConfirm] = React.useState<null | "scan" | GridCadence>(null);
+  // A bigger grid raises the cost of every scheduled scan: it asks first (a size change while no keyword is on a schedule saves at once).
   const [sizeAsk, setSizeAsk] = React.useState<GridConfig["size"] | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState("");
@@ -123,7 +125,7 @@ export function MapGrid() {
 
   const home = project ? confirmedHome(project) : null;
   const cfg: GridConfig = normalizeGrid(project?.mapGrid);
-  const weekly = project?.mapGrid?.weekly ?? [];
+  const scheduled = gridSchedule(project?.mapGrid);
   const kws = React.useMemo(() => [...(tracked ?? [])].sort((a, b) => (a.tier === "money" ? 0 : 1) - (b.tier === "money" ? 0 : 1) || a.query.localeCompare(b.query)), [tracked]);
   React.useEffect(() => {
     if (!keyword && kws.length) setKeyword(kws[0].query);
@@ -235,9 +237,15 @@ export function MapGrid() {
     });
   }, [detail, cmpDetail, view, cfg.size]);
 
-  async function saveGrid(patch: Partial<GridConfig> & { weekly?: string[] }) {
+  async function saveGrid(patch: Partial<GridConfig>) {
     if (!project) return;
     await db.project.update(project.id, { mapGrid: { ...project.mapGrid, ...patch }, updatedAt: Date.now() });
+  }
+  /** One keyword's cadence (null: only scanned by hand), the others kept. */
+  async function saveCadence(kw: string, cadence: GridCadence | null) {
+    if (!project) return;
+    const rest = scheduled.filter((x) => rosterKey(x.keyword) !== rosterKey(kw));
+    await db.project.update(project.id, { mapGrid: withGridSchedule(project.mapGrid, cadence ? [...rest, { keyword: kw, cadence }] : rest), updatedAt: Date.now() });
   }
   async function scanNow() {
     if (!projectId) return;
@@ -295,8 +303,8 @@ export function MapGrid() {
     const parts = [n ? `${Math.abs(n)} mi ${n > 0 ? "north" : "south"}` : "", e ? `${Math.abs(e)} mi ${e > 0 ? "east" : "west"}` : ""].filter(Boolean);
     return parts.length ? `${parts.join(", ")} of the shop` : "at the shop";
   };
-  const weeklyOn = weekly.some((w) => rosterKey(w) === rosterKey(keyword));
-  const weeklyUsd = +(cost.perKeywordUsd * (30 / 7)).toFixed(3);
+  const cadenceNow = gridCadenceOf(project.mapGrid, keyword);
+  const monthlyAt = (c: GridCadence | null) => gridMonthlyCost(cfg, c ? [{ keyword, cadence: c }] : []).usd;
   const newest = finished[0];
 
   return (
@@ -319,7 +327,7 @@ export function MapGrid() {
               onChange={(e) => {
                 const next = Number(e.target.value) as GridConfig["size"];
                 setConfirm(null);
-                if (weekly.length > 0 && scanCost({ ...cfg, size: next }, 1).perKeywordUsd > scanCost(cfg, 1).perKeywordUsd) setSizeAsk(next);
+                if (scheduled.length > 0 && scanCost({ ...cfg, size: next }, 1).perKeywordUsd > scanCost(cfg, 1).perKeywordUsd) setSizeAsk(next);
                 else void saveGrid({ size: next });
               }}
               className="h-9 rounded-md border bg-background px-2 text-sm text-foreground"
@@ -375,29 +383,48 @@ export function MapGrid() {
           {sizeAsk && (
             <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 text-sm" role="alert">
               <span>
-                {sizeAsk} × {sizeAsk} costs {money(scanCost({ ...cfg, size: sizeAsk }, 1).perKeywordUsd)} a scan, and {weekly.length} keyword{weekly.length === 1 ? " is" : "s are"} scanned weekly: about {money(+(scanCost({ ...cfg, size: sizeAsk }, weekly.length).usd * (30 / 7)).toFixed(3))} a month (now {money(+(scanCost(cfg, weekly.length).usd * (30 / 7)).toFixed(3))}).
+                {sizeAsk} × {sizeAsk} costs {money(scanCost({ ...cfg, size: sizeAsk }, 1).perKeywordUsd)} a scan, and {scheduled.length} keyword{scheduled.length === 1 ? " is" : "s are"} scanned on a schedule: about {money(gridMonthlyCost({ ...cfg, size: sizeAsk }, scheduled).usd)} a month (now {money(gridMonthlyCost(cfg, scheduled).usd)}).
               </span>
               <Button size="sm" onClick={() => (void saveGrid({ size: sizeAsk }), setSizeAsk(null))}>Yes, use {sizeAsk} × {sizeAsk}</Button>
               <Button size="sm" variant="ghost" onClick={() => setSizeAsk(null)}>Cancel</Button>
             </div>
           )}
           <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-            {confirm === "weekly" ? (
+            {confirm && confirm !== "scan" ? (
               <>
-                <span>Scan “{keyword}” every week for about {money(weeklyUsd)} a month?</span>
-                <Button size="sm" onClick={() => (void saveGrid({ weekly: [...weekly, keyword] }), setConfirm(null))}>Yes, switch it on</Button>
+                <span>
+                  Scan “{keyword}” {GRID_CADENCE_LABEL[confirm].toLowerCase()} for about {money(monthlyAt(confirm))} a month?
+                </span>
+                <Button size="sm" onClick={() => (void saveCadence(keyword, confirm), setConfirm(null))}>Yes, switch it on</Button>
                 <Button size="sm" variant="ghost" onClick={() => setConfirm(null)}>Cancel</Button>
               </>
             ) : (
-              <label className="flex items-center gap-1.5">
-                <input type="checkbox" checked={weeklyOn} onChange={(e) => (e.target.checked ? setConfirm("weekly") : void saveGrid({ weekly: weekly.filter((w) => rosterKey(w) !== rosterKey(keyword)) }))} />
-                Scan this keyword weekly <span className="text-muted-foreground">({weeklyOn ? "on" : `off · about ${money(weeklyUsd)} a month`})</span>
+              <label className="flex flex-wrap items-center gap-1.5">
+                Scan this keyword on a schedule
+                <select
+                  value={cadenceNow ?? ""}
+                  onChange={(e) => {
+                    const next = (e.target.value || null) as GridCadence | null;
+                    // More often costs more: it asks first. Less often, or off, saves at once.
+                    if (next && monthlyAt(next) > monthlyAt(cadenceNow) + 1e-9) setConfirm(next);
+                    else void saveCadence(keyword, next);
+                  }}
+                  className="h-8 rounded-md border bg-background px-2 text-sm text-foreground"
+                  aria-label="How often this keyword is scanned"
+                >
+                  <option value="">Off (by hand only)</option>
+                  {GRID_CADENCES.map((c) => (
+                    <option key={c} value={c}>
+                      {GRID_CADENCE_LABEL[c]} · about {money(monthlyAt(c))} a month
+                    </option>
+                  ))}
+                </select>
               </label>
             )}
           </div>
           <p className="w-full text-xs text-muted-foreground">
             {cfg.size * cfg.size} points {cfg.spacingMiles} mile{cfg.spacingMiles === 1 ? "" : "s"} apart cover {gridSpanMiles(cfg)} × {gridSpanMiles(cfg)} miles around your shop ({cfg.size * cfg.size} Google Maps checks, {money(cost.perKeywordUsd)} a scan, a few minutes). A scan only starts when you press the button
-            {weeklyOn ? ", or weekly for this keyword" : ""}.
+            {cadenceNow ? `, or ${GRID_CADENCE_LABEL[cadenceNow].toLowerCase()} for this keyword` : ""}. The same setting is on SERP Tracker → Tracking setup.
           </p>
         </section>
 

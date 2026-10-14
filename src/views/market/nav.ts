@@ -38,8 +38,11 @@ export function useMarketNav(): MarketNav {
       if (kind === "gridSchedule") toGrid();
       else if (kind === "aiTracking" || kind === "aiKeywords") toAi("settings");
       else if (kind === "none") return;
-      // rankSchedule, mapsSchedule and volumes are all controls on the SERP Tracker.
-      else setView("ranktracker");
+      // rankSchedule, mapsSchedule and volumes are all on the SERP Tracker's Tracking setup tab.
+      else {
+        setView("ranktracker");
+        setScreenTab("setup", { quiet: true });
+      }
     },
     toCompetitors: (tab) => {
       setView("competitors");

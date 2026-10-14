@@ -5,7 +5,8 @@
 //   set_keyword_map_competitors  WRITE (dryRun first). Choose the map-pack businesses compared with the client's Google Business Profile for a keyword.
 //   competitor_positions      READ. Our position and each chosen competitor's, check by check, from the market store.
 //   rank_schedule             READ. A client's schedule, its monthly cost, what is due now, the last runs.
-//   set_maps_schedule         WRITE. Switch a client's map pack top 10 (Google Maps) checks on/off. SPENDS: confirm needed.
+//   set_maps_schedule         WRITE. Switch a client's map pack top 10 (Google Maps) checks on/off, and how often (the same as the
+//                             Google checks, or its own cadence). SPENDS: confirm needed.
 //   set_rank_schedule         WRITE. Switch a client's scheduled checks on/off, cadence, depth; a keyword's own cadence.
 //                             Switching on or making it more frequent SPENDS: without confirm it only shows the cost.
 import { z } from "zod";
@@ -21,8 +22,15 @@ import { CLAUDE, clock, readTables, writeTables } from "../vaultWrite.mjs";
 import { authedFetch } from "../vaultSource.mjs";
 import { DRY_RUN, EVIDENCE, PROJECT, guarded, json, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
 
-const CADENCE = z.enum(["off", "daily", "weekly", "monthly", "custom"]);
-const CADENCE_OR_SAME = z.enum(["off", "daily", "weekly", "monthly", "custom", "inherit"]);
+const CADENCE = z.enum(["off", "daily", "weekly", "biweekly", "monthly", "custom"]);
+const CADENCE_OR_SAME = z.enum(["off", "daily", "weekly", "biweekly", "monthly", "custom", "inherit"]);
+/** A map pack or Local Finder check's own cadence; "same" = the same as the client's Google checks (the default). */
+export const LIST_CADENCE = z
+  .enum(["same", "daily", "weekly", "biweekly", "monthly"])
+  .optional()
+  .describe('How often: "same" (the default) follows the client\'s Google checks (and stops when they are off); "daily", "weekly", "biweekly" (every 2 weeks) or "monthly" runs that often on its own, Google checks on or not. A keyword still needs a location. Omit to keep the saved one.');
+/** "every 2 weeks", or "the same as the Google checks (daily)". */
+export const listCadenceText = (own, rank) => (own ? CADENCE_LABEL[own].toLowerCase() : `the same as the Google checks (${CADENCE_LABEL[rank?.cadence ?? "off"].toLowerCase()})`);
 
 export async function market(pathAndQuery, init) {
   const res = await authedFetch(`/api/market/${pathAndQuery}`, init);
@@ -245,7 +253,7 @@ export function registerCompetitorTools(server) {
         project: projectRef(p),
         schedule: p.rankSchedule ?? { cadence: "off" },
         costOver30Days: monthlyCost(p, roster),
-        mapsSchedule: { on: !!p.mapsSchedule?.on, depth: normalizeMapsSchedule(p.mapsSchedule).depth, costOver30Days: mapsMonthlyCost({ ...p, mapsSchedule: { on: true, depth: p.mapsSchedule?.depth } }, roster) },
+        mapsSchedule: { on: !!p.mapsSchedule?.on, depth: normalizeMapsSchedule(p.mapsSchedule).depth, cadence: normalizeMapsSchedule(p.mapsSchedule).cadence ?? "same", howOften: listCadenceText(normalizeMapsSchedule(p.mapsSchedule).cadence, p.rankSchedule), costOver30Days: mapsMonthlyCost({ ...p, mapsSchedule: { ...normalizeMapsSchedule(p.mapsSchedule), on: true } }, roster) },
         keywords: roster.map((k) => {
           const e = effectiveSchedule(p, k);
           return { keyword: k.query, everyDays: e?.everyDays ?? null, ...(k.schedule ? { ownCadence: k.schedule } : {}), ...(e && unschedulable(k) ? { cannotCheck: unschedulable(k) } : {}) };
@@ -266,7 +274,7 @@ export function registerCompetitorTools(server) {
     {
       title: "Set a client's rank-check schedule",
       description:
-        'Switch a client\'s scheduled Google checks on or off and set the cadence (daily / weekly / monthly / custom every N days) and depth (results read, 10–100; default 20). Or, with `keyword`, set one keyword\'s own cadence over the client\'s, or cadence: "inherit" to reset it to "same as client" (the keyword\'s own cadence is removed). The server then checks due keywords on its own, inside the daily DataForSEO spend ceiling. Switching on or checking more often SPENDS money: without confirm: true it returns only the plan and the cost over 30 days. Switching off needs no confirm. Keywords without a location are listed and not checked.',
+        'Switch a client\'s scheduled Google checks on or off and set the cadence (daily / weekly / biweekly = every 2 weeks / monthly / custom every N days) and depth (results read, 10–100; default 20). Or, with `keyword`, set one keyword\'s own cadence over the client\'s, or cadence: "inherit" to reset it to "same as client" (the keyword\'s own cadence is removed). The server then checks due keywords on its own, inside the daily DataForSEO spend ceiling. Switching on or checking more often SPENDS money: without confirm: true it returns only the plan and the cost over 30 days. Switching off needs no confirm. Keywords without a location are listed and not checked.',
       inputSchema: {
         project: PROJECT,
         cadence: CADENCE_OR_SAME.describe('"inherit" (with keyword only): reset the keyword to the client\'s own cadence.'),
@@ -333,31 +341,39 @@ export function registerCompetitorTools(server) {
   server.registerTool(
     "set_maps_schedule",
     {
-      title: "Switch a client's map pack top 10 checks on or off",
+      title: "Switch a client's map pack top 10 checks on or off, and how often",
       description:
-        "Switch a client's Google Maps checks (the map pack's top 10 businesses per keyword, DataForSEO's Google Maps SERP, $0.0006 a check on the standard queue) on or off. They follow the client's Google check schedule (cadence, device), so that must be on. Off until the user turns it on. Switching on SPENDS: without confirm: true it only returns the cost over 30 days. Off needs no confirm but stops the checks at once: preview it with dryRun: true. Agree either with the user first.",
+        "Switch a client's Google Maps checks (the map pack's top 10 businesses per keyword, read up to 100 deep: DataForSEO's Google Maps SERP, $0.0006 a check on the standard queue) on or off, and set how often. By default (cadence \"same\") they follow the client's Google check schedule (cadence, device), so that must be on; with a cadence of their own (daily / weekly / biweekly / monthly) they run that often whether the Google checks are on or not. Off until the user turns it on. Switching on, or a change that costs more, SPENDS: without confirm: true it only returns the cost over 30 days. Off, or a change that costs less, needs no confirm but takes effect at once: preview it with dryRun: true. Agree either with the user first.",
       inputSchema: {
         project: PROJECT,
         on: z.boolean(),
-        depth: z.number().int().min(10).max(100).optional().describe("Businesses read per check (default 20: one Google Maps page; one SERP is billed up to 100)."),
-        confirm: z.boolean().optional().describe("Must be true to switch on."),
+        depth: z.number().int().min(10).max(100).optional().describe("Businesses read per check (default 100: one SERP is billed up to 100). Omit to keep the saved one."),
+        cadence: LIST_CADENCE,
+        confirm: z.boolean().optional().describe("Must be true to switch on, or to save a change that costs more."),
         dryRun: DRY_RUN,
       },
     },
-    guarded(async ({ project, on, depth, confirm, dryRun }) => {
+    guarded(async ({ project, on, depth, cadence, confirm, dryRun }) => {
       const { p, tables } = await freshProject(project);
       const roster = (tables.trackedKeyword || []).filter((k) => k.projectId === p.id && k.status === "active");
-      const sched = normalizeMapsSchedule({ on, depth });
-      const cost = mapsMonthlyCost({ ...p, mapsSchedule: { on: true, depth: sched.depth } }, roster);
-      const needsGoogle = !p.rankSchedule || p.rankSchedule.cadence === "off";
-      if (on && (!confirm || needsGoogle)) {
+      // What isn't passed keeps the saved value (depth, zoom, "search places", the cadence).
+      const was = p.mapsSchedule ?? {};
+      const own = cadence === undefined ? was.cadence : cadence === "same" ? undefined : cadence;
+      const sched = normalizeMapsSchedule({ ...was, on, depth: depth ?? was.depth, cadence: own });
+      const before = mapsMonthlyCost(p, roster);
+      const cost = mapsMonthlyCost({ ...p, mapsSchedule: { ...sched, on: true } }, roster);
+      const needsGoogle = on && !sched.cadence && (!p.rankSchedule || p.rankSchedule.cadence === "off");
+      const spendsMore = on && (!was.on || cost.usd > before.usd + 1e-9);
+      const how = listCadenceText(sched.cadence, p.rankSchedule);
+      if (needsGoogle || (spendsMore && (!confirm || dryRun))) {
         return json({
           project: projectRef(p),
           dryRun: true,
           wrote: false,
           summary: needsGoogle
-            ? `${p.name}'s Google checks are off, and map checks follow that schedule: switch them on first (set_rank_schedule).`
-            : `Map pack checks for ${p.name}: ${cost.keywords} keyword(s) at $${cost.perCheck} a check, about $${cost.usd} over 30 days. This spends money: pass confirm: true to switch them on.`,
+            ? `${p.name}'s Google checks are off, and map checks follow that schedule: switch them on first (set_rank_schedule), or give the map checks a cadence of their own (cadence: "weekly", "biweekly", ...).`
+            : `Map pack checks for ${p.name}, ${how}: ${cost.keywords} keyword(s) at $${cost.perCheck} a check, about $${cost.usd} over 30 days (now $${before.usd}).${spendsMore ? " This spends money: pass confirm: true to switch them on." : ""}`,
+          cadence: sched.cadence ?? "same",
           costOver30Days: cost,
         });
       }
@@ -366,7 +382,7 @@ export function registerCompetitorTools(server) {
         if (!cur) throw new Error(`${p.name} was not found.`);
         return { ops: [{ op: "put", table: "project", row: { ...cur, mapsSchedule: sched, updatedBy: "claude", updatedAt: clock().now } }] };
       }, { dryRun });
-      return json({ project: projectRef(p), ...writeReport(dryRun ? `Would switch map pack checks ${on ? "on" : "off"}.` : on ? `Map pack checks on (about $${cost.usd} over 30 days).` : "Map pack checks off.", out), costOver30Days: cost });
+      return json({ project: projectRef(p), ...writeReport(dryRun ? `Would switch map pack checks ${on ? `on, ${how}` : "off"}.` : on ? `Map pack checks on, ${how} (about $${cost.usd} over 30 days).` : "Map pack checks off.", out), cadence: sched.cadence ?? "same", costOver30Days: cost });
     }),
   );
 

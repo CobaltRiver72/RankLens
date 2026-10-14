@@ -2,10 +2,12 @@
 //   grid_scan           WRITE (spends). Scan keywords over a grid centered on the shop's CONFIRMED pin. Without confirm: true: the cost only.
 //   grid_results        READ. A scan: the client's four numbers, the change since the scan before, a text map of the ranks, who owns the map.
 //   grid_competitors    READ. Per competitor over the newest scan: their four numbers and where they beat the client.
-//   set_grid_schedule   WRITE (spends over time). The grid's size/spacing/zoom and the keywords on the WEEKLY switch (OFF by default).
+//   set_grid_schedule   WRITE (spends over time). The grid's size/spacing/zoom and which keywords are scanned on their own, each weekly,
+//                       every 2 weeks or monthly (OFF by default; the old `weekly` list still works).
 // A scan takes a few minutes (DataForSEO's standard queue): start it, then read it back with grid_results.
 import { z } from "zod";
 import { normalizeGrid, scanCost } from "../../src/lib/grid/geometry.ts";
+import { GRID_CADENCE_LABEL, gridMonthlyCost, gridSchedule, withGridSchedule } from "../../src/lib/grid/schedule.ts";
 import { rankIn } from "../../src/lib/grid/metrics.ts";
 import { rosterKey } from "../../src/lib/rank/types.ts";
 import { clock, readTables, writeTables } from "../vaultWrite.mjs";
@@ -140,43 +142,62 @@ export function registerGridTools(server) {
   server.registerTool(
     "set_grid_schedule",
     {
-      title: "Set the map grid's size and weekly scans",
+      title: "Set the map grid's size and scheduled scans",
       description:
-        "Set a client's map grid (size 5/7/9, miles between points, zoom) and which keywords are scanned WEEKLY (the weekly switch, OFF for every keyword until set). Each weekly scan spends (about $0.029 a keyword for 7×7, so about $0.13 a month each); without confirm: true it returns only the cost. Needs the shop's pin confirmed by the user. Off (an empty list) needs no confirm. Agree it with the user first.",
+        "Set a client's map grid (size 5/7/9, miles between points, zoom) and which keywords are scanned on their own, each weekly, biweekly (every 2 weeks) or monthly (OFF for every keyword until set). `schedule` changes the keywords it names and leaves the others (cadence \"off\" takes one off); `weekly` (the old way) replaces the whole schedule with those keywords, weekly ([] switches every scan off). Each scan spends (about $0.029 a keyword for 7×7: about $0.13 a month weekly, $0.06 every 2 weeks, $0.03 monthly); anything that costs more, or a keyword new to the schedule, needs confirm: true (without it, only the cost). Needs the shop's pin confirmed by the user. Less, or off, needs no confirm. A one-time scan is grid_scan. Agree it with the user first.",
       inputSchema: {
         project: PROJECT,
-        weekly: z.array(z.string()).max(30).optional().describe("The keywords to scan every week; [] switches them all off. Omit to leave as is."),
+        schedule: z
+          .array(z.object({ keyword: z.string().min(1), cadence: z.enum(["weekly", "biweekly", "monthly", "off"]) }))
+          .max(30)
+          .optional()
+          .describe("Keywords and how often each is scanned; \"off\" takes a keyword off. Keywords not named keep their cadence."),
+        weekly: z.array(z.string()).max(30).optional().describe("The old way: the keywords to scan every week, replacing the whole schedule; [] switches every scan off. Omit to leave as is."),
         size: SIZE.optional(),
         spacing: z.number().min(0.25).max(10).optional(),
         zoom: z.number().int().min(3).max(21).optional(),
-        confirm: z.boolean().optional().describe("Must be true to switch weekly scans on."),
+        confirm: z.boolean().optional().describe("Must be true to save a schedule that costs more, or puts a new keyword on it."),
         dryRun: DRY_RUN,
       },
     },
-    guarded(async ({ project, weekly, size, spacing, zoom, confirm, dryRun }) => {
+    guarded(async ({ project, schedule, weekly, size, spacing, zoom, confirm, dryRun }) => {
+      if (schedule && weekly) throw new Error("Pass schedule or weekly, not both.");
       const p0 = await resolveProject(project);
       const { tables } = await readTables(["project", "trackedKeyword"]);
       const p = (tables.project || []).find((x) => x.id === p0.id) ?? p0;
       const cfg = normalizeGrid({ ...(p.mapGrid ?? {}), ...(size ? { size } : {}), ...(spacing ? { spacingMiles: spacing } : {}), ...(zoom ? { zoom } : {}) });
       const roster = (tables.trackedKeyword || []).filter((k) => k.projectId === p.id && k.status === "active").map((k) => rosterKey(k.query));
-      const nextWeekly = weekly ? [...new Set(weekly.map((k) => rosterKey(k)))] : (p.mapGrid?.weekly ?? []);
-      const unknown = nextWeekly.filter((k) => !roster.includes(k));
+      const before = gridSchedule(p.mapGrid);
+      let next = before;
+      if (weekly) next = [...new Set(weekly.map((k) => rosterKey(k)))].map((keyword) => ({ keyword, cadence: "weekly" }));
+      if (schedule) {
+        const by = new Map(before.map((x) => [rosterKey(x.keyword), x]));
+        for (const x of schedule) {
+          const k = rosterKey(x.keyword);
+          if (x.cadence === "off") by.delete(k);
+          else by.set(k, { keyword: by.get(k)?.keyword ?? k, cadence: x.cadence });
+        }
+        next = [...by.values()];
+      }
+      const unknown = next.map((x) => rosterKey(x.keyword)).filter((k) => !roster.includes(k) && !before.some((b) => rosterKey(b.keyword) === k));
       if (unknown.length) throw new Error(`Not active tracked keywords for ${p.name}: ${unknown.join(", ")}.`);
       const per = scanCost(cfg, 1).perKeywordUsd;
-      const month = +(nextWeekly.length * per * (30 / 7)).toFixed(4);
-      // Anything that raises what the weekly scans cost needs confirm: a keyword that is new, or a bigger grid for the keywords already on.
-      const before = p.mapGrid?.weekly ?? [];
-      const oldMonth = +(before.length * scanCost(normalizeGrid(p.mapGrid), 1).perKeywordUsd * (30 / 7)).toFixed(4);
-      const spendsMore = month > oldMonth + 1e-9 || nextWeekly.some((k) => !before.map(rosterKey).includes(k));
+      const month = gridMonthlyCost(cfg, next).usd;
+      // Anything that raises what the scheduled scans cost needs confirm: a keyword that is new, more often, or a bigger grid for the keywords already on.
+      const oldMonth = gridMonthlyCost(normalizeGrid(p.mapGrid), before).usd;
+      const added = next.filter((x) => !before.some((b) => rosterKey(b.keyword) === rosterKey(x.keyword)));
+      const spendsMore = month > oldMonth + 1e-9 || added.length > 0;
+      const listOut = next.map((x) => ({ keyword: x.keyword, cadence: x.cadence, howOften: GRID_CADENCE_LABEL[x.cadence].toLowerCase() }));
+      const weeklyOut = next.filter((x) => x.cadence === "weekly").map((x) => x.keyword);
       if (dryRun || (spendsMore && !confirm)) {
-        return json({ project: projectRef(p), dryRun: true, wrote: false, summary: `${nextWeekly.length} keyword(s) scanned weekly on a ${cfg.size}×${cfg.size} grid, ${cfg.spacingMiles} mile(s) apart: $${per} a scan, about $${month} over 30 days.${spendsMore ? " This spends money: pass confirm: true to save it." : ""}`, grid: cfg, weekly: nextWeekly, costOver30Days: month });
+        return json({ project: projectRef(p), dryRun: true, wrote: false, summary: `${next.length} keyword(s) scanned on a schedule (${next.map((x) => `${x.keyword}: ${GRID_CADENCE_LABEL[x.cadence].toLowerCase()}`).join("; ") || "none"}) on a ${cfg.size}×${cfg.size} grid, ${cfg.spacingMiles} mile(s) apart: $${per} a scan, about $${month} over 30 days (now $${oldMonth}).${spendsMore ? " This spends money: pass confirm: true to save it." : ""}`, grid: cfg, schedule: listOut, weekly: weeklyOut, costOver30Days: month });
       }
       const out = await writeTables(["project"], (t) => {
         const cur = (t.project || []).find((x) => x.id === p.id);
         if (!cur) throw new Error(`${p.name} was not found.`);
-        return { ops: [{ op: "put", table: "project", row: { ...cur, mapGrid: { ...cfg, weekly: nextWeekly }, updatedAt: clock().now } }] };
+        return { ops: [{ op: "put", table: "project", row: { ...cur, mapGrid: withGridSchedule(cfg, next), updatedAt: clock().now } }] };
       });
-      return json({ project: projectRef(p), ...writeReport(nextWeekly.length ? `Weekly map grid scans on for ${nextWeekly.length} keyword(s) (about $${month} over 30 days).` : "No weekly map grid scans.", out), grid: cfg, weekly: nextWeekly });
+      return json({ project: projectRef(p), ...writeReport(next.length ? `Map grid scans on a schedule for ${next.length} keyword(s) (about $${month} over 30 days).` : "No scheduled map grid scans.", out), grid: cfg, schedule: listOut, weekly: weeklyOut });
     }),
   );
 }

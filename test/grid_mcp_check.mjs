@@ -123,7 +123,7 @@ async function main() {
   await call("set_grid_schedule", { weekly: ["not tracked"], confirm: true }, { expectError: true });
   const on = await call("set_grid_schedule", { weekly: ["auto detailing"], size: 5, confirm: true });
   assert.equal(on.wrote, true);
-  assert.deepEqual((await vaultProject()).mapGrid, { size: 5, spacingMiles: 1, zoom: 14, weekly: ["auto detailing"] });
+  assert.deepEqual((await vaultProject()).mapGrid, { size: 5, spacingMiles: 1, zoom: 14, weekly: ["auto detailing"], scheduled: [{ keyword: "auto detailing", cadence: "weekly" }] });
   // A bigger grid for keywords already on the weekly switch raises the cost: it needs confirm too (the review's finding 8a).
   const bigger = await call("set_grid_schedule", { size: 9 });
   assert.equal(bigger.wrote, false, "9 × 9 costs more a scan: not without confirm");
@@ -137,6 +137,20 @@ async function main() {
   assert.equal(off.wrote, true, "off needs no confirm");
   assert.deepEqual((await vaultProject()).mapGrid.weekly, []);
   log("  ok: set_grid_schedule — the weekly switch is off by default, shows its cost, needs confirm to switch on, none to switch off");
+
+  // Each keyword its own cadence (docs/PROMPT-SERP-TRACKER-REDESIGN.md): every 2 weeks needs confirm (new to the schedule); monthly costs less, no confirm; "off" takes it off.
+  const fort = await call("set_grid_schedule", { schedule: [{ keyword: "auto detailing", cadence: "biweekly" }] });
+  assert.equal(fort.wrote, false, "a keyword new to the schedule: not without confirm");
+  assert.match(fort.summary, /auto detailing: every 2 weeks/);
+  await call("set_grid_schedule", { schedule: [{ keyword: "auto detailing", cadence: "biweekly" }], confirm: true });
+  assert.deepEqual((await vaultProject()).mapGrid.scheduled, [{ keyword: "auto detailing", cadence: "biweekly" }]);
+  assert.deepEqual((await vaultProject()).mapGrid.weekly, [], "weekly keeps only the weekly ones, so an older server never scans it weekly");
+  const monthly = await call("set_grid_schedule", { schedule: [{ keyword: "auto detailing", cadence: "monthly" }] });
+  assert.equal(monthly.wrote, true, "less often costs less: no confirm needed");
+  assert.deepEqual((await vaultProject()).mapGrid.scheduled, [{ keyword: "auto detailing", cadence: "monthly" }]);
+  await call("set_grid_schedule", { schedule: [{ keyword: "auto detailing", cadence: "off" }] });
+  assert.deepEqual((await vaultProject()).mapGrid.scheduled, [], "off takes it off, no confirm");
+  log("  ok: set_grid_schedule — a cadence per keyword: every 2 weeks asks first, monthly and off save at once, weekly holds only the weekly ones");
 
   // LinkMap's read route.
   const T = (await srv.app("POST", "/api/settings/integration-tokens", { name: "LinkMap", scopes: ["read"] })).body.token;

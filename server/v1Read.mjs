@@ -38,7 +38,7 @@ import { scanSummary } from "./gridScanner.mjs";
 import { areaView } from "./areaShops.mjs";
 import { areaLabel, worthPerMonth } from "../src/lib/volumes/volumes.ts";
 import { clientMetrics, deltaOf } from "../src/lib/grid/metrics.ts";
-import { normalizeGrid } from "../src/lib/grid/geometry.ts";
+import { gridConfigOut } from "../src/lib/grid/schedule.ts";
 import { confirmedHome } from "../src/lib/serp/point.ts";
 import { clearTableCache, readTables } from "../mcp/vaultWrite.mjs";
 import { coverageOf, pageDetail, pagesReport } from "./gscPages.mjs";
@@ -511,7 +511,7 @@ export function createV1Read({ vault, store, sendJson, now = Date.now, gsc = () 
     }
     const home = confirmedHome(p);
     const pg = pageOf(rows, url);
-    sendJson(res, 200, { ...envelope(p), home: p.homePoint ? { lat: p.homePoint.lat, lng: p.homePoint.lng, confirmed: !!home } : null, config: { ...normalizeGrid(p.mapGrid), weekly: p.mapGrid?.weekly ?? [] }, items: pg.items, nextCursor: pg.nextCursor });
+    sendJson(res, 200, { ...envelope(p), home: p.homePoint ? { lat: p.homePoint.lat, lng: p.homePoint.lng, confirmed: !!home } : null, config: gridConfigOut(p.mapGrid), items: pg.items, nextCursor: pg.nextCursor });
   });
 
   // --- /area (phase L3): every shop around the client -------------------------------------------------------------

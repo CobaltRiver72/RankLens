@@ -27,7 +27,7 @@ import { rosterKey } from "../rank/types.ts";
 import type { AiPrompt, AiTracking } from "../ai/types.ts";
 import type { RankSchedule } from "../rank/schedule.ts";
 import type { MapsSchedule } from "../rank/mapsSchedule.ts";
-import type { GridConfig } from "../grid/geometry.ts";
+import type { MapGridSetting } from "../grid/schedule.ts";
 import type { Cell, Market, MarketFleet, MarketOverview, Place, TimelineChange, TimelinePoint } from "./types.ts";
 
 export interface TrackedIn extends MarketKeyword {
@@ -50,7 +50,7 @@ export interface OverviewInputs {
     competitorDomains?: string[];
     rankSchedule?: RankSchedule | null;
     mapsSchedule?: MapsSchedule | null;
-    mapGrid?: (Partial<GridConfig> & { weekly?: string[] }) | null;
+    mapGrid?: MapGridSetting | null;
     aiTracking?: Partial<AiTracking> | null;
     keywordVolumes?: { on?: boolean } | null;
   };

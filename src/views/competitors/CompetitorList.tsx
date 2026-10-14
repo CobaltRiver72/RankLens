@@ -204,7 +204,7 @@ export function CompetitorList({ project }: { project: Project }) {
   if (error && !view) return <p className="text-sm text-rose-600">{error}</p>;
   if (!view) return <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Reading the stored checks…</p>;
   if (!view.hasOrganic && !view.hasMaps) {
-    return <p className="text-sm text-muted-foreground">No Google checks are stored for this client yet. Switch the schedule on in SERP Tracker, or run a SERP check.</p>;
+    return <p className="text-sm text-muted-foreground">No Google checks are stored for this client yet. Switch the Google checks on in SERP Tracker → Tracking setup, or run a SERP check.</p>;
   }
   const mapCost = mapsMonthlyCost({ rankSchedule: project.rankSchedule, mapsSchedule: { on: true } }, keywords ?? []);
 
@@ -227,7 +227,7 @@ export function CompetitorList({ project }: { project: Project }) {
       </section>
       {!view.hasMaps && (
         <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
-          The map pack's top 10 isn't tracked for this client. Switch it on in SERP Tracker (the schedule's "Map pack top 10"): {money(mapCost.perCheck)} a check, about {money(mapCost.usd)} over 30 days. Until then only Google's organic results are listed here.
+          The map pack's top 10 isn't tracked for this client. Switch it on in SERP Tracker → Tracking setup ("Map pack top 10"): {money(mapCost.perCheck)} a check, about {money(mapCost.usd)} over 30 days. Until then only Google's organic results are listed here.
         </p>
       )}
       {map && map.services.some((g) => g.competitors.length > 0) && (

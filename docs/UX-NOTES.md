@@ -19,13 +19,20 @@ Ideas and friction found while using RankLens. Not built yet unless marked. Newe
 ### B. The map pack and Local Finder checks have no schedule of their own
 - They follow the client's Google check schedule (Daily → both daily). Kalraj expected to choose daily / weekly / bi-weekly /
   monthly for them.
+- **Built 2026-10-14** (branch `claude/st-redesign`): SERP Tracker → Tracking setup gives each a Frequency (Same as Google checks,
+  Daily, Weekly, Every 2 weeks, Monthly); MCP `set_maps_schedule` / `set_local_finder` take `cadence`.
 
 ### No place in the app to set a tracked keyword's city
 - A keyword's location can only be set through the MCP (`add_tracked_keyword`, `update_tracked_keyword`). "Checked from" in the
   keyword panel moves the point the check is made from, not the keyword's city. A keyword with no city is skipped by every
   scheduled check ("1 without a location can't be checked").
+- **Built 2026-10-14** (branch `claude/st-redesign`): the keyword panel's Overview has **Location** (city, device, priority), and
+  the Keywords tab's banner and "Missing location" flag open it.
 
 ### D. "Where do we stand right now?" on the map
 - The map pack check reads Google Maps 100 deep, but SERP Tracker only shows the 3-pack position from the Google check. The
   client's own Google Maps position (#1–#100) is read and not shown.
 - The map grid only runs on demand or weekly per keyword; no one-time baseline, bi-weekly or monthly choice.
+- **Built 2026-10-14** (branch `claude/st-redesign`): the Keywords tab's **Maps** column shows the client's own Maps position
+  (#1–100, with its move) and the 3-pack under it; the map grid has One time now / Weekly / Every 2 weeks / Monthly per keyword
+  (Tracking setup and Local → Map grid; MCP `set_grid_schedule` `schedule`).

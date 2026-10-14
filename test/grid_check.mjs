@@ -353,7 +353,7 @@ function fakeMaps({ failRow = null, down = false } = {}) {
   await scanner.idle();
   const list = await call("GET", "/api/market/grid/scans?client=p");
   assert.equal(list.body.scans.length, 2);
-  assert.deepEqual(list.body.config, { size: 7, spacingMiles: 1, zoom: 14, weekly: ["auto detailing"] });
+  assert.deepEqual(list.body.config, { size: 7, spacingMiles: 1, zoom: 14, weekly: ["auto detailing"], scheduled: [{ keyword: "auto detailing", cadence: "weekly" }] }, "an old weekly list reads as weekly");
   const newest = list.body.scans[0];
   assert.equal(newest.metrics.points, 49);
   assert.ok(newest.previousId && newest.change, "the change since the scan before");

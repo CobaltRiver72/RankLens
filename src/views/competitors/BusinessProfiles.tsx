@@ -227,7 +227,7 @@ function Tracking({ project, g, onChanged }: { project: Project; g: GbpCompareRe
       </div>
 
       {!g.hasMaps ? (
-        <p className="text-sm text-muted-foreground">Needs the map pack checks first: switch on “Map pack top 10” in SERP Tracker (about $0.0006 a check). They say which businesses to read.</p>
+        <p className="text-sm text-muted-foreground">Needs the map pack checks first: switch on “Map pack top 10” in SERP Tracker → Tracking setup (about $0.0006 a check). They say which businesses to read.</p>
       ) : (
         <>
           <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
@@ -328,7 +328,7 @@ export function BusinessProfiles({ project }: { project: Project }) {
   if (!g.hasMaps || !g.table.rows.length) {
     return (
       <div className="space-y-4">
-        <EmptyState icon={MapPin} title="No map pack checks stored yet" description="This tab compares your Google Business Profile with your competitors' using the map pack checks. Switch on “Map pack top 10” in SERP Tracker (about $0.0006 a check, $0.07 a month for 4 keywords) and it fills in after the first check." />
+        <EmptyState icon={MapPin} title="No map pack checks stored yet" description="This tab compares your Google Business Profile with your competitors' using the map pack checks. Switch on “Map pack top 10” in SERP Tracker → Tracking setup (about $0.0006 a check, $0.07 a month for 4 keywords) and it fills in after the first check." />
         <Tracking project={project} g={g} onChanged={() => setN((x) => x + 1)} />
       </div>
     );

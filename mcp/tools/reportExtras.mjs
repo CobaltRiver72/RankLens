@@ -1,6 +1,7 @@
 // Report extras (docs/LOCAL-AND-AI-PLAN.md, phase R):
 //   local_finder_ranks         READ. Where the shop stands in Google's "More places" list (the Local Finder) per keyword, from the stored checks.
-//   set_local_finder           WRITE. The per-client "Local Finder rank" switch (OFF by default): $0.0006 per 10 results on the Google schedule.
+//   set_local_finder           WRITE. The per-client "Local Finder rank" switch (OFF by default): $0.0006 per 10 results, on the Google schedule
+//                              or a cadence of its own.
 //                              Switching on SPENDS: without confirm: true it only shows the cost.
 //   serp_screenshots           READ. The pictures of Google's results already taken, with links.
 //   save_serp_screenshot       WRITE, SPENDS $0.004. A picture of one keyword's latest stored search, copied to file storage. Dry run until confirm.
@@ -15,7 +16,7 @@ import { projectDomain } from "../../src/lib/projectDomain.ts";
 import { confirmedHome } from "../../src/lib/serp/point.ts";
 import { CLAUDE, clock, readTables, writeTables } from "../vaultWrite.mjs";
 import { DRY_RUN, PROJECT, guarded, json, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
-import { market } from "./competitors.mjs";
+import { LIST_CADENCE, listCadenceText, market } from "./competitors.mjs";
 
 const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
 const q = (p) => encodeURIComponent(p.id);
@@ -65,25 +66,38 @@ export function registerReportExtraTools(server) {
   server.registerTool(
     "set_local_finder",
     {
-      title: "Switch a client's Local Finder rank checks on or off",
+      title: "Switch a client's Local Finder rank checks on or off, and how often",
       description:
-        "The per-client \"Local Finder rank\" switch (OFF for every client until the user turns it on): where the shop stands in Google's \"More places\" list, per keyword, on the same schedule as the client's Google checks (so that must be on). $0.0006 per 10 results on the standard queue: 20 results = $0.0012 a check. Switching on SPENDS: without confirm: true it only returns the cost over 30 days. Off needs no confirm. Agree it with the user first.",
-      inputSchema: { project: PROJECT, on: z.boolean(), depth: z.number().int().min(10).max(100).optional().describe("Businesses read per check (default 20)."), confirm: z.boolean().optional().describe("Must be true to switch on."), dryRun: DRY_RUN },
+        "The per-client \"Local Finder rank\" switch (OFF for every client until the user turns it on): where the shop stands in Google's \"More places\" list, per keyword. By default (cadence \"same\") on the same schedule as the client's Google checks, so that must be on; with a cadence of its own (daily / weekly / biweekly / monthly) it runs that often whether the Google checks are on or not. $0.0006 per 10 results on the standard queue: 20 results = $0.0012 a check. Switching on, or a change that costs more, SPENDS: without confirm: true it only returns the cost over 30 days. Off, or a change that costs less, needs no confirm. Agree it with the user first.",
+      inputSchema: {
+        project: PROJECT,
+        on: z.boolean(),
+        depth: z.number().int().min(10).max(100).optional().describe("Businesses read per check (default 20). Omit to keep the saved one."),
+        cadence: LIST_CADENCE,
+        confirm: z.boolean().optional().describe("Must be true to switch on, or to save a change that costs more."),
+        dryRun: DRY_RUN,
+      },
     },
-    guarded(async ({ project, on, depth, confirm, dryRun }) => {
+    guarded(async ({ project, on, depth, cadence, confirm, dryRun }) => {
       const { p, tables } = await freshProject(project);
       const roster = (tables.trackedKeyword || []).filter((k) => k.projectId === p.id && k.status === "active");
-      const sched = normalizeFinderSchedule({ on, depth });
-      const cost = finderMonthlyCost({ ...p, finderSchedule: { on: true, depth: sched.depth } }, roster);
-      const needsGoogle = !p.rankSchedule || p.rankSchedule.cadence === "off";
-      if (on && (!confirm || dryRun || needsGoogle)) {
+      const was = p.finderSchedule ?? {};
+      const own = cadence === undefined ? was.cadence : cadence === "same" ? undefined : cadence;
+      const sched = normalizeFinderSchedule({ ...was, on, depth: depth ?? was.depth, cadence: own });
+      const before = finderMonthlyCost(p, roster);
+      const cost = finderMonthlyCost({ ...p, finderSchedule: { ...sched, on: true } }, roster);
+      const needsGoogle = on && !sched.cadence && (!p.rankSchedule || p.rankSchedule.cadence === "off");
+      const spendsMore = on && (!was.on || cost.usd > before.usd + 1e-9);
+      const how = listCadenceText(sched.cadence, p.rankSchedule);
+      if (needsGoogle || (spendsMore && (!confirm || dryRun))) {
         return json({
           project: projectRef(p),
           dryRun: true,
           wrote: false,
           summary: needsGoogle
-            ? `${p.name}'s Google checks are off, and Local Finder checks follow that schedule: switch them on first (set_rank_schedule).`
-            : `Local Finder checks for ${p.name}: ${cost.keywords} keyword(s) at $${cost.perCheck} a check, about $${cost.usd} over 30 days. This spends money: pass confirm: true to switch them on.`,
+            ? `${p.name}'s Google checks are off, and Local Finder checks follow that schedule: switch them on first (set_rank_schedule), or give the Local Finder a cadence of its own (cadence: "weekly", "biweekly", ...).`
+            : `Local Finder checks for ${p.name}, ${how}: ${cost.keywords} keyword(s) at $${cost.perCheck} a check, about $${cost.usd} over 30 days (now $${before.usd}).${spendsMore ? " This spends money: pass confirm: true to switch them on." : ""}`,
+          cadence: sched.cadence ?? "same",
           costOver30Days: cost,
         });
       }
@@ -92,7 +106,7 @@ export function registerReportExtraTools(server) {
         if (!cur) throw new Error(`${p.name} was not found.`);
         return { ops: [{ op: "put", table: "project", row: { ...cur, finderSchedule: sched, updatedAt: clock().now, updatedBy: CLAUDE } }] };
       }, { dryRun });
-      return json({ project: projectRef(p), ...writeReport(on ? `Local Finder checks on (about $${cost.usd} over 30 days).` : "Local Finder checks off.", out), costOver30Days: cost });
+      return json({ project: projectRef(p), ...writeReport(on ? `Local Finder checks on, ${how} (about $${cost.usd} over 30 days).` : "Local Finder checks off.", out), cadence: sched.cadence ?? "same", costOver30Days: cost });
     }),
   );
 

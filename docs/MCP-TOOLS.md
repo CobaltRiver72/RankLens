@@ -525,16 +525,17 @@ Scan keywords over a grid of points around the shop (default 7×7, a mile apart)
 
 ### `set_grid_schedule`
 
-Set a client's map grid (size 5/7/9, miles between points, zoom) and which keywords are scanned WEEKLY (the weekly switch, OFF for every keyword until set). Each weekly scan spends (about $0.029 a keyword for 7×7, so about $0.13 a month each); without confirm: true it returns only the cost. Needs the shop's pin confirmed by the user. Off (an empty list) needs no confirm. Agree it with the user first.
+Set a client's map grid (size 5/7/9, miles between points, zoom) and which keywords are scanned on their own, each weekly, biweekly (every 2 weeks) or monthly (OFF for every keyword until set). `schedule` changes the keywords it names and leaves the others (cadence "off" takes one off); `weekly` (the old way) replaces the whole schedule with those keywords, weekly ([] switches every scan off). Each scan spends (about $0.029 a keyword for 7×7: about $0.13 a month weekly, $0.06 every 2 weeks, $0.03 monthly); anything that costs more, or a keyword new to the schedule, needs confirm: true (without it, only the cost). Needs the shop's pin confirmed by the user. Less, or off, needs no confirm. A one-time scan is grid_scan. Agree it with the user first.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
-| `weekly` | string[] |  | The keywords to scan every week; [] switches them all off. Omit to leave as is. |
+| `schedule` | object[] |  | Keywords and how often each is scanned; "off" takes a keyword off. Keywords not named keep their cadence. Each: `keyword` (string), `cadence` (`weekly` \| `biweekly` \| `monthly` \| `off`). |
+| `weekly` | string[] |  | The old way: the keywords to scan every week, replacing the whole schedule; [] switches every scan off. Omit to leave as is. |
 | `size` | `5` \| `7` \| `9` |  |  |
 | `spacing` | number |  |  |
 | `zoom` | integer |  |  |
-| `confirm` | boolean |  | Must be true to switch weekly scans on. |
+| `confirm` | boolean |  | Must be true to save a schedule that costs more, or puts a new keyword on it. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `set_area_shops`
@@ -562,14 +563,15 @@ The per-client "Keyword volumes" switch (OFF for every client until the user tur
 
 ### `set_local_finder`
 
-The per-client "Local Finder rank" switch (OFF for every client until the user turns it on): where the shop stands in Google's "More places" list, per keyword, on the same schedule as the client's Google checks (so that must be on). $0.0006 per 10 results on the standard queue: 20 results = $0.0012 a check. Switching on SPENDS: without confirm: true it only returns the cost over 30 days. Off needs no confirm. Agree it with the user first.
+The per-client "Local Finder rank" switch (OFF for every client until the user turns it on): where the shop stands in Google's "More places" list, per keyword. By default (cadence "same") on the same schedule as the client's Google checks, so that must be on; with a cadence of its own (daily / weekly / biweekly / monthly) it runs that often whether the Google checks are on or not. $0.0006 per 10 results on the standard queue: 20 results = $0.0012 a check. Switching on, or a change that costs more, SPENDS: without confirm: true it only returns the cost over 30 days. Off, or a change that costs less, needs no confirm. Agree it with the user first.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `on` | boolean | yes |  |
-| `depth` | integer |  | Businesses read per check (default 20). |
-| `confirm` | boolean |  | Must be true to switch on. |
+| `depth` | integer |  | Businesses read per check (default 20). Omit to keep the saved one. |
+| `cadence` | `same` \| `daily` \| `weekly` \| `biweekly` \| `monthly` |  | How often: "same" (the default) follows the client's Google checks (and stops when they are off); "daily", "weekly", "biweekly" (every 2 weeks) or "monthly" runs that often on its own, Google checks on or not. A keyword still needs a location. Omit to keep the saved one. |
+| `confirm` | boolean |  | Must be true to switch on, or to save a change that costs more. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `save_serp_screenshot`
@@ -1449,7 +1451,7 @@ A client's timeline events, oldest first, optionally within a date range or of o
 
 ### `list_tracked_keywords`
 
-A client's tracked-keyword roster in ONE call: target page, location, device, priority, tags and which position sources exist, and (positions: true, the default) each keyword's rank table as the SERP Tracker shows it: 7-day position and its change, 28-day average, clicks, the URL ranking now and over 28 days, wrong-page and URL-swap flags (targetNotRanking when the target page doesn't rank at all), the latest Google check's position and move, the Local Finder position when that is on, the chosen competitors' positions in that check, where it is checked from, and its schedule. Read-only: it never runs a check (run_serp_check does). positions: false returns only the roster.
+A client's tracked-keyword roster in ONE call: target page, location, device, priority, tags and which position sources exist, and (positions: true, the default) each keyword's rank table as the SERP Tracker shows it: 7-day position and its change, 28-day average, clicks, the URL ranking now and over 28 days, wrong-page and URL-swap flags (targetNotRanking when the target page doesn't rank at all), the latest Google check's position and move, the client's own Google Maps position (mapsPosition, 1–100, from the latest map check) and its move, the Local Finder position when that is on, the chosen competitors' positions in that check, where it is checked from, and its schedule. Read-only: it never runs a check (run_serp_check does). positions: false returns only the roster.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1459,7 +1461,7 @@ A client's tracked-keyword roster in ONE call: target page, location, device, pr
 
 ### `rank_history`
 
-Day-by-day position for one keyword (or one page) over a range, every point with its source (gsc / dataforseo), fetchedAt and location. For a keyword it also says which URL ranked each day and flags URL swaps and days the ranking URL was not the target page. Annotations inside the range are included.
+Day-by-day position for one keyword (or one page) over a range, every point with its source (gsc / dataforseo), fetchedAt and location. For a keyword it also says which URL ranked each day and flags URL swaps and days the ranking URL was not the target page, and gives mapsPosition: the client's own Google Maps position (1–100) in the latest map check with its move, and each map check in the range. Annotations inside the range are included.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1852,12 +1854,12 @@ Read-only: a client's schedule (off until switched on), the cost over 30 days, e
 
 ### `set_rank_schedule`
 
-Switch a client's scheduled Google checks on or off and set the cadence (daily / weekly / monthly / custom every N days) and depth (results read, 10–100; default 20). Or, with `keyword`, set one keyword's own cadence over the client's, or cadence: "inherit" to reset it to "same as client" (the keyword's own cadence is removed). The server then checks due keywords on its own, inside the daily DataForSEO spend ceiling. Switching on or checking more often SPENDS money: without confirm: true it returns only the plan and the cost over 30 days. Switching off needs no confirm. Keywords without a location are listed and not checked.
+Switch a client's scheduled Google checks on or off and set the cadence (daily / weekly / biweekly = every 2 weeks / monthly / custom every N days) and depth (results read, 10–100; default 20). Or, with `keyword`, set one keyword's own cadence over the client's, or cadence: "inherit" to reset it to "same as client" (the keyword's own cadence is removed). The server then checks due keywords on its own, inside the daily DataForSEO spend ceiling. Switching on or checking more often SPENDS money: without confirm: true it returns only the plan and the cost over 30 days. Switching off needs no confirm. Keywords without a location are listed and not checked.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
-| `cadence` | `off` \| `daily` \| `weekly` \| `monthly` \| `custom` \| `inherit` | yes | "inherit" (with keyword only): reset the keyword to the client's own cadence. |
+| `cadence` | `off` \| `daily` \| `weekly` \| `biweekly` \| `monthly` \| `custom` \| `inherit` | yes | "inherit" (with keyword only): reset the keyword to the client's own cadence. |
 | `everyDays` | integer |  | For "custom". |
 | `depth` | integer |  | Results read per check (client schedule only). Default 20. |
 | `device` | `desktop` \| `mobile` |  | For keywords with no device of their own (client schedule only). |
@@ -1867,14 +1869,15 @@ Switch a client's scheduled Google checks on or off and set the cadence (daily /
 
 ### `set_maps_schedule`
 
-Switch a client's Google Maps checks (the map pack's top 10 businesses per keyword, DataForSEO's Google Maps SERP, $0.0006 a check on the standard queue) on or off. They follow the client's Google check schedule (cadence, device), so that must be on. Off until the user turns it on. Switching on SPENDS: without confirm: true it only returns the cost over 30 days. Off needs no confirm but stops the checks at once: preview it with dryRun: true. Agree either with the user first.
+Switch a client's Google Maps checks (the map pack's top 10 businesses per keyword, read up to 100 deep: DataForSEO's Google Maps SERP, $0.0006 a check on the standard queue) on or off, and set how often. By default (cadence "same") they follow the client's Google check schedule (cadence, device), so that must be on; with a cadence of their own (daily / weekly / biweekly / monthly) they run that often whether the Google checks are on or not. Off until the user turns it on. Switching on, or a change that costs more, SPENDS: without confirm: true it only returns the cost over 30 days. Off, or a change that costs less, needs no confirm but takes effect at once: preview it with dryRun: true. Agree either with the user first.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `on` | boolean | yes |  |
-| `depth` | integer |  | Businesses read per check (default 20: one Google Maps page; one SERP is billed up to 100). |
-| `confirm` | boolean |  | Must be true to switch on. |
+| `depth` | integer |  | Businesses read per check (default 100: one SERP is billed up to 100). Omit to keep the saved one. |
+| `cadence` | `same` \| `daily` \| `weekly` \| `biweekly` \| `monthly` |  | How often: "same" (the default) follows the client's Google checks (and stops when they are off); "daily", "weekly", "biweekly" (every 2 weeks) or "monthly" runs that often on its own, Google checks on or not. A keyword still needs a location. Omit to keep the saved one. |
+| `confirm` | boolean |  | Must be true to switch on, or to save a change that costs more. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `set_competitor_pulls`

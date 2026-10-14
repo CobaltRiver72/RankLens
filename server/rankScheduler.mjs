@@ -226,7 +226,11 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
     return { groups: [...groups.values()], skipped, due };
   }
 
-  /** Every keyword whose map check (Google Maps' businesses) is due, for clients that switched the map pack on. */
+  /**
+   * Every keyword whose map check (Google Maps' businesses) is due, for clients that switched the map pack on. Without a cadence of its
+   * own a map / Local Finder check follows the keyword's Google check (nothing when the Google checks are off); with one it runs that
+   * often on its own (src/lib/rank/schedule.ts, followSchedule). Either way a keyword needs a readable location.
+   */
   function dueMaps(tables, o = {}) {
     return dueList(tables, { ...o, kind: "maps" });
   }
@@ -243,7 +247,7 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
     const switchOf = kind === "finder" ? (p) => p.finderSchedule?.on : (p) => p.mapsSchedule?.on;
     const scheduleOf = kind === "finder" ? effectiveFinderSchedule : effectiveMapsSchedule;
     for (const p of (tables.project || []).filter((x) => x && !x.trashedAt && !x.deletedAt && (!projectId || x.id === projectId))) {
-      if (!switchOf(p) || !p.rankSchedule || p.rankSchedule.cadence === "off") continue;
+      if (!switchOf(p)) continue;
       const last = store.lastChecked(p.id, kind);
       const failed = store.failedChecks(p.id, kind);
       for (const k of (tables.trackedKeyword || []).filter((x) => x.projectId === p.id && x.status === "active")) {

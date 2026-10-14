@@ -1,6 +1,7 @@
 // "Keyword volumes" in SERP Tracker (docs/LOCAL-AND-AI-PLAN.md, phase D): each tracked keyword's searches a month in its own city and what
 // ranking #1 is worth. PAID, per client, OFF until switched on: the switch shows the monthly cost and asks a second click. A task takes 1-3 hours
-// to be answered, so the numbers fill in later.
+// to be answered, so the numbers fill in later. `compact`: only "Refresh now…" and the status, for under the Tracking setup's row (the
+// form there switches it on and off).
 
 import * as React from "react";
 import { Loader2, TrendingUp } from "lucide-react";
@@ -16,7 +17,7 @@ const ago = (ms: number) => {
   return m < 60 ? `${m} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`;
 };
 
-export function VolumesControl({ project, data, onChanged }: { project: Project; data: VolumesResponse | null; onChanged: () => void }) {
+export function VolumesControl({ project, data, onChanged, compact = false }: { project: Project; data: VolumesResponse | null; onChanged: () => void; compact?: boolean }) {
   const on = !!project.keywordVolumes?.on;
   const [confirm, setConfirm] = React.useState<null | "on" | "pull">(null);
   const [pullCost, setPullCost] = React.useState(0);
@@ -66,6 +67,32 @@ export function VolumesControl({ project, data, onChanged }: { project: Project;
     }
   }
 
+  const refresh =
+    confirm === "pull" ? (
+      <>
+        <Button size="sm" disabled={busy} onClick={() => void pull()}>
+          {busy && <Loader2 className="mr-1 h-4 w-4 animate-spin" aria-hidden />} Yes, ask now for {money(pullCost)}
+        </Button>
+        <Button size="sm" variant="ghost" onClick={() => setConfirm(null)}>Cancel</Button>
+      </>
+    ) : (
+      <Button size="sm" variant="outline" disabled={busy || (data?.pending ?? 0) > 0} onClick={() => void ask()}>Refresh now…</Button>
+    );
+  const when = <span className="text-xs text-muted-foreground">{(data?.pending ?? 0) > 0 ? `${data!.pending} task${data!.pending === 1 ? " is" : "s are"} waiting for Google's answer (1–3 hours).` : data?.lastAt ? `Updated ${ago(data.lastAt)}.` : "Not asked yet: the first tasks are posted within about 15 minutes."}</span>;
+  if (compact) {
+    return (
+      <div className="space-y-1 pl-6" aria-label="Keyword volumes: refresh">
+        <div className="flex flex-wrap items-center gap-2">
+          {refresh}
+          {when}
+        </div>
+        {data?.noPlace.length ? <p className="text-xs text-muted-foreground">{data.noPlace.length} keyword{data.noPlace.length === 1 ? " has" : "s have"} no location, so no number.</p> : null}
+        {msg && <p className="text-xs text-muted-foreground">{msg}</p>}
+        {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-1.5 rounded-lg border bg-muted/30 p-3 text-sm" aria-label="Keyword volumes">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -96,20 +123,11 @@ export function VolumesControl({ project, data, onChanged }: { project: Project;
           )
         ) : (
           <>
-            {confirm === "pull" ? (
-              <>
-                <Button size="sm" disabled={busy} onClick={() => void pull()}>
-                  {busy && <Loader2 className="mr-1 h-4 w-4 animate-spin" aria-hidden />} Yes, ask now for {money(pullCost)}
-                </Button>
-                <Button size="sm" variant="ghost" onClick={() => setConfirm(null)}>Cancel</Button>
-              </>
-            ) : (
-              <Button size="sm" variant="outline" disabled={busy || (data?.pending ?? 0) > 0} onClick={() => void ask()}>Refresh now…</Button>
-            )}
+            {refresh}
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => void save(false)}>Switch off</Button>
           </>
         )}
-        {on && <span className="text-xs text-muted-foreground">{(data?.pending ?? 0) > 0 ? `${data!.pending} task${data!.pending === 1 ? " is" : "s are"} waiting for Google's answer (1–3 hours).` : data?.lastAt ? `Updated ${ago(data.lastAt)}.` : "Not asked yet: the first tasks are posted within about 15 minutes."}</span>}
+        {on && when}
       </div>
       {msg && <p className="text-xs text-muted-foreground">{msg}</p>}
       {error && <p role="alert" className="text-xs text-destructive">{error}</p>}

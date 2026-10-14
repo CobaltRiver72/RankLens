@@ -1,6 +1,7 @@
 // The app's reads and the one paid action of the Map grid tab (server/marketApi.mjs, /api/market/grid/*).
 
 import type { GridConfig } from "./geometry";
+import type { GridScheduled } from "./schedule";
 import type { GridMetrics, ScanPoint } from "./metrics";
 
 export interface GridScanRow {
@@ -59,7 +60,7 @@ async function call<T>(method: "GET" | "POST", q: string): Promise<T> {
 const c = encodeURIComponent;
 const cfgQ = (g: Partial<GridConfig>) => `${g.size ? `&size=${g.size}` : ""}${g.spacingMiles ? `&spacing=${g.spacingMiles}` : ""}${g.zoom ? `&zoom=${g.zoom}` : ""}`;
 
-export const gridScans = (projectId: string, keyword?: string) => call<{ ok: true; config: GridConfig & { weekly: string[] }; scans: GridScanRow[] }>("GET", `scans?client=${c(projectId)}${keyword ? `&keyword=${c(keyword)}` : ""}`);
+export const gridScans = (projectId: string, keyword?: string) => call<{ ok: true; config: GridConfig & { weekly: string[]; scheduled?: GridScheduled[] }; scans: GridScanRow[] }>("GET", `scans?client=${c(projectId)}${keyword ? `&keyword=${c(keyword)}` : ""}`);
 export const gridScan = (projectId: string, id: string) => call<{ ok: true } & GridScanDetail>("GET", `scan?client=${c(projectId)}&id=${c(id)}`);
 /** What a scan would be and cost; nothing is posted or spent. */
 export const gridPlan = (projectId: string, keywords: string[], g: Partial<GridConfig>) => call<{ ok: true } & GridPlan>("GET", `plan?client=${c(projectId)}&keywords=${c(keywords.join("|"))}${cfgQ(g)}`);

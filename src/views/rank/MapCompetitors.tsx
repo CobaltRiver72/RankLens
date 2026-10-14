@@ -63,7 +63,7 @@ export function MapCompetitorsSection({ project, keyword, open }: { project: Pro
         {keyword.tier === "money" ? "." : ", but only for main (money) keywords: this one isn't marked as one."}
       </p>
       {check === undefined && <p className="text-xs text-muted-foreground">Reading the stored map check…</p>}
-      {check === null && !offered.length && <p className="text-xs text-muted-foreground">No map pack check is stored for this keyword yet: switch on “Map pack top 10” in SERP Tracker.</p>}
+      {check === null && !offered.length && <p className="text-xs text-muted-foreground">No map pack check is stored for this keyword yet: switch on “Map pack top 10” in SERP Tracker → Tracking setup.</p>}
       {top5.length > 0 && (
         <Button size="sm" variant="outline" className="mb-2" onClick={() => setPicked(top5.map((s) => s.cid))} disabled={picked.join(",") === top5.map((s) => s.cid).join(",")} title={top5.map((s) => s.name).join(", ")}>
           Use the top {top5.length} in the map pack

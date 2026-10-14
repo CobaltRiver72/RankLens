@@ -7,6 +7,9 @@
 // 2026-10-03). A keyword can override its client's cadence (a money keyword
 // daily on a weekly client, a long-tail one monthly, or "off").
 //
+// The map pack and Local Finder checks follow these rules too, unless they have
+// a cadence of their own (followSchedule below).
+//
 // The server's scheduler (server/rankScheduler.mjs), the app's schedule editor
 // and the MCP's set_rank_schedule all read these same rules.
 //
@@ -16,7 +19,7 @@
 import { normalizeSerpDepth, serpCheckCost } from "../serp/depth.ts";
 import { toSerpLocation } from "../serp/location.ts";
 
-export type RankCadence = "off" | "daily" | "weekly" | "monthly" | "custom";
+export type RankCadence = "off" | "daily" | "weekly" | "biweekly" | "monthly" | "custom";
 
 export interface RankSchedule {
   cadence: RankCadence;
@@ -40,9 +43,16 @@ export const CADENCE_LABEL: Record<RankCadence, string> = {
   off: "Off",
   daily: "Daily",
   weekly: "Weekly",
+  biweekly: "Every 2 weeks",
   monthly: "Monthly",
   custom: "Custom",
 };
+
+/** "Daily", "Every 2 weeks", "Every 3 days", "Off": a schedule's frequency in words. */
+export function scheduleText(s: { cadence: RankCadence; everyDays?: number } | null | undefined): string {
+  if (!s || s.cadence === "off") return "Off";
+  return s.cadence === "custom" ? `Every ${cadenceDays(s) ?? "?"} days` : CADENCE_LABEL[s.cadence];
+}
 
 /** Days between checks, or null when off. */
 export function cadenceDays(s: { cadence: RankCadence; everyDays?: number } | null | undefined): number | null {
@@ -52,6 +62,8 @@ export function cadenceDays(s: { cadence: RankCadence; everyDays?: number } | nu
       return 1;
     case "weekly":
       return 7;
+    case "biweekly":
+      return 14;
     case "monthly":
       return 30;
     case "custom": {
@@ -74,6 +86,31 @@ export function effectiveSchedule(
   const days = cadenceDays(kw.schedule ?? c);
   if (days === null) return null;
   return { everyDays: days, depth: normalizeSerpDepth(c.depth ?? DEFAULT_RANK_SCHEDULE.depth), device: kw.device ?? c.device ?? "desktop" };
+}
+
+/** The cadences a map pack or Local Finder check can have of its own. Absent = the same as the Google checks. */
+export type OwnCadence = "daily" | "weekly" | "biweekly" | "monthly";
+export const OWN_CADENCES: readonly OwnCadence[] = ["daily", "weekly", "biweekly", "monthly"];
+export const isOwnCadence = (c: unknown): c is OwnCadence => (OWN_CADENCES as readonly unknown[]).includes(c);
+
+/**
+ * When one keyword's map pack or Local Finder check runs. Without a cadence of its own it follows the keyword's Google check
+ * exactly (its own cadence over the client's; nothing when the Google checks are off), as it always did. With one, it runs that
+ * often whether the Google checks are on or not; a keyword switched off on its own ("off") or retired stays off. Either way a
+ * keyword without a readable location is skipped by the caller (unschedulable).
+ */
+export function followSchedule(
+  client: { rankSchedule?: RankSchedule | null },
+  kw: { schedule?: KeywordSchedule | null; device?: "desktop" | "mobile"; status?: string },
+  own: OwnCadence | null | undefined,
+): { everyDays: number; device: "desktop" | "mobile" } | null {
+  if (!isOwnCadence(own)) {
+    const e = effectiveSchedule(client, kw);
+    return e ? { everyDays: e.everyDays, device: e.device } : null;
+  }
+  if (kw.status && kw.status !== "active") return null;
+  if (kw.schedule?.cadence === "off") return null;
+  return { everyDays: cadenceDays({ cadence: own }) as number, device: kw.device ?? client.rankSchedule?.device ?? "desktop" };
 }
 
 /**
@@ -123,8 +160,8 @@ export function monthlyCost(
 
 /** A schedule as typed by a person or Claude, made safe: unknown cadences are refused. */
 export function normalizeSchedule(s: Partial<RankSchedule> | null | undefined): RankSchedule {
-  const cadence = (["off", "daily", "weekly", "monthly", "custom"] as const).find((c) => c === s?.cadence);
-  if (!cadence) throw new Error('cadence must be "off", "daily", "weekly", "monthly" or "custom"');
+  const cadence = (["off", "daily", "weekly", "biweekly", "monthly", "custom"] as const).find((c) => c === s?.cadence);
+  if (!cadence) throw new Error('cadence must be "off", "daily", "weekly", "biweekly" (every 2 weeks), "monthly" or "custom"');
   const out: RankSchedule = { cadence, depth: normalizeSerpDepth(s?.depth ?? DEFAULT_RANK_SCHEDULE.depth) };
   if (cadence === "custom") {
     const n = Math.round(Number(s?.everyDays));

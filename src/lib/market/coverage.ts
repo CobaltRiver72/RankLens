@@ -10,9 +10,10 @@ import { aiCost, trackingForTier } from "../ai/cost.ts";
 import { keywordCost, keywordsOn } from "../ai/keywords.ts";
 import { generatePrompts } from "../ai/prompts.ts";
 import type { AiPrompt, AiTracking } from "../ai/types.ts";
-import { DEFAULT_GRID, normalizeGrid, scanCost, type GridConfig } from "../grid/geometry.ts";
+import { DEFAULT_GRID, normalizeGrid, scanCost } from "../grid/geometry.ts";
+import { GRID_CADENCE_LABEL, gridSchedule, type MapGridSetting } from "../grid/schedule.ts";
 import { DEFAULT_RANK_SCHEDULE, CADENCE_LABEL, monthlyCost, type RankSchedule } from "../rank/schedule.ts";
-import { mapsMonthlyCost, type MapsSchedule } from "../rank/mapsSchedule.ts";
+import { mapsMonthlyCost, normalizeMapsSchedule, type MapsSchedule } from "../rank/mapsSchedule.ts";
 import { monthlyVolumesCost } from "../volumes/volumes.ts";
 import type { CoveragePlace, CoverageRow, CoverageState } from "./types.ts";
 
@@ -30,7 +31,7 @@ export interface CoverageInputs {
     name?: string;
     rankSchedule?: RankSchedule | null;
     mapsSchedule?: MapsSchedule | null;
-    mapGrid?: (Partial<GridConfig> & { weekly?: string[] }) | null;
+    mapGrid?: MapGridSetting | null;
     aiTracking?: Partial<AiTracking> | null;
     keywordVolumes?: { on?: boolean } | null;
   };
@@ -57,7 +58,7 @@ const MAX_GRID_KEYWORDS = 5;
 const SWITCH = {
   rankSchedule: { kind: "rankSchedule", label: "Google rank checks (daily, top 20)", tool: "set_rank_schedule" },
   mapsSchedule: { kind: "mapsSchedule", label: "Map pack top 10 (daily)", tool: "set_maps_schedule" },
-  gridSchedule: { kind: "gridSchedule", label: "Weekly map grid scans", tool: "set_grid_schedule" },
+  gridSchedule: { kind: "gridSchedule", label: "Map grid scans (weekly, every 2 weeks or monthly)", tool: "set_grid_schedule" },
   aiTracking: { kind: "aiTracking", label: "AI visibility Core (weekly)", tool: "set_ai_tracking" },
   aiOverview: { kind: "aiTracking", label: "Included in AI visibility Core", tool: "set_ai_tracking" },
   aiKeywords: { kind: "aiKeywords", label: "AI for each keyword (AI Mode + chat assistants, weekly)", tool: "set_ai_tracking" },
@@ -70,7 +71,10 @@ export function coverageRows(i: CoverageInputs): CoverageRow[] {
   const rank = i.project.rankSchedule ?? null;
   const rankOn = !!rank && rank.cadence !== "off";
   const mapsOn = !!i.project.mapsSchedule?.on;
-  const weekly = i.project.mapGrid?.weekly ?? [];
+  // The map pack runs on its own cadence when it has one, else with the Google checks (lib/rank/schedule.ts, followSchedule).
+  const mapsOwn = normalizeMapsSchedule(i.project.mapsSchedule).cadence;
+  const mapsRuns = mapsOn && (rankOn || !!mapsOwn);
+  const gridList = gridSchedule(i.project.mapGrid);
   const ai = { ...(i.project.aiTracking ?? {}) } as Partial<AiTracking>;
   const aiOn = !!ai.on;
   const volOn = !!i.project.keywordVolumes?.on;
@@ -90,14 +94,14 @@ export function coverageRows(i: CoverageInputs): CoverageRow[] {
   };
 
   // --- map pack ---
-  const mapState = state(i.maps.read, mapsOn && rankOn, n);
+  const mapState = state(i.maps.read, mapsRuns, n);
   const mapPack: CoverageRow = {
     place: "mapPack",
     state: mapState,
-    cadence: mapsOn && rankOn ? CADENCE_LABEL[rank!.cadence].toLowerCase() : i.maps.read ? "one reading" : "off",
+    cadence: mapsRuns ? CADENCE_LABEL[mapsOwn ?? rank!.cadence].toLowerCase() : i.maps.read ? "one reading" : "off",
     lastAt: iso(i.maps.lastAt),
-    costPerMonthUsd: mapsOn && rankOn ? null : usd2(mapsMonthlyCost({ rankSchedule: rank && rankOn ? rank : DEFAULT_RANK_SCHEDULE, mapsSchedule: { on: true } }, active).usd),
-    switch: mapsOn && rankOn ? null : SWITCH.mapsSchedule,
+    costPerMonthUsd: mapsRuns ? null : usd2(mapsMonthlyCost({ rankSchedule: rank && rankOn ? rank : DEFAULT_RANK_SCHEDULE, mapsSchedule: { on: true } }, active).usd),
+    switch: mapsRuns ? null : SWITCH.mapsSchedule,
     note: i.maps.read ? `${i.maps.read} of ${n} keywords read` : "not measured",
   };
 
@@ -106,15 +110,17 @@ export function coverageRows(i: CoverageInputs): CoverageRow[] {
   const gridKeywords = (money.length ? money : active).slice(0, MAX_GRID_KEYWORDS).length;
   const gridCfg = normalizeGrid({ ...DEFAULT_GRID, ...(i.project.mapGrid ?? {}) });
   const gridMonthly = usd2(scanCost(gridCfg, gridKeywords).usd * (52 / 12));
-  const gridOn = weekly.length > 0;
+  const gridOn = gridList.length > 0;
+  // "weekly", or "weekly, every 2 weeks" when the keywords differ.
+  const gridCadences = [...new Set(gridList.map((g) => GRID_CADENCE_LABEL[g.cadence].toLowerCase()))].join(", ");
   const grid: CoverageRow = {
     place: "grid",
     state: i.grid.read <= 0 ? "off" : gridOn ? "measured" : "partial",
-    cadence: gridOn ? "weekly" : i.grid.read ? "one reading" : "off",
+    cadence: gridOn ? gridCadences : i.grid.read ? "one reading" : "off",
     lastAt: iso(i.grid.lastAt),
     costPerMonthUsd: gridOn ? null : gridMonthly,
     switch: gridOn ? null : SWITCH.gridSchedule,
-    note: i.grid.read ? `${i.grid.read} keyword${i.grid.read === 1 ? "" : "s"} scanned${gridOn ? `, ${weekly.length} weekly` : ", by hand"}` : "not measured",
+    note: i.grid.read ? `${i.grid.read} keyword${i.grid.read === 1 ? "" : "s"} scanned${gridOn ? `, ${gridList.length} on a schedule (${gridCadences})` : ", by hand"}` : "not measured",
   };
 
   // --- AI answers ---

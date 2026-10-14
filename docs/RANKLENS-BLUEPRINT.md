@@ -476,10 +476,10 @@ shows who beats the client, why, and what to do next. Market itself never spends
 - *What is measured* (seven cards: Google results, Map pack, Map grid, AI · questions, AI · keyword, AI Overview, Demand)
   - Each says Measured, Partly measured or Not measured, how often it is read, when it was last read, and what it covers.
   - **Switch button** on a place that is not fully on, with its monthly cost: Google rank checks (daily, top 20) (paid: ~$0.58 a month),
-    Map pack top 10 (daily) (paid: ~$0.29 a month), Weekly map grid scans (paid: ~$0.13 a keyword a month), AI visibility Core (weekly)
+    Map pack top 10 (daily) (paid: ~$0.29 a month), Map grid scans (weekly, every 2 weeks or monthly) (paid: ~$0.13 a keyword a month weekly), AI visibility Core (weekly)
     (paid: ~$1.30 a month), AI for each keyword (paid: ~$0.40 a month for 16 keywords), Keyword volumes + $ worth (monthly) (paid: ~$0.06 a
     city). Costs are for a client with 16 keywords; the card shows this client's own figure. The button does not spend: it opens the page
-    that holds the switch (SERP Tracker, Local → Map grid, or AI Visibility → Settings), which shows the estimate and asks a second click.
+    that holds the switch (SERP Tracker → Tracking setup, Local → Map grid, or AI Visibility → Settings), which shows the estimate and asks a second click.
     AI Overview rides on the AI Core switch.
 - *Scoreboard* (one row per market, money markets first)
   - Market name, its tier, how many searches, and the monthly searches and what the top spot is worth (when volumes are on). "Not enough
@@ -546,12 +546,15 @@ shows who beats the client, why, and what to do next. Market itself never spends
 
 ## SERP Tracker (`ranktracker`)
 
-**What it's for.** Where each tracked keyword ranks on Google and in the map pack, and whether it is moving. Each keyword opens a
-panel with its competitors, the links it would take to pass them, and its check history.
+**What it's for.** Where each tracked keyword ranks on Google and on Google Maps, and whether it is moving; and, on one form, what
+is tracked automatically and what that costs a month. Each keyword opens a panel with its location, competitors, the links it
+would take to pass them, and its check history.
 
 **Where the data comes from.**
-- Google checks of the tracked keywords: DataForSEO, from the server's market store. **Paid**, only when the schedule is on.
-- Map pack top 10 and Local Finder ("More places") checks: DataForSEO. **Paid**, each its own switch.
+- Google checks of the tracked keywords: DataForSEO, from the server's market store. **Paid**, only when the Google checks are on.
+- Map pack top 10 (Google Maps, read 100 deep: the client's own Maps position) and Local Finder ("More places") checks:
+  DataForSEO. **Paid**, each its own switch and its own frequency.
+- Map grid scans: one Google Maps check from every point around the confirmed shop pin. **Paid** per scan.
 - Search Console average position, clicks and the page that ranks: the server's Search Console store. **Free.**
 - Searches a month and what #1 is worth: Google Ads volumes through DataForSEO. **Paid**, its own switch.
 - Competitor backlinks for "What it takes" and "Backlink gap": the stored links (imports and pulls). Reading them is **free**; a
@@ -561,44 +564,41 @@ panel with its competitors, the links it would take to pass them, and its check 
 
 **On the page.**
 
-*Two tabs at the top: **Keywords** and **Compare around a date**.*
+*Three tabs at the top: **Keywords**, **Compare around a date** and **Tracking setup**. The open tab is kept on reload.*
 
-*Keywords tab, header cards*
-- **Client**, **Tracked keywords** (with the date range read), **Last Google check** (how long ago).
-- **Schedule**: how often Google is checked and about what it costs over 30 days. **Change** opens the settings below
-  (**Hide settings** closes them).
+*Keywords tab, three cards*
+- **Tracked keywords**: the count, with "8 ready · 1 needs a location".
+- **Latest Google check**: how long ago, with the date.
+- **Automatic checks**: the Google checks' frequency ("Daily", "Every 2 weeks", "Off"), what else runs on its own (map pack,
+  Local Finder, map grid) and the monthly total, with **Set up tracking →** (opens the Tracking setup tab).
 
-*Keywords tab, settings (opened with "Change")*
-- **Google checks**: a dropdown (Off, Daily, Weekly, Monthly, Custom) with **every N days** for Custom, and **top 10 / 20 / 30 /
-  50 / 100** (how many results are read). **Save** shows the new 30-day cost; if it costs more, a second click **Yes, spend about
-  $X / 30 days** saves it. (paid: ~$0.58 a month for 16 keywords daily at top 20, asks first)
-- **Check now…**: shows what is due and its price ("Check 12 + 12 map now ($0.02)"); a second click runs it. **Nothing due**
-  when nothing is due. (paid: $0.0006 per 10 results a keyword, asks first)
-- **Map pack top 10** checkbox: Google Maps' top 10 businesses for each keyword, on the same schedule. Needs Google checks on.
-  Ticking it asks **Yes, spend about $X / 30 days**. (paid: $0.0006 a check, ~$0.29 a month, asks first)
-- **Local Finder rank** checkbox: where the shop sits in Google's "More places" list. Same schedule, same second click. (paid:
-  ~$0.0012 a check, ~$0.30–0.60 a month, asks first)
-- **Keyword volumes** (On/Off badge): searches a month in each keyword's own city and what #1 is worth. **Switch on · about $X a
-  month** then **Yes, spend about $X a month**. When on: **Refresh now…** then **Yes, ask now for $X**, and **Switch off**.
-  Answers take 1–3 hours. (paid: $0.06 per place a month, asks first)
-- **Report screenshots** (On/Off badge): a monthly picture of Google's results for the most important keywords, for the client
-  report. **Switch on · about $X a month** then a second click. When on: **Take this month's set now…** then **Yes, take N for
-  $X**, and **Switch off**. Pictures already taken show as thumbnails that open the image. (paid: $0.004 a picture, up to 6 a
-  month, asks first)
+*Keywords tab, location banner* (only when a keyword has no readable location)
+- "1 keyword needs a location. It will be skipped by automatic checks." **Review keyword** opens that keyword's panel on its
+  Location box. With more than one: **Show them** turns on Needs attention.
 
 *Keywords tab, the table* (cards on a phone)
-- **All / By Claude** switch: show every keyword or only the ones Claude added.
-- **Filter tracked keywords…** search box, **Columns** menu (extra columns: Local Finder, Worth / mo, 28-day avg, Clicks,
-  Ranking now, Source) and **Export** (CSV).
-- Columns: **Keyword** (with "money" tag, place, phone/computer, priority, tags), **Target page**, **Google (latest check)**
-  (position, move since the check before, a small trend line, "Ads" tag when Local Services Ads show), **Map pack** ("#2", "Not in
-  pack", "No pack shown"), **Search Console avg (7 d)** (free; with 28-day clicks), **Searches / worth**, **Competitors** ("3
-  chosen, best: rival.com #2", or **Choose…**), **Flags** ("Wrong page 5 of 28 days", "Target not ranking", URL swaps).
-- Click a row (or **Open**) to open the keyword panel.
+- Toolbar: **All / By Claude**, **Needs attention (N)** (only rows with something in Attention), **Check now…** (shows what is
+  due and its price, "Check 12 + 12 map now ($0.02)"; a second click runs it; **Nothing due** when nothing is; shown when anything
+  runs on its own; paid: $0.0006 per 10 results a keyword, asks first), **Filter tracked keywords…**, **Columns** and **Export**
+  (CSV).
+- Default columns: **Keyword / target page** (with "money" tag, place, phone/computer, priority, tags, and the target page with
+  where it ranks), **Google check** (position, move since the check before, a small trend line, the check date, "Ads" tag when
+  Local Services Ads show), **Maps** (the client's own Google Maps position from the latest map check, "#14" or "Not in top 100",
+  with its move; "3-pack #2", "Not in 3-pack" or "No 3-pack shown" under it from the Google check; without map checks the 3-pack
+  alone), **GSC avg · 7d** (free; with 28-day clicks), **Attention** ("Missing location" or "Location can't be read", which opens
+  the keyword's Location box; "Wrong page 5 of 28 days", "Target not ranking", "target ranks now", URL swaps).
+- **Columns** menu: Searches / worth, Competitors ("3 chosen, best: rival.com #2"), Local Finder, Worth / mo, 28-day avg, Clicks,
+  Ranking now (7 d), Target page, 3-pack, Source.
+- Under the table: "Google check = a position at one moment. GSC avg = Search Console's average over 7 days."
+- Click a row (or the › at its end) to open the keyword panel.
 
 *Keyword panel* (header: place, device, check date, depth, searches a month and worth)
 - **Overview** tab:
   - **Position over time**: one chart with two lines: Search Console's average and the paid Google checks.
+  - **Location**: **City** box ("Wilmington, NC", a state, or "Wilmington,North Carolina,United States") with **Save** (shows
+    where it will be checked; an unreadable city shows an error and can't be saved), **Device** (the client's default, Computer,
+    Phone) and **Priority** (None, High, Medium, Low). Saving moves the next check there; the change log starts a new baseline
+    (it compares a check only with the one before at the same place and device). Free.
   - **Checked from**: **Automatic**, **The shop** (needs the confirmed pin), **Another city's center…** (type a city, **Look
     up**, then **Use …**) or **A point I choose…** (latitude, longitude, name, **Save**). Changing it starts a new baseline.
   - **Top 4 now**: who holds the top 4 in the latest check, and your position.
@@ -624,8 +624,9 @@ panel with its competitors, the links it would take to pass them, and its check 
 - **Page changes** tab (only when the keyword has a target page): LinkMap's read of the page against the top competitor pages.
   **Ask LinkMap** / **Look again** queues a job (needs Send to LinkMap on). Each suggestion has **Apply**, **Add to Work Plan** and
   **Dismiss** (Apply and Add show the change first).
-- **Checks** tab: **How often this keyword is checked** (Same as the client, Daily, Weekly, Monthly, Off); **This keyword's Google
-  checks** (grouped history with **Check again**, see SERP Explorer); **Open SERP Explorer**.
+- **Checks** tab: **How often this keyword is checked** (Same as the client, Daily, Weekly, Every 2 weeks, Monthly, Off; with no
+  location a link back to Overview to set one); **This keyword's Google checks** (grouped history with **Check again**, see SERP
+  Explorer); **Open SERP Explorer**.
 
 *Compare around a date tab*
 - **History** line: days, keywords and dates stored in this browser. A dropdown (90 days, 180 days, 365 days, Everything Google
@@ -637,10 +638,34 @@ panel with its competitors, the links it would take to pass them, and its check 
 - The table: a **star** to track or stop tracking each keyword, **Before**, **After**, days with data, **Δ Position**, **Trend**,
   **Δ Clicks**, **Clicks** (more in **Columns**), **Filter keywords…** and **Export**.
 
+*Tracking setup tab: "Automatic tracking: choose what to collect and how often"* (badge "Saved · Daily"). Nothing changes until
+**Save settings**; each row has an ⓘ that explains it in a sentence or two.
+- **Google rankings**: **Check frequency** (Off, Daily, Weekly, Every 2 weeks, Monthly, Custom with **every N days**), **Search
+  depth** (top 10 to 100, with the price a check), the monthly cost, "8 keywords ready · 1 missing a location", and the server's
+  last run (or "This server has no DataForSEO key"). (paid: $0.0006 per 10 results a keyword a check)
+- **Local visibility**: **Map pack top 10 (Google Maps)** and **Local Finder rank**, each with **Include** and **Frequency** ("Same
+  as Google checks", the default, or Daily, Weekly, Every 2 weeks, Monthly), with the monthly cost (or "off · about $X a month if
+  included"). A frequency of its own runs whether the Google checks are on or not; "Same as Google checks" with the Google checks
+  off runs nothing and says so. A keyword still needs a location. (paid: map $0.0006 a check, Local Finder $0.0012 a check at 20)
+- **Map grid**: the grid size and the cost a scan ("7 × 7 grid, 1 mile apart: $0.029 a keyword a scan", the size is changed on
+  Local → Map grid), a checkbox per tracked keyword and a frequency each: **One time now**, Weekly, Every 2 weeks, Monthly. "One
+  time now" isn't saved: **Scan N keywords now · $X** then **Yes, scan N keywords for $X** starts the scans. Without the confirmed
+  shop pin it says so, with **Open Client → Location**. (paid: ~$0.029 a scan at 7 × 7: ~$0.13 a month weekly, $0.06 every 2
+  weeks, $0.03 monthly)
+- **Monthly extras**: **Keyword volumes** (Include; $0.06 a city a month; when saved on, **Refresh now…** then **Yes, ask now for
+  $X**) and **Report screenshots** (Include, **up to N keywords**; $0.004 a picture every 28 days; when saved on, **Take this
+  month's set now…** then **Yes, take N for $X**, and the pictures already taken).
+- Footer: "Unsaved changes", **Monthly total for this client: $A → $B** (from the cost function each switch uses), **Discard** and
+  **Save settings**. A save that raises any line asks **This adds about $X a month. Save?** then **Yes, save** (also when another
+  line falls by more: "This switches on or raises …"). Lowering or switching off saves at once. Leaving the page with unsaved
+  changes asks first.
+
 **How to use it.**
-1. Track keywords (star them on Compare around a date, or ask Claude), and set each one's target page and place.
-2. Open **Change** and switch on Google checks (daily, top 20). Add **Map pack top 10** for local keywords. Agree each price.
-3. Read the table each week: Google position, map pack, and Flags (wrong page ranking).
+1. Track keywords (star them on Compare around a date, or ask Claude), and give each one a city (the keyword panel's **Location**,
+   or **Review keyword** on the banner) and a target page.
+2. Open **Tracking setup**: Google checks daily at top 20, **Map pack top 10** for local keywords (weekly is often enough), and
+   the map grid every 2 weeks or monthly for the 2–3 money keywords. Check the monthly total and **Save settings**.
+3. Read the Keywords tab each week: Google check, Maps (and the 3-pack under it), and **Needs attention**.
 4. Open a money keyword: choose 3–4 competitors, then **What it takes** and **Add N to Link Plan** for the links you agree with.
 5. After a relaunch or big change, use **Compare around a date** with that date and lead with clicks.
 
@@ -648,17 +673,18 @@ panel with its competitors, the links it would take to pass them, and its check 
 
 | Task | Tool(s) | Read/Write |
 |---|---|---|
-| The tracked table (positions, map pack, Search Console, flags) | `list_tracked_keywords` | Read |
+| The tracked table (positions, Maps position, 3-pack, Search Console, flags) | `list_tracked_keywords` (`mapsPosition` per keyword) | Read |
 | Add, change or stop tracking a keyword (star, tier, priority, tags, location, device) | `add_tracked_keyword`, `update_tracked_keyword` | Write |
 | Set the target page and check which page really ranks | `set_target_page` | Write |
 | Where a keyword is checked from | `set_keyword_check_from`, `set_home_point` | Write |
-| Schedule, depth, per-keyword cadence and its cost | `rank_schedule`, `set_rank_schedule` | Read / Write (paid, confirm) |
-| Map pack top 10 switch | `set_maps_schedule` | Write (paid, confirm) |
-| Local Finder switch and ranks | `set_local_finder`, `local_finder_ranks` | Write (paid, confirm) / Read |
+| Google checks: frequency (incl. `biweekly`), depth, per-keyword cadence and its cost | `rank_schedule`, `set_rank_schedule` | Read / Write (paid, confirm) |
+| Map pack top 10 switch and its frequency (`cadence`: same / daily / weekly / biweekly / monthly) | `set_maps_schedule` | Write (paid, confirm) |
+| Local Finder switch, its frequency (`cadence`) and ranks | `set_local_finder`, `local_finder_ranks` | Write (paid, confirm) / Read |
+| Map grid keywords and a frequency each (`schedule`), "One time now" | `set_grid_schedule`, `grid_scan` | Write (paid, confirm) |
 | "Check now…" (what is due) | `run_due_checks` | Write (paid, confirm) |
 | Keyword volumes switch, numbers, "Refresh now" | `set_keyword_volumes`, `keyword_volumes` (`refresh` + `confirm`) | Write (paid) / Read |
 | Report screenshots switch, "Take this month's set", the pictures | `set_report_screenshots`, `take_screenshot_set`, `serp_screenshots` | Write (paid) / Read |
-| Position over time (both lines), URL swaps | `rank_history` | Read |
+| Position over time (both lines), URL swaps, the Maps position and its history | `rank_history` (`mapsPosition`) | Read |
 | Top 4 now, one check's results | `serp_snapshot`, `competitor_positions` | Read |
 | Suggested competitors, "Use the top N" (organic and map) | `suggest_competitors` | Read |
 | Save a keyword's competitors / map competitors | `set_keyword_competitors`, `set_keyword_map_competitors` | Write |
@@ -679,9 +705,11 @@ panel with its competitors, the links it would take to pass them, and its check 
   Search Console store instead (`gsc_history`, `rank_movers`; `gsc_sync_now` refreshes a connected client), so the numbers are
   there, but the browser copy can't be filled from the MCP.
 - **Export** (CSV file) of the tracked table and the comparison table. The MCP returns the same rows as data, not a file.
+- The Tracking setup's one-call total before → after: the MCP has each switch's own cost (`rank_schedule`, and each `set_*` dry
+  run), not one call for the whole form.
 
 **Related pages.** SERP Explorer (every check), Competitors (the client-wide view), Local (map grid), Link Plan (where "Add to
-Link Plan" lands), Backlinks (competitor links).
+Link Plan" lands), Backlinks (competitor links), Client → Location (the shop pin the grid and "The shop" need).
 
 ## SERP Explorer (`serp`)
 
@@ -805,8 +833,10 @@ from Search Console) and **Map grid** (where the shop shows on Google Maps, poin
   the first), **Compare with** (an earlier scan, or Nothing).
 - **Scan now · $X** then **Yes, scan for $X**. (paid: $0.0006 a point: ~$0.015 for 5 × 5, ~$0.03 for 7 × 7, ~$0.05 for 9 × 9;
   asks first)
-- A bigger grid while keywords are scanned weekly asks first: **Yes, use 9 × 9** with the new monthly cost.
-- **Scan this keyword weekly** checkbox, then **Yes, switch it on**. (paid: ~$0.13 a month a keyword at 7 × 7, asks first)
+- A bigger grid while keywords are scanned on a schedule asks first: **Yes, use 9 × 9** with the new monthly cost.
+- **Scan this keyword on a schedule**: Off (by hand only), Weekly, Every 2 weeks or Monthly, each with its monthly cost. More often
+  asks first (**Yes, switch it on**); less often or off saves at once. The same setting as SERP Tracker → Tracking setup's Map
+  grid. (paid: ~$0.13 a month a keyword weekly at 7 × 7, $0.06 every 2 weeks, $0.03 monthly; asks first)
 - While a scan runs: a progress bar.
 - After a scan:
   - A **You / competitor** picker for whose ranks to draw.
@@ -822,7 +852,8 @@ from Search Console) and **Map grid** (where the shop shows on Google Maps, poin
 2. Open a cell; if the flag is real, **Record as an issue** or **Add to Work Plan**.
 3. Add any good place from **Outside your curated service area** to the list.
 4. On **Map grid**, confirm the shop pin first, pick a money keyword, run **Scan now** at 7 × 7 and agree the price.
-5. Put the 2–3 most important keywords on **Scan this keyword weekly**, and use **Compare with** to show movement.
+5. Put the 2–3 most important keywords on a schedule (every 2 weeks or monthly is often enough), and use **Compare with** to show
+   movement.
 
 **For Claude (MCP).**
 
@@ -835,7 +866,7 @@ from Search Console) and **Map grid** (where the shop shows on Google Maps, poin
 | Open the cell's searches | `search_keywords`, `opportunities` | Read |
 | Confirm or see the shop pin | `set_home_point` | Write |
 | Scan now | `grid_scan` | Write (paid, confirm) |
-| Grid size, spacing, weekly keywords | `set_grid_schedule` | Write (paid, confirm) |
+| Grid size, spacing, scheduled keywords and a frequency each (`schedule`; old `weekly` list) | `set_grid_schedule` | Write (paid, confirm) |
 | The four numbers, a scan on a date | `grid_results` | Read |
 | Who owns the map, where they beat the client | `grid_competitors` | Read |
 | Did a change move the map | `change_outcome` | Read |
@@ -863,7 +894,7 @@ which date, how the client's Google Business Profile compares, and every shop ne
 
 *Competitors tab*
 - **You**: the client's organic and map pack position on every checked keyword.
-- If the map pack isn't tracked: a note with the cost to switch it on in SERP Tracker.
+- If the map pack isn't tracked: a note with the cost to switch it on in SERP Tracker → Tracking setup.
 - **Service** filter chips (All services, Ceramic coating, PPF…).
 - **Main competitors: in both** (organic top 10 and map top 10), **Organic competitors**, **Map competitors**. Each row has
   positions, service chips (red where it beats the client) and **Choose** (adds it to the client's list and to every keyword it
@@ -2781,6 +2812,7 @@ The rest are candidates for new MCP tools. Ask SEO Claude to rank them by how of
   Search Console store instead (`gsc_history`, `rank_movers`; `gsc_sync_now` refreshes a connected client), so the numbers are
   there, but the browser copy can't be filled from the MCP.
 - **Export** (CSV file) of the tracked table and the comparison table. The MCP returns the same rows as data, not a file.
+- The Tracking setup's one-call total before → after: each switch's own cost is there (`rank_schedule`, each `set_*` dry run).
 
 ### SERP Explorer (`serp`)
 - **DataForSEO balance** and its **Refresh**: no tool reads the account balance (`spend_status` gives today's spend against the

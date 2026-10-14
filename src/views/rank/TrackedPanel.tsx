@@ -1,8 +1,11 @@
 // ---------------------------------------------------------------------------
-// Tracked keywords — the SERP Tracker's main table: one row per tracked keyword, with where it ranks on Google (the paid check, "Google"),
-// where it sits in the map pack, Search Console's 7-day average (free, Google's own data, said as such), what it is worth, who the
-// competitors are and what is wrong. A row opens the keyword's panel (CompetitorsSheet: overview chart, competitors, what it takes,
-// backlink gap, page changes, checks). Below the desktop width the rows are cards: no sideways page scroll.
+// Tracked keywords — the SERP Tracker's Keywords tab (docs/PROMPT-SERP-TRACKER-REDESIGN.md): three cards (tracked keywords and how
+// many are ready, the latest Google check, the automatic checks with "Set up tracking →"), a banner for keywords with no location,
+// and one row per tracked keyword: where it ranks on Google (the paid check, "Google check"), its own Google Maps position from the
+// map check with the 3-pack under it ("Maps"), Search Console's 7-day average (free, Google's own data, said as such) and what needs
+// attention. Searches and worth, competitors, the Local Finder and the rest are in the Columns menu. A row opens the keyword's panel
+// (CompetitorsSheet: overview chart, location, competitors, what it takes, backlink gap, page changes, checks). Below the desktop
+// width the rows are cards: no sideways page scroll.
 //
 // Built from trackedKeyword, not from rankFact: a keyword added anywhere (the
 // star below, the Services tab, or Claude through the MCP) is on screen the
@@ -17,7 +20,7 @@
 import * as React from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { useLiveQuery } from "dexie-react-hooks";
-import { ArrowDown, ArrowUp, ChevronRight, SlidersHorizontal, TriangleAlert } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronRight, MapPinOff, TriangleAlert } from "lucide-react";
 import { db, type Project, type TrackedKeyword } from "@/lib/db";
 import { confirmedHome, resolveCheckPoint } from "@/lib/serp/point";
 import { addDays, keywordHistory, useLiveGsc } from "@/lib/gsc/live";
@@ -26,10 +29,15 @@ import { rosterKey } from "@/lib/rank/types";
 import { useFocusRecord } from "@/lib/recordNav";
 import { ByFilterSwitch, ClaudeBadge, EvidenceLine, matchesBy, type ByFilter } from "@/components/Provenance";
 import { DataTable, type ColumnMetaRL } from "@/components/DataTable";
-import { checkFor, competitorPositions, latestChecks, latestFinderChecks, type MarketCheck } from "@/lib/market/client";
+import { checkFor, competitorPositions, latestChecks, latestFinderChecks, latestMapsChecks, type MarketCheck } from "@/lib/market/client";
 import { finderPositionOf } from "@/lib/market/competitorsView";
 import { positionOf } from "@/lib/rank/competitors";
-import { CADENCE_LABEL, monthlyCost } from "@/lib/rank/schedule";
+import { scheduleText, unschedulable } from "@/lib/rank/schedule";
+import { normalizeMapsSchedule } from "@/lib/rank/mapsSchedule";
+import { normalizeFinderSchedule } from "@/lib/rank/finderSchedule";
+import { gridSchedule } from "@/lib/grid/schedule";
+import { trackingMonthlyCost } from "@/lib/rank/trackingCost";
+import { mapsIdentity, mapsPositionRead, type MapsRead } from "@/lib/rank/mapsPosition";
 import { matchDomainInItems } from "@/lib/serp/serpCheck";
 import type { SerpResultItem } from "@/lib/serp/types";
 import { MiniSpark } from "@/views/rank/columns";
@@ -37,9 +45,7 @@ import { useMediaQuery } from "@/lib/useMediaQuery";
 import { Button } from "@/components/ui/button";
 import { lsaOf } from "@/lib/serp/lsa";
 import { projectDomain } from "@/lib/projectDomain";
-import { ScheduleControl } from "@/views/rank/ScheduleControl";
-import { VolumesControl } from "@/views/rank/VolumesControl";
-import { ShotsControl } from "@/views/rank/ShotsControl";
+import { CheckNow } from "@/views/rank/CheckNow";
 import { keywordVolumes, type VolumeRow, type VolumesResponse } from "@/lib/volumes/client";
 import { volumeFor as volumeForKeyword } from "@/lib/volumes/volumes";
 import { CompetitorsSheet } from "@/views/rank/CompetitorsSheet";
@@ -65,6 +71,9 @@ interface Row {
   project?: Project;
   /** The client's positions in this keyword's stored Google checks, oldest first (the trend line). */
   trend?: number[];
+  /** The latest map check for this keyword (Map pack top 10, Google Maps read 100 deep) and the client's own place in it. */
+  mc?: MarketCheck | null;
+  mp?: MapsRead | null;
 }
 
 /** A position and its move since the check before (a lower number is higher on Google). */
@@ -78,12 +87,46 @@ function Moved({ now, before, depth }: { now: number | null; before: number | nu
   );
 }
 
-function Flags({ s, target }: { s: TrackedSummary | null; target?: string }) {
-  if (!s || s.days === 0) return <span className="text-muted-foreground">—</span>;
-  const top = s.byUrl.slice(0, 3).map((u) => `${pathOf(u.page)} · #${u.position.toFixed(1)} · ${fmtInt(u.impressions)} impr${u.isTarget ? " (target)" : ""}`).join("\n");
+/** Why a keyword can't be checked on a schedule, in a few words, or null. */
+const locationProblem = (k: TrackedKeyword) => (unschedulable(k) ? (k.location ? "Location can't be read" : "Missing location") : null);
+const hasDays = (s: TrackedSummary | null): s is TrackedSummary => !!s && s.days > 0;
+/** The row's attention flags as one sortable number: a location problem first, then the wrong page ranking, then URL swaps. */
+const attentionScore = (r: Row) => (locationProblem(r.k) ? 4 : 0) + (hasDays(r.s) && r.s.cannibalization ? 2 : 0) + (hasDays(r.s) && r.s.urlSwaps.length ? 1 : 0);
+/** The same in words, for the CSV. */
+const attentionText = (r: Row) =>
+  [
+    locationProblem(r.k),
+    hasDays(r.s) && r.s.cannibalization ? (r.k.pageUrl && r.s.targetPosition == null ? "Target not ranking" : `Wrong page ${r.s.daysOffTarget} of ${r.s.daysWithPages} days${r.s.targetRanksNow ? " (target ranks now)" : ""}`) : null,
+    hasDays(r.s) && r.s.urlSwaps.length ? `${r.s.urlSwaps.length} URL swap${r.s.urlSwaps.length === 1 ? "" : "s"}` : null,
+  ]
+    .filter(Boolean)
+    .join("; ");
+
+/** Today's Flags (the wrong page ranking, URL swaps) and a keyword with no readable location, which every automatic check skips. */
+function Attention({ r, onLocation }: { r: Row; onLocation?: (id: string) => void }) {
+  const loc = locationProblem(r.k);
+  const s = r.s;
+  const target = r.k.pageUrl;
+  const flags = hasDays(s) && (s.cannibalization || s.urlSwaps.length > 0);
+  if (!loc && !flags) return <span className="text-muted-foreground">{hasDays(s) ? "none" : "—"}</span>;
+  const top = hasDays(s) ? s.byUrl.slice(0, 3).map((u) => `${pathOf(u.page)} · #${u.position.toFixed(1)} · ${fmtInt(u.impressions)} impr${u.isTarget ? " (target)" : ""}`).join("\n") : undefined;
   return (
     <div className="flex flex-wrap items-center gap-1 text-[11px]" title={top}>
-      {s.cannibalization && (
+      {loc && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onLocation?.(r.k.id);
+          }}
+          className="inline-flex items-center gap-1 rounded bg-amber-100 px-1.5 py-px font-medium text-amber-900 hover:underline dark:bg-amber-950/60 dark:text-amber-200"
+          title="Automatic checks skip a keyword without a readable location. Click to set it."
+        >
+          <MapPinOff className="h-3 w-3" aria-hidden />
+          {loc}
+        </button>
+      )}
+      {hasDays(s) && s.cannibalization && (
         <span
           className={cn(
             "inline-flex items-center gap-1 rounded px-1.5 py-px font-medium",
@@ -93,14 +136,11 @@ function Flags({ s, target }: { s: TrackedSummary | null; target?: string }) {
           title={`A page other than the target was the top page on ${s.daysOffTarget} of the ${s.daysWithPages} days with data.`}
         >
           <TriangleAlert className="h-3 w-3" />
-          {target && s.targetPosition == null
-            ? "Target not ranking"
-            : `Wrong page ${s.daysOffTarget} of ${s.daysWithPages} days`}
+          {target && s.targetPosition == null ? "Target not ranking" : `Wrong page ${s.daysOffTarget} of ${s.daysWithPages} days`}
         </span>
       )}
-      {s.cannibalization && s.targetRanksNow && <span className="rounded bg-emerald-100 px-1.5 py-px text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200">target ranks now</span>}
-      {s.urlSwaps.length > 0 && <span className="rounded bg-muted px-1.5 py-px">{s.urlSwaps.length} URL swap{s.urlSwaps.length === 1 ? "" : "s"}</span>}
-      {!s.cannibalization && !s.urlSwaps.length && <span className="text-muted-foreground">none</span>}
+      {hasDays(s) && s.cannibalization && s.targetRanksNow && <span className="rounded bg-emerald-100 px-1.5 py-px text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200">target ranks now</span>}
+      {hasDays(s) && s.urlSwaps.length > 0 && <span className="rounded bg-muted px-1.5 py-px">{s.urlSwaps.length} URL swap{s.urlSwaps.length === 1 ? "" : "s"}</span>}
     </div>
   );
 }
@@ -166,12 +206,42 @@ function mapPack(r: Row): { pos: number | null; shown: boolean } | null {
   return { pos: m.localPackPosition ?? null, shown: items.some((it) => it.type === "local_pack") };
 }
 const mapPos = (r: Row) => mapPack(r)?.pos ?? null;
+/** The Maps column's sort key: the own Maps position when there is a map check, else the 3-pack; nothing known last. */
+const mapsSort = (r: Row) => (r.mp ? r.mp.position ?? 500 : r.g ? mapPos(r) ?? 900 : 1000);
 
-function MapCell({ r }: { r: Row }) {
+/** The 3-pack on the Google results page, from the latest Google check: "#2", "Not in pack", "No pack shown". */
+function PackCell({ r }: { r: Row }) {
   const m = mapPack(r);
   if (!m) return <span className="text-[11px] text-muted-foreground">—</span>;
   if (m.pos != null) return <span className="text-sm font-medium tabular-nums text-emerald-700 dark:text-emerald-300">#{m.pos}</span>;
   return <span className={cn("text-[11px]", m.shown ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground")}>{m.shown ? "Not in pack" : "No pack shown"}</span>;
+}
+
+/**
+ * The client's own place on Google Maps, from the latest map check (Map pack top 10 reads Google Maps 100 deep): "#14" with its move
+ * since the map check before, or "Not in top 100". Under it, the 3-pack from the Google check. Without a map check: the 3-pack alone,
+ * as before.
+ */
+function MapsCell({ r }: { r: Row }) {
+  const mp = r.mp;
+  if (!mp) return <PackCell r={r} />;
+  const m = mapPack(r);
+  const pack = m ? (m.pos != null ? `3-pack #${m.pos}` : m.shown ? "Not in 3-pack" : "No 3-pack shown") : null;
+  return (
+    <div className="text-xs" title={`Your place on Google Maps (read ${mp.depth} deep${r.mc ? `, ${r.mc.location}` : ""}), ${new Date(mp.checkedAt).toLocaleString()}. The 3-pack line is from the Google check.`}>
+      {mp.position != null ? (
+        <span className="text-sm font-medium">
+          <Moved now={mp.position} before={mp.previous} depth={mp.depth} />
+        </span>
+      ) : (
+        <span className="text-amber-700 dark:text-amber-400">
+          Not in top {mp.depth}
+          {mp.previous != null && <span className="ml-0.5 text-[10px] text-rose-600">(was #{mp.previous})</span>}
+        </span>
+      )}
+      {pack && <div className="text-[11px] text-muted-foreground">{pack}</div>}
+    </div>
+  );
 }
 
 function SearchConsoleCell({ r }: { r: Row }) {
@@ -215,25 +285,41 @@ function CompetitorsCell({ r }: { r: Row }) {
   );
 }
 
-const COUNT_FIRST = ["keyword", "target", "google", "maps", "position", "searches", "competitors", "flags", "open", "worth", "finder", "avg", "clicks", "ranking", "source"];
+const COUNT_FIRST = ["keyword", "google", "maps", "position", "attention", "searches", "competitors", "finder", "worth", "avg", "clicks", "ranking", "target", "pack", "source", "open"];
 
-function makeColumns(): ColumnDef<Row, unknown>[] {
+function makeColumns(onLocation: (id: string) => void): ColumnDef<Row, unknown>[] {
   const extra: ColumnDef<Row, unknown>[] = [
     {
       id: "google",
-      header: "Google (latest check)",
+      header: "Google check",
       size: 135,
       accessorFn: (r) => (r.g && r.own ? googlePos(r) ?? 999 : 1000),
       cell: ({ row }) => <GoogleCell r={row.original} />,
-      meta: { label: "Google position (latest check, paid)", align: "right", exportValue: (r: Row) => googlePos(r) ?? undefined } satisfies ColumnMetaRL,
+      meta: { label: "Google check (a position at one moment, paid)", align: "right", exportValue: (r: Row) => googlePos(r) ?? undefined } satisfies ColumnMetaRL,
     },
     {
       id: "maps",
-      header: "Map pack",
+      header: "Maps",
+      size: 120,
+      accessorFn: mapsSort,
+      cell: ({ row }) => <MapsCell r={row.original} />,
+      meta: { label: "Maps (your Google Maps place, with the 3-pack under it)", align: "right", exportValue: (r: Row) => r.mp?.position ?? undefined } satisfies ColumnMetaRL,
+    },
+    {
+      id: "pack",
+      header: "3-pack",
       size: 100,
       accessorFn: (r) => (r.g ? mapPos(r) ?? 99 : 1000),
-      cell: ({ row }) => <MapCell r={row.original} />,
-      meta: { label: "Map pack position (latest Google check)", align: "right", exportValue: (r: Row) => mapPos(r) ?? undefined } satisfies ColumnMetaRL,
+      cell: ({ row }) => <PackCell r={row.original} />,
+      meta: { label: "3-pack (latest Google check)", align: "right", defaultHidden: true, exportValue: (r: Row) => mapPos(r) ?? undefined } satisfies ColumnMetaRL,
+    },
+    {
+      id: "attention",
+      header: "Attention",
+      size: 210,
+      accessorFn: attentionScore,
+      cell: ({ row }) => <Attention r={row.original} onLocation={onLocation} />,
+      meta: { label: "Attention (wrong page, URL swaps, missing location)", exportValue: (r: Row) => attentionText(r) || undefined } satisfies ColumnMetaRL,
     },
     {
       id: "finder",
@@ -262,7 +348,7 @@ function makeColumns(): ColumnDef<Row, unknown>[] {
       size: 140,
       accessorFn: (r) => (r.k.competitors ?? []).map((c) => c.domain).join(" "),
       cell: ({ row }) => <CompetitorsCell r={row.original} />,
-      meta: { label: "Competitors (chosen, and the best placed)", filterType: "text" } satisfies ColumnMetaRL,
+      meta: { label: "Competitors (chosen, and the best placed)", filterType: "text", defaultHidden: true } satisfies ColumnMetaRL,
     },
     {
       id: "searches",
@@ -270,7 +356,7 @@ function makeColumns(): ColumnDef<Row, unknown>[] {
       size: 140,
       accessorFn: (r) => r.vol?.volume ?? -1,
       cell: ({ row }) => <SearchesCell r={row.original} />,
-      meta: { label: "Searches a month (in the keyword's own city) and what #1 is worth", align: "right", exportValue: (r: Row) => r.vol?.volume ?? undefined } satisfies ColumnMetaRL,
+      meta: { label: "Searches a month (in the keyword's own city) and what #1 is worth", align: "right", defaultHidden: true, exportValue: (r: Row) => r.vol?.volume ?? undefined } satisfies ColumnMetaRL,
     },
     {
       id: "worth",
@@ -287,15 +373,16 @@ function makeColumns(): ColumnDef<Row, unknown>[] {
     {
       id: "open",
       header: "",
-      size: 70,
+      size: 44,
       accessorFn: () => 0,
       enableSorting: false,
       cell: () => (
-        <span className="inline-flex items-center gap-0.5 text-xs font-medium text-primary">
-          Open <ChevronRight className="h-3.5 w-3.5" aria-hidden />
+        <span className="inline-flex items-center text-primary" title="Open the keyword">
+          <ChevronRight className="h-4 w-4" aria-hidden />
+          <span className="sr-only">Open</span>
         </span>
       ),
-      meta: { label: "Open the keyword" } satisfies ColumnMetaRL,
+      meta: { label: "Open the keyword", exportSkip: true } satisfies ColumnMetaRL,
     },
   ];
   const all = [...extra, ...COLUMNS];
@@ -305,11 +392,11 @@ function makeColumns(): ColumnDef<Row, unknown>[] {
 const COLUMNS: ColumnDef<Row, unknown>[] = [
   {
     id: "keyword",
-    header: "Keyword",
-    size: 270,
+    header: "Keyword / target page",
+    size: 300,
     accessorFn: (r) => r.k.query,
     cell: ({ row }) => <KeywordCell r={row.original} />,
-    meta: { label: "Keyword", filterType: "text" } satisfies ColumnMetaRL,
+    meta: { label: "Keyword / target page", filterType: "text" } satisfies ColumnMetaRL,
   },
   {
     id: "target",
@@ -324,15 +411,15 @@ const COLUMNS: ColumnDef<Row, unknown>[] = [
         {row.original.s?.targetPosition != null && <div className="text-muted-foreground">ranks #{row.original.s.targetPosition.toFixed(1)}</div>}
       </div>
     ),
-    meta: { label: "Target page", filterType: "text" } satisfies ColumnMetaRL,
+    meta: { label: "Target page", filterType: "text", defaultHidden: true } satisfies ColumnMetaRL,
   },
   {
     id: "position",
-    header: "Search Console avg (7 d)",
-    size: 150,
+    header: "GSC avg · 7d",
+    size: 130,
     accessorFn: (r) => r.s?.latestPosition ?? 999,
     cell: ({ row }) => <SearchConsoleCell r={row.original} />,
-    meta: { label: "Search Console average position (last 7 days, free)", align: "right", exportValue: (r: Row) => r.s?.latestPosition ?? undefined } satisfies ColumnMetaRL,
+    meta: { label: "GSC avg · 7d (Search Console's average position, free)", align: "right", exportValue: (r: Row) => r.s?.latestPosition ?? undefined } satisfies ColumnMetaRL,
   },
   {
     id: "avg",
@@ -370,14 +457,6 @@ const COLUMNS: ColumnDef<Row, unknown>[] = [
     meta: { label: "Page ranking now (last 7 days)", filterType: "text", defaultHidden: true } satisfies ColumnMetaRL,
   },
   {
-    id: "flags",
-    header: "Flags",
-    size: 190,
-    accessorFn: (r) => (r.s?.cannibalization ? 2 : 0) + (r.s?.urlSwaps.length ? 1 : 0),
-    cell: ({ row }) => <Flags s={row.original.s} target={row.original.k.pageUrl} />,
-    meta: { label: "Flags" } satisfies ColumnMetaRL,
-  },
-  {
     id: "source",
     header: "Source",
     size: 110,
@@ -406,6 +485,12 @@ function KeywordCell({ r }: { r: Row }) {
       <div className="truncate text-[11px] text-muted-foreground">
         {[k.location && `${k.location}${from ? ` · from ${from.label.toLowerCase()}` : ""}`, k.device === "mobile" ? "phone" : k.device === "desktop" ? "computer" : undefined, k.priority && `${k.priority} priority`, ...(k.tags ?? [])].filter(Boolean).join(" · ") || "no location / device set"}
       </div>
+      {k.pageUrl && (
+        <div className="truncate text-[11px] text-muted-foreground" title={k.pageUrl}>
+          → {pathOf(k.pageUrl)}
+          {r.s?.targetPosition != null ? ` · ranks #${r.s.targetPosition.toFixed(1)}` : ""}
+        </div>
+      )}
       <EvidenceLine evidence={k.evidence} />
     </div>
   );
@@ -422,35 +507,29 @@ function CardStat({ label, children }: { label: string; children: React.ReactNod
   );
 }
 
-function KeywordCard({ r, onOpen }: { r: Row; onOpen: () => void }) {
+function KeywordCard({ r, onOpen, onLocation }: { r: Row; onOpen: () => void; onLocation: (id: string) => void }) {
   const Stat = CardStat;
   return (
     <li className="rounded-xl border bg-card p-3 shadow-soft">
       <KeywordCell r={r} />
-      {r.k.pageUrl && (
-        <div className="mt-1 truncate text-xs text-muted-foreground" title={r.k.pageUrl}>
-          Target page: {pathOf(r.k.pageUrl)}
-          {r.s?.targetPosition != null ? ` · ranks #${r.s.targetPosition.toFixed(1)}` : ""}
-        </div>
-      )}
       <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-2">
-        <Stat label="Google (latest check)">
+        <Stat label="Google check">
           <GoogleCell r={r} />
         </Stat>
-        <Stat label="Map pack">
-          <MapCell r={r} />
+        <Stat label="Maps">
+          <MapsCell r={r} />
         </Stat>
-        <Stat label="Search Console avg (7 d)">
+        <Stat label="GSC avg · 7d">
           <SearchConsoleCell r={r} />
+        </Stat>
+        <Stat label="Attention">
+          <Attention r={r} onLocation={onLocation} />
         </Stat>
         <Stat label="Searches · worth">
           <SearchesCell r={r} />
         </Stat>
         <Stat label="Competitors">
           <CompetitorsCell r={r} />
-        </Stat>
-        <Stat label="Flags">
-          <Flags s={r.s} target={r.k.pageUrl} />
         </Stat>
       </div>
       <Button variant="outline" size="sm" className="mt-3 w-full" onClick={onOpen} aria-label={`Open ${r.k.query}`}>
@@ -466,9 +545,9 @@ const ago = (ms: number) => {
 };
 const money = (n: number) => (n > 0 && n < 0.01 ? `$${n.toFixed(4)}` : `$${n < 10 ? n.toFixed(2) : n.toFixed(0)}`);
 
-export function TrackedPanel({ projectId }: { projectId: string }) {
+export function TrackedPanel({ projectId, onOpenSetup }: { projectId: string; onOpenSetup: () => void }) {
   const [by, setBy] = React.useState<ByFilter>("all");
-  const [settingsOpen, setSettingsOpen] = React.useState(false);
+  const [attentionOnly, setAttentionOnly] = React.useState(false);
   const [cardSearch, setCardSearch] = React.useState("");
   const wide = useMediaQuery("(min-width: 1100px)");
   const { focusId } = useFocusRecord();
@@ -498,7 +577,27 @@ export function TrackedPanel({ projectId }: { projectId: string }) {
       live = false;
     };
   }, [projectId, reload, project?.finderSchedule?.on]);
+  // The map checks (Map pack top 10, Google Maps 100 deep): the client's own Maps position. Read whether the switch is on or not, so the
+  // last reading stays on screen after it is switched off.
+  const [maps, setMaps] = React.useState<MarketCheck[]>([]);
+  React.useEffect(() => {
+    let live = true;
+    latestMapsChecks(projectId, 100).then(
+      (c) => live && setMaps(c),
+      () => live && setMaps([]),
+    );
+    return () => {
+      live = false;
+    };
+  }, [projectId, reload, project?.mapsSchedule?.on]);
   const [sheetFor, setSheetFor] = React.useState<string | null>(null);
+  // "location": the panel opens on the keyword's Location box (from the banner's "Review keyword" or a "Missing location" flag).
+  const [sheetFocus, setSheetFocus] = React.useState<"location" | null>(null);
+  const openSheet = React.useCallback((id: string, focus: "location" | null = null) => {
+    setSheetFocus(focus);
+    setSheetFor(id);
+  }, []);
+  const openLocation = React.useCallback((id: string) => openSheet(id, "location"), [openSheet]);
   React.useEffect(() => {
     let live = true;
     latestChecks(projectId).then(
@@ -509,7 +608,7 @@ export function TrackedPanel({ projectId }: { projectId: string }) {
       live = false;
     };
   }, [projectId, reload]);
-  const columns = React.useMemo(() => makeColumns(), []);
+  const columns = React.useMemo(() => makeColumns(openLocation), [openLocation]);
   const [summaries, setSummaries] = React.useState<Map<string, { s: TrackedSummary | null; source: Row["source"]; error?: string }>>(new Map());
 
   const end = client?.stored?.lastDay ?? addDays(new Date().toISOString().slice(0, 10), -3);
@@ -577,90 +676,132 @@ export function TrackedPanel({ projectId }: { projectId: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [keys, own, projectId, checks]);
 
-  const rows: Row[] = React.useMemo(
-    () =>
-      (tracked ?? [])
-        .filter((k) => matchesBy(k, by))
-        .map((k) => ({ k, ...(summaries.get(k.id) ?? { s: null, source: "none" as const }), g: checks ? checkFor(checks, k, project?.rankSchedule?.device) : null, own: project ? projectDomain(project) : undefined, project, f: finder.length ? checkFor(finder, k, project?.rankSchedule?.device) : null, vol: volumeFor(volumes?.volumes, k), trend: trends.get(k.id) }))
-        .sort((a, b) => (a.k.tier === "money" ? 0 : 1) - (b.k.tier === "money" ? 0 : 1) || a.k.query.localeCompare(b.k.query)),
-    [tracked, summaries, by, checks, project, volumes, finder, trends],
-  );
+  const rows: Row[] = React.useMemo(() => {
+    const id = project ? mapsIdentity(project, projectDomain(project)) : null;
+    return (tracked ?? [])
+      .filter((k) => matchesBy(k, by))
+      .map((k) => {
+        const mc = maps.length ? checkFor(maps, k, project?.rankSchedule?.device) : null;
+        return {
+          k,
+          ...(summaries.get(k.id) ?? { s: null, source: "none" as const }),
+          g: checks ? checkFor(checks, k, project?.rankSchedule?.device) : null,
+          own: project ? projectDomain(project) : undefined,
+          project,
+          f: finder.length ? checkFor(finder, k, project?.rankSchedule?.device) : null,
+          vol: volumeFor(volumes?.volumes, k),
+          trend: trends.get(k.id),
+          mc,
+          mp: id ? mapsPositionRead(mc, id) : null,
+        };
+      })
+      .sort((a, b) => (a.k.tier === "money" ? 0 : 1) - (b.k.tier === "money" ? 0 : 1) || a.k.query.localeCompare(b.k.query));
+  }, [tracked, summaries, by, checks, project, volumes, finder, trends, maps]);
 
   if (!tracked) return null;
   const claude = tracked.filter((k) => k.createdBy === "claude").length;
   const lastCheck = (checks ?? []).reduce((m, c) => Math.max(m, c.checkedAt), 0);
-  const cadence = project?.rankSchedule?.cadence ?? "off";
-  const cost = project ? monthlyCost(project, tracked) : null;
+  const noPlace = tracked.filter((k) => !!unschedulable(k)).sort((a, b) => (a.tier === "money" ? 0 : 1) - (b.tier === "money" ? 0 : 1) || a.query.localeCompare(b.query));
+  const ready = tracked.length - noPlace.length;
+  const shown = attentionOnly ? rows.filter((r) => attentionScore(r) > 0) : rows;
+  const needAttention = rows.filter((r) => attentionScore(r) > 0).length;
   const q = cardSearch.trim().toLowerCase();
-  const cardRows = q ? rows.filter((r) => `${r.k.query} ${r.k.pageUrl ?? ""} ${(r.k.tags ?? []).join(" ")}`.toLowerCase().includes(q)) : rows;
+  const cardRows = q ? shown.filter((r) => `${r.k.query} ${r.k.pageUrl ?? ""} ${(r.k.tags ?? []).join(" ")}`.toLowerCase().includes(q)) : shown;
+  // What runs on its own, and its monthly total (the Tracking setup tab's numbers).
+  const googleOn = !!project?.rankSchedule && project.rankSchedule.cadence !== "off";
+  const mapsOwn = normalizeMapsSchedule(project?.mapsSchedule).cadence;
+  const finderOwn = normalizeFinderSchedule(project?.finderSchedule).cadence;
+  const gridOn = project ? gridSchedule(project.mapGrid).length : 0;
+  const others = [
+    project?.mapsSchedule?.on && (googleOn || mapsOwn) ? `map pack ${mapsOwn ? scheduleText({ cadence: mapsOwn }).toLowerCase() : "with Google"}` : null,
+    project?.finderSchedule?.on && (googleOn || finderOwn) ? `Local Finder ${finderOwn ? scheduleText({ cadence: finderOwn }).toLowerCase() : "with Google"}` : null,
+    gridOn ? `map grid ${gridOn} keyword${gridOn === 1 ? "" : "s"}` : null,
+  ].filter((x): x is string => !!x);
+  const total = project ? trackingMonthlyCost(project, tracked).usd : 0;
+  const anyAuto = googleOn || others.length > 0 || !!project?.keywordVolumes?.on || !!project?.reportShots?.on;
+  const canCheck = googleOn || (!!project?.mapsSchedule?.on && !!mapsOwn) || (!!project?.finderSchedule?.on && !!finderOwn);
+
+  const attentionButton = tracked.length > 0 && (
+    <Button size="sm" variant={attentionOnly ? "default" : "outline"} onClick={() => setAttentionOnly((v) => !v)} aria-pressed={attentionOnly} title="Only the keywords with something in the Attention column">
+      <TriangleAlert className="h-3.5 w-3.5" aria-hidden />
+      Needs attention{needAttention ? ` (${needAttention})` : ""}
+    </Button>
+  );
+  const toolbar = (
+    <div className="flex flex-wrap items-center gap-2">
+      {tracked.length > 0 && <ByFilterSwitch size="sm" value={by} onChange={setBy} counts={{ claude, total: tracked.length }} />}
+      {attentionButton}
+      {canCheck && tracked.length > 0 && <CheckNow projectId={projectId} onChecked={() => setReload((n) => n + 1)} />}
+    </div>
+  );
 
   return (
     <section className="min-w-0 space-y-3">
-      {/* ---- Header: the client, how many are tracked, when Google was last checked, and the schedule with its cost ---- */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <HeaderStat label="Client">{project?.name ?? "—"}</HeaderStat>
+      {/* ---- Three cards: how many are tracked and ready, the latest Google check, the automatic checks ---- */}
+      <div className="grid gap-3 sm:grid-cols-3">
         <HeaderStat label="Tracked keywords">
           {tracked.length}
-          <span className="block text-xs font-normal text-muted-foreground">{tracked.length ? `${mode === "live" ? "Search Console store" : "this browser's history"} · ${start} → ${end}` : "star one, or ask Claude to track one"}</span>
+          <span className={cn("block text-xs font-normal", noPlace.length ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground")}>
+            {tracked.length ? `${ready} ready${noPlace.length ? ` · ${noPlace.length} need${noPlace.length === 1 ? "s" : ""} a location` : ""}` : "star one on Compare around a date, or ask Claude to track one"}
+          </span>
         </HeaderStat>
-        <HeaderStat label="Last Google check">
+        <HeaderStat label="Latest Google check">
           {lastCheck ? ago(lastCheck) : "none yet"}
-          {lastCheck > 0 && <span className="block text-xs font-normal text-muted-foreground">{new Date(lastCheck).toLocaleString()}</span>}
+          <span className="block text-xs font-normal text-muted-foreground">{lastCheck > 0 ? new Date(lastCheck).toLocaleString() : "nothing has been checked on Google"}</span>
         </HeaderStat>
-        <HeaderStat label="Schedule">
-          {CADENCE_LABEL[cadence]}
+        <HeaderStat label="Automatic checks">
+          {scheduleText(project?.rankSchedule)}
           <span className="block text-xs font-normal text-muted-foreground">
-            {cadence === "off" ? "nothing is checked or spent on a schedule" : cost ? `about ${money(cost.usd)} over 30 days` : ""}
-            {tracked.length > 0 && (
-              <>
-                {" · "}
-                <button type="button" className="underline" onClick={() => setSettingsOpen((v) => !v)} aria-expanded={settingsOpen}>
-                  {settingsOpen ? "Hide settings" : "Change"}
-                </button>
-              </>
-            )}
+            {anyAuto ? `${others.length ? `${others.join(" · ")} · ` : ""}about ${money(total)} a month` : "nothing is checked or spent on a schedule"}
+            {" · "}
+            <button type="button" className="font-medium text-primary underline-offset-2 hover:underline" onClick={onOpenSetup}>
+              Set up tracking →
+            </button>
           </span>
         </HeaderStat>
       </div>
 
-      {settingsOpen && project && tracked.length > 0 && (
-        <div className="space-y-2 rounded-xl border bg-card p-3 shadow-soft">
-          <div className="flex items-center gap-1.5 text-sm font-medium">
-            <SlidersHorizontal className="h-4 w-4" aria-hidden /> Schedule, searches a month and report screenshots
-          </div>
-          <ScheduleControl project={project} keywords={tracked} onChecked={() => setReload((n) => n + 1)} />
-          <VolumesControl project={project} data={volumes} onChanged={() => setReload((n) => n + 1)} />
-          <ShotsControl project={project} keywords={tracked.length} onChanged={() => setReload((n) => n + 1)} />
+      {/* ---- Keywords without a location: every automatic check skips them ---- */}
+      {noPlace.length > 0 && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200" role="status">
+          <MapPinOff className="h-4 w-4 shrink-0" aria-hidden />
+          <span className="min-w-0 flex-1">
+            {noPlace.length === 1 ? "1 keyword needs a location. It will be skipped by automatic checks." : `${noPlace.length} keywords need a location. They will be skipped by automatic checks.`}
+            {noPlace.length === 1 && <span className="text-xs opacity-80"> ({noPlace[0].query})</span>}
+          </span>
+          <Button size="sm" variant="outline" className="bg-background" onClick={() => openSheet(noPlace[0].id, "location")}>
+            Review keyword{noPlace.length > 1 ? ` (${noPlace[0].query})` : ""}
+          </Button>
+          {noPlace.length > 1 && !attentionOnly && (
+            <Button size="sm" variant="ghost" onClick={() => setAttentionOnly(true)}>
+              Show them
+            </Button>
+          )}
         </div>
       )}
       {checksError && <p className="text-[11px] text-muted-foreground">Google checks couldn't be read: {checksError}</p>}
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-xs text-muted-foreground">
-          “Google” is the real check (paid): where the client stood in one search. “Search Console” is Google's own average (free). Click a row to open the keyword.
-        </p>
-        {tracked.length > 0 && <ByFilterSwitch size="sm" value={by} onChange={setBy} counts={{ claude, total: tracked.length }} />}
-      </div>
-
       {tracked.length > 0 &&
         (wide ? (
           // Sized to the rows (up to a cap), so two keywords do not sit in a tall empty box.
-          <div style={{ height: `min(${120 + rows.length * 58}px, 34rem, 70vh)` }}>
+          <div style={{ height: `min(${130 + Math.max(shown.length, 1) * 66}px, 36rem, 72vh)` }}>
             <DataTable<Row>
-              data={rows}
+              data={shown}
               columns={columns}
               getRowId={(r) => r.k.id}
               searchText={(r) => `${r.k.query} ${r.k.pageUrl ?? ""} ${(r.k.tags ?? []).join(" ")}`}
               searchPlaceholder="Filter tracked keywords…"
               exportName="ranklens-tracked-keywords"
               totalCount={tracked.length}
-              rowHeight={58}
+              rowHeight={66}
               highlightRowId={focusId}
-              onRowClick={(r) => setSheetFor(r.k.id)}
+              onRowClick={(r) => openSheet(r.k.id)}
+              toolbarLeft={toolbar}
             />
           </div>
         ) : (
           <div className="space-y-2">
+            {toolbar}
             <input
               value={cardSearch}
               onChange={(e) => setCardSearch(e.target.value)}
@@ -670,18 +811,21 @@ export function TrackedPanel({ projectId }: { projectId: string }) {
             />
             <ul className="space-y-2">
               {cardRows.map((r) => (
-                <KeywordCard key={r.k.id} r={r} onOpen={() => setSheetFor(r.k.id)} />
+                <KeywordCard key={r.k.id} r={r} onOpen={() => openSheet(r.k.id)} onLocation={openLocation} />
               ))}
             </ul>
-            {cardRows.length === 0 && <p className="text-sm text-muted-foreground">No tracked keyword matches “{cardSearch}”.</p>}
+            {cardRows.length === 0 && <p className="text-sm text-muted-foreground">{q ? `No tracked keyword matches “${cardSearch}”.` : "Nothing needs attention."}</p>}
           </div>
         ))}
+      {attentionOnly && shown.length === 0 && wide && <p className="text-sm text-muted-foreground">Nothing needs attention.</p>}
+      <p className="text-xs text-muted-foreground">Google check = a position at one moment. GSC avg = Search Console's average over 7 days. Click a row to open the keyword.</p>
       {project && (
         <CompetitorsSheet
           open={!!sheetFor}
-          onOpenChange={(v) => !v && setSheetFor(null)}
+          onOpenChange={(v) => !v && (setSheetFor(null), setSheetFocus(null))}
           project={project}
           keyword={tracked.find((k) => k.id === sheetFor) ?? null}
+          focus={sheetFocus}
           volume={(() => {
             const k = tracked.find((x) => x.id === sheetFor);
             return k ? volumeFor(volumes?.volumes, k) ?? null : null;

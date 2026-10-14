@@ -15,6 +15,7 @@
 
 import { projectDomain } from "../src/lib/projectDomain.ts";
 import { DUE_SLACK_MS, cadenceDays, effectiveSchedule } from "../src/lib/rank/schedule.ts";
+import { normalizeMapsSchedule } from "../src/lib/rank/mapsSchedule.ts";
 import { competitorsToPull, PULL_EVERY_MS } from "../src/lib/market/pullSchedule.ts";
 import { EVERY_DAYS, normalizeTracking } from "../src/lib/gbp/tracking.ts";
 import { CYCLE_MS } from "../src/lib/ai/schedule.ts";
@@ -96,11 +97,13 @@ export function createSchedulesRead({ vault, store = null, ai = () => null, page
     const rankErr = store ? errOf("organic", rankLast) : null;
     push("rank-checks", { on: rankOn, cadence: cadenceText(p.rankSchedule), lastRunAt: rankLast, nextRunAt: rankLast ? rankLast + rankDays * DAY - SLACK : t, lastError: rankErr?.message, lastErrorAt: rankErr?.at, timer: rankTimer });
 
-    // --- map-pack: the map pack's top 10, on the same cadence as the Google checks ---
-    const mapsOn = rankOn && !!p.mapsSchedule?.on;
+    // --- map-pack: the map pack's top 10, on its own cadence when it has one, else the same as the Google checks ---
+    const mapsOwn = normalizeMapsSchedule(p.mapsSchedule).cadence;
+    const mapsOn = !!p.mapsSchedule?.on && (rankOn || !!mapsOwn);
+    const mapsDays = mapsOwn ? cadenceDays({ cadence: mapsOwn }) : rankDays;
     const mapsLast = store ? lastOf("maps") : null;
     const mapsErr = store ? errOf("maps", mapsLast) : null;
-    push("map-pack", { on: mapsOn, cadence: mapsOn ? cadenceText(p.rankSchedule) : null, lastRunAt: mapsLast, nextRunAt: mapsLast ? mapsLast + rankDays * DAY - SLACK : t, lastError: mapsErr?.message, lastErrorAt: mapsErr?.at, timer: rankTimer });
+    push("map-pack", { on: mapsOn, cadence: mapsOn ? (mapsOwn ?? cadenceText(p.rankSchedule)) : null, lastRunAt: mapsLast, nextRunAt: mapsLast && mapsDays ? mapsLast + mapsDays * DAY - SLACK : t, lastError: mapsErr?.message, lastErrorAt: mapsErr?.at, timer: rankTimer });
 
     // --- gbp: the Business profiles reads (profile daily, reviews and posts weekly) ---
     const gbpOn = normalizeTracking(p.gbpTracking).on;

@@ -77,7 +77,7 @@ import { areaView } from "./areaShops.mjs";
 import { areaLabel, worthPerMonth } from "../src/lib/volumes/volumes.ts";
 import { monthlyShotsCost, normalizeReportShots, pickForSet, shotsCost } from "../src/lib/shots/shots.ts";
 import { clientMetrics, deltaOf } from "../src/lib/grid/metrics.ts";
-import { normalizeGrid } from "../src/lib/grid/geometry.ts";
+import { gridConfigOut } from "../src/lib/grid/schedule.ts";
 
 const DAY = 86_400_000;
 const MAX_BODY = 12 * 1024 * 1024;
@@ -362,7 +362,7 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, now 
         }
         if (req.method === "GET" && p === "/api/market/grid/scans") {
           const list = store.scansOf(client, { keyword: q("keyword") });
-          return sendJson(res, 200, { ok: true, config: { ...normalizeGrid(project.mapGrid), weekly: project.mapGrid?.weekly ?? [] }, scans: withMetrics(list) }), true;
+          return sendJson(res, 200, { ok: true, config: gridConfigOut(project.mapGrid), scans: withMetrics(list) }), true;
         }
         if (req.method === "GET" && p === "/api/market/grid/scan") {
           const sc = store.scanById(client, q("id") || "");

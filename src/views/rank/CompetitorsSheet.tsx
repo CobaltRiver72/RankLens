@@ -6,7 +6,9 @@
 // left out, directories marked), the keyword's own check cadence, and our
 // position against each chosen competitor's, check by check, from the server's
 // market store. Opened from the Tracked keywords table; writes only the
-// keyword's competitor list and cadence (and the client's competitor list).
+// keyword's competitor list, cadence, location, device and priority (and the
+// client's competitor list). `focus: "location"` opens it on the Location box
+// (the Keywords tab's "Review keyword").
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
@@ -24,6 +26,7 @@ import { WhatItTakesPanel } from "@/views/rank/WhatItTakes";
 import { BacklinkGapPanel } from "@/views/rank/BacklinkGap";
 import { PageChangesCard } from "@/components/LinkmapScore";
 import { CheckedFromEditor } from "@/views/rank/CheckedFrom";
+import { KeywordLocationEditor } from "@/views/rank/KeywordLocation";
 import { MapCompetitorsSection } from "@/views/rank/MapCompetitors";
 import { PositionChart } from "@/views/rank/PositionChart";
 import { HistoryGroups } from "@/views/serp/HistoryGroups";
@@ -84,7 +87,7 @@ function ServiceCompetitors({ group, map, picked, onAdd }: { group: NonNullable<
   );
 }
 
-export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, volume }: { open: boolean; onOpenChange: (v: boolean) => void; project: Project; keyword: TrackedKeyword | null; check: MarketCheck | null; volume?: { volume: number | null; cpc: number | null; area: string; level: string; worth: number | null } | null }) {
+export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, volume, focus = null }: { open: boolean; onOpenChange: (v: boolean) => void; project: Project; keyword: TrackedKeyword | null; check: MarketCheck | null; volume?: { volume: number | null; cpc: number | null; area: string; level: string; worth: number | null } | null; focus?: "location" | null }) {
   const own = projectDomain(project);
   const [picked, setPicked] = React.useState<string[]>([]);
   const [extra, setExtra] = React.useState("");
@@ -125,7 +128,7 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, 
   const [sc, setSc] = React.useState<{ date: string; position: number }[] | null>(null);
   React.useEffect(() => {
     setTab("overview");
-  }, [keyword?.id]);
+  }, [keyword?.id, focus]);
   React.useEffect(() => {
     setSc(null);
     if (!open || !keyword || !gscClient?.gscProperty) return;
@@ -224,6 +227,9 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, 
                 <p className="mt-1.5 text-[11px] text-muted-foreground">
                   The two lines answer different questions. Search Console's number is an average over every search that showed this keyword's page. A Google check is where the client stood in one search, at one place, on one device.
                 </p>
+              </Section>
+              <Section title="Location">
+                <KeywordLocationEditor keyword={keyword} autoFocus={open && focus === "location"} />
               </Section>
               <Section title="Checked from">
                 <CheckedFromEditor project={project} keyword={keyword} />
@@ -373,13 +379,17 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, 
                 <label className="flex flex-wrap items-center gap-2 text-sm">
                   <select value={keyword.schedule?.cadence ?? "client"} onChange={(e) => void setCadence(e.target.value)} className="h-8 rounded-md border bg-background px-2" aria-label="How often this keyword is checked">
                     <option value="client">Same as the client ({CADENCE_LABEL[project.rankSchedule?.cadence ?? "off"]})</option>
-                    {(["daily", "weekly", "monthly", "off"] as const).map((c) => (
+                    {(["daily", "weekly", "biweekly", "monthly", "off"] as const).map((c) => (
                       <option key={c} value={c}>
                         {CADENCE_LABEL[c]}
                       </option>
                     ))}
                   </select>
-                  {!keyword.location && <span className="text-xs text-amber-700">No location set: it can't be checked on Google.</span>}
+                  {!keyword.location && (
+                    <button type="button" className="text-xs text-amber-700 underline" onClick={() => setTab("overview")}>
+                      No location set: it can't be checked on Google. Set one on Overview.
+                    </button>
+                  )}
                 </label>
               </Section>
               <Section title="This keyword's Google checks">

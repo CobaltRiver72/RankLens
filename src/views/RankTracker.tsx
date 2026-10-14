@@ -1,8 +1,10 @@
 // ---------------------------------------------------------------------------
 // SERP Tracker (the view key stays "ranktracker"; it was "Rank Tracker") — where does each tracked keyword rank, and is it moving?
 //
-// Two tabs. "Keywords" is the tracked table (rank/TrackedPanel.tsx): one row per tracked keyword, a row opens the keyword's panel.
-// "Compare around a date" is the before/after comparison below, with the Search Console history it reads and a small control to pull more.
+// Three tabs (docs/PROMPT-SERP-TRACKER-REDESIGN.md), the open one kept on reload (useScreenTab). "Keywords" is the daily screen
+// (rank/TrackedPanel.tsx): three cards, one row per tracked keyword, a row opens the keyword's panel. "Compare around a date" is the
+// before/after comparison below, with the Search Console history it reads and a small control to pull more. "Tracking setup" is
+// one form for every paid switch of the page, with the monthly total before → after (rank/TrackingSetup.tsx).
 //
 // The comparison is built around a PIVOT DATE (usually a relaunch) rather than around
 // "last 28 days vs the 28 before that", because the question that gets disputed
@@ -21,7 +23,7 @@ import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { LineChart, Loader2, Download, TriangleAlert, CalendarClock, Link2Off } from "lucide-react";
 import { db, uid } from "@/lib/db";
-import { useAppState } from "@/store/appState";
+import { useAppState, useScreenTab } from "@/store/appState";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
@@ -41,6 +43,7 @@ import { trackKeyword, untrackKeyword } from "@/lib/rank/roster";
 import { rosterKey } from "@/lib/rank/types";
 import { rankColumns } from "./rank/columns";
 import { TrackedPanel } from "./rank/TrackedPanel";
+import { TrackingSetup } from "./rank/TrackingSetup";
 import { useLiveGsc } from "@/lib/gsc/live";
 import { fmtPos, cn } from "@/lib/utils";
 
@@ -524,15 +527,21 @@ function SummaryCard({
   );
 }
 
-type Tab = "keywords" | "compare";
+type Tab = "keywords" | "compare" | "setup";
+const TABS: { id: Tab; label: string }[] = [
+  { id: "keywords", label: "Keywords" },
+  { id: "compare", label: "Compare around a date" },
+  { id: "setup", label: "Tracking setup" },
+];
 
 export function RankTracker() {
   const { projectId } = useAppState();
-  const [tab, setTab] = React.useState<Tab>("keywords");
-  // The comparison stays mounted once opened (hidden when another tab is showing), so a history pull in progress is not stopped by a look at the keywords.
-  const [openedCompare, setOpenedCompare] = React.useState(false);
+  const [tab, setTab] = useScreenTab<Tab>("keywords", TABS.map((t) => t.id));
+  // The comparison and the setup stay mounted once opened (hidden when another tab is showing): a history pull in progress is not
+  // stopped, and unsaved tracking settings are not lost, by a look at the keywords.
+  const [opened, setOpened] = React.useState<Set<Tab>>(() => new Set([tab]));
   React.useEffect(() => {
-    if (tab === "compare") setOpenedCompare(true);
+    setOpened((o) => (o.has(tab) ? o : new Set([...o, tab])));
   }, [tab]);
 
   if (!projectId) {
@@ -542,26 +551,27 @@ export function RankTracker() {
       </FillView>
     );
   }
-  const tabs: { id: Tab; label: string }[] = [
-    { id: "keywords", label: "Keywords" },
-    { id: "compare", label: "Compare around a date" },
-  ];
   return (
     <FillView>
       <PageHeader title="SERP Tracker" subtitle="Where each keyword you track ranks on Google and in the map pack, and whether it is moving." />
       <div className={tabsListClass} role="tablist" aria-label="SERP Tracker">
-        {tabs.map((t) => (
+        {TABS.map((t) => (
           <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} data-state={tab === t.id ? "active" : "inactive"} onClick={() => setTab(t.id)} className={tabsTriggerClass}>
             {t.label}
           </button>
         ))}
       </div>
       <div hidden={tab !== "keywords"} className="min-w-0">
-        <TrackedPanel projectId={projectId} />
+        <TrackedPanel projectId={projectId} onOpenSetup={() => setTab("setup")} />
       </div>
-      {(tab === "compare" || openedCompare) && (
+      {(tab === "compare" || opened.has("compare")) && (
         <div hidden={tab !== "compare"} className="min-w-0">
           <ComparePanel key={projectId} projectId={projectId} />
+        </div>
+      )}
+      {(tab === "setup" || opened.has("setup")) && (
+        <div hidden={tab !== "setup"} className="min-w-0">
+          <TrackingSetup key={projectId} projectId={projectId} />
         </div>
       )}
     </FillView>

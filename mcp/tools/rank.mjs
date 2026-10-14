@@ -19,7 +19,8 @@ import { CURSOR, DAY, DRY_RUN, EVIDENCE, PAGE_SIZE, PROJECT, guarded, json, pagi
 import { annotationsInRange } from "./annotations.mjs";
 import { toSerpLocation } from "../../src/lib/serp/location.ts";
 import { authedFetch } from "../vaultSource.mjs";
-import { moversExtras, trackedWithPositions } from "./rankTable.mjs";
+import { mapsPositionOut, moversExtras, trackedWithPositions } from "./rankTable.mjs";
+import { mapsIdentity, mapsPositionRead } from "../../src/lib/rank/mapsPosition.ts";
 import { market } from "./competitors.mjs";
 import { organicCoordinate, resolveCheckPoint, checkedFromLabel } from "../../src/lib/serp/point.ts";
 
@@ -127,7 +128,7 @@ export function registerRankTools(server) {
     {
       title: "List tracked keywords",
       description:
-        "A client's tracked-keyword roster in ONE call: target page, location, device, priority, tags and which position sources exist, and (positions: true, the default) each keyword's rank table as the SERP Tracker shows it: 7-day position and its change, 28-day average, clicks, the URL ranking now and over 28 days, wrong-page and URL-swap flags (targetNotRanking when the target page doesn't rank at all), the latest Google check's position and move, the Local Finder position when that is on, the chosen competitors' positions in that check, where it is checked from, and its schedule. Read-only: it never runs a check (run_serp_check does). positions: false returns only the roster.",
+        "A client's tracked-keyword roster in ONE call: target page, location, device, priority, tags and which position sources exist, and (positions: true, the default) each keyword's rank table as the SERP Tracker shows it: 7-day position and its change, 28-day average, clicks, the URL ranking now and over 28 days, wrong-page and URL-swap flags (targetNotRanking when the target page doesn't rank at all), the latest Google check's position and move, the client's own Google Maps position (mapsPosition, 1–100, from the latest map check) and its move, the Local Finder position when that is on, the chosen competitors' positions in that check, where it is checked from, and its schedule. Read-only: it never runs a check (run_serp_check does). positions: false returns only the roster.",
       inputSchema: {
         project: PROJECT,
         status: z.enum(["active", "retired", "all"]).optional().describe("Default active."),
@@ -155,7 +156,7 @@ export function registerRankTools(server) {
     {
       title: "Rank history",
       description:
-        "Day-by-day position for one keyword (or one page) over a range, every point with its source (gsc / dataforseo), fetchedAt and location. For a keyword it also says which URL ranked each day and flags URL swaps and days the ranking URL was not the target page. Annotations inside the range are included.",
+        "Day-by-day position for one keyword (or one page) over a range, every point with its source (gsc / dataforseo), fetchedAt and location. For a keyword it also says which URL ranked each day and flags URL swaps and days the ranking URL was not the target page, and gives mapsPosition: the client's own Google Maps position (1–100) in the latest map check with its move, and each map check in the range. Annotations inside the range are included.",
       inputSchema: {
         project: PROJECT,
         keyword: z.string().optional(),
@@ -224,11 +225,38 @@ export function registerRankTools(server) {
       }
       points.sort((a, b) => a.date.localeCompare(b.date) || a.source.localeCompare(b.source));
 
+      // The client's own place on Google Maps (the map checks read 100 deep): the latest, with its move, and every map check in the range.
+      let mapsPosition = null;
+      if (keyword) {
+        const id = mapsIdentity(p, projectDomain(p));
+        try {
+          const latest = (await market(`latest?client=${encodeURIComponent(p.id)}&items=100&kind=maps`)).checks.filter((c) => c.keyword === rosterKey(keyword) && (!device || c.device === device) && (!location || c.location.toLowerCase().includes(location.toLowerCase())));
+          const newest = [...latest].sort((a, b) => b.checkedAt - a.checkedAt)[0] ?? null;
+          const days = Math.max(1, Math.ceil((Date.now() - Date.parse(`${range.start}T00:00:00Z`)) / 86_400_000) + 1);
+          const inRange = (await market(`checks?client=${encodeURIComponent(p.id)}&kind=maps&keyword=${encodeURIComponent(rosterKey(keyword))}&days=${days}&items=100`)).checks
+            .filter((c) => (!device || c.device === device) && (!location || c.location.toLowerCase().includes(location.toLowerCase())))
+            .map((c) => ({ c, day: new Date(c.checkedAt).toISOString().slice(0, 10) }))
+            .filter((x) => x.day >= range.start && x.day <= range.end)
+            .sort((a, b) => a.c.checkedAt - b.c.checkedAt);
+          mapsPosition = {
+            latest: mapsPositionOut(newest, id),
+            history: inRange.map(({ c, day }) => {
+              const r = mapsPositionRead(c, id);
+              return { date: day, position: r?.position ?? null, ...(r?.position == null ? { notIn: `not in the top ${c.depth}` } : {}), location: c.location, device: c.device, fetchedAt: iso(c.checkedAt) };
+            }),
+            ...(newest || inRange.length ? {} : { note: "No map check stored for this keyword (the Map pack top 10 switch, set_maps_schedule)." }),
+          };
+        } catch (e) {
+          mapsPosition = { error: `Map checks could not be read: ${String(e?.message || e)}` };
+        }
+      }
+
       return json({
         project: projectRef(p),
         ...(keyword ? { keyword, tracked: !!tracked, targetPage: tracked?.pageUrl ?? null } : { page }),
         range,
         points,
+        ...(keyword ? { mapsPosition } : {}),
         ...(keyword && summary
           ? {
               position: { latest7Days: round1(summary.latestPosition), previous7Days: round1(summary.previousPosition), wholeRange: round1(summary.avgPosition) },
@@ -251,6 +279,7 @@ export function registerRankTools(server) {
         sources: {
           gsc: gscNote ?? "Search Console daily average position across all locations and devices.",
           dataforseo: "A real SERP check for one location and device, when one was run.",
+          ...(keyword ? { mapsPosition: "The client's own place on Google Maps (1–100) in the map checks (Map pack top 10, read 100 deep), matched by its confirmed listing id, website or business name. The 3-pack on the Google results page (localPack) is a different number." } : {}),
           ahrefs: "Not stored per day by RankLens.",
         },
       });

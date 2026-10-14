@@ -109,6 +109,20 @@ async function main() {
   assert.equal((await vaultProject()).finderSchedule.on, false);
   log("  ok: local_finder_ranks (rank and change); set_local_finder — the cost first, confirm to switch on, needs the Google schedule, none to switch off");
 
+  // A cadence of its own (docs/PROMPT-SERP-TRACKER-REDESIGN.md): it runs without the Google checks, still asks first, and "same" goes back to following them.
+  const ownAsk = await call("set_local_finder", { on: true, cadence: "biweekly" }, { project: P2.id });
+  assert.equal(ownAsk.wrote, false, "switching on spends: confirm first");
+  assert.match(ownAsk.summary, /every 2 weeks/);
+  const ownOn = await call("set_local_finder", { on: true, cadence: "biweekly", confirm: true }, { project: P2.id });
+  assert.equal(ownOn.wrote, true, "with a cadence of its own the Google checks need not be on");
+  assert.deepEqual((await vaultProject(P2.id)).finderSchedule, { on: true, depth: 20, cadence: "biweekly" });
+  const same = await call("set_local_finder", { on: true, cadence: "same", confirm: true }, { project: P2.id });
+  assert.equal(same.wrote, false, "back to following the Google checks, which are off: refused");
+  assert.match(same.summary, /Google checks are off/);
+  await call("set_local_finder", { on: false }, { project: P2.id });
+  assert.deepEqual((await vaultProject(P2.id)).finderSchedule, { on: false, depth: 20, cadence: "biweekly" }, "off keeps the cadence for next time");
+  log("  ok: set_local_finder — a cadence of its own runs without the Google checks, asks first; \"same\" follows them again");
+
   // Screenshots.
   const list = await call("serp_screenshots");
   assert.equal(list.count, 1);

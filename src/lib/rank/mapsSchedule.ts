@@ -3,9 +3,11 @@
 // OFF until someone turns it on, with the monthly cost shown first.
 //
 // Google Maps results come from DataForSEO's Maps SERP endpoint (the organic
-// SERP only carries the 3-result local pack). It follows the client's rank
-// schedule: a keyword's map check is due as often as its Google check, so the
-// client's Google checks must be on. One map check costs $0.0006 (standard
+// SERP only carries the 3-result local pack). By default it follows the
+// client's rank schedule: a keyword's map check is due as often as its Google
+// check, so the client's Google checks must be on. With a cadence of its own
+// (daily / weekly / every 2 weeks / monthly) it runs that often instead, Google
+// checks on or not (schedule.ts, followSchedule). One map check costs $0.0006 (standard
 // queue; src/lib/serp/depth.ts), so SFSC's 16 keywords daily are about $0.29 a
 // month.
 //
@@ -13,7 +15,7 @@
 // ---------------------------------------------------------------------------
 
 import { DEFAULT_MAPS_DEPTH, mapsCheckCost } from "../serp/depth.ts";
-import { effectiveSchedule, unschedulable, type KeywordSchedule, type RankSchedule } from "./schedule.ts";
+import { followSchedule, isOwnCadence, unschedulable, type KeywordSchedule, type OwnCadence, type RankSchedule } from "./schedule.ts";
 
 export interface MapsSchedule {
   on: boolean;
@@ -23,6 +25,8 @@ export interface MapsSchedule {
   zoom?: number;
   /** false = send `search_places: false` ("near me" and service searches: Google's place search may interfere). Default: not sent. */
   searchPlaces?: boolean;
+  /** How often, when not the same as the Google checks. Absent = the same as the Google checks (and off when they are off). */
+  cadence?: OwnCadence;
 }
 
 export const MAPS_TOP = 10;
@@ -30,24 +34,27 @@ export const MAPS_TOP = 10;
 /** A map schedule as typed, made safe. */
 export function normalizeMapsSchedule(s: Partial<MapsSchedule> | null | undefined): MapsSchedule {
   const d = Math.round(Number(s?.depth ?? DEFAULT_MAPS_DEPTH));
+  const cad = s?.cadence;
   const z = Math.round(Number(s?.zoom));
   return {
     on: !!s?.on,
     depth: Math.min(100, Math.max(10, Number.isFinite(d) ? Math.ceil(d / 10) * 10 : DEFAULT_MAPS_DEPTH)),
     ...(Number.isFinite(z) && z >= 3 && z <= 21 ? { zoom: z } : {}),
     ...(s?.searchPlaces === false ? { searchPlaces: false } : {}),
+    ...(isOwnCadence(cad) ? { cadence: cad } : {}),
   };
 }
 
-/** What a keyword's map check gets: its Google check's cadence and device, the map depth. Null = no map checks for it. */
+/** What a keyword's map check gets: its own cadence or its Google check's, the device, the map depth. Null = no map checks for it. */
 export function effectiveMapsSchedule(
   client: { rankSchedule?: RankSchedule | null; mapsSchedule?: MapsSchedule | null },
   kw: { schedule?: KeywordSchedule | null; device?: "desktop" | "mobile"; status?: string },
 ): { everyDays: number; depth: number; device: "desktop" | "mobile" } | null {
   if (!client.mapsSchedule?.on) return null;
-  const e = effectiveSchedule(client, kw);
+  const m = normalizeMapsSchedule(client.mapsSchedule);
+  const e = followSchedule(client, kw, m.cadence);
   if (!e) return null;
-  return { everyDays: e.everyDays, depth: Math.max(DEFAULT_MAPS_DEPTH, normalizeMapsSchedule(client.mapsSchedule).depth ?? DEFAULT_MAPS_DEPTH), device: e.device };
+  return { everyDays: e.everyDays, depth: Math.max(DEFAULT_MAPS_DEPTH, m.depth ?? DEFAULT_MAPS_DEPTH), device: e.device };
 }
 
 /** The cost of a client's map checks over 30 days, for the editor and the MCP. */

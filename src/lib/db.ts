@@ -35,7 +35,7 @@ import type { IntakeAnswer } from "@/lib/client/intake";
 import type { BusinessFacts, OwnerIdentity } from "@/lib/client/types";
 import type { HomePoint } from "./serp/point";
 import type { GbpTracking } from "./gbp/types";
-import type { GridConfig } from "./grid/geometry";
+import type { MapGridSetting } from "./grid/schedule";
 import type { AreaConfig } from "./area/area";
 import type { VolumesConfig } from "./volumes/volumes";
 import type { Issue } from "@/lib/issues/model";
@@ -151,10 +151,11 @@ export interface Project {
    */
   homePoint?: HomePoint;
   /**
-   * The local map grid (lib/grid/geometry.ts): its size, spacing and zoom, and the keywords on the WEEKLY scan switch (each scan
-   * spends; absent or empty = nothing is scanned unless a person starts it).
+   * The local map grid (lib/grid/geometry.ts): its size, spacing and zoom, and the keywords scanned on their own, each with its
+   * cadence (lib/grid/schedule.ts: `scheduled`, plus the old `weekly` list read as weekly). Each scan spends; absent or empty =
+   * nothing is scanned unless a person starts it.
    */
-  mapGrid?: Partial<GridConfig> & { weekly?: string[] };
+  mapGrid?: MapGridSetting;
   /** "Keyword volumes" (lib/volumes/volumes.ts): each tracked keyword's searches a month in its own city, monthly, and what #1 is worth (an estimate). Absent = off: nothing spends until it is switched on. */
   keywordVolumes?: VolumesConfig;
   /** "All shops nearby" (lib/area/area.ts): a monthly search of every business in the client's categories around the shop. Absent = off: nothing spends until it is switched on. */

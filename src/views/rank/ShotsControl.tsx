@@ -1,6 +1,8 @@
 // "Report screenshots" in SERP Tracker (docs/LOCAL-AND-AI-PLAN.md, phase R): a picture of what Google showed for the client's most important keywords,
 // once a month, kept in the file store for the client report. PAID ($0.004 a picture), per client, OFF until switched on: the switch shows the
 // monthly cost and asks a second click. Single pictures are taken from a check's detail ("Save a picture of this search").
+// `compact`: only "Take this month's set now…", the last set and the pictures, for under the Tracking setup's row (the form there
+// switches it on and off and sets "up to N").
 
 import * as React from "react";
 import { Camera, Loader2 } from "lucide-react";
@@ -13,7 +15,7 @@ import { cn } from "@/lib/utils";
 const money = (n: number) => (n > 0 && n < 0.1 ? `$${n.toFixed(3)}` : `$${n.toFixed(2)}`);
 const day = (ms: number) => new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
-export function ShotsControl({ project, keywords, onChanged }: { project: Project; keywords: number; onChanged: () => void }) {
+export function ShotsControl({ project, keywords, onChanged, compact = false }: { project: Project; keywords: number; onChanged: () => void; compact?: boolean }) {
   const on = !!project.reportShots?.on;
   const cfg = normalizeReportShots(project.reportShots);
   const cost = monthlyShotsCost({ on: true, max: cfg.max }, keywords);
@@ -74,6 +76,45 @@ export function ShotsControl({ project, keywords, onChanged }: { project: Projec
     }
   }
 
+  const takeSet =
+    confirm === "set" ? (
+      <>
+        <Button size="sm" disabled={busy || !setCost?.pictures} onClick={() => void take()}>
+          {busy && <Loader2 className="mr-1 h-4 w-4 animate-spin" aria-hidden />} {setCost?.pictures ? `Yes, take ${setCost.pictures} for ${money(setCost.usd)}` : "Nothing to take"}
+        </Button>
+        <Button size="sm" variant="ghost" onClick={() => setConfirm(null)}>Cancel</Button>
+      </>
+    ) : (
+      <Button size="sm" variant="outline" disabled={busy} onClick={() => void ask()}>Take this month's set now…</Button>
+    );
+  const lastSet = <span className="text-xs text-muted-foreground">{plan?.lastSetAt ? `Last set ${day(plan.lastSetAt)}.` : "No set yet: the first is taken within about 15 minutes of the next check."}</span>;
+  const pictures =
+    shots.length > 0 ? (
+      <ul className="flex gap-2 overflow-x-auto pb-1" aria-label="Pictures kept">
+        {shots.slice(0, 12).map((s) => (
+          <li key={s.checkId} className="w-32 shrink-0">
+            <a href={s.url} target="_blank" rel="noreferrer noopener" className="block overflow-hidden rounded border bg-background" title={`${s.keyword} · ${s.location ?? ""} · searched ${new Date(s.checkedAt).toLocaleString()}`}>
+              <img src={s.url} alt={`Google results for ${s.keyword}, ${day(s.checkedAt)}`} loading="lazy" className="h-20 w-full object-cover object-top" />
+            </a>
+            <div className="truncate text-[11px] text-muted-foreground">{s.keyword} · {day(s.checkedAt)}</div>
+          </li>
+        ))}
+      </ul>
+    ) : null;
+  if (compact) {
+    return (
+      <div className="min-w-0 space-y-1.5 pl-6" aria-label="Report screenshots: this month's set">
+        <div className="flex flex-wrap items-center gap-2">
+          {takeSet}
+          {lastSet}
+        </div>
+        {pictures}
+        {msg && <p className="text-xs text-muted-foreground">{msg}</p>}
+        {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-1.5 rounded-lg border bg-muted/30 p-3 text-sm" aria-label="Report screenshots">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -97,33 +138,13 @@ export function ShotsControl({ project, keywords, onChanged }: { project: Projec
           )
         ) : (
           <>
-            {confirm === "set" ? (
-              <>
-                <Button size="sm" disabled={busy || !setCost?.pictures} onClick={() => void take()}>
-                  {busy && <Loader2 className="mr-1 h-4 w-4 animate-spin" aria-hidden />} {setCost?.pictures ? `Yes, take ${setCost.pictures} for ${money(setCost.usd)}` : "Nothing to take"}
-                </Button>
-                <Button size="sm" variant="ghost" onClick={() => setConfirm(null)}>Cancel</Button>
-              </>
-            ) : (
-              <Button size="sm" variant="outline" disabled={busy} onClick={() => void ask()}>Take this month's set now…</Button>
-            )}
+            {takeSet}
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => void save(false)}>Switch off</Button>
-            <span className="text-xs text-muted-foreground">{plan?.lastSetAt ? `Last set ${day(plan.lastSetAt)}.` : "No set yet: the first is taken within about 15 minutes of the next check."}</span>
+            {lastSet}
           </>
         )}
       </div>
-      {shots.length > 0 && (
-        <ul className="flex gap-2 overflow-x-auto pb-1" aria-label="Pictures kept">
-          {shots.slice(0, 12).map((s) => (
-            <li key={s.checkId} className="w-32 shrink-0">
-              <a href={s.url} target="_blank" rel="noreferrer noopener" className="block overflow-hidden rounded border bg-background" title={`${s.keyword} · ${s.location ?? ""} · searched ${new Date(s.checkedAt).toLocaleString()}`}>
-                <img src={s.url} alt={`Google results for ${s.keyword}, ${day(s.checkedAt)}`} loading="lazy" className="h-20 w-full object-cover object-top" />
-              </a>
-              <div className="truncate text-[11px] text-muted-foreground">{s.keyword} · {day(s.checkedAt)}</div>
-            </li>
-          ))}
-        </ul>
-      )}
+      {pictures}
       {msg && <p className="text-xs text-muted-foreground">{msg}</p>}
       {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
     </div>

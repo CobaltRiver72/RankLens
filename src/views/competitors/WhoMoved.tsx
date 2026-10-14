@@ -66,7 +66,7 @@ export function WhoMoved({ project }: { project: Project }) {
       ) : !tl ? (
         <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Reading the stored checks…</p>
       ) : tl.dates.length === 0 ? (
-        <p className="text-sm text-muted-foreground">{kind === "maps" ? "No map pack checks stored yet: switch the map pack top 10 on in SERP Tracker." : "No checks stored in this period."}</p>
+        <p className="text-sm text-muted-foreground">{kind === "maps" ? "No map pack checks stored yet: switch the map pack top 10 on in SERP Tracker → Tracking setup." : "No checks stored in this period."}</p>
       ) : (
         <div className="min-h-0 flex-1 overflow-auto rounded-xl border bg-card shadow-soft scrollbar-thin">
           <table className="w-max min-w-full text-xs">
