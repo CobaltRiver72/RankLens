@@ -59,11 +59,32 @@ Repo: `/Users/kalrajvirk/Claude/RankLens`. Pull `main` first. Read the Costs sec
    - **The runs:** each with before/after balance, drop, charged and its flag.
    - **Alerts:** a red flag also shows on Today's Focus ("DataForSEO charged $X more than expected for NVS Customs in
      October") and in the MCP alerts.
-6. **MCP:**
+6. **Who asked: every row says it.** Kalraj wants to know when LinkMap or Claude caused a charge, not only RankLens's own schedule.
+   Each ledger row and run carries a `source`:
+   - `schedule` (the server's own passes);
+   - `person` (a button in the app);
+   - `claude-mcp` with the MCP tool name, e.g. `run_serp_check` or `grid_scan`: the MCP calls reach DataForSEO through the RankLens
+     server, so tag them there;
+   - `linkmap-request` with the LinkMap job id, when RankLens spends on LinkMap's behalf (a §13–§15 read that triggers a paid
+     call, `request_linkmap_score` and the like);
+   - `linkmap-reported`: see the next point.
+
+   The Costs page and the MCP can filter and total by source ("Claude spent $0.42 this month, on these calls").
+   - **LinkMap's own DataForSEO calls.** If LinkMap uses the same DataForSEO login, its own calls would only show up as
+     "Unexplained". Propose contract **§17 "Spend report"** in `docs/LINKMAP-API-CONTRACT.md`, marked *proposed, not yet agreed*:
+     - LinkMap posts each paid DataForSEO call to `POST /api/v1/spend` (task id, time, client id, feature, endpoint, charged cost,
+       its job id), batched, idempotent by task id, with its token;
+     - RankLens records those rows as `linkmap-reported` and subtracts them from Unexplained.
+     - Build the RankLens side behind a switch that is OFF until the LinkMap PM agrees. The PM will take it to LinkMap.
+   - **Anything that goes around RankLens** (a Claude session or a script calling DataForSEO directly with the key, another app on
+     the same login) can't be tagged at the source. It shows as Unexplained, **by the hour**, so the time points to who did it.
+     The Costs page says this in one line next to Unexplained.
+
+7. **MCP:**
    - `dataforseo_spend` (month, client, feature, flaggedOnly → the same numbers and calls);
    - `dataforseo_runs` (before/after balances);
    - `cost_report` gains charged-vs-expected.
-7. **Keep what exists:**
+8. **Keep what exists:**
    - The Costs page's other costs (links bought, LinkMap, other tools) stay as they are.
    - The old "measured" DataForSEO figure becomes the **expected** column.
    - From the day this ships, months use charged figures. Older months say "expected only (before the ledger)".
