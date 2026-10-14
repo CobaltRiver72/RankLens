@@ -19,13 +19,9 @@ import { addWork, horizonMonths, monthLabel } from "@/lib/work/store";
 import { draftPlan, needsPage, type DraftItem, type PlanDraft, type QueryRow } from "@/lib/work/plan";
 import { kindLabel } from "@/lib/work/types";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
-
-const PRIORITY_TONE: Record<string, string> = {
-  high: "bg-rose-50 text-rose-800 dark:bg-rose-950/40 dark:text-rose-200",
-  medium: "bg-amber-50 text-amber-900 dark:bg-amber-950/40 dark:text-amber-200",
-  low: "bg-muted text-muted-foreground",
-};
+import { Chip } from "@/components/ui/chip";
+import { CheckRow, Field, Select } from "@/components/ui/field";
+import { Note } from "@/components/ui/note";
 
 export function DraftPlan({ projectId, onClose }: { projectId: string; onClose: () => void }) {
   const project = useLiveQuery(() => db.project.get(projectId), [projectId]);
@@ -136,59 +132,65 @@ export function DraftPlan({ projectId, onClose }: { projectId: string; onClose: 
     });
 
   return (
-    <section className="space-y-3 rounded-lg border bg-card p-4" aria-label="Draft a monthly plan">
+    <section className="space-y-3 border-t pt-3" aria-label="Draft a monthly plan">
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h2 className="text-sm font-semibold">Draft a monthly plan</h2>
-          <p className="text-xs text-muted-foreground">Proposals from the last 28 days of Search Console, the open issues and the alerts, each with its reason. Nothing is added until you tick it and press Add.</p>
+        <div className="min-w-0">
+          <h4 className="text-sm font-semibold">Draft a monthly plan</h4>
+          <p className="text-xs text-muted-foreground">Proposals from the last 28 days of Search Console, the open issues and the alerts. Nothing is added until you tick it and press Add.</p>
         </div>
         <div className="flex flex-wrap items-end gap-2">
-          <div className="flex flex-col gap-1">
-            <label htmlFor="dp-month" className="text-xs font-medium text-muted-foreground">
-              For
-            </label>
-            <select id="dp-month" value={month} onChange={(e) => setMonth(e.target.value)} className="h-9 rounded-md border bg-background px-2 text-sm">
+          <Field label="For">
+            <Select id="dp-month" size="sm" value={month} onChange={(e) => setMonth(e.target.value)}>
               {months.map((m) => (
                 <option key={m} value={m}>
                   {monthLabel(m)}
                 </option>
               ))}
-            </select>
-          </div>
-          <Button onClick={() => void read()} disabled={loading || !project || !work || !issues}>
-            {loading && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}
+            </Select>
+          </Field>
+          <Button size="sm" variant={plan ? "outline" : "default"} onClick={() => void read()} disabled={loading || !project || !work || !issues}>
+            {loading && <Loader2 className="animate-spin" aria-hidden />}
             {plan ? "Draft again" : "Draft"}
           </Button>
-          <Button variant="outline" onClick={onClose}>
+          <Button size="sm" variant="ghost" onClick={onClose}>
             Close
           </Button>
         </div>
       </div>
-      {error && <div className="text-xs text-rose-600">{error}</div>}
-      {added !== null && <div className="rounded-md bg-emerald-50 px-2.5 py-1.5 text-xs text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200">Added {added} item{added === 1 ? "" : "s"} to {monthLabel(month)}. They are ordinary planned items now: edit, move or drop them.</div>}
+      {error && <Note tone="bad">{error}</Note>}
+      {added !== null && (
+        <Note tone="good">
+          Added {added} item{added === 1 ? "" : "s"} to {monthLabel(month)}. They are ordinary planned items now: edit, move or drop them.
+        </Note>
+      )}
       {plan && (
         <div className="space-y-3">
           {plan.notes.map((n, i) => (
-            <p key={i} className="rounded-md bg-muted px-2.5 py-1.5 text-xs text-muted-foreground">
+            <Note key={i} tone="neutral">
               {n}
-            </p>
+            </Note>
           ))}
           {plan.drafts.length > 0 && (
-            <ul className="space-y-2">
+            <ul className="divide-y border-y">
               {plan.drafts.map((d) => (
-                <li key={d.dedupeKey} className="rounded-md border bg-background p-2.5">
-                  <label className="flex cursor-pointer items-start gap-2">
-                    <input type="checkbox" className="mt-1 h-4 w-4" checked={picked.has(d.dedupeKey)} onChange={() => toggle(d)} aria-label={`Add: ${d.title}`} />
-                    <span className="min-w-0 flex-1 space-y-1">
+                <li key={d.dedupeKey} className="py-3">
+                  <CheckRow
+                    checked={picked.has(d.dedupeKey)}
+                    onChange={() => toggle(d)}
+                    label={
                       <span className="flex flex-wrap items-center gap-2">
-                        <span className="min-w-0 text-sm font-medium [overflow-wrap:anywhere]">{d.title}</span>
-                        <span className={cn("rounded px-1.5 py-0.5 text-[11px] font-medium", PRIORITY_TONE[d.priority])}>{d.priority}</span>
-                        <span className="text-[11px] text-muted-foreground">{kindLabel(d.kind)}</span>
+                        <span className="min-w-0 font-medium [overflow-wrap:anywhere]">{d.title}</span>
+                        <Chip variant={d.priority === "high" ? "warning" : "neutral"}>{d.priority === "high" ? "High" : d.priority === "medium" ? "Medium" : "Low"}</Chip>
+                        <span className="text-xs text-muted-foreground">{kindLabel(d.kind)}</span>
                       </span>
-                      <span className="block text-xs text-muted-foreground">{d.reason}</span>
-                      {d.subjectValue && <span className="block truncate text-[11px] text-muted-foreground">{d.subjectValue}</span>}
-                    </span>
-                  </label>
+                    }
+                    help={
+                      <>
+                        {d.reason}
+                        {d.subjectValue && <span className="mt-0.5 block truncate">{d.subjectValue}</span>}
+                      </>
+                    }
+                  />
                 </li>
               ))}
             </ul>
@@ -201,9 +203,9 @@ export function DraftPlan({ projectId, onClose }: { projectId: string; onClose: 
               Read {plan.read.pages} pages, {plan.read.queries} keywords, {plan.read.openIssues} open issues, {plan.read.alerts} alerts.
             </span>
             {plan.skipped.length > 0 && (
-              <button type="button" className="text-xs text-muted-foreground underline-offset-4 hover:underline" onClick={() => setShowSkipped((v) => !v)}>
+              <Button size="sm" variant="ghost" onClick={() => setShowSkipped((v) => !v)}>
                 {showSkipped ? "Hide" : "Show"} {plan.skipped.length} skipped
-              </button>
+              </Button>
             )}
           </div>
           {showSkipped && (

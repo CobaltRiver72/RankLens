@@ -1,128 +1,189 @@
-// One Work Plan row: a table row on a wide screen, a card on a narrow one. Task, target, why, priority, due, status, and an arrow that
-// opens the row. With `client` it is the all-clients row (a Client column first, and the arrow goes to that client's Work Plan).
+// The Work Plan's list of work, shared by the one-client Work Plan and the all-clients Work screen: a DataTable on a wide screen (task,
+// target, why, priority, due, status; the headings are the groups), phone cards below 1100 px. A row opens the work in a drawer
+// (WorkDetail); nothing expands in place. With `client` on the rows it is the all-clients table (the client is the task's second line,
+// and a row opens that client's Work Plan).
 
 import * as React from "react";
-import { ChevronRight } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import type { ColumnDef } from "@tanstack/react-table";
+import { DataTable, type ColumnMetaRL } from "@/components/DataTable";
 import { ClaudeBadge } from "@/components/Provenance";
-import { FOCUS_RING } from "@/lib/recordNav";
+import { Chip } from "@/components/ui/chip";
+import { PhoneCards } from "@/components/ui/phone-cards";
+import { TableFrame } from "@/components/ui/table-frame";
+import { SearchInput, Toolbar } from "@/components/ui/toolbar";
+import { useMediaQuery } from "@/lib/useMediaQuery";
+import { COL_W, TABLE_MEDIA } from "@/lib/ui/sizes";
 import { cn } from "@/lib/utils";
-import { kindLabel, type WorkItem, type WorkPriority, type WorkStatus } from "@/lib/work/types";
-import { todayIso } from "@/lib/work/store";
-import { AREA_ACCENT, AreaChip, DueCell, PriorityControl, ROW_COLS, ROW_COLS_CLIENT, StatusControl, TargetCell, WhyCell } from "@/views/workplan/parts";
-import { WorkDetail, type UpdateWork } from "@/views/workplan/WorkDetail";
+import { whyLine } from "@/lib/work/board";
+import { AREA_LABEL, STATUS_LABEL, kindLabel, type WorkItem, type WorkPriority, type WorkStatus } from "@/lib/work/types";
+import { DueCell, PRIORITY_LABEL, PriorityControl, StatusControl, TargetCell, WhyCell } from "@/views/workplan/parts";
 
-export function WorkHeader({ client }: { client?: boolean }) {
-  const h = "text-[11px] font-semibold uppercase tracking-wide text-muted-foreground";
+export interface WorkTableRow {
+  item: WorkItem;
+  /** The heading it sits under ("Overdue", "This month · October 2026"). */
+  group: string;
+  tone?: "overdue";
+  late: boolean;
+  /** The client's name: set on the all-clients screen. */
+  client?: string;
+  /** One of the few to do next (the all-clients screen marks them in place). */
+  next?: boolean;
+}
+
+const PRIORITY_RANK = { high: 0, medium: 1, low: 2 } as const;
+
+/** The task and, under it, who and what it is: client (all-clients only), area, and the kind when the title does not already say it. */
+function TaskCell({ r }: { r: WorkTableRow }) {
+  const { item } = r;
+  const dim = item.status === "done" || item.status === "dropped";
+  const second = [r.client, AREA_LABEL[item.area], item.title !== kindLabel(item.kind) ? kindLabel(item.kind) : null].filter(Boolean).join(" · ");
   return (
-    <div className={cn("mb-1.5 hidden gap-x-3 px-3 xl:grid", client ? ROW_COLS_CLIENT : ROW_COLS)} aria-hidden>
-      {client && <div className={h}>Client</div>}
-      <div className={h}>Task</div>
-      <div className={h}>Target</div>
-      <div className={h}>Why / evidence</div>
-      <div className={h}>Priority</div>
-      <div className={h}>Due</div>
-      <div className={h}>Status</div>
-      <div />
+    <div className="min-w-0 leading-tight">
+      <div className="flex min-w-0 items-center gap-1.5">
+        <span className={cn("truncate font-medium", dim && "text-muted-foreground", item.status === "dropped" && "line-through")} title={item.title}>
+          {item.title}
+        </span>
+        <ClaudeBadge row={item} />
+        {r.next && <Chip variant="info">Next up</Chip>}
+      </div>
+      <div className="truncate text-[11px] text-muted-foreground" title={second}>
+        {second}
+      </div>
     </div>
   );
 }
 
-export function WorkRow({
-  item,
-  late,
-  client,
+export function WorkTable({
+  rows,
   readOnly,
-  open,
-  onToggle,
-  onUpdate,
-  origin,
-  focus,
-  focusRef,
+  onOpen,
+  onPriority,
+  onStatus,
+  highlightId,
+  left,
+  search,
+  onSearch,
+  exportName,
 }: {
-  item: WorkItem;
-  late: boolean;
-  /** The client's name: set on the all-clients screen. */
-  client?: string;
-  /** All-clients screen: the chips are not editable, and the arrow opens the client's Work Plan (onToggle). */
+  rows: WorkTableRow[];
+  /** All-clients screen: the menus are not editable, and a row opens that client's Work Plan (onOpen). */
   readOnly?: boolean;
-  open?: boolean;
-  onToggle: () => void;
-  onUpdate?: UpdateWork;
-  origin?: { label: string; open: () => void } | null;
-  focus?: boolean;
-  focusRef?: ((el: HTMLElement | null) => void) | undefined;
+  onOpen: (item: WorkItem) => void;
+  onPriority?: (item: WorkItem, p: WorkPriority) => void;
+  onStatus?: (item: WorkItem, s: WorkStatus) => void;
+  highlightId?: string | null;
+  /** The filters, at the left of the toolbar. */
+  left: React.ReactNode;
+  search: string;
+  onSearch: (v: string) => void;
+  exportName: string;
 }) {
-  // Marking done asks WHEN. Without this the date is always today, so a week of work logged on Friday lands five interventions on
-  // Friday, and the SERP Tracker pivots on that date: it would drag pre-change days into the "after" window.
-  const [picking, setPicking] = React.useState(false);
-  const [when, setWhen] = React.useState(todayIso());
-  const update = onUpdate ?? (async () => {});
-  const setStatus = (s: WorkStatus) => {
-    if (s === "done") {
-      setWhen(todayIso());
-      setPicking(true);
-    } else void update(item.id, { status: s });
-  };
-  const dim = item.status === "done" || item.status === "dropped";
-  return (
-    <li ref={focusRef} id={`work-${item.id}`} className={cn("rounded-lg border border-l-2 bg-card", AREA_ACCENT[item.area], focus && FOCUS_RING)}>
-      <div className={cn("grid items-start gap-x-3 gap-y-2 px-3 py-2", client ? ROW_COLS_CLIENT : ROW_COLS)}>
-        {client && (
-          <div className="min-w-0 truncate text-sm font-medium" title={client}>
-            {client}
-          </div>
-        )}
-        <div className="min-w-0">
-          <button type="button" onClick={onToggle} className="block max-w-full text-left" aria-expanded={readOnly ? undefined : !!open}>
-            <span className={cn("text-sm font-medium [overflow-wrap:anywhere]", dim && "text-muted-foreground", item.status === "dropped" && "line-through")}>{item.title}</span>
-          </button>
-          <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
-            <AreaChip area={item.area} />
-            {item.title !== kindLabel(item.kind) && <span className="text-[11px] text-muted-foreground">{kindLabel(item.kind)}</span>}
-            <ClaudeBadge row={item} />
-          </div>
-        </div>
-        <TargetCell item={item} />
-        <WhyCell item={item} />
-        <div className="flex flex-wrap items-center gap-2 xl:contents">
-          <PriorityControl item={item} readOnly={readOnly} onChange={(p: WorkPriority) => void update(item.id, { priority: p })} />
-          <DueCell item={item} late={late} />
-          <StatusControl item={item} readOnly={readOnly} late={late} onChange={setStatus} />
-          <button
-            type="button"
-            onClick={onToggle}
-            aria-label={readOnly ? `Open ${item.title} in the Work Plan` : `${open ? "Close" : "Open"} ${item.title}`}
-            title={readOnly ? "Open in this client's Work Plan" : open ? "Close" : "Open"}
-            className="ml-auto flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground xl:ml-0"
-          >
-            <ChevronRight className={cn("h-4 w-4 transition-transform", open && !readOnly && "rotate-90")} />
-          </button>
-        </div>
+  const wide = useMediaQuery(TABLE_MEDIA);
+  const columns = React.useMemo<ColumnDef<WorkTableRow, unknown>[]>(
+    () => [
+      {
+        id: "task",
+        header: "Task",
+        size: COL_W.primary,
+        accessorFn: (r) => r.item.title,
+        cell: ({ row }) => <TaskCell r={row.original} />,
+        meta: { label: "Task" } satisfies ColumnMetaRL,
+      },
+      {
+        id: "target",
+        header: "Target",
+        size: COL_W.text,
+        accessorFn: (r) => r.item.subjectValue ?? "",
+        cell: ({ row }) => <TargetCell item={row.original.item} />,
+        meta: { label: "Target" } satisfies ColumnMetaRL,
+      },
+      {
+        id: "why",
+        header: "Why",
+        size: COL_W.text,
+        accessorFn: (r) => whyLine(r.item).text,
+        cell: ({ row }) => <WhyCell item={row.original.item} />,
+        meta: { label: "Why and evidence" } satisfies ColumnMetaRL,
+      },
+      {
+        id: "priority",
+        header: "Priority",
+        size: COL_W.number,
+        accessorFn: (r) => PRIORITY_RANK[r.item.priority],
+        cell: ({ row }) => <PriorityControl item={row.original.item} readOnly={readOnly} onChange={onPriority && ((p) => onPriority(row.original.item, p))} />,
+        meta: { label: "Priority", exportValue: (r: WorkTableRow) => PRIORITY_LABEL[r.item.priority] } satisfies ColumnMetaRL,
+      },
+      {
+        id: "due",
+        header: "Due",
+        size: COL_W.number,
+        accessorFn: (r) => r.item.dueOn ?? r.item.plannedFor ?? "",
+        cell: ({ row }) => <DueCell item={row.original.item} late={row.original.late} />,
+        meta: { label: "Due", align: "right", exportValue: (r: WorkTableRow) => r.item.dueOn ?? r.item.plannedFor ?? undefined } satisfies ColumnMetaRL,
+      },
+      {
+        id: "status",
+        header: "Status",
+        size: COL_W.status,
+        accessorFn: (r) => STATUS_LABEL[r.item.status],
+        cell: ({ row }) => <StatusControl item={row.original.item} readOnly={readOnly} late={row.original.late} onChange={onStatus && ((s) => onStatus(row.original.item, s))} />,
+        meta: { label: "Status" } satisfies ColumnMetaRL,
+      },
+    ],
+    [readOnly, onPriority, onStatus],
+  );
+  const counts = React.useMemo(() => {
+    const m = new Map<string, number>();
+    for (const r of rows) m.set(r.group, (m.get(r.group) ?? 0) + 1);
+    return m;
+  }, [rows]);
+
+  if (!wide) {
+    return (
+      <div className="space-y-3">
+        <Toolbar left={left} right={<SearchInput value={search} onChange={onSearch} placeholder="Search the work" />} />
+        <PhoneCards<WorkTableRow>
+          rows={rows}
+          getId={(r) => r.item.id}
+          title={(r) => <TaskCell r={r} />}
+          groupOf={(r) => `${r.group} · ${counts.get(r.group) ?? 0}`}
+          stats={(r) => [
+            { label: "Target", value: <TargetCell item={r.item} /> },
+            { label: "Why", value: <WhyCell item={r.item} /> },
+            { label: "Priority", value: <PriorityControl item={r.item} readOnly={readOnly} onChange={onPriority && ((p) => onPriority(r.item, p))} /> },
+            { label: "Due", value: <DueCell item={r.item} late={r.late} /> },
+            { label: "Status", value: <StatusControl item={r.item} readOnly={readOnly} late={r.late} onChange={onStatus && ((s) => onStatus(r.item, s))} /> },
+          ]}
+          onOpen={(r) => onOpen(r.item)}
+          openLabel={readOnly ? "Open in the Work Plan" : "Open"}
+          empty="Nothing matches."
+        />
       </div>
-      {picking && (
-        <div className="flex flex-wrap items-center gap-2 border-t bg-muted/20 px-3 py-2 text-xs">
-          <label htmlFor={`done-${item.id}`} className="font-medium text-muted-foreground">
-            When was it done?
-          </label>
-          <input id={`done-${item.id}`} type="date" value={when} max={todayIso()} onChange={(e) => setWhen(e.target.value)} className="h-7 rounded-md border bg-background px-1.5 text-xs" />
-          <Button
-            size="sm"
-            className="h-7 px-2 text-[11px]"
-            disabled={!when}
-            onClick={() => {
-              void update(item.id, { status: "done", doneOn: when });
-              setPicking(false);
-            }}
-          >
-            Log it
-          </Button>
-          <Button size="sm" variant="outline" className="h-7 px-2 text-[11px]" onClick={() => setPicking(false)}>
-            Cancel
-          </Button>
-        </div>
-      )}
-      {open && !readOnly && <WorkDetail item={item} onUpdate={update} origin={origin} />}
-    </li>
+    );
+  }
+  return (
+    <div className="space-y-2">
+      <TableFrame rows={rows.length} density="twoLine" groups={counts.size}>
+        <DataTable<WorkTableRow>
+          data={rows}
+          columns={columns}
+          getRowId={(r) => r.item.id}
+          searchText={(r) => `${r.item.title} ${r.client ?? ""} ${r.item.subjectValue ?? ""} ${AREA_LABEL[r.item.area]} ${whyLine(r.item).text}`}
+          onRowClick={(r) => onOpen(r.item)}
+          density="twoLine"
+          toolbarLeft={left}
+          search={search}
+          onSearchChange={onSearch}
+          searchPlaceholder="Search the work"
+          exportName={exportName}
+          highlightRowId={highlightId}
+          groupBy={{
+            key: (r) => r.group,
+            heading: (name, rs) => <span className={rs[0]?.tone === "overdue" ? "text-bad" : undefined}>{`${name} · ${rs.length}`}</span>,
+          }}
+        />
+      </TableFrame>
+      <p className="text-xs text-muted-foreground">{readOnly ? "Click a row to open it in that client's Work Plan." : "Click a row to open it."}</p>
+    </div>
   );
 }

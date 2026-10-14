@@ -2,11 +2,12 @@
 // Work Plan — what I owe this client, and what I have already done for them.
 //
 // Two tabs on one dataset, because they answer different questions:
-//   Plan  — progress for the month, then groups (Overdue, this month, next month, the month after, Link building, Dropped) of rows
-//           with the task, its target, why it matters, priority, due and ONE status menu. A row opens for the details.
+//   Plan  — progress for the month, then a table whose headings are the groups (Overdue, this month, next month, the month after, Dropped
+//           on request) of rows with the task, its target, why it matters, priority, due and ONE status menu, and Link building under it.
+//           A row opens its details in a drawer.
 //   Log   — completed work in date order, with a field for what changed afterwards. This is the half that RankLens can do and a task
 //           manager cannot, because the outcome data lives here.
-// Beside the plan (above it on a narrower screen): "Ready to plan", what RankLens could add (draft from data, LinkMap, citations).
+// Above the plan: "Ready to plan" (folded until wanted), what RankLens could add (draft from data, LinkMap, citations).
 //
 // What is deliberately absent: assignees, comments, attachments, sub-tasks, dependencies, time tracking, drag to reorder (priority
 // and the due day do that job). Work that needs delegating should be pushed out, not managed here.
@@ -15,7 +16,7 @@
 
 import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { ClipboardList, Plus, CalendarCheck, ListTodo } from "lucide-react";
+import { ClipboardList, Plus, CalendarCheck } from "lucide-react";
 import { db } from "@/lib/db";
 import { useAppState, useScreenTab } from "@/store/appState";
 import { useCitationActions, useSourceGap, useSourceLibrary } from "@/lib/useSources";
@@ -24,42 +25,37 @@ import { SourcePlanSection } from "@/views/work/SourcePlanSection";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
-import { FillView } from "@/components/ViewContainer";
-import { tabsListClass, tabsTriggerClass } from "@/components/ui/segmented";
+import { Select } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { Note } from "@/components/ui/note";
+import { Sheet, SheetContent } from "@/components/ui/sheet";
+import { Tabs, type TabItem } from "@/components/ui/tabs";
+import { TableFrame } from "@/components/ui/table-frame";
+import { ScrollView } from "@/components/ViewContainer";
 import { matchesBy } from "@/components/Provenance";
 import { useFocusRecord, useOpenRecord } from "@/lib/recordNav";
 import { addMonths, isLate, isOpen, matchesFilter, monthProgress, planGroups } from "@/lib/work/board";
 import { type WorkItem } from "@/lib/work/types";
 import { doneLog, horizonMonths, monthLabel, todayIso, updateWork as saveWork } from "@/lib/work/store";
 import { AddWork } from "@/views/workplan/AddWork";
-import { Filters, NO_FILTER, filtered, type FilterState } from "@/views/workplan/Filters";
-import { LogRow } from "@/views/workplan/LogRow";
-import { Group } from "@/views/workplan/parts";
+import { FilterControls, NO_FILTER, type FilterState } from "@/views/workplan/Filters";
+import { LogTable } from "@/views/workplan/LogRow";
 import { Progress } from "@/views/workplan/Progress";
 import { ReadyToPlan } from "@/views/workplan/ReadyToPlan";
-import { WorkHeader, WorkRow } from "@/views/workplan/WorkRow";
+import { WorkDetail } from "@/views/workplan/WorkDetail";
+import { WorkTable, type WorkTableRow } from "@/views/workplan/WorkRow";
 
-/**
- * Save a change to a work item. Taking a done item out of done clears its done date and its proof (src/lib/work/model.ts patchWorkItem), and
- * "Did it work?" loses its reading, so that asks first. A dropped item brought back from a month gone by comes into this month, without a due
- * day already past: restoring it isn't "overdue".
- */
-async function updateWork(id: string, patch: Partial<WorkItem>): Promise<void> {
-  if (patch.status && patch.status !== "done") {
-    const cur = await db.workItem.get(id);
-    if (cur?.status === "done" && !window.confirm(`Reopen "${cur.title}"? Its done date${cur.proof ? " and the proof it was done" : ""} will be cleared.`)) return;
-    if (cur?.status === "dropped" && patch.status !== "dropped" && !("plannedFor" in patch)) {
-      const thisMonth = horizonMonths(1)[0];
-      if (cur.plannedFor && cur.plannedFor < thisMonth) patch = { ...patch, plannedFor: thisMonth };
-      if (cur.dueOn && cur.dueOn < todayIso()) patch = { ...patch, dueOn: undefined };
-    }
-  }
-  return saveWork(id, patch);
-}
+type Tab = "plan" | "log";
+const NONE: WorkItem[] = [];
+
+/** A question the page asks before it saves: when the work was done, or whether to reopen finished work. */
+type Ask =
+  | { kind: "done"; item: WorkItem; when: string }
+  | { kind: "reopen"; id: string; patch: Partial<WorkItem>; title: string; proof: boolean };
 
 export function WorkPlan() {
   const { projectId, setView } = useAppState();
-  const [tab, setTab] = useScreenTab<"plan" | "log">("plan", ["plan", "log"]);
+  const [tab, setTab] = useScreenTab<Tab>("plan", ["plan", "log"]);
   const [adding, setAdding] = React.useState(false);
   const [drafting, setDrafting] = React.useState(false);
   const today = todayIso();
@@ -67,13 +63,38 @@ export function WorkPlan() {
   const [month, setMonth] = React.useState(currentMonth);
   const [f, setF] = React.useState<FilterState>(NO_FILTER);
   const [openId, setOpenId] = React.useState<string | null>(null);
+  const [showDropped, setShowDropped] = React.useState(false);
+  const [ask, setAsk] = React.useState<Ask | null>(null);
 
   const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
-  const allItems = useLiveQuery(() => (projectId ? db.workItem.where("projectId").equals(projectId).toArray() : []), [projectId]) ?? [];
-  const { focusId, isFocus, focusRef } = useFocusRecord();
+  const itemsQuery = useLiveQuery(() => (projectId ? db.workItem.where("projectId").equals(projectId).toArray() : []), [projectId]);
+  const loading = itemsQuery === undefined;
+  const allItems = itemsQuery ?? NONE;
+  const { focusId } = useFocusRecord();
   const openRecord = useOpenRecord();
   const playbooks = useLiveQuery(() => db.playbook.toArray(), []);
   const planLinks = useLiveQuery(() => (projectId ? db.linkPlanItem.where("projectId").equals(projectId).toArray() : []), [projectId]);
+
+  /**
+   * Save a change to a work item. Taking a done item out of done clears its done date and its proof (src/lib/work/model.ts patchWorkItem), and
+   * "Did it work?" loses its reading, so that asks first (the page's `ask`). A dropped item brought back from a month gone by comes into this
+   * month, without a due day already past: restoring it isn't "overdue".
+   */
+  const updateWork = React.useCallback(async (id: string, patch: Partial<WorkItem>, confirmed = false): Promise<void> => {
+    if (patch.status && patch.status !== "done") {
+      const cur = await db.workItem.get(id);
+      if (cur?.status === "done" && !confirmed) {
+        setAsk({ kind: "reopen", id, patch, title: cur.title, proof: !!cur.proof });
+        return;
+      }
+      if (cur?.status === "dropped" && patch.status !== "dropped" && !("plannedFor" in patch)) {
+        const thisMonth = horizonMonths(1)[0];
+        if (cur.plannedFor && cur.plannedFor < thisMonth) patch = { ...patch, plannedFor: thisMonth };
+        if (cur.dueOn && cur.dueOn < todayIso()) patch = { ...patch, dueOn: undefined };
+      }
+    }
+    return saveWork(id, patch);
+  }, []);
 
   /** Where an item came from (a planned link or a playbook): its titles alone are generic ("Monthly SEO report", "Paid placement → …"). */
   const originOf = React.useCallback(
@@ -81,7 +102,7 @@ export function WorkPlan() {
       const link = (planLinks ?? []).find((l) => l.workItemId === item.id);
       if (link) {
         return {
-          label: `From the link plan: ${link.anchorText ? `“${link.anchorText}” → ` : ""}${link.targetPage.replace(/^https?:\/\/[^/]+/i, "") || "/"} (${link.status})`,
+          label: `From the link plan: ${link.anchorText ? `“${link.anchorText}” → ` : ""}${link.targetPage.replace(/^https?:\/\/[^/]+/i, "") || "/"} (${link.status.replace("-", " ")})`,
           open: () => openRecord({ table: "linkPlanItem", key: link.id, projectId: link.projectId }),
         };
       }
@@ -146,48 +167,117 @@ export function WorkPlan() {
     return name ? `${name} · ${monthLabel(m)}` : monthLabel(m);
   };
 
-  const rows = (list: WorkItem[]) => (
-    <ul className="flex flex-col gap-1.5">
-      {list.map((i) => (
-        <WorkRow
-          key={i.id}
-          item={i}
-          late={isOpen(i) && isLate(i, currentMonth, today)}
-          open={openId === i.id}
-          onToggle={() => setOpenId((c) => (c === i.id ? null : i.id))}
-          onUpdate={updateWork}
-          origin={originOf(i)}
-          focus={isFocus(i.id)}
-          focusRef={focusRef(i.id)}
-        />
-      ))}
-    </ul>
-  );
+  const dropFocus = !!focusId && groups.dropped.some((i) => i.id === focusId);
+  // The plan as table rows: Overdue first, then the months, other months, and the dropped ones when asked for.
+  const planRows = React.useMemo<WorkTableRow[]>(() => {
+    const mk = (list: WorkItem[], group: string, tone?: "overdue"): WorkTableRow[] => list.map((item) => ({ item, group, tone, late: isOpen(item) && isLate(item, currentMonth, today) }));
+    return [
+      ...mk(groups.overdue, "Overdue", "overdue"),
+      ...groups.months.flatMap(({ month: m, items }) => mk(items, titleOf(m))),
+      ...mk(groups.other, "Other months"),
+      ...(showDropped || dropFocus ? mk(groups.dropped, "Dropped") : []),
+    ];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [groups, showDropped, dropFocus, currentMonth, today]);
+  const tabs: TabItem<Tab>[] = [
+    { id: "plan", label: "Plan" },
+    { id: "log", label: "Log", count: completed },
+  ];
 
   if (!projectId) {
     return (
-      <FillView>
+      <ScrollView>
         <EmptyState icon={ClipboardList} title="No project selected" description="Pick a client from the sidebar." />
-      </FillView>
+      </ScrollView>
     );
   }
-  const isFiltered = filtered(f);
-  const dropFocus = !!focusId && groups.dropped.some((i) => i.id === focusId);
+  const openItem = openId ? allItems.find((i) => i.id === openId) ?? null : null;
 
-  return (
-    <FillView>
-      <PageHeader
-        title="Work Plan"
-        subtitle={allItems.length ? `${openCount} open · ${completed} completed${project?.name ? ` · ${project.name}` : ""}` : "Plan the next three months, and keep a dated record of what you actually shipped"}
+  // Done asks WHEN. Without this the date is always today, so a week of work logged on Friday lands five interventions on Friday, and the
+  // SERP Tracker pivots on that date: it would drag pre-change days into the "after" window.
+  const setStatus = (item: WorkItem, s: WorkItem["status"]) => {
+    if (s === "done") setAsk({ kind: "done", item, when: todayIso() });
+    else void updateWork(item.id, { status: s });
+  };
+  const askNode =
+    ask?.kind === "reopen" ? (
+      <Note
+        tone="warning"
         actions={
           <>
-            <select value={month} onChange={(e) => setMonth(e.target.value)} aria-label="Month" className="h-9 rounded-md border bg-background px-2 text-sm">
+            <Button
+              size="sm"
+              variant="destructive"
+              onClick={() => {
+                const a = ask;
+                setAsk(null);
+                void updateWork(a.id, a.patch, true);
+              }}
+            >
+              Yes, reopen
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setAsk(null)}>
+              Cancel
+            </Button>
+          </>
+        }
+      >
+        Reopen “{ask.title}”? Its done date{ask.proof ? " and the proof it was done" : ""} will be cleared.
+      </Note>
+    ) : ask?.kind === "done" ? (
+      <Note
+        tone="info"
+        actions={
+          <>
+            <Button
+              size="sm"
+              disabled={!ask.when}
+              onClick={() => {
+                void updateWork(ask.item.id, { status: "done", doneOn: ask.when });
+                setAsk(null);
+              }}
+            >
+              Log it
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setAsk(null)}>
+              Cancel
+            </Button>
+          </>
+        }
+      >
+        <span className="flex flex-wrap items-center gap-2">
+          <label htmlFor="done-when" className="font-medium">
+            When was it done?
+          </label>
+          <Input id="done-when" type="date" className="w-auto" value={ask.when} max={todayIso()} onChange={(e) => setAsk({ ...ask, when: e.target.value })} />
+          <span className="min-w-0 truncate">{ask.item.title}</span>
+        </span>
+      </Note>
+    ) : null;
+  const filters = (
+    <FilterControls
+      f={f}
+      onChange={setF}
+      counts={{ claude: byClaude, total: allItems.length }}
+      showStatus={tab === "plan"}
+    />
+  );
+  const onSearch = (search: string) => setF((x) => ({ ...x, search }));
+
+  return (
+    <ScrollView>
+      <PageHeader
+        title="Work Plan"
+        subtitle={allItems.length ? `${openCount} open · ${completed} completed${project?.name ? ` · ${project.name}` : ""}` : "Plan the next three months and keep a dated record of what you shipped"}
+        actions={
+          <>
+            <Select value={month} onChange={(e) => setMonth(e.target.value)} aria-label="Month">
               {monthChoices.map((m) => (
                 <option key={m} value={m}>
                   {monthLabel(m)}
                 </option>
               ))}
-            </select>
+            </Select>
             <Button
               variant="outline"
               onClick={() => {
@@ -198,95 +288,87 @@ export function WorkPlan() {
               Draft from data
             </Button>
             <Button onClick={() => setAdding((v) => !v)}>
-              <Plus className="h-4 w-4" /> Add work
+              <Plus /> Add work
             </Button>
           </>
         }
       />
 
+      <Tabs label="Work Plan" tabs={tabs} value={tab} onChange={setTab} />
+
       {adding && <AddWork projectId={projectId} month={month} onClose={() => setAdding(false)} />}
 
-      {allItems.length > 0 && <Progress p={progress} monthName={monthLabel(month)} status={f.status} onStatus={(status) => setF((x) => ({ ...x, status }))} />}
-
-      <div role="tablist" className={tabsListClass}>
-        {(
-          [
-            { key: "plan", label: "Plan", icon: ListTodo },
-            { key: "log", label: `Log (${completed})`, icon: CalendarCheck },
-          ] as const
-        ).map((t) => (
-          <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} data-state={tab === t.key ? "active" : "inactive"} onClick={() => setTab(t.key)} className={tabsTriggerClass}>
-            <t.icon className="h-3.5 w-3.5" /> {t.label}
-          </button>
-        ))}
-      </div>
-
-      <Filters f={f} onChange={setF} counts={{ claude: byClaude, total: allItems.length }} showStatus={tab === "plan"} />
-
-      {/* Below xl the whole page scrolls (the header, progress and filters would otherwise leave the list a sliver of a phone screen). */}
-      <div className="flex-none scrollbar-thin xl:min-h-0 xl:flex-1 xl:overflow-auto">
-        {tab === "plan" ? (
-          <div className="grid gap-4 pt-1 2xl:grid-cols-[minmax(0,1fr)_22rem] 2xl:items-start">
-            <ReadyToPlan
-              projectId={projectId}
-              gapRows={gapRows}
-              drafting={drafting}
-              onDraft={() => setDrafting(true)}
-              onCloseDraft={() => setDrafting(false)}
-              className="2xl:sticky 2xl:top-0 2xl:col-start-2 2xl:row-start-1"
+      {tab === "plan" ? (
+        <div className="space-y-6">
+          {allItems.length > 0 && <Progress p={progress} monthName={monthLabel(month)} status={f.status} onStatus={(status) => setF((x) => ({ ...x, status }))} />}
+          <ReadyToPlan projectId={projectId} gapRows={gapRows} drafting={drafting} onDraft={() => setDrafting(true)} onCloseDraft={() => setDrafting(false)} />
+          {!openItem && askNode}
+          {loading ? (
+            <TableFrame rows={0} loading>
+              {null}
+            </TableFrame>
+          ) : allItems.length === 0 && sourcePlan.length === 0 ? (
+            <EmptyState
+              icon={ClipboardList}
+              title="Nothing planned yet"
+              description="Add the work you owe this client, or draft it from the data."
+              action={
+                <Button onClick={() => setAdding(true)}>
+                  <Plus /> Add work
+                </Button>
+              }
             />
-            <div className="min-w-0 2xl:col-start-1 2xl:row-start-1">
-              {allItems.length === 0 && sourcePlan.length === 0 ? (
-                <EmptyState icon={ClipboardList} title="Nothing planned yet" description="Add the work you owe this client over the next three months, or draft it from the data. On-page, content, technical, off-page and Google Business are all covered." />
-              ) : (
-                <div className="flex flex-col gap-5">
-                  <WorkHeader />
-                  {groups.overdue.length > 0 && (
-                    <Group title="Overdue" count={groups.overdue.length} tone="overdue">
-                      {rows(groups.overdue)}
-                    </Group>
-                  )}
-                  {groups.months.map(({ month: m, items }) =>
-                    items.length === 0 && isFiltered ? null : (
-                      <Group key={m} title={titleOf(m)} count={items.length}>
-                        {items.length === 0 ? <p className="text-sm text-muted-foreground">Nothing planned.</p> : rows(items)}
-                      </Group>
-                    ),
-                  )}
-                  {groups.other.length > 0 && (
-                    <Group title="Other months" count={groups.other.length}>
-                      {rows(groups.other)}
-                    </Group>
-                  )}
-                  {shownSources.length > 0 && (
-                    <Group title="Link building" count={shownSources.length}>
-                      <SourcePlanSection items={shownSources} projectId={projectId} />
-                    </Group>
-                  )}
+          ) : (
+            <WorkTable
+              rows={planRows}
+              onOpen={(i) => setOpenId(i.id)}
+              onPriority={(i, p) => void updateWork(i.id, { priority: p })}
+              onStatus={setStatus}
+              highlightId={focusId}
+              left={
+                <>
+                  {filters}
                   {groups.dropped.length > 0 && (
-                    <Group title="Dropped" count={groups.dropped.length} defaultOpen={false} open={dropFocus}>
-                      {rows(groups.dropped)}
-                    </Group>
+                    <Button variant="outline" onClick={() => setShowDropped((v) => !v)} aria-pressed={showDropped}>
+                      {showDropped ? "Hide" : "Show"} dropped ({groups.dropped.length})
+                    </Button>
                   )}
-                  {isFiltered && shownItems.length === 0 && shownSources.length === 0 && <p className="text-sm text-muted-foreground">Nothing matches these filters.</p>}
-                </div>
-              )}
-            </div>
-          </div>
-        ) : log.length === 0 ? (
-          <EmptyState icon={CalendarCheck} title={isFiltered ? "Nothing matches" : "Nothing completed yet"} description="Mark work done and it lands here with its date, so you can line it up against what the rankings did next." />
-        ) : (
-          <div className="flex flex-col gap-3 pt-4">
-            <p className="text-xs text-muted-foreground">
-              An item marked "Done by evidence" was seen by RankLens (a verified link, a live press copy, a change on the Google Business Profile, a tested redirect) on the day shown. The other dates and the observations are entered
-              by you: your word, not independent proof. Pair them with Search Console data before showing a client.
-            </p>
-            {log.map((i) => (
-              <LogRow key={i.id} item={i} onUpdate={updateWork} focus={isFocus(i.id)} focusRef={focusRef(i.id)} />
-            ))}
-          </div>
-        )}
-      </div>
-    </FillView>
+                </>
+              }
+              search={f.search}
+              onSearch={onSearch}
+              exportName="ranklens-work-plan"
+            />
+          )}
+          <SourcePlanSection items={shownSources} projectId={projectId} />
+        </div>
+      ) : completed === 0 ? (
+        <EmptyState
+          icon={CalendarCheck}
+          title="Nothing completed yet"
+          description="Mark work done and it lands here with its date, so you can line it up against what the rankings did next."
+          action={
+            <Button onClick={() => setAdding(true)}>
+              <Plus /> Add work
+            </Button>
+          }
+        />
+      ) : (
+        <div className="space-y-3">
+          {!openItem && askNode}
+          <p className="text-xs text-muted-foreground">
+            Work marked "By evidence" was seen by RankLens on the day shown (a verified link, a live press copy, a change on the Google Business Profile, a tested redirect). The other dates and notes are your word, not independent proof: pair them with Search Console data before showing a
+            client.
+          </p>
+          <LogTable items={log} onOpen={(i) => setOpenId(i.id)} highlightId={focusId} left={filters} search={f.search} onSearch={onSearch} />
+        </div>
+      )}
+
+      <Sheet open={!!openItem} onOpenChange={(o) => !o && setOpenId(null)}>
+        <SheetContent width="w-full sm:max-w-xl">
+          {openItem && <WorkDetail item={openItem} onUpdate={updateWork} origin={originOf(openItem)} top={askNode} />}
+        </SheetContent>
+      </Sheet>
+    </ScrollView>
   );
 }

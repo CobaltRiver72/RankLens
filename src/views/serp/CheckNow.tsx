@@ -1,13 +1,14 @@
 // ---------------------------------------------------------------------------
 // SERP Explorer → Check now: ONE form for what used to be two panels (the tracked keywords, and "check other keywords").
 // Tick tracked keywords (each is checked at its own saved place and device) and/or type others, say where and on what, and how many
-// results to read. The price is shown first (an estimate); nothing is spent until the second click ("Yes, spend $X"), through the
-// same runSerpChecks path and daily spend limit as every check. Afterwards it says what the run cost and the balance before → after.
+// results to read. The price is shown first (an estimate); nothing is spent until the second click (ConfirmCost: "Yes, check N
+// searches · about $X"), through the same runSerpChecks path and daily spend limit as every check. Afterwards it says what the run cost and the balance before → after.
 // A check started before this page opened (a reload, another page) is collected here, never posted again.
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
+import type { ColumnDef } from "@tanstack/react-table";
 import { Loader2, Search, ShieldCheck } from "lucide-react";
 import { db, type SerpCheck, type SerpDevice, type TrackedKeyword } from "@/lib/db";
 import { DepthPicker, useSerpDepth } from "@/views/serp/DepthPicker";
@@ -25,6 +26,7 @@ import {
   stopSerpJob,
   subscribeInflightSerpJobs,
   watchSerpJob,
+  type DomainMatch,
   type InflightSerpJob,
   type ListingIdentity,
   type SerpRunOutcome,
@@ -34,19 +36,28 @@ import { toSerpLocation, type SerpLocation } from "@/lib/serp/location";
 import { organicCoordinate, resolveCheckPoint } from "@/lib/serp/point";
 import type { SerpCheckedFrom } from "@/lib/serp/types";
 import { US_STATES } from "@/lib/serp/usStates";
-import { fetchDfsBalance, fmtUsd } from "@/lib/serp/balance";
+import { fetchDfsBalance } from "@/lib/serp/balance";
 import { rosterKey } from "@/lib/rank/types";
 import { ClaudeBadge } from "@/components/Provenance";
+import { DataTable, type ColumnMetaRL } from "@/components/DataTable";
 import { Button } from "@/components/ui/button";
+import { ConfirmCost } from "@/components/ui/confirm-cost";
+import { CheckRow, Field, Select } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Note } from "@/components/ui/note";
+import { PhoneCards } from "@/components/ui/phone-cards";
 import { Progress } from "@/components/ui/progress";
 import { Segmented } from "@/components/ui/segmented";
+import { TableFrame } from "@/components/ui/table-frame";
+import { Textarea } from "@/components/ui/textarea";
+import { SearchInput, Toolbar } from "@/components/ui/toolbar";
+import { COL_W, TABLE_MEDIA } from "@/lib/ui/sizes";
+import { fmtDate, fmtMoney } from "@/lib/ui/format";
+import { useMediaQuery } from "@/lib/useMediaQuery";
 import { VerifySettings } from "@/views/backlinks/VerifySettings";
+import { Chip } from "@/components/ui/chip";
+import { CommonNote, commonSearch, deviceWord, isCommon, useFits } from "@/views/serp/shared";
 import { cn } from "@/lib/utils";
-
-const selectClass =
-  "h-9 w-full rounded-md border border-input bg-card px-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
-const deviceWord = (d: string) => (d === "mobile" ? "phone" : "computer");
 
 /** Where this client is, for the form's defaults: its business address, else a tracked keyword's saved place. */
 export interface PlaceDefaults {
@@ -95,6 +106,189 @@ function useInflightSerpJobs(): InflightSerpJob[] {
 
 function addOutcome(a: SerpRunOutcome | null, b: SerpRunOutcome): SerpRunOutcome {
   return { checked: (a?.checked ?? 0) + b.checked, errors: (a?.errors ?? 0) + b.errors, firstError: a?.firstError ?? b.firstError };
+}
+
+/** One tracked keyword with where it is checked and its newest good check. */
+interface KwRow {
+  k: TrackedKeyword;
+  loc: SerpLocation | null;
+  device: SerpDevice;
+  last: SerpCheck | undefined;
+  match: DomainMatch | undefined;
+}
+
+/** The visible columns' widths, plus the table's border: below this a table would scroll sideways in its box. */
+const LIST_NEED_PX = COL_W.narrow + COL_W.primary + COL_W.status * 3 + 2;
+
+/**
+ * Your tracked keywords as a checklist: a DataTable in a TableFrame (cards below 1100 px or in a narrow box). A keyword is ticked with its
+ * box or by clicking its row; one with no readable place cannot be ticked. The place and device most of them share are said once above.
+ */
+function KeywordChecklist({ rows, selected, locked, onToggle, onAll, onNone }: { rows: KwRow[]; selected: ReadonlySet<string>; locked: boolean; onToggle: (id: string) => void; onAll: () => void; onNone: () => void }) {
+  const placeOf = (r: KwRow) => r.k.location ?? "";
+  const common = React.useMemo(() => commonSearch(rows.filter((r) => r.loc).map((r) => ({ place: r.k.location ?? "", device: r.device }))), [rows]);
+  // The line under a keyword: its place when that is not the shared one, or why it cannot be checked.
+  const lineOf = React.useCallback(
+    (r: KwRow): string | null => {
+      if (!r.loc) return r.k.location ? `can't read "${r.k.location}"` : "no place saved: it can't be checked";
+      return isCommon(common, { place: r.k.location ?? "", device: r.device }) ? null : `${r.k.location} · ${deviceWord(r.device)}`;
+    },
+    [common],
+  );
+  const checkbox = (r: KwRow) => (
+    <input
+      type="checkbox"
+      disabled={!r.loc || locked}
+      checked={selected.has(r.k.id)}
+      onChange={() => onToggle(r.k.id)}
+      // The row ticks itself on a click; the box must not tick it twice.
+      onClick={(e) => e.stopPropagation()}
+      aria-label={`Check ${r.k.query}`}
+      className="h-4 w-4 shrink-0"
+    />
+  );
+  const keywordCell = (r: KwRow) => {
+    const line = lineOf(r);
+    return (
+      <div className="min-w-0">
+        <div className="flex min-w-0 items-center gap-1.5 font-medium">
+          <span className="truncate" title={r.k.query}>
+            {r.k.query}
+          </span>
+          <ClaudeBadge row={r.k} />
+        </div>
+        {line && (
+          <div className={cn("truncate text-[11px]", r.loc ? "text-muted-foreground" : "text-warning")} title={line}>
+            {line}
+          </div>
+        )}
+      </div>
+    );
+  };
+  const lastCell = (r: KwRow) =>
+    r.last ? (
+      <div className="min-w-0">
+        <div className="truncate">{fmtDate(r.last.checkedAt)}</div>
+        <div className="truncate text-[11px] text-muted-foreground">top {r.last.depth ?? LEGACY_SERP_DEPTH}</div>
+      </div>
+    ) : (
+      <Chip variant="warning">Never checked</Chip>
+    );
+  const googleCell = (r: KwRow) => (r.last ? <span className={cn(r.match?.organicPosition == null && "text-warning")}>{organicLabel(r.last.items, r.match?.organicPosition)}</span> : <span className="text-muted-foreground">—</span>);
+  const packCell = (r: KwRow) =>
+    r.last ? (
+      <span className={cn(r.match?.localPackPosition == null && r.last.items.some((it) => it.type === "local_pack") && "text-warning")}>{localPackLabel(r.last.items, r.match?.localPackPosition)}</span>
+    ) : (
+      <span className="text-muted-foreground">—</span>
+    );
+
+  const columns = React.useMemo<ColumnDef<KwRow, unknown>[]>(
+    () => [
+      { id: "pick", accessorFn: (r) => (selected.has(r.k.id) ? 0 : 1), header: "Check", size: COL_W.narrow, cell: ({ row }) => checkbox(row.original) },
+      {
+        id: "keyword",
+        accessorFn: (r) => r.k.query,
+        header: "Keyword",
+        size: COL_W.primary,
+        meta: { label: "Keyword", exportValue: (r: KwRow) => r.k.query } satisfies ColumnMetaRL,
+        cell: ({ row }) => keywordCell(row.original),
+      },
+      {
+        id: "last",
+        accessorFn: (r) => r.last?.checkedAt,
+        header: "Last checked",
+        size: COL_W.status,
+        sortUndefined: "last",
+        meta: { label: "Last checked", exportValue: (r: KwRow) => (r.last ? fmtDate(r.last.checkedAt) : "never checked") } satisfies ColumnMetaRL,
+        cell: ({ row }) => lastCell(row.original),
+      },
+      {
+        id: "google",
+        accessorFn: (r) => (r.last ? r.match?.organicPosition ?? undefined : undefined),
+        header: "Google",
+        size: COL_W.status,
+        sortUndefined: "last",
+        meta: { label: "Google", align: "right", exportValue: (r: KwRow) => (r.last ? organicLabel(r.last.items, r.match?.organicPosition) : "") } satisfies ColumnMetaRL,
+        cell: ({ row }) => googleCell(row.original),
+      },
+      {
+        id: "pack",
+        accessorFn: (r) => (r.last ? r.match?.localPackPosition ?? undefined : undefined),
+        header: "3-pack",
+        size: COL_W.status,
+        sortUndefined: "last",
+        meta: { label: "3-pack", align: "right", exportValue: (r: KwRow) => (r.last ? localPackLabel(r.last.items, r.match?.localPackPosition) : "") } satisfies ColumnMetaRL,
+        cell: ({ row }) => packCell(row.original),
+      },
+    ],
+    // The cells read what is ticked and whether the form is locked.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [selected, locked, lineOf],
+  );
+
+  const mq = useMediaQuery(TABLE_MEDIA);
+  const [boxRef, fits] = useFits(LIST_NEED_PX);
+  const wide = mq && fits === true;
+  const [find, setFind] = React.useState("");
+  const q = find.trim().toLowerCase();
+  const cards = q ? rows.filter((r) => `${r.k.query} ${placeOf(r)}`.toLowerCase().includes(q)) : rows;
+  const buttons = (
+    <>
+      <Button type="button" variant="outline" disabled={locked} onClick={onAll}>
+        Select all
+      </Button>
+      <Button type="button" variant="outline" disabled={locked} onClick={onNone}>
+        None
+      </Button>
+    </>
+  );
+  return (
+    <div className="space-y-3">
+      <CommonNote common={common} />
+      <div ref={boxRef} className="min-w-0">
+        {fits === null ? null : wide ? (
+          <TableFrame rows={rows.length} density="twoLine">
+            <DataTable<KwRow>
+              data={rows}
+              columns={columns}
+              getRowId={(r) => r.k.id}
+              searchText={(r) => `${r.k.query} ${placeOf(r)}`}
+              searchPlaceholder="Search your keywords…"
+              exportName="ranklens-tracked-keywords-to-check"
+              totalCount={rows.length}
+              density="twoLine"
+              toolbarLeft={buttons}
+              onRowClick={(r) => {
+                if (r.loc && !locked) onToggle(r.k.id);
+              }}
+            />
+          </TableFrame>
+        ) : (
+          <div className="space-y-2">
+            <Toolbar left={buttons} />
+            <SearchInput value={find} onChange={setFind} placeholder="Search your keywords…" label="Search your tracked keywords" className="sm:max-w-none" />
+            <PhoneCards
+              rows={cards}
+              getId={(r) => r.k.id}
+              title={(r) => (
+                <label className="flex min-w-0 items-start gap-2">
+                  <span className="mt-0.5">{checkbox(r)}</span>
+                  <span className="min-w-0 flex-1">{keywordCell(r)}</span>
+                </label>
+              )}
+              stats={(r) => [
+                { label: "Last checked", value: lastCell(r) },
+                { label: "Google", value: googleCell(r) },
+                { label: "3-pack", value: packCell(r) },
+              ]}
+              empty={q ? `No tracked keyword matches “${find.trim()}”.` : "No tracked keywords."}
+            />
+          </div>
+        )}
+      </div>
+      <p className="text-xs text-muted-foreground">Click a row to tick it. A keyword with no readable place cannot be checked.</p>
+    </div>
+  );
 }
 
 type Phase = "idle" | "confirm" | "running" | "done" | "error";
@@ -320,85 +514,33 @@ export function CheckNow({ projectId, projectDomain, identity, defaults, onRan }
 
   return (
     <div className="space-y-4 rounded-xl border bg-card p-4 shadow-soft">
-      <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
-        <div className="min-w-[14rem] flex-1">
-          <h2 className="text-sm font-semibold">Check now</h2>
-          <p className="mt-0.5 text-xs text-muted-foreground">Look at Google again for the keywords you pick. You see the price first and nothing is spent until you say yes.</p>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+        <p className="min-w-[14rem] flex-1 text-sm text-muted-foreground">Look at Google again for the keywords you pick. You see the price first and nothing is spent until you say yes.</p>
         <Button variant="outline" size="sm" onClick={() => setSettingsOpen(true)}>
-          <ShieldCheck className="h-4 w-4" /> DataForSEO settings
+          <ShieldCheck /> DataForSEO settings
         </Button>
       </div>
 
       {/* ---- Tracked keywords ---- */}
       {rows.length > 0 && (
-        <section className="space-y-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 className="text-sm font-medium">Your tracked keywords</h3>
-              <p className="text-xs text-muted-foreground">Each is checked at its own saved place and device. {rows.filter((r) => !r.last).length} never checked.</p>
-            </div>
-            <div className="flex items-center gap-2">
-              <Button variant="ghost" size="sm" disabled={locked} onClick={() => setSelected(new Set(checkable.map((r) => r.k.id)))}>
-                Select all
-              </Button>
-              <Button variant="ghost" size="sm" disabled={locked} onClick={() => setSelected(new Set())}>
-                None
-              </Button>
-            </div>
+        <section className="space-y-3 border-t pt-4">
+          <div>
+            <h3 className="text-sm font-semibold">Your tracked keywords</h3>
+            <p className="text-xs text-muted-foreground">Each is checked at its own saved place and device. {rows.filter((r) => !r.last).length} never checked.</p>
           </div>
-          <ul className="max-h-72 divide-y overflow-auto rounded-md border scrollbar-thin">
-            {rows.map((r) => (
-              <li key={r.k.id}>
-                <label className={cn("flex min-w-0 cursor-pointer items-start gap-2 px-2.5 py-2 text-sm", (!r.loc || locked) && "cursor-default")}>
-                  <input type="checkbox" disabled={!r.loc || locked} checked={selected.has(r.k.id)} onChange={() => toggle(r.k.id)} aria-label={`Check ${r.k.query}`} className="mt-1 h-3.5 w-3.5 shrink-0" />
-                  <span className="min-w-0 flex-1">
-                    <span className="flex min-w-0 items-center gap-1.5 font-medium">
-                      <span className="truncate">{r.k.query}</span>
-                      <ClaudeBadge row={r.k as TrackedKeyword} />
-                    </span>
-                    <span className={cn("block truncate text-xs", r.loc ? "text-muted-foreground" : "text-amber-700")} title={r.loc?.locationName}>
-                      {r.loc ? r.k.location : r.k.location ? `can't read "${r.k.location}"` : "no place saved: it can't be checked"} · {deviceWord(r.device)}
-                    </span>
-                    <span className="block text-xs text-muted-foreground">
-                      {r.last ? (
-                        <>
-                          Last checked {new Date(r.last.checkedAt).toLocaleDateString()} · top {r.last.depth ?? LEGACY_SERP_DEPTH} ·{" "}
-                          <span className={cn(r.match?.organicPosition == null && "text-amber-700")}>Google {organicLabel(r.last.items, r.match?.organicPosition)}</span> ·{" "}
-                          <span className={cn(r.match?.localPackPosition == null && r.last.items.some((it) => it.type === "local_pack") && "text-amber-700")}>3-pack {localPackLabel(r.last.items, r.match?.localPackPosition)}</span>
-                        </>
-                      ) : (
-                        <span className="font-medium text-amber-700">never checked</span>
-                      )}
-                    </span>
-                  </span>
-                </label>
-              </li>
-            ))}
-          </ul>
+          <KeywordChecklist rows={rows} selected={selected} locked={locked} onToggle={toggle} onAll={() => setSelected(new Set(checkable.map((r) => r.k.id)))} onNone={() => setSelected(new Set())} />
         </section>
       )}
 
       {/* ---- Other keywords ---- */}
-      <section className="space-y-2">
-        <h3 className="text-sm font-medium">{rows.length ? "Other keywords" : "Keywords"}</h3>
-        <textarea
-          value={keywordsText}
-          onChange={(e) => setKeywordsText(e.target.value)}
-          placeholder={"One keyword per line, e.g.\nceramic coating near me"}
-          rows={3}
-          disabled={locked}
-          aria-label="Other keywords to check"
-          className="w-full resize-y rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring disabled:opacity-60"
-        />
+      <section className="space-y-3 border-t pt-4">
+        <Field label={rows.length ? "Other keywords" : "Keywords"}>
+          <Textarea value={keywordsText} onChange={(e) => setKeywordsText(e.target.value)} placeholder={"One keyword per line, e.g.\nceramic coating near me"} rows={3} disabled={locked} />
+        </Field>
         {typed.length > 0 && (
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="rounded-lg border p-3">
-              <label className="flex items-center gap-2 text-sm font-medium">
-                <input type="checkbox" checked={atPlace} onChange={(e) => setAtPlace(e.target.checked)} disabled={locked} className="h-4 w-4 rounded border-input" />
-                At a place
-              </label>
-              <p className="mt-1 text-xs text-muted-foreground">A city, an area, or “near me”.</p>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="min-w-0 space-y-2">
+              <CheckRow checked={atPlace} onChange={setAtPlace} label="At a place" help="A city, an area, or “near me”." disabled={locked} />
               <Input
                 value={placeName}
                 onChange={(e) => {
@@ -408,21 +550,22 @@ export function CheckNow({ projectId, projectDomain, identity, defaults, onRan }
                 placeholder="City, ST, e.g. Naples, FL"
                 disabled={locked || !atPlace}
                 aria-label="Place to check from"
-                className="mt-2"
               />
               {atPlace && placeName.trim() && (
-                <p className={cn("mt-1 text-[11px]", resolvedPlace ? "text-muted-foreground" : "text-amber-700")}>
+                <p className={cn("text-xs", resolvedPlace ? "text-muted-foreground" : "text-warning")}>
                   {resolvedPlace ? `Checked as ${resolvedPlace.locationName}` : "Not a place this can read: it will be sent as typed."}
                 </p>
               )}
             </div>
-            <div className="rounded-lg border p-3">
-              <label className="flex items-center gap-2 text-sm font-medium">
-                <input type="checkbox" checked={acrossState} onChange={(e) => setAcrossState(e.target.checked)} disabled={locked} className="h-4 w-4 rounded border-input" />
-                Across a state
-              </label>
-              <p className="mt-1 text-xs text-muted-foreground">One snapshot for the whole state. The map pack, if Google shows one, is for one point in the state, not all of it.</p>
-              <select
+            <div className="min-w-0 space-y-2">
+              <CheckRow
+                checked={acrossState}
+                onChange={setAcrossState}
+                label="Across a state"
+                help="One snapshot for the whole state. The 3-pack, if Google shows one, is for one point in the state, not all of it."
+                disabled={locked}
+              />
+              <Select
                 value={stateCode ?? ""}
                 onChange={(e) => {
                   touched.current = true;
@@ -430,7 +573,7 @@ export function CheckNow({ projectId, projectDomain, identity, defaults, onRan }
                 }}
                 disabled={locked || !acrossState}
                 aria-label="State to check"
-                className={selectClass + " mt-2"}
+                className="w-full"
               >
                 <option value="">Pick a state…</option>
                 {US_STATES.map((s) => (
@@ -438,13 +581,12 @@ export function CheckNow({ projectId, projectDomain, identity, defaults, onRan }
                     {s.name}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
           </div>
         )}
         {typed.length > 0 && (
-          <div className="flex flex-wrap items-center gap-3">
-            <span className="text-xs font-medium text-muted-foreground">Look on a</span>
+          <Field label="Device">
             <Segmented
               options={[
                 { value: "desktop", label: "Computer" },
@@ -453,91 +595,91 @@ export function CheckNow({ projectId, projectDomain, identity, defaults, onRan }
               value={device}
               onChange={setDevice}
               disabled={locked}
+              size="default"
               label="Device for the keywords you typed"
             />
-          </div>
+          </Field>
         )}
       </section>
 
       {/* ---- How ---- */}
-      <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t pt-3">
+      <div className="grid items-end gap-4 border-t pt-4 sm:grid-cols-2">
         <DepthPicker value={depth} onChange={setDepth} disabled={locked} />
-        <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          <input type="checkbox" checked={recheck} onChange={(e) => setRecheck(e.target.checked)} disabled={locked} className="h-3.5 w-3.5 rounded border-input" />
-          Re-check ones done in the last 12 hours
-        </label>
+        <CheckRow checked={recheck} onChange={setRecheck} label="Re-check ones done in the last 12 hours" disabled={locked} />
       </div>
 
       {resumingJob && (
-        <div className="space-y-1.5 rounded-md border bg-muted/30 px-3 py-2">
-          <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground">
-            <span className="min-w-0">
-              Collecting a check that was already running: {resumingJob.keywordCount} keyword{resumingJob.keywordCount === 1 ? "" : "s"} · {resumingJob.locationScope === "local" ? "at a place" : "across a state"}: {resumingJob.locationName}
-              {resumingJob.projectId !== projectId ? " · for another client" : ""}. Nothing is run again; its results are only fetched.
-            </span>
-            <Button variant="ghost" size="sm" onClick={onStop}>
-              Stop
-            </Button>
-          </div>
+        <div className="space-y-2">
+          <Note
+            tone="info"
+            actions={
+              <Button variant="ghost" size="sm" onClick={onStop}>
+                Stop
+              </Button>
+            }
+          >
+            Collecting a check that was already running: {resumingJob.keywordCount} keyword{resumingJob.keywordCount === 1 ? "" : "s"} · {resumingJob.locationScope === "local" ? "at a place" : "across a state"}: {resumingJob.locationName}
+            {resumingJob.projectId !== projectId ? " · for another client" : ""}. Nothing is run again; its results are only fetched.
+          </Note>
           <div className="flex items-center justify-between text-xs text-muted-foreground">
             <span>{resumeProgress?.msg ?? "Checking…"}</span>
-            <span>{resumeProgress?.pct ?? 0}%</span>
+            <span className="tabular-nums">{resumeProgress?.pct ?? 0}%</span>
           </div>
           <Progress value={resumeProgress?.pct ?? 0} />
         </div>
       )}
 
       {!resuming && (recovered || resumeError) && (
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <span className={"min-w-0 text-xs " + (resumeError ? "text-amber-700" : "text-emerald-700")}>
-            {recovered && `Collected ${recovered.checked} check${recovered.checked === 1 ? "" : "s"} from the earlier run${recovered.errors ? ` · ${recovered.errors} error${recovered.errors === 1 ? "" : "s"}` : "."} `}
-            {resumeError?.message}
-          </span>
-          <div className="flex shrink-0 items-center gap-2">
-            {resumeError?.jobId && (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  if (resumeError.jobId) forgetSerpJob(resumeError.jobId);
-                  dismissRecovered();
-                }}
-              >
-                Forget it
+        <Note
+          tone={resumeError ? "bad" : "good"}
+          actions={
+            <>
+              {resumeError?.jobId && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    if (resumeError.jobId) forgetSerpJob(resumeError.jobId);
+                    dismissRecovered();
+                  }}
+                >
+                  Forget it
+                </Button>
+              )}
+              <Button variant="ghost" size="sm" onClick={dismissRecovered}>
+                Dismiss
               </Button>
-            )}
-            <Button variant="ghost" size="sm" onClick={dismissRecovered}>
-              Dismiss
-            </Button>
-          </div>
-        </div>
+            </>
+          }
+        >
+          {recovered && `Collected ${recovered.checked} check${recovered.checked === 1 ? "" : "s"} from the earlier run${recovered.errors ? ` · ${recovered.errors} error${recovered.errors === 1 ? "" : "s"}` : "."} `}
+          {resumeError?.message}
+        </Note>
       )}
 
       {phase === "idle" && !resuming && (
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="space-y-2">
           <Button onClick={() => void onEstimate()} disabled={!anything}>
-            <Search className="h-4 w-4" /> {anything ? "See the price" : "Pick keywords to check"}
+            <Search /> {anything ? "See the price" : "Pick keywords to check"}
           </Button>
-          {error && <span className="min-w-0 text-xs text-amber-700">{error}</span>}
+          {error && <Note tone="bad">{error}</Note>}
         </div>
       )}
 
       {phase === "confirm" && plan && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border bg-muted/30 px-3 py-2">
-          <span className="min-w-0 text-xs text-muted-foreground">
+        <div className="space-y-3 border-t pt-3">
+          <p className="text-sm text-muted-foreground">
             {plan.count === 0
               ? `Nothing to check: every keyword already has a check from the last 12 hours that is at least top ${plan.depth} deep. Tick “Re-check ones done in the last 12 hours” to run them anyway.`
               : `${plan.batches
                   .filter((b) => b.keywords.length || b.fresh)
                   .map((b) => `${b.locationName} · ${deviceWord(b.device)}: ${b.keywords.length}${b.fresh ? ` (${b.fresh} done in the last 12 hours, left out)` : ""}`)
-                  .join(" · ")} = ${plan.count} check${plan.count === 1 ? "" : "s"} of the top ${plan.depth} · about ${fmtUsd(plan.usd)}`}
-          </span>
-          <div className="flex shrink-0 items-center gap-2">
-            <Button variant="ghost" size="sm" onClick={reset}>
+                  .join(" · ")} = ${plan.count} check${plan.count === 1 ? "" : "s"} of the top ${plan.depth}`}
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            {plan.count > 0 && <ConfirmCost icon={<Search aria-hidden />} label={`Check ${plan.count} search${plan.count === 1 ? "" : "es"}`} cost={`about ${fmtMoney(plan.usd)}`} onConfirm={onRun} />}
+            <Button variant="ghost" onClick={reset}>
               Cancel
-            </Button>
-            <Button size="sm" onClick={() => void onRun()} disabled={plan.count === 0}>
-              <Search className="h-4 w-4" /> Yes, spend {fmtUsd(plan.usd)}
             </Button>
           </div>
         </div>
@@ -550,9 +692,9 @@ export function CheckNow({ projectId, projectDomain, identity, defaults, onRan }
               <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden /> <span className="min-w-0 truncate">{msg || "Checking…"}</span>
             </span>
             <div className="flex items-center gap-2">
-              <span>{pct}%</span>
+              <span className="tabular-nums">{pct}%</span>
               {/* Keeps what has come back and asks the companion to post nothing more. Batches it has already posted are billed. */}
-              <Button variant="ghost" size="sm" className="h-6 px-2 text-xs" onClick={onStop}>
+              <Button variant="ghost" size="sm" onClick={onStop}>
                 Stop
               </Button>
             </div>
@@ -562,33 +704,38 @@ export function CheckNow({ projectId, projectDomain, identity, defaults, onRan }
       )}
 
       {phase === "done" && result && (
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <span className="min-w-0 text-xs text-emerald-700">
-            {result.stopped ? "Stopped. Kept" : "Checked"} {result.checked} search{result.checked === 1 ? "" : "es"}
-            {result.errors ? ` · ${result.errors} failed${result.firstError ? `: ${result.firstError}` : ""}` : "."}
-            {result.balances?.before != null && result.balances.after != null && (
-              <>
-                {" "}
-                It cost {fmtUsd(Math.max(0, result.balances.before - result.balances.after))}. DataForSEO balance {fmtUsd(result.balances.before)} → {fmtUsd(result.balances.after)}.
-              </>
-            )}
-            {result.stopped &&
-              (result.aborted ? " Nothing more will be posted." : " This companion could not cancel the job, so batches it had already queued may still be billed.")}
-            {error ? <span className="text-amber-700"> Then: {error}</span> : null}
-          </span>
-          <Button variant="ghost" size="sm" onClick={reset}>
-            Done
-          </Button>
-        </div>
+        <Note
+          tone={result.errors || error ? "warning" : "good"}
+          actions={
+            <Button variant="ghost" size="sm" onClick={reset}>
+              Done
+            </Button>
+          }
+        >
+          {result.stopped ? "Stopped. Kept" : "Checked"} {result.checked} search{result.checked === 1 ? "" : "es"}
+          {result.errors ? ` · ${result.errors} failed${result.firstError ? `: ${result.firstError}` : ""}` : "."}
+          {result.balances?.before != null && result.balances.after != null && (
+            <>
+              {" "}
+              It cost {fmtMoney(Math.max(0, result.balances.before - result.balances.after))}. DataForSEO balance {fmtMoney(result.balances.before)} → {fmtMoney(result.balances.after)}.
+            </>
+          )}
+          {result.stopped && (result.aborted ? " Nothing more will be posted." : " This companion could not cancel the job, so batches it had already queued may still be billed.")}
+          {error ? ` Then: ${error}` : null}
+        </Note>
       )}
 
       {phase === "error" && (
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <span className="min-w-0 text-xs text-amber-700">{error}</span>
-          <Button variant="ghost" size="sm" onClick={reset}>
-            Dismiss
-          </Button>
-        </div>
+        <Note
+          tone="bad"
+          actions={
+            <Button variant="ghost" size="sm" onClick={reset}>
+              Dismiss
+            </Button>
+          }
+        >
+          {error}
+        </Note>
       )}
 
       <VerifySettings open={settingsOpen} onOpenChange={setSettingsOpen} />

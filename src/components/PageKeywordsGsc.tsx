@@ -1,6 +1,6 @@
 import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { Download, RefreshCw, AlertCircle } from "lucide-react";
+import { Download, Loader2, RefreshCw } from "lucide-react";
 import { db } from "@/lib/db";
 import { fetchPageKeywords, type PageKeyword } from "@/lib/gsc/sync";
 import { gscDaysAgo } from "@/lib/gsc/range";
@@ -8,11 +8,17 @@ import { downloadCsv } from "@/lib/export";
 import { useDetail } from "@/store/detail";
 import { useAppState } from "@/store/appState";
 import { Button } from "@/components/ui/button";
+import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Note } from "@/components/ui/note";
 import { PositionBadge } from "@/components/PositionBadge";
 import { fmtInt, fmtPct } from "@/lib/utils";
+import { fmtRange } from "@/lib/ui/format";
 
-/** Pull every keyword a single page ranked for over a date range (uncapped, live from GSC). */
+/** How many keywords to list at first, and how many more "Show more" adds: the list is every keyword the page ranks for. */
+const STEP = 25;
+
+/** Pull every keyword a single page ranked for over a date range (every keyword, live from Search Console). */
 export function PageKeywordsGsc({ page, siteUrl }: { page: string; siteUrl?: string }) {
   const { open } = useDetail();
   const { activeSnapshotId } = useAppState();
@@ -20,6 +26,9 @@ export function PageKeywordsGsc({ page, siteUrl }: { page: string; siteUrl?: str
   const [start, setStart] = React.useState(() => gscDaysAgo(92));
   const [end, setEnd] = React.useState(() => gscDaysAgo(2));
   const [rows, setRows] = React.useState<PageKeyword[] | null>(null);
+  // The dates the shown rows were fetched for (the inputs can move on while the list stays).
+  const [shownRange, setShownRange] = React.useState<{ start: string; end: string } | null>(null);
+  const [limit, setLimit] = React.useState(STEP);
   const [loading, setLoading] = React.useState(false);
   const [count, setCount] = React.useState(0);
   const [error, setError] = React.useState("");
@@ -32,17 +41,15 @@ export function PageKeywordsGsc({ page, siteUrl }: { page: string; siteUrl?: str
   React.useEffect(() => {
     runId.current += 1;
     setRows(null);
+    setShownRange(null);
+    setLimit(STEP);
     setError("");
     setCount(0);
     setLoading(false);
   }, [page, siteUrl]);
 
   if (!siteUrl) {
-    return (
-      <p className="rounded-lg border border-dashed p-3 text-center text-xs text-muted-foreground">
-        Connect a GSC property (Imports → Connect Google Search Console) to pull the full keyword list for this page.
-      </p>
-    );
+    return <Note tone="info">Connect Search Console on Imports to get the full keyword list for this page.</Note>;
   }
 
   async function run() {
@@ -55,8 +62,13 @@ export function PageKeywordsGsc({ page, siteUrl }: { page: string; siteUrl?: str
       const r = await fetchPageKeywords(siteUrl!, page, start, end, (n) => current() && setCount(n), {
         consolidated: !!snapshot?.urlsNormalized,
       });
-      if (current()) setRows(r);
+      if (current()) {
+        setRows(r);
+        setShownRange({ start, end });
+        setLimit(STEP);
+      }
     } catch (e) {
+      // The reason stays in the tooltip of the note; the sentence is for a shop owner.
       if (current()) setError(e instanceof Error ? e.message : String(e));
     } finally {
       if (current()) setLoading(false);
@@ -64,26 +76,31 @@ export function PageKeywordsGsc({ page, siteUrl }: { page: string; siteUrl?: str
   }
 
   return (
-    <div className="space-y-2">
-      <div className="grid grid-cols-2 gap-2">
-        <Input type="date" value={start} onChange={(e) => setStart(e.target.value)} className="h-8 text-xs" />
-        <Input type="date" value={end} onChange={(e) => setEnd(e.target.value)} className="h-8 text-xs" />
+    <div className="space-y-3">
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="From">
+          <Input type="date" value={start} onChange={(e) => setStart(e.target.value)} />
+        </Field>
+        <Field label="To">
+          <Input type="date" value={end} onChange={(e) => setEnd(e.target.value)} />
+        </Field>
       </div>
       <div className="flex gap-2">
-        <Button size="sm" className="flex-1" onClick={run} disabled={loading}>
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-          {loading ? `Fetching… ${count.toLocaleString()}` : "Fetch all keywords"}
+        <Button className="flex-1" onClick={run} disabled={loading}>
+          {loading ? <Loader2 className="animate-spin" aria-hidden /> : <RefreshCw aria-hidden />}
+          {loading ? `Getting keywords… ${fmtInt(count)}` : "Get all keywords"}
         </Button>
         {rows && rows.length > 0 && (
           <Button
-            size="sm"
+            size="icon"
             variant="outline"
             title="Export to CSV"
+            aria-label="Export to CSV"
             onClick={() =>
               downloadCsv(
                 `keywords-for-page`,
                 [
-                  { key: "query", label: "Query", value: (r: PageKeyword) => r.query },
+                  { key: "query", label: "Keyword", value: (r: PageKeyword) => r.query },
                   { key: "clicks", label: "Clicks", value: (r) => r.clicks },
                   { key: "impressions", label: "Impressions", value: (r) => r.impressions },
                   { key: "ctr", label: "CTR", value: (r) => r.ctr },
@@ -93,40 +110,51 @@ export function PageKeywordsGsc({ page, siteUrl }: { page: string; siteUrl?: str
               )
             }
           >
-            <Download className="h-3.5 w-3.5" />
+            <Download aria-hidden />
           </Button>
         )}
       </div>
 
       {error && (
-        <div className="flex items-start gap-1.5 rounded-md border border-red-200 bg-red-50 p-2 text-xs text-red-800">
-          <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-          {error}
-        </div>
+        <Note tone="bad">
+          <span title={error}>Google didn&rsquo;t answer. Try again in a minute.</span>
+        </Note>
       )}
 
       {rows && (
-        <div>
-          <div className="mb-1 text-xs text-muted-foreground">
-            {fmtInt(rows.length)} keywords ({start} → {end}) — uncapped
-          </div>
-          <div className="max-h-72 space-y-0.5 overflow-auto rounded-lg border p-1 scrollbar-thin">
-            {rows.length === 0 && <p className="p-3 text-center text-xs text-muted-foreground">No keywords returned.</p>}
-            {rows.map((r) => (
-              <button
-                key={r.query}
-                onClick={() => open({ kind: "keyword", value: r.query })}
-                className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-xs transition-colors hover:bg-accent"
-              >
-                <span className="min-w-0 flex-1 truncate" title={r.query}>
-                  {r.query}
-                </span>
-                <span className="shrink-0 text-muted-foreground">{fmtInt(r.clicks)} clk</span>
-                <span className="shrink-0 text-muted-foreground">{fmtPct(r.ctr)}</span>
-                <PositionBadge position={r.position} className="shrink-0" />
-              </button>
-            ))}
-          </div>
+        <div className="space-y-2">
+          <p className="text-xs text-muted-foreground">
+            {fmtInt(rows.length)} keywords{shownRange ? `, ${fmtRange(shownRange.start, shownRange.end)}` : ""}. This is every keyword the page ranked for.
+          </p>
+          {rows.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No keywords came back for these dates.</p>
+          ) : (
+            <ul className="divide-y rounded-lg border">
+              {rows.slice(0, limit).map((r) => (
+                <li key={r.query}>
+                  <button
+                    type="button"
+                    onClick={() => open({ kind: "keyword", value: r.query })}
+                    className="flex min-h-11 w-full items-center gap-3 px-3 text-left text-sm transition-colors hover:bg-accent"
+                  >
+                    <span className="min-w-0 flex-1 truncate" title={r.query}>
+                      {r.query}
+                    </span>
+                    <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{fmtInt(r.clicks)} clicks</span>
+                    <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{fmtPct(r.ctr)}</span>
+                    <PositionBadge position={r.position} className="shrink-0" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {rows.length > limit && (
+            <div className="flex justify-center">
+              <Button variant="outline" size="sm" onClick={() => setLimit((n) => n + STEP)}>
+                Show {fmtInt(Math.min(STEP, rows.length - limit))} more
+              </Button>
+            </div>
+          )}
         </div>
       )}
     </div>

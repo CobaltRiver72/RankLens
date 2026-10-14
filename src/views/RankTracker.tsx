@@ -2,7 +2,7 @@
 // SERP Tracker (the view key stays "ranktracker"; it was "Rank Tracker") — where does each tracked keyword rank, and is it moving?
 //
 // Three tabs (docs/PROMPT-SERP-TRACKER-REDESIGN.md), the open one kept on reload (useScreenTab). "Keywords" is the daily screen
-// (rank/TrackedPanel.tsx): three cards, one row per tracked keyword, a row opens the keyword's panel. "Compare around a date" is the
+// (rank/TrackedPanel.tsx): three cards, one row per tracked keyword, a row opens the keyword's panel. "Compare dates" is the
 // before/after comparison below, with the Search Console history it reads and a small control to pull more. "Tracking setup" is
 // one form for every paid switch of the page, with the monthly total before → after (rank/TrackingSetup.tsx).
 //
@@ -27,13 +27,21 @@ import { useAppState, useScreenTab } from "@/store/appState";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Field, Select } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { PhoneCards } from "@/components/ui/phone-cards";
+import { PositionBadge } from "@/components/PositionBadge";
+import { SearchInput } from "@/components/ui/toolbar";
 import { DataTable } from "@/components/DataTable";
 import { FillView } from "@/components/ViewContainer";
 import { Tabs } from "@/components/ui/tabs";
 import { Note } from "@/components/ui/note";
 import { StatCard, StatGrid } from "@/components/ui/stat-card";
 import { TableFrame } from "@/components/ui/table-frame";
-import { ROW_H } from "@/lib/ui/sizes";
+import { TABLE_MEDIA } from "@/lib/ui/sizes";
+import { fmtDate, fmtRange } from "@/lib/ui/format";
+import { useMediaQuery } from "@/lib/useMediaQuery";
 import { backfillRange, coverageFor, probeRetentionFloor } from "@/lib/rank/backfill";
 import {
   buildComparison,
@@ -45,7 +53,7 @@ import {
 } from "@/lib/rank/series";
 import { trackKeyword, untrackKeyword } from "@/lib/rank/roster";
 import { rosterKey } from "@/lib/rank/types";
-import { rankColumns } from "./rank/columns";
+import { DayCount, DeltaNum, DeltaPos, TrackStar, rankColumns } from "./rank/columns";
 import { TrackedPanel } from "./rank/TrackedPanel";
 import { TrackingSetup } from "./rank/TrackingSetup";
 import { useLiveGsc } from "@/lib/gsc/live";
@@ -115,6 +123,8 @@ function ComparePanel({ projectId }: { projectId: string }) {
   );
   const launch = launchTagged?.projectId === projectId ? launchTagged.launch : undefined;
 
+  const wide = useMediaQuery(TABLE_MEDIA);
+  const [cardSearch, setCardSearch] = React.useState("");
   const [pivot, setPivot] = React.useState("");
   const [windowLen, setWindowLen] = React.useState<number>(28);
   const [backfillDays, setBackfillDays] = React.useState<number>(365);
@@ -193,6 +203,8 @@ function ComparePanel({ projectId }: { projectId: string }) {
     () => (comparison?.rows ?? []).map((r) => ({ ...r, tracked: trackedKeys.has(rosterKey(r.query)) })),
     [comparison, trackedKeys],
   );
+  const cardQ = cardSearch.trim().toLowerCase();
+  const cardRows = cardQ ? rows.filter((r) => r.query.toLowerCase().includes(cardQ)) : rows;
   // How many days the after-window really spans. It is clipped at the pivot,
   // and past the newest stored day it runs backwards to nothing.
   const afterDays = after ? windowDays(after) : 0;
@@ -289,39 +301,31 @@ function ComparePanel({ projectId }: { projectId: string }) {
   return (
     <div className="flex min-w-0 flex-col gap-4">
       {/* ---- History: what is stored, and a small control to pull more ---- */}
-      <div className="rounded-lg border bg-card p-3">
+      <Card className="space-y-3 p-4">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <div className="min-w-[14rem] flex-1 text-sm">
-            <span className="font-medium">History:</span>{" "}
-            {hasData ? (
-              <span className="text-muted-foreground">
-                {coverage?.days} days stored · {fmtInt(coverage?.keywords)} keywords · {coverage?.firstDate} → {coverage?.lastDate}
-              </span>
-            ) : (
-              <span className="text-muted-foreground">
-                {liveStore ? "this browser's own copy is empty so far (the tracked keywords already have live data)" : "none stored yet: pull it from Search Console (free)"}
-              </span>
-            )}
+          <div className="min-w-[14rem] flex-1">
+            <div className="text-sm font-semibold">History stored here</div>
+            <p className="mt-0.5 text-sm text-muted-foreground">
+              {hasData
+                ? `${coverage?.days} days stored · ${fmtInt(coverage?.keywords)} keywords · ${fmtRange(coverage?.firstDate, coverage?.lastDate)}`
+                : liveStore
+                  ? "This browser's own copy is empty so far (the tracked keywords already have live data)."
+                  : "None stored yet: pull it from Search Console (free)."}
+            </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <label htmlFor="rt-window" className="sr-only">
               Pull history for
             </label>
-            <select
-              id="rt-window"
-              value={backfillDays}
-              disabled={busy}
-              onChange={(e) => setBackfillDays(Number(e.target.value))}
-              className="h-8 rounded-md border bg-background px-2 text-xs"
-            >
+            <Select id="rt-window" size="sm" value={backfillDays} disabled={busy} onChange={(e) => setBackfillDays(Number(e.target.value))}>
               {BACKFILL_CHOICES.map((c) => (
                 <option key={c.label} value={c.days}>
                   {c.label}
                 </option>
               ))}
-            </select>
+            </Select>
             <Button size="sm" variant="outline" onClick={() => void runBackfill()} disabled={busy}>
-              {busyHere ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+              {busyHere ? <Loader2 className="animate-spin" /> : <Download />}
               {busyHere ? "Pulling…" : hasData ? "Pull more" : "Pull history"}
             </Button>
             {busyHere && (
@@ -331,9 +335,9 @@ function ComparePanel({ projectId }: { projectId: string }) {
             )}
           </div>
         </div>
-        {busy && !busyHere && <p className="mt-2 text-xs text-muted-foreground">A pull for another client is still running: this one can start when it finishes.</p>}
+        {busy && !busyHere && <p className="text-xs text-muted-foreground">A pull for another client is still running: this one can start when it finishes.</p>}
         {progressHere && (
-          <div className="mt-2">
+          <div>
             <div className="mb-1 text-xs text-muted-foreground">{progressHere.msg}</div>
             <Tip
               role="progressbar"
@@ -349,17 +353,17 @@ function ComparePanel({ projectId }: { projectId: string }) {
           </div>
         )}
         {errorHere && (
-          <p className="mt-2 flex items-start gap-1.5 text-xs text-red-600">
-            <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" /> {errorHere}
-          </p>
+          <Note tone="bad">
+            Search Console didn&apos;t give the history back, so nothing new was stored. Try again in a minute. <span className="text-xs">({errorHere})</span>
+          </Note>
         )}
-        <details className="mt-2 text-xs text-muted-foreground">
+        <details className="text-xs text-muted-foreground">
           <summary className="cursor-pointer select-none">How the history works</summary>
           <p className="mt-1">
             Search Console keeps a rolling window: the oldest day available today is gone tomorrow. Oldest days are fetched first, so stopping early still banks the part that expires. Running it again corrects existing days rather than duplicating them. The comparison below uses this browser's own copy of the history; the Keywords tab reads the server's store.
           </p>
         </details>
-      </div>
+      </Card>
 
       {!hasData ? (
         <EmptyState
@@ -374,59 +378,48 @@ function ComparePanel({ projectId }: { projectId: string }) {
       ) : (
         <>
           {/* ---- Pivot / comparison controls ---- */}
-          <div className="flex flex-wrap items-end gap-3 rounded-lg border bg-card p-4">
-            <div className="flex flex-col gap-1">
-              <label htmlFor="rt-pivot" className="text-xs font-medium text-muted-foreground">
-                Compare either side of
-              </label>
+          <Card className="p-4">
+            <div className="flex flex-wrap items-end gap-3">
               {/* Capped at the newest stored day, not today: Search Console runs
                   two or three days behind, and a pivot inside that gap left an
                   after-window with nothing in it — read as every keyword lost. */}
-              <input
-                id="rt-pivot"
-                type="date"
-                value={pivot}
-                min={coverage?.firstDate ?? undefined}
-                max={coverage?.lastDate ?? todayIso()}
-                onChange={(e) => setPivot(e.target.value)}
-                className="h-9 rounded-md border bg-background px-2 text-sm"
-              />
+              <Field label="Compare either side of" htmlFor="rt-pivot">
+                <Input
+                  id="rt-pivot"
+                  type="date"
+                  value={pivot}
+                  min={coverage?.firstDate ?? undefined}
+                  max={coverage?.lastDate ?? todayIso()}
+                  onChange={(e) => setPivot(e.target.value)}
+                  className="sm:w-44"
+                />
+              </Field>
+              <Field label="Window length" htmlFor="rt-len">
+                <Select id="rt-len" value={windowLen} onChange={(e) => setWindowLen(Number(e.target.value))}>
+                  {WINDOW_CHOICES.map((d) => (
+                    <option key={d} value={d}>
+                      {d} days
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              {pivot && launch?.date !== pivot && (
+                <Button variant="outline" onClick={() => void saveLaunch()}>
+                  Save as relaunch date
+                </Button>
+              )}
+              {before && after && (
+                <div className="flex flex-col gap-0.5 text-xs text-muted-foreground">
+                  <span>
+                    Before <span className="font-medium tabular-nums text-foreground">{fmtRange(before.start, before.end)}</span>
+                  </span>
+                  <span>
+                    After <span className="font-medium tabular-nums text-foreground">{fmtRange(after.start, after.end)}</span>
+                  </span>
+                </div>
+              )}
             </div>
-            <div className="flex flex-col gap-1">
-              <label htmlFor="rt-len" className="text-xs font-medium text-muted-foreground">
-                Window length
-              </label>
-              <select
-                id="rt-len"
-                value={windowLen}
-                onChange={(e) => setWindowLen(Number(e.target.value))}
-                className="h-9 rounded-md border bg-background px-2 text-sm"
-              >
-                {WINDOW_CHOICES.map((d) => (
-                  <option key={d} value={d}>
-                    {d} days
-                  </option>
-                ))}
-              </select>
-            </div>
-            {pivot && launch?.date !== pivot && (
-              <Button variant="outline" onClick={() => void saveLaunch()}>
-                Save as relaunch date
-              </Button>
-            )}
-            {before && after && (
-              <div className="flex flex-col gap-0.5 text-xs text-muted-foreground">
-                <span>
-                  Before <span className="font-medium tabular-nums text-foreground">{before.start}</span> →{" "}
-                  <span className="font-medium tabular-nums text-foreground">{before.end}</span>
-                </span>
-                <span>
-                  After <span className="font-medium tabular-nums text-foreground">{after.start}</span> →{" "}
-                  <span className="font-medium tabular-nums text-foreground">{after.end}</span>
-                </span>
-              </div>
-            )}
-          </div>
+          </Card>
 
           {!pivot ? (
             <EmptyState
@@ -440,7 +433,7 @@ function ComparePanel({ projectId }: { projectId: string }) {
             <EmptyState
               icon={CalendarClock}
               title="No stored days after this date yet"
-              description={`The newest day held is ${coverage?.lastDate ?? "unknown"}. Search Console runs two or three days behind — pick an earlier date, or update the history once more days are available.`}
+              description={`The newest day held is ${coverage?.lastDate ? fmtDate(coverage.lastDate) : "unknown"}. Search Console runs two or three days behind — pick an earlier date, or update the history once more days are available.`}
             />
           ) : (
             <>
@@ -481,24 +474,66 @@ function ComparePanel({ projectId }: { projectId: string }) {
 
               {(overlapsAnomaly(before!) || overlapsAnomaly(after!)) && (
                 <Note tone="warning">
-                  <TriangleAlert className="mr-2 inline h-4 w-4 align-text-bottom" aria-hidden />A window here overlaps {ANOMALY.start} – {ANOMALY.end}, when Google&apos;s own logging error
+                  <TriangleAlert className="mr-2 inline h-4 w-4 align-text-bottom" aria-hidden />A window here overlaps {fmtRange(ANOMALY.start, ANOMALY.end)}, when Google&apos;s own logging error
                   affected impressions, CTR and <strong>average position</strong>. Clicks were not affected. Lead with clicks if you are showing this to a client,
                   and say the position figures sit in that window.
                 </Note>
               )}
 
-              <TableFrame rows={rows.length} density="compact">
-                <DataTable
-                  data={rows}
-                  columns={rankColumns(before ? windowDays(before) : windowLen, afterDays, (q, n) => void onToggleTrack(q, n))}
-                  getRowId={(r) => r.query}
-                  searchText={(r) => r.query}
-                  searchPlaceholder="Filter keywords…"
-                  exportName={`rank-${project.name}-${before!.start}-vs-${after!.start}`}
-                  totalCount={rows.length}
-                  rowHeight={ROW_H.compact}
-                />
-              </TableFrame>
+              {wide ? (
+                <TableFrame rows={rows.length} density="compact">
+                  <DataTable
+                    data={rows}
+                    columns={rankColumns(before ? windowDays(before) : windowLen, afterDays, (q, n) => void onToggleTrack(q, n))}
+                    getRowId={(r) => r.query}
+                    searchText={(r) => r.query}
+                    searchPlaceholder="Filter keywords…"
+                    exportName={`rank-${project.name}-${before!.start}-vs-${after!.start}`}
+                    totalCount={rows.length}
+                    density="compact"
+                  />
+                </TableFrame>
+              ) : (
+                <div className="space-y-2">
+                  <SearchInput value={cardSearch} onChange={setCardSearch} placeholder="Filter keywords…" label="Filter keywords" className="sm:max-w-none" />
+                  <PhoneCards
+                    rows={cardRows}
+                    getId={(r) => r.query}
+                    title={(r) => (
+                      <div className="flex min-w-0 items-center gap-1">
+                        <TrackStar query={r.query} tracked={r.tracked} onToggle={(q, n) => void onToggleTrack(q, n)} />
+                        <span className="min-w-0 truncate font-medium" title={r.query}>
+                          {r.query}
+                        </span>
+                      </div>
+                    )}
+                    stats={(r) => [
+                      {
+                        label: "Before",
+                        value: (
+                          <span className="inline-flex items-center gap-2">
+                            <PositionBadge position={r.beforePos} />
+                            <DayCount n={r.beforeDays} of={before ? windowDays(before) : windowLen} />
+                          </span>
+                        ),
+                      },
+                      {
+                        label: "After",
+                        value: (
+                          <span className="inline-flex items-center gap-2">
+                            <PositionBadge position={r.afterPos} />
+                            <DayCount n={r.afterDays} of={afterDays} />
+                          </span>
+                        ),
+                      },
+                      { label: "Position change", value: <DeltaPos value={r.deltaPos} /> },
+                      { label: "Click change", value: <DeltaNum value={r.deltaClicks} /> },
+                      { label: "Clicks", value: <span className="tabular-nums">{fmtInt(r.afterClicks)}</span> },
+                    ]}
+                    empty={cardSearch.trim() ? `No keyword matches “${cardSearch}”.` : "No keywords in these windows."}
+                  />
+                </div>
+              )}
             </>
           )}
         </>
@@ -516,7 +551,7 @@ function sumBy<T>(rows: T[], f: (r: T) => number): number {
 type Tab = "keywords" | "compare" | "setup";
 const TABS: { id: Tab; label: string }[] = [
   { id: "keywords", label: "Keywords" },
-  { id: "compare", label: "Compare around a date" },
+  { id: "compare", label: "Compare dates" },
   { id: "setup", label: "Tracking setup" },
 ];
 
@@ -539,10 +574,10 @@ export function RankTracker() {
   }
   return (
     <FillView>
-      <PageHeader title="SERP Tracker" subtitle="Where each keyword you track ranks on Google and in the map pack, and whether it is moving." />
+      <PageHeader title="SERP Tracker" subtitle="Where each keyword you track ranks on Google and Google Maps, and whether it is moving." />
       <Tabs label="SERP Tracker" tabs={TABS} value={tab} onChange={setTab} />
       <div hidden={tab !== "keywords"} className="min-w-0">
-        <TrackedPanel projectId={projectId} onOpenSetup={() => setTab("setup")} />
+        <TrackedPanel projectId={projectId} onOpenSetup={() => setTab("setup")} onOpenCompare={() => setTab("compare")} />
       </div>
       {(tab === "compare" || opened.has("compare")) && (
         <div hidden={tab !== "compare"} className="min-w-0">

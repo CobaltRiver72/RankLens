@@ -18,7 +18,21 @@ import { RANGE_PRESETS, rangeForDays, ensureRangeSnapshot, todayIso } from "@/li
 import { isRangeId, rangeId, resolveRange, syncClient, useLiveGsc } from "@/lib/gsc/live";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { Field } from "@/components/ui/field";
+import { Note } from "@/components/ui/note";
 import { cn } from "@/lib/utils";
+import { fmtDate, fmtRange } from "@/lib/ui/format";
+
+/** "1 Sep – 28 Sep 2026"; one day alone reads "28 Sep 2026". */
+function rangeWords(start: string, end: string): string {
+  return start === end ? fmtDate(end) : fmtRange(start, end);
+}
+
+/** The phone's short form: no year ("2 Sep – 29 Sep"). The full range is in the menu. */
+function shortRange(start: string, end: string): string {
+  const day = (d: string) => fmtDate(d).slice(0, -5);
+  return start === end ? day(end) : `${day(start)} – ${day(end)}`;
+}
 
 export function DateRangePicker() {
   const { projectId, activeSnapshotId, setActiveSnapshotId } = useAppState();
@@ -79,7 +93,8 @@ export function DateRangePicker() {
       if (currentProject.current !== forProject) return;
       select(rangeId(forProject, { kind: "last", days: 28 }));
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      console.error("[ranklens] Search Console sync failed:", e);
+      setError("The sync did not finish. Try again in a minute.");
     } finally {
       setBusy(false);
       setMsg("");
@@ -94,7 +109,7 @@ export function DateRangePicker() {
     if (!project || !siteUrl) return;
     setBusy(true);
     setError("");
-    setMsg("Loading GSC data…");
+    setMsg("Loading Search Console data…");
     try {
       const id = await ensureRangeSnapshot(project, siteUrl, startDate, endDate, (_p, m) => setMsg(m));
       // Switched client while the range loaded: the snapshot is saved for the
@@ -103,7 +118,8 @@ export function DateRangePicker() {
       setActiveSnapshotId(id);
       setOpen(false);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      console.error("[ranklens] Search Console range failed:", e);
+      setError("Could not load that range. Try again in a minute.");
     } finally {
       setBusy(false);
       setMsg("");
@@ -112,9 +128,16 @@ export function DateRangePicker() {
 
   const label =
     activeRange?.spec.kind === "all"
-      ? `All history · ${activeRange.start} → ${activeRange.end}`
+      ? `All history · ${rangeWords(activeRange.start, activeRange.end)}`
       : active?.rangeStart && active?.rangeEnd
-        ? `${active.rangeStart} → ${active.rangeEnd}`
+        ? rangeWords(active.rangeStart, active.rangeEnd)
+        : "Pick a date range";
+  // The phone's label: no year, and "All history" alone.
+  const shortLabel =
+    activeRange?.spec.kind === "all"
+      ? "All history"
+      : active?.rangeStart && active?.rangeEnd
+        ? shortRange(active.rangeStart, active.rangeEnd)
         : "Pick a date range";
   // Counted inclusively, as rangeForDays() builds them: a 7-day preset runs
   // from 6 days ago through today. Counting the gap instead left every preset
@@ -127,23 +150,21 @@ export function DateRangePicker() {
         {/* Tighter on a phone, chevron dropped: at 189px it pushed the top
             bar's Import button off a 375px screen once the header gained the
             Claude activity icon. The calendar still says what this is. */}
-        <button
-          className="flex h-9 shrink-0 items-center gap-1.5 rounded-lg border bg-card px-2.5 text-sm shadow-sm transition-colors hover:bg-accent disabled:opacity-60 sm:gap-2 sm:px-3"
+        <Button
+          variant="outline"
+          className="shrink-0 gap-1.5 px-2.5 font-normal sm:gap-2 sm:px-3"
           disabled={busy}
-          title="Choose the date range for Keywords & Pages (queries Google Search Console)"
+          title="Choose the date range for Search Console keywords and Pages"
+          aria-label={`Date range: ${label}`}
         >
-          {busy ? (
-            <Loader2 className="h-4 w-4 shrink-0 animate-spin text-primary" />
-          ) : (
-            <Calendar className="h-4 w-4 shrink-0 text-muted-foreground" />
-          )}
-          {/* On a phone the year goes (09-02 → 09-29) and the text is smaller:
+          {busy ? <Loader2 className="animate-spin text-primary" /> : <Calendar className="text-muted-foreground" />}
+          {/* On a phone the year goes ("2 Sep – 29 Sep") and the text is smaller:
               the "vs previous period" button beside it pushed Import 19px
               off a 375px screen again. The full range is in the menu. */}
-          <span className="max-w-[5.5rem] truncate text-xs sm:hidden">{busy ? msg || "Loading…" : label.replace(/\b\d{4}-(?=\d{2}-\d{2})/g, "")}</span>
+          <span className="max-w-[5.5rem] truncate text-xs sm:hidden">{busy ? msg || "Loading…" : shortLabel}</span>
           <span className="hidden max-w-[22rem] truncate sm:inline">{busy ? msg || "Loading…" : label}</span>
-          <ChevronsUpDown className="hidden h-4 w-4 text-muted-foreground sm:block" />
-        </button>
+          <ChevronsUpDown className="hidden text-muted-foreground sm:block" />
+        </Button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content
@@ -151,7 +172,7 @@ export function DateRangePicker() {
           sideOffset={6}
           className="z-50 w-72 rounded-lg border bg-popover p-1 text-popover-foreground shadow-md"
         >
-          <div className="px-2 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+          <div className="px-2 py-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
             Date range
           </div>
           {RANGE_PRESETS.map((p) => {
@@ -178,15 +199,15 @@ export function DateRangePicker() {
                 <span className="flex min-w-0 flex-col">
                   <span>{p.label}</span>
                   {p.showDates ? (
-                    <span className="text-[10px] tabular-nums text-muted-foreground">
+                    <span className="text-[11px] tabular-nums text-muted-foreground">
                       {(() => {
                         const r = rangeForDays(p.days);
-                        return r.startDate === r.endDate ? r.endDate : `${r.startDate} → ${r.endDate}`;
+                        return rangeWords(r.startDate, r.endDate);
                       })()}
                     </span>
                   ) : null}
                 </span>
-                {isActive && <Check className="h-3.5 w-3.5 shrink-0 text-primary" />}
+                {isActive && <Check className="h-4 w-4 shrink-0 text-primary" />}
               </DropdownMenu.Item>
             );
           })}
@@ -204,48 +225,56 @@ export function DateRangePicker() {
             >
               <span className="flex min-w-0 flex-col">
                 <span>All stored history</span>
-                {firstDay && <span className="text-[10px] tabular-nums text-muted-foreground">since {firstDay}</span>}
+                {firstDay && <span className="text-[11px] tabular-nums text-muted-foreground">since {fmtDate(firstDay)}</span>}
               </span>
-              {activeRange?.spec.kind === "all" && <Check className="h-3.5 w-3.5 shrink-0 text-primary" />}
+              {activeRange?.spec.kind === "all" && <Check className="h-4 w-4 shrink-0 text-primary" />}
             </DropdownMenu.Item>
           )}
 
-          <p className="px-2 pb-1 text-[10px] leading-snug text-muted-foreground">
+          <p className="px-2 pb-1 text-xs leading-snug text-muted-foreground">
             Every window ends today. Google is still filling today in, so the
             newest day can rise after a later sync.
           </p>
 
           {neverSynced && (
-            <div className="mx-2 mb-1 rounded-md border border-amber-200 bg-amber-50 p-2 text-[11px] text-amber-800">
+            <Note
+              tone="warning"
+              className="mx-2 mb-1"
+              actions={
+                <Button size="sm" variant="outline" disabled={busy} onClick={() => void syncNow()}>
+                  Sync 16 months
+                </Button>
+              }
+            >
               This client&apos;s Search Console data isn&apos;t synced yet.
-              <Button size="sm" className="mt-1.5 w-full" disabled={busy} onClick={() => void syncNow()}>
-                Sync 16 months
-              </Button>
-            </div>
+            </Note>
           )}
 
           <DropdownMenu.Separator className="my-1 h-px bg-border" />
           <div className="px-2 py-1.5">
-            <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+            <div className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
               Custom range
             </div>
-            <div className="flex items-center gap-1.5">
-              <Input
-                type="date"
-                value={customStart}
-                min={live ? (firstDay ?? undefined) : undefined}
-                max={customEnd || todayIso()}
-                onChange={(e) => setCustomStart(e.target.value)}
-                className="h-8 text-xs"
-              />
-              <span className="text-muted-foreground">→</span>
-              <Input
-                type="date"
-                value={customEnd}
-                max={todayIso()}
-                onChange={(e) => setCustomEnd(e.target.value)}
-                className="h-8 text-xs"
-              />
+            <div className="grid grid-cols-2 gap-2">
+              <Field label="From">
+                <Input
+                  type="date"
+                  value={customStart}
+                  min={live ? (firstDay ?? undefined) : undefined}
+                  max={customEnd || todayIso()}
+                  onChange={(e) => setCustomStart(e.target.value)}
+                  className="px-2"
+                />
+              </Field>
+              <Field label="To">
+                <Input
+                  type="date"
+                  value={customEnd}
+                  max={todayIso()}
+                  onChange={(e) => setCustomEnd(e.target.value)}
+                  className="px-2"
+                />
+              </Field>
             </div>
             <Button
               size="sm"
@@ -257,11 +286,15 @@ export function DateRangePicker() {
             </Button>
           </div>
 
-          {error && <p className="px-2 py-1.5 text-xs text-destructive">{error}</p>}
-          <p className="px-2 pb-1 pt-0.5 text-[11px] leading-tight text-muted-foreground">
+          {error && (
+            <Note tone="bad" className="mx-2 my-1">
+              {error}
+            </Note>
+          )}
+          <p className="px-2 pb-1 pt-0.5 text-xs leading-tight text-muted-foreground">
             {live
-              ? `Summed from the days stored on the server${firstDay ? ` (since ${firstDay})` : ""}. Nothing is copied or saved.`
-              : "Queries Google Search Console. Ranges you've loaded before open instantly."}
+              ? `Summed from the days stored on the server${firstDay ? ` (since ${fmtDate(firstDay)})` : ""}. Nothing is copied or saved.`
+              : "Asks Search Console for the range. Ranges you've loaded before open instantly."}
           </p>
         </DropdownMenu.Content>
       </DropdownMenu.Portal>

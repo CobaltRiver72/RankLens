@@ -1,5 +1,5 @@
 import * as React from "react";
-import { X, MapPin, Sparkles } from "lucide-react";
+import { X, MapPin, Sparkles, Loader2 } from "lucide-react";
 import type { Project, LocalPlace } from "@/lib/db";
 import { effectiveLocalPlaces, setLocalPlaces } from "@/lib/local/localRules";
 import { suggestPlaces } from "@/lib/local/suggestPlaces";
@@ -12,19 +12,26 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { Chip } from "@/components/ui/chip";
+import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Note } from "@/components/ui/note";
 
 const SOURCE_LABEL: Record<LocalPlace["source"], string> = {
-  address: "address",
-  "city-page": "site page",
-  gbp: "GBP",
-  "tracked-keyword": "tracked keyword",
-  manual: "manual",
+  address: "Address",
+  "city-page": "Site page",
+  gbp: "Google Business Profile",
+  "tracked-keyword": "Tracked keyword",
+  manual: "Added by hand",
 };
 
+type Status = { tone: "info" | "good" | "bad"; text: string };
+
+const keyOf = (places: LocalPlace[]) => places.map((p) => `${p.name}|${p.region}`).join("\n");
+
 /**
- * The Local grid's curated place list (round-5 Local rebuild, Step 1) —
- * distinct from EnrichmentRulesDialog's plain "Service-area cities" tag list:
+ * The Map grid's curated place list (round-5 Local rebuild, Step 1) —
+ * distinct from EnrichmentRulesDialog's plain "Cities you serve" tag list:
  * each entry here carries a source and a region, and this list is what
  * matchPlace() trusts outright (src/lib/local/matchPlace.ts's rule c).
  */
@@ -41,17 +48,34 @@ export function LocalPlacesDialog({
   const [name, setName] = React.useState("");
   const [region, setRegion] = React.useState("");
   const [busy, setBusy] = React.useState(false);
-  const [status, setStatus] = React.useState("");
+  const [saving, setSaving] = React.useState(false);
+  const [status, setStatus] = React.useState<Status | null>(null);
+  // What the list held when the dialog opened: a close with changes asks first.
+  const [initial, setInitial] = React.useState<string | null>(null);
+  const [askDiscard, setAskDiscard] = React.useState(false);
+  const dirty = open && initial !== null && keyOf(places) !== initial;
 
   React.useEffect(() => {
     if (open && project) {
-      setPlaces(effectiveLocalPlaces(project));
+      const list = effectiveLocalPlaces(project);
+      setPlaces(list);
+      setInitial(keyOf(list));
       setName("");
       setRegion("");
-      setStatus("");
+      setStatus(null);
+      setAskDiscard(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, project?.id]);
+
+  /** Every way of closing (Cancel, the X, a click outside) comes through here: a dialog with edits asks first. */
+  function requestOpenChange(v: boolean) {
+    if (!v && dirty && !busy) {
+      setAskDiscard(true);
+      return;
+    }
+    onOpenChange(v);
+  }
 
   function addManual() {
     const n = name.trim();
@@ -70,13 +94,18 @@ export function LocalPlacesDialog({
   async function suggest() {
     if (!project) return;
     setBusy(true);
-    setStatus("Looking at the address and site pages…");
+    setStatus({ tone: "info", text: "Looking at the address and site pages…" });
     try {
       const found = await suggestPlaces(project.id, places);
       setPlaces([...places, ...found]);
-      setStatus(found.length ? `Added ${found.length} place${found.length === 1 ? "" : "s"}.` : "Nothing new found.");
+      setStatus(
+        found.length
+          ? { tone: "good", text: `Added ${found.length} place${found.length === 1 ? "" : "s"}.` }
+          : { tone: "info", text: "Nothing new found." },
+      );
     } catch (e) {
-      setStatus(`Could not suggest places: ${e instanceof Error ? e.message : String(e)}`);
+      console.error("[ranklens] place suggestions failed:", e);
+      setStatus({ tone: "bad", text: "Could not look for places. Try again." });
     } finally {
       setBusy(false);
     }
@@ -85,75 +114,106 @@ export function LocalPlacesDialog({
   async function save() {
     if (!project) return;
     setBusy(true);
+    setSaving(true);
+    setStatus(null);
     try {
       await setLocalPlaces(project.id, places);
       onOpenChange(false);
     } catch (e) {
-      setStatus(`Not saved: ${e instanceof Error ? e.message : String(e)}`);
+      console.error("[ranklens] places save failed:", e);
+      setStatus({ tone: "bad", text: "The places were not saved. Try again." });
     } finally {
       setBusy(false);
+      setSaving(false);
     }
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={requestOpenChange}>
       <DialogContent className="max-w-xl">
         <DialogHeader>
           <div className="flex items-center gap-2">
             <MapPin className="h-5 w-5 text-primary" />
-            <DialogTitle>Local grid places</DialogTitle>
+            <DialogTitle>Map grid places</DialogTitle>
           </div>
           <DialogDescription>
-            The client's actual service area — Local's place matching trusts this list outright, no state needed.
-            "Outside service area" cells in the grid are places found in search data that aren't on this list yet.
+            The places this client serves. The Map grid trusts this list as it is, so no state is needed. Places found in
+            searches that are not on it show as &ldquo;outside area&rdquo;.
           </DialogDescription>
         </DialogHeader>
 
-        <div className="mt-4 space-y-3">
-          <div className="max-h-64 space-y-1 overflow-y-auto rounded-md border p-2">
-            {places.length === 0 && <p className="px-1 py-2 text-center text-xs text-muted-foreground">No places yet.</p>}
+        <div className="space-y-3">
+          <div className="divide-y rounded-lg border">
+            {places.length === 0 && <p className="px-3 py-3 text-center text-xs text-muted-foreground">No places yet.</p>}
             {places.map((p) => (
-              <div key={`${p.name}|${p.region}`} className="flex items-center justify-between gap-2 rounded px-1.5 py-1 text-sm hover:bg-accent/50">
-                <span className="min-w-0 truncate">
+              <div key={`${p.name}|${p.region}`} className="flex h-11 items-center justify-between gap-2 pl-3 pr-1 text-sm">
+                <span className="min-w-0 truncate" title={p.region ? `${p.name}, ${p.region}` : p.name}>
                   {p.name}
                   {p.region && <span className="text-muted-foreground">, {p.region}</span>}
                 </span>
-                <span className="flex shrink-0 items-center gap-2">
-                  <span className="rounded-full bg-secondary px-2 py-0.5 text-[10px] text-muted-foreground">{SOURCE_LABEL[p.source]}</span>
-                  <button onClick={() => remove(p)} className="text-muted-foreground hover:text-destructive">
-                    <X className="h-3.5 w-3.5" />
-                  </button>
+                <span className="flex shrink-0 items-center gap-1">
+                  <Chip>{SOURCE_LABEL[p.source]}</Chip>
+                  <Button type="button" variant="ghost" size="icon" onClick={() => remove(p)} aria-label={`Remove ${p.name}`} title={`Remove ${p.name}`}>
+                    <X />
+                  </Button>
                 </span>
               </div>
             ))}
           </div>
 
-          <div className="flex items-center gap-2">
-            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Place name, e.g. Estero" className="flex-1" />
-            <Input
-              value={region}
-              onChange={(e) => setRegion(e.target.value)}
-              placeholder="FL"
-              maxLength={2}
-              className="w-16"
-            />
+          <div className="flex items-end gap-2">
+            <Field label="Place name" className="flex-1">
+              <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Estero" />
+            </Field>
+            <Field label="State" className="w-20">
+              <Input value={region} onChange={(e) => setRegion(e.target.value)} placeholder="FL" maxLength={2} />
+            </Field>
             <Button type="button" variant="outline" onClick={addManual} disabled={!name.trim()}>
               Add
             </Button>
           </div>
 
-          <Button type="button" variant="outline" onClick={suggest} disabled={busy || !project} className="gap-1.5">
-            <Sparkles className="h-3.5 w-3.5" /> Suggest places from address &amp; site pages
+          <Button type="button" variant="outline" onClick={suggest} disabled={busy || !project}>
+            {busy ? <Loader2 className="animate-spin" aria-hidden /> : <Sparkles />} Suggest from address and site pages
           </Button>
         </div>
 
-        <DialogFooter className="mt-6 items-center">
-          {status && <span className="mr-auto text-xs text-muted-foreground">{status}</span>}
-          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={busy}>
+        {status && <Note tone={status.tone}>{status.text}</Note>}
+        {askDiscard && (
+          <Note
+            tone="warning"
+            actions={
+              <>
+                <Button type="button" size="sm" variant="ghost" onClick={() => setAskDiscard(false)}>
+                  Keep editing
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="destructive"
+                  onClick={() => {
+                    setAskDiscard(false);
+                    onOpenChange(false);
+                  }}
+                >
+                  Discard changes
+                </Button>
+              </>
+            }
+          >
+            You have unsaved changes.
+          </Note>
+        )}
+
+        {/* The Save bar stays at the foot of the dialog while a long list scrolls (docs/DESIGN-SYSTEM.md §2.4). */}
+        <DialogFooter className="sticky bottom-0 -mx-4 -mb-4 items-center border-t bg-card p-3 sm:-mx-6 sm:-mb-6">
+          {dirty && <span className="mr-auto text-xs text-muted-foreground">Unsaved changes</span>}
+          <Button variant="ghost" onClick={() => requestOpenChange(false)} disabled={busy}>
             Cancel
           </Button>
           <Button onClick={save} disabled={busy}>
-            {busy ? "Working…" : "Save"}
+            {saving && <Loader2 className="animate-spin" aria-hidden />}
+            Save
           </Button>
         </DialogFooter>
       </DialogContent>

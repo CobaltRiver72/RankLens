@@ -1,5 +1,8 @@
 import * as React from "react";
 import { TriangleAlert } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Note } from "@/components/ui/note";
 
 /**
  * Keeps one broken view from taking the whole app down.
@@ -10,19 +13,22 @@ import { TriangleAlert } from "lucide-react";
  * from, a total blackout is a far worse failure than a broken panel, and React
  * gives no default recovery: an uncaught render error unmounts the whole tree.
  *
- * Deliberately NOT a retry button. A render error is almost always deterministic,
- * so "try again" mostly re-crashes and teaches the operator the app is flaky.
- * Switching views remounts this boundary with a fresh key, which is the recovery
- * that actually works.
+ * Deliberately NOT a "try again" that re-renders the same view. A render error is
+ * almost always deterministic, so that mostly re-crashes and teaches the operator
+ * the app is flaky. Switching views remounts this boundary with a fresh key, which
+ * is the recovery that actually works. "Reload" is a whole-page reload, not a retry.
  *
  * The one error a reload DOES fix is a missing code chunk. A deploy replaces the
  * built files, so a tab opened before it asks for chunks that no longer exist,
  * and the lazy view (or the command bar, or the drawer) fails to load. That case
  * says what happened and offers the reload.
+ *
+ * What the operator sees is a plain sentence (docs/DESIGN-SYSTEM.md §9: never a stack on screen). The error's own words and stack are
+ * one click away on "Copy details", for pasting to whoever fixes it.
  */
 interface Props {
   children: React.ReactNode;
-  /** A small floating notice instead of the full-panel one — for the drawer and the command bar. */
+  /** A small dialog instead of the full-panel note — for the drawer and the command bar, which have no page to draw in. */
   compact?: boolean;
   /** Called by the compact notice's Close; it should unmount or retarget whatever crashed. */
   onReset?: () => void;
@@ -36,6 +42,31 @@ interface State {
 
 const MISSING_CHUNK =
   /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|Unable to preload CSS|ChunkLoadError/i;
+
+/** Puts the error's message and stack on the clipboard, so it can be pasted into a message to whoever fixes it. */
+function CopyDetails({ error }: { error: Error }) {
+  const [state, setState] = React.useState<"idle" | "copied" | "failed">("idle");
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      onClick={() => {
+        const text = `${error.name}: ${error.message}\n${error.stack ?? ""}`;
+        try {
+          void navigator.clipboard.writeText(text).then(
+            () => setState("copied"),
+            () => setState("failed"),
+          );
+        } catch {
+          setState("failed"); // no clipboard in this browser context
+        }
+      }}
+    >
+      {state === "copied" ? "Copied" : state === "failed" ? "Could not copy" : "Copy details"}
+    </Button>
+  );
+}
 
 export class ViewErrorBoundary extends React.Component<Props, State> {
   state: State = { error: null };
@@ -59,68 +90,60 @@ export class ViewErrorBoundary extends React.Component<Props, State> {
     if (!error) return this.props.children;
     const updated = MISSING_CHUNK.test(error.message);
     const reload = (
-      <button
-        type="button"
-        onClick={() => window.location.reload()}
-        className="rounded-md border bg-background px-2.5 py-1 text-xs font-medium hover:bg-accent"
-      >
+      <Button type="button" variant={updated ? "default" : "outline"} size="sm" onClick={() => window.location.reload()}>
         Reload
-      </button>
+      </Button>
     );
 
     if (this.props.compact) {
+      const close = () => {
+        this.props.onReset?.();
+        this.setState({ error: null });
+      };
       return (
-        <div
-          role="alert"
-          className="fixed bottom-4 right-4 z-50 flex max-w-sm items-start gap-2 rounded-lg border bg-card p-3 text-sm shadow-lg"
-        >
-          <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
-          <div className="min-w-0">
-            <p className="font-medium">{updated ? "RankLens was updated since this tab opened." : "This panel hit an error."}</p>
-            <p className="mt-0.5 break-words text-xs text-muted-foreground">
-              {updated ? "Reload to get the new version." : error.message}
-            </p>
-            <div className="mt-2 flex gap-2">
-              {updated && reload}
-              <button
-                type="button"
-                onClick={() => {
-                  this.props.onReset?.();
-                  this.setState({ error: null });
-                }}
-                className="rounded-md px-2.5 py-1 text-xs text-muted-foreground hover:bg-accent"
-              >
+        <Dialog open onOpenChange={(v) => !v && close()}>
+          <DialogContent role="alertdialog">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2 text-bad">
+                <TriangleAlert className="h-5 w-5 shrink-0" aria-hidden />
+                {updated ? "RankLens was updated since this tab opened" : "This panel hit an error"}
+              </DialogTitle>
+              <DialogDescription>
+                {updated ? "Reload to get the new version." : "The rest of the app still works. Nothing was saved or lost: this is a display problem, not a data one."}
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter className="flex-wrap">
+              {updated ? reload : <CopyDetails error={error} />}
+              <Button type="button" variant="ghost" size="sm" onClick={close}>
                 Close
-              </button>
-            </div>
-          </div>
-        </div>
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       );
     }
 
     return (
-      <div className="mx-auto flex h-full max-w-3xl flex-col items-start gap-3 p-6">
-        <div className="flex items-center gap-2 text-sm font-semibold text-red-600">
-          <TriangleAlert className="h-4 w-4" /> {updated ? "RankLens was updated since this tab opened" : "This screen hit an error"}
-        </div>
-        {updated ? (
-          <>
-            <p className="text-sm text-muted-foreground">
-              This screen&apos;s code is no longer on the server. Reload to get the new version.
-            </p>
-            {reload}
-          </>
-        ) : (
-          <>
-            <p className="text-sm text-muted-foreground">
-              The rest of the app still works — pick another view in the sidebar. Nothing was saved or lost; this is a
-              display error, not a data one.
-            </p>
-            <pre className="max-w-full overflow-x-auto rounded-lg border bg-muted/40 p-3 text-xs text-muted-foreground">
-              {error.message}
-            </pre>
-          </>
-        )}
+      <div className="mx-auto max-w-3xl p-4 sm:p-6">
+        <Note
+          tone="bad"
+          actions={
+            <>
+              {!updated && <CopyDetails error={error} />}
+              {reload}
+            </>
+          }
+        >
+          <p className="flex items-center gap-2 font-medium">
+            <TriangleAlert className="h-4 w-4 shrink-0" aria-hidden />
+            {updated ? "RankLens was updated since this tab opened" : "This screen hit an error"}
+          </p>
+          <p className="mt-1">
+            {updated
+              ? "This screen's code is no longer on the server. Reload to get the new version."
+              : "The rest of the app still works: pick another page in the sidebar. Nothing was saved or lost; this is a display problem, not a data one."}
+          </p>
+        </Note>
       </div>
     );
   }

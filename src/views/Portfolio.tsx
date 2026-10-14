@@ -18,14 +18,23 @@ import { db, type Project } from "@/lib/db";
 import { aiPortfolio, type AiPortfolioLine } from "@/lib/ai/client";
 import { useAppState } from "@/store/appState";
 import { DataTable, type ColumnMetaRL } from "@/components/DataTable";
-import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
-import { FillView } from "@/components/ViewContainer";
+import { ScrollView } from "@/components/ViewContainer";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Chip } from "@/components/ui/chip";
+import { Note } from "@/components/ui/note";
+import { PhoneCards } from "@/components/ui/phone-cards";
+import { StatCard, StatGrid } from "@/components/ui/stat-card";
+import { SearchInput } from "@/components/ui/toolbar";
+import { TableFrame } from "@/components/ui/table-frame";
 import { GscConnectionCheck } from "@/components/GscConnectionCheck";
 import { OrphanGscData } from "@/components/OrphanGscData";
 import { Progress } from "@/components/ui/progress";
-import { cn } from "@/lib/utils";
+import { useMediaQuery } from "@/lib/useMediaQuery";
+import { COL_W, TABLE_MEDIA } from "@/lib/ui/sizes";
+import { fmtRange } from "@/lib/ui/format";
+import { cn, fmtInt, fmtPos } from "@/lib/utils";
 
 interface Totals {
   clicks: number;
@@ -99,64 +108,74 @@ function delta(cur: number | null, prev: number | null): number | null {
 function Delta({ value }: { value: number | null }) {
   if (value === null) return <span className="text-muted-foreground">—</span>;
   const pct = Math.round(value * 100);
-  return <span className={cn("tabular-nums", pct > 0 && "text-emerald-600 dark:text-emerald-400", pct < 0 && "text-rose-600 dark:text-rose-400")}>{pct > 0 ? `+${pct}` : pct}%</span>;
+  return <span className={cn("tabular-nums", pct > 0 && "text-good", pct < 0 && "text-bad")}>{pct > 0 ? `+${pct}` : pct}%</span>;
 }
 
+/** The history column says only what is not the normal case: a client with its full history has nothing to report. */
 const HISTORY_LABEL: Record<HistoryState, string> = {
   complete: "Complete",
-  syncing: "Syncing now",
+  syncing: "Syncing",
   queued: "Queued",
-  error: "Error",
-  untracked: "Starting sync…",
+  error: "Google didn't answer",
+  untracked: "Starting sync",
   "no-property": "Not connected",
-  unregistered: "Not on the server yet",
+  unregistered: "Not on server yet",
 };
 
 function HistoryCell({ row }: { row: Row }) {
-  const tone =
-    row.history === "complete"
-      ? "text-emerald-700 dark:text-emerald-400"
-      : row.history === "error"
-        ? "text-rose-600 dark:text-rose-400"
-        : row.history === "syncing"
-          ? "text-sky-700 dark:text-sky-400"
-          : "text-muted-foreground";
+  if (row.history === "complete") {
+    return (
+      <span className="text-muted-foreground" title="The full history is stored">
+        —
+      </span>
+    );
+  }
+  const variant = row.history === "error" ? "bad" : row.history === "syncing" ? "info" : "neutral";
+  const togo = (row.history === "syncing" || row.history === "queued") && row.daysMissing ? ` · ${row.daysMissing} d` : "";
+  // The raw reason stays in the tooltip; the cell says it in words.
+  const title = row.error ?? (row.daysMissing ? `${row.daysMissing} days to go` : undefined);
   return (
-    <span className={cn("block truncate text-xs", tone)} title={row.error ?? (row.daysMissing ? `${row.daysMissing} days to go` : undefined)}>
-      {row.history === "syncing" && <Loader2 className="mr-1 inline h-3 w-3 animate-spin" />}
+    <Chip variant={variant} title={title}>
+      {row.history === "syncing" && <Loader2 className="h-3 w-3 animate-spin" aria-hidden />}
       {HISTORY_LABEL[row.history]}
-      {(row.history === "syncing" || row.history === "queued") && row.daysMissing ? ` · ${row.daysMissing}d to go` : ""}
-      {row.history === "error" && row.error ? ` · ${row.error.slice(0, 60)}` : ""}
-    </span>
+      {togo}
+    </Chip>
   );
 }
 
-const num = (v: number | null) => (v === null ? "—" : v.toLocaleString());
-
-/** A number with its change beside it, so one column carries both (the table used to need seven). */
+/** A number with its change under it, right-aligned with it, so one column carries both. */
 function ValueWithDelta({ value, prev }: { value: number | null; prev: number | null }) {
   return (
-    <span className="inline-flex items-baseline justify-end gap-2">
-      <span className="tabular-nums">{num(value)}</span>
-      <span className="w-11 text-right text-xs">
+    <div className="leading-tight">
+      <div className="tabular-nums">{fmtInt(value)}</div>
+      <div className="text-[11px]">
         <Delta value={delta(value, prev)} />
-      </span>
-    </span>
+      </div>
+    </div>
   );
 }
 
-/** AI visibility: "named in 7 of 9 answers" with the change since the cycle before, or why there is no number. */
+/** AI Visibility: "named in 7 of 9 answers" with the change since the cycle before, or why there is no number. */
 function AiCell({ line }: { line: AiPortfolioLine | null }) {
-  if (!line) return <span className="text-xs text-muted-foreground">—</span>;
-  if (!line.named.of) return <span className="text-xs text-muted-foreground">{line.on ? "no answers yet" : "off"}</span>;
+  if (!line) return <span className="text-muted-foreground">—</span>;
+  if (!line.named.of) return <span className="text-muted-foreground">{line.on ? "No answers yet" : "Off"}</span>;
+  const change = line.change != null && line.change !== 0 ? line.change : null;
   return (
-    <span className="inline-flex items-baseline gap-2 text-xs" title={`${line.named.hits} of ${line.named.of} answers in the newest cycle named the client${line.lost ? `; ${line.lost} prompt${line.lost === 1 ? "" : "s"} lost since the cycle before` : ""}`}>
-      <span className="tabular-nums">
+    <div
+      className="leading-tight"
+      title={`${line.named.hits} of ${line.named.of} answers in the newest cycle named the client${line.lost ? `; ${line.lost} prompt${line.lost === 1 ? "" : "s"} lost since the cycle before` : ""}`}
+    >
+      <div className="tabular-nums">
         {line.named.hits} of {line.named.of}
-      </span>
-      {line.change != null && line.change !== 0 && <span className={cn("tabular-nums", line.change > 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400")}>{line.change > 0 ? `▲${line.change}` : `▼${Math.abs(line.change)}`}</span>}
-      {line.lost > 0 && <span className="text-rose-600 dark:text-rose-400">{line.lost} lost</span>}
-    </span>
+      </div>
+      {(change !== null || line.lost > 0) && (
+        <div className="text-[11px] tabular-nums">
+          {change !== null && <span className={change > 0 ? "text-good" : "text-bad"}>{change > 0 ? `+${change}` : `−${Math.abs(change)}`}</span>}
+          {change !== null && line.lost > 0 && <span className="text-muted-foreground"> · </span>}
+          {line.lost > 0 && <span className="text-bad">{line.lost} lost</span>}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -164,7 +183,7 @@ const COLUMNS: ColumnDef<Row, unknown>[] = [
   {
     id: "client",
     header: "Client",
-    size: 190,
+    size: COL_W.primary,
     accessorFn: (r) => r.project.name,
     cell: ({ row }) => (
       <span className="block truncate font-medium" title={row.original.project.name}>
@@ -175,34 +194,41 @@ const COLUMNS: ColumnDef<Row, unknown>[] = [
   },
   {
     id: "clicks",
-    header: "Clicks · 28d",
-    size: 135,
+    header: "Clicks",
+    size: COL_W.number,
     accessorFn: (r) => r.clicks ?? -1,
     cell: ({ row }) => <ValueWithDelta value={row.original.clicks} prev={row.original.prevClicks} />,
-    meta: { label: "Clicks", align: "right" } satisfies ColumnMetaRL,
+    meta: { label: "Clicks, 28 days", align: "right" } satisfies ColumnMetaRL,
   },
   {
     id: "impressions",
-    header: "Impressions · 28d",
-    size: 150,
+    header: "Impressions",
+    size: COL_W.number,
     accessorFn: (r) => r.impressions ?? -1,
     cell: ({ row }) => <ValueWithDelta value={row.original.impressions} prev={row.original.prevImpressions} />,
-    meta: { label: "Impressions", align: "right" } satisfies ColumnMetaRL,
+    meta: { label: "Impressions, 28 days", align: "right" } satisfies ColumnMetaRL,
   },
-  { id: "position", header: "Position", size: 85, accessorFn: (r) => r.position ?? 999, cell: ({ row }) => <span className="tabular-nums">{row.original.position ? row.original.position.toFixed(1) : "—"}</span>, meta: { label: "Avg position", align: "right" } satisfies ColumnMetaRL },
+  {
+    id: "position",
+    header: "Position",
+    size: COL_W.number,
+    accessorFn: (r) => r.position ?? 999,
+    cell: ({ row }) => <span className="tabular-nums">{fmtPos(row.original.position)}</span>,
+    meta: { label: "Avg position", align: "right" } satisfies ColumnMetaRL,
+  },
   {
     id: "ai",
-    header: "AI visibility",
-    size: 150,
+    header: "AI Visibility",
+    size: COL_W.status,
     accessorFn: (r) => (r.ai?.named.of ? r.ai.named.hits / r.ai.named.of : -1),
     cell: ({ row }) => <AiCell line={row.original.ai} />,
-    meta: { label: "AI visibility (named in the newest AI answers)", align: "right" } satisfies ColumnMetaRL,
+    meta: { label: "AI Visibility (named in the newest AI answers)", align: "right" } satisfies ColumnMetaRL,
   },
-  { id: "history", header: "GSC history", size: 150, accessorFn: (r) => r.history, cell: ({ row }) => <HistoryCell row={row.original} />, meta: { label: "GSC history" } satisfies ColumnMetaRL },
-  // Off by default (the change shows beside each number); on, they sort by change, and they are always in the CSV.
-  { id: "clicksDelta", header: "Clicks change", size: 120, accessorFn: (r) => delta(r.clicks, r.prevClicks) ?? -Infinity, cell: ({ row }) => <Delta value={delta(row.original.clicks, row.original.prevClicks)} />, meta: { label: "Clicks change (sortable)", align: "right", defaultHidden: true, exportAlways: true } satisfies ColumnMetaRL },
-  { id: "imprDelta", header: "Impressions change", size: 140, accessorFn: (r) => delta(r.impressions, r.prevImpressions) ?? -Infinity, cell: ({ row }) => <Delta value={delta(row.original.impressions, row.original.prevImpressions)} />, meta: { label: "Impressions change (sortable)", align: "right", defaultHidden: true, exportAlways: true } satisfies ColumnMetaRL },
-  { id: "property", header: "Property", size: 260, accessorFn: (r) => r.property ?? "", cell: ({ row }) => <span className="text-xs text-muted-foreground">{row.original.property ?? "—"}</span>, meta: { label: "Property", defaultHidden: true } satisfies ColumnMetaRL },
+  { id: "history", header: "GSC history", size: COL_W.status, accessorFn: (r) => r.history, cell: ({ row }) => <HistoryCell row={row.original} />, meta: { label: "GSC history" } satisfies ColumnMetaRL },
+  // Off by default (the change shows under each number); on, they sort by change, and they are always in the CSV.
+  { id: "clicksDelta", header: "Clicks change", size: COL_W.status, accessorFn: (r) => delta(r.clicks, r.prevClicks) ?? -Infinity, cell: ({ row }) => <Delta value={delta(row.original.clicks, row.original.prevClicks)} />, meta: { label: "Clicks change (sortable)", align: "right", defaultHidden: true, exportAlways: true } satisfies ColumnMetaRL },
+  { id: "imprDelta", header: "Impressions change", size: COL_W.status, accessorFn: (r) => delta(r.impressions, r.prevImpressions) ?? -Infinity, cell: ({ row }) => <Delta value={delta(row.original.impressions, row.original.prevImpressions)} />, meta: { label: "Impressions change (sortable)", align: "right", defaultHidden: true, exportAlways: true } satisfies ColumnMetaRL },
+  { id: "property", header: "Property", size: COL_W.text, accessorFn: (r) => r.property ?? "", cell: ({ row }) => <span className="text-muted-foreground">{row.original.property ?? "—"}</span>, meta: { label: "Property", defaultHidden: true } satisfies ColumnMetaRL },
 ];
 
 /** /api/gsc/status, re-read every 5 s while the fetcher runs, every minute otherwise; paused while hidden. */
@@ -255,25 +281,27 @@ function HistoryCard({ status, onImports }: { status: GscStatus; onImports: () =
   const blocked = status.google && !status.google.connected ? status.google.reason : (status.fetcher?.blocked ?? null);
 
   return (
-    <div className="rounded-lg border bg-card p-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-[14rem] flex-1">
-          <div className="text-sm font-semibold">Search Console history</div>
-          <div className="mt-0.5 text-xs text-muted-foreground">
-            {b ? `${b.complete} of ${b.tracked} synced client${b.tracked === 1 ? "" : "s"} have their full 16 months` : "—"}. Every client you connect on Imports is kept synced in the background.
-          </div>
+    <Card className="space-y-3 p-4">
+      <div className="min-w-[14rem]">
+        <div className="text-sm font-semibold">Search Console history</div>
+        <div className="mt-0.5 text-xs text-muted-foreground">
+          {b ? `${b.complete} of ${b.tracked} synced client${b.tracked === 1 ? "" : "s"} have their full 16 months` : "—"}. Every client you connect on Imports is kept synced in the background.
         </div>
       </div>
       {blocked && (
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-800 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-200">
-          <span>{blocked}: nothing is syncing. Connect it on the Imports page.</span>
-          <Button size="sm" variant="outline" onClick={onImports}>
-            Open Imports
-          </Button>
-        </div>
+        <Note
+          tone="bad"
+          actions={
+            <Button size="sm" variant="outline" onClick={onImports}>
+              Open Imports
+            </Button>
+          }
+        >
+          {blocked}: nothing is syncing. Connect it on the Imports page.
+        </Note>
       )}
       {b && b.tracked > 0 && (
-        <div className="mt-3">
+        <div>
           <Progress value={pct} />
           <div className="mt-1 flex flex-wrap justify-between gap-2 text-xs text-muted-foreground">
             <span>{Math.round(pct)}% of tracked history stored</span>
@@ -289,7 +317,7 @@ function HistoryCard({ status, onImports }: { status: GscStatus; onImports: () =
           </div>
         </div>
       )}
-    </div>
+    </Card>
   );
 }
 
@@ -303,27 +331,28 @@ interface Alert {
   detail: string;
 }
 
-const SEVERITY_DOT: Record<Alert["severity"], string> = {
-  high: "bg-rose-600",
-  medium: "bg-amber-500",
-  low: "bg-muted-foreground",
-  good: "bg-emerald-600",
+const SEVERITY: Record<Exclude<Alert["severity"], "good">, { variant: "bad" | "warning" | "neutral"; word: string }> = {
+  high: { variant: "bad", word: "High" },
+  medium: { variant: "warning", word: "Medium" },
+  low: { variant: "neutral", word: "Low" },
 };
 
-/** What needs attention, from /api/gsc/alerts (server/gscAlerts.mjs): worst first, wins apart. */
-function AlertsPanel({ alerts, windows, onOpen }: { alerts: Alert[]; windows: { recent: { start: string; end: string } } | null; onOpen: (projectId: string) => void }) {
-  const [showAll, setShowAll] = React.useState(false);
-  const problems = alerts.filter((a) => a.severity !== "good");
-  const wins = alerts.filter((a) => a.severity === "good");
-  const shown = showAll ? problems : problems.slice(0, 8);
-  const Item = ({ a }: { a: Alert }) => (
+/** One alert: the severity in words (a win sits under its own heading, so it needs only a dot), then the client and what happened. */
+function AlertItem({ a, onOpen }: { a: Alert; onOpen: (projectId: string) => void }) {
+  return (
     <button
       type="button"
       disabled={!a.projectId}
       onClick={() => a.projectId && onOpen(a.projectId)}
       className="flex w-full min-w-0 items-start gap-2 rounded-md px-2 py-1.5 text-left hover:bg-accent disabled:hover:bg-transparent"
     >
-      <span className={cn("mt-1.5 h-2 w-2 shrink-0 rounded-full", SEVERITY_DOT[a.severity])} />
+      {a.severity === "good" ? (
+        <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-good" aria-hidden />
+      ) : (
+        <Chip variant={SEVERITY[a.severity].variant} className="mt-0.5">
+          {SEVERITY[a.severity].word}
+        </Chip>
+      )}
       <span className="min-w-0 flex-1">
         <span className="text-sm">
           <span className="font-medium">{a.name}</span> · {a.title}
@@ -334,18 +363,26 @@ function AlertsPanel({ alerts, windows, onOpen }: { alerts: Alert[]; windows: { 
       </span>
     </button>
   );
+}
+
+/** What needs attention, from /api/gsc/alerts (server/gscAlerts.mjs): worst first, wins apart. */
+function AlertsPanel({ alerts, windows, onOpen }: { alerts: Alert[]; windows: { recent: { start: string; end: string } } | null; onOpen: (projectId: string) => void }) {
+  const [showAll, setShowAll] = React.useState(false);
+  const problems = alerts.filter((a) => a.severity !== "good");
+  const wins = alerts.filter((a) => a.severity === "good");
+  const shown = showAll ? problems : problems.slice(0, 8);
   return (
-    <div className="rounded-lg border bg-card p-4">
+    <Card className="p-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <div className="text-sm font-semibold">Needs attention</div>
-        {windows && <div className="text-xs text-muted-foreground">Last week ({windows.recent.start} to {windows.recent.end}) against the four weeks before</div>}
+        {windows && <div className="text-xs text-muted-foreground">Last week, {fmtRange(windows.recent.start, windows.recent.end)}, against the four weeks before</div>}
       </div>
       {problems.length === 0 ? (
         <div className="mt-2 text-xs text-muted-foreground">Nothing worrying across the tracked clients.</div>
       ) : (
         <div className="mt-2 grid gap-0.5 lg:grid-cols-2">
           {shown.map((a, i) => (
-            <Item key={`${a.clientId}:${a.kind}:${i}`} a={a} />
+            <AlertItem key={`${a.clientId}:${a.kind}:${i}`} a={a} onOpen={onOpen} />
           ))}
         </div>
       )}
@@ -355,21 +392,23 @@ function AlertsPanel({ alerts, windows, onOpen }: { alerts: Alert[]; windows: { 
         </Button>
       )}
       {wins.length > 0 && (
-        <>
-          <div className="mt-3 text-xs font-semibold text-emerald-700 dark:text-emerald-400">Wins to tell the client</div>
+        <div className="mt-3 border-t pt-3">
+          <div className="text-xs font-semibold text-good">Wins to tell the client</div>
           <div className="mt-1 grid gap-0.5 lg:grid-cols-2">
             {wins.map((a, i) => (
-              <Item key={`${a.clientId}:${a.kind}:w${i}`} a={a} />
+              <AlertItem key={`${a.clientId}:${a.kind}:w${i}`} a={a} onOpen={onOpen} />
             ))}
           </div>
-        </>
+        </div>
       )}
-    </div>
+    </Card>
   );
 }
 
 export function Portfolio() {
   const { setProjectId, setView } = useAppState();
+  const wide = useMediaQuery(TABLE_MEDIA);
+  const [cardSearch, setCardSearch] = React.useState("");
   const projects = useLiveQuery(() => db.project.toArray(), []);
   const [status, statusError] = useGscStatus();
   const [fleet, setFleet] = React.useState<{ cur: FleetClient[]; prev: FleetClient[] } | null>(null);
@@ -478,11 +517,17 @@ export function Portfolio() {
   const up = rows.filter((r) => (delta(r.clicks, r.prevClicks) ?? 0) >= 0.1).length;
   const down = rows.filter((r) => (delta(r.clicks, r.prevClicks) ?? 0) <= -0.1).length;
   const { cur } = ranges();
+  const openClient = (r: Row) => {
+    setProjectId(r.project.id);
+    setView("today");
+  };
+  const needle = cardSearch.trim().toLowerCase();
+  const cardRows = needle ? rows.filter((r) => `${r.project.name} ${r.property ?? ""}`.toLowerCase().includes(needle)) : rows;
 
   return (
-    <FillView>
-      <PageHeader title="Portfolio" subtitle={`Every client's Search Console, ${cur.start} to ${cur.end} against the 28 days before. Open a client to see its details.`} />
-      {status && !status.available && <div className="rounded-lg border bg-card p-4 text-sm text-muted-foreground">The Search Console store isn't available on this server: {status.reason}</div>}
+    <ScrollView>
+      <PageHeader title="Portfolio" subtitle={`Search Console, ${fmtRange(cur.start, cur.end)} against the 28 days before.`} />
+      {status && !status.available && <Note tone="warning">The Search Console store isn't available on this server: {status.reason}</Note>}
       {status?.available && (
         <HistoryCard
           status={status}
@@ -509,45 +554,58 @@ export function Portfolio() {
           }}
         />
       )}
-      {(statusError || fleetError) && <div className="text-xs text-rose-600">{statusError ?? fleetError}</div>}
+      {(statusError || fleetError) && <Note tone="bad">Search Console didn't answer. Try again in a minute.</Note>}
       {fleet && (
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-          {[
-            { label: "Clicks · 28d", value: totals.clicks.toLocaleString(), d: delta(totals.clicks, totals.prevClicks) },
-            { label: "Impressions · 28d", value: totals.impressions.toLocaleString(), d: delta(totals.impressions, totals.prevImpressions) },
-            { label: "Clients up 10%+", value: String(up), d: null },
-            { label: "Clients down 10%+", value: String(down), d: null },
-          ].map((t) => (
-            <div key={t.label} className="rounded-lg border bg-card px-3 py-2">
-              <div className="text-xs text-muted-foreground">{t.label}</div>
-              <div className="flex items-baseline gap-2">
-                <span className="text-lg font-semibold tabular-nums">{t.value}</span>
-                {t.d !== null && <Delta value={t.d} />}
-              </div>
-            </div>
-          ))}
-        </div>
+        <StatGrid cols={4}>
+          <StatCard label="Clicks, 28 days" value={fmtInt(totals.clicks)} meta={<><Delta value={delta(totals.clicks, totals.prevClicks)} /> on the 28 before</>} />
+          <StatCard label="Impressions, 28 days" value={fmtInt(totals.impressions)} meta={<><Delta value={delta(totals.impressions, totals.prevImpressions)} /> on the 28 before</>} />
+          <StatCard label="Clients up 10% or more" value={String(up)} tone={up > 0 ? "good" : "neutral"} meta="Clicks against the 28 days before" />
+          <StatCard label="Clients down 10% or more" value={String(down)} tone={down > 0 ? "bad" : "neutral"} meta="Clicks against the 28 days before" />
+        </StatGrid>
       )}
-      {/* Its own height, most of a screen: squeezed into what the cards above
-          left over, it showed four rows. The page scrolls down to it. */}
-      <div className="h-[calc(100dvh-7rem)] min-h-[26rem] shrink-0">
-        {(projects ?? []).length === 0 ? (
-          <EmptyState icon={Briefcase} title="No clients yet" description="Clients appear here once they are added." />
-        ) : (
+      {!wide && rows.length > 0 ? (
+        <div className="space-y-3">
+          <SearchInput value={cardSearch} onChange={setCardSearch} placeholder="Search clients…" className="sm:max-w-none" />
+          <PhoneCards
+            rows={cardRows}
+            getId={(r) => r.project.id}
+            title={(r) => (
+              <span className="block truncate text-sm font-medium" title={r.project.name}>
+                {r.project.name}
+              </span>
+            )}
+            stats={(r) => [
+              { label: "Clicks, 28 days", value: <ValueWithDelta value={r.clicks} prev={r.prevClicks} /> },
+              { label: "Impressions, 28 days", value: <ValueWithDelta value={r.impressions} prev={r.prevImpressions} /> },
+              { label: "Position", value: <span className="tabular-nums">{fmtPos(r.position)}</span> },
+              { label: "AI Visibility", value: <AiCell line={r.ai} /> },
+              { label: "GSC history", value: <HistoryCell row={r} /> },
+            ]}
+            onOpen={openClient}
+            openLabel="Open client"
+            empty="No client matches."
+          />
+        </div>
+      ) : (
+        <TableFrame
+          rows={rows.length}
+          density="twoLine"
+          loading={!projects}
+          empty={{ icon: Briefcase, title: "No clients yet", description: "Clients appear here once they are added." }}
+        >
           <DataTable<Row>
             data={rows}
             columns={COLUMNS}
+            density="twoLine"
             getRowId={(r) => r.project.id}
             searchText={(r) => `${r.project.name} ${r.property ?? ""}`}
-            onRowClick={(r) => {
-              setProjectId(r.project.id);
-              setView("today");
-            }}
+            onRowClick={openClient}
             searchPlaceholder="Search clients…"
             exportName="ranklens-portfolio"
           />
-        )}
-      </div>
-    </FillView>
+        </TableFrame>
+      )}
+      {wide && rows.length > 0 && <p className="text-xs text-muted-foreground">Click a row to open the client.</p>}
+    </ScrollView>
   );
 }

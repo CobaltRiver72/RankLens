@@ -1,154 +1,255 @@
 // ---------------------------------------------------------------------------
-// SERP Explorer → History: the stored checks grouped by search (keyword + place + device), one line each with the newest position, the
-// map pack position, how it moved, a trend line, when it was last checked, how many checks there are and what they cost together.
-// A line opens to every check of that search; one check opens the snapshot (the detail sheet). "Check again" is the existing paid
-// CheckAgain (estimate first, second click to spend); nothing here spends anything by itself.
+// SERP Explorer → History: the stored checks grouped by search (keyword + place + device), one row each with the newest position, the
+// 3-pack position, how it moved, a trend line, when it was last checked, how many checks there are and what they cost together.
+// A DataTable in a TableFrame; below 1100 px (or in a box too narrow for its columns, like a side sheet) the same searches as phone cards.
+// A row never expands in place: it opens that search's newest check in the detail sheet, which lists every check of the search (its
+// position history, each one a click away) and carries the paid "Check again" for that one search. The page's toolbar carries the one
+// "Check all again" for the rows shown. Nothing here spends anything by itself.
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
-import { ChevronDown, ChevronRight } from "lucide-react";
-import { CheckAgain } from "@/views/serp/CheckAgain";
+import type { ColumnDef } from "@tanstack/react-table";
+import { DataTable, type ColumnMetaRL } from "@/components/DataTable";
+import { PhoneCards } from "@/components/ui/phone-cards";
+import { TableFrame } from "@/components/ui/table-frame";
+import { MoveMark } from "@/components/ui/move";
+import { SearchInput, Toolbar } from "@/components/ui/toolbar";
 import { MiniSpark } from "@/views/rank/columns";
 import { dateWords, posText } from "@/lib/charts/chartMath";
-import { checkCost, fmtUsd } from "@/lib/serp/balance";
 import { groupChecks, type GroupableCheck, type SerpGroup } from "@/lib/serp/groups";
 import { localPackLabel, organicLabel, type SerpRunOutcome } from "@/lib/serp/serpCheck";
-import { cn } from "@/lib/utils";
+import { COL_W, TABLE_MEDIA } from "@/lib/ui/sizes";
+import { fmtDate, fmtMoney } from "@/lib/ui/format";
+import { useMediaQuery } from "@/lib/useMediaQuery";
+import { CommonNote, commonSearch, deviceWord, fmtTime, fmtWhen, isCommon, useFits, type CommonSearch } from "@/views/serp/shared";
 
-const fmtWhen = (ms: number) => new Date(ms).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-const deviceWord = (d: string) => (d === "mobile" ? "Phone" : "Computer");
+/** The visible columns' widths, plus the table's border: below this a table would scroll sideways in its box. */
+const NEED_PX = COL_W.text + COL_W.status * 2 + COL_W.number * 3 + COL_W.narrow + 2;
 
-/** ▲ / ▼ against the check before; nothing when it did not move or there is nothing to compare. */
-export function Moved({ by }: { by: number | null }) {
-  if (!by) return null;
+const searchOf = (g: SerpGroup) => ({ place: g.locationName, device: g.device });
+
+/** The Google position of a search's newest good check: "#3" and how it moved, "Snippet", "Not in top 20", or "Check failed" when none worked. */
+function googleText(g: SerpGroup): React.ReactNode {
+  if (!g.latestGood) return <span className="text-warning">Check failed</span>;
+  if (g.position == null) return <span className="text-warning">{organicLabel(g.latestGood.items, undefined)}</span>;
+  if (g.position === 0) return <span className="font-medium text-good">Snippet</span>;
   return (
-    <span className={cn("ml-1 text-xs font-medium tabular-nums", by > 0 ? "text-emerald-600" : "text-red-600")} title="Against the check before">
-      {by > 0 ? "▲" : "▼"}
-      {Math.abs(by)}
+    <span className="whitespace-nowrap">
+      <span className="font-medium tabular-nums text-good">#{g.position}</span>
+      <MoveMark places={g.moved} />
     </span>
   );
 }
 
-function Stat({ label, children }: { label: string; children: React.ReactNode }) {
+function packText(g: SerpGroup): React.ReactNode {
+  if (!g.latestGood) return <span className="text-muted-foreground">—</span>;
+  if (g.mapPosition != null) return <span className="font-medium tabular-nums text-good">#{g.mapPosition}</span>;
+  return <span className={g.packShown ? "text-warning" : "text-muted-foreground"}>{localPackLabel(g.latestGood.items, undefined)}</span>;
+}
+
+const trendOf = (g: SerpGroup) => <MiniSpark values={g.trend} labels={g.trendAt.map((t) => dateWords(t, { time: true }))} name="Google check" format={(v) => posText(v, 0)} />;
+
+const costTitle = (g: SerpGroup) => (g.estimated ? "Includes list prices (~) for checks made before DataForSEO's own price was kept" : "What DataForSEO charged");
+const costText = (g: SerpGroup) => `${g.estimated ? "~" : ""}${fmtMoney(g.usd)}`;
+
+/** A search's keyword, and under it its place and device when they are not the ones said above the table. */
+function SearchCell({ g, common }: { g: SerpGroup; common: CommonSearch | null }) {
+  const where = `${g.locationName} · ${deviceWord(g.device)}`;
   return (
     <div className="min-w-0">
-      <div className="text-[11px] text-muted-foreground">{label}</div>
-      <div className="whitespace-nowrap text-sm">{children}</div>
+      <div className="truncate font-medium" title={g.keyword}>
+        {g.keyword}
+      </div>
+      {!isCommon(common, searchOf(g)) && (
+        <div className="truncate text-[11px] text-muted-foreground" title={where}>
+          {where}
+        </div>
+      )}
     </div>
   );
 }
 
-function googleText(g: SerpGroup): React.ReactNode {
-  if (!g.latestGood) return <span className="text-amber-700">Check failed</span>;
-  if (g.position == null) return <span className="text-amber-700">{organicLabel(g.latestGood.items, undefined)}</span>;
-  if (g.position === 0) return <span className="font-medium text-emerald-700">Snippet</span>;
-  return <span className="font-medium tabular-nums text-emerald-700">#{g.position}</span>;
-}
-
-function mapText(g: SerpGroup): React.ReactNode {
-  if (!g.latestGood) return <span className="text-muted-foreground">—</span>;
-  if (g.mapPosition != null) return <span className="font-medium tabular-nums text-emerald-700">#{g.mapPosition}</span>;
-  return <span className={g.packShown ? "text-amber-700" : "text-muted-foreground"}>{localPackLabel(g.latestGood.items, undefined)}</span>;
-}
-
-function GroupCard({ g, open, onToggle, onOpenCheck, onRan }: { g: SerpGroup; open: boolean; onToggle: () => void; onOpenCheck: (c: GroupableCheck) => void; onRan: (o: SerpRunOutcome & { spentUsd?: number | null }) => void }) {
-  return (
-    <li className="rounded-xl border bg-card shadow-soft xl:col-span-full xl:grid xl:grid-cols-subgrid">
-      {/* Wide screens: every card is a row of the list's one grid (subgrid), so each number sits in the same column on every
-          card, sized by the widest value in that column. Narrower, a card wraps. */}
-      <div className="flex min-w-0 flex-wrap items-start gap-x-4 gap-y-2 p-3 xl:col-span-full xl:grid xl:grid-cols-subgrid xl:items-center">
-        <button type="button" onClick={onToggle} aria-expanded={open} className="flex min-w-0 basis-full items-start gap-2 text-left xl:basis-auto" title={open ? "Hide every check of this search" : "Show every check of this search"}>
-          {open ? <ChevronDown className="mt-0.5 h-4 w-4 shrink-0" aria-hidden /> : <ChevronRight className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />}
-          <span className="min-w-0">
-            <span className="block truncate font-medium" title={g.keyword}>
-              {g.keyword}
-            </span>
-            <span className="block truncate text-xs text-muted-foreground" title={g.locationName}>
-              {g.locationName} · {deviceWord(g.device)}
-            </span>
-          </span>
-        </button>
-        {/* Narrower than xl the keyword takes its own line and the numbers sit in fixed columns under it, so cards still line up. */}
-        <div className="flex min-w-0 flex-wrap items-start gap-x-5 gap-y-2 sm:grid sm:grid-cols-[7rem_6.5rem_4.5rem_8.5rem_7.5rem] sm:gap-x-4 xl:contents">
-          <Stat label="Google">
-            {googleText(g)}
-            <Moved by={g.moved} />
-          </Stat>
-          <Stat label="3-pack">{mapText(g)}</Stat>
-          <Stat label="Trend">
-            <MiniSpark values={g.trend} labels={g.trendAt.map((t) => dateWords(t, { time: true }))} name="Google check" format={(v) => posText(v, 0)} />
-          </Stat>
-          <Stat label="Last checked">
-            <span className="text-muted-foreground">{fmtWhen(g.newest.checkedAt)}</span>
-          </Stat>
-          <Stat label="Checks · cost">
-            <span className="tabular-nums text-muted-foreground" title={g.estimated ? "Includes list prices (~) for checks made before DataForSEO's own price was kept" : "What DataForSEO charged"}>
-              {g.count}
-              {g.failed ? ` (${g.failed} failed)` : ""} · {g.estimated ? "~" : ""}
-              {fmtUsd(g.usd)}
-            </span>
-          </Stat>
+function groupColumns(common: CommonSearch | null): ColumnDef<SerpGroup, unknown>[] {
+  return [
+    {
+      id: "keyword",
+      accessorFn: (g) => g.keyword,
+      header: "Search",
+      size: COL_W.text,
+      meta: { label: "Search (keyword, place, device)", exportValue: (g: SerpGroup) => `${g.keyword} · ${g.locationName} · ${deviceWord(g.device)}` } satisfies ColumnMetaRL,
+      cell: ({ row }) => <SearchCell g={row.original} common={common} />,
+    },
+    {
+      id: "organic",
+      // Undefined, never null, for "no position": sortUndefined only recognises undefined. A featured snippet is position zero.
+      accessorFn: (g) => (g.latestGood ? g.position ?? undefined : undefined),
+      header: "Google",
+      size: COL_W.status,
+      sortUndefined: "last",
+      meta: {
+        label: "Google position",
+        align: "right",
+        exportValue: (g: SerpGroup) => (!g.latestGood ? "check failed" : g.position === 0 ? "snippet" : g.position ?? organicLabel(g.latestGood.items, undefined)),
+      } satisfies ColumnMetaRL,
+      cell: ({ row }) => googleText(row.original),
+    },
+    {
+      id: "localPack",
+      // Your position first, then "shown, not you" (99), then "not shown" and failed (undefined, last).
+      accessorFn: (g) => (g.latestGood ? g.mapPosition ?? (g.packShown ? 99 : undefined) : undefined),
+      header: "3-pack",
+      size: COL_W.status,
+      sortUndefined: "last",
+      meta: {
+        label: "3-pack",
+        align: "right",
+        exportValue: (g: SerpGroup) => (!g.latestGood ? "check failed" : g.mapPosition ?? localPackLabel(g.latestGood.items, undefined)),
+      } satisfies ColumnMetaRL,
+      cell: ({ row }) => packText(row.original),
+    },
+    {
+      id: "trend",
+      accessorFn: (g) => g.trend.length,
+      header: "Trend",
+      size: COL_W.number,
+      enableSorting: false,
+      meta: { label: "Trend", exportSkip: true } satisfies ColumnMetaRL,
+      cell: ({ row }) => trendOf(row.original),
+    },
+    {
+      id: "checkedAt",
+      accessorFn: (g) => g.newest.checkedAt,
+      header: "Last checked",
+      size: COL_W.number,
+      meta: { label: "Last checked", exportValue: (g: SerpGroup) => fmtWhen(g.newest.checkedAt) } satisfies ColumnMetaRL,
+      cell: ({ row }) => (
+        <div className="min-w-0">
+          <div className="truncate">{fmtDate(row.original.newest.checkedAt)}</div>
+          <div className="truncate text-[11px] text-muted-foreground">{fmtTime(row.original.newest.checkedAt)}</div>
         </div>
-        <div className="min-w-0 sm:ml-auto xl:ml-0 xl:justify-self-end">
-          <CheckAgain checks={g.checks.filter((c) => !c.error)} onDone={onRan} />
+      ),
+    },
+    {
+      id: "count",
+      accessorFn: (g) => g.count,
+      header: "Checks",
+      size: COL_W.narrow,
+      meta: { label: "Checks", align: "right" } satisfies ColumnMetaRL,
+      cell: ({ row }) => (
+        <div className="min-w-0">
+          <div>{row.original.count}</div>
+          {row.original.failed > 0 && <div className="truncate text-[11px] text-warning">{row.original.failed} failed</div>}
         </div>
-      </div>
-      {open && (
-        <ul className="divide-y border-t text-sm xl:col-span-full">
-          {g.checks.map((c) => {
-            const cost = checkCost(c);
-            return (
-              <li key={c.id}>
-                <button type="button" onClick={() => onOpenCheck(c)} className="flex w-full min-w-0 flex-wrap items-center gap-x-4 gap-y-0.5 px-3 py-2 text-left hover:bg-accent/40" title="Open this check's snapshot">
-                  <span className="w-36 shrink-0 text-muted-foreground">{fmtWhen(c.checkedAt)}</span>
-                  {c.error ? (
-                    <span className="text-amber-700" title={c.error}>
-                      Check failed
-                    </span>
-                  ) : (
-                    <>
-                      <span className="tabular-nums">Google: {c.domainMatch.featuredSnippet ? "Snippet" : organicLabel(c.items, c.domainMatch.organicPosition)}</span>
-                      <span className="tabular-nums">3-pack: {localPackLabel(c.items, c.domainMatch.localPackPosition)}</span>
-                    </>
-                  )}
-                  <span className="text-xs text-muted-foreground">top {c.depth ?? 10}</span>
-                  <span className="ml-auto tabular-nums text-muted-foreground" title={cost.exact ? "What DataForSEO charged for this check" : "Estimate: the list price for this depth"}>
-                    {cost.exact ? "" : "~"}
-                    {fmtUsd(cost.usd)}
-                  </span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </li>
-  );
+      ),
+    },
+    {
+      id: "usd",
+      accessorFn: (g) => g.usd,
+      header: "Cost",
+      size: COL_W.number,
+      meta: { label: "Cost", align: "right", exportValue: (g: SerpGroup) => costText(g) } satisfies ColumnMetaRL,
+      cell: ({ row }) => (
+        <span className="text-muted-foreground" title={costTitle(row.original)}>
+          {costText(row.original)}
+        </span>
+      ),
+    },
+  ];
 }
 
-export function HistoryGroups({ rows, search, onOpenCheck, onRan, onVisible }: { rows: readonly GroupableCheck[]; search: string; onOpenCheck: (c: GroupableCheck) => void; onRan: (o: SerpRunOutcome & { spentUsd?: number | null }) => void; /** The checks of the lines shown (after the search): "Check these again" re-runs those searches. */ onVisible?: (rows: GroupableCheck[]) => void }) {
+export function HistoryGroups({
+  rows,
+  search,
+  onSearchChange,
+  toolbarLeft,
+  onOpenCheck,
+  onVisible,
+}: {
+  rows: readonly GroupableCheck[];
+  /** The search text. With `onSearchChange` the page owns it (and draws no search of its own); without it the list keeps its own. */
+  search: string;
+  onSearchChange?: (v: string) => void;
+  /** The switch and "Check all again", left of the search in the table's toolbar (above the cards on a phone). */
+  toolbarLeft?: React.ReactNode;
+  /** A row was opened: the newest check of that search, for the detail sheet. */
+  onOpenCheck: (c: GroupableCheck) => void;
+  /** No longer used here: "Check again" for one search is in the detail sheet this opens. Kept so callers need no change. */
+  onRan?: (o: SerpRunOutcome & { spentUsd?: number | null }) => void;
+  /** The checks of the rows shown (after the search): "Check these again" re-runs those searches. */
+  onVisible?: (rows: GroupableCheck[]) => void;
+}) {
   const groups = React.useMemo(() => groupChecks(rows), [rows]);
-  const shown = React.useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return q ? groups.filter((g) => `${g.keyword} ${g.locationName}`.toLowerCase().includes(q)) : groups;
-  }, [groups, search]);
-  const [openKeys, setOpenKeys] = React.useState<ReadonlySet<string>>(() => new Set());
-  const toggle = (k: string) =>
-    setOpenKeys((prev) => {
-      const next = new Set(prev);
-      if (next.has(k)) next.delete(k);
-      else next.add(k);
-      return next;
-    });
+  const common = React.useMemo(() => commonSearch(groups.map(searchOf)), [groups]);
+  const columns = React.useMemo(() => groupColumns(common), [common]);
+  const mq = useMediaQuery(TABLE_MEDIA);
+  const [boxRef, fits] = useFits(NEED_PX);
+  const wide = mq && fits === true;
+
+  const controlled = !!onSearchChange;
+  const [ownSearch, setOwnSearch] = React.useState("");
+  const text = controlled ? search : ownSearch;
+  const setText = onSearchChange ?? setOwnSearch;
+  const q = text.trim().toLowerCase();
+  const shown = React.useMemo(() => (q ? groups.filter((g) => `${g.keyword} ${g.locationName}`.toLowerCase().includes(q)) : groups), [groups, q]);
+  // The table reports what it shows itself; as cards, what matched is what is shown.
   React.useEffect(() => {
-    onVisible?.(shown.flatMap((g) => g.checks));
-  }, [shown, onVisible]);
-  if (!shown.length) return <p className="rounded-xl border bg-card p-4 text-sm text-muted-foreground shadow-soft">No search matches “{search}”.</p>;
+    if (fits !== null && !wide) onVisible?.(shown.flatMap((g) => g.checks));
+  }, [fits, wide, shown, onVisible]);
+
+  const open = (g: SerpGroup) => onOpenCheck(g.newest);
   return (
-    <ul className="space-y-2 xl:grid xl:grid-cols-[minmax(10rem,1fr)_repeat(6,max-content)] xl:gap-x-5 xl:gap-y-2 xl:space-y-0">
-      {shown.map((g) => (
-        <GroupCard key={g.key} g={g} open={openKeys.has(g.key)} onToggle={() => toggle(g.key)} onOpenCheck={onOpenCheck} onRan={onRan} />
-      ))}
-    </ul>
+    <div className="space-y-3">
+      <CommonNote common={common} />
+      <div ref={boxRef} className="min-w-0">
+        {fits === null ? null : wide ? (
+          // Sized to the rows (up to 12), so two searches do not sit in a tall empty box.
+          <TableFrame rows={groups.length} density="twoLine">
+            <DataTable<SerpGroup>
+              data={groups}
+              columns={columns}
+              getRowId={(g) => g.key}
+              searchText={(g) => `${g.keyword} ${g.locationName}`}
+              search={controlled ? search : undefined}
+              onSearchChange={onSearchChange}
+              searchPlaceholder="Search by keyword or place…"
+              exportName="ranklens-google-searches"
+              totalCount={groups.length}
+              density="twoLine"
+              toolbarLeft={toolbarLeft}
+              onVisibleRowsChange={onVisible ? (gs) => onVisible(gs.flatMap((g) => g.checks)) : undefined}
+              onRowClick={open}
+            />
+          </TableFrame>
+        ) : (
+          <div className="space-y-2">
+            {toolbarLeft && <Toolbar left={toolbarLeft} />}
+            {(controlled || groups.length > 5) && <SearchInput value={text} onChange={setText} placeholder="Search by keyword or place…" label="Search the history by keyword or place" className="sm:max-w-none" />}
+            <PhoneCards
+              rows={shown}
+              getId={(g) => g.key}
+              title={(g) => <SearchCell g={g} common={common} />}
+              stats={(g) => [
+                { label: "Google", value: googleText(g) },
+                { label: "3-pack", value: packText(g) },
+                { label: "Trend", value: trendOf(g) },
+                { label: "Last checked", value: fmtWhen(g.newest.checkedAt) },
+                {
+                  label: "Checks · cost",
+                  value: (
+                    <span className="tabular-nums text-muted-foreground" title={costTitle(g)}>
+                      {g.count}
+                      {g.failed ? ` (${g.failed} failed)` : ""} · {costText(g)}
+                    </span>
+                  ),
+                },
+              ]}
+              onOpen={open}
+              empty={q ? `No search matches “${text.trim()}”.` : "No checks."}
+            />
+          </div>
+        )}
+      </div>
+      <p className="text-xs text-muted-foreground">One row per search (keyword, place and device). Click a row to see every check of it and check it again.</p>
+    </div>
   );
 }

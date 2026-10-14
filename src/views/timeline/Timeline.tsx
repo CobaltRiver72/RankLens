@@ -12,9 +12,12 @@ import { CartesianGrid, ComposedChart, Line, ReferenceDot, ReferenceLine, Respon
 import { History, Loader2 } from "lucide-react";
 import { db, type WorkItem } from "@/lib/db";
 import { useAppState } from "@/store/appState";
-import { FillView } from "@/components/ViewContainer";
+import { ScrollView } from "@/components/ViewContainer";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
+import { Card } from "@/components/ui/card";
+import { Field, Select } from "@/components/ui/field";
+import { Note } from "@/components/ui/note";
 import { Segmented } from "@/components/ui/segmented";
 import { LogChangeButton } from "@/components/LogChange";
 import { DidItWork } from "@/views/work/DidItWork";
@@ -24,7 +27,9 @@ import { cn } from "@/lib/utils";
 import { rechartsTip } from "@/components/charts/ChartTooltip";
 import { useTouchDismiss } from "@/components/charts/useChartPointer";
 import { ChartLegend } from "@/components/charts/ChartLegend";
-import { dateWords, numText, posText } from "@/lib/charts/chartMath";
+import { dateWords, monthWords, numText, posText } from "@/lib/charts/chartMath";
+import { CHART_H } from "@/lib/ui/sizes";
+import { fmtDate, fmtRange } from "@/lib/ui/format";
 
 type MetricTab = "position" | "clicks" | "coverage" | "ai";
 const METRIC_TABS: { value: MetricTab; label: string }[] = [
@@ -39,15 +44,16 @@ const RANGES = [
   { value: "730", label: "2 years" },
 ] as const;
 
+// One token per kind of event; the legend and the list name each one in words, so colour is never the only signal.
 const COLOR: Record<EventSource, string> = {
-  logged: "#6366f1",
-  work: "#059669",
-  "page-watch": "#d97706",
-  link: "#0d9488",
-  gbp: "#0284c7",
-  "google-update": "#7c3aed",
-  issue: "#e11d48",
-  patch: "#ca8a04",
+  logged: "hsl(var(--primary))",
+  work: "hsl(var(--good))",
+  "page-watch": "hsl(var(--warning))",
+  link: "hsl(var(--info))",
+  gbp: "hsl(var(--main))",
+  "google-update": "hsl(var(--claude))",
+  issue: "hsl(var(--bad))",
+  patch: "hsl(var(--muted-foreground))",
 };
 const dayMs = (d: string) => Date.parse(`${d}T00:00:00Z`);
 const iso = (ms: number) => new Date(ms).toISOString().slice(0, 10);
@@ -68,10 +74,10 @@ export function Timeline() {
   const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
   if (!projectId || !project) {
     return (
-      <FillView>
+      <ScrollView>
         <PageHeader title="Timeline" subtitle="Everything done for a client, on one line with what the rankings did." />
         <EmptyState icon={History} title="Pick a client" description="The timeline is read from the client's stored data." />
-      </FillView>
+      </ScrollView>
     );
   }
   return <TimelineFor key={project.id} projectId={project.id} projectName={project.name} />;
@@ -167,7 +173,7 @@ function TimelineFor({ projectId, projectName }: { projectId: string; projectNam
     return {
       title: dateWords(pt.day),
       rows: [
-        { label: series?.label ?? "Value", value: valueText(pt.value), color: "hsl(243 75% 59%)", note: series?.unit },
+        { label: series?.label ?? "Value", value: valueText(pt.value), color: "hsl(var(--primary))", note: series?.unit },
         ...(m?.events ?? []).slice(0, 4).map((e) => ({ label: SOURCE_LABEL[e.source], value: "", swatchClass: undefined, color: COLOR[e.source], note: e.title })),
       ],
       footer: m ? `${m.events.length > 4 ? `${m.events.length - 4} more. ` : ""}Click or press Enter for what happened that day.` : startedOn === pt.day ? "Work started this day." : undefined,
@@ -176,17 +182,16 @@ function TimelineFor({ projectId, projectName }: { projectId: string; projectNam
   const domainMax = Date.now();
 
   return (
-    <FillView>
+    <ScrollView>
       <PageHeader
         title="Timeline"
         subtitle={`${projectName}: what was done, when, and what the rankings did next.`}
         actions={<LogChangeButton context={scope.kind === "page" ? { url: scope.value } : scope.kind === "keyword" ? { keywords: [scope.value] } : undefined} />}
       />
-      <div className="flex flex-wrap items-center gap-2">
-        <Segmented options={METRIC_TABS} value={metric} onChange={setMetric} label="What the line shows" />
-        <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          For
-          <select value={scopeKey} onChange={(e) => (setScopeKey(e.target.value), setPicked(null))} className="h-9 max-w-[16rem] rounded-md border bg-background px-2 text-sm text-foreground" aria-label="Whole client, a page or a keyword">
+      <div className="flex flex-wrap items-end gap-2">
+        <Segmented size="default" options={METRIC_TABS} value={metric} onChange={setMetric} label="What the line shows" />
+        <Field label="For" className="max-w-full">
+          <Select value={scopeKey} onChange={(e) => (setScopeKey(e.target.value), setPicked(null))} className="max-w-[16rem]" aria-label="Whole client, a page or a keyword">
             <option value="site">The whole client</option>
             {pages.length > 0 && (
               <optgroup label="A page">
@@ -206,25 +211,33 @@ function TimelineFor({ projectId, projectName }: { projectId: string; projectNam
                 ))}
               </optgroup>
             )}
-          </select>
-        </label>
-        <Segmented options={RANGES.map((r) => ({ value: r.value, label: r.label }))} value={range} onChange={setRange} label="How far back" size="sm" />
-        {loading && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-label="Reading" />}
+          </Select>
+        </Field>
+        <Segmented size="default" options={RANGES.map((r) => ({ value: r.value, label: r.label }))} value={range} onChange={setRange} label="How far back" />
+        {loading && <Loader2 className="mb-2.5 h-4 w-4 animate-spin text-muted-foreground" aria-label="Reading" />}
       </div>
 
-      {error && <p className="text-sm text-rose-600">{error}</p>}
+      {error && <Note tone="bad">The timeline could not be read. Try again in a minute.</Note>}
 
-      <section className="rounded-lg border bg-card p-3 sm:p-4" aria-label="Timeline chart">
+      <Card className="p-4" role="region" aria-label="Timeline chart">
         <div className="mb-1 flex flex-wrap items-baseline justify-between gap-x-3">
           <h2 className="text-sm font-semibold">{series ? `${series.label}${scope.kind === "site" ? "" : `: ${scope.kind === "page" ? scope.value.replace(/^https?:\/\/(www\.)?/, "") : scope.value}`}` : "…"}</h2>
           {series && <span className="text-xs text-muted-foreground">{series.unit}{lower ? " (up is better)" : ""}</span>}
         </div>
-        {series && pts.length === 0 && !loading ? (
-          <p className="py-10 text-center text-sm text-muted-foreground">{series.note ?? "Nothing stored for this yet."}</p>
+        {!series ? (
+          error ? null : (
+            <div className="flex items-center justify-center" style={{ minHeight: CHART_H.page }} role="status" aria-label="Loading">
+              <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" aria-hidden />
+            </div>
+          )
+        ) : pts.length === 0 && !loading ? (
+          <div className="flex flex-col justify-center" style={{ minHeight: CHART_H.page }}>
+            <EmptyState icon={History} compact title="Nothing stored for this yet" description={series.note ?? "Nothing is on record for this view."} />
+          </div>
         ) : (
           <div
             {...touch.containerProps}
-            className="h-72 w-full touch-pan-y"
+            className="w-full touch-pan-y"
             onKeyDown={(e) => {
               // Enter on the point the arrow keys reached opens that day's events, as a click on its dot does.
               if (e.key !== "Enter") return;
@@ -232,7 +245,7 @@ function TimelineFor({ projectId, projectName }: { projectId: string; projectNam
               if (day && drawn.some((m) => m.day === day)) setPicked(day === picked ? null : day);
             }}
           >
-            <ResponsiveContainer width="100%" height="100%">
+            <ResponsiveContainer width="100%" height={CHART_H.page}>
               <ComposedChart
                 data={pts}
                 margin={{ top: 12, right: 12, bottom: 0, left: -8 }}
@@ -250,11 +263,11 @@ function TimelineFor({ projectId, projectName }: { projectId: string; projectNam
                 }}
               >
                 <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
-                <XAxis dataKey="t" type="number" scale="time" domain={[domainMin, domainMax]} tickFormatter={(t: number) => iso(t).slice(2, 7)} tick={{ fontSize: 10 }} stroke="hsl(var(--muted-foreground))" minTickGap={28} />
-                <YAxis reversed={lower} tick={{ fontSize: 10 }} stroke="hsl(var(--muted-foreground))" allowDecimals={false} domain={lower ? [1, "auto"] : [0, "auto"]} width={36} />
+                <XAxis dataKey="t" type="number" scale="time" domain={[domainMin, domainMax]} tickFormatter={(t: number) => monthWords(iso(t).slice(0, 7))} tick={{ fontSize: 11 }} stroke="hsl(var(--muted-foreground))" minTickGap={28} />
+                <YAxis reversed={lower} tick={{ fontSize: 11 }} stroke="hsl(var(--muted-foreground))" allowDecimals={false} domain={lower ? [1, "auto"] : [0, "auto"]} width={36} />
                 <Tooltip content={tipContent} active={touch.tooltipActive} cursor={{ stroke: "hsl(var(--muted-foreground))", strokeDasharray: "3 3" }} isAnimationActive={false} />
-                {startedOn && <ReferenceLine x={dayMs(startedOn)} stroke="#111827" strokeDasharray="6 3" label={{ value: "Work started", position: "insideTopLeft", fontSize: 10 }} />}
-                <Line type="monotone" dataKey="value" stroke="hsl(243 75% 59%)" strokeWidth={2} dot={pts.length < 40} isAnimationActive={false} connectNulls />
+                {startedOn && <ReferenceLine x={dayMs(startedOn)} stroke="hsl(var(--muted-foreground))" strokeDasharray="6 3" label={{ value: "Work started", position: "insideTopLeft", fontSize: 11 }} />}
+                <Line type="monotone" dataKey="value" stroke="hsl(var(--primary))" strokeWidth={2} dot={pts.length < 40} isAnimationActive={false} connectNulls />
                 {drawn.map((m) => {
                   const y = valueAt(series?.points ?? [], m.day);
                   if (y == null) return null;
@@ -265,7 +278,7 @@ function TimelineFor({ projectId, projectName }: { projectId: string; projectNam
                       y={y}
                       r={picked === m.day ? 8 : 5}
                       fill={COLOR[m.source]}
-                      stroke="#fff"
+                      stroke="hsl(var(--card))"
                       strokeWidth={1.5}
                       ifOverflow="visible"
                       className="cursor-pointer"
@@ -279,33 +292,33 @@ function TimelineFor({ projectId, projectName }: { projectId: string; projectNam
         )}
         <div aria-label="What the dots are (click one to show or hide its dots)">
           <ChartLegend
-            className="mt-2 text-[11px]"
+            className="mt-2"
             items={(Object.keys(COLOR) as EventSource[]).map((src) => ({ key: src, label: SOURCE_LABEL[src], hidden: hiddenSources.includes(src), swatch: <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: COLOR[src] }} aria-hidden /> }))}
             onToggle={(k) => setHiddenSources((h) => (h.includes(k as EventSource) ? h.filter((x) => x !== k) : [...h, k as EventSource]))}
           >
             {startedOn && (
               <span className="flex items-center gap-1.5">
-                <span className="inline-block h-0 w-4 border-t-2 border-dashed border-gray-900 dark:border-gray-100" aria-hidden />
-                Work started {startedOn}
+                <span className="inline-block h-0 w-4 border-t-2 border-dashed border-muted-foreground" aria-hidden />
+                Work started {fmtDate(startedOn)}
               </span>
             )}
           </ChartLegend>
         </div>
         {series && (
-          <p className="mt-2 text-[11px] text-muted-foreground">
-            Source: {series.source}, {series.from} to {series.to}. {data ? `${events.length} events on this view` : "Reading the events…"}; the dots are what was done or seen, and a dot on the line is not proof that it moved it.
+          <p className="mt-2 text-xs text-muted-foreground">
+            Source: {series.source}, {fmtRange(series.from, series.to)}. {data ? `${events.length} events on this view` : "Reading the events…"}; the dots are what was done or seen, and a dot on the line is not proof that it moved it.
             {series.note && pts.length > 0 ? ` ${series.note}` : ""}
           </p>
         )}
-      </section>
+      </Card>
 
       <section aria-label="Events" className="space-y-2">
-        <h2 className="text-sm font-semibold">{selected ? `What happened on ${selected.day}` : "Click a dot for what it was"}</h2>
+        <h2 className="text-sm font-semibold">{selected ? `What happened on ${fmtDate(selected.day)}` : "Click a dot for what it was"}</h2>
         {selected ? <EventList projectId={projectId} events={selected.events} /> : <EventList projectId={projectId} events={[...events].reverse().slice(0, 8)} compact />}
         {!selected && events.length > 8 && <p className="text-xs text-muted-foreground">The newest 8 of {events.length}. Click a dot to see a day's.</p>}
         {data && events.length === 0 && <p className="text-sm text-muted-foreground">Nothing is on record for this view yet. Log a change, mark work done, or let the page watch read the pages for a week.</p>}
       </section>
-    </FillView>
+    </ScrollView>
   );
 }
 
@@ -320,13 +333,14 @@ function EventList({ projectId, events, compact = false }: { projectId: string; 
   return (
     <ul className="space-y-2">
       {events.map((e) => (
-        <li key={e.id} className="rounded-md border bg-card p-3 text-sm">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <li key={e.id} className="rounded-xl border bg-card p-3 text-sm shadow-soft">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+            {/* The dot is the colour the chart draws this kind in; the words say which kind it is. */}
             <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: COLOR[e.source] }} aria-hidden />
-            <span className="text-xs text-muted-foreground">{e.day}</span>
-            <span className="rounded bg-muted px-1.5 py-0.5 text-[11px]">{SOURCE_LABEL[e.source]}</span>
+            <span className="font-medium text-foreground">{SOURCE_LABEL[e.source]}</span>
+            <span>{fmtDate(e.day)}</span>
           </div>
-          <p className={cn("mt-1 [overflow-wrap:anywhere]", e.tone === "down" && "text-rose-700 dark:text-rose-300")}>{e.title}</p>
+          <p className={cn("mt-1 [overflow-wrap:anywhere]", e.tone === "down" && "text-bad")}>{e.title}</p>
           {(e.before != null || e.after != null) && (
             <p className="mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">
               Before: <span className="text-foreground">{e.before ?? "(none)"}</span> → After: <span className="text-foreground">{e.after ?? "(none)"}</span>

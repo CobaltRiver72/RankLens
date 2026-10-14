@@ -12,6 +12,10 @@ import { db, type Project, type TrackedKeyword } from "@/lib/db";
 import { locationLabel, toSerpLocation } from "@/lib/serp/location";
 import { clientKeywordLocation, keywordScopeOf, samePlace, stateOf } from "@/lib/rank/keywordLocation";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Field, Select } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { Note } from "@/components/ui/note";
 import { cn } from "@/lib/utils";
 
 type Choice = "default" | "city" | "state" | "nationwide";
@@ -61,7 +65,7 @@ function Choices({ project, name, choice, onChoice, city, onCity, current, disab
           <input type="radio" name={name} className="h-4 w-4" checked={choice === o.c} disabled={disabled || o.off} onChange={() => onChoice(o.c)} />
           {o.label}
           {o.c === "city" && choice === "city" && (
-            <input value={city} onChange={(e) => onCity(e.target.value)} placeholder="Wilmington, NC" aria-label="City" className="h-8 w-48 max-w-full rounded-md border bg-background px-2 text-sm text-foreground" />
+            <Input value={city} onChange={(e) => onCity(e.target.value)} placeholder="Wilmington, NC" aria-label="City" className="w-48 max-w-full" />
           )}
         </label>
       ))}
@@ -107,7 +111,7 @@ export function KeywordLocationEditor({ project, keyword, autoFocus = false }: {
       await db.trackedKeyword.update(keyword.id, { ...p, updatedAt: Date.now() });
       setDone(msg);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(`That did not save. Try again. (${e instanceof Error ? e.message : String(e)})`);
     } finally {
       setBusy(false);
     }
@@ -121,58 +125,47 @@ export function KeywordLocationEditor({ project, keyword, autoFocus = false }: {
 
   return (
     <div ref={box} className="space-y-2 text-sm">
-      <p className="text-xs text-muted-foreground">
-        Now:{" "}
-        {keyword.location ? (
-          unreadable ? (
-            <span className="text-destructive">“{keyword.location}” can't be read, so automatic checks skip it.</span>
-          ) : (
-            <strong className="text-foreground">{locationLabel(keyword.location)}</strong>
-          )
-        ) : (
-          <span className="text-amber-700 dark:text-amber-400">no location: automatic checks skip this keyword.</span>
-        )}
-      </p>
+      {!keyword.location && <Note tone="warning">No location: automatic checks skip this keyword.</Note>}
+      {unreadable && <Note tone="bad">“{keyword.location}” can't be read, so automatic checks skip it. Choose a city below, like “Wilmington, NC”.</Note>}
+      {keyword.location && !unreadable && (
+        <p className="text-xs text-muted-foreground">
+          Now: <strong className="text-foreground">{locationLabel(keyword.location)}</strong>
+        </p>
+      )}
       <Choices project={project} name={`loc-${keyword.id}`} choice={choice} onChoice={(c) => (setChoice(c), setError(""), setDone(""))} city={city} onCity={(v) => (setCity(v), setError(""))} current={keyword.location} disabled={busy} />
       <div className="flex flex-wrap items-end gap-2">
         <Button size="sm" variant={pending ? "default" : "outline"} disabled={busy || !pending} onClick={() => void save()}>
           Save location
         </Button>
-        <label className="flex flex-col gap-0.5 text-xs text-muted-foreground">
-          Device
-          <select
+        <Field label="Device">
+          <Select
+            size="sm"
             value={keyword.device ?? ""}
             disabled={busy}
             onChange={(e) => void patch({ device: (e.target.value || undefined) as TrackedKeyword["device"] }, "Device saved: the next check uses it.")}
-            className="h-8 rounded-md border bg-background px-2 text-sm text-foreground"
           >
             <option value="">The client's default</option>
             <option value="desktop">Computer</option>
             <option value="mobile">Phone</option>
-          </select>
-        </label>
-        <label className="flex flex-col gap-0.5 text-xs text-muted-foreground">
-          Priority
-          <select
+          </Select>
+        </Field>
+        <Field label="Priority">
+          <Select
+            size="sm"
             value={keyword.priority ?? ""}
             disabled={busy}
             onChange={(e) => void patch({ priority: (e.target.value || undefined) as TrackedKeyword["priority"] }, "Priority saved.")}
-            className="h-8 rounded-md border bg-background px-2 text-sm text-foreground"
           >
             <option value="">None</option>
             <option value="high">High</option>
             <option value="medium">Medium</option>
             <option value="low">Low</option>
-          </select>
-        </label>
+          </Select>
+        </Field>
       </div>
       <p className="text-xs text-muted-foreground">{LOCATION_COST_NOTE} A new place or device starts a new baseline in the change log: positions from two places aren't compared.</p>
-      {done && <p className="text-xs text-emerald-700 dark:text-emerald-300">{done}</p>}
-      {error && (
-        <p role="alert" className="text-xs text-destructive">
-          {error}
-        </p>
-      )}
+      {done && <Note tone="good">{done}</Note>}
+      {error && <Note tone="bad">{error}</Note>}
     </div>
   );
 }
@@ -199,15 +192,15 @@ export function SetLocationPanel({ project, keywords, onDone, onCancel }: { proj
       });
       onDone(`${keywords.length} keyword${keywords.length === 1 ? "" : "s"} now checked ${choice === "nationwide" ? "across the whole country" : choice === "state" ? `across ${r.location}` : `in ${locationLabel(r.location)}`}.`);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(`That did not save. Try again. (${e instanceof Error ? e.message : String(e)})`);
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <div className="space-y-2 rounded-lg border bg-card p-3 text-sm shadow-soft" role="group" aria-label="Set location for the selected keywords">
-      <p className="font-medium">
+    <Card className="space-y-3 p-4 text-sm" role="group" aria-label="Set location for the selected keywords">
+      <p className="text-sm font-semibold">
         Set the location of {keywords.length} keyword{keywords.length === 1 ? "" : "s"}
       </p>
       <Choices project={project} name="bulk-location" choice={choice} onChoice={(c) => (setChoice(c), setError(""))} city={city} onCity={(v) => (setCity(v), setError(""))} current={current} disabled={busy} />
@@ -220,11 +213,7 @@ export function SetLocationPanel({ project, keywords, onDone, onCancel }: { proj
           Cancel
         </Button>
       </div>
-      {error && (
-        <p role="alert" className="text-xs text-destructive">
-          {error}
-        </p>
-      )}
-    </div>
+      {error && <Note tone="bad">{error}</Note>}
+    </Card>
   );
 }

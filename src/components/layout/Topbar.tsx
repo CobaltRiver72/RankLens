@@ -5,13 +5,14 @@ import { db } from "@/lib/db";
 import { useAppState } from "@/store/appState";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { fmtRange } from "@/lib/ui/format";
 import { resolveCompareId } from "@/lib/useData";
 import { DateRangePicker } from "@/components/layout/DateRangePicker";
 import { TopbarLogChange } from "@/components/LogChange";
 import { isRangeId, rangeId, resolveRange, previousPeriod, sameLastYear } from "@/lib/gsc/live";
 
 function snapLabel(label: string, start?: string, end?: string) {
-  if (start && end) return `${label} · ${start} → ${end}`;
+  if (start && end) return `${label} · ${fmtRange(start, end)}`;
   return label;
 }
 
@@ -27,12 +28,13 @@ export function Topbar({ onOpenCommand, onOpenNav }: { onOpenCommand: () => void
   } = useAppState();
 
   const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
-  const snapshots =
+  const snapshotRows =
     useLiveQuery(
       () => (projectId ? db.snapshot.where("projectId").equals(projectId).toArray() : []),
       [projectId],
     ) ?? [];
-  snapshots.sort((a, b) => b.importedAt - a.importedAt);
+  // A copy: sorting the live query's own array in place changed it under every other reader.
+  const snapshots = [...snapshotRows].sort((a, b) => b.importedAt - a.importedAt);
 
   const active = snapshots.find((s) => s.id === activeSnapshotId);
   const compare = snapshots.find((s) => s.id === compareSnapshotId);
@@ -43,6 +45,7 @@ export function Topbar({ onOpenCommand, onOpenNav }: { onOpenCommand: () => void
   const usedCompareId = resolveCompareId(snapshots, activeSnapshotId, compareSnapshotId);
   const usedCompare = snapshots.find((s) => s.id === usedCompareId);
   const compareRefused = !!compareSnapshotId && usedCompareId !== compareSnapshotId;
+  const compareRefusedTitle = `${compare?.label ?? "That period"} shares days with the open one, so the automatic comparison is used instead.`;
   const compareLabel = usedCompare
     ? `vs ${usedCompare.label}${compareSnapshotId && !compareRefused ? "" : " (auto)"}`
     : "vs (nothing comparable)";
@@ -56,22 +59,24 @@ export function Topbar({ onOpenCommand, onOpenNav }: { onOpenCommand: () => void
       {/* The sidebar is a drawer below md (see App.tsx). */}
       {onOpenNav && (
         <Button variant="ghost" size="icon" className="shrink-0 md:hidden" onClick={onOpenNav} aria-label="Open navigation">
-          <Menu className="h-5 w-5" />
+          <Menu />
         </Button>
       )}
       {/* Command / search trigger */}
       {/* A 28rem basis, not flex-1: sharing the free space equally with the
           spacer below left it ~375px wide on a 1,440px window, and the
           placeholder broke onto two lines inside a one-line control. */}
-      <button
+      <Button
+        variant="outline"
         onClick={onOpenCommand}
         aria-label="Search keywords, pages, or jump to a view"
-        className="flex h-9 w-9 shrink-0 items-center justify-center gap-2 rounded-lg border bg-background text-sm text-muted-foreground shadow-sm transition-colors hover:bg-accent sm:w-auto sm:min-w-0 sm:max-w-md sm:shrink sm:grow sm:basis-[28rem] sm:justify-start sm:px-3"
+        title="Search keywords, pages, or jump to a view"
+        className="w-9 shrink-0 px-0 font-normal text-muted-foreground sm:w-auto sm:min-w-0 sm:max-w-md sm:shrink sm:grow sm:basis-[28rem] sm:justify-start sm:px-3"
       >
-        <CommandIcon className="h-4 w-4 shrink-0" />
+        <CommandIcon />
         <span className="hidden truncate sm:inline">Search keywords, pages, or jump to a view…</span>
-        <kbd className="ml-auto hidden shrink-0 rounded border bg-muted px-1.5 py-0.5 text-[10px] font-medium sm:inline">⌘K</kbd>
-      </button>
+        <kbd className="ml-auto hidden shrink-0 rounded-md border bg-muted px-1.5 py-0.5 text-[11px] font-medium sm:inline">⌘K</kbd>
+      </Button>
 
       <div className="flex-1" />
 
@@ -82,17 +87,14 @@ export function Topbar({ onOpenCommand, onOpenNav }: { onOpenCommand: () => void
       {!isGsc && (
       <DropdownMenu.Root>
         <DropdownMenu.Trigger asChild>
-          <button
-            className="flex h-9 min-w-0 items-center gap-2 rounded-lg border bg-card px-3 text-sm shadow-sm transition-colors hover:bg-accent"
-            disabled={snapshots.length === 0}
-          >
-            <Calendar className="h-4 w-4 text-muted-foreground" />
-            {/* Room for "April 2024 · 2024-04-01 → 2024-04-30" in full; 16rem cut it mid-date. */}
+          <Button variant="outline" className="min-w-0 px-3 font-normal" disabled={snapshots.length === 0} title="The report period every page shows">
+            <Calendar className="text-muted-foreground" />
+            {/* Room for "April 2024 · 1 Apr – 30 Apr 2024" in full; 16rem cut it mid-date. */}
             <span className="max-w-[8rem] truncate sm:max-w-[22rem]">
-              {active ? snapLabel(active.label, active.rangeStart, active.rangeEnd) : "No snapshot"}
+              {active ? snapLabel(active.label, active.rangeStart, active.rangeEnd) : "No report period"}
             </span>
-            <ChevronsUpDown className="h-4 w-4 text-muted-foreground" />
-          </button>
+            <ChevronsUpDown className="text-muted-foreground" />
+          </Button>
         </DropdownMenu.Trigger>
         <DropdownMenu.Portal>
           <DropdownMenu.Content
@@ -100,11 +102,11 @@ export function Topbar({ onOpenCommand, onOpenNav }: { onOpenCommand: () => void
             sideOffset={6}
             className="z-50 max-h-80 min-w-[18rem] overflow-auto rounded-lg border bg-popover p-1 text-popover-foreground shadow-md scrollbar-thin"
           >
-            <div className="px-2 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-              Active snapshot
+            <div className="px-2 py-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              Report period
             </div>
             {snapshots.length === 0 && (
-              <div className="px-2 py-2 text-sm text-muted-foreground">No snapshots yet.</div>
+              <div className="px-2 py-2 text-sm text-muted-foreground">No report periods yet.</div>
             )}
             {snapshots.map((s) => (
               <DropdownMenu.Item
@@ -118,7 +120,7 @@ export function Topbar({ onOpenCommand, onOpenNav }: { onOpenCommand: () => void
                 <div className="font-medium">{s.label}</div>
                 {s.rangeStart && (
                   <div className="text-xs text-muted-foreground">
-                    {s.rangeStart} → {s.rangeEnd}
+                    {fmtRange(s.rangeStart, s.rangeEnd)}
                   </div>
                 )}
               </DropdownMenu.Item>
@@ -135,19 +137,10 @@ export function Topbar({ onOpenCommand, onOpenNav }: { onOpenCommand: () => void
       {!isRangeId(activeSnapshotId) && snapshots.length > 1 && (
         <DropdownMenu.Root>
           <DropdownMenu.Trigger asChild>
-            <button className="flex h-9 shrink-0 items-center gap-2 rounded-lg border bg-card px-2.5 text-sm shadow-sm transition-colors hover:bg-accent sm:px-3">
-              <GitCompareArrows className="h-4 w-4 text-muted-foreground" />
-              <span
-                className="hidden max-w-[12rem] truncate sm:inline"
-                title={
-                  compareRefused
-                    ? `${compare?.label ?? "That snapshot"} shares days with the active one, so the automatic comparison is used instead.`
-                    : undefined
-                }
-              >
-                {compareLabel}
-              </span>
-            </button>
+            <Button variant="outline" className="shrink-0 px-2.5 font-normal sm:px-3" aria-label={compareLabel} title={compareRefused ? compareRefusedTitle : compareLabel}>
+              <GitCompareArrows className="text-muted-foreground" />
+              <span className="hidden max-w-[12rem] truncate sm:inline">{compareLabel}</span>
+            </Button>
           </DropdownMenu.Trigger>
           <DropdownMenu.Portal>
             <DropdownMenu.Content
@@ -159,7 +152,7 @@ export function Topbar({ onOpenCommand, onOpenNav }: { onOpenCommand: () => void
                 onSelect={() => setCompareSnapshotId(null)}
                 className="cursor-pointer rounded-md px-2 py-1.5 text-sm outline-none hover:bg-accent"
               >
-                Auto (previous snapshot)
+                Auto (previous period)
               </DropdownMenu.Item>
               <DropdownMenu.Separator className="my-1 h-px bg-border" />
               {snapshots
@@ -194,13 +187,14 @@ export function Topbar({ onOpenCommand, onOpenNav }: { onOpenCommand: () => void
         aria-label="Claude activity"
         title="Claude activity: what Claude created or changed"
         aria-pressed={view === "activity" || view === "fleetactivity"}
-        className={cn("h-8 w-8 shrink-0", (view === "activity" || view === "fleetactivity") && "bg-accent text-foreground")}
+        className={cn("shrink-0", (view === "activity" || view === "fleetactivity") && "bg-accent text-foreground")}
       >
-        <Bot className="h-4 w-4" />
+        <Bot />
       </Button>
 
-      <Button size="sm" className="shrink-0" onClick={() => setView("imports")} aria-label="Import">
-        <Upload className="h-4 w-4" /> <span className="hidden sm:inline">Import</span>
+      {/* Outline, not primary: a page keeps its own one primary button (docs/DESIGN-SYSTEM.md §7.1). */}
+      <Button variant="outline" className="shrink-0 px-2.5 sm:px-4" onClick={() => setView("imports")} aria-label="Import" title="Import a file">
+        <Upload /> <span className="hidden sm:inline">Import</span>
       </Button>
     </header>
   );
@@ -222,16 +216,16 @@ function LiveCompare({
   const yearId = rangeId(r.projectId, { kind: "fixed", start: year.start, end: year.end });
   const isYear = compareId === yearId;
   const options = [
-    { id: null, label: "Previous period", dates: `${prev.start} → ${prev.end}`, on: !isYear },
-    { id: yearId, label: "Same period last year", dates: `${year.start} → ${year.end}`, on: isYear },
+    { id: null, label: "Previous period", dates: fmtRange(prev.start, prev.end), on: !isYear },
+    { id: yearId, label: "Same period last year", dates: fmtRange(year.start, year.end), on: isYear },
   ];
   return (
     <DropdownMenu.Root>
       <DropdownMenu.Trigger asChild>
-        <button className="flex h-9 shrink-0 items-center gap-2 rounded-lg border bg-card px-2.5 text-sm shadow-sm transition-colors hover:bg-accent sm:px-3">
-          <GitCompareArrows className="h-4 w-4 text-muted-foreground" />
+        <Button variant="outline" className="shrink-0 px-2.5 font-normal sm:px-3" aria-label={isYear ? "Compare: vs last year" : "Compare: vs previous period"} title="Compare this period with another">
+          <GitCompareArrows className="text-muted-foreground" />
           <span className="hidden max-w-[12rem] truncate sm:inline">{isYear ? "vs last year" : "vs previous period"}</span>
-        </button>
+        </Button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content

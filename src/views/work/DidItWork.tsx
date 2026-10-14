@@ -18,16 +18,15 @@ import { measurable, overlapsAround, seriesRange, workResult, VERDICT_TEXT, type
 import { liveStatus } from "@/lib/gsc/live";
 import { usableRange } from "@/lib/gsc/coverage";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
+import { Chip } from "@/components/ui/chip";
+import { Note } from "@/components/ui/note";
+import { fmtDate, fmtRange } from "@/lib/ui/format";
 import { WindowsTable, pageVariants, series } from "@/views/linkplan/LinkResults";
 import { learnOutcome, type OutcomeOut } from "@/lib/timeline/client";
 import { VERDICT_TEXT as OUTCOME_TEXT, type Outcome } from "@/lib/work/outcomes";
 
-const TONE: Record<string, string> = {
-  improved: "bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200",
-  declined: "bg-rose-50 text-rose-800 dark:bg-rose-950/40 dark:text-rose-200",
-  mixed: "bg-amber-50 text-amber-900 dark:bg-amber-950/40 dark:text-amber-200",
-};
+/** The verdict's chip: up is good, down is bad, mixed needs a look; anything else is plain. */
+const verdictVariant = (v: string): "good" | "bad" | "warning" | "neutral" => (v === "improved" ? "good" : v === "declined" ? "bad" : v === "mixed" ? "warning" : "neutral");
 
 /** One finished item's reading from the Search Console store (shared with the app's client report). */
 export async function readWorkResult(
@@ -70,7 +69,7 @@ export function DidItWork({ item }: { item: WorkItem }) {
     setError(null);
   }, [item.id, item.doneOn, item.subjectKind, item.subjectValue]);
 
-  if (!m.ok) return <p className="mt-2 text-[11px] text-muted-foreground">{m.why}</p>;
+  if (!m.ok) return <p className="mt-2 text-xs text-muted-foreground">{m.why}</p>;
 
   async function read() {
     if (!annotations || !workItems || !updateRows || !item.doneOn) return;
@@ -97,13 +96,13 @@ export function DidItWork({ item }: { item: WorkItem }) {
 
   if (!result && !outcome) {
     return (
-      <div className="mt-2 flex flex-wrap items-center gap-2">
+      <div className="mt-3 space-y-2">
         <Button size="sm" variant="outline" onClick={() => void read()} disabled={loading || !annotations || !workItems || !updateRows}>
-          {loading ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : null}
+          {loading ? <Loader2 className="animate-spin" aria-hidden /> : null}
           Did it work?
         </Button>
-        {error && <span className="text-xs text-rose-600">{error}</span>}
-        {outError && <span className="text-xs text-rose-600">{outError}</span>}
+        {error && <Note tone="bad">{error}</Note>}
+        {outError && <Note tone="bad">{outError}</Note>}
       </div>
     );
   }
@@ -111,127 +110,129 @@ export function DidItWork({ item }: { item: WorkItem }) {
   const at = result.windows.findIndex((w) => w.days === result.basis);
   const vs = at >= 0 ? result.versusSite[at] : null;
   const o = result.overlaps;
+  const windowEnd = addDays(item.doneOn ?? "", 90) < isoDay(Date.now()) ? addDays(item.doneOn ?? "", 90) : isoDay(Date.now());
   return (
-    <div className="mt-2 space-y-2 rounded-md border bg-background p-2.5">
+    <div className="mt-3 space-y-3 border-t pt-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className={cn("rounded-md px-2 py-1 text-xs font-medium", TONE[result.verdict] ?? "bg-muted text-muted-foreground")}>{VERDICT_TEXT[result.verdict]}</span>
-        <button type="button" className="text-[11px] text-muted-foreground underline-offset-4 hover:underline" onClick={() => setResult(null)}>
+        <Chip variant={verdictVariant(result.verdict)}>{VERDICT_TEXT[result.verdict]}</Chip>
+        <Button type="button" size="xs" variant="ghost" onClick={() => setResult(null)}>
           Close
-        </button>
+        </Button>
       </div>
-      <p className="text-xs text-muted-foreground">{result.note}</p>
+      <p className="text-sm text-muted-foreground">{result.note}</p>
       {result.windows.length > 0 && <WindowsTable windows={result.windows} />}
       {vs && vs.site !== null && (
-        <p className="text-xs">
+        <p className="text-sm">
           The rest of the site in the same {result.basis} days: <span className="tabular-nums">{vs.site > 0 ? "+" : ""}{vs.site}%</span> clicks. This {result.subject === "site" ? "site" : result.subject}: <span className="tabular-nums">{vs.own !== null && vs.own > 0 ? "+" : ""}{vs.own}%</span>, judged against the site: <span className="tabular-nums">{vs.adjusted !== null && vs.adjusted > 0 ? "+" : ""}{vs.adjusted}%</span>.
         </p>
       )}
       {o && (
-        <div className="space-y-1 text-xs">
-          <div className="font-medium">Also in the window ({addDays(item.doneOn ?? "", -90)} to {addDays(item.doneOn ?? "", 90) < isoDay(Date.now()) ? addDays(item.doneOn ?? "", 90) : isoDay(Date.now())})</div>
+        <div className="space-y-1 text-sm">
+          <div className="font-medium">Also in the window ({fmtRange(addDays(item.doneOn ?? "", -90), windowEnd)})</div>
           {!o.googleUpdates.length && !o.annotations.length && !o.otherWork.length && <div className="text-muted-foreground">Nothing else on record.</div>}
-          <ul className="space-y-0.5">
+          <ul className="space-y-1">
             {o.googleUpdates.map((u) => (
               <li key={u.id}>
-                Google: <a className="text-primary underline-offset-4 hover:underline" href={u.sourceUrl} target="_blank" rel="noreferrer">{u.name}</a> ({u.date}
-                {u.endDate ? ` → ${u.endDate}` : ", still rolling out"})
+                Google: <a className="text-primary underline-offset-4 hover:underline" href={u.sourceUrl} target="_blank" rel="noreferrer">{u.name}</a> ({fmtDate(u.date)}
+                {u.endDate ? ` to ${fmtDate(u.endDate)}` : ", still rolling out"})
               </li>
             ))}
             {o.annotations.map((a, i) => (
               <li key={`a${i}`}>
-                {a.date}: {a.label} <span className="text-muted-foreground">({a.kind})</span>
+                {fmtDate(a.date)}: {a.label} <span className="text-muted-foreground">({a.kind})</span>
               </li>
             ))}
             {o.otherWork.map((w, i) => (
               <li key={`w${i}`}>
-                {w.doneOn}: other work — {w.title}
+                {fmtDate(w.doneOn)}: other work — {w.title}
               </li>
             ))}
           </ul>
         </div>
       )}
-      {outcome && <OutcomeSections outcome={outcome} />}
+      {outcome && <OutcomeSections outcome={outcome} divider />}
     </div>
   );
 }
 
 const SIGN = (n: number | null) => (n === null ? "—" : `${n > 0 ? "+" : ""}${n}`);
 
-/** One measure's reading: the verdict, the windows and what it was judged against. */
-function OutcomeRow({ r }: { r: OutcomeOut["results"][number] }) {
-  const o: Outcome = r.outcome;
-  const tone = o.verdict === "improved" ? TONE.improved : o.verdict === "declined" ? TONE.declined : "bg-muted text-muted-foreground";
+/** A label over its value, for one window's reading. */
+function Reading({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
-    <div className="space-y-1 rounded-md border bg-background p-2">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-xs font-medium">{o.label}</span>
-        <span className={cn("rounded-md px-2 py-0.5 text-[11px] font-medium", tone)}>{OUTCOME_TEXT[o.verdict]}</span>
-      </div>
-      <p className="text-xs text-muted-foreground">{o.note}</p>
-      {o.windows.some((w) => w.ready && w.after) && (
-        <div className="overflow-x-auto">
-          <table className="w-full text-[11px]">
-            <thead className="text-muted-foreground">
-              <tr>
-                <th className="py-0.5 text-left font-medium">Window</th>
-                <th className="py-0.5 text-right font-medium">Before → after</th>
-                <th className="py-0.5 text-right font-medium">Change</th>
-                <th className="py-0.5 text-right font-medium">Untouched</th>
-                <th className="py-0.5 text-right font-medium">Beyond them</th>
-              </tr>
-            </thead>
-            <tbody>
-              {o.windows.map((w) => (
-                <tr key={w.days} className="border-t">
-                  <td className="py-0.5">{w.days} days</td>
-                  {w.ready && w.after ? (
-                    <>
-                      <td className="py-0.5 text-right tabular-nums">{w.before.value ?? "—"} → {w.after.value ?? "—"} <span className="text-muted-foreground">({w.before.n}/{w.after.n} readings)</span></td>
-                      <td className="py-0.5 text-right tabular-nums">{SIGN(w.change)}</td>
-                      <td className="py-0.5 text-right tabular-nums">{SIGN(w.controlChange)}</td>
-                      <td className="py-0.5 text-right tabular-nums">{SIGN(w.adjusted)}</td>
-                    </>
-                  ) : (
-                    <td colSpan={4} className="py-0.5 text-right text-muted-foreground">{OUTCOME_TEXT[w.verdict]}</td>
-                  )}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-      <p className="text-[11px] text-muted-foreground">Source: {r.source ?? "stored data"}. Unit: {o.unit}. {o.control.kind === "none" ? `No control: ${o.control.why}.` : `Control: ${o.control.members} untouched keywords.`}</p>
+    <div className="min-w-0">
+      <dt className="text-[11px] text-muted-foreground">{label}</dt>
+      <dd className="text-sm tabular-nums [overflow-wrap:anywhere]">{value}</dd>
+      {sub && <dd className="text-[11px] text-muted-foreground">{sub}</dd>}
     </div>
   );
 }
 
-function OutcomeSections({ outcome }: { outcome: OutcomeOut }) {
+/** One measure's reading: the verdict, the windows and what it was judged against. */
+function OutcomeRow({ r }: { r: OutcomeOut["results"][number] }) {
+  const o: Outcome = r.outcome;
   return (
-    <div className="space-y-2 border-t pt-2">
-      <div className="text-xs font-medium">Rankings, map and AI</div>
-      {outcome.results.map((r) => (
-        <OutcomeRow key={r.measure} r={r} />
-      ))}
-      {outcome.subjectKeywords.length > 0 && <p className="text-[11px] text-muted-foreground">Read for: {outcome.subjectKeywords.join(", ")}.</p>}
+    <div className="space-y-2 py-3 first:pt-0 last:pb-0">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-sm font-medium">{o.label}</span>
+        <Chip variant={verdictVariant(o.verdict)}>{OUTCOME_TEXT[o.verdict]}</Chip>
+      </div>
+      <p className="text-sm text-muted-foreground">{o.note}</p>
+      {o.windows.some((w) => w.ready && w.after) && (
+        <ul className="divide-y border-y">
+          {o.windows.map((w) => (
+            <li key={w.days} className="space-y-1 py-3">
+              <div className="text-xs font-medium">{w.days} days</div>
+              {w.ready && w.after ? (
+                <dl className="grid grid-cols-2 gap-x-3 gap-y-2 lg:grid-cols-4">
+                  <Reading label="Before → after" value={`${w.before.value ?? "—"} → ${w.after.value ?? "—"}`} sub={`${w.before.n}/${w.after.n} readings`} />
+                  <Reading label="Change" value={SIGN(w.change)} />
+                  <Reading label="Untouched keywords" value={SIGN(w.controlChange)} />
+                  <Reading label="Beyond untouched" value={SIGN(w.adjusted)} />
+                </dl>
+              ) : (
+                <p className="text-sm text-muted-foreground">{OUTCOME_TEXT[w.verdict]}</p>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="text-xs text-muted-foreground">
+        Source: {r.source ?? "the stored checks"}. Measured in {o.unit}. {o.control.kind === "none" ? `Nothing untouched to compare with: ${o.control.why}.` : `Compared with ${o.control.members} keywords nobody touched.`}
+      </p>
+    </div>
+  );
+}
+
+function OutcomeSections({ outcome, divider = false }: { outcome: OutcomeOut; divider?: boolean }) {
+  return (
+    <div className={divider ? "space-y-3 border-t pt-3" : "space-y-3"}>
+      <h4 className="text-sm font-semibold">Rankings, map and AI</h4>
+      <div className="divide-y">
+        {outcome.results.map((r) => (
+          <OutcomeRow key={r.measure} r={r} />
+        ))}
+      </div>
+      {outcome.subjectKeywords.length > 0 && <p className="text-xs text-muted-foreground">Read for: {outcome.subjectKeywords.join(", ")}.</p>}
     </div>
   );
 }
 
 function OutcomeCard({ outcome, gscNote, onClose }: { outcome: OutcomeOut; gscNote: string | null; onClose: () => void }) {
   return (
-    <div className="mt-2 space-y-2 rounded-md border bg-background p-2.5">
+    <div className="mt-3 space-y-3 border-t pt-3">
       <div className="flex items-start justify-between gap-2">
-        {gscNote ? <p className="text-xs text-muted-foreground">Search Console: {gscNote}</p> : <span />}
-        <button type="button" className="text-[11px] text-muted-foreground underline-offset-4 hover:underline" onClick={onClose}>
+        {gscNote ? <p className="text-sm text-muted-foreground">Search Console: {gscNote}</p> : <span />}
+        <Button type="button" size="xs" variant="ghost" onClick={onClose}>
           Close
-        </button>
+        </Button>
       </div>
       <OutcomeSections outcome={outcome} />
       {outcome.overlaps.length > 0 && (
-        <ul className="space-y-0.5 text-[11px] text-muted-foreground">
+        <ul className="space-y-1 text-xs text-muted-foreground">
           <li className="font-medium text-foreground">Also near this day</li>
           {outcome.overlaps.slice(0, 8).map((e) => (
-            <li key={e.id}>{e.day}: {e.title}</li>
+            <li key={e.id}>{fmtDate(e.day)}: {e.title}</li>
           ))}
         </ul>
       )}

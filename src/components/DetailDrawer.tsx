@@ -9,7 +9,8 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { ListChecks, Check, Tag as TagIcon, X, Ban, Link2 } from "lucide-react";
+import * as DialogPrimitive from "@radix-ui/react-dialog";
+import { ArrowRight, ListChecks, Check, X, Ban, Link2, Search, TrendingUp } from "lucide-react";
 import { useOpenLinksToPage } from "@/views/backlinks/openLinksToPage";
 import { db, type QueryRow, type TagRecord } from "@/lib/db";
 import { computeOpp } from "@/lib/engine/opportunities";
@@ -31,7 +32,14 @@ import { useAppState } from "@/store/appState";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
+import { Textarea } from "@/components/ui/textarea";
+import { Chip } from "@/components/ui/chip";
+import { Note } from "@/components/ui/note";
+import { Section } from "@/components/ui/section";
+import { StatCard } from "@/components/ui/stat-card";
+import { ConfirmCost } from "@/components/ui/confirm-cost";
+import { EmptyState } from "@/components/EmptyState";
+import { CHART_H } from "@/lib/ui/sizes";
 import { PositionBadge } from "@/components/PositionBadge";
 import { PageKeywordsGsc } from "@/components/PageKeywordsGsc";
 import { LogChangeButton } from "@/components/LogChange";
@@ -43,10 +51,12 @@ import { Segmented } from "@/components/ui/segmented";
 
 type MetricKey = "clicks" | "impressions" | "position";
 const METRICS: { key: MetricKey; label: string; color: string }[] = [
-  { key: "clicks", label: "Clicks", color: "hsl(243 75% 59%)" },
-  { key: "impressions", label: "Impressions", color: "hsl(217 91% 60%)" },
-  { key: "position", label: "Position", color: "hsl(38 92% 50%)" },
+  { key: "clicks", label: "Clicks", color: "hsl(var(--primary))" },
+  { key: "impressions", label: "Impressions", color: "hsl(var(--info))" },
+  { key: "position", label: "Position", color: "hsl(var(--warning))" },
 ];
+
+const sentence = (w: string) => w.charAt(0).toUpperCase() + w.slice(1);
 
 export function DetailDrawer() {
   const { target, close, open } = useDetail();
@@ -131,9 +141,18 @@ export function DetailDrawer() {
   }
   // The note keeps a draft while you type (see useDraft); keyed by the record,
   // so switching to another keyword writes the pending text to the one left.
+  // It saves as you type, so it says so: "Saved" shows for a couple of seconds after each save (docs/DESIGN-SYSTEM.md §13).
+  const [noteSaved, setNoteSaved] = React.useState(false);
+  const savedTimer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  React.useEffect(() => () => clearTimeout(savedTimer.current), []);
   const note = useDraft(
     tagRec?.note ?? "",
-    (next) => void saveTags(() => ({ note: next })),
+    (next) =>
+      void saveTags(() => ({ note: next })).then(() => {
+        setNoteSaved(true);
+        clearTimeout(savedTimer.current);
+        savedTimer.current = setTimeout(() => setNoteSaved(false), 2000);
+      }),
     `${projectId ?? ""}|${kind}|${value ?? ""}`,
   );
 
@@ -145,242 +164,264 @@ export function DetailDrawer() {
     const m = METRICS.find((x) => x.key === metric)!;
     return {
       title: String(label),
-      rows: [{ label: m.label, value: metric === "position" ? posText(d.position) : numText(d.value), color: m.color, note: `${numText(d.clicks)} clicks · ${numText(d.impressions)} impressions · CTR ${fmtPct(d.ctr)} · pos ${posText(d.position)}` }],
+      rows: [{ label: m.label, value: metric === "position" ? posText(d.position) : numText(d.value), color: m.color, note: `${numText(d.clicks)} clicks · ${numText(d.impressions)} impressions · CTR ${fmtPct(d.ctr)} · position ${posText(d.position)}` }],
     };
   });
   const path = !isKeyword && value ? value.replace(/^https?:\/\/[^/]+/, "") || "/" : value;
 
+  const kw = isKeyword && activeRow ? (activeRow as QueryRow) : null;
+  const kwChips = kw
+    ? [
+        kw.branded ? "Brand" : null,
+        kw.intent && kw.intent !== "unknown" ? sentence(kw.intent) : null,
+        kw.geo ? `Place: ${kw.geo}` : null,
+        kw.modifier ? `Extra word: ${kw.modifier}` : null,
+      ].filter((c): c is string => !!c)
+    : [];
+
   return (
     <Sheet open={!!target} onOpenChange={(o) => !o && close()}>
-      <SheetContent width="w-full sm:max-w-lg">
+      {/* No description to read out: the title says what is open. */}
+      <SheetContent width="w-full sm:max-w-lg" aria-describedby={undefined}>
         {target && (
           <div className="flex h-full flex-col">
             {/* Header */}
-            <div className="border-b p-5 pr-12">
-              <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                {isKeyword ? "Keyword" : "Page"}
-              </div>
-              <h2 className="mt-1 break-words text-lg font-semibold leading-tight" title={value ?? ""}>
+            <div className="border-b p-4 pr-12">
+              <div className="text-xs font-medium text-muted-foreground">{isKeyword ? "Keyword" : "Page"}</div>
+              <DialogPrimitive.Title className="mt-1 break-words text-base font-semibold leading-tight" title={value ?? ""}>
                 {path}
-              </h2>
-              {isKeyword && activeRow && (
+              </DialogPrimitive.Title>
+              {kwChips.length > 0 && (
                 <div className="mt-2 flex flex-wrap gap-1.5">
-                  {(activeRow as QueryRow).branded && <Badge>brand</Badge>}
-                  <Badge variant="secondary">{(activeRow as QueryRow).intent}</Badge>
-                  {(activeRow as QueryRow).geo && <Badge variant="muted">{(activeRow as QueryRow).geo}</Badge>}
-                  {(activeRow as QueryRow).modifier && (
-                    <Badge variant="muted">{(activeRow as QueryRow).modifier}</Badge>
-                  )}
+                  {kwChips.map((c) => (
+                    <Chip key={c} variant="neutral">
+                      {c}
+                    </Chip>
+                  ))}
                 </div>
               )}
             </div>
 
-            <div className="min-h-0 flex-1 space-y-6 overflow-auto scrollbar-thin p-5">
+            <div className="min-h-0 flex-1 space-y-6 overflow-auto scrollbar-thin p-4">
               {/* Current metrics */}
               {current && (
-                <div className="grid grid-cols-4 gap-2 text-center">
-                  <Stat label="Clicks" value={fmtInt(current.clicks)} />
-                  <Stat label="Impr." value={fmtInt(current.impressions)} />
-                  <Stat label="CTR" value={fmtPct(current.ctr)} />
-                  <div className="rounded-lg border bg-background p-2">
-                    <div className="text-[11px] text-muted-foreground">Position</div>
-                    <div className="mt-1 flex justify-center">
-                      <PositionBadge position={current.position} />
-                    </div>
-                  </div>
+                <div className="grid grid-cols-2 items-stretch gap-3">
+                  <StatCard label="Clicks" value={fmtInt(current.clicks)} />
+                  <StatCard label="Impressions" value={fmtInt(current.impressions)} />
+                  <StatCard label="CTR" value={fmtPct(current.ctr)} />
+                  <StatCard label="Position" value={<PositionBadge position={current.position} />} />
                 </div>
               )}
 
               {opp && opp.opportunityScore >= 1 && (
-                <div className="rounded-lg border border-primary/30 bg-primary/5 p-3 text-sm">
-                  <span className="font-medium text-primary">+{fmtInt(opp.opportunityScore)} clicks/mo</span>{" "}
-                  <span className="text-muted-foreground">
-                    potential if moved to position {opp.targetPos} (CTR gap {fmtPct(Math.max(0, opp.ctrGap))}).
-                  </span>
-                </div>
+                <Note tone="info">
+                  <span className="font-medium">+{fmtInt(opp.opportunityScore)} clicks a month</span> if it moved to position {opp.targetPos}.
+                  {opp.ctrGap > 0 ? ` Its click rate is about ${fmtPct(opp.ctrGap)} lower than usual for where it ranks.` : ""}
+                </Note>
               )}
 
               {!isKeyword && value && (
-                <button
+                <Button
                   type="button"
+                  variant="outline"
+                  className="w-full justify-between"
                   onClick={() => {
                     openLinksToPage(value);
                     close();
                   }}
-                  className="flex w-full items-center justify-between rounded-lg border bg-background px-3 py-2 text-left text-sm hover:bg-accent"
                 >
                   <span className="inline-flex items-center gap-2">
-                    <Link2 className="h-4 w-4 text-muted-foreground" /> Backlinks to this page
+                    <Link2 /> Backlinks to this page
                   </span>
-                  <span className="text-xs font-medium text-primary">Open →</span>
-                </button>
+                  <ArrowRight />
+                </Button>
               )}
 
               {/* Trend chart */}
-              <div>
-                <div className="mb-2 flex items-center justify-between">
-                  <h3 className="text-sm font-semibold">{isRangeId(activeSnapshotId) ? "Weekly trend, all stored history" : "Trend across snapshots"}</h3>
+              <Section
+                title={isRangeId(activeSnapshotId) ? "Weekly trend, all stored history" : "Trend across snapshots"}
+                actions={
                   <Segmented
                     options={METRICS.map((m) => ({ value: m.key, label: m.label }))}
                     value={metric}
                     onChange={setMetric}
                     label="Trend metric"
                   />
-                </div>
+                }
+              >
                 {trend.length < 2 ? (
-                  <p className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
-                    Import another snapshot to see this {isKeyword ? "keyword" : "page"} trend over time.
-                  </p>
+                  <div style={{ height: CHART_H.panel }}>
+                    <EmptyState
+                      compact
+                      className="h-full"
+                      icon={TrendingUp}
+                      title="No trend yet"
+                      description={`Import another snapshot to see this ${isKeyword ? "keyword" : "page"} over time.`}
+                    />
+                  </div>
                 ) : (
                   <div {...touch.containerProps} className="touch-pan-y">
-                  <ResponsiveContainer width="100%" height={200}>
-                    <LineChart data={chartData} margin={{ top: 8, right: 8, bottom: 0, left: -16 }} accessibilityLayer>
-                      <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
-                      <XAxis dataKey="label" tick={{ fontSize: 11 }} stroke="hsl(var(--muted-foreground))" />
-                      <YAxis
-                        tick={{ fontSize: 11 }}
-                        stroke="hsl(var(--muted-foreground))"
-                        reversed={metric === "position"}
-                        domain={metric === "position" ? [1, "dataMax"] : [0, "auto"]}
-                        allowDecimals={false}
-                      />
-                      <Tooltip content={tipContent} active={touch.tooltipActive} cursor={{ stroke: "hsl(var(--muted-foreground))", strokeDasharray: "3 3" }} isAnimationActive={false} />
-                      <Line
-                        type="monotone"
-                        dataKey="value"
-                        stroke={METRICS.find((m) => m.key === metric)!.color}
-                        strokeWidth={2}
-                        dot={{ r: 3 }}
-                        activeDot={{ r: 5 }}
-                      />
-                    </LineChart>
-                  </ResponsiveContainer>
+                    <ResponsiveContainer width="100%" height={CHART_H.panel}>
+                      <LineChart data={chartData} margin={{ top: 8, right: 8, bottom: 0, left: -16 }} accessibilityLayer>
+                        <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
+                        <XAxis dataKey="label" tick={{ fontSize: 11 }} stroke="hsl(var(--muted-foreground))" />
+                        <YAxis
+                          tick={{ fontSize: 11 }}
+                          stroke="hsl(var(--muted-foreground))"
+                          reversed={metric === "position"}
+                          domain={metric === "position" ? [1, "dataMax"] : [0, "auto"]}
+                          allowDecimals={false}
+                        />
+                        <Tooltip content={tipContent} active={touch.tooltipActive} cursor={{ stroke: "hsl(var(--muted-foreground))", strokeDasharray: "3 3" }} isAnimationActive={false} />
+                        <Line
+                          type="monotone"
+                          dataKey="value"
+                          stroke={METRICS.find((m) => m.key === metric)!.color}
+                          strokeWidth={2}
+                          dot={{ r: 3 }}
+                          activeDot={{ r: 5 }}
+                        />
+                      </LineChart>
+                    </ResponsiveContainer>
                   </div>
                 )}
-              </div>
+              </Section>
 
               {/* Related keyword <-> page */}
-              <div>
-                <div className="mb-2 flex items-center gap-2">
-                  <h3 className="text-sm font-semibold">
-                    {isKeyword ? "Pages ranking for this" : "Keywords this page ranks for"}
-                  </h3>
-                  <Badge variant={relation.real ? "success" : "muted"}>
-                    {relation.real ? "from GSC" : "inferred"}
-                  </Badge>
-                  {!isKeyword && relation.real && value && (
-                    <button
-                      className="ml-auto text-xs font-medium text-primary hover:underline"
-                      onClick={() => {
-                        openPageKeywords(value);
-                        close();
-                      }}
-                    >
-                      Open full list →
-                    </button>
-                  )}
-                </div>
-                {relation.items.length === 0 ? (
-                  <p className="rounded-lg border border-dashed p-4 text-center text-xs text-muted-foreground">
-                    No confident match. A standard GSC export has no keyword↔page link — connect the GSC API (v2) for
-                    exact data.
-                  </p>
-                ) : (
-                  <div className="space-y-1">
-                    {relation.items.map((it) => (
-                      <button
-                        key={it.value}
-                        onClick={() => open({ kind: isKeyword ? "page" : "keyword", value: it.value })}
-                        className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm transition-colors hover:bg-accent"
+              <Section
+                title={isKeyword ? "Pages ranking for this" : "Keywords this page ranks for"}
+                actions={
+                  <>
+                    <Chip variant="neutral">{relation.real ? "From Search Console" : "Guessed"}</Chip>
+                    {!isKeyword && relation.real && value && (
+                      <Button
+                        variant="link"
+                        size="sm"
+                        onClick={() => {
+                          openPageKeywords(value);
+                          close();
+                        }}
                       >
-                        <span className="min-w-0 flex-1 truncate" title={it.value}>
-                          {isKeyword ? it.value.replace(/^https?:\/\/[^/]+/, "") || "/" : it.value}
-                        </span>
-                        <span className="shrink-0 text-xs text-muted-foreground">{fmtInt(it.clicks)} clk</span>
-                        <PositionBadge position={it.position} className="shrink-0" />
-                      </button>
-                    ))}
-                    {!relation.real && (
-                      <p className="px-2 pt-1 text-[11px] text-muted-foreground">
-                        Inferred from URL/text similarity — not from GSC.
-                      </p>
+                        Open full list <ArrowRight />
+                      </Button>
                     )}
-                  </div>
+                  </>
+                }
+              >
+                {relation.items.length === 0 ? (
+                  <EmptyState
+                    compact
+                    icon={Search}
+                    title="No match found"
+                    description="A Search Console file export does not link keywords to pages. Sync Search Console on Imports to get exact matches."
+                  />
+                ) : (
+                  <>
+                    <ul className="divide-y rounded-lg border">
+                      {relation.items.map((it) => (
+                        <li key={it.value}>
+                          <button
+                            type="button"
+                            onClick={() => open({ kind: isKeyword ? "page" : "keyword", value: it.value })}
+                            className="flex min-h-11 w-full items-center gap-3 px-3 text-left text-sm transition-colors hover:bg-accent"
+                          >
+                            <span className="min-w-0 flex-1 truncate" title={it.value}>
+                              {isKeyword ? it.value.replace(/^https?:\/\/[^/]+/, "") || "/" : it.value}
+                            </span>
+                            <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{fmtInt(it.clicks)} clicks</span>
+                            <PositionBadge position={it.position} className="shrink-0" />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                    {!relation.real && <p className="text-xs text-muted-foreground">Guessed from how alike the words are, not read from Search Console.</p>}
+                  </>
                 )}
-              </div>
+              </Section>
 
-              {/* Per-page: pull ALL keywords for this page from GSC (uncapped) */}
+              {/* Per-page: pull ALL keywords for this page from Search Console (every one, not a capped list) */}
               {!isKeyword && value && (
-                <div>
-                  <h3 className="mb-2 text-sm font-semibold">All keywords for this page (GSC API)</h3>
+                <Section title="All keywords for this page">
                   {/* Keyed by page: its fetched rows are local state, and a
                       page→page switch (⌘K with the drawer open) kept showing —
                       and exporting — the previous page's keywords. */}
                   <PageKeywordsGsc key={value} page={value} siteUrl={project?.gscProperty} />
-                </div>
+                </Section>
               )}
 
               {/* Tags */}
-              <div>
-                <h3 className="mb-2 flex items-center gap-1.5 text-sm font-semibold">
-                  <TagIcon className="h-4 w-4" /> Tags
-                </h3>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {(tagRec?.tags ?? []).map((t) => (
-                    <span key={t} className="flex items-center gap-1 rounded-full bg-secondary px-2 py-0.5 text-xs">
-                      {t}
-                      <button
-                        onClick={() => saveTags((cur) => ({ tags: (cur?.tags ?? []).filter((x) => x !== t) }))}
-                        className="text-muted-foreground hover:text-destructive"
-                      >
-                        <X className="h-3 w-3" />
-                      </button>
-                    </span>
-                  ))}
-                  <Input
-                    value={tagInput}
-                    onChange={(e) => setTagInput(e.target.value)}
-                    onKeyDown={(e) => e.key === "Enter" && addTag()}
-                    placeholder="Add tag…"
-                    className="h-7 w-28 text-xs"
-                  />
-                </div>
-              </div>
+              <Section title="Tags">
+                {(tagRec?.tags ?? []).length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {(tagRec?.tags ?? []).map((t) => (
+                      <Chip key={t} variant="tag">
+                        {t}
+                        <button
+                          type="button"
+                          aria-label={`Remove tag ${t}`}
+                          onClick={() => saveTags((cur) => ({ tags: (cur?.tags ?? []).filter((x) => x !== t) }))}
+                          className="ml-1 inline-flex text-muted-foreground hover:text-bad"
+                        >
+                          <X className="h-3 w-3" aria-hidden />
+                        </button>
+                      </Chip>
+                    ))}
+                  </div>
+                )}
+                <Input
+                  value={tagInput}
+                  onChange={(e) => setTagInput(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && addTag()}
+                  placeholder="Add a tag and press Enter"
+                  aria-label="Add a tag"
+                />
+              </Section>
 
               {/* Note */}
-              <div>
-                <h3 className="mb-2 text-sm font-semibold">Note</h3>
-                <textarea
+              <Section title="Note">
+                <Textarea
                   value={note.value}
                   onFocus={note.onFocus}
                   onChange={(e) => note.onChange(e.target.value)}
                   onBlur={note.onBlur}
-                  placeholder="Jot a note — title idea, content gap, redirect…"
-                  className="min-h-[80px] w-full rounded-md border border-input bg-background p-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  placeholder="Jot a note: title idea, content gap, redirect…"
+                  aria-label="Note"
                 />
-              </div>
+                {noteSaved && <Note tone="good">Saved</Note>}
+              </Section>
             </div>
 
-            {/* Footer */}
+            {/* Footer: the same size for every action */}
             <div className="space-y-2 border-t p-4">
               {!isKeyword && value && (
-                <Button
-                  variant="outline"
-                  className="w-full text-destructive hover:bg-destructive/10"
-                  onClick={() => {
+                <ConfirmCost
+                  label="Exclude this page"
+                  variant="destructive"
+                  size="sm"
+                  icon={<Ban />}
+                  className="w-full"
+                  title="Hides it from every view. Restore it from Pages, under Exclude."
+                  onConfirm={() => {
                     if (projectId && value) void addExcludedPages(projectId, [value]);
                     close();
                   }}
-                >
-                  <Ban className="h-4 w-4" /> Exclude this page (spam)
-                </Button>
+                />
               )}
               {planItem ? (
-                <Button variant="outline" className="w-full" onClick={() => { close(); setView("gameplan"); }}>
-                  <Check className="h-4 w-4 text-emerald-600" /> In Game Plan — view
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="w-full"
+                  onClick={() => {
+                    close();
+                    setView("gameplan");
+                  }}
+                >
+                  <Check className="text-good" /> In Game Plan: view
                 </Button>
               ) : (
                 <Button
+                  size="sm"
                   className="w-full"
                   onClick={() => {
                     if (projectId && value)
@@ -390,7 +431,7 @@ export function DetailDrawer() {
                       });
                   }}
                 >
-                  <ListChecks className="h-4 w-4" /> Add to Game Plan
+                  <ListChecks /> Add to Game Plan
                 </Button>
               )}
               {/* Two clicks: open, save. Filled in with this page or keyword. */}
@@ -400,14 +441,5 @@ export function DetailDrawer() {
         )}
       </SheetContent>
     </Sheet>
-  );
-}
-
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-lg border bg-background p-2">
-      <div className="text-[11px] text-muted-foreground">{label}</div>
-      <div className="mt-1 text-sm font-semibold tabular-nums">{value}</div>
-    </div>
   );
 }

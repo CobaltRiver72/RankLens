@@ -1,9 +1,9 @@
 import * as React from "react";
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle, Loader2 } from "lucide-react";
 import type { Project } from "@/lib/db";
 import { renameProject, TRASH_DAYS } from "@/lib/projects";
 import { useAppState } from "@/store/appState";
-import type { PurgeReport } from "@/lib/projectPurge";
+import { PurgeError, type PurgeReport } from "@/lib/projectPurge";
 import { fetchPurgePreview, type PurgePreview } from "@/lib/projectDeleteCounts";
 import {
   Dialog,
@@ -15,6 +15,8 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { Field } from "@/components/ui/field";
+import { Note } from "@/components/ui/note";
 
 export function RenameProjectDialog({
   project,
@@ -27,6 +29,8 @@ export function RenameProjectDialog({
 }) {
   const [name, setName] = React.useState("");
   const [client, setClient] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState("");
 
   // Seeded when the dialog opens (or is pointed at another project) — not on
   // every new copy of the row. A pull from the vault rewrites the project
@@ -36,40 +40,50 @@ export function RenameProjectDialog({
     if (open && project) {
       setName(project.name);
       setClient(project.client ?? "");
+      setError("");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, project?.id]);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (!project || !name.trim()) return;
-    await renameProject(project.id, name.trim(), client.trim() || undefined);
-    onOpenChange(false);
+    if (!project || !name.trim() || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await renameProject(project.id, name.trim(), client.trim() || undefined);
+      onOpenChange(false);
+    } catch (err) {
+      console.error("[ranklens] rename project failed:", err);
+      setError("The name was not saved. Try again in a moment.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
-        <form onSubmit={submit}>
+        <form onSubmit={submit} className="space-y-4">
           <DialogHeader>
             <DialogTitle>Rename project</DialogTitle>
-            <DialogDescription>Update this project's name or client.</DialogDescription>
+            <DialogDescription>Update this project's name or website.</DialogDescription>
           </DialogHeader>
-          <div className="mt-4 space-y-3">
-            <div className="space-y-1.5">
-              <label className="text-sm font-medium">Project name</label>
+          <div className="space-y-3">
+            <Field label="Project name">
               <Input autoFocus value={name} onChange={(e) => setName(e.target.value)} />
-            </div>
-            <div className="space-y-1.5">
-              <label className="text-sm font-medium">Client (optional)</label>
-              <Input value={client} onChange={(e) => setClient(e.target.value)} />
-            </div>
+            </Field>
+            <Field label="Website (optional)">
+              <Input value={client} onChange={(e) => setClient(e.target.value)} placeholder="acme.com" />
+            </Field>
           </div>
-          <DialogFooter className="mt-6">
+          {error && <Note tone="bad">{error}</Note>}
+          <DialogFooter>
             <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
-            <Button type="submit" disabled={!name.trim()}>
+            <Button type="submit" disabled={!name.trim() || busy}>
+              {busy && <Loader2 className="animate-spin" aria-hidden />}
               Save
             </Button>
           </DialogFooter>
@@ -119,7 +133,8 @@ export function TrashProjectDialog({
       await trashProject(project.id);
       setDone(name);
     } catch (e) {
-      setError(`Not moved to trash: ${e instanceof Error ? e.message : String(e)}`);
+      console.error("[ranklens] move to trash failed:", e);
+      setError("Not moved to trash. Try again in a moment.");
     } finally {
       setBusy(false);
     }
@@ -129,40 +144,37 @@ export function TrashProjectDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
-          <div className="flex items-center gap-2 text-destructive">
+          <div className="flex items-center gap-2 text-bad">
             <AlertTriangle className="h-5 w-5" />
             <DialogTitle>Delete project</DialogTitle>
           </div>
           <DialogDescription>
             Moves <span className="font-medium text-foreground">{done ?? project?.name}</span> to trash. Nothing is
-            deleted yet — every snapshot, keyword, backlink, issue, and the server&apos;s Search Console history all
-            stay exactly as they are, and Restore is instant.
+            deleted yet: its keywords, backlinks, issues and Search Console history all stay as they are, and Restore
+            is instant.
           </DialogDescription>
         </DialogHeader>
-        <p className="mt-2 text-xs text-muted-foreground">
-          After {TRASH_DAYS} days in trash it is purged for good — here and on the server — unless it&apos;s restored
-          first. Find it under the project switcher&apos;s Trash section.
+        <p className="text-xs text-muted-foreground">
+          After {TRASH_DAYS} days in trash it is deleted for good, here and on the server, unless it&apos;s restored
+          first. Find it under the Trash heading of the project switcher.
         </p>
         {done ? (
-          <div className="mt-4 rounded-lg border bg-muted/40 p-3 text-sm">
-            <p className="font-medium">Moved {done} to trash.</p>
-          </div>
+          <Note tone="good">Moved {done} to trash.</Note>
         ) : (
-          <div className="mt-4 space-y-2">
-            <label className="text-sm">
-              Type <span className="font-mono font-semibold">{project?.name}</span> to confirm:
-            </label>
-            <Input
-              autoFocus
-              value={confirm}
-              onChange={(e) => setConfirm(e.target.value)}
-              placeholder={project?.name}
-              onKeyDown={(e) => e.key === "Enter" && matches && !busy && void doTrash()}
-            />
-            {error && <p className="text-sm text-destructive">{error}</p>}
+          <div className="space-y-2">
+            <Field label={<>Type <span className="font-mono font-semibold">{project?.name}</span> to confirm</>}>
+              <Input
+                autoFocus
+                value={confirm}
+                onChange={(e) => setConfirm(e.target.value)}
+                placeholder={project?.name}
+                onKeyDown={(e) => e.key === "Enter" && matches && !busy && void doTrash()}
+              />
+            </Field>
+            {error && <Note tone="bad">{error}</Note>}
           </div>
         )}
-        <DialogFooter className="mt-6">
+        <DialogFooter>
           {done ? (
             <Button onClick={() => onOpenChange(false)}>Close</Button>
           ) : (
@@ -171,6 +183,7 @@ export function TrashProjectDialog({
                 Cancel
               </Button>
               <Button variant="destructive" disabled={!matches || busy} onClick={doTrash}>
+                {busy && <Loader2 className="animate-spin" aria-hidden />}
                 {busy ? "Moving to trash…" : "Move to trash"}
               </Button>
             </>
@@ -202,6 +215,7 @@ export function PurgeProjectDialog({
   const [error, setError] = React.useState("");
   const [done, setDone] = React.useState<{ name: string; report: PurgeReport | null } | null>(null);
   const [preview, setPreview] = React.useState<PurgePreview | null>(null);
+  const [previewFailed, setPreviewFailed] = React.useState(false);
 
   React.useEffect(() => {
     if (!open || !project) return;
@@ -209,10 +223,15 @@ export function PurgeProjectDialog({
     setError("");
     setDone(null);
     setPreview(null);
+    setPreviewFailed(false);
     let cancelled = false;
-    void fetchPurgePreview(project).then((p) => {
-      if (!cancelled) setPreview(p);
-    });
+    void fetchPurgePreview(project)
+      .then((p) => {
+        if (!cancelled) setPreview(p);
+      })
+      .catch(() => {
+        if (!cancelled) setPreviewFailed(true);
+      });
     return () => {
       cancelled = true;
     };
@@ -229,7 +248,9 @@ export function PurgeProjectDialog({
       const report = await removeProject(project.id);
       setDone({ name, report });
     } catch (e) {
-      setError(`Nothing was deleted: ${e instanceof Error ? e.message : String(e)}`);
+      console.error("[ranklens] permanent delete failed:", e);
+      // A PurgeError already says what happened and what to do (signed out, server unreachable); anything else gets a plain line.
+      setError(e instanceof PurgeError ? e.message : "Nothing was deleted. Try again in a moment.");
     } finally {
       setBusy(false);
     }
@@ -239,7 +260,7 @@ export function PurgeProjectDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
-          <div className="flex items-center gap-2 text-destructive">
+          <div className="flex items-center gap-2 text-bad">
             <AlertTriangle className="h-5 w-5" />
             <DialogTitle>Delete permanently</DialogTitle>
           </div>
@@ -248,59 +269,59 @@ export function PurgeProjectDialog({
             and <span className="font-medium text-foreground">all of its data</span>. This cannot be undone.
           </DialogDescription>
         </DialogHeader>
-        <ul className="mt-2 list-disc space-y-0.5 pl-5 text-sm text-muted-foreground">
-          <li>every snapshot, keyword, page, trend, backlink import, issue, work item, link plan, tracked keyword, SERP check, game-plan item, tag and note — here and, once it syncs, on every device that shares this workspace;</li>
+        <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
+          <li>Its keywords, pages, rankings, backlinks, issues and plans, here and on every device that shares this workspace.</li>
           <li>
-            on the server:{" "}
+            On the server:{" "}
             {preview ? (
               <>
-                {preview.gscDays === null ? "its stored Search Console history (could not be checked)" : `${preview.gscDays} stored day${preview.gscDays === 1 ? "" : "s"} of Search Console history`}
+                {preview.gscDays === null ? "its Search Console history (could not be checked)" : `${preview.gscDays} stored day${preview.gscDays === 1 ? "" : "s"} of Search Console history`}
                 {" (unless another project uses the same property), "}
-                {preview.backlinks === "present" ? "its backlink cache, " : preview.backlinks === "none" ? "no backlink cache, " : "a backlink cache (could not be checked), "}
+                {preview.backlinks === "present" ? "its saved backlinks, " : preview.backlinks === "none" ? "no saved backlinks, " : "saved backlinks (could not be checked), "}
                 and{" "}
                 {preview.activityCount === null
                   ? "Claude's activity entries (could not be checked)"
                   : `${preview.activityAtLeast ? "at least " : ""}${preview.activityCount} of Claude's activity ${preview.activityCount === 1 ? "entry" : "entries"}`}
                 .
               </>
+            ) : previewFailed ? (
+              "could not check what is stored."
             ) : (
-              "checking what's actually stored…"
+              "checking what's stored…"
             )}
           </li>
         </ul>
-        <p className="mt-2 text-xs text-muted-foreground">
-          Before anything is deleted, a copy of this client's data from every store (Search Console, rankings, map scans,
-          AI answers, reports, the vault) is saved to the off-server backup and kept 13 months. If that copy cannot be
-          made, nothing is deleted. Once this completes, {done?.name ?? project?.name} is gone for good from the app.
+        <p className="text-xs text-muted-foreground">
+          Before anything is deleted, a copy of all of this client&apos;s data is saved to the off-server backup and kept 13
+          months. If that copy cannot be made, nothing is deleted.
         </p>
         {done ? (
-          <div className="mt-4 space-y-1 rounded-lg border bg-muted/40 p-3 text-sm">
+          <Note tone="good">
             <p className="font-medium">Deleted {done.name}.</p>
             {done.report && (
-              <ul className="text-xs text-muted-foreground">
+              <ul className="mt-1 text-xs">
                 <li>Copy of everything, before deleting: {done.report.archive}</li>
                 <li>Search Console history: {done.report.gsc}</li>
-                <li>Backlink cache: {done.report.backlinks}</li>
+                <li>Backlinks: {done.report.backlinks}</li>
                 <li>Claude activity: {done.report.activity}</li>
               </ul>
             )}
-          </div>
+          </Note>
         ) : (
-          <div className="mt-4 space-y-2">
-            <label className="text-sm">
-              Type <span className="font-mono font-semibold">{project?.name}</span> to confirm:
-            </label>
-            <Input
-              autoFocus
-              value={confirm}
-              onChange={(e) => setConfirm(e.target.value)}
-              placeholder={project?.name}
-              onKeyDown={(e) => e.key === "Enter" && matches && !busy && void doPurge()}
-            />
-            {error && <p className="text-sm text-destructive">{error}</p>}
+          <div className="space-y-2">
+            <Field label={<>Type <span className="font-mono font-semibold">{project?.name}</span> to confirm</>}>
+              <Input
+                autoFocus
+                value={confirm}
+                onChange={(e) => setConfirm(e.target.value)}
+                placeholder={project?.name}
+                onKeyDown={(e) => e.key === "Enter" && matches && !busy && void doPurge()}
+              />
+            </Field>
+            {error && <Note tone="bad">{error}</Note>}
           </div>
         )}
-        <DialogFooter className="mt-6">
+        <DialogFooter>
           {done ? (
             <Button onClick={() => onOpenChange(false)}>Close</Button>
           ) : (
@@ -309,6 +330,7 @@ export function PurgeProjectDialog({
                 Cancel
               </Button>
               <Button variant="destructive" disabled={!matches || busy} onClick={doPurge}>
+                {busy && <Loader2 className="animate-spin" aria-hidden />}
                 {busy ? "Deleting…" : "Delete permanently"}
               </Button>
             </>

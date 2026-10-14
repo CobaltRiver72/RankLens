@@ -1,41 +1,38 @@
 // "Where are we this month": Planned, In progress, Done and Overdue as counts and percentages, and one bar ("6 of 12 done").
-// Each card filters the list below to that status when clicked.
+// Each card can filter the list below to that status.
 
-import { cn } from "@/lib/utils";
+import { StatCard, StatGrid } from "@/components/ui/stat-card";
 import type { MonthProgress, StatusFilter } from "@/lib/work/board";
 import { StackedBar } from "@/components/charts/BarTip";
+import { cn } from "@/lib/utils";
 
-const CARDS: { key: "planned" | "doing" | "done" | "overdue"; label: string; tone: string; bar: string }[] = [
-  { key: "planned", label: "Planned", tone: "", bar: "bg-slate-300 dark:bg-slate-600" },
-  { key: "doing", label: "In progress", tone: "text-amber-700 dark:text-amber-300", bar: "bg-amber-400" },
-  { key: "done", label: "Done", tone: "text-emerald-700 dark:text-emerald-300", bar: "bg-emerald-500" },
-  { key: "overdue", label: "Overdue", tone: "text-rose-700 dark:text-rose-300", bar: "bg-rose-500" },
+const CARDS: { key: "planned" | "doing" | "done" | "overdue"; label: string; bar: string }[] = [
+  { key: "planned", label: "Planned", bar: "bg-muted-foreground/40" },
+  { key: "doing", label: "In progress", bar: "bg-warning" },
+  { key: "done", label: "Done", bar: "bg-good" },
+  { key: "overdue", label: "Overdue", bar: "bg-bad" },
 ];
 
 export function Progress({ p, monthName, status, onStatus }: { p: MonthProgress; monthName: string; status: StatusFilter; onStatus: (s: StatusFilter) => void }) {
   return (
-    <section aria-label={`Progress for ${monthName}`} className="space-y-2">
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+    <section aria-label={`Progress for ${monthName}`} className="space-y-3">
+      <StatGrid cols={4}>
         {CARDS.map((c) => {
           const on = status === c.key;
           return (
-            <button
+            <StatCard
               key={c.key}
-              type="button"
-              onClick={() => onStatus(on ? "all" : c.key)}
-              aria-pressed={on}
-              title={on ? "Show everything again" : `Show only ${c.label.toLowerCase()}`}
-              className={cn("rounded-lg border bg-card p-3 text-left transition-colors hover:bg-accent/50", on && "ring-2 ring-primary")}
-            >
-              <div className="text-xs font-medium text-muted-foreground">{c.label}</div>
-              <div className={cn("mt-0.5 text-lg font-semibold tabular-nums", c.tone)}>
-                {p[c.key]}
-                <span className="ml-1.5 text-xs font-normal text-muted-foreground">{p.pct[c.key]}%</span>
-              </div>
-            </button>
+              label={c.label}
+              value={p[c.key]}
+              meta={`${p.pct[c.key]}%`}
+              tone={c.key === "overdue" && p.overdue > 0 ? "bad" : "neutral"}
+              link={on ? "Show everything" : `Show only ${c.label.toLowerCase()}`}
+              onLink={() => onStatus(on ? "all" : c.key)}
+              className={cn(on && "ring-2 ring-primary")}
+            />
           );
         })}
-      </div>
+      </StatGrid>
       <div className="flex items-center gap-3">
         {/* done first, so the bar reads as progress from the left; a click on a segment shows only that status */}
         <StackedBar
@@ -49,7 +46,7 @@ export function Progress({ p, monthName, status, onStatus }: { p: MonthProgress;
           })}
           onPick={(k) => onStatus(status === k ? "all" : (k as StatusFilter))}
         />
-        <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+        <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
           <span className="font-medium text-foreground">{p.done}</span> of {p.total} done · {monthName}
         </span>
       </div>

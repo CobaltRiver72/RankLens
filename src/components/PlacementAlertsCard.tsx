@@ -13,7 +13,10 @@
 import * as React from "react";
 import { Link2Off } from "lucide-react";
 import { useAppState } from "@/store/appState";
+import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { fmtDate } from "@/lib/ui/format";
+import { ICON } from "@/lib/ui/sizes";
 import { cn } from "@/lib/utils";
 import { safeHref } from "@/lib/safeHref";
 
@@ -31,10 +34,10 @@ interface PlacementAlert {
 }
 
 const DOT: Record<PlacementAlert["severity"], string> = {
-  high: "bg-rose-600",
-  medium: "bg-amber-500",
+  high: "bg-bad",
+  medium: "bg-warning",
   low: "bg-muted-foreground",
-  good: "bg-emerald-600",
+  good: "bg-good",
 };
 
 export function PlacementAlertsCard({ projectId }: { projectId: string }) {
@@ -56,23 +59,23 @@ export function PlacementAlertsCard({ projectId }: { projectId: string }) {
   if (!alerts.length) return null;
   const problems = alerts.filter((a) => a.severity !== "good").length;
   return (
-    <Card className="p-5">
-      <div className="mb-3 flex items-center gap-2">
-        <Link2Off className="h-4 w-4 text-rose-600" />
+    <Card className="p-4">
+      <div className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-1">
+        <Link2Off className={cn(ICON.card, "shrink-0", problems ? "text-bad" : "text-good")} aria-hidden />
         <h3 className="text-sm font-semibold">Links and PR placements</h3>
         <span className="text-xs text-muted-foreground">
           {problems ? `${problems} to look at` : "good news"} · checked weekly
         </span>
-        <button type="button" onClick={() => setView("linkplan")} className="ml-auto text-xs text-primary hover:underline">
+        <Button type="button" variant="link" size="sm" className="-mr-3 ml-auto" onClick={() => setView("linkplan")}>
           Link Plan
-        </button>
+        </Button>
       </div>
       <ul className="space-y-2">
         {alerts.map((a) => {
           const href = safeHref(a.url);
           return (
             <li key={`${a.placementId}|${a.kind}`} className="flex min-w-0 items-start gap-2 text-sm">
-              <span className={cn("mt-1.5 h-2 w-2 shrink-0 rounded-full", DOT[a.severity])} />
+              <span className={cn("mt-1.5 h-2 w-2 shrink-0 rounded-full", DOT[a.severity])} aria-hidden />
               <span className="min-w-0 flex-1">
                 <span className="font-medium">{a.title}</span>
                 <span className="block text-xs text-muted-foreground">{a.detail}</span>
@@ -84,7 +87,7 @@ export function PlacementAlertsCard({ projectId }: { projectId: string }) {
                   ) : (
                     a.url
                   )}{" "}
-                  · since {a.since.slice(0, 10)}
+                  · since {fmtDate(a.since)}
                 </span>
               </span>
             </li>

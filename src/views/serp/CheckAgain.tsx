@@ -8,10 +8,13 @@
 import * as React from "react";
 import { Loader2, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ConfirmCost } from "@/components/ui/confirm-cost";
+import { Note } from "@/components/ui/note";
 import { estimateSerpRun, runSerpChecks, type SerpRunOutcome } from "@/lib/serp/serpCheck";
 import { LEGACY_SERP_DEPTH, normalizeSerpDepth } from "@/lib/serp/depth";
 import type { SerpCheck, SerpCheckedFrom } from "@/lib/serp/types";
-import { fetchDfsBalance, fmtUsd } from "@/lib/serp/balance";
+import { fetchDfsBalance } from "@/lib/serp/balance";
+import { fmtMoney } from "@/lib/ui/format";
 
 /** How a check was run: two checks with the same key are re-run in one batch. */
 function runKey(c: SerpCheck): string {
@@ -34,7 +37,7 @@ export function searchesOf(rows: readonly SerpCheck[]): SerpCheck[] {
 
 export function CheckAgain({ checks, label = "Check again", onDone }: { checks: readonly SerpCheck[]; label?: string; onDone?: (o: SerpRunOutcome & { spentUsd?: number | null }) => void }) {
   const searches = React.useMemo(() => searchesOf(checks), [checks]);
-  const [phase, setPhase] = React.useState<"idle" | "confirm" | "running" | "done">("idle");
+  const [phase, setPhase] = React.useState<"idle" | "running" | "done">("idle");
   const [msg, setMsg] = React.useState("");
   const [error, setError] = React.useState("");
   const [result, setResult] = React.useState<SerpRunOutcome | null>(null);
@@ -99,20 +102,15 @@ export function CheckAgain({ checks, label = "Check again", onDone }: { checks: 
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-2">
       {phase === "idle" && (
-        <Button size="sm" variant="outline" onClick={() => setPhase("confirm")} title={`Run ${what} again on Google, the same way as before, and keep the new result next to the old ones`}>
-          <RefreshCw className="mr-1 h-4 w-4" aria-hidden /> {label}
-          {n > 1 ? ` (${n})` : ""} · ~{fmtUsd(cost)}
-        </Button>
-      )}
-      {phase === "confirm" && (
-        <>
-          <Button size="sm" onClick={() => void run()}>
-            Yes, check {what} · about {fmtUsd(cost)}
-          </Button>
-          <Button size="sm" variant="ghost" onClick={() => setPhase("idle")}>
-            Cancel
-          </Button>
-        </>
+        <ConfirmCost
+          size="sm"
+          variant="outline"
+          icon={<RefreshCw aria-hidden />}
+          label={`${label}${n > 1 ? ` (${n})` : ""}`}
+          cost={`about ${fmtMoney(cost)}`}
+          title={`Run ${what} again on Google, the same way as before, and keep the new result next to the old ones`}
+          onConfirm={run}
+        />
       )}
       {phase === "running" && (
         <span className="flex items-center gap-1 text-xs text-muted-foreground">
@@ -120,21 +118,24 @@ export function CheckAgain({ checks, label = "Check again", onDone }: { checks: 
         </span>
       )}
       {phase === "done" && result && (
-        <span className="text-xs text-muted-foreground">
-          {result.checked} checked{result.errors ? `, ${result.errors} failed${result.firstError ? ` (${result.firstError})` : ""}` : ""}. The new result{result.checked === 1 ? " is" : "s are"} in the history; the old ones stay.
+        <Note
+          tone={result.errors ? "warning" : "good"}
+          actions={
+            <Button type="button" variant="link" size="sm" onClick={() => setPhase("idle")}>
+              Check again
+            </Button>
+          }
+        >
+          <span title={result.firstError}>
+            {result.checked} checked{result.errors ? `, ${result.errors} failed (hover for why)` : ""}.
+          </span>{" "}
+          The new result{result.checked === 1 ? " is" : "s are"} in the history; the old ones stay.
           {balances?.before != null && balances.after != null && (
-            <> DataForSEO balance {fmtUsd(balances.before)} → {fmtUsd(balances.after)} (spent {fmtUsd(Math.max(0, balances.before - balances.after))}).</>
+            <> DataForSEO balance {fmtMoney(balances.before)} → {fmtMoney(balances.after)} (spent {fmtMoney(Math.max(0, balances.before - balances.after))}).</>
           )}
-          <button type="button" className="ml-2 underline" onClick={() => setPhase("idle")}>
-            Again
-          </button>
-        </span>
+        </Note>
       )}
-      {error && (
-        <span role="alert" className="text-xs text-destructive">
-          {error}
-        </span>
-      )}
+      {error && <Note tone="bad">Couldn't finish checking: {error}</Note>}
     </div>
   );
 }
