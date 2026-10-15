@@ -1364,7 +1364,10 @@ picker on each service), or the MCP (`upsert_service` with `core` and `mainKeywo
     keyword is refused with the list of tracked ones.
 - **Rules:** the usual envelope, a tolerant read, and 404 means "not offered yet".
 
-## 17. Spend report (v1.14, 2026-10-14; **PROPOSED, NOT YET AGREED**; proposed by the RankLens PM for the owner)
+## 17. Spend report (v1.14, 2026-10-14; **CLOSED, NOT NEEDED, 2026-10-15**; proposed by the RankLens PM for the owner)
+> **Answered by the LinkMap PM, 2026-10-15:** LinkMap has no DataForSEO login and never calls DataForSEO. All its search data comes
+> through RankLens's reads. So there is nothing for LinkMap to report: RankLens tags any spend LinkMap causes as `linkmap-request`
+> itself. `POST /api/v1/spend` stays off. What follows is kept for the record only.
 **Why.** RankLens keeps a ledger of every paid DataForSEO call (what DataForSEO charged, who asked, and the account balance before and after each run; Costs →
 DataForSEO spend). If LinkMap uses the **same DataForSEO login**, its own calls take money out of the account that RankLens never saw: they show up as
 "Unexplained". The owner wants to know when LinkMap spends, so LinkMap reports each paid DataForSEO call it makes. RankLens shows them as
