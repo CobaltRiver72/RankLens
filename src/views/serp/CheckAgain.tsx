@@ -131,7 +131,7 @@ export function CheckAgain({ checks, label = "Check again", onDone }: { checks: 
           </span>{" "}
           The new result{result.checked === 1 ? " is" : "s are"} in the history; the old ones stay.
           {balances?.before != null && balances.after != null && (
-            <> DataForSEO balance {fmtMoney(balances.before)} → {fmtMoney(balances.after)} (spent {fmtMoney(Math.max(0, balances.before - balances.after))}).</>
+            <> DataForSEO balance ${balances.before.toFixed(4)} → ${balances.after.toFixed(4)} (spent {fmtMoney(Math.max(0, balances.before - balances.after))}).</>
           )}
         </Note>
       )}

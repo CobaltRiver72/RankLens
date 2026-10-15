@@ -1,4 +1,4 @@
-// The one-time removal of five SERP checks saved under the wrong client (src/lib/serp/strayChecks.ts). Runs once per browser,
+// The one-time removal of six SERP checks that don't belong in a client's list (src/lib/serp/strayChecks.ts). Runs once per browser,
 // after the vault's first pull: deleting them here leaves a tombstone, so every device drops them too. Not a feature; there is no
 // way to delete checks from the app.
 import { db } from "./db";

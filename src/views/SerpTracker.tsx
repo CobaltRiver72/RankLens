@@ -202,8 +202,8 @@ export function SerpTracker() {
         {balance?.ok ? (
           <StatCard
             label="DataForSEO balance"
-            value={fmtMoney(balance.balanceUsd)}
-            meta={Number.isNaN(balanceTime) ? undefined : `as of ${fmtAgo(balanceTime)}`}
+            value={fmtMoney(balance.balanceUsd, { cents: true })}
+            meta={`${balance.balanceUsd != null ? `exactly $${balance.balanceUsd.toFixed(4)}` : ""}${Number.isNaN(balanceTime) ? "" : ` · as of ${fmtAgo(balanceTime)}`}`}
             link="Refresh"
             onLink={() => void refreshBalance()}
           />

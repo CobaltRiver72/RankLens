@@ -717,7 +717,7 @@ export function CheckNow({ projectId, projectDomain, identity, defaults, onRan }
           {result.balances?.before != null && result.balances.after != null && (
             <>
               {" "}
-              It cost {fmtMoney(Math.max(0, result.balances.before - result.balances.after))}. DataForSEO balance {fmtMoney(result.balances.before)} → {fmtMoney(result.balances.after)}.
+              It cost {fmtMoney(Math.max(0, result.balances.before - result.balances.after))}. DataForSEO balance ${result.balances.before.toFixed(4)} → ${result.balances.after.toFixed(4)}.
             </>
           )}
           {result.stopped && (result.aborted ? " Nothing more will be posted." : " This companion could not cancel the job, so batches it had already queued may still be billed.")}

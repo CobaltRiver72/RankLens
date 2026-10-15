@@ -9,13 +9,14 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
  * Dollars: "$0.0042" under a cent (a single check is cheaper than that), "$0.03" to the cent under $10, whole dollars with
  * thousands separators from $10. null / NaN is "—". Negative amounts keep the sign: "-$4.20".
  */
-export function fmtMoney(n: number | null | undefined): string {
+export function fmtMoney(n: number | null | undefined, o: { cents?: boolean } = {}): string {
   if (n == null || !Number.isFinite(n)) return "—";
   const a = Math.abs(n);
   const sign = n < 0 ? "-" : "";
   if (a === 0) return "$0.00";
   if (a < 0.01) return `${sign}$${a.toFixed(4)}`;
-  if (a < 10) return `${sign}$${a.toFixed(2)}`;
+  // `cents`: the exact amount to the cent at any size ("$47.04", "$1,250.50"): a balance, a price someone paid.
+  if (a < 10 || o.cents) return `${sign}$${a.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   return `${sign}$${Math.round(a).toLocaleString("en-US")}`;
 }
 
