@@ -11,7 +11,7 @@ import { Section } from "@/components/ui/section";
 import { ClaudeBadge, EvidenceLine } from "@/components/Provenance";
 import { lineProblem, proofText } from "@/lib/report/evidence";
 import { safeHref } from "@/lib/safeHref";
-import { fmtDate } from "@/lib/ui/format";
+import { fmtDate, fmtDateTime } from "@/lib/ui/format";
 import { whyLine, lastDayOfMonth } from "@/lib/work/board";
 import { horizonMonths, monthLabel, todayIso } from "@/lib/work/store";
 import { AREA_LABEL, kindLabel, type WorkItem } from "@/lib/work/types";
@@ -119,7 +119,7 @@ export function WorkDetail({
         <p className="text-xs text-muted-foreground">
           {AREA_LABEL[item.area]}
           {item.title !== kindLabel(item.kind) ? ` · ${kindLabel(item.kind)}` : ""}
-          {item.createdAt ? ` · added ${fmtDate(item.createdAt)}` : ""} <ClaudeBadge row={item} className="ml-1" />
+          {item.createdAt ? ` · added ${fmtDateTime(item.createdAt)}` : ""} <ClaudeBadge row={item} className="ml-1" />
         </p>
       </div>
       <div className="min-h-0 flex-1 space-y-6 overflow-auto p-4 scrollbar-thin">

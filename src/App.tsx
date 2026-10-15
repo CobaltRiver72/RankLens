@@ -8,6 +8,7 @@ import { silentlyRefreshGsc, sweepAllProjectsOncePerDay } from "@/lib/gsc/silent
 import { isRangeId, liveStatus, rangeId, resolveRange, syncClient, useLiveGsc } from "@/lib/gsc/live";
 import { pushClientRegistry } from "@/lib/backlinks/companionSync";
 import { vaultSettled } from "@/lib/vault";
+import { loadOwnerZone, useOwnerZone } from "@/lib/ui/useOwnerZone";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { Topbar } from "@/components/layout/Topbar";
 import { NewProjectDialog } from "@/components/NewProjectDialog";
@@ -115,6 +116,9 @@ export default function App() {
   const { ready, view, projectId, activeSnapshotId, setActiveSnapshotId } = useAppState();
   const [newProjectOpen, setNewProjectOpen] = React.useState(false);
   const [commandOpen, setCommandOpen] = React.useState(false);
+  // The owner's time zone (Imports → Keys and tokens → Time zone), read once from the server; a change re-draws the screen under it so every time shows in the new zone.
+  const zone = useOwnerZone();
+  React.useEffect(() => void loadOwnerZone(), []);
   // Below the md breakpoint the sidebar is a drawer, opened from the top bar.
   const [navOpen, setNavOpen] = React.useState(false);
   React.useEffect(() => setNavOpen(false), [view, projectId]);
@@ -252,7 +256,7 @@ export default function App() {
       )}
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar onOpenCommand={() => setCommandOpen(true)} onOpenNav={() => setNavOpen(true)} />
-        <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <main key={zone} className="flex min-h-0 flex-1 flex-col overflow-hidden">
           {/* Keyed on the client as well as the view: switching client
               remounts the view, so nothing held in one client's view —
               the Client form's unsaved draft above all — can be shown,

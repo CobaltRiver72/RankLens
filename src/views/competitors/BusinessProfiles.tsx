@@ -31,13 +31,13 @@ import { GbpGap } from "@/views/competitors/GbpGap";
 import { CategoryBySearch } from "@/views/competitors/CategoryBySearch";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { COL_W, TABLE_MEDIA } from "@/lib/ui/sizes";
-import { fmtAgo, fmtDate, fmtMoney } from "@/lib/ui/format";
+import { fmtAgo, fmtDate, fmtMoney, fmtDateTime } from "@/lib/ui/format";
 import { cn, fmtInt, fmtPct } from "@/lib/utils";
 
 type Trails = GbpCompareResponse["table"]["trails"];
 
 function sourceNote(r: GbpRow): string {
-  return r.source === "profile" ? `Daily profile snapshot of ${r.asOf}` : `Map check of ${fmtDate(r.checkedAt)}`;
+  return r.source === "profile" ? `Daily profile snapshot of ${r.asOf}` : `Map check of ${fmtDateTime(r.checkedAt)}`;
 }
 
 /** A number or word in the "you" row that trails most competitors is marked, and its title says so (and where the number is from). */
@@ -89,7 +89,7 @@ function FixBox({ g }: { g: GbpCompareResponse }) {
                 ))}
                 <li>
                   Source: {f.source === "tracking" ? "GBP tracking" : "the map checks"}
-                  {g.table.checkedAt && f.source === "maps check" ? `, ${fmtDate(g.table.checkedAt)}` : ""}
+                  {g.table.checkedAt && f.source === "maps check" ? `, ${fmtDateTime(g.table.checkedAt)}` : ""}
                 </li>
               </ul>
             </li>
@@ -446,7 +446,7 @@ export function BusinessProfiles({ project }: { project: Project }) {
       <FixBox g={g} />
       <Section
         title="You and your main competitors"
-        description={`${competitors} competitor${competitors === 1 ? "" : "s"}: the businesses in both Google's and Google Maps' top 10, then the busiest on Google Maps. Numbers are from the map checks of ${g.table.checkedAt ? fmtDate(g.table.checkedAt) : "—"}${g.table.hasPaid ? ", with daily profile snapshots and weekly reviews and posts where GBP tracking has read them" : ""}. Hover a number for its source.`}
+        description={`${competitors} competitor${competitors === 1 ? "" : "s"}: the businesses in both Google's and Google Maps' top 10, then the busiest on Google Maps. Numbers are from the map checks of ${g.table.checkedAt ? fmtDateTime(g.table.checkedAt) : "—"}${g.table.hasPaid ? ", with daily profile snapshots and weekly reviews and posts where GBP tracking has read them" : ""}. Hover a number for its source.`}
       >
         <ProfilesTable g={g} onOpen={setOpen} />
         <p className="text-xs text-muted-foreground">

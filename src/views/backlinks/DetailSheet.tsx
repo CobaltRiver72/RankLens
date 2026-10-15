@@ -42,7 +42,7 @@ import { AddToSourcesButton } from "@/components/AddToSourcesButton";
 import { VerdictButton } from "@/components/VerdictButton";
 import { verdictId, type VerdictValue } from "@/lib/backlinks/verdict";
 import { cn, fmtInt } from "@/lib/utils";
-import { fmtAgo, fmtDate, fmtMoney } from "@/lib/ui/format";
+import { fmtAgo, fmtDate, fmtDateTime, fmtMoney } from "@/lib/ui/format";
 
 /** A read-only fact: the label on the left, the value on the right (a list of facts may; a form puts the label above). */
 function DetailRow({ label, children }: { label: string; children: React.ReactNode }) {
@@ -574,7 +574,7 @@ function LiveAhrefsSection({ domain }: { domain: DomainEntity }) {
             ) : drFree?.domainRating != null ? (
               <div className="text-sm">
                 {drFree.domainRating}{" "}
-                <span className="text-xs text-muted-foreground">· {fmtDate(drFree.checkedAt)}</span>
+                <span className="text-xs text-muted-foreground">· {fmtDateTime(drFree.checkedAt)}</span>
               </div>
             ) : (
               <div className="text-xs text-muted-foreground">Not checked yet</div>
@@ -602,7 +602,7 @@ function LiveAhrefsSection({ domain }: { domain: DomainEntity }) {
                 {traffic.orgKeywords != null && (
                   <span className="text-xs text-muted-foreground"> · {fmtInt(traffic.orgKeywords)} keywords</span>
                 )}
-                <span className="block text-xs text-muted-foreground">{fmtDate(traffic.checkedAt)}</span>
+                <span className="block text-xs text-muted-foreground">{fmtDateTime(traffic.checkedAt)}</span>
               </div>
             ) : (
               <div className="text-xs text-muted-foreground">Not checked yet</div>

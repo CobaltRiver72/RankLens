@@ -12,7 +12,7 @@ import { Note } from "@/components/ui/note";
 import { Section } from "@/components/ui/section";
 import { Toolbar } from "@/components/ui/toolbar";
 import { monthLabel } from "@/lib/report/monthly";
-import { fmtDate, fmtRange } from "@/lib/ui/format";
+import { fmtDate, fmtRange, fmtDateTime } from "@/lib/ui/format";
 import { fmtInt } from "@/lib/utils";
 import { baselineOf, baselineWrite, pageApprove, pageBuild, pageOne, pageShare, sinceOverview, type BaselineMeta, type PageKind, type SinceOverviewRow, type SinceRow, type StoredBaseline, type StoredPage } from "@/lib/reports/client";
 import { ClientList, ErrorNote, PreparedByField, PrivateLink, ReportFrame, Reading, fail, usePreparedBy, type Failure, type StatusSpec } from "@/views/reports/parts";
@@ -179,7 +179,7 @@ function SincePanel({ kind, row, preparedBy, onChanged }: { kind: PageKind; row:
           <summary className="flex cursor-pointer flex-wrap items-center gap-2 text-sm font-medium">
             <Lock className="h-3.5 w-3.5" aria-hidden /> Starting point for {fmtDate(b.startedOn)}
             <span className="text-xs font-normal text-muted-foreground">
-              locked {fmtDate(b.takenAt)}
+              locked {fmtDateTime(b.takenAt)}
               {replaced ? ` · ${replaced} earlier kept` : ""}
             </span>
           </summary>
@@ -223,11 +223,11 @@ function SincePanel({ kind, row, preparedBy, onChanged }: { kind: PageKind; row:
               <Chip variant={STATUS[approved ? "approved" : "draft"].variant}>{STATUS[approved ? "approved" : "draft"].text}</Chip>
               {approved ? (
                 <span className="inline-flex items-center gap-1">
-                  <Lock className="h-3 w-3" aria-hidden /> approved {rep.approvedAt ? fmtDate(rep.approvedAt) : ""}, numbers {kind === "year" ? "through" : "as of"} {asOfText(kind, rep.asOf)}: it stays exactly as it was
+                  <Lock className="h-3 w-3" aria-hidden /> approved {rep.approvedAt ? fmtDateTime(rep.approvedAt) : ""}, numbers {kind === "year" ? "through" : "as of"} {asOfText(kind, rep.asOf)}: it stays exactly as it was
                 </span>
               ) : (
                 <span>
-                  built {fmtDate(rep.builtAt)}, numbers {kind === "year" ? "through" : "as of"} {asOfText(kind, rep.asOf)}
+                  built {fmtDateTime(rep.builtAt)}, numbers {kind === "year" ? "through" : "as of"} {asOfText(kind, rep.asOf)}
                   {rep.builds > 1 ? ` (${rep.builds} times)` : ""}
                 </span>
               )}
@@ -267,7 +267,7 @@ function SincePanel({ kind, row, preparedBy, onChanged }: { kind: PageKind; row:
                 {older.map((p) => (
                   <li key={p.id} className="flex min-h-11 flex-wrap items-center justify-between gap-2 py-2 text-sm">
                     <span>
-                      Numbers {kind === "year" ? "through" : "as of"} {asOfText(kind, p.asOf)}, approved {p.approvedAt ? fmtDate(p.approvedAt) : ""}
+                      Numbers {kind === "year" ? "through" : "as of"} {asOfText(kind, p.asOf)}, approved {p.approvedAt ? fmtDateTime(p.approvedAt) : ""}
                     </span>
                     <ConfirmCost label="Turn the link off" variant="destructive" size="sm" busy={busy === `share-off-${p.id}`} disabled={!!busy} onConfirm={() => void act(`share-off-${p.id}`, () => pageShare(kind, row.client, p.id, "revoke"), "turn the link off")} />
                   </li>

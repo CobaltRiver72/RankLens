@@ -7,7 +7,7 @@ import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { Section } from "@/components/ui/section";
-import { fmtDate, fmtMoney } from "@/lib/ui/format";
+import { fmtMoney, fmtDateTime } from "@/lib/ui/format";
 import type { CoverageRow, CoverageState, MarketOverview } from "@/lib/market/types";
 import { PLACE_LABEL } from "./format";
 import type { MarketNav } from "./nav";
@@ -30,7 +30,7 @@ function CoverageCard({ row, nav }: { row: CoverageRow; nav: MarketNav }) {
       <p className="text-xs text-muted-foreground">{row.note}</p>
       <p className="text-xs text-muted-foreground">
         {row.cadence}
-        {row.lastAt ? ` · last read ${fmtDate(row.lastAt)}` : ""}
+        {row.lastAt ? ` · last read ${fmtDateTime(row.lastAt)}` : ""}
       </p>
       {sw && (
         <div className="mt-auto pt-1">

@@ -42,7 +42,7 @@ import { TableFrame } from "@/components/ui/table-frame";
 import { Tabs } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { SearchInput } from "@/components/ui/toolbar";
-import { fmtDate } from "@/lib/ui/format";
+import { fmtDate, fmtDateTime } from "@/lib/ui/format";
 import { COL_W, ICON, TABLE_MEDIA } from "@/lib/ui/sizes";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { cn, fmtInt } from "@/lib/utils";
@@ -249,7 +249,7 @@ function ReleaseCard({ release }: { release: PrRelease }) {
         {locked && (
           <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
             <Lock className={ICON.chip} /> Copy locked{release.approvedBy ? ` · approved by ${release.approvedBy}` : ""}
-            {release.approvedAt ? ` on ${fmtDate(release.approvedAt)}` : ""}
+            {release.approvedAt ? ` on ${fmtDateTime(release.approvedAt)}` : ""}
           </span>
         )}
         <ClaudeBadge row={release} />
@@ -352,7 +352,7 @@ function FactCheck({ release, onError, onDirty }: { release: PrRelease; onError:
         {fc ? (
           <>
             <Chip variant={fc.result === "pass" ? "good" : "bad"}>{fc.result === "pass" ? "Passed" : "Failed"}</Chip>
-            <span className="text-xs text-muted-foreground">{fmtDate(fc.checkedAt)}</span>
+            <span className="text-xs text-muted-foreground">{fmtDateTime(fc.checkedAt)}</span>
           </>
         ) : (
           <span className="text-xs text-muted-foreground">Not recorded</span>
@@ -482,7 +482,7 @@ function StatusCell({ r }: { r: RowView }) {
   return (
     <div className="min-w-0">
       <Chip variant={st.variant}>{st.text}</Chip>
-      {r.lostAt ? <div className="text-xs text-muted-foreground">Lost {fmtDate(r.lostAt)}</div> : null}
+      {r.lostAt ? <div className="text-xs text-muted-foreground">Lost {fmtDateTime(r.lostAt)}</div> : null}
     </div>
   );
 }
@@ -641,8 +641,8 @@ function Placements({ release, report }: { release: PrRelease; report: ReturnTyp
                   { label: "Points to", value: <span className="[overflow-wrap:anywhere]">{targetText(r)}</span> },
                   { label: "Fake-page check", value: <ControlCell control={r.control} /> },
                   { label: "Indexed", value: INDEXED_LABEL[r.indexed] },
-                  { label: "First seen", value: fmtDate(r.firstSeenAt) },
-                  { label: "Last checked", value: fmtDate(r.lastCheckedAt) },
+                  { label: "First seen", value: fmtDateTime(r.firstSeenAt) },
+                  { label: "Last checked", value: fmtDateTime(r.lastCheckedAt) },
                   { label: "Network", value: networkText(r) },
                 ]}
                 empty={`No page matches “${cardSearch}”.`}

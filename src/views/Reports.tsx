@@ -27,7 +27,7 @@ import { Note } from "@/components/ui/note";
 import { Section } from "@/components/ui/section";
 import { Tabs, type TabItem } from "@/components/ui/tabs";
 import { Toolbar } from "@/components/ui/toolbar";
-import { fmtDate } from "@/lib/ui/format";
+import { fmtDate, fmtDateTime } from "@/lib/ui/format";
 import { useAppState, useScreenTab } from "@/store/appState";
 import { SinceReports } from "@/views/reports/Since";
 import { PortfolioReport } from "@/views/reports/PortfolioReport";
@@ -224,11 +224,11 @@ function ReportPanel({ row, month, preparedBy, onChanged, onDirty }: { row: Repo
           <Chip variant={STATUS[rep.status].variant}>{STATUS[rep.status].text}</Chip>
           {approved ? (
             <span className="inline-flex items-center gap-1">
-              <Lock className="h-3 w-3" aria-hidden /> approved {rep.approvedAt ? fmtDate(rep.approvedAt) : ""}: it stays exactly as it was
+              <Lock className="h-3 w-3" aria-hidden /> approved {rep.approvedAt ? fmtDateTime(rep.approvedAt) : ""}: it stays exactly as it was
             </span>
           ) : (
             <span>
-              built {fmtDate(rep.builtAt)}
+              built {fmtDateTime(rep.builtAt)}
               {rep.builds > 1 ? ` (${rep.builds} times)` : ""}
             </span>
           )}

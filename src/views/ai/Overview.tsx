@@ -21,7 +21,7 @@ import { Section } from "@/components/ui/section";
 import { TableFrame } from "@/components/ui/table-frame";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { COL_W, CHART_H, TABLE_MEDIA } from "@/lib/ui/sizes";
-import { fmtDate } from "@/lib/ui/format";
+import { fmtDate, fmtDateTime } from "@/lib/ui/format";
 import { cn } from "@/lib/utils";
 import { Tip } from "@/components/charts/BarTip";
 import { rechartsTip } from "@/components/charts/ChartTooltip";
@@ -202,7 +202,7 @@ export function Overview({ project, goSettings }: { project: Project; goSettings
   return (
     <>
       <p className="text-xs text-muted-foreground">
-        From the check of {data.cycleAt ? fmtDate(data.cycleAt) : "—"}; {data.runs} answers stored. Source: each AI's own answer, read through DataForSEO. A number says how many answers it is made of.
+        From the check of {data.cycleAt ? fmtDateTime(data.cycleAt) : "—"}; {data.runs} answers stored. Source: each AI's own answer, read through DataForSEO. A number says how many answers it is made of.
         {data.brand.prompts.length > 0 && ` Counted: only questions that don't name the client (${data.brand.prompts.length} brand ${data.brand.prompts.length === 1 ? "check is" : "checks are"} left out and shown below).`}
       </p>
       <Section title="How each AI answered">

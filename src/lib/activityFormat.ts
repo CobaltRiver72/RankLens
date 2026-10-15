@@ -11,6 +11,7 @@
 // ---------------------------------------------------------------------------
 
 import { kindLabel } from "./work/types.ts";
+import { fmtDateTime } from "./ui/format.ts";
 
 type Row = Record<string, unknown>;
 
@@ -69,8 +70,8 @@ export function describeValue(field: string, v: unknown): string {
   }
   if (field === "kind" && typeof v === "string") return kindLabel(v);
   if (typeof v === "number") {
-    // Timestamps (ms since 1970, 2001 onwards) read as dates.
-    if (/At$/.test(field) && v > 1e12) return new Date(v).toLocaleString();
+    // Timestamps (ms since 1970, 2001 onwards) read as a date and time in the owner's zone ("Thu 15 Oct, 2:29 PM PDT").
+    if (/At$/.test(field) && v > 1e12) return fmtDateTime(v);
     return String(v);
   }
   if (typeof v === "boolean") return v ? "yes" : "no";

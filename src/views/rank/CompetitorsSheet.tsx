@@ -30,7 +30,7 @@ import { Tabs } from "@/components/ui/tabs";
 import { DataTable, type ColumnMetaRL } from "@/components/DataTable";
 import type { ColumnDef } from "@tanstack/react-table";
 import { cn, fmtInt } from "@/lib/utils";
-import { fmtAgo, fmtDate, fmtMoney } from "@/lib/ui/format";
+import { fmtAgo, fmtDate, fmtDateTime, fmtMoney, fmtWhenLines } from "@/lib/ui/format";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { COL_W, TABLE_MEDIA } from "@/lib/ui/sizes";
 import { ResultLink } from "@/components/ResultLink";
@@ -80,7 +80,15 @@ function PositionsTable({ own, domains, points }: { own: string | null | undefin
         header: "Checked",
         size: COL_W.number,
         accessorFn: (pt) => pt.checkedAt,
-        cell: ({ row }) => fmtDate(row.original.checkedAt),
+        cell: ({ row }) => {
+          const [d, t] = fmtWhenLines(row.original.checkedAt);
+          return (
+            <div className="min-w-0" title={`${d}${t ? `, ${t}` : ""}`}>
+              <div className="truncate">{d}</div>
+              {t && <div className="truncate text-[11px] text-muted-foreground">{t}</div>}
+            </div>
+          );
+        },
         meta: { label: "Checked", sticky: true } satisfies ColumnMetaRL,
       },
       ...domains.map(
@@ -108,7 +116,7 @@ function PositionsTable({ own, domains, points }: { own: string | null | undefin
         <PhoneCards
           rows={shown}
           getId={(pt) => String(pt.checkedAt)}
-          title={(pt) => <span className="font-medium">{fmtDate(pt.checkedAt)}</span>}
+          title={(pt) => <span className="font-medium">{fmtDateTime(pt.checkedAt)}</span>}
           stats={(pt) => domains.map((d) => ({ label: d === own ? "You" : d, value: posText(pt.positions[d], pt.depth) }))}
         />
         {rows.length > shown.length && <p className="text-xs text-muted-foreground">Showing the latest {shown.length} of {rows.length} checks.</p>}
@@ -116,10 +124,11 @@ function PositionsTable({ own, domains, points }: { own: string | null | undefin
     );
   }
   return (
-    <TableFrame rows={rows.length}>
+    <TableFrame rows={rows.length} density="twoLine">
       <DataTable<PosPoint>
         data={rows}
         columns={columns}
+        density="twoLine"
         getRowId={(pt) => String(pt.checkedAt)}
         searchText={(pt) => fmtDate(pt.checkedAt)}
         searchPlaceholder="Filter checks…"

@@ -13,6 +13,7 @@
 import fs from "node:fs/promises";
 import { readdirSync } from "node:fs";
 import path from "node:path";
+import { PERSON_TABLES } from "../src/lib/changelog/personEdit.ts";
 
 const ROTATE_BYTES = 16 * 1024 * 1024;
 const ACTOR_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
@@ -68,6 +69,11 @@ export function createActivityLog(dir, { rotateBytes = ROTATE_BYTES } = {}) {
         }),
       );
     if (!lines.length) return chain;
+    return appendLines(lines);
+  }
+
+  /** Write lines to the live file, in the one queue, rotating first when it is full. Best effort: it never throws. */
+  function appendLines(lines) {
     chain = chain
       .then(async () => {
         await fs.mkdir(dir, { recursive: true });
@@ -93,7 +99,8 @@ export function createActivityLog(dir, { rotateBytes = ROTATE_BYTES } = {}) {
    * @param {{ project?: string, limit?: number, before?: number|string, since?: number, table?: string }} o
    */
   async function read(o = {}) {
-    const limit = Math.min(Math.max(1, o.limit ?? 200), 2000);
+    // `cap` raises the ceiling for the change Log, which reads a whole client (it sorts by time itself and takes no cursor).
+    const limit = Math.min(Math.max(1, o.limit ?? 200), o.cap ?? 2000);
     const cursor = parseCursor(o.before);
     const out = [];
     for (const f of activityFilesIn(dir)) {
@@ -118,6 +125,68 @@ export function createActivityLog(dir, { rotateBytes = ROTATE_BYTES } = {}) {
       if (out.length >= limit) break;
     }
     return out;
+  }
+
+  // The owner's own edits in the app, posted by the browser (POST /__vault/activity). Each carries a `uid`, so a post whose answer was lost and is sent
+  // again is not logged twice; the last few thousand uids are kept in memory, and read back from the tail of the file the first time.
+  const seen = new Set();
+  let seenLoaded = false;
+  async function loadSeen() {
+    if (seenLoaded) return;
+    seenLoaded = true;
+    for (const e of await read({ limit: 3000 }).catch(() => [])) if (e.uid) seen.add(e.uid);
+  }
+
+  /**
+   * Append the owner's edits (actor "person"). Each is checked: a table the owner decides in, a status, a size. Anything else is skipped, not
+   * fatal. Nothing here removes a record: a "removed" entry only says the app removed it.
+   * @param {Array<{uid?:string, at?:number, table:string, key:string, projectId?:string|null, status:string, title?:string, ctx?:object, before?:object|null, after?:object|null}>} entries
+   * @returns {Promise<{ accepted: number, duplicates: number, rejected: number }>}
+   */
+  async function appendPerson(entries) {
+    await loadSeen();
+    const now = Date.now();
+    const lines = [];
+    let duplicates = 0;
+    let rejected = 0;
+    entries.forEach((e, n) => {
+      const ok =
+        e &&
+        typeof e.table === "string" &&
+        (PERSON_TABLES.has(e.table) || e.table === "ownerSetting") &&
+        typeof e.key === "string" &&
+        e.key.length > 0 &&
+        e.key.length <= 300 &&
+        ["inserted", "updated", "removed"].includes(e.status);
+      if (!ok) return void rejected++;
+      const uid = typeof e.uid === "string" && e.uid.length <= 80 ? e.uid : null;
+      if (uid && seen.has(uid)) return void duplicates++;
+      // The time the edit was made in the browser, kept; one from the future or older than a year is the browser's clock being wrong: now.
+      const at = Number.isFinite(e.at) && e.at <= now + 60_000 && e.at >= now - 400 * 86_400_000 ? Math.floor(e.at) : now;
+      const line = JSON.stringify({
+        at,
+        n,
+        actor: "person",
+        table: e.table,
+        key: e.key,
+        projectId: typeof e.projectId === "string" ? e.projectId.slice(0, 200) : null,
+        status: e.status,
+        ...(typeof e.title === "string" ? { title: e.title.slice(0, 200) } : {}),
+        ...(uid ? { uid } : {}),
+        before: e.before && typeof e.before === "object" ? e.before : null,
+        after: e.after && typeof e.after === "object" ? e.after : null,
+        ...(e.ctx && typeof e.ctx === "object" && !Array.isArray(e.ctx) && JSON.stringify(e.ctx).length <= 4096 ? { ctx: e.ctx } : {}),
+      });
+      // One entry is at most 64 KB; the browser already cuts long fields, this is the server's own ceiling.
+      if (line.length > 64 * 1024) return void rejected++;
+      if (uid) {
+        seen.add(uid);
+        if (seen.size > 6000) seen.delete(seen.values().next().value);
+      }
+      lines.push(line);
+    });
+    if (lines.length) await appendLines(lines);
+    return { accepted: lines.length, duplicates, rejected };
   }
 
   /**
@@ -154,7 +223,7 @@ export function createActivityLog(dir, { rotateBytes = ROTATE_BYTES } = {}) {
     return run;
   }
 
-  return { append, read, purgeProject, file };
+  return { append, appendPerson, read, purgeProject, file };
 }
 
 /** The cursor that continues after `e`: "<at>:<n>". */

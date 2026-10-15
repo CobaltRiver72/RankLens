@@ -21,6 +21,7 @@
 //                                      tables → { ok, mtimeMs, results }
 //                                      (vaultPatch.mjs; for non-browser writers).
 //                                      With X-Vault-Actor, each change is logged.
+//   POST /__vault/activity             {entries:[...]}: the owner's edits in the app, logged as actor "person" (activityLog.mjs appendPerson)
 //   GET  /__vault/activity?project=&limit=&before=&since=&table=   (before: a page's `next`)
 //                                    → { ok, entries } — what patches changed,
 //                                      newest first (activityLog.mjs)
@@ -908,6 +909,21 @@ export function createVaultRoutes(opts) {
       return sendJson(res, 200, { ok: true, project, removed: await activity.purgeProject(project) });
     }
 
+    // The owner's own edits in the app (src/lib/changelog/personEdit.ts), posted by the browser a few seconds after the edit: appended to the same log as
+    // Claude's, as actor "person". Small bodies only; nothing here changes the vault.
+    if (method === "POST" && url.startsWith("/__vault/activity")) {
+      if (isReadOnly()) return sendJson(res, 503, { ok: false, code: "readonly" });
+      let body;
+      try {
+        body = JSON.parse(await readSmallBody(req, 1024 * 1024));
+      } catch {
+        return sendJson(res, 400, { ok: false, code: "unparseable" });
+      }
+      const entries = Array.isArray(body?.entries) ? body.entries : null;
+      if (!entries || entries.length > 200) return sendJson(res, 400, { ok: false, code: "bad-entries", error: "entries is a list of at most 200" });
+      return sendJson(res, 200, { ok: true, ...(await activity.appendPerson(entries)) });
+    }
+
     if (method === "GET" && url.startsWith("/__vault/activity")) {
       const q = new URLSearchParams(url.includes("?") ? url.slice(url.indexOf("?") + 1) : "");
       const num = (k) => (q.get(k) && Number.isFinite(Number(q.get(k))) ? Number(q.get(k)) : undefined);
@@ -1393,5 +1409,5 @@ export function createVaultRoutes(opts) {
     });
   }
 
-  return { handle, sweepTmp, sendJson, checkpoint, paths: { dataDir, file, backupsDir } };
+  return { handle, sweepTmp, sendJson, checkpoint, activity, paths: { dataDir, file, backupsDir } };
 }

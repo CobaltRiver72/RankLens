@@ -19,7 +19,7 @@ import { VendorStarButton } from "@/views/marketplace/VendorStar";
 import { VendorRejectButton } from "@/views/marketplace/VendorReject";
 import { Chip } from "@/components/ui/chip";
 import { COL_W } from "@/lib/ui/sizes";
-import { fmtAgo, fmtDate, fmtMoney } from "@/lib/ui/format";
+import { fmtAgo, fmtDate, fmtMoney, fmtDateTime } from "@/lib/ui/format";
 import { fmtInt } from "@/lib/utils";
 
 function hrefOf(domain: string): string {
@@ -56,7 +56,7 @@ export function Num({ n }: { n: number | undefined }) {
 function metricTitle(live: boolean, checkedAt: number | undefined): string {
   if (!live) return "From the last import, not a live Ahrefs check";
   if (checkedAt == null) return "Checked live with Ahrefs (date not recorded)";
-  return `Checked live with Ahrefs ${fmtAgo(checkedAt)} (${fmtDate(checkedAt)})`;
+  return `Checked live with Ahrefs ${fmtAgo(checkedAt)} (${fmtDateTime(checkedAt)})`;
 }
 
 /**

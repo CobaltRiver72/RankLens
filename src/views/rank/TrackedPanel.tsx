@@ -53,7 +53,7 @@ import { StatCard, StatGrid } from "@/components/ui/stat-card";
 import { SearchInput } from "@/components/ui/toolbar";
 import { TableFrame } from "@/components/ui/table-frame";
 import { COL_W, ROW_H, TABLE_MEDIA } from "@/lib/ui/sizes";
-import { fmtAgo, fmtDate, fmtMoney } from "@/lib/ui/format";
+import { fmtAgo, fmtDate, fmtMoney, fmtDateTime } from "@/lib/ui/format";
 import { lsaOf } from "@/lib/serp/lsa";
 import { projectDomain } from "@/lib/projectDomain";
 import { CheckNow } from "@/views/rank/CheckNow";
@@ -195,13 +195,13 @@ function GoogleCell({ r, inCard = false }: { r: Row; inCard?: boolean }) {
   const before = g.previous && own ? positionOf(g.previous.items, own) : undefined;
   const lsa = lsaOf(g.items, own, project?.business ? { phone: project.business.telephone, name: project.business.gmbName } : undefined);
   return (
-    <div className="text-xs" title={`${g.location} · ${g.device === "mobile" ? "phone" : "computer"} · ${fmtDate(g.checkedAt)} (${g.source})`}>
+    <div className="text-xs" title={`${g.location} · ${g.device === "mobile" ? "phone" : "computer"} · ${fmtDateTime(g.checkedAt)} (${g.source})`}>
       {/* A flex row ignores the column's text-right: in the table it is pushed right, to line up with the date under it. */}
       <div className={cn("flex items-center gap-2", !inCard && "justify-end")}>
         <Moved now={now} before={before} depth={g.depth} />
         {r.trend && r.trend.length > 1 && <MiniSpark values={r.trend} labels={r.trendAt?.map((t) => dateWords(t, { time: true }))} name="SERP check" format={(v) => posText(v, 0)} />}
       </div>
-      <div className="text-[11px] text-muted-foreground">checked {fmtDate(g.checkedAt)}</div>
+      <div className="text-[11px] text-muted-foreground">checked {fmtDateTime(g.checkedAt)}</div>
       {lsa.shown && (
         <div className="mt-0.5">
           <Chip variant={lsa.mineRuns ? "good" : "warning"} title={lsa.text}>
@@ -244,7 +244,7 @@ function MapsCell({ r }: { r: Row }) {
   const m = mapPack(r);
   const pack = m ? (m.pos != null ? `3-pack #${m.pos}` : m.shown ? "Not in 3-pack" : "No 3-pack shown") : null;
   return (
-    <div className="text-xs" title={`Your place on Google Maps (read ${mp.depth} deep${r.mc ? `, ${r.mc.location}` : ""}), ${fmtDate(mp.checkedAt)}. The 3-pack line is from the SERP check.`}>
+    <div className="text-xs" title={`Your place on Google Maps (read ${mp.depth} deep${r.mc ? `, ${r.mc.location}` : ""}), ${fmtDateTime(mp.checkedAt)}. The 3-pack line is from the SERP check.`}>
       {mp.position != null ? (
         <span className="text-sm font-medium">
           <Moved now={mp.position} before={mp.previous} depth={mp.depth} />
@@ -274,7 +274,7 @@ function SearchesCell({ r }: { r: Row }) {
   if (!v) return <span className="text-[11px] text-muted-foreground" title="Keyword volumes is off, or has not been answered yet">—</span>;
   if (v.volume == null) return <span className="text-[11px] text-muted-foreground" title={`Google Ads has no number for this keyword, not even for ${v.area}`}>no data</span>;
   return (
-    <div className="text-xs" title={`Google Ads searches a month for ${v.areaName}, ${fmtDate(v.fetchedAt)}${v.level !== "city" ? `. The city had no number, so this is the ${v.level}'s: far more than the city alone.` : ""}${v.worth != null ? ` Worth: an estimate: ${fmtInt(v.volume)} searches × 28% of clicks at #1 × the Google Ads CPC of ${fmtMoney(v.cpc)}. For ordering keywords by value, not a forecast.` : ""}`}>
+    <div className="text-xs" title={`Google Ads searches a month for ${v.areaName}, ${fmtDateTime(v.fetchedAt)}${v.level !== "city" ? `. The city had no number, so this is the ${v.level}'s: far more than the city alone.` : ""}${v.worth != null ? ` Worth: an estimate: ${fmtInt(v.volume)} searches × 28% of clicks at #1 × the Google Ads CPC of ${fmtMoney(v.cpc)}. For ordering keywords by value, not a forecast.` : ""}`}>
       <span className="tabular-nums">{fmtInt(v.volume)}</span>
       {/* The city is the keyword's own place, said above the table; a row names the area only when Google had no number for the city. */}
       {(v.worth != null || v.level !== "city") && (
@@ -391,10 +391,10 @@ function makeColumns(onLocation: (id: string) => void, onOpen: (id: string) => v
         const now = own || cid ? finderPositionOf(f.items, own ?? "", names, cid) : null;
         const before = f.previous && (own || cid) ? finderPositionOf(f.previous.items, own ?? "", names, cid) : undefined;
         return (
-          <div className="text-xs" title={`The "More businesses" list behind Google's 3-pack · ${f.location} · ${fmtDate(f.checkedAt)}`}>
+          <div className="text-xs" title={`The "More businesses" list behind Google's 3-pack · ${f.location} · ${fmtDateTime(f.checkedAt)}`}>
             <Moved now={now} before={before} depth={f.depth} />
             {/* The date is under the SERP check already: a row says its own only when it is another day. */}
-            {(!row.original.g || fmtDate(row.original.g.checkedAt) !== fmtDate(f.checkedAt)) && <div className="text-[11px] text-muted-foreground">{fmtDate(f.checkedAt)}</div>}
+            {(!row.original.g || fmtDateTime(row.original.g.checkedAt) !== fmtDateTime(f.checkedAt)) && <div className="text-[11px] text-muted-foreground">{fmtDateTime(f.checkedAt)}</div>}
           </div>
         );
       },

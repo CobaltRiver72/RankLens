@@ -16,7 +16,7 @@ import { isCriticalPriority } from "@/lib/backlinks/sources";
 import type { SourceGapRow } from "@/lib/backlinks/types";
 import { categoryLabel } from "@/views/backlinks/SourceGapRow";
 import { cn } from "@/lib/utils";
-import { fmtDate } from "@/lib/ui/format";
+import { fmtDateTime } from "@/lib/ui/format";
 import { horizonMonths, monthLabel, updateWork } from "@/lib/work/store";
 
 const SHOW_CITATIONS = 6;
@@ -40,7 +40,7 @@ function LinkmapList({ projectId, months }: { projectId: string; months: string[
               <div className="text-sm font-medium">{d.what}</div>
               {d.why && <p className="text-sm text-muted-foreground">{d.why}</p>}
               <p className="text-xs text-muted-foreground">
-                LinkMap · {fmtDate(d.scoredAt)}
+                LinkMap · {fmtDateTime(d.scoredAt)}
                 {d.ownerOnly ? " · owner only" : ""}
                 {d.kind === "gbp" && d.keyword ? ` · keyword: ${d.keyword}` : ""}
                 {d.kind === "page-change" && d.pageUrl ? ` · ${d.pageUrl}${d.keyword ? ` · keyword: ${d.keyword}` : ""}` : ""}

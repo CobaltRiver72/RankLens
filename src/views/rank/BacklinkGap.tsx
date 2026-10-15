@@ -33,7 +33,7 @@ import { Note } from "@/components/ui/note";
 import { PhoneCards } from "@/components/ui/phone-cards";
 import { TableFrame } from "@/components/ui/table-frame";
 import { cn, fmtInt } from "@/lib/utils";
-import { fmtDate } from "@/lib/ui/format";
+import { fmtDateTime } from "@/lib/ui/format";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { COL_W, TABLE_MEDIA } from "@/lib/ui/sizes";
 
@@ -116,7 +116,7 @@ function SiteCard({ s, you, internal }: { s: BgSite; you?: boolean; internal?: R
             )}
             {internal && (
               <p>
-                LinkMap, {fmtDate(internal.crawledAt)}: {internal.pagesCrawled != null ? `${fmtInt(internal.pagesCrawled)} pages crawled` : `${internal.pages.length} pages read`}
+                LinkMap, {fmtDateTime(internal.crawledAt)}: {internal.pagesCrawled != null ? `${fmtInt(internal.pagesCrawled)} pages crawled` : `${internal.pages.length} pages read`}
                 {internal.rankingPage ? `; the ranking page has ${fmtInt(internal.rankingPage.inContent)} in-content and ${fmtInt(internal.rankingPage.inMenuFooter)} menu / footer internal links${internal.rankingPage.linkingPages != null ? ` from ${fmtInt(internal.rankingPage.linkingPages)} pages` : ""}${internal.rankingPage.clickDepth != null ? `, ${internal.rankingPage.clickDepth} click${internal.rankingPage.clickDepth === 1 ? "" : "s"} deep` : ""}` : ""}.
               </p>
             )}
@@ -377,7 +377,7 @@ export function BacklinkGapPanel({ project, keyword, check }: { project: Project
           The weight is our estimate of what a site's links are worth ({r.weightVersion}): a pattern, not proof. Each linking site counts by its best link, and a little more for every extra link. A followed link counts in full, a nofollow link about 15%, and spam and lost links not at all. Both sides are scored the same way, as links a crawler confirmed, so Search Console doesn't lift yours. How strong the linking page is and where the link sits are shown beside the weight, not in it.
         </p>
       </details>
-      <p className="text-xs text-muted-foreground">{sum ? `LinkMap's internal-link summary is from ${fmtDate(sum.crawledAt)}.` : "LinkMap hasn't sent an internal-link summary for this keyword."}</p>
+      <p className="text-xs text-muted-foreground">{sum ? `LinkMap's internal-link summary is from ${fmtDateTime(sum.crawledAt)}.` : "LinkMap hasn't sent an internal-link summary for this keyword."}</p>
     </div>
   );
 }

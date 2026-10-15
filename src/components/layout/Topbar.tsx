@@ -1,5 +1,5 @@
 import { useLiveQuery } from "dexie-react-hooks";
-import { Upload, Calendar, ChevronsUpDown, Command as CommandIcon, GitCompareArrows, Menu, Bot } from "lucide-react";
+import { Upload, Calendar, ChevronsUpDown, Command as CommandIcon, GitCompareArrows, Menu, History } from "lucide-react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { db } from "@/lib/db";
 import { useAppState } from "@/store/appState";
@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils";
 import { fmtRange } from "@/lib/ui/format";
 import { resolveCompareId } from "@/lib/useData";
 import { DateRangePicker } from "@/components/layout/DateRangePicker";
+import { HeaderClock } from "@/components/layout/HeaderClock";
 import { TopbarLogChange } from "@/components/LogChange";
 import { isRangeId, rangeId, resolveRange, previousPeriod, sameLastYear } from "@/lib/gsc/live";
 
@@ -25,6 +26,8 @@ export function Topbar({ onOpenCommand, onOpenNav }: { onOpenCommand: () => void
     setCompareSnapshotId,
     setView,
     view,
+    screenTab,
+    setScreenTab,
   } = useAppState();
 
   const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
@@ -79,6 +82,9 @@ export function Topbar({ onOpenCommand, onOpenNav }: { onOpenCommand: () => void
       </Button>
 
       <div className="flex-1" />
+
+      {/* The time zone the app shows times in (Imports → Keys and tokens → Time zone): the dial always, its words from md up. */}
+      <HeaderClock />
 
       {/* GSC projects: live date-range picker. File projects: snapshot dropdown. */}
       {isGsc && <DateRangePicker />}
@@ -177,19 +183,20 @@ export function Topbar({ onOpenCommand, onOpenNav }: { onOpenCommand: () => void
       {/* Log a change: two clicks from any screen (components/LogChange.tsx). */}
       {projectId && <TopbarLogChange />}
 
-      {/* Claude activity: what Claude wrote through the MCP, and where it landed.
-          Icon only, in the header rather than the sidebar: it is something to
-          glance at from any screen, not a place the work is done. */}
+      {/* The change Log: everything done on this client, by you and by Claude (Timeline → Log). Icon only, in the header rather than the sidebar:
+          it is something to glance at from any screen, not a place the work is done. */}
       <Button
         variant="ghost"
         size="icon"
-        onClick={() => setView(projectId ? "activity" : "fleetactivity")}
-        aria-label="Claude activity"
-        title="Claude activity: what Claude created or changed"
-        aria-pressed={view === "activity" || view === "fleetactivity"}
-        className={cn("shrink-0", (view === "activity" || view === "fleetactivity") && "bg-accent text-foreground")}
+        onClick={() => {
+          if (setView("timeline")) setScreenTab("log", { quiet: true });
+        }}
+        aria-label="Change Log"
+        title="Change Log: what was done on this client, when and by whom"
+        aria-pressed={view === "timeline" && screenTab === "log"}
+        className={cn("shrink-0", view === "timeline" && screenTab === "log" && "bg-accent text-foreground")}
       >
-        <Bot />
+        <History />
       </Button>
 
       {/* Outline, not primary: a page keeps its own one primary button (docs/DESIGN-SYSTEM.md §7.1). */}

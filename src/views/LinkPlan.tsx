@@ -52,7 +52,7 @@ import { TableFrame } from "@/components/ui/table-frame";
 import { Tabs, type TabItem } from "@/components/ui/tabs";
 import { SearchInput, Toolbar } from "@/components/ui/toolbar";
 import { COL_W, ICON, TABLE_MEDIA } from "@/lib/ui/sizes";
-import { fmtDate, fmtMoney } from "@/lib/ui/format";
+import { fmtMoney, fmtDateTime } from "@/lib/ui/format";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { cn } from "@/lib/utils";
 import { useOpenLinksToPage } from "@/views/backlinks/openLinksToPage";
@@ -103,7 +103,7 @@ const searchTextOf = (r: LinkPlanItem) => `${r.targetPage} ${r.anchorText ?? ""}
 function LastCheck({ item }: { item: LinkPlanItem }) {
   const c = item.lastCheck;
   if (!c) return <span className="text-muted-foreground">Not checked</span>;
-  const when = fmtDate(c.checkedAt);
+  const when = fmtDateTime(c.checkedAt);
   if (c.outcome === "unreachable" || c.statusCode === null) {
     return (
       <div className="min-w-0 text-xs">

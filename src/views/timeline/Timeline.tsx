@@ -3,6 +3,9 @@
 // with a marker for every event on it (links live or lost, changes the page watch saw, work done, GBP changes, Google updates, changes
 // someone logged) and a line where the work started. Click a marker for what it was, before → after, and "Did it work?".
 //
+// Two tabs: the Chart (this page) and the Log (ChangeLog.tsx: every change and action of the client, with who, when, before → after, cost and the
+// result so far; "See on the Chart" there opens this chart at that entry).
+//
 // Every number is read from a store on this server and says which (the line under the chart). Nothing here spends or fetches.
 // ---------------------------------------------------------------------------
 
@@ -11,14 +14,18 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { CartesianGrid, ComposedChart, Line, ReferenceDot, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { History, Loader2 } from "lucide-react";
 import { db, type WorkItem } from "@/lib/db";
-import { useAppState } from "@/store/appState";
+import { useAppState, useScreenTab } from "@/store/appState";
 import { ScrollView } from "@/components/ViewContainer";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
+import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Field, Select } from "@/components/ui/field";
 import { Note } from "@/components/ui/note";
 import { Segmented } from "@/components/ui/segmented";
+import { Tabs } from "@/components/ui/tabs";
+import { ChangeLog } from "@/views/timeline/ChangeLog";
+import type { ChartLink } from "@/lib/changelog/types";
 import { LogChangeButton } from "@/components/LogChange";
 import { DidItWork } from "@/views/work/DidItWork";
 import { learnEvents, learnSeries, type EventsOut, type SeriesOut } from "@/lib/timeline/client";
@@ -83,15 +90,55 @@ export function Timeline() {
   return <TimelineFor key={project.id} projectId={project.id} projectName={project.name} />;
 }
 
+type TimelineTab = "chart" | "log";
+const TABS: { id: TimelineTab; label: string }[] = [
+  { id: "chart", label: "Chart" },
+  { id: "log", label: "Log" },
+];
+/** Where the Chart opens when the Log sends it here: the entry's line, scope and day. `n` makes a second click on the same entry count. */
+interface ChartFocus {
+  n: number;
+  chart: ChartLink;
+}
+
 function TimelineFor({ projectId, projectName }: { projectId: string; projectName: string }) {
+  const [tab, setTab] = useScreenTab<TimelineTab>("chart", TABS.map((t) => t.id));
+  const [focus, setFocus] = React.useState<ChartFocus | null>(null);
+  // The scope the Chart is showing, so "Log a change" in the header is pre-filled with it.
+  const [logContext, setLogContext] = React.useState<{ url?: string; keywords?: string[] } | undefined>(undefined);
+  // The Log's "See on the Chart": the chart opens on the entry's line, scope and day.
+  const openChart = React.useCallback(
+    (chart: ChartLink) => {
+      setFocus((f) => ({ n: (f?.n ?? 0) + 1, chart }));
+      setTab("chart");
+    },
+    [setTab],
+  );
+  return (
+    <ScrollView>
+      <PageHeader title="Timeline" subtitle={`${projectName}: what was done, when, and what the rankings did next.`} actions={<LogChangeButton context={tab === "chart" ? logContext : undefined} />} />
+      <Tabs label="Timeline" tabs={TABS} value={tab} onChange={setTab} />
+      {tab === "chart" ? <ChartTab projectId={projectId} focus={focus} onContext={setLogContext} /> : <ChangeLog projectId={projectId} onOpenChart={openChart} />}
+    </ScrollView>
+  );
+}
+
+function ChartTab({ projectId, focus, onContext }: { projectId: string; focus: ChartFocus | null; onContext: (c: { url?: string; keywords?: string[] } | undefined) => void }) {
   const tracked = useLiveQuery(() => db.trackedKeyword.where("projectId").equals(projectId).toArray(), [projectId]) ?? [];
-  const [metric, setMetric] = React.useState<MetricTab>("position");
-  const [range, setRange] = React.useState<(typeof RANGES)[number]["value"]>("365");
-  const [scopeKey, setScopeKey] = React.useState("site");
+  const f0 = focus?.chart;
+  const [metric, setMetric] = React.useState<MetricTab>(f0?.metric ?? "position");
+  const [range, setRange] = React.useState<(typeof RANGES)[number]["value"]>(() => {
+    if (!f0) return "365";
+    const days = (Date.now() - dayMs(f0.day)) / 86_400_000;
+    return days <= 170 ? "180" : days <= 360 ? "365" : "730";
+  });
+  const [scopeKey, setScopeKey] = React.useState(f0 ? (f0.scope.kind === "site" ? "site" : f0.scope.kind === "page" ? `p:${f0.scope.value}` : `k:${f0.scope.value}`) : "site");
+  // The day the Log sent us to: a dashed line on the chart and the list for that day.
+  const [focusDay, setFocusDay] = React.useState<string | null>(f0?.day ?? null);
   const [data, setData] = React.useState<EventsOut | null>(null);
   const [series, setSeries] = React.useState<SeriesOut | null>(null);
   const [error, setError] = React.useState<string | null>(null);
-  const [picked, setPicked] = React.useState<string | null>(null);
+  const [picked, setPicked] = React.useState<string | null>(f0?.day ?? null);
   const [loading, setLoading] = React.useState(false);
   // Dot kinds hidden from the chart with the legend (the list below keeps every event).
   const [hiddenSources, setHiddenSources] = React.useState<EventSource[]>([]);
@@ -102,6 +149,17 @@ function TimelineFor({ projectId, projectName }: { projectId: string; projectNam
   const pages = React.useMemo(() => [...new Set(tracked.filter((t) => t.status !== "retired" && t.pageUrl).map((t) => t.pageUrl as string))], [tracked]);
   const keywords = React.useMemo(() => tracked.filter((t) => t.status !== "retired").map((t) => t.query), [tracked]);
   const scope: Scope = scopeKey === "site" ? { kind: "site" } : scopeKey.startsWith("p:") ? { kind: "page", value: scopeKey.slice(2) } : { kind: "keyword", value: scopeKey.slice(2) };
+  // A scope the Log named that is not a tracked page or keyword (a page nobody tracks) falls back to the whole client, once the tracked ones are known.
+  React.useEffect(() => {
+    if (!tracked.length || scopeKey === "site") return;
+    const ok = scopeKey.startsWith("p:") ? pages.includes(scopeKey.slice(2)) : keywords.includes(scopeKey.slice(2));
+    if (!ok) setScopeKey("site");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tracked]);
+  React.useEffect(() => {
+    onContext(scope.kind === "page" ? { url: scope.value } : scope.kind === "keyword" ? { keywords: [scope.value] } : undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scopeKey]);
 
   // Events: when the client is opened, and again a few seconds after a change is logged or work is marked done here (the server reads
   // them from the vault, which this browser saves to in the background).
@@ -182,12 +240,7 @@ function TimelineFor({ projectId, projectName }: { projectId: string; projectNam
   const domainMax = Date.now();
 
   return (
-    <ScrollView>
-      <PageHeader
-        title="Timeline"
-        subtitle={`${projectName}: what was done, when, and what the rankings did next.`}
-        actions={<LogChangeButton context={scope.kind === "page" ? { url: scope.value } : scope.kind === "keyword" ? { keywords: [scope.value] } : undefined} />}
-      />
+    <>
       <div className="flex flex-wrap items-end gap-2">
         <Segmented size="default" options={METRIC_TABS} value={metric} onChange={setMetric} label="What the line shows" />
         <Field label="For" className="max-w-full">
@@ -218,6 +271,11 @@ function TimelineFor({ projectId, projectName }: { projectId: string; projectNam
       </div>
 
       {error && <Note tone="bad">The timeline could not be read. Try again in a minute.</Note>}
+      {focusDay && (
+        <Note tone="info" actions={<Button size="sm" variant="ghost" onClick={() => (setFocusDay(null), setPicked(null))}>Clear</Button>}>
+          Showing the Chart at the Log entry from {fmtDate(focusDay)} (the dashed line).
+        </Note>
+      )}
 
       <Card className="p-4" role="region" aria-label="Timeline chart">
         <div className="mb-1 flex flex-wrap items-baseline justify-between gap-x-3">
@@ -267,6 +325,7 @@ function TimelineFor({ projectId, projectName }: { projectId: string; projectNam
                 <YAxis reversed={lower} tick={{ fontSize: 11 }} stroke="hsl(var(--muted-foreground))" allowDecimals={false} domain={lower ? [1, "auto"] : [0, "auto"]} width={36} />
                 <Tooltip content={tipContent} active={touch.tooltipActive} cursor={{ stroke: "hsl(var(--muted-foreground))", strokeDasharray: "3 3" }} isAnimationActive={false} />
                 {startedOn && <ReferenceLine x={dayMs(startedOn)} stroke="hsl(var(--muted-foreground))" strokeDasharray="6 3" label={{ value: "Work started", position: "insideTopLeft", fontSize: 11 }} />}
+                {focusDay && dayMs(focusDay) >= domainMin && <ReferenceLine x={dayMs(focusDay)} stroke="hsl(var(--primary))" strokeDasharray="2 3" label={{ value: "Log entry", position: "insideTopRight", fontSize: 11 }} />}
                 <Line type="monotone" dataKey="value" stroke="hsl(var(--primary))" strokeWidth={2} dot={pts.length < 40} isAnimationActive={false} connectNulls />
                 {drawn.map((m) => {
                   const y = valueAt(series?.points ?? [], m.day);
@@ -318,7 +377,7 @@ function TimelineFor({ projectId, projectName }: { projectId: string; projectNam
         {!selected && events.length > 8 && <p className="text-xs text-muted-foreground">The newest 8 of {events.length}. Click a dot to see a day's.</p>}
         {data && events.length === 0 && <p className="text-sm text-muted-foreground">Nothing is on record for this view yet. Log a change, mark work done, or let the page watch read the pages for a week.</p>}
       </section>
-    </ScrollView>
+    </>
   );
 }
 

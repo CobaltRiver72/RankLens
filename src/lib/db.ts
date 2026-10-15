@@ -744,6 +744,11 @@ export class RankLensDB extends Dexie {
     this.version(26).stores({
       lmDecision: "id, projectId, key",
     });
+    // v27 — the person activity log's outbox. LOCAL-ONLY (vault.ts keeps it out of every snapshot): the owner's edits wait here, written in the
+    // same transaction as the edit, until src/lib/personLog.ts has sent them to the server's activity log (POST /__vault/activity). One new store.
+    this.version(27).stores({
+      activityOutbox: "id, at",
+    });
   }
 }
 

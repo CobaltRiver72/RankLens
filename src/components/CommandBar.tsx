@@ -18,7 +18,6 @@ import {
   ShieldAlert,
   Coins,
   Newspaper,
-  Bot,
   Briefcase,
   Swords,
   Sparkles,
@@ -58,7 +57,7 @@ const VIEWS: { key: ViewKey; label: string; icon: typeof LayoutDashboard }[] = [
   { key: "linkplan", label: "Link Plan", icon: Coins },
   { key: "pr", label: "Monthly PR", icon: Newspaper },
   { key: "gameplan", label: "Game Plan", icon: ListChecks },
-  { key: "activity", label: "Claude activity", icon: Bot },
+  { key: "activity", label: "Change Log", icon: History },
   { key: "imports", label: "Imports", icon: Upload },
   { key: "portfolio", label: "Portfolio", icon: Briefcase },
   { key: "linkspend", label: "Link spend", icon: Coins },
@@ -68,7 +67,6 @@ const VIEWS: { key: ViewKey; label: string; icon: typeof LayoutDashboard }[] = [
   { key: "campaigns", label: "Campaigns", icon: Megaphone },
   { key: "marketplace", label: "Link Marketplace", icon: Store },
   { key: "fleetissues", label: "Issues · all clients", icon: ShieldAlert },
-  { key: "fleetactivity", label: "Claude activity · all clients", icon: Bot },
 ];
 
 export function CommandBar({ open, onOpenChange }: { open: boolean; onOpenChange: (v: boolean) => void }) {
