@@ -7,6 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { ZOOM_CHOICES, isZoomChoice, zoomLabel } from "../src/lib/grid/geometry.ts";
+import { scanLabel } from "../src/lib/grid/import.ts";
 import { clientMetrics, wideningText, widenZooms } from "../src/lib/grid/metrics.ts";
 import { openMarketStore } from "../server/marketStore.mjs";
 import { createGridScanner } from "../server/gridScanner.mjs";
@@ -106,4 +107,9 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ranklens-widen-"));
   assert.equal(store.scansOf("p")[0].widening, undefined, "nothing asked again: no status");
   ok("a scan at zoom 10 is never widened; the client's saved zoom is used");
 }
+assert.equal(scanLabel({ source: "manual", size: 9, spacingMiles: 2, zoom: 11 }), "9×9 · 2 mi · zoom 11 · by you");
+assert.equal(scanLabel({ source: "claude", size: 7, spacingMiles: 1, zoom: 12 }), "7×7 · 1 mi · zoom 12 · by Claude");
+assert.equal(scanLabel({ source: "schedule", size: 7, spacingMiles: 0.5, zoom: 10 }), "7×7 · 0.5 mi · zoom 10 · on its schedule");
+assert.equal(scanLabel({ source: "brightlocal", size: 9, spacingMiles: 2, zoom: 0, imported: true }), "BrightLocal · 9×9 · 2 mi");
+ok("every scan names its settings and who started it: scans at zoom 10, 11 and 12 can be told apart");
 console.log("grid widen checks passed");

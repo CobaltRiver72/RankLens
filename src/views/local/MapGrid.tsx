@@ -27,7 +27,7 @@ import { Toolbar } from "@/components/ui/toolbar";
 import { PinMap, type PinMarker } from "@/components/PinMap";
 import { gridPlan, gridScan, gridScans, gridStart, type GridLeader, type GridPlan, type GridScanDetail, type GridScanRow } from "@/lib/grid/client";
 import { GRID_SIZES, ZOOM_CHOICES, gridSpanMiles, savedGrid, scanCost, spacingLabel, spacingOptions, zoomLabel, type GridConfig } from "@/lib/grid/geometry";
-import { importLabel } from "@/lib/grid/import";
+import { importLabel, scanLabel } from "@/lib/grid/import";
 import { GRID_CADENCES, GRID_CADENCE_LABEL, gridCadenceOf, gridMonthlyCost, gridSchedule, withGridSchedule, type GridCadence } from "@/lib/grid/schedule";
 import { BAND_COLOR, changeBetween, deltaOf, metricsOver, rankBand, rankIn, sameGrid, wideningText, type GridMetrics, type ScanPoint } from "@/lib/grid/metrics";
 import { confirmedHome } from "@/lib/serp/point";
@@ -51,6 +51,11 @@ import { whereFromShop } from "@/lib/grid/where";
 const dotSize = (size: number) => (size <= 5 ? 36 : size <= 7 ? 34 : size <= 9 ? 30 : size <= 11 ? 26 : size <= 13 ? 22 : 20);
 /** A scan's name in lists: an imported one carries its tool, size and spacing ("BrightLocal · 9×9 · 2 mi"). */
 const scanTag = (s: Pick<GridScanRow, "source" | "size" | "spacingMiles" | "imported">) => (s.imported ? importLabel(s) : null);
+/** A scan in a list: its date (and time, when the same day has more than one), then its settings. */
+const scanWhen = (s: GridScanRow, all: readonly GridScanRow[]) =>
+  all.some((o) => o.id !== s.id && fmtDate(o.startedAt) === fmtDate(s.startedAt))
+    ? `${fmtDate(s.startedAt)} ${new Date(s.startedAt).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`
+    : fmtDate(s.startedAt);
 /** The columns of an imported scan's competitor table: what the tool printed per competitor. */
 function importedColumns(): ColumnDef<GridLeader, unknown>[] {
   const num = (id: string, header: string, label: string, get: (l: GridLeader) => number | null | undefined, show: (v: number) => string = String): ColumnDef<GridLeader, unknown> => ({
@@ -508,9 +513,8 @@ export function MapGrid() {
                 <Select value={sel} onChange={(e) => setSel(e.target.value)}>
                   {finished.map((s) => (
                     <option key={s.id} value={s.id}>
-                      {fmtDate(s.startedAt)}
-                      {s.baseline ? " (baseline)" : ""}
-                      {scanTag(s) ? ` · ${scanTag(s)}` : ""}
+                      {scanWhen(s, finished)}
+                      {s.baseline ? " (baseline)" : ""} · {scanLabel(s)}
                       {s.widening?.filled ? ` · ${s.widening.filled} widened` : ""} · {s.metrics?.shareTop3 ?? "–"}% in the top 3
                     </option>
                   ))}
@@ -523,9 +527,8 @@ export function MapGrid() {
                   <option value="">Nothing</option>
                   {comparable.map((s) => (
                     <option key={s.id} value={s.id}>
-                      {fmtDate(s.startedAt)}
-                      {s.baseline ? " (baseline)" : ""}
-                      {scanTag(s) ? ` · ${scanTag(s)}` : ""}
+                      {scanWhen(s, finished)}
+                      {s.baseline ? " (baseline)" : ""} · {scanLabel(s)}
                     </option>
                   ))}
                 </Select>
@@ -605,6 +608,34 @@ export function MapGrid() {
             </Select>
           </Field>
         </div>
+        {/* The settings above are the client's, for the next scan; the scan on the map may have been made with others. Said, never
+            changed on its own: "Use these settings" copies them (free; a bigger grid on a schedule still asks first). */}
+        {detail && detail.scan.status !== "running" && (() => {
+          const s = detail.scan;
+          const sZoom = s.imported ? cfg.zoom : s.zoom;
+          if (s.size === cfg.size && s.spacingMiles === cfg.spacingMiles && sZoom === cfg.zoom) return null;
+          const bigger = scheduled.length > 0 && scanCost({ ...cfg, size: s.size as GridConfig["size"] }, 1).perKeywordUsd > scanCost(cfg, 1).perKeywordUsd;
+          return (
+            <Note
+              tone="neutral"
+              actions={
+                <Button size="sm" variant="outline" onClick={() => {
+                    // One write (each save reads the saved grid, so two would undo each other). A bigger grid on a schedule still asks first.
+                    const rest = { spacingMiles: s.spacingMiles, ...(s.imported ? {} : { zoom: s.zoom }) };
+                    if (bigger) {
+                      void saveGrid(rest);
+                      setSizeAsk(s.size as GridConfig["size"]);
+                    } else void saveGrid({ ...rest, size: s.size as GridConfig["size"] });
+                  }}
+                >
+                  Use these settings
+                </Button>
+              }
+            >
+              The scan on the map ({fmtDate(s.startedAt)}) was made at {scanLabel(s)}. “Scan now” uses the settings above: {cfg.size}×{cfg.size} · {cfg.spacingMiles} mi · zoom {cfg.zoom}.
+            </Note>
+          );
+        })()}
         {/* A bigger grid or a more frequent schedule raises the monthly cost: the Select above is the first click, this is the second. */}
         {sizeAsk && (
           <Note
@@ -678,7 +709,7 @@ export function MapGrid() {
           )}
           <Section
             title="Your rank around the shop"
-            description={`${showKey ? `${nameOf(showKey)}: where they rank, and where they beat you` : "Your rank at each point"} · scanned ${fmtDate(detail.scan.startedAt)}${changes ? ` · change since ${fmtDate(cmpDetail!.scan.startedAt)}` : ""}`}
+            description={`${showKey ? `${nameOf(showKey)}: where they rank, and where they beat you` : "Your rank at each point"} · scanned ${fmtDate(detail.scan.startedAt)} · ${scanLabel(detail.scan)}${changes ? ` · change since ${fmtDate(cmpDetail!.scan.startedAt)}` : ""}`}
             actions={
               imported ? undefined : (
               <Field label="Show">

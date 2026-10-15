@@ -30,6 +30,17 @@ const miles = (n: number) => `${Math.round(n * 10000) / 10000} mi`;
 /** "BrightLocal · 9×9 · 2 mi": how an imported scan is labelled everywhere it shows. */
 export const importLabel = (s: { source: string; size: number; spacingMiles: number }): string => `${sourceName(s.source)} · ${s.size}×${s.size} · ${miles(s.spacingMiles)}`;
 
+const STARTED_BY: Record<string, string> = { manual: "by you", schedule: "on its schedule", claude: "by Claude" };
+/**
+ * Every scan's settings, the same in the scan list, the map's heading and the MCP: "9×9 · 2 mi · zoom 12 · by you" for RankLens's own
+ * (who started it: a person, the schedule or Claude), "BrightLocal · 9×9 · 2 mi" for an imported one (that tool's zoom is unknown).
+ * Before 2026-10-15 the list named the grid of imported scans only, so scans made at different settings could not be told apart.
+ */
+export const scanLabel = (s: { source: string; size: number; spacingMiles: number; zoom?: number | null; imported?: boolean }): string =>
+  s.imported || SOURCE_NAME[s.source as GridImportSource]
+    ? importLabel(s)
+    : `${s.size}×${s.size} · ${miles(s.spacingMiles)}${s.zoom ? ` · zoom ${s.zoom}` : ""}${STARTED_BY[s.source] ? ` · ${STARTED_BY[s.source]}` : ""}`;
+
 export interface ImportedCompetitor {
   name: string;
   /** The competitor's average map rank over the grid as the tool printed it (1–21). */

@@ -8,7 +8,7 @@
 // A scan takes a few minutes (DataForSEO's standard queue): start it, then read it back with grid_results.
 import { z } from "zod";
 import { GRID_SIZES, MAX_SPACING, MIN_SPACING, isZoomChoice, normalizeGrid, savedGrid, scanCost } from "../../src/lib/grid/geometry.ts";
-import { GRID_IMPORT_SOURCES, importLabel, isImportedSource } from "../../src/lib/grid/import.ts";
+import { GRID_IMPORT_SOURCES, importLabel, isImportedSource, scanLabel } from "../../src/lib/grid/import.ts";
 import { GRID_CADENCE_LABEL, gridMonthlyCost, gridSchedule, withGridSchedule } from "../../src/lib/grid/schedule.ts";
 import { rankIn, wideningText } from "../../src/lib/grid/metrics.ts";
 import { rosterKey } from "../../src/lib/rank/types.ts";
@@ -95,7 +95,7 @@ export function registerGridTools(server) {
       };
       const sc = list.scans.find((s) => (s.status === "done" || s.status === "partial") && s.startedAt <= cut);
       if (!sc) {
-        return json({ project: projectRef(p), keyword, found: false, ...(running.length ? { scanning: running.map(progressOf), note: running.map((s) => progressOf(s).text).join(" ") } : { note: "No map grid scan for this keyword yet: grid_scan (about $0.029 for 7×7), after the user confirms the shop's pin." }), history: list.scans.map((s) => ({ id: s.id, status: s.status, startedAt: iso(s.startedAt) })) });
+        return json({ project: projectRef(p), keyword, found: false, ...(running.length ? { scanning: running.map(progressOf), note: running.map((s) => progressOf(s).text).join(" ") } : { note: "No map grid scan for this keyword yet: grid_scan (about $0.029 for 7×7), after the user confirms the shop's pin." }), history: list.scans.map((s) => ({ id: s.id, status: s.status, startedAt: iso(s.startedAt), settings: scanLabel(s) })) });
       }
       const d = await market(`grid/scan?client=${q(p)}&id=${sc.id}`);
       const m = d.metrics;
@@ -109,6 +109,7 @@ export function registerGridTools(server) {
         ...sourceOf(sc),
         ...(sc.imported ? { note: `Imported from ${importLabel(sc).split(" · ")[0]}: that tool's own grid (${sc.size}×${sc.size}, ${sc.spacingMiles} mi apart), read once, never paid for by RankLens. Do not compare it with a RankLens scan.`, printedAverageRank: sc.printedAverageRank ?? null } : {}),
         grid: { size: sc.size, spacingMiles: sc.spacingMiles, ...(sc.imported ? {} : { zoom: sc.zoom }), center: sc.center },
+        settings: scanLabel(sc),
         you: { pointsCounted: m.points, averageRank: m.avgRank, averageTotalRank: m.avgTotalRank, shareOfTop3Percent: m.shareTop3, foundAtPercent: m.foundAt },
         changeSinceLastScan: d.change ? { previousScan: iso(d.previous.scan.startedAt), shareOfTop3Points: d.change.shareTop3, averageTotalRank: d.change.avgTotalRank, foundAtPoints: d.change.foundAt } : null,
         map: textMap(d.points, sc.size),
@@ -118,7 +119,7 @@ export function registerGridTools(server) {
           ? { widenedPoints: d.points.filter((x) => x.widenedZoom != null).map((x) => ({ row: x.row + 1, col: x.col + 1, zoom: x.widenedZoom, rank: x.rank, counted: !x.suspect })), widenedNote: `Points where Google listed fewer than 5 businesses at zoom ${sc.zoom} were asked again wider (rows and columns from 1, north-west); their ranks are from that zoom.` }
           : {}),
         whoOwnsTheMap: d.leaders.slice(0, 8).map((l) => (sc.imported ? { name: l.name, averageRank: l.avgRank, reviews: l.reviews, rating: l.rating, primaryCategory: l.primaryCategory, categories: l.categories, links: l.links, authority: l.authority } : { name: l.name, domain: l.domain, shareOfTop3Percent: l.shareTop3, averageTotalRank: l.avgTotalRank, foundAtPercent: l.foundAt })),
-        history: list.scans.filter((s) => s.metrics).map((s) => ({ ...sourceOf(s), grid: `${s.size}×${s.size}, ${s.spacingMiles} mi`, at: iso(s.startedAt), shareOfTop3Percent: s.metrics.shareTop3, averageTotalRank: s.metrics.avgTotalRank })).reverse(),
+        history: list.scans.filter((s) => s.metrics).map((s) => ({ ...sourceOf(s), grid: `${s.size}×${s.size}, ${s.spacingMiles} mi`, ...(s.imported ? {} : { zoom: s.zoom }), settings: scanLabel(s), at: iso(s.startedAt), shareOfTop3Percent: s.metrics.shareTop3, averageTotalRank: s.metrics.avgTotalRank })).reverse(),
       });
     }),
   );
