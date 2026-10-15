@@ -7,7 +7,7 @@
 //                       every 2 weeks or monthly (OFF by default; the old `weekly` list still works).
 // A scan takes a few minutes (DataForSEO's standard queue): start it, then read it back with grid_results.
 import { z } from "zod";
-import { GRID_SIZES, MAX_SPACING, MIN_SPACING, normalizeGrid, savedGrid, scanCost } from "../../src/lib/grid/geometry.ts";
+import { GRID_SIZES, MAX_SPACING, MIN_SPACING, isZoomChoice, normalizeGrid, savedGrid, scanCost } from "../../src/lib/grid/geometry.ts";
 import { GRID_IMPORT_SOURCES, importLabel, isImportedSource } from "../../src/lib/grid/import.ts";
 import { GRID_CADENCE_LABEL, gridMonthlyCost, gridSchedule, withGridSchedule } from "../../src/lib/grid/schedule.ts";
 import { rankIn } from "../../src/lib/grid/metrics.ts";
@@ -37,7 +37,7 @@ export function registerGridTools(server) {
     {
       title: "Scan the local map grid",
       description:
-        "Scan keywords over a grid of points around the shop (3×3 up to 15×15, default 7×7, 0.1 to 10 miles apart): one Google Maps check from each point, on DataForSEO's standard queue ($0.0006 each, so about $0.029 a keyword for 7×7). It needs the shop's pin CONFIRMED by the user (Client → Location). SPENDS: without confirm: true it returns only the plan and the cost. With it, the scans start at once and finish in a few minutes: read them with grid_results. Agree it with the user first. Never loops: one scan per keyword, and a keyword already being scanned is skipped.",
+        "Scan keywords over a grid of points around the shop (3×3 up to 15×15, default 7×7, 0.1 to 10 miles apart): one Google Maps check from each point, on DataForSEO's standard queue ($0.0006 each, so about $0.029 a keyword for 7×7). It needs the shop's pin CONFIRMED by the user (Client → Location). SPENDS: without confirm: true it returns only the plan and the cost. With it, the scans start at once and finish in a few minutes: read them with grid_results. Agree it with the user first. Never loops: one scan per keyword, and a keyword already being scanned is skipped. A point where Google lists fewer than 5 businesses (a thin answer: too zoomed in for the area) is asked again a step wider, at most twice and never wider than zoom 10, $0.0006 a point each time (through the spend guard, added to the scan's cost); grid_results lists those points. The client's saved zoom (set_grid_schedule, or Map grid → Scan settings) is used unless zoom is passed.",
       inputSchema: {
         project: PROJECT,
         keywords: z.array(z.string().min(1)).min(1).max(20),
@@ -111,7 +111,10 @@ export function registerGridTools(server) {
         you: { pointsCounted: m.points, averageRank: m.avgRank, averageTotalRank: m.avgTotalRank, shareOfTop3Percent: m.shareTop3, foundAtPercent: m.foundAt },
         changeSinceLastScan: d.change ? { previousScan: iso(d.previous.scan.startedAt), shareOfTop3Points: d.change.shareTop3, averageTotalRank: d.change.avgTotalRank, foundAtPoints: d.change.foundAt } : null,
         map: textMap(d.points, sc.size),
-        mapKey: "Ranks of the client at each point, north at the top. . = not found in the top 20, x = no usable answer.",
+        mapKey: "Ranks of the client at each point, north at the top. . = not found in the top 20, x = no usable answer (a failed check, or a thin answer: fewer than 5 businesses even asked wider).",
+        ...(d.points.some((x) => x.widenedZoom != null)
+          ? { widenedPoints: d.points.filter((x) => x.widenedZoom != null).map((x) => ({ row: x.row + 1, col: x.col + 1, zoom: x.widenedZoom, rank: x.rank, counted: !x.suspect })), widenedNote: `Points where Google listed fewer than 5 businesses at zoom ${sc.zoom} were asked again wider (rows and columns from 1, north-west); their ranks are from that zoom.` }
+          : {}),
         whoOwnsTheMap: d.leaders.slice(0, 8).map((l) => (sc.imported ? { name: l.name, averageRank: l.avgRank, reviews: l.reviews, rating: l.rating, primaryCategory: l.primaryCategory, categories: l.categories, links: l.links, authority: l.authority } : { name: l.name, domain: l.domain, shareOfTop3Percent: l.shareTop3, averageTotalRank: l.avgTotalRank, foundAtPercent: l.foundAt })),
         history: list.scans.filter((s) => s.metrics).map((s) => ({ ...sourceOf(s), grid: `${s.size}×${s.size}, ${s.spacingMiles} mi`, at: iso(s.startedAt), shareOfTop3Percent: s.metrics.shareTop3, averageTotalRank: s.metrics.avgTotalRank })).reverse(),
       });
@@ -242,7 +245,7 @@ export function registerGridTools(server) {
         weekly: z.array(z.string()).max(30).optional().describe("The old way: the keywords to scan every week, replacing the whole schedule; [] switches every scan off. Omit to leave as is."),
         size: SIZE.optional(),
         spacing: z.number().min(MIN_SPACING).max(MAX_SPACING).optional(),
-        zoom: z.number().int().min(3).max(21).optional(),
+        zoom: z.number().int().refine(isZoomChoice, "Zoom must be 13 (neighbourhood), 12 (town, the default), 11 (wide area) or 10 (rural).").optional().describe("Maps zoom per point, as on Map grid → Scan settings: 13 neighbourhood, 12 town (default), 11 wide area, 10 rural. Free; scans at different zooms are not compared."),
         confirm: z.boolean().optional().describe("Must be true to save a schedule that costs more, or puts a new keyword on it."),
         dryRun: DRY_RUN,
       },

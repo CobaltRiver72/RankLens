@@ -99,6 +99,20 @@ export function savedGrid(g: Partial<GridConfig> | null | undefined): GridConfig
   return normalizeGrid(zoom === OLD_DEFAULT_MAPS_ZOOM ? rest : { ...rest, ...(zoom != null ? { zoom } : {}) });
 }
 
+/**
+ * The zooms a person chooses for a client's grid (Map grid → Scan settings, MCP set_grid_schedule): how wide an area Google Maps
+ * answers for at each point. Closer in lists fewer businesses: at 14 Google listed only 1–3 a point (a thin answer), so 13 is the
+ * closest offered. A one-time scan (grid_scan) can still pass any zoom.
+ */
+export const ZOOM_CHOICES: readonly { zoom: number; label: string; help: string }[] = [
+  { zoom: 13, label: "Neighbourhood (13)", help: "Busy city areas, many shops close together." },
+  { zoom: DEFAULT_MAPS_ZOOM, label: "Town (12, default)", help: "Most towns and cities. Matches BrightLocal's grids." },
+  { zoom: 11, label: "Wide area (11)", help: "Suburbs and spread-out towns." },
+  { zoom: 10, label: "Rural (10)", help: "Small towns and the countryside, where businesses are miles apart." },
+];
+export const isZoomChoice = (z: unknown) => ZOOM_CHOICES.some((c) => c.zoom === Number(z));
+export const zoomLabel = (z: number) => ZOOM_CHOICES.find((c) => c.zoom === z)?.label ?? `Zoom ${z}`;
+
 export const pointCoordinate = (p: LatLng, cfg: GridConfig) => mapsCoordinate(p, normalizeGrid(cfg).zoom);
 
 /** How many Maps checks a scan of `keywords` keywords makes, and what it costs (standard queue). */

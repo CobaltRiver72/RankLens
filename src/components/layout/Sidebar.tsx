@@ -484,7 +484,7 @@ export function Sidebar({
                   spellCheck={false}
                 />
               </div>
-              <div className="min-h-0 flex-1 overflow-y-auto scrollbar-thin">
+              <div className="relative min-h-0 flex-1 overflow-y-auto scrollbar-thin">
               {shownProjects.length === 0 && (
                 <p className="px-2 py-3 text-center text-xs text-muted-foreground">
                   No client matches “{projectQuery}”.
@@ -623,7 +623,7 @@ export function Sidebar({
       {/* Scrolls on its own. Without min-h-0 + overflow the list pushed the
           sidebar past the window, and focusing a lower item scrolled the WHOLE
           app up, top bar included, with no way to scroll it back. */}
-      <nav className="mt-4 min-h-0 flex-1 overflow-y-auto px-3 pb-2 scrollbar-thin" aria-label="Screens">
+      <nav className="relative mt-4 min-h-0 flex-1 overflow-y-auto px-3 pb-2 scrollbar-thin" aria-label="Screens">
         <div className="space-y-0.5">
           {TOP_NAV.map((item) => (
             <NavButton key={item.key} item={item} active={view === item.key} onPick={() => pick(item.key)} />

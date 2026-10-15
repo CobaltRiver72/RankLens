@@ -59,6 +59,14 @@
   #root {
     height: 100%;
   }
+  /* The app scrolls inside its own panels, never the window. A visually hidden label (sr-only: position absolute) with no
+     positioned parent was placed against the whole page, under where it sits in a long scrolled panel, and stretched the window:
+     past the end of the app the sidebar stopped and a blank area scrolled into view (2026-10-15, Client → Opening hours, 1,500px).
+     The root holds them; dialogs, menus and tooltips render outside it (portals) and are not clipped. */
+  #root {
+    position: relative;
+    overflow: hidden;
+  }
   body {
     @apply bg-background text-foreground antialiased;
     font-feature-settings: "cv11", "ss01";

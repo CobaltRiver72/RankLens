@@ -59,6 +59,8 @@ export const BUSINESS = z
       .describe("Replaces the whole hours list. A day may repeat for a split shift."),
     logoUrl: S(500),
     imageUrls: STRS(500, 30).nullable().optional(),
+    gbpPrimaryCategory: S(150).describe('The Google Business Profile\'s primary category, exactly as Google words it, e.g. "Car detailing service".'),
+    gbpAdditionalCategories: STRS(150, 20).nullable().optional().describe("The profile's additional categories. Replaces the list."),
   })
   .strict()
   .describe("Business facts; merged field by field into what is there. null clears a field.");

@@ -12,11 +12,16 @@
 //     reads as weekly). Every scan is reserved through the spend guard BEFORE any check is posted.
 //   - A scan takes minutes (the standard queue), so it runs in the background and the app polls it.
 //   - A point whose check failed is kept, flagged, and left out of every number. Nothing here deletes.
+//   - A thin point (Google listed fewer than 5 businesses: too zoomed in for the area) is asked again, once, a step wider (zoom − 1, then
+//     − 2, never wider than 10), each re-check reserved through the spend guard ($0.0006 a point). The first answer with enough
+//     businesses is kept, marked with the zoom it used; still thin at the widest, it stays left out ("few businesses here").
 // ---------------------------------------------------------------------------
 
 import crypto from "node:crypto";
 import { GRID_DEPTH, gridPoints, normalizeGrid, pointCoordinate, savedGrid, scanCost } from "../src/lib/grid/geometry.ts";
-import { THIN_ANSWER_MIN, allMetrics, businessesAt, clientMetrics, deltaOf, thinReason } from "../src/lib/grid/metrics.ts";
+import { gridScanCost } from "../src/lib/dataforseo/prices.ts";
+import { mapsCoordinate } from "../src/lib/serp/point.ts";
+import { THIN_ANSWER_MIN, allMetrics, businessesAt, clientMetrics, deltaOf, stillThinReason, thinReason, widenZooms } from "../src/lib/grid/metrics.ts";
 import { isOwnListing } from "../src/lib/gbp/compare.ts";
 import { confirmedHome } from "../src/lib/serp/point.ts";
 import { projectDomain } from "../src/lib/projectDomain.ts";
@@ -108,9 +113,16 @@ export function createGridScanner({ store, spend, maps, now = Date.now, log = co
    * ({ id, items, error? }) or a bare failure. Marks the point's task done.
    */
   function savePoint(ctx, r) {
-    const { project, scan, ptOf } = ctx;
+    const { scan, ptOf } = ctx;
     const p = ptOf.get(String(r.id));
     if (!p) return;
+    const { point, businesses } = readAnswer(ctx.project, p, r);
+    store.addGridPoints(scan.id, [point], [...businesses.values()]);
+    store.finishGridTask(scan.id, p.row, p.col);
+  }
+
+  /** One point's answer read into the point (the client's rank, the businesses at their ranks) and the businesses it names. */
+  function readAnswer(project, p, r) {
     const id = identityOf(project);
     let point;
     const businesses = new Map();
@@ -139,8 +151,64 @@ export function createGridScanner({ store, spend, maps, now = Date.now, log = co
       const n = businessesAt(point);
       if (n < THIN_ANSWER_MIN) point.suspect = thinReason(n);
     }
-    store.addGridPoints(scan.id, [point], [...businesses.values()]);
-    store.finishGridTask(scan.id, p.row, p.col);
+    return { point, businesses };
+  }
+
+  /** Ask a few requests once and wait for their answers (the standard queue's post and poll, or a provider's one call): id → answer. */
+  async function askOnce(reqs) {
+    const out = new Map();
+    if (typeof maps.post === "function" && typeof maps.poll === "function") {
+      const byId = new Map(reqs.map((r) => [r.id, r]));
+      const posted = await maps.post(reqs);
+      const tasks = (posted ?? []).filter((r) => r.taskId && byId.has(String(r.id))).map((r) => ({ id: String(r.id), taskId: r.taskId, item: byId.get(String(r.id)) }));
+      if (tasks.length) await maps.poll(tasks, { deadline: now() + DEADLINE_MS }, (r) => out.set(String(r.id), r));
+    } else for (const r of (await maps(reqs)) ?? []) out.set(String(r.id), r);
+    return out;
+  }
+
+  /**
+   * Thin points (Google listed fewer than 5 businesses: the zoom is too close for the area) are asked again a step wider, at most twice
+   * and never wider than zoom 10, each round reserved through the spend guard first. The first answer with enough businesses replaces
+   * the thin one, marked with the zoom it used; a point still thin at the widest keeps its first answer, left out ("few businesses here").
+   * A failure here never fails the scan: the thin points just stay as they were.
+   */
+  async function widenThin(ctx, cfg, keyword, device) {
+    const { project, scan, ptOf } = ctx;
+    const zooms = widenZooms(cfg.zoom);
+    if (!zooms.length) return;
+    let left = store.scanPoints(scan.id).points.filter((p) => p.top.length > 0 && businessesAt(p) < THIN_ANSWER_MIN && p.widenedZoom == null);
+    const firstN = new Map(left.map((p) => [`${p.row}:${p.col}`, businessesAt(p)]));
+    const searchPlaces = project.mapsSchedule?.searchPlaces === false ? { searchPlaces: false } : {};
+    let widest = null;
+    for (const zoom of zooms) {
+      if (!left.length) break;
+      const usd = gridScanCost(left.length, GRID_DEPTH);
+      const verdict = await spend.reserve({ dataforseoUsd: usd });
+      if (!verdict.ok) {
+        log.warn?.(`[grid] ${scan.id}: ${left.length} thin point(s) not widened (${verdict.reason || "spend ceiling"})`);
+        break;
+      }
+      store.addScanCost(scan.id, usd);
+      widest = zoom;
+      const reqs = left.map((p) => ({ id: `${p.row}:${p.col}`, keyword, locationCoordinate: mapsCoordinate(p, zoom), device, depth: GRID_DEPTH, ...searchPlaces }));
+      let answers;
+      try {
+        answers = await askOnce(reqs);
+      } catch (e) {
+        log.warn?.(`[grid] ${scan.id}: widening to zoom ${zoom}: ${e?.message || e}`);
+        break;
+      }
+      const still = [];
+      for (const p of left) {
+        const r = answers.get(`${p.row}:${p.col}`);
+        const read = r && !r.error ? readAnswer(project, ptOf.get(`${p.row}:${p.col}`) ?? p, r) : null;
+        if (read && !read.point.suspect) store.addGridPoints(scan.id, [{ ...read.point, widenedZoom: zoom }], [...read.businesses.values()]);
+        else still.push(p);
+      }
+      left = still;
+    }
+    // Still thin at the widest asked: the first answer stays, saying so.
+    if (widest != null && left.length) store.addGridPoints(scan.id, left.map((p) => ({ ...p, suspect: stillThinReason(firstN.get(`${p.row}:${p.col}`) ?? businessesAt(p), widest) })), []);
   }
 
   /** Close a scan from what is stored: every point saved, none, or some failed. */
@@ -205,6 +273,7 @@ export function createGridScanner({ store, spend, maps, now = Date.now, log = co
       // Written down BEFORE anything waits: a restart from here on resumes these tasks instead of buying them again.
       store.addGridTasks(scan.id, tasks, postedAt);
       await pollOpen(ctx, byId, tasks, postedAt + DEADLINE_MS);
+      await widenThin(ctx, cfg, keyword, device).catch((e) => log.warn?.(`[grid] ${scan.id}: widening: ${e?.message || e}`));
     } else {
       // A provider that answers in one call (no task ids to keep): every point is saved when the call returns.
       let results;
@@ -215,6 +284,7 @@ export function createGridScanner({ store, spend, maps, now = Date.now, log = co
       }
       const byAnswer = new Map((results ?? []).map((r) => [String(r.id), r]));
       for (const r of reqs) savePoint(ctx, byAnswer.get(r.id) ?? { id: r.id });
+      await widenThin(ctx, cfg, keyword, device).catch((e) => log.warn?.(`[grid] ${scan.id}: widening: ${e?.message || e}`));
     }
     closeScan(scan);
   }

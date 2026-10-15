@@ -26,7 +26,7 @@ import { TableFrame } from "@/components/ui/table-frame";
 import { Toolbar } from "@/components/ui/toolbar";
 import { PinMap, type PinMarker } from "@/components/PinMap";
 import { gridPlan, gridScan, gridScans, gridStart, type GridLeader, type GridPlan, type GridScanDetail, type GridScanRow } from "@/lib/grid/client";
-import { GRID_SIZES, gridSpanMiles, savedGrid, scanCost, spacingLabel, spacingOptions, type GridConfig } from "@/lib/grid/geometry";
+import { GRID_SIZES, ZOOM_CHOICES, gridSpanMiles, savedGrid, scanCost, spacingLabel, spacingOptions, zoomLabel, type GridConfig } from "@/lib/grid/geometry";
 import { importLabel } from "@/lib/grid/import";
 import { GRID_CADENCES, GRID_CADENCE_LABEL, gridCadenceOf, gridMonthlyCost, gridSchedule, withGridSchedule, type GridCadence } from "@/lib/grid/schedule";
 import { BAND_COLOR, changeBetween, deltaOf, metricsOver, rankBand, rankIn, sameGrid, type GridMetrics, type ScanPoint } from "@/lib/grid/metrics";
@@ -40,6 +40,7 @@ import { serviceLabel } from "@/views/market/format";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { COL_W, MAP_H, TABLE_MEDIA } from "@/lib/ui/sizes";
 import { fmtDate, fmtMoney } from "@/lib/ui/format";
+import { gridScanCost } from "@/lib/dataforseo/prices";
 import { Tip } from "@/components/charts/BarTip";
 import { ChartTooltipBox, FloatingTooltip } from "@/components/charts/ChartTooltip";
 import { useChartPointer } from "@/components/charts/useChartPointer";
@@ -406,7 +407,7 @@ export function MapGrid() {
       const first = p.top[0] ? detail?.businesses[p.top[0]]?.title ?? null : null;
       const label = p.suspect
         ? `Left out of the numbers: ${p.suspect} · ${where}`
-        : `${r == null ? "Not in the top 20 from here" : `#${r} from here`} · ${where}${first ? ` · #1 here: ${p.rank === 1 && !key ? "you" : first}` : ""}`;
+        : `${r == null ? "Not in the top 20 from here" : `#${r} from here`} · ${where}${first ? ` · #1 here: ${p.rank === 1 && !key ? "you" : first}` : ""}${p.widenedZoom != null ? ` · widened to zoom ${p.widenedZoom} (too few businesses closer in)` : ""}`;
       return { id: `${p.row}:${p.col}`, lat: p.lat, lng: p.lng, kind: "dot" as const, text, color, size: dotSize(detail?.scan.size ?? cfg.size), ring: p.row === mid0 && p.col === mid0, label };
     });
   }, [detail, cmpDetail, view, cfg.size]);
@@ -538,7 +539,7 @@ export function MapGrid() {
 
       <Card className="space-y-3 p-4" aria-label="Scan settings">
         <h3 className="text-sm font-semibold">Scan settings</h3>
-        <div className="grid gap-3 sm:grid-cols-3">
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <Field label="Grid">
             <Select
               value={cfg.size}
@@ -561,6 +562,17 @@ export function MapGrid() {
             <Select value={cfg.spacingMiles} className="w-full" onChange={(e) => (void saveGrid({ spacingMiles: Number(e.target.value) }), setConfirm(null))}>
               {[...new Map([...spacingOptions(), { miles: cfg.spacingMiles, label: spacingLabel(cfg.spacingMiles) }].map((o) => [o.miles, o])).values()].sort((a, b) => a.miles - b.miles).map((o) => (
                 <option key={o.miles} value={o.miles}>
+                  {o.label}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          {/* How wide an area Google Maps answers for at each point. Too close (14) and Google lists only 1–3 businesses: thin
+              answers. A town reads well at 12; a rural area, where shops are miles apart, needs 11 or 10. Free to change. */}
+          <Field label="Zoom" help={ZOOM_CHOICES.find((c) => c.zoom === cfg.zoom)?.help ?? "Set by a one-time scan or an older setting."}>
+            <Select value={cfg.zoom} className="w-full" onChange={(e) => (void saveGrid({ zoom: Number(e.target.value) }), setConfirm(null))}>
+              {[...ZOOM_CHOICES.map((c) => ({ zoom: c.zoom, label: c.label })), ...(ZOOM_CHOICES.some((c) => c.zoom === cfg.zoom) ? [] : [{ zoom: cfg.zoom, label: zoomLabel(cfg.zoom) }])].map((o) => (
+                <option key={o.zoom} value={o.zoom}>
                   {o.label}
                 </option>
               ))}
@@ -622,8 +634,8 @@ export function MapGrid() {
           </Note>
         )}
         <p className="text-xs text-muted-foreground">
-          {cfg.size * cfg.size} points {spacingLabel(cfg.spacingMiles)} apart cover {Math.round(gridSpanMiles(cfg) * 100) / 100} × {Math.round(gridSpanMiles(cfg) * 100) / 100} miles around your shop ({cfg.size * cfg.size} Google Maps checks at ${((cost.perKeywordUsd / cost.points) || 0).toFixed(4)}, {fmtMoney(cost.perKeywordUsd)} a scan, a few minutes). A scan only starts when you press the button
-          {cadenceNow ? `, or ${GRID_CADENCE_LABEL[cadenceNow].toLowerCase()} for this keyword` : ""}. The same setting is on SERP Tracker → Tracking setup.
+          {cfg.size * cfg.size} points {spacingLabel(cfg.spacingMiles)} apart cover {Math.round(gridSpanMiles(cfg) * 100) / 100} × {Math.round(gridSpanMiles(cfg) * 100) / 100} miles around your shop at zoom {cfg.zoom} ({cfg.size * cfg.size} Google Maps checks at ${((cost.perKeywordUsd / cost.points) || 0).toFixed(4)}, {fmtMoney(cost.perKeywordUsd)} a scan, a few minutes). A scan only starts when you press the button
+          {cadenceNow ? `, or ${GRID_CADENCE_LABEL[cadenceNow].toLowerCase()} for this keyword` : ""}. The zoom costs nothing; scans at a different zoom are not compared with each other. A point where Google lists fewer than 5 businesses is asked again a step wider (at most twice, down to zoom 10): {fmtMoney(gridScanCost(1, 20))} a point each time, added to that scan's cost (through the daily spend limit). The same setting is on SERP Tracker → Tracking setup.
         </p>
       </Card>
 
@@ -646,8 +658,18 @@ export function MapGrid() {
             const thin = out.filter((p) => /thin answer/.test(String(p.suspect))).length;
             return (
               <Note tone="warning">
-                {out.length} of {detail.points.length} points had no usable answer{thin ? ` (${thin} of them a thin answer: Google listed too few businesses to rank against)` : ""}. Those points are marked “!” and left out of the numbers.
-                {thin > detail.points.length / 4 ? " This scan was made too zoomed in to trust: scan again." : ""}
+                {out.length} of {detail.points.length} points had no usable answer{thin ? ` (${thin} of them a thin answer: Google listed too few businesses to rank against, even asked wider)` : ""}. Those points are marked “!” and left out of the numbers.
+                {thin > detail.points.length / 4 ? " Too many points are thin: try a wider Zoom in Scan settings (Wide area or Rural), then scan again." : ""}
+              </Note>
+            );
+          })()}
+          {(() => {
+            const widened = detail.points.filter((p) => p.widenedZoom != null && !p.suspect);
+            if (!widened.length) return null;
+            const zs = [...new Set(widened.map((p) => p.widenedZoom))].sort((a, b) => (b ?? 0) - (a ?? 0));
+            return (
+              <Note tone="info">
+                {widened.length} point{widened.length === 1 ? " was" : "s were"} asked again wider (zoom {zs.join(" and ")}), because Google listed too few businesses there at zoom {detail.scan.zoom}. Their ranks are from the wider search; click one to see.
               </Note>
             );
           })()}
@@ -706,6 +728,7 @@ export function MapGrid() {
               {pickedPoint ? (
                 <>
                   <div className="text-xs text-muted-foreground">{offset(pickedPoint)}</div>
+                  {pickedPoint.widenedZoom != null && !pickedPoint.suspect && <p className="text-xs text-muted-foreground">Asked again at zoom {pickedPoint.widenedZoom}: at zoom {detail.scan.zoom} Google listed too few businesses here.</p>}
                   {pickedPoint.suspect ? (
                     <p>Left out of the numbers: {pickedPoint.suspect}.</p>
                   ) : imported ? (

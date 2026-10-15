@@ -31,7 +31,7 @@ import { DataTable, type ColumnMetaRL } from "@/components/DataTable";
 import { Button } from "@/components/ui/button";
 import { latestMapsChecks } from "@/lib/market/client";
 import { mapsIdentity } from "@/lib/rank/mapsPosition";
-import { categoriesSeen, ownListingOf, type ListingItem, type OwnListing } from "@/lib/client/ownListing";
+import { categoriesSeen, compareHours, ownListingOf, type ListingItem, type OwnListing } from "@/lib/client/ownListing";
 import { fmtDate } from "@/lib/ui/format";
 import { Card } from "@/components/ui/card";
 import { Chip } from "@/components/ui/chip";
@@ -998,15 +998,82 @@ function HoursEditor({ b, onPatch, listing }: { b: BusinessFacts; onPatch: (p: P
     for (const d of others) next = setDayHours(next, d, { opens: source.h.opens, closes: source.h.closes, closed: false });
     onPatch({ hours: next });
   }
+  // Google's hours never replace saved ones silently: when they differ, a warning stays on the card and filling shows the two side by
+  // side first (the MCP's listing_vs_saved / fill_from_listing do the same for Claude).
+  const google = listing.own?.hours ?? null;
+  const cmp = google ? compareHours(hours, google) : null;
+  const [comparing, setComparing] = React.useState(false);
+  const who = listing.own?.title ?? "this business";
+  const dayShort = (d: string) => d.slice(0, 3);
   return (
     <div className="space-y-3">
-      {listing.own?.hours && (
+      {google && cmp && (
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-          <Button type="button" size="sm" variant="outline" onClick={() => onPatch({ hours: listing.own!.hours! })}>
-            Fill from your Google listing
+          <Button type="button" size="sm" variant="outline" disabled={!cmp.empty && !cmp.differs} onClick={() => (cmp.differs ? setComparing(true) : onPatch({ hours: google }))}>
+            {cmp.differs ? "Compare with your Google listing" : "Fill from your Google listing"}
           </Button>
-          <span>The hours Google shows for {listing.own.title ?? "this business"} (read by the Google Maps check of {fmtDate(listing.own.checkedAt)}). Check them, then Save.</span>
+          <span>
+            {cmp.empty
+              ? `The hours Google shows for ${who} (read by the Google Maps check of ${fmtDate(listing.own!.checkedAt)}). Check them, then Save.`
+              : cmp.differs
+                ? `Google's listing (Google Maps check of ${fmtDate(listing.own!.checkedAt)}) shows different hours.`
+                : `These hours match ${who}'s Google listing (Google Maps check of ${fmtDate(listing.own!.checkedAt)}).`}
+          </span>
         </div>
+      )}
+      {cmp?.differs && (
+        <Note tone="warning" actions={<Button type="button" size="sm" variant="outline" onClick={() => setComparing(true)}>Compare</Button>}>
+          These hours differ from Google's listing on {cmp.differentDays.map(dayShort).join(", ")}. Check which is right: fix the Google listing, or use its hours here.
+        </Note>
+      )}
+      {cmp && (
+        <Dialog open={comparing} onOpenChange={setComparing}>
+          <DialogContent className="max-w-lg">
+            <DialogHeader>
+              <DialogTitle>Hours differ from Google</DialogTitle>
+              <DialogDescription>
+                RankLens's saved hours next to what {who}'s Google listing shows (Google Maps check of {listing.own ? fmtDate(listing.own.checkedAt) : ""}). The days that differ are marked.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="overflow-hidden rounded-lg border text-sm" role="list" aria-label="Opening hours, day by day">
+              <div className="grid grid-cols-3 bg-muted/40 px-3 py-2 text-xs font-medium text-muted-foreground" aria-hidden>
+                <span>Day</span>
+                <span>In RankLens</span>
+                <span>On Google</span>
+              </div>
+              {cmp.days.map((d) => (
+                <div key={d.day} role="listitem" className={cn("grid grid-cols-3 border-t px-3 py-1.5", !d.same && "bg-warning-soft")}>
+                  <span className="font-medium">
+                    {d.day}
+                    {!d.same && <span className="sr-only"> differs:</span>}
+                  </span>
+                  <span className="tabular-nums">
+                    <span className="sr-only">In RankLens </span>
+                    {d.saved}
+                  </span>
+                  <span className="tabular-nums">
+                    <span className="sr-only">, on Google </span>
+                    {d.google}
+                  </span>
+                </div>
+              ))}
+            </div>
+            <DialogFooter className="flex-wrap">
+              <Button type="button" variant="outline" onClick={() => setComparing(false)}>
+                Keep RankLens's hours
+              </Button>
+              <Button
+                type="button"
+                onClick={() => {
+                  onPatch({ hours: google! });
+                  setComparing(false);
+                }}
+              >
+                Use Google's hours
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       )}
       <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
         <Button type="button" size="sm" variant="outline" disabled={!source || !others.length} onClick={applyToAll}>
@@ -1585,16 +1652,36 @@ function GbpCategories({ b, onPatch, listing }: { b: BusinessFacts; onPatch: (p:
           ))}
         </div>
       )}
-      {seen && seen !== b.gbpPrimaryCategory && (
-        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-          <span>
-            Google shows <span className="font-medium text-foreground">{seen}</span> as {listing.own?.title ?? "this business"}'s category (Google Maps check of {fmtDate(listing.own!.checkedAt)}).
-          </span>
-          <Button type="button" size="sm" variant="outline" onClick={() => onPatch({ gbpPrimaryCategory: seen })}>
-            Use it
-          </Button>
-        </div>
-      )}
+      {(() => {
+        const notSaved = (listing.own?.additionalCategories ?? []).filter((x) => x.toLowerCase() !== (b.gbpPrimaryCategory ?? "").toLowerCase() && !extra.some((y) => y.toLowerCase() === x.toLowerCase()));
+        if (!notSaved.length) return null;
+        return (
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            <span>
+              Google also lists <span className="font-medium text-foreground">{notSaved.join(", ")}</span> on {listing.own?.title ?? "this business"}'s profile.
+            </span>
+            <Button type="button" size="sm" variant="outline" onClick={() => onPatch({ gbpAdditionalCategories: [...extra, ...notSaved] })}>
+              Add {notSaved.length === 1 ? "it" : "them"}
+            </Button>
+          </div>
+        );
+      })()}
+      {seen && seen.toLowerCase() !== (b.gbpPrimaryCategory ?? "").toLowerCase() &&
+        (b.gbpPrimaryCategory ? (
+          // A saved category that differs is a warning, never replaced silently: either one may be the wrong one.
+          <Note tone="warning" actions={<Button type="button" size="sm" variant="outline" onClick={() => onPatch({ gbpPrimaryCategory: seen })}>Use Google's</Button>}>
+            The primary category here is <span className="font-medium">{b.gbpPrimaryCategory}</span>, but Google shows <span className="font-medium">{seen}</span> for {listing.own?.title ?? "this business"} (Google Maps check of {fmtDate(listing.own!.checkedAt)}). Check which is right.
+          </Note>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            <span>
+              Google shows <span className="font-medium text-foreground">{seen}</span> as {listing.own?.title ?? "this business"}'s category (Google Maps check of {fmtDate(listing.own!.checkedAt)}).
+            </span>
+            <Button type="button" size="sm" variant="outline" onClick={() => onPatch({ gbpPrimaryCategory: seen })}>
+              Use it
+            </Button>
+          </div>
+        ))}
     </div>
   );
 }

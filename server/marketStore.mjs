@@ -400,6 +400,12 @@ export async function openMarketStore(file) {
         /* already there */
       }
     }
+    // A point asked again a step wider (gridScanner: its first answer was thin): the zoom its kept answer was read at.
+    try {
+      db.exec("ALTER TABLE grid_point ADD COLUMN zoom INTEGER");
+    } catch {
+      /* already there */
+    }
     // Volumes read before the table was keyed by place: kept (with no place: they match any place of that keyword until a new answer replaces them).
     try {
       db.exec("INSERT OR IGNORE INTO kw_volume2 (client, keyword, place, location_name, level, volume, cpc, competition, monthly, fetched_at) SELECT client, keyword, '', location_name, level, volume, cpc, competition, monthly, fetched_at FROM kw_volume");
@@ -982,17 +988,22 @@ function createMarketStore(db, file) {
 
   /** The points of a scan (one transaction). `points`: { row, col, lat, lng, rank, top, suspect }. */
   function addGridPoints(scanId, points, businesses = []) {
-    const ins = prep("INSERT OR REPLACE INTO grid_point (scan_id, row, col, lat, lng, rank, top, suspect) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+    const ins = prep("INSERT OR REPLACE INTO grid_point (scan_id, row, col, lat, lng, rank, top, suspect, zoom) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
     const biz = prep("INSERT OR REPLACE INTO grid_biz (scan_id, key, title, domain) VALUES (?, ?, ?, ?)");
     db.exec("BEGIN");
     try {
-      for (const p of points) ins.run(String(scanId), p.row, p.col, p.lat, p.lng, p.rank ?? null, JSON.stringify((p.top ?? []).slice(0, 20)), p.suspect ? String(p.suspect).slice(0, 300) : null);
+      for (const p of points) ins.run(String(scanId), p.row, p.col, p.lat, p.lng, p.rank ?? null, JSON.stringify((p.top ?? []).slice(0, 20)), p.suspect ? String(p.suspect).slice(0, 300) : null, Number.isFinite(p.widenedZoom) ? p.widenedZoom : null);
       for (const b of businesses) biz.run(String(scanId), String(b.key).slice(0, 80), b.title ? String(b.title).slice(0, 200) : null, b.domain ? String(b.domain).slice(0, 120) : null);
       db.exec("COMMIT");
     } catch (e) {
       db.exec("ROLLBACK");
       throw e;
     }
+  }
+
+  /** A scan's cost grows by what its re-checks spent (thin points asked again wider). */
+  function addScanCost(scanId, usd) {
+    prep("UPDATE grid_scan SET cost = ROUND(cost + ?, 6) WHERE id = ?").run(Number(usd) || 0, String(scanId));
   }
 
   /** Write down each point's task id (status pending). Called right after a batch is posted. */
@@ -1088,11 +1099,11 @@ function createMarketStore(db, file) {
   function scanPoints(id) {
     // A point scanned before the thin-answer rule (gridScanner: fewer than THIN_ANSWER_MIN businesses) reads as one too, so older scans
     // count the same way. An imported scan's points carry no businesses (top is empty): never thin.
-    const points = prep("SELECT row, col, lat, lng, rank, top, suspect FROM grid_point WHERE scan_id = ? ORDER BY row, col").all(String(id)).map((r) => {
+    const points = prep("SELECT row, col, lat, lng, rank, top, suspect, zoom FROM grid_point WHERE scan_id = ? ORDER BY row, col").all(String(id)).map((r) => {
       const top = r.top ? JSON.parse(r.top) : [];
       const n = top.filter(Boolean).length;
       const suspect = r.suspect || (top.length > 0 && n < THIN_ANSWER_MIN ? thinReason(n) : null);
-      return { row: r.row, col: r.col, lat: r.lat, lng: r.lng, rank: r.rank, top, ...(suspect ? { suspect } : {}) };
+      return { row: r.row, col: r.col, lat: r.lat, lng: r.lng, rank: r.rank, top, ...(suspect ? { suspect } : {}), ...(r.zoom != null ? { widenedZoom: r.zoom } : {}) };
     });
     const businesses = Object.fromEntries(prep("SELECT key, title, domain FROM grid_biz WHERE scan_id = ?").all(String(id)).map((r) => [r.key, { title: r.title, domain: r.domain }]));
     return { points, businesses };
@@ -1467,5 +1478,5 @@ function createMarketStore(db, file) {
     return r?.at ?? null;
   }
 
-  return { file, db, addCheck, has, latest, newestCheck, history, positions, lastChecked, failedChecks, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, createScan, importGridScan, importedMeta, addGridPoints, addGridTasks, gridTasksOf, finishGridTask, runningScans, scanProgress, addListTask, pendingListTasks, finishListTask, finishScan, markGridBaselines, scansOf, scanById, scanPoints, lastScans, failStaleScans, recentScans, addVolumeTask, pendingVolumeTasks, volumeTasks, finishVolumeTask, putVolumes, volumesOf, checkRow, addShot, shotOf, shotsOf, shotKeywords, lastShotSetAt, putArea, areaShops, areaPulls, firstAreaPull, suspectsBefore, markSuspect, noteCheck, removeStrayChecks, goodChecksSince, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, competitorSummaries, competitorDomains, competitorLinks, addInternal, internalOf, close: () => db.close() };
+  return { file, db, addCheck, has, latest, newestCheck, history, positions, lastChecked, failedChecks, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, createScan, importGridScan, importedMeta, addGridPoints, addScanCost, addGridTasks, gridTasksOf, finishGridTask, runningScans, scanProgress, addListTask, pendingListTasks, finishListTask, finishScan, markGridBaselines, scansOf, scanById, scanPoints, lastScans, failStaleScans, recentScans, addVolumeTask, pendingVolumeTasks, volumeTasks, finishVolumeTask, putVolumes, volumesOf, checkRow, addShot, shotOf, shotsOf, shotKeywords, lastShotSetAt, putArea, areaShops, areaPulls, firstAreaPull, suspectsBefore, markSuspect, noteCheck, removeStrayChecks, goodChecksSince, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, competitorSummaries, competitorDomains, competitorLinks, addInternal, internalOf, close: () => db.close() };
 }

@@ -240,6 +240,9 @@ and the line at the bottom of the sidebar that says whether your data is backed 
 | Rename, change domain | `update_project` (name, domain), `set_project_domain` | Write |
 | Enrichment rules (brand terms, services, cities, competitor names) | `update_project` (brandTerms, serviceTerms, cities, competitorNames; each list replaces the old one) | Write |
 | Local grid places | `update_project` (localPlaces) | Write |
+| Business Profile categories, hours | `update_project` (business.gbpPrimaryCategory, gbpAdditionalCategories, hours) | Write |
+| The client's Google listing (hours, categories) against what is saved, differences flagged | `listing_vs_saved` | Read |
+| Fill hours / primary category from the listing (refused when they differ, unless the user chose Google's: `replaceDifferent`) | `fill_from_listing` | Write |
 | Search Console health dot | `gsc_status` | Read |
 | Sync a never-synced client ("Sync 16 months") | `gsc_sync_now`, `gsc_track` (client must already be connected by the user) | Write |
 | Date range numbers | `summary`, `gsc_history` (any start/end) | Read |
@@ -857,6 +860,13 @@ from Search Console) and **Map grid** (where the shop shows on Google Maps, poin
   then 1 to 10 miles, plus 250 m and 500 m; each shown in both units, "0.25 mi (402 m)"), **Scan** (pick an earlier scan; "baseline"
   marks RankLens's first; a scan imported from another tool is tagged "BrightLocal · 9×9 · 2 mi"), **Compare with** (an earlier
   scan of the same grid, or Nothing).
+- **Zoom** (Scan settings, saved per client, free): Neighbourhood (13), **Town (12, default)**, Wide area (11), Rural (10): how wide an
+  area Google Maps answers for at each point. 14 is not offered (Google listed only 1–3 businesses a point). Scans at different
+  zooms are not compared.
+- **Thin points asked again wider**: a point where Google lists fewer than 5 businesses is asked once more at zoom − 1, then − 2
+  (never wider than 10), each round through the spend guard ($0.0006 a point, added to the scan's cost). The first full answer is
+  kept and counts, marked "widened to zoom 11" (a note above the map says how many); still thin at the widest, it stays "!" and left
+  out ("a thin answer: few businesses here"). More than a quarter thin: the note suggests a wider Zoom.
 - **Scan now · $X** then **Yes, scan for $X**. (paid: $0.0006 a point: ~$0.005 for 3 × 3, ~$0.015 for 5 × 5, ~$0.03 for 7 × 7, ~$0.05 for 9 × 9, ~$0.135 for 15 × 15 (225
   points); the line under the settings gives the points, the price a check and the price a scan; asks first)
 - A bigger grid while keywords are scanned on a schedule asks first: **Yes, use 9 × 9** with the new monthly cost.
@@ -903,8 +913,8 @@ from Search Console) and **Map grid** (where the shop shows on Google Maps, poin
 | Confirm or see the shop pin | `set_home_point` | Write |
 | Scan now | `grid_scan` | Write (paid, confirm) |
 | Bring in a scan made in another tool (BrightLocal): dry run, then `confirm: true` | `import_grid_scan` | Write (free) |
-| Grid size, spacing, scheduled keywords and a frequency each (`schedule`; old `weekly` list) | `set_grid_schedule` | Write (paid, confirm) |
-| The four numbers, a scan on a date (imported scans included, with `source`; `source: "ranklens"` for RankLens's own) | `grid_results` | Read |
+| Grid size, spacing, zoom (13 / 12 / 11 / 10), scheduled keywords and a frequency each (`schedule`; old `weekly` list) | `set_grid_schedule` | Write (paid, confirm) |
+| The four numbers, a scan on a date (imported scans included, with `source`; `source: "ranklens"` for RankLens's own; `widenedPoints` lists points asked again wider) | `grid_results` | Read |
 | Who owns the map, where they beat the client (an imported scan: the tool's competitor table) | `grid_competitors` | Read |
 | Did a change move the map | `change_outcome` | Read |
 
@@ -2087,7 +2097,13 @@ hold, and what they wrote in their intake form. Every other page reads it.
   - Contact: **Phone**, **Email**, **Price range**, **Logo URL**, **Disambiguating description**, **Service radius (miles)**.
   - Address: **Street**, **Suite / unit**, **City**, **State**, **ZIP**, **Country**, **Latitude**, **Longitude** (or paste the
     "lat, lng" pair from Google Maps).
-  - **Opening hours**: per day, opens / closes, and a "Closed all day" tick.
+  - **Business Profile primary category** (suggestions from the categories nearby businesses use) and **Additional categories**
+    (chips). Google's category for the client's own listing (from the daily Google Maps checks, free): **Use it** when none is
+    saved; when a saved one differs, a warning names both with **Use Google's**. Google's extra categories not saved: **Add them**.
+  - **Opening hours**: per day, opens / closes, and a "Closed all day" tick. **Apply {Day}'s hours to all days** (to every day not
+    ticked Closed). **Fill from your Google listing** when nothing is saved; when saved hours differ from the listing's, a warning
+    names the days and **Compare with your Google listing** shows both side by side (the days that differ marked):
+    **Keep RankLens's hours** or **Use Google's hours** (then Save). Never replaced silently.
 - Location tab ("Where rankings are checked from")
   - A warning until the pin is confirmed: checks run from the middle of the city.
   - Map with the pin, the listing's name and address, and the coordinates.

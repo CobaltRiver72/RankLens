@@ -19,6 +19,7 @@ export interface ListingItem {
   title?: string;
   cid?: string;
   category?: string | null;
+  additionalCategories?: string[] | null;
   /** DataForSEO's hours: { mon: [[openMinute, closeMinute], …], … }; an empty day is closed. */
   workHours?: Record<string, number[][]> | null;
 }
@@ -26,6 +27,8 @@ export interface ListingItem {
 export interface OwnListing {
   title: string | null;
   category: string | null;
+  /** The listing's additional categories, when the check read them. */
+  additionalCategories: string[];
   hours: DayHours[] | null;
   /** When the check it came from ran. */
   checkedAt: number;
@@ -59,7 +62,7 @@ export function ownListingOf(
     if (pos == null) continue;
     const it = c.items.find((x) => x.type === "maps" && x.rankGroup === pos);
     if (!it) continue;
-    return { title: it.title ?? null, category: it.category ?? null, hours: hoursFromListing(it.workHours), checkedAt: c.checkedAt };
+    return { title: it.title ?? null, category: it.category ?? null, additionalCategories: Array.isArray(it.additionalCategories) ? it.additionalCategories.filter((x) => typeof x === "string" && x) : [], hours: hoursFromListing(it.workHours), checkedAt: c.checkedAt };
   }
   return null;
 }
@@ -69,4 +72,35 @@ export function categoriesSeen(checks: readonly { items: readonly ListingItem[] 
   const n = new Map<string, number>();
   for (const c of checks) for (const it of c.items) if (it.type === "maps" && it.category) n.set(it.category, (n.get(it.category) ?? 0) + 1);
   return [...n.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([k]) => k);
+}
+
+/** One day of the saved hours against Google's: "9:00–17:00", "Closed", or "—" (nothing saved / Google shows nothing). */
+export interface HoursDay {
+  day: Weekday;
+  saved: string;
+  google: string;
+  same: boolean;
+}
+
+const dayText = (rows: readonly DayHours[] | null | undefined, day: Weekday): string => {
+  const r = (rows ?? []).find((h) => h?.day === day);
+  if (!r) return "—";
+  if (r.closed) return "Closed";
+  return r.opens || r.closes ? `${r.opens ?? "?"}–${r.closes ?? "?"}` : "—";
+};
+
+/**
+ * The saved hours next to the hours Google shows, day by day. Filling from Google never replaces saved hours silently: when they
+ * differ (`differs`), the app and the MCP show this and wait for a yes. `empty`: nothing saved yet, so filling replaces nothing.
+ */
+export function compareHours(saved: readonly DayHours[] | null | undefined, google: readonly DayHours[] | null | undefined): { days: HoursDay[]; empty: boolean; differs: boolean; differentDays: Weekday[] } {
+  const rows = Array.isArray(saved) ? saved : [];
+  const days = WEEKDAYS.map((day) => {
+    const s = dayText(rows, day);
+    const g = dayText(google, day);
+    return { day, saved: s, google: g, same: s === g };
+  });
+  const empty = days.every((d) => d.saved === "—");
+  const differentDays = days.filter((d) => !d.same).map((d) => d.day);
+  return { days, empty, differs: !empty && differentDays.length > 0, differentDays };
 }

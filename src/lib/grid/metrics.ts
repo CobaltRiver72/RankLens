@@ -21,6 +21,15 @@ import { gridFamily } from "./import.ts";
  */
 export const THIN_ANSWER_MIN = 5;
 export const thinReason = (n: number) => `only ${n} business${n === 1 ? "" : "es"} came back for this point (a thin answer: Google listed too few to rank)`;
+/**
+ * A thin point is asked again, once, a step wider (zoom − 1, then − 2), never wider than this: the answer that first lists enough
+ * businesses is kept, marked with the zoom it used. Still thin at the widest: "few businesses here", left out as before.
+ */
+export const WIDEN_STEPS = 2;
+export const WIDEST_ZOOM = 10;
+/** The zooms a thin point is asked at again, in order, for a scan made at `zoom`. */
+export const widenZooms = (zoom: number) => Array.from({ length: WIDEN_STEPS }, (_, i) => zoom - 1 - i).filter((z) => z >= WIDEST_ZOOM);
+export const stillThinReason = (n: number, widest: number) => `only ${n} business${n === 1 ? "" : "es"} came back for this point, even asked wider at zoom ${widest} (a thin answer: few businesses here)`;
 /** How many businesses a point's answer listed (`top` keeps one key per rank, "" for an empty rank). */
 export const businessesAt = (p: { top: readonly string[] }) => p.top.filter(Boolean).length;
 
@@ -35,6 +44,8 @@ export interface ScanPoint {
   top: string[];
   /** The check failed or looked wrong: no number counts it. */
   suspect?: boolean;
+  /** Asked again wider because the scan's zoom gave a thin answer: the zoom this point's answer was read at. */
+  widenedZoom?: number;
 }
 
 export interface GridMetrics {
