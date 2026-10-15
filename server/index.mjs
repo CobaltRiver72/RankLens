@@ -1333,6 +1333,12 @@ async function startMarket() {
       return;
     }
     marketStoreRef = opened.store;
+    try {
+      const n = opened.store.removeStrayChecks();
+      if (n) console.log(`[ranklens] market     removed ${n} check(s) saved under the wrong client (one-time, src/lib/serp/strayChecks.ts)`);
+    } catch (e) {
+      console.warn("[ranklens] market     the one-time removal of stray checks failed:", e?.message || e);
+    }
     // The LinkMap API is optional: if it can't load (2026-10-06: a package missing on the host), the rank schedule and
     // /api/market must still run.
     marketUp.linkmapRead = await optionalStart("LinkMap read API", () => mountV1Read(opened.store));

@@ -4,6 +4,7 @@ import App from "./App";
 import { AppStateProvider } from "./store/appState";
 import { DetailProvider } from "./store/detail";
 import { initVault } from "./lib/vault";
+import { runOneTimeCleanup } from "./lib/oneTimeCleanup";
 import { setProviderCaps } from "./lib/backlinks/verifyConfig";
 import { isBackgroundPreloading } from "./lib/backgroundPreload";
 import "./index.css";
@@ -73,7 +74,10 @@ void fetch("/api/providers", { cache: "no-store" })
   .then((r) => (r.ok ? r.json() : null))
   .then((caps) => caps && setProviderCaps(caps))
   .catch(() => {})
-  .finally(() => void initVault());
+  .finally(() => {
+    void initVault();
+    void runOneTimeCleanup();
+  });
 
 // Dev-only operator handle for the marketplace's one-shot backfills. Behind
 // import.meta.env.DEV so a production bundle has no path to them at all — and

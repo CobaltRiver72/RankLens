@@ -23,6 +23,7 @@
 // ---------------------------------------------------------------------------
 
 import fs from "node:fs/promises";
+import { isStrayCheck } from "../src/lib/serp/strayChecks.ts";
 import path from "node:path";
 import { effectiveSchedule, isDue, unschedulable } from "../src/lib/rank/schedule.ts";
 import { rosterKey } from "../src/lib/rank/types.ts";
@@ -175,6 +176,8 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
     let added = 0;
     for (const c of snap.tables.serpCheck || []) {
       if (!c?.id || String(c.id).startsWith("sched|") || c.error) continue;
+      // The five checks removed once for being saved under the wrong client: an older vault copy never brings them back.
+      if (isStrayCheck(c)) continue;
       // A check the app set aside as wrong (suspect) keeps that flag in the store too, or the store's history would read it as a good
       // check (PM review 2026-10-12: rank_history and serp_snapshot read the store since audit fix #65).
       if (store.addCheck(c, undefined, c.suspect ? { suspect: c.suspect } : {})) added++;

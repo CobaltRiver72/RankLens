@@ -19,6 +19,7 @@
 // ---------------------------------------------------------------------------
 
 import crypto from "node:crypto";
+import { STRAY_CHECKS } from "../src/lib/serp/strayChecks.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { WORKSPACE_SCHEMA } from "./lmWorkspaceStore.mjs";
@@ -803,6 +804,30 @@ function createMarketStore(db, file) {
     return r.changes > 0;
   }
 
+  /**
+   * The one-time removal of the five checks saved under the wrong client (src/lib/serp/strayChecks.ts), each only while it still
+   * is that client's search for that keyword. Not reachable from any route or tool. Returns how many were removed.
+   */
+  function removeStrayChecks() {
+    let n = 0;
+    for (const c of STRAY_CHECKS) {
+      const row = prep("SELECT project, keyword FROM serp_check WHERE id = ?").get(c.id);
+      if (!row || row.project !== c.projectId || row.keyword !== kwKey(c.keyword)) continue;
+      db.exec("BEGIN");
+      try {
+        prep("DELETE FROM serp_item WHERE check_id = ?").run(c.id);
+        prep("DELETE FROM serp_event WHERE check_id = ?").run(c.id);
+        prep("DELETE FROM serp_check WHERE id = ?").run(c.id);
+        db.exec("COMMIT");
+        n++;
+      } catch (e) {
+        db.exec("ROLLBACK");
+        throw e;
+      }
+    }
+    return n;
+  }
+
   /** Put a remark on a check (unusual but accepted). */
   function noteCheck(id, note) {
     return prep("UPDATE serp_check SET note = ? WHERE id = ? AND note IS NULL").run(String(note).slice(0, 500), String(id)).changes > 0;
@@ -1389,5 +1414,5 @@ function createMarketStore(db, file) {
     return r?.at ?? null;
   }
 
-  return { file, db, addCheck, has, latest, newestCheck, history, positions, lastChecked, failedChecks, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, createScan, addGridPoints, addGridTasks, gridTasksOf, finishGridTask, runningScans, scanProgress, addListTask, pendingListTasks, finishListTask, finishScan, markGridBaselines, scansOf, scanById, scanPoints, lastScans, failStaleScans, recentScans, addVolumeTask, pendingVolumeTasks, volumeTasks, finishVolumeTask, putVolumes, volumesOf, checkRow, addShot, shotOf, shotsOf, shotKeywords, lastShotSetAt, putArea, areaShops, areaPulls, firstAreaPull, suspectsBefore, markSuspect, noteCheck, goodChecksSince, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, competitorSummaries, competitorDomains, competitorLinks, addInternal, internalOf, close: () => db.close() };
+  return { file, db, addCheck, has, latest, newestCheck, history, positions, lastChecked, failedChecks, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, createScan, addGridPoints, addGridTasks, gridTasksOf, finishGridTask, runningScans, scanProgress, addListTask, pendingListTasks, finishListTask, finishScan, markGridBaselines, scansOf, scanById, scanPoints, lastScans, failStaleScans, recentScans, addVolumeTask, pendingVolumeTasks, volumeTasks, finishVolumeTask, putVolumes, volumesOf, checkRow, addShot, shotOf, shotsOf, shotKeywords, lastShotSetAt, putArea, areaShops, areaPulls, firstAreaPull, suspectsBefore, markSuspect, noteCheck, removeStrayChecks, goodChecksSince, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, competitorSummaries, competitorDomains, competitorLinks, addInternal, internalOf, close: () => db.close() };
 }
