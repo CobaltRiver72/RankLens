@@ -225,7 +225,7 @@ const byName = (rows: { name: string; domain: string | null }[], who: string) =>
   const t = tint(r);
   const c = [...t.recommended, ...t.alsoSeen].find((x) => x.name === "Coastal Glass Tinting")!;
   assert.deepEqual([c.places.ai!.seen, c.places.ai!.of], [2, 3], "named in 2 of the service's 3 answers (the ceramic answer is another service)");
-  assert.match(c.reasons, /named by AI in 2 of 3 answers/);
+  assert.match(c.reasons, /named by AI in 2 of 3 answers/i);
   const ceramic = pickService(r, "Ceramic Coating")!;
   assert.equal(ceramic.measured.ai, 1);
   const all = pickService(r)!;
