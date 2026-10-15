@@ -28,6 +28,7 @@ import { DataTable, type ColumnMetaRL } from "@/components/DataTable";
 import { EmptyState } from "@/components/EmptyState";
 import { BusinessDrawer } from "@/views/competitors/BusinessDrawer";
 import { GbpGap } from "@/views/competitors/GbpGap";
+import { CategoryBySearch } from "@/views/competitors/CategoryBySearch";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { COL_W, TABLE_MEDIA } from "@/lib/ui/sizes";
 import { fmtAgo, fmtDate, fmtMoney } from "@/lib/ui/format";
@@ -390,7 +391,7 @@ export function BusinessProfiles({ project }: { project: Project }) {
   const [error, setError] = React.useState("");
   const [open, setOpen] = React.useState<GbpRow | null>(null);
   const [n, setN] = React.useState(0);
-  const [view, setView] = React.useState<"compare" | "gap">("compare");
+  const [view, setView] = React.useState<"compare" | "gap" | "shown">("compare");
 
   React.useEffect(() => {
     let alive = true;
@@ -416,7 +417,7 @@ export function BusinessProfiles({ project }: { project: Project }) {
   }
   const you = g.table.you;
   const switcher = (
-    <Segmented<"compare" | "gap"> value={view} onChange={setView} options={[{ value: "compare", label: "Compare" }, { value: "gap", label: "Gap by keyword" }]} size="default" label="Business profiles view" />
+    <Segmented<"compare" | "gap" | "shown"> value={view} onChange={setView} options={[{ value: "compare", label: "Compare" }, { value: "gap", label: "Gap by keyword" }, { value: "shown", label: "Shown as" }]} size="default" label="Business profiles view" />
   );
   if (view === "gap") {
     return (
@@ -424,6 +425,14 @@ export function BusinessProfiles({ project }: { project: Project }) {
         {switcher}
         <GbpGap project={project} />
         <Tracking project={project} g={g} onChanged={() => setN((x) => x + 1)} />
+      </div>
+    );
+  }
+  if (view === "shown") {
+    return (
+      <div className="space-y-6">
+        {switcher}
+        <CategoryBySearch project={project} />
       </div>
     );
   }

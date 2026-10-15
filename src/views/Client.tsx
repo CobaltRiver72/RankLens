@@ -20,6 +20,7 @@ import * as React from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { normalizeDomain, projectDomain } from "@/lib/projectDomain";
 import { MatchedDomain } from "@/views/client/MatchedDomain";
+import { CategoryLine } from "@/views/client/CategoryLine";
 import { useLiveQuery } from "dexie-react-hooks";
 import { Building2, Plus, Trash2, ListChecks, Upload, Check, Loader2 } from "lucide-react";
 import { db } from "@/lib/db";
@@ -381,7 +382,7 @@ export function Client() {
         <div className="space-y-6">
           <StartDate project={project} />
           <MatchedDomain project={project} />
-          <BusinessForm key={formKey} b={current.business} onPatch={editBusiness} matchedDomain={projectDomain(project)} listing={listing} />
+          <BusinessForm key={formKey} b={current.business} onPatch={editBusiness} matchedDomain={projectDomain(project)} listing={listing} categoryLine={<CategoryLine project={project} />} />
           {bar}
         </div>
       )}
@@ -868,7 +869,7 @@ function TextField({
   );
 }
 
-function BusinessForm({ b, onPatch, matchedDomain, listing }: { b: BusinessFacts; onPatch: (p: Partial<BusinessFacts>) => void; matchedDomain?: string; listing: ListingRead }) {
+function BusinessForm({ b, onPatch, matchedDomain, listing, categoryLine }: { b: BusinessFacts; onPatch: (p: Partial<BusinessFacts>) => void; matchedDomain?: string; listing: ListingRead; categoryLine?: React.ReactNode }) {
   const typed = normalizeDomain(b.website);
   return (
     <>
@@ -888,7 +889,7 @@ function BusinessForm({ b, onPatch, matchedDomain, listing }: { b: BusinessFacts
               ))}
             </Select>
           </Field>
-          <GbpCategories b={b} onPatch={onPatch} listing={listing} />
+          <GbpCategories b={b} onPatch={onPatch} listing={listing} categoryLine={categoryLine} />
           <TextField
             label="Website"
             value={b.website}
@@ -1602,7 +1603,7 @@ function useOwnListing(project: { id: string; name?: string; client?: string; bu
  * The Google Business Profile's categories, as Google words them: the primary one (filled from the client's own listing in the
  * Google Maps checks when RankLens has seen it) and the additional ones, typed with the categories nearby businesses use as suggestions.
  */
-function GbpCategories({ b, onPatch, listing }: { b: BusinessFacts; onPatch: (p: Partial<BusinessFacts>) => void; listing: ListingRead }) {
+function GbpCategories({ b, onPatch, listing, categoryLine }: { b: BusinessFacts; onPatch: (p: Partial<BusinessFacts>) => void; listing: ListingRead; categoryLine?: React.ReactNode }) {
   const [adding, setAdding] = React.useState("");
   const extra = b.gbpAdditionalCategories ?? [];
   const seen = listing.own?.category;
@@ -1684,6 +1685,7 @@ function GbpCategories({ b, onPatch, listing }: { b: BusinessFacts; onPatch: (p:
             </Button>
           </div>
         ))}
+      {categoryLine}
     </div>
   );
 }

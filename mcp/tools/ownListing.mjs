@@ -1,12 +1,16 @@
 // The client's own Google listing against what RankLens has saved (the Client page's "Fill from your Google listing").
 //   listing_vs_saved    READ. The hours and primary category Google shows for the client (read by the daily Google Maps checks: free)
 //                       next to the saved ones, day by day, with every difference flagged.
+//   category_by_search  READ. The category Google shows the client under on each tracked search, from the newest Google Maps check of each
+//                       (free), whether it fits the keyword's service, what the top 3 / top 10 show, and the category most top rivals show
+//                       that the client does not list ("4 of the top 5"). Evidence, never a decision.
 //   fill_from_listing   WRITE (dryRun first). Copies the listing's hours and/or primary category into the client's record. Saved hours
 //                       that DIFFER are never replaced silently: refused unless replaceDifferent: true, which is for after the user has
 //                       seen the comparison and said Google's is right. The app does the same (a warning and a side-by-side first).
 import { z } from "zod";
 import { categoriesSeen, compareHours, ownListingOf } from "../../src/lib/client/ownListing.ts";
-import { CLAUDE, clock, writeTables } from "../vaultWrite.mjs";
+import { categoryBySearch } from "../../src/lib/gbp/categoryBySearch.ts";
+import { CLAUDE, clock, readTables, writeTables } from "../vaultWrite.mjs";
 import { DRY_RUN, EVIDENCE, PROJECT, forgetProjects, guarded, json, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
 import { mapIdentity, market } from "./competitors.mjs";
 import { cleanFacts, mergeFacts } from "./clients.mjs";
@@ -61,6 +65,61 @@ export function registerOwnListingTools(server) {
         ...(c.hours?.differs || (c.category && !c.category.same && !c.category.empty)
           ? { warning: "RankLens and Google's listing disagree. Show the user both and ask which is right: fix the Google listing, or fill_from_listing with replaceDifferent: true." }
           : {}),
+      });
+    }),
+  );
+
+  server.registerTool(
+    "category_by_search",
+    {
+      title: "Which category Google shows the client under, per search",
+      description:
+        "Read-only, free. Google Maps shows a business under the category that fits the search, chosen from its primary and additional categories (NVS Customs: 'Window tinting service' on tint searches, 'Car detailing service' on PPF ones). For each tracked keyword, from its newest good Google Maps check: the category Google showed for the client (and its rank), whether that category fits the keyword's service, the categories the top 3 and top 10 businesses showed (counted), and the gap: a category most of the top 5 rivals show on that search that the client does not list at all (not on any check's listing row, not saved on its Business Profile), with the count ('4 of the top 5') and the rivals' names. Grouped by service, with plain-words `findings`, each carrying its evidence. EVIDENCE, never a decision: the owner changes the profile and RankLens never does. A keyword with no Google Maps check says so (set_maps_schedule, the user agrees the cost); one the client is not in claims nothing. Pass `service` (the client's service name or 'PPF', 'Window tinting', any case) to narrow.",
+      inputSchema: { project: PROJECT, service: z.string().optional().describe("Only this service's keywords: the client's service name or Market's label ('PPF', 'Window tinting'), any case.") },
+    },
+    guarded(async ({ project, service }) => {
+      const p = await resolveProject(project);
+      const [{ tables }, mc] = await Promise.all([
+        readTables(["trackedKeyword", "servicePage"]),
+        market(`latest?client=${encodeURIComponent(p.id)}&items=20&kind=maps`).catch(() => ({ checks: [] })),
+      ]);
+      const checks = (mc.checks ?? []).map((c) => ({ keyword: c.keyword, location: c.location, checkedAt: c.checkedAt, items: c.items ?? [] }));
+      const keywords = (tables.trackedKeyword || []).filter((k) => k.projectId === p.id);
+      const services = (tables.servicePage || []).filter((s) => s.projectId === p.id);
+      const b = p.business ?? {};
+      const id = mapIdentity(p);
+      const r = categoryBySearch({ checks, keywords, services, identity: { domain: id.domain ?? "", names: id.names, cid: id.cid }, saved: { primary: b.gbpPrimaryCategory ?? null, additional: b.gbpAdditionalCategories ?? [] }, service });
+      if (service && !r.keywords.length) return json({ project: projectRef(p), service, keywords: [], note: `No tracked keyword belongs to a service called "${service}" (list_services shows the client's services).` });
+      return json({
+        project: projectRef(p),
+        label: "evidence-not-a-decision",
+        findings: r.findings,
+        services: r.services.map((s) => ({
+          service: s.service,
+          kind: s.serviceKind,
+          keywords: s.keywords,
+          read: s.read,
+          shownAs: s.shown.map((x) => ({ category: x.category, searches: x.times, of: s.read })),
+          searchesWhereItFitsTheService: `${s.matching} of ${s.read}`,
+          rivalsShowYouDontList: s.gaps.map((g) => ({ category: g.category, gapOnSearches: g.searches, of: s.read, mostRivalsOnOneSearch: `${g.best.count} of the top ${g.best.of}`, fitsService: g.fitsService })),
+        })),
+        keywords: r.keywords.map((k) => ({
+          keyword: k.keyword,
+          location: k.location,
+          service: k.service,
+          state: k.state,
+          checkedOn: k.checkedAt ? day(k.checkedAt) : null,
+          yourRank: k.rank,
+          shownAs: k.shown,
+          alsoShown: k.shownAlso,
+          fitsService: k.matches,
+          top3Show: k.top3.map((c) => ({ category: c.category, count: c.count, of: c.of })),
+          top10Show: k.top10.map((c) => ({ category: c.category, count: c.count, of: c.of })),
+          rivalsShowYouDontList: k.gaps.map((g) => ({ category: g.category, count: g.count, of: g.of, text: `${g.count} of the top ${g.of}`, fitsService: g.fitsService, rivals: g.rivals })),
+        })),
+        yourListingCategories: r.clientLists,
+        additionalCategoriesKnown: r.listKnown,
+        source: "the newest good Google Maps check of each tracked keyword (free) and the categories saved on the client's Business Profile",
       });
     }),
   );
