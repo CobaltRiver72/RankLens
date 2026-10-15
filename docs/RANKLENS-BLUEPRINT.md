@@ -241,6 +241,7 @@ and the line at the bottom of the sidebar that says whether your data is backed 
 | Enrichment rules (brand terms, services, cities, competitor names) | `update_project` (brandTerms, serviceTerms, cities, competitorNames; each list replaces the old one) | Write |
 | Local grid places | `update_project` (localPlaces) | Write |
 | Business Profile categories, hours | `update_project` (business.gbpPrimaryCategory, gbpAdditionalCategories, hours) | Write |
+| Which category Google shows the client under on each service's searches (also a line under the categories on Client → Business) | `category_by_search` | Read |
 | The client's Google listing (hours, categories) against what is saved, differences flagged | `listing_vs_saved` | Read |
 | Fill hours / primary category from the listing (refused when they differ, unless the user chose Google's: `replaceDifferent`) | `fill_from_listing` | Write |
 | Search Console health dot | `gsc_status` | Read |
@@ -990,7 +991,7 @@ which date, how the client's Google Business Profile compares, and every shop ne
 - A grid: one row per competitor (yours on top), one column per date, the position in each cell.
 
 *Business profiles tab*
-- **Compare / Gap by keyword** switch.
+- **Compare / Gap by keyword / Shown as** switch.
 - *Compare*:
   - **What to fix**: plain items with their evidence ("4 of 5 competitors list …").
   - The table: categories, rating, reviews, reviews in 30 days and reply rate (with GBP tracking), photos, posts (with GBP
@@ -1002,6 +1003,13 @@ which date, how the client's Google Business Profile compares, and every shop ne
   - Your profile against the map competitors chosen for it: main category, extra categories, services, attributes, review topics,
     reviews, photos, posts, hours.
   - **Jev's answer** with **Ask Jev again** (needs Send to LinkMap on).
+- *Shown as* (free, read-only; MCP `category_by_search`): Google Maps shows a business under the category that fits the search, chosen from
+  its primary and additional categories (NVS: "Window tinting service" on tint searches, "Car detailing service" on PPF ones). From the
+  newest good Google Maps check of each tracked keyword: **what Google shows you as**, whether that **fits the keyword's service**, what the
+  **top 3 and top 10 show** (counted), and **rivals show, you don't list**: a category most of the top 5 rivals show that is on none of your
+  listing's categories (any check, or saved on Client). Findings in plain words with their counts, grouped by service; a keyword with no Google
+  Maps check, or one you're not in, says so and claims nothing. Evidence for the owner to weigh; RankLens changes no profile. Client → Business
+  has a one-line version under the categories.
 - **GBP tracking** (On/Off badge):
   - Options: **Reviews (weekly)**, **Posts (weekly)**, **Also read the last 200 reviews once**. It shows who would be read and the
     cost.
@@ -1042,6 +1050,7 @@ which date, how the client's Google Business Profile compares, and every shop ne
 | Who moved when | `competitor_timeline` | Read |
 | Profile comparison and what to fix | `gbp_compare` | Read |
 | Gap by keyword | `gbp_gap` (after `set_keyword_map_competitors`) | Read |
+| Shown as: the category Google shows you under per search, the top 3/10, and what rivals show that you don't list | `category_by_search` (`project`, `service`) | Read |
 | A business's profile, reviews, changes | `gbp_history`, `gbp_reviews`, `gbp_changes` | Read |
 | GBP tracking switch and options (also "Read all N") | `set_gbp_tracking` | Write (paid, confirm) |
 | Read now | `gbp_read_now` | Write (paid, confirm) |

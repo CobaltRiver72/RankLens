@@ -1960,6 +1960,15 @@ Read-only. For a main (money) keyword, the client's Google Business Profile agai
 | `keyword` | string |  | One tracked keyword (default: every main keyword with map competitors chosen). |
 | `full` | boolean |  | Also return each business's numbers and every category (default: the lines and the counts). |
 
+### `category_by_search`
+
+Read-only, free. Google Maps shows a business under the category that fits the search, chosen from its primary and additional categories (NVS Customs: 'Window tinting service' on tint searches, 'Car detailing service' on PPF ones). For each tracked keyword, from its newest good Google Maps check: the category Google showed for the client (and its rank), whether that category fits the keyword's service, the categories the top 3 and top 10 businesses showed (counted), and the gap: a category most of the top 5 rivals show on that search that the client does not list at all (not on any check's listing row, not saved on its Business Profile), with the count ('4 of the top 5') and the rivals' names. Grouped by service, with plain-words `findings`, each carrying its evidence. EVIDENCE, never a decision: the owner changes the profile and RankLens never does. A keyword with no Google Maps check says so (set_maps_schedule, the user agrees the cost); one the client is not in claims nothing.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `service` | string |  | Only this service's keywords: the client's service name or Market's label ('PPF', 'Window tinting'), any case. |
+
 ### `gbp_reviews`
 
 Read-only. The stored reviews of one business (default: the client's own), newest first, each with its rating, text, date and the owner's reply if any, plus the numbers: reviews in the last 30 and 90 days, reply rate, median hours to reply, unanswered count. `unansweredOnly: true` lists the reviews to reply to. Reviews exist only once GBP tracking (set_gbp_tracking) has read them: the first read is the newest 20 (or 200 with the one-off backfill), then weekly, so older reviews are not in the numbers (the result says how far back they go).
