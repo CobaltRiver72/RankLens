@@ -3,6 +3,7 @@
 import { z } from "zod";
 import { liveAtPatch, linkLiveAnnotation, isoDay } from "../../src/lib/placement/results.ts";
 import { LINK_PLAN_STATUSES, PLANNED_PLACEMENTS, PLAN_ANCHOR_TYPES, linkBudgetId, linkPlanItemId, linkPlanTotals } from "../../src/lib/linkplan/model.ts";
+import { vendorPriceFill } from "../../src/lib/linkplan/fromVendor.ts";
 import { normalizeDomain, projectDomain } from "../../src/lib/projectDomain.ts";
 import { vendorIsUntagged, vendorNeedsData } from "../../src/lib/marketplace/types.ts";
 import { loadFromVault } from "../vaultSource.mjs";
@@ -229,7 +230,7 @@ export function registerMarketplaceTools(server) {
     anchorText: z.string().max(300).optional(),
     plannedPlacement: PLANNED_PLACEMENT.optional(),
     vendor: z.string().optional().describe("A Link Marketplace vendor (id or domain), or any site's domain (e.g. a link_gap site): kept as the domain, with no vendor price."),
-    price: z.number().min(0).optional().describe("Default: the vendor's price on file."),
+    price: z.number().min(0).optional().describe("Default: the Marketplace vendor's price on file (its lowest, else its average, in the vendor's currency). The answer's priceFrom and notes say where the price came from."),
     currency: z.string().max(8).optional().describe("Default USD."),
     status: PLAN_STATUS.optional().describe("Default planned."),
     liveUrl: z.string().max(2000).optional(),
@@ -250,6 +251,9 @@ export function registerMarketplaceTools(server) {
     },
     guarded(async ({ project, month, dryRun, vendor, createWorkItem, ...a }) => {
       const p = await resolveProject(project);
+      // Where the price came from (given, the vendor's price on file, or none), and any warning about the vendor, for the answer.
+      let fill = null;
+      let vendorWarning = null;
       const out = await writeTables(
         ["linkPlanItem", "linkVendor", "workItem", "annotation"],
         (t) => {
@@ -258,6 +262,8 @@ export function registerMarketplaceTools(server) {
           const site = vendor ? planVendor(t.linkVendor || [], vendor) : null;
           const v = site?.vendor ?? null;
           const { now } = clock();
+          fill = vendorPriceFill(v, { price: a.price, currency: a.currency });
+          vendorWarning = v?.status === "rejected" ? `${v.domain} is Rejected in the Link Marketplace.` : null;
           const id = linkPlanItemId(p.id, a.dedupeKey, randomId);
           const ops = [];
           let workItemId = a.workItemId;
@@ -280,8 +286,9 @@ export function registerMarketplaceTools(server) {
             ...(a.plannedPlacement ? { plannedPlacement: a.plannedPlacement } : {}),
             vendorId: site?.vendorId,
             vendorDomain: site?.vendorDomain,
-            price: a.price ?? (v ? (v.minPrice ?? v.avgPrice) : undefined),
-            currency: a.currency ?? "USD",
+            price: fill.price,
+            // A price filled in from the vendor comes in the vendor's own currency; one that was given in the one given with it (default USD).
+            currency: fill.currency,
             status: a.status ?? "planned",
             liveUrl: a.liveUrl,
             workItemId,
@@ -301,11 +308,19 @@ export function registerMarketplaceTools(server) {
       );
       const ch = out.changes.find((c) => c.table === "linkPlanItem");
       const offMarket = ch.status !== "exists" && ch.after.vendorDomain && !ch.after.vendorId;
+      const fresh = ch.status !== "exists" && fill;
+      const notes = [
+        ...(offMarket ? [`${ch.after.vendorDomain} is not in the Link Marketplace: kept as the site's domain, with no vendor price.`] : []),
+        ...(fresh && fill.note ? [fill.note] : []),
+        ...(fresh && vendorWarning ? [vendorWarning] : []),
+      ];
       return json({
         project: projectRef(p),
         ...writeReport(ch.status === "exists" ? "Already planned (same dedupeKey)." : dryRun ? "Would plan the link." : "Link planned.", out),
         item: showPlanItem(ch.after),
-        ...(offMarket ? { notes: [`${ch.after.vendorDomain} is not in the Link Marketplace: kept as the site's domain, with no vendor price.`] } : {}),
+        // Where the price came from: given (by you), marketplace (the vendor's price on file) or none.
+        ...(fresh ? { priceFrom: fill.from } : {}),
+        ...(notes.length ? { notes } : {}),
       });
     }),
   );

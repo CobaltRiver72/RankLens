@@ -4,6 +4,7 @@
 
 import { db, uid } from "@/lib/db";
 import { linkBudgetId, linkPlanItemId, type LinkPlanItem, type LinkPlanStatus, type PlanAnchorType, type PlannedPlacement } from "./model";
+import { vendorPriceFill } from "./fromVendor";
 import { isoDay, liveAtPatch, linkLiveAnnotation } from "@/lib/placement/results";
 import type { Annotation } from "@/lib/db";
 
@@ -62,6 +63,7 @@ export async function addLinkPlanItem(input: NewPlanInput): Promise<string> {
   const vendor = input.vendorDomain
     ? await db.linkVendor.where("domain").equals(input.vendorDomain.trim().toLowerCase()).first().catch(() => undefined)
     : undefined;
+  const fill = vendorPriceFill(vendor, { price: input.price, currency: input.currency });
   const item: LinkPlanItem = {
     id: linkPlanItemId(input.projectId, input.dedupeKey, uid),
     projectId: input.projectId,
@@ -72,9 +74,9 @@ export async function addLinkPlanItem(input: NewPlanInput): Promise<string> {
     ...(input.plannedPlacement ? { plannedPlacement: input.plannedPlacement } : {}),
     vendorId: vendor?.id,
     vendorDomain: input.vendorDomain?.trim().toLowerCase() || undefined,
-    price: input.price ?? vendor?.minPrice ?? vendor?.avgPrice,
+    price: fill.price,
     // The vendor's price comes in the vendor's currency; a typed price in the one typed with it.
-    currency: input.price == null && vendor?.priceCurrency && (vendor.minPrice ?? vendor.avgPrice) != null ? vendor.priceCurrency : /^[A-Za-z]{3}$/.test(input.currency ?? "") ? (input.currency as string).toUpperCase() : "USD",
+    currency: fill.currency,
     status: input.status ?? "planned",
     ...(input.notes ? { notes: input.notes } : {}),
     createdBy: "operator",

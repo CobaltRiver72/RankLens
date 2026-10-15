@@ -1704,7 +1704,10 @@ to the vendor). Nothing is deleted: a link not going ahead is "Cancelled".
 *Header*: **Month** dropdown and **Plan a link**.
 
 *Plan a link form*: Target page, Anchor type (Branded, Partial, Exact, Naked, Generic), Anchor text, Planned placement (Not
-decided, article, sidebar, footer, author bio, other), Vendor domain, Price, Currency, **Add** / **Cancel**.
+decided, article, sidebar, footer, author bio, other), Vendor domain, Price, Currency, **Add** / **Cancel**. Under the price: the
+month's budget, what is planned so far and what is left after this link, with a warning (never a block) when it goes over, and a
+note when the price is in another currency than the budget (it is not added in). Free: it only plans the link. The same form
+opens from the Link Marketplace (below), started on a vendor.
 
 *Budget card*: **Budget for <month>** with **Save**, Committed (ordered or later, with fees), Left, and everything planned this
 month (warns when over the budget).
@@ -1750,7 +1753,8 @@ no kit.
 
 **How to use it.**
 1. Pick the month and set the **Budget**.
-2. Click **Plan a link** (or ask Claude), or use **Plan a link** from Backlinks → Compare → Link gap.
+2. Click **Plan a link** (or ask Claude), or use **Plan a link** from Backlinks → Compare → Link gap, or from a vendor in the Link
+   Marketplace.
 3. Open the kit: write the article, pick a saved author, add images, and clear every hard block. **Mark ready**.
 4. Order from the vendor, set the status to **Ordered**, then **Mark sent**.
 5. When it goes live, add the Live URL; the check fills in and the status moves to Verified, Wrong target or Lost.
@@ -1760,7 +1764,7 @@ no kit.
 | Task | Tool(s) | Read/Write |
 |---|---|---|
 | The month's links, budget, committed and left | `link_plan` | Read |
-| Plan a link | `create_link_plan_item` | Write |
+| Plan a link (a Marketplace vendor's price is filled in when none is given, and the answer says so) | `create_link_plan_item` | Write |
 | Change status, live URL, price, anchor, placement, vendor | `update_link_plan_item` | Write |
 | Set the month's budget | `set_link_budget` | Write |
 | Check a live link and save the result | `verify_link_placement` | Write |
@@ -2441,15 +2445,24 @@ on each site.
   matched with **Copy list**, **Download .csv** and dismiss.
 - **Resume banner** for an unfinished run: **Resume** (asks again before spending) or **Discard** then **Yes, discard** / **Keep
   it**. A run is never resumed by itself.
+- **Plan a link** (on a row, and in the vendor panel): opens the Link Plan's own Plan a link form on that vendor, as a dialog.
+  - **Client** (the one selected in the app; asks which when none is) and **Month** (that client's month picker).
+  - The form starts with the vendor's domain and its lowest price (else average) in the vendor's currency; **Vendor's price** switches
+    to the average or median; the price can still be typed. The month's budget left sits beside the price, with a warning (not a
+    block) when the link goes over. Pick the target page, anchor and placement, then **Add**. Free: nothing is ordered.
+  - After **Add**: "Planned for <client> · <month>", **Open in Link Plan**, **Plan another**, and, only if you click, **Shortlist it**
+    or **Mark contacted** (the vendor's status never changes by itself).
 - **Status tabs**, each with a live count: **All**, **Available**, **Shortlisted**, **Contacted**, **Purchased**, **Rejected**, and
   **Needs data** (no price and no decision yet: your research queue). A rejected vendor shows only under Rejected.
 - **Tag filter**: pick tags (a vendor matching any of them shows), or **No tags**. It says how many vendors match.
 - **Table**: **star** (shortlist; stops working once a vendor is Contacted or Purchased), **thumbs-down** (reject, works at every
-  status), Domain (a "needs data" badge when there is no price), Status, Min price, Avg price, Median, DR, Traffic, Ref domains,
+  status), **Link Plan** (the **Plan a link** button, and beside it "Planned for <client> · <month>" once a link is planned through
+  that vendor, "+ N more" for several; no button on a rejected vendor), Domain (a "needs data" badge when there is no price), Status, Min price, Avg price, Median, DR, Traffic, Ref domains,
   Sellers, Contacts, Last backlink scan, Tags, Notes. A starred row stays in place until you change tab, so the next click lands
   where you aimed.
 - **Vendor panel** (click a row)
   - Star and reject buttons, **Status** dropdown, **Tags**.
+  - **Link Plan**: the links already planned through this vendor (client, month, status) and **Plan a link**.
   - **Live Ahrefs data**: Domain Rating and Organic traffic, each with **Check**, or when a fresh value exists **Reuse (0 units)** and
     **Re-check** (traffic: paid, 10 Ahrefs units; the price is on the button, no extra prompt; the daily spend limit applies).
   - **Pricing**: Min price, Avg price, Median price, Sellers (editable), and when LinkDetective was last asked.
@@ -2463,7 +2476,7 @@ on each site.
 2. Read the confirm dialog. Tick **Skip pricing lookups** if you only want the domains and metrics, or let it price the new ones.
 3. Work the **Needs data** tab: star the good ones, reject the junk.
 4. For sites with no LinkDetective price, email them and type the price into the vendor panel.
-5. Use **Shortlisted** to pick vendors for a client's Link Plan.
+5. Use **Shortlisted** to pick vendors for a client's Link Plan, then click **Plan a link** on a vendor to plan it for the selected client.
 
 **For Claude (MCP).**
 | Task | Tool(s) | Read/Write |
@@ -2471,6 +2484,7 @@ on each site.
 | Search the directory (tag, status, needs data, DR, traffic, price, country) | `list_vendors` | Read |
 | One vendor in full, with the Link Plan items that used it | `vendor_detail` | Read |
 | Add a vendor, or set price, tags, contacts, notes, status | `upsert_vendor` | Write |
+| Plan a link through a vendor (its lowest price is filled in when none is given; the answer says where it came from) | `create_link_plan_item` | Write |
 | Star, contact, buy or reject a vendor | `update_vendor_status` | Write |
 | Quick DR look-up for up to 50 sites (free; saves nothing) | `check_domain_dr` | Read |
 | See today's Ahrefs units used and which keys are set | `spend_status` | Read |

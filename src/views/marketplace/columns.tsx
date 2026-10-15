@@ -17,6 +17,7 @@ import type { ColumnMetaRL } from "@/components/DataTable";
 import { unicodeHost } from "@/lib/metricsCache";
 import { VendorStarButton } from "@/views/marketplace/VendorStar";
 import { VendorRejectButton } from "@/views/marketplace/VendorReject";
+import { PlanCell } from "@/views/marketplace/plannedLinks";
 import { Chip } from "@/components/ui/chip";
 import { COL_W } from "@/lib/ui/sizes";
 import { fmtAgo, fmtDate, fmtMoney, fmtDateTime } from "@/lib/ui/format";
@@ -151,7 +152,7 @@ export function ScanDate({ v }: { v: LinkVendor }) {
  * numbers. `showStatus` is off in a tab where every row has the same status (the tab says it), `showNoPrice` is off in the Needs data tab,
  * where every row has no price.
  */
-export function vendorColumns({ showStatus, showNoPrice }: { showStatus: boolean; showNoPrice: boolean }): ColumnDef<LinkVendor, unknown>[] {
+export function vendorColumns({ showStatus, showNoPrice, onPlan }: { showStatus: boolean; showNoPrice: boolean; onPlan?: (v: LinkVendor) => void }): ColumnDef<LinkVendor, unknown>[] {
   const cols: ColumnDef<LinkVendor, unknown>[] = [
     {
       id: "domain",
@@ -200,6 +201,18 @@ export function vendorColumns({ showStatus, showNoPrice }: { showStatus: boolean
       cell: ({ row }) => <VendorRejectButton vendor={row.original} />,
     },
   ];
+  // Plan a link for a client through this vendor, and what is already planned through it.
+  if (onPlan) {
+    cols.push({
+      id: "linkPlan",
+      accessorFn: (v) => v.id,
+      header: "Link Plan",
+      size: COL_W.text,
+      enableSorting: false,
+      meta: { label: "Link Plan", exportSkip: true } satisfies ColumnMetaRL,
+      cell: ({ row }) => <PlanCell vendor={row.original} onPlan={onPlan} />,
+    });
+  }
   if (showStatus) {
     cols.push({
       id: "status",

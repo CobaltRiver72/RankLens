@@ -25,6 +25,8 @@ import { unicodeHost } from "@/lib/metricsCache";
 import { VendorStarButton } from "@/views/marketplace/VendorStar";
 import { VendorRejectButton } from "@/views/marketplace/VendorReject";
 import { VendorPricingEditor } from "@/views/marketplace/VendorPricingEditor";
+import { PlannedLinksContext } from "@/views/marketplace/plannedLinks";
+import { monthLabel } from "@/lib/work/store";
 import { TagPicker } from "@/views/marketplace/TagPicker";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
@@ -408,12 +410,16 @@ export function VendorDetailSheet({
   vendor,
   /** Tags already in use across the directory, so editing one vendor reuses existing labels instead of minting near-duplicates. */
   tagSuggestions = [],
+  onPlan,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   vendor: LinkVendor | null;
   tagSuggestions?: string[];
+  /** Plan a link for a client through this vendor (the Link Plan's own form). Without it the section is left out. */
+  onPlan?: (v: LinkVendor) => void;
 }) {
+  const planned = React.useContext(PlannedLinksContext);
   const [notes, setNotes] = React.useState(vendor?.notes ?? "");
   const [statusSaved, flashStatus] = useSavedFlash();
   const [notesSaved, flashNotes] = useSavedFlash();
@@ -498,6 +504,27 @@ export function VendorDetailSheet({
             </Select>
             {statusSaved && <Note tone="good">Saved.</Note>}
           </Section>
+
+          {onPlan && (
+            <Section title="Link Plan">
+              {planned.forVendor(vendor).map((i) => (
+                <div key={i.id} className="flex items-baseline justify-between gap-3 text-sm">
+                  <span className="min-w-0 truncate">
+                    {planned.clientName(i.projectId)} · {monthLabel(i.month)}
+                  </span>
+                  <span className="shrink-0 text-xs capitalize text-muted-foreground">{i.status.replace("-", " ")}</span>
+                </div>
+              ))}
+              {vendor.status !== "rejected" && (
+                <div className="space-y-1.5">
+                  <Button variant="outline" size="sm" onClick={() => onPlan(vendor)}>
+                    <Plus aria-hidden /> Plan a link
+                  </Button>
+                  <p className="text-xs text-muted-foreground">Free: plans a link for a client at this vendor's price. Nothing is ordered.</p>
+                </div>
+              )}
+            </Section>
+          )}
 
           <TagsSection vendor={vendor} suggestions={tagSuggestions} />
 

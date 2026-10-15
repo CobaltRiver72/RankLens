@@ -322,7 +322,7 @@ Plan a link for a client and month: target page, anchor type and text, vendor, p
 | `anchorText` | string |  |  |
 | `plannedPlacement` | `article` \| `sidebar` \| `footer` \| `author-bio` \| `other` |  | Where on the page the link is planned to sit (contract §15.2): article, sidebar, footer, author-bio or other. LinkMap reads it with the article. |
 | `vendor` | string |  | A Link Marketplace vendor (id or domain), or any site's domain (e.g. a link_gap site): kept as the domain, with no vendor price. |
-| `price` | number |  | Default: the vendor's price on file. |
+| `price` | number |  | Default: the Marketplace vendor's price on file (its lowest, else its average, in the vendor's currency). The answer's priceFrom and notes say where the price came from. |
 | `currency` | string |  | Default USD. |
 | `status` | `planned` \| `ordered` \| `live` \| `verified` \| `wrong-target` \| `lost` \| `cancelled` |  | Default planned. |
 | `liveUrl` | string |  |  |

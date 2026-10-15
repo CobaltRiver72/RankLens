@@ -21,16 +21,11 @@ import { Coins, ExternalLink, Plus } from "lucide-react";
 import { db, type LinkPlanItem } from "@/lib/db";
 import {
   LINK_PLAN_STATUSES,
-  PLACEMENT_LABEL,
-  PLANNED_PLACEMENTS,
-  PLAN_ANCHOR_TYPES,
   linkBudgetId,
   linkPlanTotals,
   type LinkPlanStatus,
-  type PlanAnchorType,
-  type PlannedPlacement,
 } from "@/lib/linkplan/model";
-import { addLinkPlanItem, setLinkBudget, updateLinkPlanItem } from "@/lib/linkplan/store";
+import { setLinkBudget, updateLinkPlanItem } from "@/lib/linkplan/store";
 import { horizonMonths, monthKey, monthLabel } from "@/lib/work/store";
 import { safeHref } from "@/lib/safeHref";
 import { useAppState, useScreenTab } from "@/store/appState";
@@ -52,11 +47,12 @@ import { TableFrame } from "@/components/ui/table-frame";
 import { Tabs, type TabItem } from "@/components/ui/tabs";
 import { SearchInput, Toolbar } from "@/components/ui/toolbar";
 import { COL_W, ICON, TABLE_MEDIA } from "@/lib/ui/sizes";
-import { fmtMoney, fmtDateTime } from "@/lib/ui/format";
+import { fmtDateTime } from "@/lib/ui/format";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { cn } from "@/lib/utils";
 import { useOpenLinksToPage } from "@/views/backlinks/openLinksToPage";
 import { KitPanel } from "@/views/linkplan/KitPanel";
+import { ANCHOR_LABEL, PlanLinkForm, money } from "@/views/linkplan/PlanLinkForm";
 import { orderBlockReason, orderWarning } from "@/views/linkplan/KitData";
 import { Tip } from "@/components/charts/BarTip";
 import { pctText } from "@/lib/charts/chartMath";
@@ -85,19 +81,9 @@ const STATUS_TONE: Record<LinkPlanStatus, string> = {
   cancelled: "text-muted-foreground",
 };
 
-const ANCHOR_LABEL: Record<PlanAnchorType, string> = {
-  branded: "Branded",
-  partial: "Partial",
-  exact: "Exact",
-  naked: "Naked URL",
-  generic: "Generic",
-};
-
 const pathOf = (url: string) => url.replace(/^https?:\/\/[^/]+/i, "") || "/";
 /** Checks stored before entities were decoded carry "&amp;" in their URLs and anchors. */
 const clean = (s: string | undefined) => (s ?? "").replace(/&amp;/g, "&");
-/** Money in the budget's own currency: dollars read as "$1,200", any other currency as "1,200 EUR". */
-const money = (n: number | null | undefined, cur = "USD") => (n == null ? "—" : cur === "USD" ? fmtMoney(n) : `${fmtMoney(n).replace("$", "")} ${cur}`);
 const searchTextOf = (r: LinkPlanItem) => `${r.targetPage} ${r.anchorText ?? ""} ${r.vendorDomain ?? ""} ${r.liveUrl ?? ""}`;
 
 function LastCheck({ item }: { item: LinkPlanItem }) {
@@ -456,7 +442,7 @@ export function LinkPlan() {
             </Note>
           )}
 
-          {adding && <AddLinkForm projectId={projectId} month={month} currency={budgetCurrency} onDone={() => setAdding(false)} />}
+          {adding && <PlanLinkForm projectId={projectId} month={month} currency={budgetCurrency} onDone={() => setAdding(false)} />}
 
           {!items ? (
             <TableFrame rows={0} loading>
@@ -601,83 +587,6 @@ function BudgetCard({
           {over ? " — more than the budget" : ""}
           {otherCurrencies.length > 0 && ` · links priced in ${otherCurrencies.join(", ")} aren't in these ${currency} totals`}
         </div>
-      </div>
-    </Card>
-  );
-}
-
-function AddLinkForm({ projectId, month, currency: defaultCurrency, onDone }: { projectId: string; month: string; currency: string; onDone: () => void }) {
-  const [target, setTarget] = React.useState("");
-  const [anchorType, setAnchorType] = React.useState<PlanAnchorType>("partial");
-  const [anchorText, setAnchorText] = React.useState("");
-  const [placement, setPlacement] = React.useState<PlannedPlacement | "">("");
-  const [vendor, setVendor] = React.useState("");
-  const [price, setPrice] = React.useState("");
-  const [currency, setCurrency] = React.useState(defaultCurrency);
-  // One add per click: a double click used to plan the same link twice.
-  const [saving, setSaving] = React.useState(false);
-  const [err, setErr] = React.useState<string | null>(null);
-  return (
-    <Card className="space-y-3 p-4">
-      <h3 className="text-sm font-semibold">Plan a link</h3>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Target page" className="sm:col-span-2">
-          <Input value={target} onChange={(e) => setTarget(e.target.value)} placeholder="https://client.com/service/" />
-        </Field>
-        <Field label="Anchor type">
-          <Select value={anchorType} onChange={(e) => setAnchorType(e.target.value as PlanAnchorType)} className="w-full">
-            {PLAN_ANCHOR_TYPES.map((t) => (
-              <option key={t} value={t}>
-                {ANCHOR_LABEL[t]}
-              </option>
-            ))}
-          </Select>
-        </Field>
-        <Field label="Anchor text">
-          <Input value={anchorText} onChange={(e) => setAnchorText(e.target.value)} />
-        </Field>
-        <Field label="Planned placement" help="Where on the page the link is planned.">
-          <Select value={placement} onChange={(e) => setPlacement(e.target.value as PlannedPlacement | "")} className="w-full">
-            <option value="">Not decided</option>
-            {PLANNED_PLACEMENTS.map((t) => (
-              <option key={t} value={t}>
-                {PLACEMENT_LABEL[t]}
-              </option>
-            ))}
-          </Select>
-        </Field>
-        <Field label="Vendor domain">
-          <Input value={vendor} onChange={(e) => setVendor(e.target.value)} placeholder="blog.example.com" />
-        </Field>
-        <Field label="Price">
-          <Input type="number" min={0} value={price} onChange={(e) => setPrice(e.target.value)} placeholder="Vendor's price" />
-        </Field>
-        <Field label="Currency" help="A 3-letter code, like USD.">
-          <Input value={currency} maxLength={3} onChange={(e) => setCurrency(e.target.value.toUpperCase())} />
-        </Field>
-      </div>
-      {err && <Note tone="bad">{err}</Note>}
-      <div className="flex items-center justify-end gap-2 border-t pt-3">
-        <Button variant="ghost" onClick={onDone}>
-          Cancel
-        </Button>
-        <Button
-          disabled={saving || !target.trim() || !/^[A-Z]{3}$/.test(currency)}
-          onClick={async () => {
-            setSaving(true);
-            setErr(null);
-            try {
-              await addLinkPlanItem({ projectId, month, targetPage: target, anchorType, anchorText, plannedPlacement: placement || undefined, vendorDomain: vendor || undefined, price: price ? Number(price) : undefined, currency });
-              onDone();
-            } catch (e) {
-              setErr(`The link wasn't added (${e instanceof Error ? e.message : String(e)}). Check the target page and try again.`);
-            } finally {
-              setSaving(false);
-            }
-          }}
-        >
-          Add
-        </Button>
       </div>
     </Card>
   );

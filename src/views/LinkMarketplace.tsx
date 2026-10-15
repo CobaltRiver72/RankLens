@@ -77,6 +77,8 @@ import { ImportConfirmDialog, type ImportConfirmValues } from "@/views/marketpla
 import { ImportProgressPanel, ResumeRunBanner, RunFailureSummary } from "@/views/marketplace/ImportRunPanel";
 import { TagFilterBar, tagFilterActive, type TagFilterState } from "@/views/marketplace/TagFilterBar";
 import { VendorDetailSheet } from "@/views/marketplace/VendorDetailSheet";
+import { PlanLinkDialog } from "@/views/marketplace/PlanLinkDialog";
+import { PlanCell, PlannedLinksContext, usePlannedLinks } from "@/views/marketplace/plannedLinks";
 import { VerifySettings } from "@/views/backlinks/VerifySettings";
 import { Button } from "@/components/ui/button";
 import { CheckRow, Field } from "@/components/ui/field";
@@ -669,6 +671,10 @@ export function LinkMarketplace() {
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
   const [sheetOpen, setSheetOpen] = React.useState(false);
   const [addOpen, setAddOpen] = React.useState(false);
+  // Plan a link through a vendor (the Link Plan's own form, opened on that vendor), and what is planned through each vendor already.
+  const [planVendorId, setPlanVendorId] = React.useState<string | null>(null);
+  const plannedLinks = usePlannedLinks();
+  const planFor = React.useCallback((v: LinkVendor) => setPlanVendorId(v.id), []);
   // Run state lives in the module-level store (see OpState) so it survives this
   // view unmounting mid-run. The setters keep their old names and shapes, so
   // every handler below reads exactly as it did.
@@ -924,8 +930,8 @@ export function LinkMarketplace() {
   // The rows on screen now, wherever they are drawn: what "Refresh prices" asks about.
   const shownRows: LinkVendor[] = wide ? (visibleRows ?? data) : cardRows;
   const columns = React.useMemo(
-    () => vendorColumns({ showStatus: tab === "all", showNoPrice: tab !== "needsData" }),
-    [tab],
+    () => vendorColumns({ showStatus: tab === "all", showNoPrice: tab !== "needsData", onPlan: planFor }),
+    [tab, planFor],
   );
 
   // --- unified ref-domains import ------------------------------------------
@@ -1328,335 +1334,344 @@ export function LinkMarketplace() {
     // Both stars (table cell + sheet header) get the row-hold callback through
     // here, so neither one can drop a row out from under the cursor mid-triage.
     <KeepRowVisibleProvider value={keepRowVisible}>
-      {/* Renders nothing until files are dragged over the window. ONE target now
-          (see ImportDropZone.tsx's header for why unification became safe); the
-          Import menu below opens the same file pickers. */}
-      <ImportDropOverlay
-        onRefDomainsFile={(file) => void onRefDomainsFile(file)}
-        onRejected={(msg) => setResult({ msg, tone: "warning", notFound: [] })}
-        busy={busy}
-      />
-      <FillView>
-        {/* The standard page header, like every other page. One line of subtitle; the drag tip lives on the importer itself. The three
-            importers are one menu: seven buttons in a row wrapped the header onto three lines on anything but a very wide screen. */}
-        <PageHeader
-          title="Link Marketplace"
-          subtitle="Link vendors, prices and metrics, shared by every client."
-          actions={
-            <>
-              <Button variant="outline" size="icon" title="Verify settings" aria-label="Verify settings" onClick={() => setSettingsOpen(true)}>
-                <ShieldCheck />
-              </Button>
-              {/* The ref-domains importer's KEYBOARD path. It was drag-and-drop
-                  only, which put the confirm dialog, the bucket plan, the tags, the
-                  pricing run and the whole resume mechanism behind an OS drag
-                  gesture — unreachable by keyboard, screen reader, or switch control
-                  (WCAG 2.1.1 / 2.5.7). The drop overlay is the shortcut, not the only
-                  door; the menu below opens these same inputs. */}
-              <input
-                ref={refDomainsInputRef}
-                type="file"
-                accept=".csv"
-                className="hidden"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  e.target.value = ""; // allow re-selecting the same file later
-                  if (file) void onRefDomainsFile(file);
-                }}
-              />
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".csv"
-                multiple
-                className="hidden"
-                onChange={(e) => {
-                  const files = Array.from(e.target.files ?? []);
-                  e.target.value = ""; // allow re-selecting the same file later
-                  void onImportPriceSheets(files);
-                }}
-              />
-              <input
-                ref={ahrefsFilesInputRef}
-                type="file"
-                multiple
-                className="hidden"
-                onChange={(e) => {
-                  const files = Array.from(e.target.files ?? []);
-                  e.target.value = ""; // allow re-selecting the same files later
-                  void onImportAhrefsFiles(files);
-                }}
-              />
-              <DropdownMenu.Root>
-                <DropdownMenu.Trigger asChild>
-                  <Button variant="outline" disabled={busy}>
-                    {activeImport ? <Loader2 className="animate-spin" /> : <Upload />}
-                    {activeImport ? "Importing…" : "Import"}
-                    <ChevronDown className="opacity-60" />
-                  </Button>
-                </DropdownMenu.Trigger>
-                <DropdownMenu.Portal>
-                  <DropdownMenu.Content
-                    align="end"
-                    sideOffset={6}
-                    className="z-50 w-80 rounded-lg border bg-popover p-1 text-popover-foreground shadow-md"
-                  >
-                    <ImportMenuItem
-                      icon={FileUp}
-                      label="Referring domains (Ahrefs CSV)"
-                      hint="Or drop one anywhere on this page. You see what it would add, update and spend before anything is written."
-                      onSelect={() => refDomainsInputRef.current?.click()}
-                    />
-                    <ImportMenuItem
-                      icon={Upload}
-                      label="Price sheets (CSV)"
-                      hint="A seller's list of domains, prices and contacts. Several files at once is fine."
-                      onSelect={() => fileInputRef.current?.click()}
-                    />
-                    <ImportMenuItem
-                      icon={FileSpreadsheet}
-                      label="Ahrefs data for your vendors"
-                      hint="Any Ahrefs export. Its DR and traffic are used, and its filename's domain gets a backlink scan date. Never adds vendors."
-                      onSelect={() => ahrefsFilesInputRef.current?.click()}
-                    />
-                  </DropdownMenu.Content>
-                </DropdownMenu.Portal>
-              </DropdownMenu.Root>
-              {/* Both of these are free to open: they show the price first, and the paid click is the Run in the dialog that follows. */}
-              <Button variant="outline" onClick={() => setLookupOpen(true)} disabled={busy}>
-                <Search /> Look up domains
-              </Button>
-              <Button
-                variant="outline"
-                onClick={() => setRefreshOpen(true)}
-                disabled={busy || shownCount === 0}
-                title="Ask LinkDetective about the vendors shown below (your search and filters applied). You see the price first."
-              >
-                {refreshing ? <Loader2 className="animate-spin" /> : <RefreshCw />}
-                {refreshing ? "Working…" : "Refresh prices"}
-              </Button>
-              <Button onClick={() => setAddOpen(true)}>
-                <Plus /> Add vendor
-              </Button>
-            </>
-          }
+      <PlannedLinksContext.Provider value={plannedLinks}>
+        {/* Renders nothing until files are dragged over the window. ONE target now
+            (see ImportDropZone.tsx's header for why unification became safe); the
+            Import menu below opens the same file pickers. */}
+        <ImportDropOverlay
+          onRefDomainsFile={(file) => void onRefDomainsFile(file)}
+          onRejected={(msg) => setResult({ msg, tone: "warning", notFound: [] })}
+          busy={busy}
         />
-
-        <div className="min-w-0 space-y-3">
-          <Tabs
-            label="Link Marketplace"
-            tabs={TABS.map((t) => ({ id: t.id, label: t.label, count: tabCounts[t.id] }))}
-            value={tab}
-            onChange={setTab}
+        <FillView>
+          {/* The standard page header, like every other page. One line of subtitle; the drag tip lives on the importer itself. The three
+              importers are one menu: seven buttons in a row wrapped the header onto three lines on anything but a very wide screen. */}
+          <PageHeader
+            title="Link Marketplace"
+            subtitle="Link vendors, prices and metrics, shared by every client."
+            actions={
+              <>
+                <Button variant="outline" size="icon" title="Verify settings" aria-label="Verify settings" onClick={() => setSettingsOpen(true)}>
+                  <ShieldCheck />
+                </Button>
+                {/* The ref-domains importer's KEYBOARD path. It was drag-and-drop
+                    only, which put the confirm dialog, the bucket plan, the tags, the
+                    pricing run and the whole resume mechanism behind an OS drag
+                    gesture — unreachable by keyboard, screen reader, or switch control
+                    (WCAG 2.1.1 / 2.5.7). The drop overlay is the shortcut, not the only
+                    door; the menu below opens these same inputs. */}
+                <input
+                  ref={refDomainsInputRef}
+                  type="file"
+                  accept=".csv"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = ""; // allow re-selecting the same file later
+                    if (file) void onRefDomainsFile(file);
+                  }}
+                />
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".csv"
+                  multiple
+                  className="hidden"
+                  onChange={(e) => {
+                    const files = Array.from(e.target.files ?? []);
+                    e.target.value = ""; // allow re-selecting the same file later
+                    void onImportPriceSheets(files);
+                  }}
+                />
+                <input
+                  ref={ahrefsFilesInputRef}
+                  type="file"
+                  multiple
+                  className="hidden"
+                  onChange={(e) => {
+                    const files = Array.from(e.target.files ?? []);
+                    e.target.value = ""; // allow re-selecting the same files later
+                    void onImportAhrefsFiles(files);
+                  }}
+                />
+                <DropdownMenu.Root>
+                  <DropdownMenu.Trigger asChild>
+                    <Button variant="outline" disabled={busy}>
+                      {activeImport ? <Loader2 className="animate-spin" /> : <Upload />}
+                      {activeImport ? "Importing…" : "Import"}
+                      <ChevronDown className="opacity-60" />
+                    </Button>
+                  </DropdownMenu.Trigger>
+                  <DropdownMenu.Portal>
+                    <DropdownMenu.Content
+                      align="end"
+                      sideOffset={6}
+                      className="z-50 w-80 rounded-lg border bg-popover p-1 text-popover-foreground shadow-md"
+                    >
+                      <ImportMenuItem
+                        icon={FileUp}
+                        label="Referring domains (Ahrefs CSV)"
+                        hint="Or drop one anywhere on this page. You see what it would add, update and spend before anything is written."
+                        onSelect={() => refDomainsInputRef.current?.click()}
+                      />
+                      <ImportMenuItem
+                        icon={Upload}
+                        label="Price sheets (CSV)"
+                        hint="A seller's list of domains, prices and contacts. Several files at once is fine."
+                        onSelect={() => fileInputRef.current?.click()}
+                      />
+                      <ImportMenuItem
+                        icon={FileSpreadsheet}
+                        label="Ahrefs data for your vendors"
+                        hint="Any Ahrefs export. Its DR and traffic are used, and its filename's domain gets a backlink scan date. Never adds vendors."
+                        onSelect={() => ahrefsFilesInputRef.current?.click()}
+                      />
+                    </DropdownMenu.Content>
+                  </DropdownMenu.Portal>
+                </DropdownMenu.Root>
+                {/* Both of these are free to open: they show the price first, and the paid click is the Run in the dialog that follows. */}
+                <Button variant="outline" onClick={() => setLookupOpen(true)} disabled={busy}>
+                  <Search /> Look up domains
+                </Button>
+                <Button
+                  variant="outline"
+                  onClick={() => setRefreshOpen(true)}
+                  disabled={busy || shownCount === 0}
+                  title="Ask LinkDetective about the vendors shown below (your search and filters applied). You see the price first."
+                >
+                  {refreshing ? <Loader2 className="animate-spin" /> : <RefreshCw />}
+                  {refreshing ? "Working…" : "Refresh prices"}
+                </Button>
+                <Button onClick={() => setAddOpen(true)}>
+                  <Plus /> Add vendor
+                </Button>
+              </>
+            }
           />
-          <p className="text-sm text-muted-foreground">{TAB_HINT[tab]}</p>
 
-          {/* Progress, resume offer, and failure report all live in the result area under the tabs. */}
-          {progress && (
-            <ImportProgressPanel
-              progress={progress}
-              stopping={stopping}
-              onStopAfterBatch={() => {
-                setStopping(true);
-                requestCancel();
-              }}
+          <div className="min-w-0 space-y-3">
+            <Tabs
+              label="Link Marketplace"
+              tabs={TABS.map((t) => ({ id: t.id, label: t.label, count: tabCounts[t.id] }))}
+              value={tab}
+              onChange={setTab}
             />
-          )}
-          {!progress && resumable && (
-            <ResumeRunBanner
-              resumable={resumable}
-              busy={busy}
-              onResume={() => void onResumeRun()}
-              onDiscard={() => {
-                const id = resumable.run.id;
-                setResumable(null);
-                void discardRun(id);
-              }}
-            />
-          )}
-          {/* A Note is announced when it appears, which is what a 40-minute run's finished report needs: it lands at the exact moment
-              the progress panel is torn out of the page. */}
-          {result?.msg && (
-            <Note tone={result.tone ?? "info"}>
-              <span title={result.detail}>{result.msg}</span>
-            </Note>
-          )}
-          {!progress && lastPricing && lastPricing.failed.length > 0 && (
-            <RunFailureSummary
-              failures={lastPricing.failed}
-              busy={busy}
-              onRetry={
-                lastPricing.failedDomains.length > 0
-                  ? () => {
-                      // Straight back through the confirm dialog: a retry spends
-                      // lookups like any other run and gets gated like one.
-                      setPending(null);
-                      setConfirmValues({ tags: [], skipPricing: false, includeAlreadyAsked: false });
-                      setDirectQueue({
-                        kind: "retry",
-                        domains: lastPricing.failedDomains,
-                        label: "Retry of failed domains",
-                        skipped: 0,
-                        incomingMetricsWin: lastPricing.incomingMetricsWin,
-                        tags: lastPricing.tags,
-                      });
-                    }
-                  : undefined
-              }
-            />
-          )}
-          {result?.matched && (
-            <DomainListBanner domains={result.matched} label={result.matchedLabel} tone="good" downloadName="ranklens-matched" />
-          )}
-          <DomainListBanner domains={result?.notFound ?? []} label={result?.notFoundLabel} downloadName="ranklens-not-found" />
+            <p className="text-sm text-muted-foreground">{TAB_HINT[tab]}</p>
 
-          {wide ? (
-            // As tall as its rows (up to 12), then it scrolls inside; the page itself scrolls. Loading is a skeleton, not an empty table.
-            <TableFrame
-              rows={data.length === 0 ? 0 : Math.max(1, shownCount)}
-              density="standard"
-              loading={liveRows === undefined}
-              // Not while a tag filter is on: the filter lives in the table's toolbar, and the table says "No rows match" itself.
-              empty={
-                tagFilterActive(tagFilter) && all.length > 0
-                  ? undefined
-                  : {
-                      icon: Store,
-                      title: all.length === 0 ? "No vendors yet" : `Nothing in ${tabLabel} yet`,
-                      description: all.length === 0 ? "Import an Ahrefs referring-domains export, or add a vendor by hand." : TAB_HINT[tab],
-                      action:
-                        all.length === 0 ? (
-                          <Button onClick={() => refDomainsInputRef.current?.click()}>
-                            <FileUp /> Import referring domains
-                          </Button>
-                        ) : undefined,
-                    }
-              }
-            >
-              <DataTable<LinkVendor>
-                data={data}
-                columns={columns}
-                getRowId={(v) => v.id}
-                searchText={(v) => `${v.domain} ${v.notes ?? ""}`}
-                search={search}
-                onSearchChange={setSearch}
-                searchPlaceholder="Search vendors by domain or notes…"
-                exportName="ranklens-link-marketplace"
-                totalCount={all.length}
-                density="standard"
-                toolbarLeft={tagFilterBar}
-                onRowClick={openVendor}
-                onVisibleRowsChange={setVisibleRows}
+            {/* Progress, resume offer, and failure report all live in the result area under the tabs. */}
+            {progress && (
+              <ImportProgressPanel
+                progress={progress}
+                stopping={stopping}
+                onStopAfterBatch={() => {
+                  setStopping(true);
+                  requestCancel();
+                }}
               />
-            </TableFrame>
-          ) : liveRows === undefined ? (
-            <TableFrame rows={0} loading>
-              <span />
-            </TableFrame>
-          ) : (
-            <div className="space-y-3">
-              <Toolbar left={tagFilterBar} />
-              <SearchInput value={search} onChange={setSearch} placeholder="Search vendors by domain or notes…" label="Search vendors" className="sm:max-w-none" />
-              <PhoneCards
-                rows={cardRows.slice(0, cardLimit)}
-                getId={(v) => v.id}
-                title={(v) => (
-                  <div className="flex min-w-0 items-center gap-1.5">
-                    <VendorStarButton vendor={v} className="-ml-1 shrink-0" />
-                    <VendorRejectButton vendor={v} className="shrink-0" />
-                    <DomainCell v={v} showNoPrice={tab !== "needsData"} />
+            )}
+            {!progress && resumable && (
+              <ResumeRunBanner
+                resumable={resumable}
+                busy={busy}
+                onResume={() => void onResumeRun()}
+                onDiscard={() => {
+                  const id = resumable.run.id;
+                  setResumable(null);
+                  void discardRun(id);
+                }}
+              />
+            )}
+            {/* A Note is announced when it appears, which is what a 40-minute run's finished report needs: it lands at the exact moment
+                the progress panel is torn out of the page. */}
+            {result?.msg && (
+              <Note tone={result.tone ?? "info"}>
+                <span title={result.detail}>{result.msg}</span>
+              </Note>
+            )}
+            {!progress && lastPricing && lastPricing.failed.length > 0 && (
+              <RunFailureSummary
+                failures={lastPricing.failed}
+                busy={busy}
+                onRetry={
+                  lastPricing.failedDomains.length > 0
+                    ? () => {
+                        // Straight back through the confirm dialog: a retry spends
+                        // lookups like any other run and gets gated like one.
+                        setPending(null);
+                        setConfirmValues({ tags: [], skipPricing: false, includeAlreadyAsked: false });
+                        setDirectQueue({
+                          kind: "retry",
+                          domains: lastPricing.failedDomains,
+                          label: "Retry of failed domains",
+                          skipped: 0,
+                          incomingMetricsWin: lastPricing.incomingMetricsWin,
+                          tags: lastPricing.tags,
+                        });
+                      }
+                    : undefined
+                }
+              />
+            )}
+            {result?.matched && (
+              <DomainListBanner domains={result.matched} label={result.matchedLabel} tone="good" downloadName="ranklens-matched" />
+            )}
+            <DomainListBanner domains={result?.notFound ?? []} label={result?.notFoundLabel} downloadName="ranklens-not-found" />
+
+            {wide ? (
+              // As tall as its rows (up to 12), then it scrolls inside; the page itself scrolls. Loading is a skeleton, not an empty table.
+              <TableFrame
+                rows={data.length === 0 ? 0 : Math.max(1, shownCount)}
+                density="standard"
+                loading={liveRows === undefined}
+                // Not while a tag filter is on: the filter lives in the table's toolbar, and the table says "No rows match" itself.
+                empty={
+                  tagFilterActive(tagFilter) && all.length > 0
+                    ? undefined
+                    : {
+                        icon: Store,
+                        title: all.length === 0 ? "No vendors yet" : `Nothing in ${tabLabel} yet`,
+                        description: all.length === 0 ? "Import an Ahrefs referring-domains export, or add a vendor by hand." : TAB_HINT[tab],
+                        action:
+                          all.length === 0 ? (
+                            <Button onClick={() => refDomainsInputRef.current?.click()}>
+                              <FileUp /> Import referring domains
+                            </Button>
+                          ) : undefined,
+                      }
+                }
+              >
+                <DataTable<LinkVendor>
+                  data={data}
+                  columns={columns}
+                  getRowId={(v) => v.id}
+                  searchText={(v) => `${v.domain} ${v.notes ?? ""}`}
+                  search={search}
+                  onSearchChange={setSearch}
+                  searchPlaceholder="Search vendors by domain or notes…"
+                  exportName="ranklens-link-marketplace"
+                  totalCount={all.length}
+                  density="standard"
+                  toolbarLeft={tagFilterBar}
+                  onRowClick={openVendor}
+                  onVisibleRowsChange={setVisibleRows}
+                />
+              </TableFrame>
+            ) : liveRows === undefined ? (
+              <TableFrame rows={0} loading>
+                <span />
+              </TableFrame>
+            ) : (
+              <div className="space-y-3">
+                <Toolbar left={tagFilterBar} />
+                <SearchInput value={search} onChange={setSearch} placeholder="Search vendors by domain or notes…" label="Search vendors" className="sm:max-w-none" />
+                <PhoneCards
+                  rows={cardRows.slice(0, cardLimit)}
+                  getId={(v) => v.id}
+                  title={(v) => (
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <VendorStarButton vendor={v} className="-ml-1 shrink-0" />
+                      <VendorRejectButton vendor={v} className="shrink-0" />
+                      <DomainCell v={v} showNoPrice={tab !== "needsData"} />
+                    </div>
+                  )}
+                  stats={(v) => {
+                    const dr = drOf(v);
+                    const traffic = trafficOf(v);
+                    return [
+                      ...(tab === "all" ? [{ label: "Status", value: <StatusChip status={v.status} /> }] : []),
+                      { label: "Min price", value: <Price n={v.minPrice} currency={v.priceCurrency} /> },
+                      { label: "Avg price", value: <Price n={v.avgPrice} currency={v.priceCurrency} /> },
+                      { label: "DR", value: <Metric val={dr.val} live={dr.live} checkedAt={dr.at} /> },
+                      { label: "Traffic", value: <Metric val={traffic.val} live={traffic.live} checkedAt={traffic.at} /> },
+                      { label: "Contacts", value: <Num n={v.contacts.length || undefined} /> },
+                      { label: "Tags", value: <TagCells tags={v.tags} /> },
+                      { label: "Link Plan", value: <PlanCell vendor={v} onPlan={planFor} /> },
+                    ];
+                  }}
+                  onOpen={openVendor}
+                  empty={search.trim() ? `No vendor matches "${search.trim()}".` : all.length === 0 ? "No vendors yet. Import a referring-domains export, or add a vendor." : "Nothing here yet."}
+                />
+                {cardRows.length > cardLimit && (
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span className="text-xs text-muted-foreground">
+                      Showing {fmtInt(cardLimit)} of {fmtInt(cardRows.length)}
+                    </span>
+                    <Button variant="outline" size="sm" onClick={() => setCardLimit((n) => n + CARDS_PER_PAGE)}>
+                      Show {fmtInt(Math.min(CARDS_PER_PAGE, cardRows.length - cardLimit))} more
+                    </Button>
                   </div>
                 )}
-                stats={(v) => {
-                  const dr = drOf(v);
-                  const traffic = trafficOf(v);
-                  return [
-                    ...(tab === "all" ? [{ label: "Status", value: <StatusChip status={v.status} /> }] : []),
-                    { label: "Min price", value: <Price n={v.minPrice} currency={v.priceCurrency} /> },
-                    { label: "Avg price", value: <Price n={v.avgPrice} currency={v.priceCurrency} /> },
-                    { label: "DR", value: <Metric val={dr.val} live={dr.live} checkedAt={dr.at} /> },
-                    { label: "Traffic", value: <Metric val={traffic.val} live={traffic.live} checkedAt={traffic.at} /> },
-                    { label: "Contacts", value: <Num n={v.contacts.length || undefined} /> },
-                    { label: "Tags", value: <TagCells tags={v.tags} /> },
-                  ];
-                }}
-                onOpen={openVendor}
-                empty={search.trim() ? `No vendor matches "${search.trim()}".` : all.length === 0 ? "No vendors yet. Import a referring-domains export, or add a vendor." : "Nothing here yet."}
-              />
-              {cardRows.length > cardLimit && (
-                <div className="flex flex-wrap items-center gap-3">
-                  <span className="text-xs text-muted-foreground">
-                    Showing {fmtInt(cardLimit)} of {fmtInt(cardRows.length)}
-                  </span>
-                  <Button variant="outline" size="sm" onClick={() => setCardLimit((n) => n + CARDS_PER_PAGE)}>
-                    Show {fmtInt(Math.min(CARDS_PER_PAGE, cardRows.length - cardLimit))} more
-                  </Button>
-                </div>
-              )}
-            </div>
-          )}
-          <p className="text-xs text-muted-foreground">
-            {wide ? "Click a row to open it. " : ""}A green dot on DR or traffic means it was checked live with Ahrefs; with no dot it is from an import.
-          </p>
-        </div>
+              </div>
+            )}
+            <p className="text-xs text-muted-foreground">
+              {wide ? "Click a row to open it. " : ""}A green dot on DR or traffic means it was checked live with Ahrefs; with no dot it is from an import.
+            </p>
+          </div>
 
-        <VendorDetailSheet
-          open={sheetOpen}
-          onOpenChange={setSheetOpen}
-          vendor={selected}
-          tagSuggestions={tagSuggestions}
-        />
-        {plan && (
-          <ImportConfirmDialog
-            // Remounts when the SOURCE changes, which is what re-arms both
-            // one-shot guards inside it. Dropping a second file replaces `pending`
-            // in place, so the dialog never unmounted: `forcedOnce` stayed true and
-            // the 25,000-domain file inherited the 400-domain file's already-spent
-            // overdraw protection, while a coincidentally equal cost also carried
-            // the acknowledgement across.
-            key={confirmKey}
-            open
-            onOpenChange={(v) => !v && closeConfirm()}
-            filename={pending?.file.name ?? directQueue?.label ?? "domains"}
-            targetDomain={pending?.parsed.targetDomain}
-            plan={plan}
-            values={confirmValues}
-            onValuesChange={setConfirmValues}
-            quota={quota}
-            existingVendorCount={all.length}
+          <VendorDetailSheet
+            open={sheetOpen}
+            onOpenChange={setSheetOpen}
+            vendor={selected}
             tagSuggestions={tagSuggestions}
-            busy={busy}
-            onRun={() => void onRunImport()}
-            directKind={directQueue?.kind}
-            skippedAlreadyKnown={directQueue?.skipped ?? 0}
+            onPlan={(v) => {
+              // One layer at a time: the sheet closes as the plan dialog opens.
+              setSheetOpen(false);
+              planFor(v);
+            }}
           />
-        )}
-        <LookupDomainsDialog
-          open={lookupOpen}
-          onOpenChange={setLookupOpen}
-          onSubmit={(domains) => void openLiveLookupConfirm("lookup", domains, "Look up domains")}
-          force={forceRecheck}
-          onForceChange={setForceRecheck}
-        />
-        <RefreshPricesDialog
-          open={refreshOpen}
-          onOpenChange={setRefreshOpen}
-          count={shownCount}
-          filtered={shownCount < data.length}
-          onSubmit={() => void onRefreshFromLinkDetective()}
-          force={forceRecheck}
-          onForceChange={setForceRecheck}
-        />
-        <VerifySettings open={settingsOpen} onOpenChange={setSettingsOpen} />
-        <AddVendorDialog
-          open={addOpen}
-          onOpenChange={setAddOpen}
-          onAdded={(id) => {
-            setSelectedId(id);
-            setSheetOpen(true);
-          }}
-        />
-      </FillView>
+          <PlanLinkDialog vendorId={planVendorId} onOpenChange={(open) => !open && setPlanVendorId(null)} />
+          {plan && (
+            <ImportConfirmDialog
+              // Remounts when the SOURCE changes, which is what re-arms both
+              // one-shot guards inside it. Dropping a second file replaces `pending`
+              // in place, so the dialog never unmounted: `forcedOnce` stayed true and
+              // the 25,000-domain file inherited the 400-domain file's already-spent
+              // overdraw protection, while a coincidentally equal cost also carried
+              // the acknowledgement across.
+              key={confirmKey}
+              open
+              onOpenChange={(v) => !v && closeConfirm()}
+              filename={pending?.file.name ?? directQueue?.label ?? "domains"}
+              targetDomain={pending?.parsed.targetDomain}
+              plan={plan}
+              values={confirmValues}
+              onValuesChange={setConfirmValues}
+              quota={quota}
+              existingVendorCount={all.length}
+              tagSuggestions={tagSuggestions}
+              busy={busy}
+              onRun={() => void onRunImport()}
+              directKind={directQueue?.kind}
+              skippedAlreadyKnown={directQueue?.skipped ?? 0}
+            />
+          )}
+          <LookupDomainsDialog
+            open={lookupOpen}
+            onOpenChange={setLookupOpen}
+            onSubmit={(domains) => void openLiveLookupConfirm("lookup", domains, "Look up domains")}
+            force={forceRecheck}
+            onForceChange={setForceRecheck}
+          />
+          <RefreshPricesDialog
+            open={refreshOpen}
+            onOpenChange={setRefreshOpen}
+            count={shownCount}
+            filtered={shownCount < data.length}
+            onSubmit={() => void onRefreshFromLinkDetective()}
+            force={forceRecheck}
+            onForceChange={setForceRecheck}
+          />
+          <VerifySettings open={settingsOpen} onOpenChange={setSettingsOpen} />
+          <AddVendorDialog
+            open={addOpen}
+            onOpenChange={setAddOpen}
+            onAdded={(id) => {
+              setSelectedId(id);
+              setSheetOpen(true);
+            }}
+          />
+        </FillView>
+      </PlannedLinksContext.Provider>
     </KeepRowVisibleProvider>
   );
 }
