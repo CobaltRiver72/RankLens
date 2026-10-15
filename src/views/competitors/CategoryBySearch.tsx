@@ -2,7 +2,6 @@
 // Google Maps check of each (free: the checks already carry it). Google shows the category that fits the search, so the same shop can be
 // "Window tinting service" on tint searches and "Car detailing service" on PPF ones. Evidence, never a decision: the owner changes the profile.
 
-import * as React from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { MapPin } from "lucide-react";
 import type { Project } from "@/lib/db";
