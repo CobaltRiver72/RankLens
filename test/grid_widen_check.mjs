@@ -7,7 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { ZOOM_CHOICES, isZoomChoice, zoomLabel } from "../src/lib/grid/geometry.ts";
-import { clientMetrics, widenZooms } from "../src/lib/grid/metrics.ts";
+import { clientMetrics, wideningText, widenZooms } from "../src/lib/grid/metrics.ts";
 import { openMarketStore } from "../server/marketStore.mjs";
 import { createGridScanner } from "../server/gridScanner.mjs";
 
@@ -71,6 +71,10 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ranklens-widen-"));
   assert.match(at(0, 6).suspect, /only 2 businesses came back for this point, even asked wider at zoom 10 \(a thin answer: few businesses here\)/);
   assert.equal(at(3, 3).widenedZoom, undefined, "a full answer is never re-asked");
   assert.equal(clientMetrics(points).points, 49 - 3, "only the points still thin are left out");
+  // The status saved on the scan: what the app's progress, its note and the MCP's grid_results say.
+  assert.deepEqual(sc.widening, { state: "done", zoom: 10, points: 3, filled: 4, still: 3, zooms: [11, 10], usd: 0.006 });
+  assert.equal(wideningText(sc.widening, 12), "7 points had fewer than 5 businesses at zoom 12 and were asked again wider (zoom 11, then 10) for $0.0060: 4 filled up and count; 3 still thin, left out.");
+  assert.equal(wideningText({ state: "asking", zoom: 11, points: 7, filled: 0, still: 7, zooms: [11], usd: 0.0042 }, 12), "Google listed fewer than 5 businesses at 7 points at zoom 12: asking them again wider, at zoom 11 ($0.0042 so far).");
   ok("thin points asked again at 11, then 10: 4 filled up at 11 (kept, marked), 3 still thin at 10 (left out, 'few businesses here')");
 }
 {
@@ -86,6 +90,8 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ranklens-widen-"));
   assert.equal(maps.calls.length, 1);
   assert.equal(sc.costUsd ?? sc.cost, 0.0294);
   assert.match(store.scanPoints(sc.id).points.find((p) => p.row === 0).suspect, /thin answer/);
+  assert.equal(sc.widening.state, "stopped");
+  assert.equal(wideningText(sc.widening, 12), "7 points had fewer than 5 businesses at zoom 12: not asked again wider (daily DataForSEO ceiling reached), left out.");
   ok("at the spend ceiling nothing is re-asked: the thin points stay left out, the cost unchanged");
 }
 {
@@ -97,6 +103,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ranklens-widen-"));
   await scanner.idle();
   assert.equal(maps.calls.length, 1);
   assert.equal(store.scansOf("p")[0].zoom, 10, "the client's chosen zoom is the scan's");
+  assert.equal(store.scansOf("p")[0].widening, undefined, "nothing asked again: no status");
   ok("a scan at zoom 10 is never widened; the client's saved zoom is used");
 }
 console.log("grid widen checks passed");

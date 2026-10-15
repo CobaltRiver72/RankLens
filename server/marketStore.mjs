@@ -400,6 +400,12 @@ export async function openMarketStore(file) {
         /* already there */
       }
     }
+    // A scan's thin points being asked again wider: where that stands (JSON, see grid/metrics.ts Widening).
+    try {
+      db.exec("ALTER TABLE grid_scan ADD COLUMN widening TEXT");
+    } catch {
+      /* already there */
+    }
     // A point asked again a step wider (gridScanner: its first answer was thin): the zoom its kept answer was read at.
     try {
       db.exec("ALTER TABLE grid_point ADD COLUMN zoom INTEGER");
@@ -1001,6 +1007,10 @@ function createMarketStore(db, file) {
     }
   }
 
+  /** Where a scan's widening stands (gridScanner), shown by the app and the MCP while it runs and after. */
+  function setWidening(scanId, w) {
+    prep("UPDATE grid_scan SET widening = ? WHERE id = ?").run(JSON.stringify(w), String(scanId));
+  }
   /** A scan's cost grows by what its re-checks spent (thin points asked again wider). */
   function addScanCost(scanId, usd) {
     prep("UPDATE grid_scan SET cost = ROUND(cost + ?, 6) WHERE id = ?").run(Number(usd) || 0, String(scanId));
@@ -1084,7 +1094,7 @@ function createMarketStore(db, file) {
     }
   }
 
-  const scanOut = (r) => ({ id: r.id, client: r.client, keyword: r.keyword, center: { lat: r.center_lat, lng: r.center_lng }, size: r.size, spacingMiles: r.spacing, zoom: r.zoom, device: r.device, startedAt: r.started_at, finishedAt: r.finished_at, costUsd: r.cost, status: r.status, source: r.source, ...(isImportedSource(r.source) ? { imported: true, ...(r.printed_avg != null ? { printedAverageRank: r.printed_avg } : {}) } : {}), ...(r.baseline ? { baseline: true } : {}), ...(r.error ? { error: r.error } : {}) });
+  const scanOut = (r) => ({ id: r.id, client: r.client, keyword: r.keyword, center: { lat: r.center_lat, lng: r.center_lng }, size: r.size, spacingMiles: r.spacing, zoom: r.zoom, device: r.device, startedAt: r.started_at, finishedAt: r.finished_at, costUsd: r.cost, status: r.status, source: r.source, ...(isImportedSource(r.source) ? { imported: true, ...(r.printed_avg != null ? { printedAverageRank: r.printed_avg } : {}) } : {}), ...(r.baseline ? { baseline: true } : {}), ...(r.error ? { error: r.error } : {}), ...(r.widening ? { widening: JSON.parse(r.widening) } : {}) });
 
   /** A client's scans, newest first, optionally for one keyword. */
   const withProgress = (o) => (o.status === "running" ? { ...o, progress: scanProgress(o) } : o);
@@ -1478,5 +1488,5 @@ function createMarketStore(db, file) {
     return r?.at ?? null;
   }
 
-  return { file, db, addCheck, has, latest, newestCheck, history, positions, lastChecked, failedChecks, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, createScan, importGridScan, importedMeta, addGridPoints, addScanCost, addGridTasks, gridTasksOf, finishGridTask, runningScans, scanProgress, addListTask, pendingListTasks, finishListTask, finishScan, markGridBaselines, scansOf, scanById, scanPoints, lastScans, failStaleScans, recentScans, addVolumeTask, pendingVolumeTasks, volumeTasks, finishVolumeTask, putVolumes, volumesOf, checkRow, addShot, shotOf, shotsOf, shotKeywords, lastShotSetAt, putArea, areaShops, areaPulls, firstAreaPull, suspectsBefore, markSuspect, noteCheck, removeStrayChecks, goodChecksSince, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, competitorSummaries, competitorDomains, competitorLinks, addInternal, internalOf, close: () => db.close() };
+  return { file, db, addCheck, has, latest, newestCheck, history, positions, lastChecked, failedChecks, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, createScan, importGridScan, importedMeta, addGridPoints, addScanCost, setWidening, addGridTasks, gridTasksOf, finishGridTask, runningScans, scanProgress, addListTask, pendingListTasks, finishListTask, finishScan, markGridBaselines, scansOf, scanById, scanPoints, lastScans, failStaleScans, recentScans, addVolumeTask, pendingVolumeTasks, volumeTasks, finishVolumeTask, putVolumes, volumesOf, checkRow, addShot, shotOf, shotsOf, shotKeywords, lastShotSetAt, putArea, areaShops, areaPulls, firstAreaPull, suspectsBefore, markSuspect, noteCheck, removeStrayChecks, goodChecksSince, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, competitorSummaries, competitorDomains, competitorLinks, addInternal, internalOf, close: () => db.close() };
 }

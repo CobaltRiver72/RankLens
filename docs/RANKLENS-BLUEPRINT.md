@@ -867,6 +867,11 @@ from Search Console) and **Map grid** (where the shop shows on Google Maps, poin
   (never wider than 10), each round through the spend guard ($0.0006 a point, added to the scan's cost). The first full answer is
   kept and counts, marked "widened to zoom 11" (a note above the map says how many); still thin at the widest, it stays "!" and left
   out ("a thin answer: few businesses here"). More than a quarter thin: the note suggests a wider Zoom.
+  You see it: while it runs, the progress box says "Google listed fewer than 5 businesses at 7 points at zoom 12: asking them again
+  wider, at zoom 11 ($0.0042 so far)"; after, a note "Asked again wider. 7 points … 4 filled up and count; 3 still thin, left out"
+  (a warning when the spend limit stopped it), the scan's cost line includes what the re-checks cost, the scan picker says
+  "· 4 widened", and each widened dot says its zoom. Claude sees the same in `grid_results` (`askedAgainWider`, `widenedPoints`,
+  and the running scan's `widening`).
 - **Scan now · $X** then **Yes, scan for $X**. (paid: $0.0006 a point: ~$0.005 for 3 × 3, ~$0.015 for 5 × 5, ~$0.03 for 7 × 7, ~$0.05 for 9 × 9, ~$0.135 for 15 × 15 (225
   points); the line under the settings gives the points, the price a check and the price a scan; asks first)
 - A bigger grid while keywords are scanned on a schedule asks first: **Yes, use 9 × 9** with the new monthly cost.
@@ -2097,7 +2102,8 @@ hold, and what they wrote in their intake form. Every other page reads it.
   - Contact: **Phone**, **Email**, **Price range**, **Logo URL**, **Disambiguating description**, **Service radius (miles)**.
   - Address: **Street**, **Suite / unit**, **City**, **State**, **ZIP**, **Country**, **Latitude**, **Longitude** (or paste the
     "lat, lng" pair from Google Maps).
-  - **Business Profile primary category** (suggestions from the categories nearby businesses use) and **Additional categories**
+  - **Business Profile primary category** (Google shows the category that fits the search, so the listing's is the one it shows most
+    often, "on 8 of 10 Google Maps checks"; suggestions from the categories nearby businesses use) and **Additional categories**
     (chips). Google's category for the client's own listing (from the daily Google Maps checks, free): **Use it** when none is
     saved; when a saved one differs, a warning names both with **Use Google's**. Google's extra categories not saved: **Add them**.
   - **Opening hours**: per day, opens / closes, and a "Closed all day" tick. **Apply {Day}'s hours to all days** (to every day not

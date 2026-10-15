@@ -179,6 +179,16 @@ export function createGridScanner({ store, spend, maps, now = Date.now, log = co
     let left = store.scanPoints(scan.id).points.filter((p) => p.top.length > 0 && businessesAt(p) < THIN_ANSWER_MIN && p.widenedZoom == null);
     const firstN = new Map(left.map((p) => [`${p.row}:${p.col}`, businessesAt(p)]));
     const searchPlaces = project.mapsSchedule?.searchPlaces === false ? { searchPlaces: false } : {};
+    if (!left.length) return;
+    const w = { state: "asking", zoom: zooms[0], points: left.length, filled: 0, still: left.length, zooms: [], usd: 0 };
+    const note = (patch) => {
+      Object.assign(w, patch);
+      try {
+        store.setWidening(scan.id, w);
+      } catch {
+        /* the store is closed */
+      }
+    };
     let widest = null;
     for (const zoom of zooms) {
       if (!left.length) break;
@@ -186,10 +196,13 @@ export function createGridScanner({ store, spend, maps, now = Date.now, log = co
       const verdict = await spend.reserve({ dataforseoUsd: usd });
       if (!verdict.ok) {
         log.warn?.(`[grid] ${scan.id}: ${left.length} thin point(s) not widened (${verdict.reason || "spend ceiling"})`);
-        break;
+        note({ state: "stopped", still: left.length, reason: verdict.reason || "the daily spend limit" });
+        if (widest != null) store.addGridPoints(scan.id, left.map((p) => ({ ...p, suspect: stillThinReason(firstN.get(`${p.row}:${p.col}`) ?? businessesAt(p), widest) })), []);
+        return;
       }
       store.addScanCost(scan.id, usd);
       widest = zoom;
+      note({ state: "asking", zoom, points: left.length, zooms: [...w.zooms, zoom], usd: +(w.usd + usd).toFixed(6) });
       const reqs = left.map((p) => ({ id: `${p.row}:${p.col}`, keyword, locationCoordinate: mapsCoordinate(p, zoom), device, depth: GRID_DEPTH, ...searchPlaces }));
       let answers;
       try {
@@ -205,10 +218,12 @@ export function createGridScanner({ store, spend, maps, now = Date.now, log = co
         if (read && !read.point.suspect) store.addGridPoints(scan.id, [{ ...read.point, widenedZoom: zoom }], [...read.businesses.values()]);
         else still.push(p);
       }
+      note({ filled: w.filled + left.length - still.length, still: still.length });
       left = still;
     }
     // Still thin at the widest asked: the first answer stays, saying so.
     if (widest != null && left.length) store.addGridPoints(scan.id, left.map((p) => ({ ...p, suspect: stillThinReason(firstN.get(`${p.row}:${p.col}`) ?? businessesAt(p), widest) })), []);
+    note({ state: "done", still: left.length });
   }
 
   /** Close a scan from what is stored: every point saved, none, or some failed. */

@@ -30,6 +30,33 @@ export const WIDEST_ZOOM = 10;
 /** The zooms a thin point is asked at again, in order, for a scan made at `zoom`. */
 export const widenZooms = (zoom: number) => Array.from({ length: WIDEN_STEPS }, (_, i) => zoom - 1 - i).filter((z) => z >= WIDEST_ZOOM);
 export const stillThinReason = (n: number, widest: number) => `only ${n} business${n === 1 ? "" : "es"} came back for this point, even asked wider at zoom ${widest} (a thin answer: few businesses here)`;
+/**
+ * Where a scan's widening stands, saved on the scan as it happens so the app and Claude both see it: `asking` (re-checking `points`
+ * at `zoom` now), `done`, or `stopped` (the spend guard said no: `reason`). `filled`: points that got a full answer wider; `still`:
+ * points still thin; `usd`: what the re-checks cost (in the scan's cost).
+ */
+export interface Widening {
+  state: "asking" | "done" | "stopped";
+  zoom: number;
+  points: number;
+  filled: number;
+  still: number;
+  zooms: number[];
+  usd: number;
+  reason?: string;
+}
+
+const pts = (n: number) => `${n} point${n === 1 ? "" : "s"}`;
+/** One plain sentence on the widening, for the scan's progress, its notes and the MCP. */
+export function wideningText(w: Widening, scanZoom: number): string {
+  if (w.state === "asking")
+    return `Google listed fewer than ${THIN_ANSWER_MIN} businesses at ${pts(w.points)} at zoom ${scanZoom}: asking ${w.points === 1 ? "it" : "them"} again wider, at zoom ${w.zoom} ($${w.usd.toFixed(4)} so far).${w.filled ? ` ${pts(w.filled)} filled up already.` : ""}`;
+  if (!w.zooms.length) return `${pts(w.still)} had fewer than ${THIN_ANSWER_MIN} businesses at zoom ${scanZoom}: not asked again wider (${w.reason || "the daily spend limit"}), left out.`;
+  const head = `${pts(w.filled + w.still)} had fewer than ${THIN_ANSWER_MIN} businesses at zoom ${scanZoom} and ${w.filled + w.still === 1 ? "was" : "were"} asked again wider (zoom ${w.zooms.join(", then ")}) for $${w.usd.toFixed(4)}: ${w.filled} filled up and count`;
+  if (w.state === "stopped") return `${head}; ${w.still} not asked again (${w.reason || "the daily spend limit"}), left out.`;
+  return `${head}${w.still ? `; ${w.still} still thin, left out` : ""}.`;
+}
+
 /** How many businesses a point's answer listed (`top` keeps one key per rank, "" for an empty rank). */
 export const businessesAt = (p: { top: readonly string[] }) => p.top.filter(Boolean).length;
 

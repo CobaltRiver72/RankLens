@@ -26,16 +26,23 @@ const checks = [
   },
 ];
 const own = ownListingOf(checks, { domain: "nvscustoms.com", names: ["NVS Customs - Window Tinting"], cid: null })!;
-assert.equal(own.category, "Window tinting service", "the newest check wins");
+assert.equal(own.category, "Window tinting service", "the category shown most often");
+assert.deepEqual(own.categoryShown, { times: 1, of: 2 });
 assert.equal(own.title, "NVS Customs - Window Tinting");
 assert.equal(own.hours?.[6].closed, true);
 assert.equal(ownListingOf(checks, { domain: "other.example", names: ["Nobody"], cid: null }), null);
 assert.deepEqual(categoriesSeen(checks), ["Window tinting service", "Auto window tinting service", "Old category"]);
 ok("the client's own listing from the newest check it is in; the categories nearby businesses use, most common first");
-assert.deepEqual(own.additionalCategories, []);
+assert.deepEqual(own.additionalCategories, ["Old category"], "another category it was shown as goes with the additional ones");
 const withExtra = ownListingOf([{ checkedAt: 3, items: [{ type: "maps", rankGroup: 1, title: "NVS", domain: "nvscustoms.com", category: "Window tinting service", additionalCategories: ["Paint protection film service", ""] }] }], { domain: "nvscustoms.com", names: [], cid: null })!;
 assert.deepEqual(withExtra.additionalCategories, ["Paint protection film service"]);
-ok("the listing's additional categories come with it");
+// Google shows the category that fits the search: NVS is "Window tinting service" on tint searches, "Car detailing service" on PPF ones.
+const nvs = (k: number, cat: string) => ({ checkedAt: k, items: [{ type: "maps", rankGroup: 1, title: "NVS Customs - Window Tinting", domain: "nvscustoms.com", category: cat, additionalCategories: ["Auto window tinting service", cat === "Window tinting service" ? "Car detailing service" : "Window tinting service"] }] });
+const mixed = ownListingOf([nvs(1, "Window tinting service"), nvs(2, "Window tinting service"), nvs(3, "Window tinting service"), nvs(9, "Car detailing service")], { domain: "nvscustoms.com", names: [], cid: null })!;
+assert.equal(mixed.category, "Window tinting service", "the newest check (a PPF search) does not decide it");
+assert.deepEqual(mixed.categoryShown, { times: 3, of: 4 });
+assert.deepEqual(mixed.additionalCategories, ["Car detailing service", "Auto window tinting service"]);
+ok("the listing's additional categories come with it; the primary is the one Google shows most often (3 of 4), not the newest check's");
 
 // Filling from Google never replaces saved hours silently.
 const none = compareHours([], h);

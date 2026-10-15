@@ -10,7 +10,7 @@ import { z } from "zod";
 import { GRID_SIZES, MAX_SPACING, MIN_SPACING, isZoomChoice, normalizeGrid, savedGrid, scanCost } from "../../src/lib/grid/geometry.ts";
 import { GRID_IMPORT_SOURCES, importLabel, isImportedSource } from "../../src/lib/grid/import.ts";
 import { GRID_CADENCE_LABEL, gridMonthlyCost, gridSchedule, withGridSchedule } from "../../src/lib/grid/schedule.ts";
-import { rankIn } from "../../src/lib/grid/metrics.ts";
+import { rankIn, wideningText } from "../../src/lib/grid/metrics.ts";
 import { rosterKey } from "../../src/lib/rank/types.ts";
 import { clock, readTables, writeTables } from "../vaultWrite.mjs";
 import { DRY_RUN, PROJECT, guarded, json, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
@@ -90,7 +90,8 @@ export function registerGridTools(server) {
       const progressOf = (s) => {
         const pr = s.progress ?? { answered: 0, failed: 0, total: s.size * s.size, elapsedMs: Date.now() - s.startedAt };
         const secs = Math.round(pr.elapsedMs / 1000);
-        return { scanId: s.id, status: "running", pointsAnswered: pr.answered, pointsFailed: pr.failed, pointsInGrid: pr.total, percent: pr.total ? Math.round((pr.answered / pr.total) * 100) : 0, running: `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`, text: `Scanning: ${pr.answered} of ${pr.total} points answered, running for ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}. Google Maps checks usually take 1-5 minutes and sometimes longer; a server restart does not lose them.` };
+        const widen = s.widening?.state === "asking" ? ` ${wideningText(s.widening, s.zoom)}` : "";
+        return { scanId: s.id, status: "running", pointsAnswered: pr.answered, pointsFailed: pr.failed, pointsInGrid: pr.total, percent: pr.total ? Math.round((pr.answered / pr.total) * 100) : 0, running: `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`, ...(s.widening ? { widening: { ...s.widening, text: wideningText(s.widening, s.zoom) } } : {}), text: `Scanning: ${pr.answered} of ${pr.total} points answered, running for ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}.${widen} Google Maps checks usually take 1-5 minutes and sometimes longer; a server restart does not lose them.` };
       };
       const sc = list.scans.find((s) => (s.status === "done" || s.status === "partial") && s.startedAt <= cut);
       if (!sc) {
@@ -112,6 +113,7 @@ export function registerGridTools(server) {
         changeSinceLastScan: d.change ? { previousScan: iso(d.previous.scan.startedAt), shareOfTop3Points: d.change.shareTop3, averageTotalRank: d.change.avgTotalRank, foundAtPoints: d.change.foundAt } : null,
         map: textMap(d.points, sc.size),
         mapKey: "Ranks of the client at each point, north at the top. . = not found in the top 20, x = no usable answer (a failed check, or a thin answer: fewer than 5 businesses even asked wider).",
+        ...(sc.widening ? { askedAgainWider: { ...sc.widening, text: wideningText(sc.widening, sc.zoom) } } : {}),
         ...(d.points.some((x) => x.widenedZoom != null)
           ? { widenedPoints: d.points.filter((x) => x.widenedZoom != null).map((x) => ({ row: x.row + 1, col: x.col + 1, zoom: x.widenedZoom, rank: x.rank, counted: !x.suspect })), widenedNote: `Points where Google listed fewer than 5 businesses at zoom ${sc.zoom} were asked again wider (rows and columns from 1, north-west); their ranks are from that zoom.` }
           : {}),

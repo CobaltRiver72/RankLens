@@ -2,7 +2,7 @@
 
 import type { GridConfig } from "./geometry";
 import type { GridScheduled } from "./schedule";
-import type { GridMetrics, ScanPoint } from "./metrics";
+import type { GridMetrics, ScanPoint, Widening } from "./metrics";
 
 export interface GridScanRow {
   id: string;
@@ -29,6 +29,8 @@ export interface GridScanRow {
   change?: { shareTop3: number | null; avgTotalRank: number | null; avgRank: number | null; foundAt: number | null };
   /** A running scan: the points saved so far (answered, of which failed) of all the grid's points, and how long it has run. Each point is saved the moment its answer arrives. */
   progress?: { answered: number; failed: number; total: number; elapsedMs: number };
+  /** Thin points asked again wider: where that stands (grid/metrics.ts wideningText says it in words). */
+  widening?: Widening;
 }
 
 export interface GridLeader extends GridMetrics {

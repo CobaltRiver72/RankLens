@@ -52,7 +52,7 @@ export function registerOwnListingTools(server) {
       const b = p.business ?? {};
       return json({
         project: projectRef(p),
-        listing: { title: own.title, category: own.category, additionalCategories: own.additionalCategories, readOn: day(own.checkedAt), source: "the client's own row in a Google Maps check" },
+        listing: { title: own.title, category: own.category, categoryShown: own.categoryShown ? `${own.categoryShown.times} of ${own.categoryShown.of} checks` : null, categoryNote: "Google shows the category that fits the search; this is the one it shows most often. The others it showed are in additionalCategories.", additionalCategories: own.additionalCategories, readOn: day(own.checkedAt), source: "the client's own row in a Google Maps check" },
         hours: c.hours ? { nothingSaved: c.hours.empty, differs: c.hours.differs, differentDays: c.hours.differentDays, days: c.hours.days } : { note: "Google shows no hours for this listing." },
         primaryCategory: c.category,
         additionalCategoriesSaved: b.gbpAdditionalCategories ?? [],

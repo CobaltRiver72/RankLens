@@ -26,8 +26,11 @@ export interface ListingItem {
 
 export interface OwnListing {
   title: string | null;
+  /** The category Google shows most often for the listing (it changes with the search). */
   category: string | null;
-  /** The listing's additional categories, when the check read them. */
+  /** How many of the checks that showed a category showed this one: "8 of 10". */
+  categoryShown: { times: number; of: number } | null;
+  /** The listing's other categories (additional ones, and any other it was shown as). */
   additionalCategories: string[];
   hours: DayHours[] | null;
   /** When the check it came from ran. */
@@ -50,21 +53,44 @@ export function hoursFromListing(w: ListingItem["workHours"]): DayHours[] | null
 }
 
 /**
- * The client's own listing in the newest Maps checks (newest first), or null when it is in none of them.
+ * The client's own listing across the Maps checks, or null when it is in none of them. The title and hours come from the newest
+ * check it is in. The category does NOT: Google shows the category that fits the search (NVS, 2026-10-15: "Window tinting service"
+ * on 8 tint searches, "Car detailing service" on 2 PPF ones), so the primary category is the one shown most often, with how often
+ * (`categoryShown`); the others it showed go with the additional categories.
  * `identity`: the client's domain, its names and its confirmed listing id (rank/mapsPosition.ts mapsIdentity).
  */
 export function ownListingOf(
   checks: readonly { checkedAt: number; items: readonly ListingItem[] }[],
   identity: { domain: string; names: readonly string[]; cid: string | null },
 ): OwnListing | null {
+  const found: { checkedAt: number; it: ListingItem }[] = [];
   for (const c of [...checks].sort((a, b) => b.checkedAt - a.checkedAt)) {
     const pos = mapsPositionOf(c.items as never, identity.domain, identity.names, "maps", identity.cid);
     if (pos == null) continue;
     const it = c.items.find((x) => x.type === "maps" && x.rankGroup === pos);
-    if (!it) continue;
-    return { title: it.title ?? null, category: it.category ?? null, additionalCategories: Array.isArray(it.additionalCategories) ? it.additionalCategories.filter((x) => typeof x === "string" && x) : [], hours: hoursFromListing(it.workHours), checkedAt: c.checkedAt };
+    if (it) found.push({ checkedAt: c.checkedAt, it });
   }
-  return null;
+  if (!found.length) return null;
+  const newest = found[0];
+  // Most often shown first; a tie goes to the newer one (found is newest first).
+  const shown = new Map<string, number>();
+  for (const f of found) if (f.it.category) shown.set(f.it.category, (shown.get(f.it.category) ?? 0) + 1);
+  const ranked = [...shown.entries()].sort((a, b) => b[1] - a[1]);
+  const category = ranked[0]?.[0] ?? null;
+  const withCategory = found.filter((f) => f.it.category).length;
+  const extra: string[] = [];
+  for (const f of found)
+    for (const x of [f.it.category, ...(Array.isArray(f.it.additionalCategories) ? f.it.additionalCategories : [])])
+      if (typeof x === "string" && x && x !== category && !extra.includes(x)) extra.push(x);
+  const hoursFrom = found.find((f) => hoursFromListing(f.it.workHours));
+  return {
+    title: newest.it.title ?? null,
+    category,
+    categoryShown: category ? { times: shown.get(category)!, of: withCategory } : null,
+    additionalCategories: extra,
+    hours: hoursFrom ? hoursFromListing(hoursFrom.it.workHours) : null,
+    checkedAt: newest.checkedAt,
+  };
 }
 
 /** Every Google category the businesses in these checks show, most common first: suggestions for the client's own. */

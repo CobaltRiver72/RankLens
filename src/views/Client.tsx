@@ -1606,6 +1606,8 @@ function GbpCategories({ b, onPatch, listing }: { b: BusinessFacts; onPatch: (p:
   const [adding, setAdding] = React.useState("");
   const extra = b.gbpAdditionalCategories ?? [];
   const seen = listing.own?.category;
+  // Google shows the category that fits the search, so it is the one shown most often, and says how often.
+  const shownText = listing.own?.categoryShown && listing.own.categoryShown.of > 1 ? ` on ${listing.own.categoryShown.times} of ${listing.own.categoryShown.of} Google Maps checks (it changes with the search)` : ` (Google Maps check of ${listing.own ? fmtDate(listing.own.checkedAt) : ""})`;
   const listId = "gbp-category-suggestions";
   function add(v: string) {
     const t = v.trim();
@@ -1670,12 +1672,12 @@ function GbpCategories({ b, onPatch, listing }: { b: BusinessFacts; onPatch: (p:
         (b.gbpPrimaryCategory ? (
           // A saved category that differs is a warning, never replaced silently: either one may be the wrong one.
           <Note tone="warning" actions={<Button type="button" size="sm" variant="outline" onClick={() => onPatch({ gbpPrimaryCategory: seen })}>Use Google's</Button>}>
-            The primary category here is <span className="font-medium">{b.gbpPrimaryCategory}</span>, but Google shows <span className="font-medium">{seen}</span> for {listing.own?.title ?? "this business"} (Google Maps check of {fmtDate(listing.own!.checkedAt)}). Check which is right.
+            The primary category here is <span className="font-medium">{b.gbpPrimaryCategory}</span>, but Google shows <span className="font-medium">{seen}</span> for {listing.own?.title ?? "this business"}{shownText}. Check which is right.
           </Note>
         ) : (
           <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             <span>
-              Google shows <span className="font-medium text-foreground">{seen}</span> as {listing.own?.title ?? "this business"}'s category (Google Maps check of {fmtDate(listing.own!.checkedAt)}).
+              Google shows <span className="font-medium text-foreground">{seen}</span> as {listing.own?.title ?? "this business"}'s category{shownText}.
             </span>
             <Button type="button" size="sm" variant="outline" onClick={() => onPatch({ gbpPrimaryCategory: seen })}>
               Use it

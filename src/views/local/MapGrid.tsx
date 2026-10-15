@@ -29,7 +29,7 @@ import { gridPlan, gridScan, gridScans, gridStart, type GridLeader, type GridPla
 import { GRID_SIZES, ZOOM_CHOICES, gridSpanMiles, savedGrid, scanCost, spacingLabel, spacingOptions, zoomLabel, type GridConfig } from "@/lib/grid/geometry";
 import { importLabel } from "@/lib/grid/import";
 import { GRID_CADENCES, GRID_CADENCE_LABEL, gridCadenceOf, gridMonthlyCost, gridSchedule, withGridSchedule, type GridCadence } from "@/lib/grid/schedule";
-import { BAND_COLOR, changeBetween, deltaOf, metricsOver, rankBand, rankIn, sameGrid, type GridMetrics, type ScanPoint } from "@/lib/grid/metrics";
+import { BAND_COLOR, changeBetween, deltaOf, metricsOver, rankBand, rankIn, sameGrid, wideningText, type GridMetrics, type ScanPoint } from "@/lib/grid/metrics";
 import { confirmedHome } from "@/lib/serp/point";
 import { rosterKey } from "@/lib/rank/types";
 import { cn } from "@/lib/utils";
@@ -208,6 +208,12 @@ function ScanProgress({ scan }: { scan: GridScanRow }) {
       >
         <div className="h-full rounded-full bg-primary transition-[width] duration-500" style={{ width: `${pct}%` }} />
       </Tip>
+      {scan.widening?.state === "asking" && (
+        <p className="flex items-start gap-1.5 text-xs font-medium">
+          <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden />
+          <span>{wideningText(scan.widening, scan.zoom)}</span>
+        </p>
+      )}
       <p className="text-xs">
         Google Maps checks usually take 1–5 minutes and sometimes longer. You can leave this page: the scan carries on, even if the server restarts. {failed ? `${failed} point${failed === 1 ? "" : "s"} couldn't be answered so far.` : ""}
       </p>
@@ -504,7 +510,8 @@ export function MapGrid() {
                     <option key={s.id} value={s.id}>
                       {fmtDate(s.startedAt)}
                       {s.baseline ? " (baseline)" : ""}
-                      {scanTag(s) ? ` · ${scanTag(s)}` : ""} · {s.metrics?.shareTop3 ?? "–"}% in the top 3
+                      {scanTag(s) ? ` · ${scanTag(s)}` : ""}
+                      {s.widening?.filled ? ` · ${s.widening.filled} widened` : ""} · {s.metrics?.shareTop3 ?? "–"}% in the top 3
                     </option>
                   ))}
                 </Select>
@@ -663,16 +670,12 @@ export function MapGrid() {
               </Note>
             );
           })()}
-          {(() => {
-            const widened = detail.points.filter((p) => p.widenedZoom != null && !p.suspect);
-            if (!widened.length) return null;
-            const zs = [...new Set(widened.map((p) => p.widenedZoom))].sort((a, b) => (b ?? 0) - (a ?? 0));
-            return (
-              <Note tone="info">
-                {widened.length} point{widened.length === 1 ? " was" : "s were"} asked again wider (zoom {zs.join(" and ")}), because Google listed too few businesses there at zoom {detail.scan.zoom}. Their ranks are from the wider search; click one to see.
-              </Note>
-            );
-          })()}
+          {detail.scan.widening && detail.scan.widening.state !== "asking" && (
+            <Note tone={detail.scan.widening.state === "stopped" ? "warning" : "info"}>
+              <span className="font-medium">Asked again wider.</span> {wideningText(detail.scan.widening, detail.scan.zoom)}
+              {detail.scan.widening.filled ? " Those points are marked with their zoom: point at one, or click it." : ""}
+            </Note>
+          )}
           <Section
             title="Your rank around the shop"
             description={`${showKey ? `${nameOf(showKey)}: where they rank, and where they beat you` : "Your rank at each point"} · scanned ${fmtDate(detail.scan.startedAt)}${changes ? ` · change since ${fmtDate(cmpDetail!.scan.startedAt)}` : ""}`}
@@ -819,7 +822,7 @@ export function MapGrid() {
               </div>
               <p className="text-xs text-muted-foreground">
                 {imported ? `Source: ${importLabel(detail.scan)}, ${points.length} points read, ${fmtDate(detail.scan.startedAt)}` : `Source: Google Maps checks from ${detail.scan.size * detail.scan.size} points, ${fmtDate(detail.scan.startedAt)}`}
-                {newest && newest.id !== detail.scan.id ? ` (the newest scan is ${fmtDate(newest.startedAt)})` : ""}. {imported ? "Imported: it cost nothing." : `Cost of this scan ${fmtMoney(detail.scan.costUsd)}.`}
+                {newest && newest.id !== detail.scan.id ? ` (the newest scan is ${fmtDate(newest.startedAt)})` : ""}. {imported ? "Imported: it cost nothing." : `Cost of this scan ${fmtMoney(detail.scan.costUsd)}${detail.scan.widening?.usd ? `, including ${fmtMoney(detail.scan.widening.usd)} asking thin points again wider` : ""}.`}
               </p>
             </Card>
           </Section>
