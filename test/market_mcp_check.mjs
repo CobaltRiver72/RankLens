@@ -73,7 +73,8 @@ const call = async (name, args) => {
 
 {
   const sec = await call("market_overview", { project: "SFSC", sections: ["coverage", "timeline"] });
-  assert.deepEqual(Object.keys(sec.body).sort(), ["asOf", "checkedFrom", "coverage", "notes", "project", "timeline"].sort());
+  // timeZone: every MCP read names the owner's zone beside its UTC times (toolkit withLocalTimes; fields are only added).
+  assert.deepEqual(Object.keys(sec.body).filter((k) => k !== "timeZone").sort(), ["asOf", "checkedFrom", "coverage", "notes", "project", "timeline"].sort());
   const id = FIXTURE.markets[0].id;
   const one = await call("market_overview", { project: "sfsc", market: id, sections: ["markets", "causes", "moves", "timeline"] });
   assert.deepEqual(one.body.markets.map((m) => m.id), [id]);

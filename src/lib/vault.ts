@@ -312,7 +312,7 @@ async function mutateAndLog(table: DBCoreTable, log: DBCoreTable, req: DBCoreMut
         if (req.type === "delete" && personBefore![i] === undefined) return; // nothing was there to remove
         ks.push(key);
         bs.push(personBefore![i] ?? null);
-        as.push(req.type === "delete" ? null : (req as { values: unknown[] }).values[i]);
+        as.push(req.type === "delete" ? null : (req as { values: readonly unknown[] }).values[i]);
       });
       const rows = personEditsFor(name, ks, bs, as, Date.now());
       if (rows.length) await outbox.mutate({ type: "put", trans: req.trans, values: rows });
