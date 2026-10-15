@@ -645,7 +645,9 @@ would take to pass them, and its check history.
   **Ask LinkMap** / **Look again** queues a job (needs Send to LinkMap on). Each suggestion has **Apply**, **Add to Work Plan** and
   **Dismiss** (Apply and Add show the change first).
 - **Checks** tab: **How often this keyword is checked** (Same as the client, Daily, Weekly, Every 2 weeks, Monthly, Off; with no
-  location a link back to Overview to set one); **This keyword's SERP checks** (grouped history with **Check again**, see SERP
+  location a link back to Overview to set one); **How many Google results its checks read** (Same as the client (top N), Top 10,
+  20, 30, 40, 50 or 100, with this keyword's monthly cost; deeper asks first: **Yes, read the top 50 · about $X a month, was $Y**;
+  when a check found the client deeper than the tracked checks read, "found you at #34 … **Track at top 40**"); **This keyword's SERP checks** (grouped history with **Check again**, see SERP
   Explorer); **Open SERP Explorer**.
 
 *Compare around a date tab*
@@ -763,6 +765,9 @@ each check cost. It is also where you run a one-off check of any keyword.
 - **One line per search / Show every check** switch.
 - **Check all again** (or **Check these again** when a search is typed): re-runs the searches shown, each the way it was run
   before, then **Yes, check … · about $X**. (paid, asks first)
+- **Check the not found deeper** (Top 20 / 30 / 40 / 50 / 100): re-runs only the searches whose newest check did not find the
+  client, reading more results ("Not in top 19" → "#34"). Also in a check's detail as **Check deeper**. (paid, asks first) Found
+  deeper: set that keyword's own tracking depth (keyword → Checks).
 - *One line per search*: keyword, place and device; **Google** position and move; **Map pack**; **Trend**; **Last checked**;
   **Checks · cost**; **Check again** (paid, asks first). Click the line to list every check of that search; click a check to open
   its detail.
@@ -811,7 +816,8 @@ each check cost. It is also where you run a one-off check of any keyword.
 |---|---|---|
 | List stored checks (organic, map pack, Local Finder) | `list_serp_checks` | Read |
 | What Google showed on a day | `serp_snapshot` | Read |
-| Check now / Check again / Check all again (tracked or typed keywords, place or state, device, depth, re-check) | `run_serp_check` | Write (paid, confirm) |
+| Check now / Check again / Check all again / Check deeper (tracked or typed keywords, place or state, device, depth, re-check) | `run_serp_check` | Write (paid, confirm) |
+| One keyword's tracking depth over the client's (null = the client's) | `set_keyword_depth` (`list_tracked_keywords` shows `checkDepth`) | Write (paid, confirm) |
 | Save a picture of a check | `screenshot_of_check`, `save_serp_screenshot` | Write (paid, confirm) |
 | See pictures kept | `serp_screenshots`, `file_link` | Read |
 | This month's Google-check spend | `cost_report`, `list_costs` | Read |

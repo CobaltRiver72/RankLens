@@ -32,7 +32,7 @@ import { Tabs, type TabItem } from "@/components/ui/tabs";
 import { fmtAgo, fmtMoney } from "@/lib/ui/format";
 import type { SerpCheckRow } from "@/views/serp/columns";
 import { SerpDetailSheet } from "@/views/serp/SerpDetailSheet";
-import { CheckAgain } from "@/views/serp/CheckAgain";
+import { CheckAgain, CheckDeeper } from "@/views/serp/CheckAgain";
 import { CheckNow, type PlaceDefaults } from "@/views/serp/CheckNow";
 import { EveryCheck } from "@/views/serp/EveryCheck";
 import { HistoryGroups } from "@/views/serp/HistoryGroups";
@@ -182,6 +182,7 @@ export function SerpTracker() {
         label="How to list the checks"
       />
       <CheckAgain checks={visible.filter((r) => !r.error)} label={search.trim() ? "Check these again" : "Check all again"} onDone={() => void refreshBalance()} />
+      <CheckDeeper checks={visible} onDone={() => void refreshBalance()} />
     </>
   );
 

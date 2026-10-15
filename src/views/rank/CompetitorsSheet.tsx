@@ -52,6 +52,7 @@ import { footprintFor, serviceOfKeyword } from "@/lib/market/competitorMap";
 import { useCompetitorMap } from "@/lib/market/useCompetitorMap";
 import { CompetitorChips } from "@/views/market/Chips";
 import { RecommendedForKeyword } from "@/views/rank/RecommendedForKeyword";
+import { KeywordDepth } from "@/views/rank/KeywordDepth";
 import { useAppState } from "@/store/appState";
 
 /** One titled part of the keyword's panel: the shared section title, with the sheet's side padding and a rule between parts. */
@@ -423,6 +424,9 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, 
                     No location set: it can't be checked on Google.
                   </Note>
                 )}
+              </SheetPart>
+              <SheetPart title="How many Google results its checks read">
+                <KeywordDepth project={project} keyword={keyword} rows={kwRows} />
               </SheetPart>
               <SheetPart title="This keyword's SERP checks">
                 {kwRows.length === 0 ? (

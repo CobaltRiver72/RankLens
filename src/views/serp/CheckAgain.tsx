@@ -10,6 +10,7 @@ import { Loader2, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmCost } from "@/components/ui/confirm-cost";
 import { Note } from "@/components/ui/note";
+import { Select } from "@/components/ui/field";
 import { estimateSerpRun, runSerpChecks, type SerpRunOutcome } from "@/lib/serp/serpCheck";
 import { LEGACY_SERP_DEPTH, normalizeSerpDepth } from "@/lib/serp/depth";
 import type { SerpCheck, SerpCheckedFrom } from "@/lib/serp/types";
@@ -17,9 +18,11 @@ import { fetchDfsBalance } from "@/lib/serp/balance";
 import { fmtMoney } from "@/lib/ui/format";
 
 /** How a check was run: two checks with the same key are re-run in one batch. */
-function runKey(c: SerpCheck): string {
-  return [c.locationScope, c.locationCode ?? "", c.locationName.trim().toLowerCase(), c.device, normalizeSerpDepth(c.depth ?? LEGACY_SERP_DEPTH), c.askedLocation?.locationCoordinate ?? ""].join("|");
+function runKey(c: SerpCheck, depth?: number): string {
+  return [c.locationScope, c.locationCode ?? "", c.locationName.trim().toLowerCase(), c.device, depthOf(c, depth), c.askedLocation?.locationCoordinate ?? ""].join("|");
 }
+/** The depth a re-run reads: the check's own, or deeper when `depth` asks for more (never shallower). */
+const depthOf = (c: SerpCheck, depth?: number) => Math.max(normalizeSerpDepth(c.depth ?? LEGACY_SERP_DEPTH), depth ? normalizeSerpDepth(depth) : 0);
 
 /**
  * The searches to re-run: one per keyword, place and device, run the way its NEWEST check was (its depth and point). An older check
@@ -35,7 +38,7 @@ export function searchesOf(rows: readonly SerpCheck[]): SerpCheck[] {
   return [...newest.values()];
 }
 
-export function CheckAgain({ checks, label = "Check again", onDone }: { checks: readonly SerpCheck[]; label?: string; onDone?: (o: SerpRunOutcome & { spentUsd?: number | null }) => void }) {
+export function CheckAgain({ checks, label = "Check again", depth, onDone }: { checks: readonly SerpCheck[]; label?: string; /** Read at least this many results (Check deeper). */ depth?: number; onDone?: (o: SerpRunOutcome & { spentUsd?: number | null }) => void }) {
   const searches = React.useMemo(() => searchesOf(checks), [checks]);
   const [phase, setPhase] = React.useState<"idle" | "running" | "done">("idle");
   const [msg, setMsg] = React.useState("");
@@ -43,8 +46,8 @@ export function CheckAgain({ checks, label = "Check again", onDone }: { checks: 
   const [result, setResult] = React.useState<SerpRunOutcome | null>(null);
   // DataForSEO's balance just before and just after the run: the difference is what the run really cost.
   const [balances, setBalances] = React.useState<{ before: number | null; after: number | null } | null>(null);
-  const cost = searches.reduce((sum, c) => sum + estimateSerpRun(1, normalizeSerpDepth(c.depth ?? LEGACY_SERP_DEPTH)).estUsd, 0);
-  const key = searches.map((c) => c.id).join(",");
+  const cost = searches.reduce((sum, c) => sum + estimateSerpRun(1, depthOf(c, depth)).estUsd, 0);
+  const key = `${searches.map((c) => c.id).join(",")}|${depth ?? ""}`;
   React.useEffect(() => {
     setPhase("idle");
     setError("");
@@ -58,7 +61,7 @@ export function CheckAgain({ checks, label = "Check again", onDone }: { checks: 
     setBalances(null);
     const before = await fetchDfsBalance(true).then((b) => b.balanceUsd, () => null);
     const groups = new Map<string, SerpCheck[]>();
-    for (const c of searches) groups.set(runKey(c), [...(groups.get(runKey(c)) ?? []), c]);
+    for (const c of searches) groups.set(runKey(c, depth), [...(groups.get(runKey(c, depth)) ?? []), c]);
     const out: SerpRunOutcome = { checked: 0, errors: 0 };
     let i = 0;
     try {
@@ -75,8 +78,8 @@ export function CheckAgain({ checks, label = "Check again", onDone }: { checks: 
             locationCode: c0.locationCode,
             locationName: c0.locationName,
             device: c0.device,
-            depth: normalizeSerpDepth(c0.depth ?? LEGACY_SERP_DEPTH),
-            action: "Check again",
+            depth: depthOf(c0, depth),
+            action: depth ? "Check deeper" : "Check again",
             // Checked from an exact point the first time: checked from that same point again.
             ...(coordinate ? { points: Object.fromEntries(g.map((c) => [c.keyword, { coordinate, from }])) } : {}),
           },
@@ -108,7 +111,7 @@ export function CheckAgain({ checks, label = "Check again", onDone }: { checks: 
           icon={<RefreshCw aria-hidden />}
           label={`${label}${n > 1 ? ` (${n})` : ""}`}
           cost={`about ${fmtMoney(cost)}`}
-          title={`Run ${what} again on Google, the same way as before, and keep the new result next to the old ones`}
+          title={depth ? `Run ${what} again on Google reading the top ${depth}, and keep the new result next to the old ones` : `Run ${what} again on Google, the same way as before, and keep the new result next to the old ones`}
           onConfirm={run}
         />
       )}
@@ -136,6 +139,38 @@ export function CheckAgain({ checks, label = "Check again", onDone }: { checks: 
         </Note>
       )}
       {error && <Note tone="bad">Couldn't finish checking: {error}</Note>}
+    </div>
+  );
+}
+
+/** The depths "Check deeper" offers. */
+const DEEPER = [20, 30, 40, 50, 100] as const;
+
+/**
+ * "Check deeper": the searches whose newest good check did not find the client (and read fewer than 100 results), run again reading
+ * more, so "Not in top 20" becomes "#34" or "Not in top 100". Paid like Check again (price first, second click); found deeper, the
+ * keyword's own tracking depth can be set to match (SERP Tracker → keyword → Checks; MCP set_keyword_depth).
+ */
+export function CheckDeeper({ checks, onDone }: { checks: readonly (SerpCheck & { domainMatch?: { organicPosition?: number; featuredSnippet?: boolean } })[]; onDone?: (o: SerpRunOutcome & { spentUsd?: number | null }) => void }) {
+  const notFound = React.useMemo(
+    () => searchesOf(checks.filter((c) => !c.error)).filter((c) => (c as (typeof checks)[number]).domainMatch?.organicPosition == null && !(c as (typeof checks)[number]).domainMatch?.featuredSnippet && normalizeSerpDepth(c.depth ?? LEGACY_SERP_DEPTH) < 100),
+    [checks],
+  );
+  const read = notFound.length ? Math.min(...notFound.map((c) => normalizeSerpDepth(c.depth ?? LEGACY_SERP_DEPTH))) : 0;
+  const choices = DEEPER.filter((d) => d > read);
+  const [depth, setDepth] = React.useState<number>(0);
+  const pick = choices.includes(depth as (typeof DEEPER)[number]) ? depth : choices.find((d) => d >= 50) ?? choices[choices.length - 1] ?? 100;
+  if (!notFound.length) return null;
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <Select size="sm" value={pick} onChange={(e) => setDepth(Number(e.target.value))} aria-label="How many results to read">
+        {choices.map((d) => (
+          <option key={d} value={d}>
+            Top {d}
+          </option>
+        ))}
+      </Select>
+      <CheckAgain checks={notFound} depth={pick} label={notFound.length === 1 ? "Check deeper" : "Check the not found deeper"} onDone={onDone} />
     </div>
   );
 }

@@ -98,6 +98,11 @@ export interface TrackedKeyword extends Provenance {
   mapCompetitors?: KeywordMapCompetitor[];
   /** This keyword's own check cadence, over its client's (lib/rank/schedule.ts). */
   schedule?: KeywordSchedule;
+  /**
+   * How many Google results this keyword's tracked checks read (10–100 in tens), over its client's depth: a keyword found at #34
+   * when the client reads the top 20 is tracked at 40 or 50, the others stay at 20. Absent = the client's.
+   */
+  depth?: number;
   updatedAt?: number;
 }
 

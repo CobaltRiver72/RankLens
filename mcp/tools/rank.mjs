@@ -26,6 +26,7 @@ import { market } from "./competitors.mjs";
 import { organicCoordinate, resolveCheckPoint, checkedFromLabel } from "../../src/lib/serp/point.ts";
 
 import { lsaOf } from "../../src/lib/serp/lsa.ts";
+import { effectiveSchedule, monthlyCost } from "../../src/lib/rank/schedule.ts";
 import { DEFAULT_SERP_DEPTH, LEGACY_SERP_DEPTH, compactSerpItems, normalizeSerpDepth, serpCheckCost } from "../../src/lib/serp/depth.ts";
 /** A check this recent for the same keyword, location and device is not bought again unless asked. */
 const SERP_FRESH_MS = 12 * 60 * 60 * 1000;
@@ -75,6 +76,8 @@ export const showTracked = (k, hasSerp) => ({
   targetPage: k.pageUrl ?? null,
   location: k.location ?? null,
   device: k.device ?? null,
+  /** Results its tracked checks read when not the client's (set_keyword_depth); null = the client's. */
+  checkDepth: k.depth ?? null,
   priority: k.priority ?? null,
   tags: k.tags ?? [],
   sources: ["gsc", ...(hasSerp ? ["dataforseo"] : [])],
@@ -494,6 +497,40 @@ export function registerRankTools(server) {
     guarded(async ({ project, keyword, status, dryRun, ...rest }) => {
       const { p, out, row } = await patchTracked(project, keyword, { ...trackedPatch(rest), ...(status ? { status } : {}) }, dryRun);
       return json({ project: projectRef(p), ...writeReport(`${dryRun ? "Would set the keyword to" : "Keyword is now"} ${row.status}.`, out), keyword: showTracked(row, false) });
+    }),
+  );
+
+  server.registerTool(
+    "set_keyword_depth",
+    {
+      title: "How many Google results one keyword's tracked checks read",
+      description:
+        "Set how deep ONE tracked keyword's scheduled SERP checks read (10–100 in tens), over the client's depth (set_rank_schedule), or null to follow the client again. For a keyword the client is not found for at the client's depth: check it once deeper first (run_serp_check with depth 30/50/100 and recheck: true), and if it shows up at #34, track it at 40 or 50; the other keywords stay as they are. DataForSEO bills per 10 results, so a deeper keyword costs more every check: anything that raises the monthly cost needs confirm: true (without it, only the cost before → after). Less, or null, saves at once. Agree it with the user first.",
+      inputSchema: {
+        project: PROJECT,
+        keyword: z.string(),
+        depth: z.number().int().min(10).max(100).nullable().describe("10–100 (rounded up to tens), or null for the client's depth."),
+        confirm: z.boolean().optional().describe("Must be true to save a change that costs more."),
+        dryRun: DRY_RUN,
+      },
+    },
+    guarded(async ({ project, keyword, depth, confirm, dryRun }) => {
+      const p0 = await resolveProject(project);
+      const { tables } = await readTables(["project", "trackedKeyword"]);
+      const p = (tables.project || []).find((x) => x.id === p0.id) ?? p0;
+      const kw = (tables.trackedKeyword || []).find((k) => k.projectId === p.id && rosterKey(k.query) === rosterKey(keyword));
+      if (!kw) throw new Error(`"${keyword}" is not tracked for ${p.name}. Use add_tracked_keyword.`);
+      const next = depth == null ? undefined : normalizeSerpDepth(depth);
+      const clientDepth = normalizeSerpDepth(p.rankSchedule?.depth ?? 20);
+      const before = monthlyCost(p, [kw]).usd;
+      const after = monthlyCost(p, [{ ...kw, depth: next }]).usd;
+      const eff = effectiveSchedule(p, { ...kw, depth: next });
+      const what = `"${kw.query}" ${next ? `reads the top ${next}` : `follows the client (top ${clientDepth})`}${eff ? `, checked every ${eff.everyDays} day(s): about $${after} over 30 days (now $${before})` : " (it is not checked on a schedule now: the depth applies once it is)"}.`;
+      if (dryRun || (after > before + 1e-9 && !confirm)) {
+        return json({ project: projectRef(p), dryRun: true, wrote: false, summary: `${what}${after > before + 1e-9 ? " This spends more: pass confirm: true to save it." : ""}`, costOver30Days: { before, after } });
+      }
+      const { out, row } = await patchTracked(project, keyword, { depth: next }, false);
+      return json({ project: projectRef(p), ...writeReport(what, out), keyword: showTracked(row, false), costOver30Days: { before, after } });
     }),
   );
 

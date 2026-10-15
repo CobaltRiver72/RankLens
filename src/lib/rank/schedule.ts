@@ -31,7 +31,7 @@ export interface RankSchedule {
   device?: "desktop" | "mobile";
 }
 
-/** A keyword's own override: only the cadence (depth and device stay the client's / the keyword's). */
+/** A keyword's own cadence over the client's (its own depth and device are fields of the keyword: TrackedKeyword.depth, .device). */
 export interface KeywordSchedule {
   cadence: RankCadence;
   everyDays?: number;
@@ -78,14 +78,15 @@ export function cadenceDays(s: { cadence: RankCadence; everyDays?: number } | nu
 /** What one keyword actually gets: its client's schedule with the keyword's cadence over it. Null = not checked on a schedule. */
 export function effectiveSchedule(
   client: { rankSchedule?: RankSchedule | null },
-  kw: { schedule?: KeywordSchedule | null; device?: "desktop" | "mobile"; status?: string },
+  kw: { schedule?: KeywordSchedule | null; device?: "desktop" | "mobile"; status?: string; depth?: number | null },
 ): { everyDays: number; depth: number; device: "desktop" | "mobile" } | null {
   const c = client.rankSchedule;
   if (!c || c.cadence === "off") return null;
   if (kw.status && kw.status !== "active") return null;
   const days = cadenceDays(kw.schedule ?? c);
   if (days === null) return null;
-  return { everyDays: days, depth: normalizeSerpDepth(c.depth ?? DEFAULT_RANK_SCHEDULE.depth), device: kw.device ?? c.device ?? "desktop" };
+  // The keyword's own depth over the client's.
+  return { everyDays: days, depth: normalizeSerpDepth(kw.depth ?? c.depth ?? DEFAULT_RANK_SCHEDULE.depth), device: kw.device ?? c.device ?? "desktop" };
 }
 
 /** The cadences a map pack or Local Finder check can have of its own. Absent = the same as the SERP checks. */
@@ -137,7 +138,7 @@ export function unschedulable(kw: { location?: string }): string | null {
  */
 export function monthlyCost(
   client: { rankSchedule?: RankSchedule | null },
-  keywords: readonly { schedule?: KeywordSchedule | null; device?: "desktop" | "mobile"; status?: string; location?: string }[],
+  keywords: readonly { schedule?: KeywordSchedule | null; device?: "desktop" | "mobile"; status?: string; location?: string; depth?: number | null }[],
 ): { usd: number; checks: number; keywords: number; skipped: number } {
   let usd = 0;
   let checks = 0;

@@ -7,7 +7,7 @@
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
-import { isDomainMatch, type ListingIdentity } from "@/lib/serp/serpCheck";
+import { isDomainMatch, matchDomainInItems, type ListingIdentity } from "@/lib/serp/serpCheck";
 import { lsaOf } from "@/lib/serp/lsa";
 import type { SerpCheckRow } from "@/views/serp/columns";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
@@ -22,7 +22,7 @@ import { keywordHistory, type MarketCheck } from "@/lib/market/client";
 import { PinMap } from "@/components/PinMap";
 import { Camera, ExternalLink } from "lucide-react";
 import { shotStatus, storeCheckId, takeShot, type ShotView } from "@/lib/shots/client";
-import { CheckAgain } from "@/views/serp/CheckAgain";
+import { CheckAgain, CheckDeeper } from "@/views/serp/CheckAgain";
 import { checkCost } from "@/lib/serp/balance";
 import { MAP_H } from "@/lib/ui/sizes";
 import { fmtMoney } from "@/lib/ui/format";
@@ -142,7 +142,10 @@ export function SerpDetailSheet({
             })()}
           </p>
           <div className="mt-2">
-            <CheckAgain checks={[check]} />
+            <div className="flex flex-wrap items-center gap-2">
+              <CheckAgain checks={[check]} />
+              <CheckDeeper checks={[{ ...check, domainMatch: matchDomainInItems(check.items, projectDomain, identity) }]} />
+            </div>
           </div>
         </div>
         <div className="min-h-0 flex-1 space-y-6 overflow-auto p-4 scrollbar-thin">
