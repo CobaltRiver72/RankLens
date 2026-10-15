@@ -58,7 +58,7 @@ const SFSC = { lat: 26.1421, lng: -81.7948 };
   assert.equal(validPoint("", ""), null);
   assert.equal(validPoint(NaN, 1), null);
   assert.equal(organicCoordinate(SFSC), "26.1421,-81.7948,200", "organic: the radius is in millimetres, 200 = 0.2 m, an exact point");
-  assert.equal(mapsCoordinate(SFSC), "26.1421,-81.7948,14z", "maps: a zoom with the z");
+  assert.equal(mapsCoordinate(SFSC), "26.1421,-81.7948,12z", "maps: a zoom with the z (default 12)");
   assert.equal(mapsCoordinate(SFSC, 99), "26.1421,-81.7948,21z", "zoom clamped to 3–21");
   assert.equal(mapsCoordinate(SFSC, 1), "26.1421,-81.7948,3z");
   assert.deepEqual(parseCoordinate("26.1421,-81.7948,14z"), { lat: 26.1421, lng: -81.7948, last: "14z" });

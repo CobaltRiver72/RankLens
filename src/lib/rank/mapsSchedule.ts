@@ -21,7 +21,7 @@ export interface MapsSchedule {
   on: boolean;
   /** Businesses read per check, 10–100 (default 100: one SERP is billed per 100, so 100 costs the same as 20). */
   depth?: number;
-  /** Maps zoom for a check from a point, 3–21 (default 14: the neighbourhood). Settled by the one real test check. */
+  /** Maps zoom for a check from a point, 3–21 (default 12: serp/point.ts DEFAULT_MAPS_ZOOM; a stored 14 is the old default). */
   zoom?: number;
   /** false = send `search_places: false` ("near me" and service searches: Google's place search may interfere). Default: not sent. */
   searchPlaces?: boolean;
@@ -39,7 +39,7 @@ export function normalizeMapsSchedule(s: Partial<MapsSchedule> | null | undefine
   return {
     on: !!s?.on,
     depth: Math.min(100, Math.max(10, Number.isFinite(d) ? Math.ceil(d / 10) * 10 : DEFAULT_MAPS_DEPTH)),
-    ...(Number.isFinite(z) && z >= 3 && z <= 21 ? { zoom: z } : {}),
+    ...(Number.isFinite(z) && z >= 3 && z <= 21 && z !== 14 ? { zoom: z } : {}),
     ...(s?.searchPlaces === false ? { searchPlaces: false } : {}),
     ...(isOwnCadence(cad) ? { cadence: cad } : {}),
   };

@@ -31,7 +31,7 @@ import { TRACKING_LINE_LABEL, trackingCostChange, trackingMonthlyCost, type Trac
 import { rosterKey } from "@/lib/rank/types";
 import { SERP_DEPTHS, serpCheckCost } from "@/lib/serp/depth";
 import { GRID_CADENCES, GRID_CADENCE_LABEL, gridMonthlyCost, gridSchedule, withGridSchedule, type GridCadence } from "@/lib/grid/schedule";
-import { gridSpanMiles, normalizeGrid, scanCost } from "@/lib/grid/geometry";
+import { gridSpanMiles, savedGrid, scanCost } from "@/lib/grid/geometry";
 import { gridStart } from "@/lib/grid/client";
 import { confirmedHome } from "@/lib/serp/point";
 import { monthlyVolumesCost, volumesCost } from "@/lib/volumes/volumes";
@@ -199,7 +199,7 @@ export function TrackingSetup({ projectId, onChanged }: { projectId: string; onC
   const missing = keywords.length - ready;
   const googleOn = d.cadence !== "off";
   const home = confirmedHome(project);
-  const cfg = normalizeGrid(project.mapGrid);
+  const cfg = savedGrid(project.mapGrid);
   const perScan = scanCost(cfg, 1).perKeywordUsd;
   const gridList = Object.entries(d.grid).map(([k, cadence]) => ({ keyword: labelOf(k), cadence }));
   const gridCost = gridMonthlyCost(cfg, gridList);

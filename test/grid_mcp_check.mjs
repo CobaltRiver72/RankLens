@@ -22,7 +22,7 @@ const srv = await startThrowawayServer({
       store.createScan({ id, client: P.id, keyword: "auto detailing", center: HOME, size: 5, spacing: 1, zoom: 14, device: "desktop", startedAt: at, cost: 0.015 });
       const pts = gridPoints(HOME, { size: 5, spacingMiles: 1, zoom: 14 }).map((p) => {
         const east = p.col >= 3;
-        const top = east && !better ? ["9", "5", "42"] : east ? ["42", "9", "5"] : ["5", "42", "9"];
+        const top = [...(east && !better ? ["9", "5", "42"] : east ? ["42", "9", "5"] : ["5", "42", "9"]), "70", "71"]; // five businesses: fewer is a thin answer
         return { ...p, rank: top.indexOf("42") + 1, top };
       });
       store.addGridPoints(id, pts, [{ key: "42", title: "So Fresh Test Detailers", domain: "sofresh.invalid" }, { key: "9", title: "Rival Detailing", domain: "rival.invalid" }, { key: "5", title: "Garage Guy", domain: null }]);
@@ -157,7 +157,7 @@ async function main() {
   await call("set_grid_schedule", { weekly: ["not tracked"], confirm: true }, { expectError: true });
   const on = await call("set_grid_schedule", { weekly: ["auto detailing"], size: 5, confirm: true });
   assert.equal(on.wrote, true);
-  assert.deepEqual((await vaultProject()).mapGrid, { size: 5, spacingMiles: 1, zoom: 14, weekly: ["auto detailing"], scheduled: [{ keyword: "auto detailing", cadence: "weekly" }] });
+  assert.deepEqual((await vaultProject()).mapGrid, { size: 5, spacingMiles: 1, zoom: 12, weekly: ["auto detailing"], scheduled: [{ keyword: "auto detailing", cadence: "weekly" }] });
   // A bigger grid for keywords already on the weekly switch raises the cost: it needs confirm too (the review's finding 8a).
   const bigger = await call("set_grid_schedule", { size: 9 });
   assert.equal(bigger.wrote, false, "9 × 9 costs more a scan: not without confirm");

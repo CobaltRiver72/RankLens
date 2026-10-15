@@ -48,7 +48,14 @@ export interface LatLng {
 }
 
 export const ORGANIC_RADIUS_MM = 200;
-export const DEFAULT_MAPS_ZOOM = 14;
+/**
+ * Google Maps zoom for a check from a point. 12, not 14 (2026-10-15): at 14 Google lists only the businesses inside a small
+ * window around the point (1–26 instead of up to 100), so the client read #1 where it was alone and "not found" where it wasn't.
+ * Tested on NVS "tint wilmington nc": zoom 14 gave 1–3 businesses a point, zoom 12 a full 20 at every point (matching BrightLocal).
+ */
+export const DEFAULT_MAPS_ZOOM = 12;
+/** The old default: a stored 14 was never chosen by a person (no screen sets it), so it reads as the new default. */
+export const OLD_DEFAULT_MAPS_ZOOM = 14;
 export const MIN_MAPS_ZOOM = 3;
 export const MAX_MAPS_ZOOM = 21;
 

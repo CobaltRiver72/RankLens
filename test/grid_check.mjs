@@ -20,7 +20,7 @@ const HOME = { lat: 26.1421, lng: -81.7948 };
 
 // --- the geometry ----------------------------------------------------------------------------------------------
 {
-  assert.deepEqual(DEFAULT_GRID, { size: 7, spacingMiles: 1, zoom: 14 });
+  assert.deepEqual(DEFAULT_GRID, { size: 7, spacingMiles: 1, zoom: 12 });
   const pts = gridPoints(HOME, DEFAULT_GRID);
   assert.equal(pts.length, 49);
   const mid = pts.find((p) => p.row === 3 && p.col === 3);
@@ -36,9 +36,9 @@ const HOME = { lat: 26.1421, lng: -81.7948 };
   assert.equal(gridPoints(HOME, { size: 5, spacingMiles: 2, zoom: 14 }).length, 25);
   assert.equal(gridPoints(HOME, { size: 9, spacingMiles: 0.5, zoom: 14 }).length, 81);
   assert.equal(gridPoints({ lat: 0, lng: 0 }, DEFAULT_GRID).length, 0, "no real center, no grid");
-  assert.deepEqual(normalizeGrid({ size: 8, spacingMiles: 99, zoom: 40 }), { size: 7, spacingMiles: 10, zoom: 14 }, "an even size, a huge spacing and a wild zoom are made safe");
-  assert.deepEqual(normalizeGrid({ size: 5, spacingMiles: 0.01 }), { size: 5, spacingMiles: 0.1, zoom: 14 }, "the smallest spacing is 0.1 mile");
-  assert.equal(pointCoordinate(mid, DEFAULT_GRID), "26.1421,-81.7948,14z");
+  assert.deepEqual(normalizeGrid({ size: 8, spacingMiles: 99, zoom: 40 }), { size: 7, spacingMiles: 10, zoom: 12 }, "an even size, a huge spacing and a wild zoom are made safe");
+  assert.deepEqual(normalizeGrid({ size: 5, spacingMiles: 0.01 }), { size: 5, spacingMiles: 0.1, zoom: 12 }, "the smallest spacing is 0.1 mile");
+  assert.equal(pointCoordinate(mid, DEFAULT_GRID), "26.1421,-81.7948,12z");
   assert.equal(gridSpanMiles(DEFAULT_GRID), 6);
   assert.deepEqual(scanCost(DEFAULT_GRID, 1), { points: 49, checks: 49, usd: 0.0294, perKeywordUsd: 0.0294 }, "the plan's $0.029 a keyword for 7×7");
   assert.equal(scanCost(DEFAULT_GRID, 16).usd, 0.4704);
@@ -92,6 +92,8 @@ function fakeMaps({ failRow = null, down = false } = {}) {
       if (col >= 5) list.push({ type: "maps", rankGroup: 1, title: "Rival Detailing", domain: "rival.invalid", cid: "9" });
       if (!(row >= 5 && col <= 1)) list.push({ type: "maps", rankGroup: list.length + 1, title: "So Fresh Test Detailers", domain: "sofresh.invalid", cid: "42" });
       list.push({ type: "maps", rankGroup: list.length + 1, title: "Garage Guy", cid: "5" });
+      // Enough businesses to rank against: fewer than five is a thin answer, left out of the numbers.
+      while (list.length < 5) list.push({ type: "maps", rankGroup: list.length + 1, title: `Filler ${list.length}`, cid: `f${list.length}` });
       return { id: it.id, items: list, itemTypes: ["maps"], proof: {} };
     });
   };
@@ -133,19 +135,19 @@ function fakeMaps({ failRow = null, down = false } = {}) {
   const sc = store.scansOf("p")[0];
   assert.equal(sc.status, "done");
   assert.equal(sc.keyword, "auto detailing near me");
-  assert.deepEqual([sc.size, sc.spacingMiles, sc.zoom], [7, 1, 14]);
+  assert.deepEqual([sc.size, sc.spacingMiles, sc.zoom], [7, 1, 12]);
   assert.deepEqual(sc.center, HOME);
   assert.equal(maps.calls.length, 1, "49 points fit in one POST of 100");
   const req = maps.calls[0];
   assert.equal(req.length, 49);
-  assert.deepEqual(req[24], { id: "3:3", keyword: "auto detailing near me", locationCoordinate: "26.1421,-81.7948,14z", device: "desktop", depth: GRID_DEPTH });
+  assert.deepEqual(req[24], { id: "3:3", keyword: "auto detailing near me", locationCoordinate: "26.1421,-81.7948,12z", device: "desktop", depth: GRID_DEPTH });
   const { points, businesses } = store.scanPoints(sc.id);
   assert.equal(points.length, 49);
   const at = (row, col) => points.find((p) => p.row === row && p.col === col);
   assert.equal(at(3, 3).rank, 1, "the shop is #1 at its own door");
   assert.equal(at(3, 5).rank, 2, "the rival owns the east side: the shop is #2 there");
   assert.equal(at(5, 0).rank, null, "not found in the far south-west");
-  assert.deepEqual(at(3, 5).top, ["9", "42", "5"]);
+  assert.deepEqual(at(3, 5).top.slice(0, 3), ["9", "42", "5"]);
   assert.equal(businesses["9"].title, "Rival Detailing");
   assert.equal(bizKey({ cid: "7" }), "7");
   assert.equal(bizKey({ placeId: "ChIJ" }), "ChIJ");
@@ -273,7 +275,8 @@ function fakeMaps({ failRow = null, down = false } = {}) {
   assert.equal(gp.rank, 4);
   assert.equal(rankIn(gp.top, "E"), 5, "a competitor's rank is read right");
   assert.equal(rankIn(gp.top, "42"), gp.rank, "and agrees with the client's own");
-  assert.deepEqual(allMetrics([gp]).map((m) => m.key).sort(), ["42", "A", "E"], "an empty slot is not a business");
+  assert.match(String(gp.suspect), /thin answer/, "three businesses is a thin answer: kept, and left out of the numbers");
+  assert.deepEqual(allMetrics([{ ...gp, suspect: undefined }]).map((m) => m.key).sort(), ["42", "A", "E"], "an empty slot is not a business");
   ok("two starts at once buy one scan; a rank read from a scan is the rank Google gave, with gaps and repeats");
 }
 
@@ -353,7 +356,7 @@ function fakeMaps({ failRow = null, down = false } = {}) {
   await scanner.idle();
   const list = await call("GET", "/api/market/grid/scans?client=p");
   assert.equal(list.body.scans.length, 2);
-  assert.deepEqual(list.body.config, { size: 7, spacingMiles: 1, zoom: 14, weekly: ["auto detailing"], scheduled: [{ keyword: "auto detailing", cadence: "weekly" }] }, "an old weekly list reads as weekly");
+  assert.deepEqual(list.body.config, { size: 7, spacingMiles: 1, zoom: 12, weekly: ["auto detailing"], scheduled: [{ keyword: "auto detailing", cadence: "weekly" }] }, "an old weekly list reads as weekly");
   const newest = list.body.scans[0];
   assert.equal(newest.metrics.points, 49);
   assert.ok(newest.previousId && newest.change, "the change since the scan before");

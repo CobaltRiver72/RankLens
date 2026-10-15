@@ -117,7 +117,7 @@ function originOf(project, tracked, loc) {
 function requestItems(chunk, g, maps) {
   return chunk.map((c, n) => {
     // Local Finder takes 4z-18z, Maps 3z-21z.
-    const zoom = Math.max(maps === "finder" ? 4 : 3, Math.min(maps === "finder" ? 18 : 21, c.project.mapsSchedule?.zoom ?? DEFAULT_MAPS_ZOOM));
+    const zoom = Math.max(maps === "finder" ? 4 : 3, Math.min(maps === "finder" ? 18 : 21, (c.project.mapsSchedule?.zoom && c.project.mapsSchedule.zoom !== 14 ? c.project.mapsSchedule.zoom : DEFAULT_MAPS_ZOOM)));
     const where = c.pt
       ? { locationCoordinate: maps ? mapsCoordinate(c.pt, zoom) : organicCoordinate(c.pt) }
       : g.loc.locationCode != null

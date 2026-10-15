@@ -12,7 +12,7 @@
 // ---------------------------------------------------------------------------
 
 import { rosterKey } from "../rank/types.ts";
-import { normalizeGrid, scanCost, type GridConfig } from "./geometry.ts";
+import { normalizeGrid, savedGrid, scanCost, type GridConfig } from "./geometry.ts";
 
 export type GridCadence = "weekly" | "biweekly" | "monthly";
 export const GRID_CADENCES: readonly GridCadence[] = ["weekly", "biweekly", "monthly"];
@@ -104,5 +104,5 @@ export function gridMonthlyCost(
 /** The grid setting as the API returns it: size, spacing and zoom, every scheduled keyword with its cadence, and the weekly ones (the old field). */
 export function gridConfigOut(g: MapGridSetting | null | undefined): GridConfig & { weekly: string[]; scheduled: GridScheduled[] } {
   const list = gridSchedule(g);
-  return { ...normalizeGrid(g), weekly: list.filter((s) => s.cadence === "weekly").map((s) => s.keyword), scheduled: list };
+  return { ...savedGrid(g), weekly: list.filter((s) => s.cadence === "weekly").map((s) => s.keyword), scheduled: list };
 }

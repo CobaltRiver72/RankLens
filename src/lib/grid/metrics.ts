@@ -15,6 +15,15 @@
 import { NOT_FOUND_RANK } from "./geometry.ts";
 import { gridFamily } from "./import.ts";
 
+/**
+ * A point where Google Maps listed fewer businesses than this is a thin answer (2026-10-15, zoom 14: 1–3 businesses a point): the
+ * client read #1 where it was alone and "not found" where it wasn't. It is kept, marked like a failed point, and left out of every number.
+ */
+export const THIN_ANSWER_MIN = 5;
+export const thinReason = (n: number) => `only ${n} business${n === 1 ? "" : "es"} came back for this point (a thin answer: Google listed too few to rank)`;
+/** How many businesses a point's answer listed (`top` keeps one key per rank, "" for an empty rank). */
+export const businessesAt = (p: { top: readonly string[] }) => p.top.filter(Boolean).length;
+
 export interface ScanPoint {
   row: number;
   col: number;

@@ -151,7 +151,7 @@ const KW = (query, extra = {}) => ({ query, status: "active", location: "Naples,
   const w = withGridSchedule({ size: 5, weekly: ["old"] }, [{ keyword: "a", cadence: "weekly" }, { keyword: "b", cadence: "biweekly" }, { keyword: "c", cadence: "monthly" }]);
   assert.deepEqual(w, { size: 5, weekly: ["a"], scheduled: [{ keyword: "a", cadence: "weekly" }, { keyword: "b", cadence: "biweekly" }, { keyword: "c", cadence: "monthly" }] });
   assert.deepEqual(withGridSchedule({ weekly: ["old"] }, []), { weekly: [], scheduled: [] }, "an empty schedule clears the old list too");
-  assert.deepEqual(gridConfigOut({ weekly: ["a"] }), { size: 7, spacingMiles: 1, zoom: 14, weekly: ["a"], scheduled: [{ keyword: "a", cadence: "weekly" }] });
+  assert.deepEqual(gridConfigOut({ weekly: ["a"] }), { size: 7, spacingMiles: 1, zoom: 12, weekly: ["a"], scheduled: [{ keyword: "a", cadence: "weekly" }] });
   // Due.
   const now = Date.parse("2026-10-14T12:00:00Z");
   const S = (status, daysAgo) => ({ status, startedAt: now - daysAgo * DAY });
@@ -179,7 +179,7 @@ const KW = (query, extra = {}) => ({ query, status: "active", location: "Naples,
   const calls = [];
   const maps = async (items) => {
     calls.push(items);
-    return items.map((it) => ({ id: it.id, items: [{ type: "maps", rankGroup: 1, title: "Shop", domain: "shop.invalid", cid: "42" }], itemTypes: ["maps"], proof: {} }));
+    return items.map((it) => ({ id: it.id, items: [{ type: "maps", rankGroup: 1, title: "Shop", domain: "shop.invalid", cid: "42" }, ...[2, 3, 4, 5].map((n) => ({ type: "maps", rankGroup: n, title: `Rival ${n}`, domain: `r${n}.invalid`, cid: String(100 + n) }))], itemTypes: ["maps"], proof: {} })); // five businesses: fewer is a thin answer
   };
   const scanner = createGridScanner({ store, spend: { async reserve() { return { ok: true }; } }, maps, now: () => clock });
   const project = { id: "p", name: "Shop", client: "https://shop.invalid/", homePoint: { lat: 26.1421, lng: -81.7948, source: "gbp", confirmedAt: 1, cid: "42" }, mapGrid: { size: 5, weekly: ["weekly one"], scheduled: [{ keyword: "monthly one", cadence: "monthly" }] } };

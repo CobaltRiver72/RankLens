@@ -19,6 +19,7 @@
 // ---------------------------------------------------------------------------
 
 import crypto from "node:crypto";
+import { THIN_ANSWER_MIN, thinReason } from "../src/lib/grid/metrics.ts";
 import { STRAY_CHECKS } from "../src/lib/serp/strayChecks.ts";
 import { OWN_GRID_SOURCES, isImportedSource } from "../src/lib/grid/import.ts";
 import fs from "node:fs";
@@ -1085,7 +1086,14 @@ function createMarketStore(db, file) {
   }
   /** A scan's points and the names of the businesses in them. */
   function scanPoints(id) {
-    const points = prep("SELECT row, col, lat, lng, rank, top, suspect FROM grid_point WHERE scan_id = ? ORDER BY row, col").all(String(id)).map((r) => ({ row: r.row, col: r.col, lat: r.lat, lng: r.lng, rank: r.rank, top: r.top ? JSON.parse(r.top) : [], ...(r.suspect ? { suspect: r.suspect } : {}) }));
+    // A point scanned before the thin-answer rule (gridScanner: fewer than THIN_ANSWER_MIN businesses) reads as one too, so older scans
+    // count the same way. An imported scan's points carry no businesses (top is empty): never thin.
+    const points = prep("SELECT row, col, lat, lng, rank, top, suspect FROM grid_point WHERE scan_id = ? ORDER BY row, col").all(String(id)).map((r) => {
+      const top = r.top ? JSON.parse(r.top) : [];
+      const n = top.filter(Boolean).length;
+      const suspect = r.suspect || (top.length > 0 && n < THIN_ANSWER_MIN ? thinReason(n) : null);
+      return { row: r.row, col: r.col, lat: r.lat, lng: r.lng, rank: r.rank, top, ...(suspect ? { suspect } : {}) };
+    });
     const businesses = Object.fromEntries(prep("SELECT key, title, domain FROM grid_biz WHERE scan_id = ?").all(String(id)).map((r) => [r.key, { title: r.title, domain: r.domain }]));
     return { points, businesses };
   }

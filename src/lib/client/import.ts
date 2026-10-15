@@ -70,7 +70,7 @@ const KINDS: readonly BusinessKind[] = ["auto-detailing", "window-tint", "ppf", 
 /** Keyed by every field of the type, so a field added there and not here is a
  *  compile error rather than a silently refused column. */
 const BUSINESS_SHAPE: Record<keyof BusinessFacts, Shape> = {
-  legalName: "text", gmbName: "text", alternateNames: "texts", businessKind: { oneOf: KINDS },
+  legalName: "text", gmbName: "text", alternateNames: "texts", businessKind: { oneOf: KINDS }, gbpPrimaryCategory: "text", gbpAdditionalCategories: "texts",
   description: "text", disambiguatingDescription: "text", website: "text",
   streetAddress: "text", addressLine2: "text", addressLocality: "text", addressRegion: "text",
   postalCode: "text", addressCountry: "text",

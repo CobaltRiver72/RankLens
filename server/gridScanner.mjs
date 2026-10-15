@@ -15,8 +15,8 @@
 // ---------------------------------------------------------------------------
 
 import crypto from "node:crypto";
-import { GRID_DEPTH, gridPoints, normalizeGrid, pointCoordinate, scanCost } from "../src/lib/grid/geometry.ts";
-import { allMetrics, clientMetrics, deltaOf } from "../src/lib/grid/metrics.ts";
+import { GRID_DEPTH, gridPoints, normalizeGrid, pointCoordinate, savedGrid, scanCost } from "../src/lib/grid/geometry.ts";
+import { THIN_ANSWER_MIN, allMetrics, businessesAt, clientMetrics, deltaOf, thinReason } from "../src/lib/grid/metrics.ts";
 import { isOwnListing } from "../src/lib/gbp/compare.ts";
 import { confirmedHome } from "../src/lib/serp/point.ts";
 import { projectDomain } from "../src/lib/projectDomain.ts";
@@ -94,7 +94,7 @@ export function createGridScanner({ store, spend, maps, now = Date.now, log = co
 
   /** What a scan would be, and what it costs: nothing is called or spent. */
   function plan(project, keywords, overrides = {}) {
-    const cfg = normalizeGrid({ ...(project.mapGrid ?? {}), ...overrides });
+    const cfg = normalizeGrid({ ...savedGrid(project.mapGrid), ...overrides });
     const kws = [...new Set(keywords.map((k) => String(k).trim()).filter(Boolean))];
     const home = confirmedHome(project);
     const cost = scanCost(cfg, kws.length);
@@ -135,6 +135,9 @@ export function createGridScanner({ store, spend, maps, now = Date.now, log = co
         if (rank == null && isOwnListing(it, id)) rank = it.rankGroup;
       }
       point = { ...p, rank, top };
+      // Too few businesses to rank against (a thin answer): kept with what it listed, marked, and left out of every number.
+      const n = businessesAt(point);
+      if (n < THIN_ANSWER_MIN) point.suspect = thinReason(n);
     }
     store.addGridPoints(scan.id, [point], [...businesses.values()]);
     store.finishGridTask(scan.id, p.row, p.col);

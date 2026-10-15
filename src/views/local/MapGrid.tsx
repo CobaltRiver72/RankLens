@@ -26,7 +26,7 @@ import { TableFrame } from "@/components/ui/table-frame";
 import { Toolbar } from "@/components/ui/toolbar";
 import { PinMap, type PinMarker } from "@/components/PinMap";
 import { gridPlan, gridScan, gridScans, gridStart, type GridLeader, type GridPlan, type GridScanDetail, type GridScanRow } from "@/lib/grid/client";
-import { GRID_SIZES, gridSpanMiles, normalizeGrid, scanCost, spacingLabel, spacingOptions, type GridConfig } from "@/lib/grid/geometry";
+import { GRID_SIZES, gridSpanMiles, savedGrid, scanCost, spacingLabel, spacingOptions, type GridConfig } from "@/lib/grid/geometry";
 import { importLabel } from "@/lib/grid/import";
 import { GRID_CADENCES, GRID_CADENCE_LABEL, gridCadenceOf, gridMonthlyCost, gridSchedule, withGridSchedule, type GridCadence } from "@/lib/grid/schedule";
 import { BAND_COLOR, changeBetween, deltaOf, metricsOver, rankBand, rankIn, sameGrid, type GridMetrics, type ScanPoint } from "@/lib/grid/metrics";
@@ -293,7 +293,7 @@ export function MapGrid() {
   const [tick, setTick] = React.useState(0);
 
   const home = project ? confirmedHome(project) : null;
-  const cfg: GridConfig = normalizeGrid(project?.mapGrid);
+  const cfg: GridConfig = savedGrid(project?.mapGrid);
   const scheduled = gridSchedule(project?.mapGrid);
   const kws = React.useMemo(() => [...(tracked ?? [])].sort((a, b) => (a.tier === "money" ? 0 : 1) - (b.tier === "money" ? 0 : 1) || a.query.localeCompare(b.query)), [tracked]);
   React.useEffect(() => {
@@ -405,7 +405,7 @@ export function MapGrid() {
       const where = whereFromShop(p.row, p.col, detail?.scan.size ?? cfg.size, detail?.scan.spacingMiles ?? cfg.spacingMiles);
       const first = p.top[0] ? detail?.businesses[p.top[0]]?.title ?? null : null;
       const label = p.suspect
-        ? `This point's check failed: ${p.suspect} · ${where}`
+        ? `Left out of the numbers: ${p.suspect} · ${where}`
         : `${r == null ? "Not in the top 20 from here" : `#${r} from here`} · ${where}${first ? ` · #1 here: ${p.rank === 1 && !key ? "you" : first}` : ""}`;
       return { id: `${p.row}:${p.col}`, lat: p.lat, lng: p.lng, kind: "dot" as const, text, color, size: dotSize(detail?.scan.size ?? cfg.size), ring: p.row === mid0 && p.col === mid0, label };
     });
@@ -639,7 +639,18 @@ export function MapGrid() {
       ) : (
         <>
           {detail.scan.status === "running" && <Note tone="info">Showing the {detail.points.length} point{detail.points.length === 1 ? "" : "s"} answered so far. The numbers and the dots change as the rest come in.</Note>}
-          {detail.scan.status === "partial" && <Note tone="warning">{detail.scan.error}. Those points are marked “!” and left out of the numbers.</Note>}
+          {(() => {
+            // Every point left out: a failed check, or a thin answer (too few businesses to rank against, counted when the scan is read).
+            const out = detail.points.filter((p) => p.suspect);
+            if (!out.length) return null;
+            const thin = out.filter((p) => /thin answer/.test(String(p.suspect))).length;
+            return (
+              <Note tone="warning">
+                {out.length} of {detail.points.length} points had no usable answer{thin ? ` (${thin} of them a thin answer: Google listed too few businesses to rank against)` : ""}. Those points are marked “!” and left out of the numbers.
+                {thin > detail.points.length / 4 ? " This scan was made too zoomed in to trust: scan again." : ""}
+              </Note>
+            );
+          })()}
           <Section
             title="Your rank around the shop"
             description={`${showKey ? `${nameOf(showKey)}: where they rank, and where they beat you` : "Your rank at each point"} · scanned ${fmtDate(detail.scan.startedAt)}${changes ? ` · change since ${fmtDate(cmpDetail!.scan.startedAt)}` : ""}`}
@@ -696,7 +707,7 @@ export function MapGrid() {
                 <>
                   <div className="text-xs text-muted-foreground">{offset(pickedPoint)}</div>
                   {pickedPoint.suspect ? (
-                    <p>This point's check failed ({pickedPoint.suspect}); it is left out of the numbers.</p>
+                    <p>Left out of the numbers: {pickedPoint.suspect}.</p>
                   ) : imported ? (
                     <p>{pickedPoint.rank == null ? "You were not found here (not in the top 20)." : `You were #${pickedPoint.rank} here.`} The tool did not give the other businesses at each point.</p>
                   ) : (

@@ -1,0 +1,72 @@
+// ---------------------------------------------------------------------------
+// The client's own Google listing, as the daily Google Maps checks already read it (free: no new call). Each business in a Maps
+// check carries its Google category and its opening hours, so the Client page can fill both from it instead of typing them.
+//
+// The client's own row is found the way every Maps read finds it (rank/mapsPosition.ts: the confirmed listing id, the website, or
+// the Business Profile name). The categories every business in those checks shows are offered as suggestions.
+//
+// Pure: the app and the tests load it.
+// ---------------------------------------------------------------------------
+
+import { mapsPositionOf } from "../market/competitorsView.ts";
+import { WEEKDAYS, type DayHours, type Weekday } from "./types.ts";
+
+/** One business in a Maps check, as stored (only what this reads). */
+export interface ListingItem {
+  type: string;
+  rankGroup?: number;
+  domain?: string;
+  title?: string;
+  cid?: string;
+  category?: string | null;
+  /** DataForSEO's hours: { mon: [[openMinute, closeMinute], …], … }; an empty day is closed. */
+  workHours?: Record<string, number[][]> | null;
+}
+
+export interface OwnListing {
+  title: string | null;
+  category: string | null;
+  hours: DayHours[] | null;
+  /** When the check it came from ran. */
+  checkedAt: number;
+}
+
+const DAY_KEYS: Record<Weekday, string> = { Monday: "mon", Tuesday: "tue", Wednesday: "wed", Thursday: "thu", Friday: "fri", Saturday: "sat", Sunday: "sun" };
+const hhmm = (m: number) => `${String(Math.floor((m % 1440) / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+
+/** DataForSEO's work hours as the Client page's rows: one per day (its first shift), a day with none is Closed. Null when unreadable. */
+export function hoursFromListing(w: ListingItem["workHours"]): DayHours[] | null {
+  if (!w || typeof w !== "object") return null;
+  const known = Object.keys(DAY_KEYS).some((d) => Array.isArray(w[DAY_KEYS[d as Weekday]]));
+  if (!known) return null;
+  return WEEKDAYS.map((day) => {
+    const shifts = Array.isArray(w[DAY_KEYS[day]]) ? w[DAY_KEYS[day]] : [];
+    const first = shifts.find((s) => Array.isArray(s) && s.length >= 2 && Number.isFinite(s[0]) && Number.isFinite(s[1]));
+    return first ? { day, opens: hhmm(first[0]), closes: hhmm(first[1]) } : { day, closed: true };
+  });
+}
+
+/**
+ * The client's own listing in the newest Maps checks (newest first), or null when it is in none of them.
+ * `identity`: the client's domain, its names and its confirmed listing id (rank/mapsPosition.ts mapsIdentity).
+ */
+export function ownListingOf(
+  checks: readonly { checkedAt: number; items: readonly ListingItem[] }[],
+  identity: { domain: string; names: readonly string[]; cid: string | null },
+): OwnListing | null {
+  for (const c of [...checks].sort((a, b) => b.checkedAt - a.checkedAt)) {
+    const pos = mapsPositionOf(c.items as never, identity.domain, identity.names, "maps", identity.cid);
+    if (pos == null) continue;
+    const it = c.items.find((x) => x.type === "maps" && x.rankGroup === pos);
+    if (!it) continue;
+    return { title: it.title ?? null, category: it.category ?? null, hours: hoursFromListing(it.workHours), checkedAt: c.checkedAt };
+  }
+  return null;
+}
+
+/** Every Google category the businesses in these checks show, most common first: suggestions for the client's own. */
+export function categoriesSeen(checks: readonly { items: readonly ListingItem[] }[]): string[] {
+  const n = new Map<string, number>();
+  for (const c of checks) for (const it of c.items) if (it.type === "maps" && it.category) n.set(it.category, (n.get(it.category) ?? 0) + 1);
+  return [...n.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([k]) => k);
+}

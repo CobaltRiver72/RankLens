@@ -29,6 +29,10 @@ import { ScrollView } from "@/components/ViewContainer";
 import { EmptyState } from "@/components/EmptyState";
 import { DataTable, type ColumnMetaRL } from "@/components/DataTable";
 import { Button } from "@/components/ui/button";
+import { latestMapsChecks } from "@/lib/market/client";
+import { mapsIdentity } from "@/lib/rank/mapsPosition";
+import { categoriesSeen, ownListingOf, type ListingItem, type OwnListing } from "@/lib/client/ownListing";
+import { fmtDate } from "@/lib/ui/format";
 import { Card } from "@/components/ui/card";
 import { Chip } from "@/components/ui/chip";
 import { ConfirmCost } from "@/components/ui/confirm-cost";
@@ -111,6 +115,7 @@ interface Draft {
 export function Client() {
   const { projectId, registerNavGuard } = useAppState();
   const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
+  const listing = useOwnListing(project);
   const profiles =
     useLiveQuery(
       () => (projectId ? db.profileEntry.where("projectId").equals(projectId).toArray() : []),
@@ -376,7 +381,7 @@ export function Client() {
         <div className="space-y-6">
           <StartDate project={project} />
           <MatchedDomain project={project} />
-          <BusinessForm key={formKey} b={current.business} onPatch={editBusiness} matchedDomain={projectDomain(project)} />
+          <BusinessForm key={formKey} b={current.business} onPatch={editBusiness} matchedDomain={projectDomain(project)} listing={listing} />
           {bar}
         </div>
       )}
@@ -863,7 +868,7 @@ function TextField({
   );
 }
 
-function BusinessForm({ b, onPatch, matchedDomain }: { b: BusinessFacts; onPatch: (p: Partial<BusinessFacts>) => void; matchedDomain?: string }) {
+function BusinessForm({ b, onPatch, matchedDomain, listing }: { b: BusinessFacts; onPatch: (p: Partial<BusinessFacts>) => void; matchedDomain?: string; listing: ListingRead }) {
   const typed = normalizeDomain(b.website);
   return (
     <>
@@ -883,6 +888,7 @@ function BusinessForm({ b, onPatch, matchedDomain }: { b: BusinessFacts; onPatch
               ))}
             </Select>
           </Field>
+          <GbpCategories b={b} onPatch={onPatch} listing={listing} />
           <TextField
             label="Website"
             value={b.website}
@@ -963,13 +969,13 @@ function BusinessForm({ b, onPatch, matchedDomain }: { b: BusinessFacts; onPatch
       </FormCard>
 
       <FormCard title="Opening hours">
-        <HoursEditor b={b} onPatch={onPatch} />
+        <HoursEditor b={b} onPatch={onPatch} listing={listing} />
       </FormCard>
     </>
   );
 }
 
-function HoursEditor({ b, onPatch }: { b: BusinessFacts; onPatch: (p: Partial<BusinessFacts>) => void }) {
+function HoursEditor({ b, onPatch, listing }: { b: BusinessFacts; onPatch: (p: Partial<BusinessFacts>) => void; listing: ListingRead }) {
   // An array, whatever the record holds: a records file once stored a string
   // here, and `.map` on it took the whole Client tab down — the only place the
   // hours can be fixed. The first edit replaces the junk with a real list.
@@ -982,8 +988,32 @@ function HoursEditor({ b, onPatch }: { b: BusinessFacts; onPatch: (p: Partial<Bu
   function set(day: (typeof WEEKDAYS)[number], patch: Partial<{ opens: string; closes: string; closed: boolean }>) {
     onPatch({ hours: setDayHours(hours, day, patch) });
   }
+  // The first open day with both times: "Apply to all days" copies its hours to every day not marked Closed, so a shop open the same
+  // hours all week is one row and a tick on the days it closes.
+  const source = WEEKDAYS.map((d) => ({ d, h: firstOf(d) })).find((x) => x.h && !x.h.closed && x.h.opens && x.h.closes);
+  const others = source ? WEEKDAYS.filter((d) => d !== source.d && !firstOf(d)?.closed) : [];
+  function applyToAll() {
+    if (!source?.h) return;
+    let next = hours;
+    for (const d of others) next = setDayHours(next, d, { opens: source.h.opens, closes: source.h.closes, closed: false });
+    onPatch({ hours: next });
+  }
   return (
     <div className="space-y-3">
+      {listing.own?.hours && (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <Button type="button" size="sm" variant="outline" onClick={() => onPatch({ hours: listing.own!.hours! })}>
+            Fill from your Google listing
+          </Button>
+          <span>The hours Google shows for {listing.own.title ?? "this business"} (read by the Google Maps check of {fmtDate(listing.own.checkedAt)}). Check them, then Save.</span>
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+        <Button type="button" size="sm" variant="outline" disabled={!source || !others.length} onClick={applyToAll}>
+          {source ? `Apply ${source.d}'s hours to all days` : "Apply to all days"}
+        </Button>
+        <span>{source ? `Copies ${fmtHours(source.h!.opens)}–${fmtHours(source.h!.closes)} to every day not ticked Closed. Tick Closed first on the days the shop is shut.` : "Set one day's hours first, then copy them to the rest."}</span>
+      </div>
       {WEEKDAYS.map((d) => {
         const h = firstOf(d);
         const more = moreOf(d);
@@ -1460,6 +1490,111 @@ function ProfilesTab({ projectId, entries }: { projectId: string; entries: Profi
           </DialogFooter>
         </DialogContent>
       </Dialog>
+    </div>
+  );
+}
+
+/** "09:00" → "9:00 AM": the hours as people say them. */
+function fmtHours(t: string | undefined): string {
+  const m = /^(\d{1,2}):(\d{2})/.exec(t ?? "");
+  if (!m) return t ?? "";
+  const h = Number(m[1]);
+  return `${((h + 11) % 12) + 1}:${m[2]} ${h < 12 ? "AM" : "PM"}`;
+}
+
+/** The client's own Google listing from the daily Google Maps checks (free), and every category those checks show. */
+interface ListingRead {
+  own: OwnListing | null;
+  suggestions: string[];
+}
+
+function useOwnListing(project: { id: string; name?: string; client?: string; business?: BusinessFacts | null; homePoint?: { cid?: string | null; confirmedAt?: number | null } | null } | undefined): ListingRead {
+  const [read, setRead] = React.useState<ListingRead>({ own: null, suggestions: [] });
+  const id = project?.id;
+  const identityKey = project ? JSON.stringify(mapsIdentity(project as never, projectDomain(project as never))) : "";
+  React.useEffect(() => {
+    if (!id || !project) return;
+    let live = true;
+    latestMapsChecks(id, 40).then(
+      (checks) => {
+        if (!live) return;
+        const cs = checks.map((c) => ({ checkedAt: c.checkedAt, items: c.items as unknown as ListingItem[] }));
+        setRead({ own: ownListingOf(cs, mapsIdentity(project as never, projectDomain(project as never))), suggestions: categoriesSeen(cs) });
+      },
+      () => live && setRead({ own: null, suggestions: [] }),
+    );
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, identityKey]);
+  return read;
+}
+
+/**
+ * The Google Business Profile's categories, as Google words them: the primary one (filled from the client's own listing in the
+ * Google Maps checks when RankLens has seen it) and the additional ones, typed with the categories nearby businesses use as suggestions.
+ */
+function GbpCategories({ b, onPatch, listing }: { b: BusinessFacts; onPatch: (p: Partial<BusinessFacts>) => void; listing: ListingRead }) {
+  const [adding, setAdding] = React.useState("");
+  const extra = b.gbpAdditionalCategories ?? [];
+  const seen = listing.own?.category;
+  const listId = "gbp-category-suggestions";
+  function add(v: string) {
+    const t = v.trim();
+    if (!t || extra.some((x) => x.toLowerCase() === t.toLowerCase()) || t.toLowerCase() === (b.gbpPrimaryCategory ?? "").toLowerCase()) return setAdding("");
+    onPatch({ gbpAdditionalCategories: [...extra, t] });
+    setAdding("");
+  }
+  return (
+    <div className="space-y-3 sm:col-span-2">
+      <datalist id={listId}>
+        {listing.suggestions.map((c) => (
+          <option key={c} value={c} />
+        ))}
+      </datalist>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="Business Profile primary category" help="Exactly as Google shows it on the profile, e.g. “Car detailing service”.">
+          <Input list={listId} value={b.gbpPrimaryCategory ?? ""} onChange={(e) => onPatch({ gbpPrimaryCategory: e.target.value || undefined })} placeholder="Car detailing service" />
+        </Field>
+        <Field label="Additional categories" help="Press Enter after each one.">
+          <Input
+            list={listId}
+            value={adding}
+            onChange={(e) => setAdding(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                add(adding);
+              }
+            }}
+            onBlur={() => adding && add(adding)}
+            placeholder="Auto window tinting service"
+          />
+        </Field>
+      </div>
+      {extra.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {extra.map((c) => (
+            <span key={c} className="inline-flex items-center gap-1 rounded-full border bg-muted/40 px-2 py-0.5 text-xs">
+              {c}
+              <button type="button" aria-label={`Remove ${c}`} className="text-muted-foreground hover:text-foreground" onClick={() => onPatch({ gbpAdditionalCategories: extra.filter((x) => x !== c) })}>
+                ×
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+      {seen && seen !== b.gbpPrimaryCategory && (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <span>
+            Google shows <span className="font-medium text-foreground">{seen}</span> as {listing.own?.title ?? "this business"}'s category (Google Maps check of {fmtDate(listing.own!.checkedAt)}).
+          </span>
+          <Button type="button" size="sm" variant="outline" onClick={() => onPatch({ gbpPrimaryCategory: seen })}>
+            Use it
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

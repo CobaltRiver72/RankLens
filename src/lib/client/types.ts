@@ -76,6 +76,10 @@ export interface BusinessFacts {
   gmbName?: string;
   alternateNames?: string[];
   businessKind?: BusinessKind;
+  /** The Google Business Profile's primary category, exactly as Google words it ("Car detailing service"). */
+  gbpPrimaryCategory?: string;
+  /** Its additional categories, as Google words them. */
+  gbpAdditionalCategories?: string[];
   description?: string;
   /**
    * The sentence that separates this business from every other one with a

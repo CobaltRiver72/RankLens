@@ -10,7 +10,7 @@ import { aiCost, trackingForTier } from "../ai/cost.ts";
 import { keywordCost, keywordsOn } from "../ai/keywords.ts";
 import { generatePrompts } from "../ai/prompts.ts";
 import type { AiPrompt, AiTracking } from "../ai/types.ts";
-import { DEFAULT_GRID, normalizeGrid, scanCost } from "../grid/geometry.ts";
+import { DEFAULT_GRID, savedGrid, scanCost } from "../grid/geometry.ts";
 import { GRID_CADENCE_LABEL, gridSchedule, type MapGridSetting } from "../grid/schedule.ts";
 import { DEFAULT_RANK_SCHEDULE, CADENCE_LABEL, monthlyCost, type RankSchedule } from "../rank/schedule.ts";
 import { mapsMonthlyCost, normalizeMapsSchedule, type MapsSchedule } from "../rank/mapsSchedule.ts";
@@ -108,7 +108,7 @@ export function coverageRows(i: CoverageInputs): CoverageRow[] {
   // --- grid ---
   const money = active.filter((k) => k.tier === "money");
   const gridKeywords = (money.length ? money : active).slice(0, MAX_GRID_KEYWORDS).length;
-  const gridCfg = normalizeGrid({ ...DEFAULT_GRID, ...(i.project.mapGrid ?? {}) });
+  const gridCfg = savedGrid({ ...DEFAULT_GRID, ...(i.project.mapGrid ?? {}) });
   const gridMonthly = usd2(scanCost(gridCfg, gridKeywords).usd * (52 / 12));
   const gridOn = gridList.length > 0;
   // "weekly", or "weekly, every 2 weeks" when the keywords differ.

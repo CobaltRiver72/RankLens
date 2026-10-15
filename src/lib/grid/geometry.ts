@@ -10,7 +10,7 @@
 // ---------------------------------------------------------------------------
 
 import { validPoint, type LatLng } from "../serp/point.ts";
-import { mapsCoordinate } from "../serp/point.ts";
+import { DEFAULT_MAPS_ZOOM, OLD_DEFAULT_MAPS_ZOOM, mapsCoordinate } from "../serp/point.ts";
 import { gridScanCost } from "../dataforseo/prices.ts";
 
 export const GRID_SIZES = [3, 5, 7, 9, 11, 13, 15] as const;
@@ -20,11 +20,11 @@ export interface GridConfig {
   size: GridSize;
   /** Miles between neighbouring points. */
   spacingMiles: number;
-  /** Google Maps zoom for each point (3–21; 14 = the neighbourhood). */
+  /** Google Maps zoom for each point (3–21; default 12: see serp/point.ts DEFAULT_MAPS_ZOOM). */
   zoom: number;
 }
 
-export const DEFAULT_GRID: GridConfig = { size: 7, spacingMiles: 1, zoom: 14 };
+export const DEFAULT_GRID: GridConfig = { size: 7, spacingMiles: 1, zoom: DEFAULT_MAPS_ZOOM };
 /** Results read per point: rank 21 and beyond is "not found" (billed per 100, so 20 costs the same as 100). */
 export const GRID_DEPTH = 20;
 /** A business not found counts as this rank in the "average total rank". */
@@ -90,6 +90,15 @@ export function gridPoints(center: LatLng, cfg: GridConfig): GridPointPos[] {
 }
 
 /** The point the Maps request is sent with for one grid point ("lat,lng,14z"). */
+/**
+ * A client's SAVED grid settings (project.mapGrid), made safe. A saved zoom of 14 is the old default, written by every save before
+ * 2026-10-15 (no screen sets the zoom), so it reads as the new default. A scan keeps the zoom it was made with (normalizeGrid).
+ */
+export function savedGrid(g: Partial<GridConfig> | null | undefined): GridConfig {
+  const { zoom, ...rest } = g ?? {};
+  return normalizeGrid(zoom === OLD_DEFAULT_MAPS_ZOOM ? rest : { ...rest, ...(zoom != null ? { zoom } : {}) });
+}
+
 export const pointCoordinate = (p: LatLng, cfg: GridConfig) => mapsCoordinate(p, normalizeGrid(cfg).zoom);
 
 /** How many Maps checks a scan of `keywords` keywords makes, and what it costs (standard queue). */

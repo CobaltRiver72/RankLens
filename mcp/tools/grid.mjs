@@ -7,7 +7,7 @@
 //                       every 2 weeks or monthly (OFF by default; the old `weekly` list still works).
 // A scan takes a few minutes (DataForSEO's standard queue): start it, then read it back with grid_results.
 import { z } from "zod";
-import { GRID_SIZES, MAX_SPACING, MIN_SPACING, normalizeGrid, scanCost } from "../../src/lib/grid/geometry.ts";
+import { GRID_SIZES, MAX_SPACING, MIN_SPACING, normalizeGrid, savedGrid, scanCost } from "../../src/lib/grid/geometry.ts";
 import { GRID_IMPORT_SOURCES, importLabel, isImportedSource } from "../../src/lib/grid/import.ts";
 import { GRID_CADENCE_LABEL, gridMonthlyCost, gridSchedule, withGridSchedule } from "../../src/lib/grid/schedule.ts";
 import { rankIn } from "../../src/lib/grid/metrics.ts";
@@ -43,7 +43,7 @@ export function registerGridTools(server) {
         keywords: z.array(z.string().min(1)).min(1).max(20),
         size: SIZE.optional().describe("Points per side: 3, 5, 7, 9, 11, 13 or 15. Default: the client's grid, else 7. A 15×15 is 225 checks, about $0.135 a keyword."),
         spacing: z.number().min(MIN_SPACING).max(MAX_SPACING).optional().describe("Miles between neighbouring points: 0.1, 0.25, 0.5, then 1 to 10. Default: the client's grid, else 1."),
-        zoom: z.number().int().min(3).max(21).optional().describe("Maps zoom per point. Default 14."),
+        zoom: z.number().int().min(3).max(21).optional().describe("Maps zoom per point. Default 12 (at 14 Google lists only the few businesses in a small window, so ranks read wrong)."),
         confirm: z.boolean().optional().describe("Must be true to start the scans: they cost money."),
         dryRun: DRY_RUN,
       },
@@ -252,7 +252,7 @@ export function registerGridTools(server) {
       const p0 = await resolveProject(project);
       const { tables } = await readTables(["project", "trackedKeyword"]);
       const p = (tables.project || []).find((x) => x.id === p0.id) ?? p0;
-      const cfg = normalizeGrid({ ...(p.mapGrid ?? {}), ...(size ? { size } : {}), ...(spacing ? { spacingMiles: spacing } : {}), ...(zoom ? { zoom } : {}) });
+      const cfg = normalizeGrid({ ...savedGrid(p.mapGrid), ...(size ? { size } : {}), ...(spacing ? { spacingMiles: spacing } : {}), ...(zoom ? { zoom } : {}) });
       const roster = (tables.trackedKeyword || []).filter((k) => k.projectId === p.id && k.status === "active").map((k) => rosterKey(k.query));
       const before = gridSchedule(p.mapGrid);
       let next = before;
@@ -271,7 +271,7 @@ export function registerGridTools(server) {
       const per = scanCost(cfg, 1).perKeywordUsd;
       const month = gridMonthlyCost(cfg, next).usd;
       // Anything that raises what the scheduled scans cost needs confirm: a keyword that is new, more often, or a bigger grid for the keywords already on.
-      const oldMonth = gridMonthlyCost(normalizeGrid(p.mapGrid), before).usd;
+      const oldMonth = gridMonthlyCost(savedGrid(p.mapGrid), before).usd;
       const added = next.filter((x) => !before.some((b) => rosterKey(b.keyword) === rosterKey(x.keyword)));
       const spendsMore = month > oldMonth + 1e-9 || added.length > 0;
       const listOut = next.map((x) => ({ keyword: x.keyword, cadence: x.cadence, howOften: GRID_CADENCE_LABEL[x.cadence].toLowerCase() }));
