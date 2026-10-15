@@ -495,6 +495,14 @@ const CHECK_FEATURE: Record<string, string> = { organic: "google-check", maps: "
 const CHECK_NAME: Record<string, string> = { organic: "SERP check", maps: "Google Maps rank check", finder: "More businesses rank check" };
 
 /**
+ * A run bought this kind of check. A SERP check started in the app (Check now, Check again, Check deeper) opens its run with no feature
+ * (the companion's job names only the button): it is a SERP check run by its action. Without this the run was listed a second time,
+ * as "Paid: Check deeper: 1 keyword", beside the check it bought.
+ */
+const APP_SERP_ACTION = /^(Check now|Check again|Check deeper|Check these again|Check all again)\b/;
+const runIsFeature = (r: SpendRunIn, feature: string) => r.feature === feature || (!r.feature && feature === "google-check" && APP_SERP_ACTION.test(r.action ?? r.label ?? ""));
+
+/**
  * One entry per pass of checks (the same hand, the same kind, each within 30 minutes of the next): "SERP check: 18 keywords". The cost is
  * the spend run(s) that bought it, matched by what was bought and when; those runs are returned in `used` so Spend does not list them again.
  */
@@ -519,7 +527,7 @@ export function entriesFromChecks(checks: readonly CheckIn[], runs: readonly Spe
       const keywords = [...new Set(list.map((c) => c.keyword))];
       const places = [...new Set(list.map((c) => c.location).filter(Boolean))];
       const feature = CHECK_FEATURE[kind];
-      const matched = runs.filter((r) => r.feature === feature && whoOfSpend(r.source) === who && r.startedAt >= first.checkedAt - 10 * 60_000 && r.startedAt <= last.checkedAt + 10 * 60_000 && !used.has(r.id));
+      const matched = runs.filter((r) => runIsFeature(r, feature) && whoOfSpend(r.source) === who && r.startedAt >= first.checkedAt - 10 * 60_000 && r.startedAt <= last.checkedAt + 10 * 60_000 && !used.has(r.id));
       let cost: ChangeCost | undefined;
       if (matched.length) {
         for (const r of matched) used.add(r.id);

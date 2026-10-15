@@ -335,6 +335,18 @@ ok("a burst of like changes by one hand is one entry with a count");
 // spend entry rules on their own
 assert.equal(entriesFromSpend([{ id: "x", startedAt: 1, feature: "volumes", source: "schedule", label: "", charged: 0.01 }])[0].title, "Paid: Keyword volumes");
 assert.equal(entriesFromChecks([], []).entries.length, 0);
+{
+  // A SERP check started in the app opens its spend run with no feature, only the button (Check deeper): it is that check's cost, not a
+  // second "Paid: Check deeper" entry (NVS, 15 Oct 2026).
+  const check = { id: "c1", keyword: "window tint", location: "Wilmington", kind: "organic", source: "manual", checkedAt: 1_000_000 };
+  const run = { id: "r1", startedAt: 1_000_200, feature: "", action: "Check deeper", source: "person", label: "Check deeper: 1 keyword, Wilmington", charged: 0.003, balanceBefore: 46.62254, balanceAfter: 46.61954 };
+  const { entries, used } = entriesFromChecks([check], [run]);
+  assert.equal(entries[0].cost?.usd, 0.003, "the check carries the run's cost");
+  assert.ok(used.has("r1"));
+  assert.equal(entriesFromSpend([run], { used }).length, 0, "and the run is not listed again");
+  const other = { ...run, id: "r2", action: "Volumes", label: "Volumes: 3 keywords" };
+  assert.equal(entriesFromChecks([check], [other]).entries[0].cost, undefined, "a featureless run of another button is not taken");
+}
 
 // --- filters and paging ------------------------------------------------------------------------------------------------------------------
 const all = log1;

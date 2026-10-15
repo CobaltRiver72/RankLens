@@ -206,7 +206,8 @@ export function ChangeLog({ projectId, onOpenChart }: { projectId: string; onOpe
       {
         id: "chart",
         header: "",
-        size: COL_W.narrow,
+        // The button and the cell's padding are wider than `narrow` (72): it showed "Chart…".
+        size: COL_W.number,
         enableSorting: false,
         meta: { exportSkip: true } satisfies ColumnMetaRL,
         cell: ({ row }) => (
