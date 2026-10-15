@@ -13,12 +13,27 @@ const FIXTURE = JSON.parse(fs.readFileSync(path.join(path.dirname(new URL(import
 const FLEET = { asOf: FIXTURE.asOf, clients: [{ client: { id: "sfsc", name: "SFSC" }, markets: FIXTURE.markets.length, won: 1, lost: 4, coverage: { measured: 1, partial: 2, off: 2 }, services: [] }] };
 const project = { id: "sfsc", name: "SFSC", domain: "sfsc.example" };
 
+const row = (name, domain, seen, extra = {}) => ({ entityId: domain ?? name, name, domain, cid: null, domains: domain ? [domain] : [], score: 80, places: { google: { seen, of: 4 }, pack: null, maps: { seen: 1, of: 2 }, grid: null, ai: null }, main: null, ahead: { seen: 0, of: 0 }, keywords: [], national: false, chosen: false, seldom: false, gone: false, reasons: "In Google's top 10 for 3 of 4 Window Tinting keywords", ...extra });
+const RECOMMEND = {
+  asOf: FIXTURE.asOf,
+  client: { id: "sfsc", name: "SFSC" },
+  services: [
+    { service: null, label: "All services", keywords: 6, main: [], measured: { google: 6, pack: 0, maps: 2, grid: 0, ai: 0 }, recommended: [row("Rival", "rival.example", 3)], alsoSeen: [], chosenNotRecurring: [], cutScore: 80, notes: [] },
+    { service: "Window Tinting", label: "Window Tinting", keywords: 4, main: ["window tinting wilmington nc"], measured: { google: 4, pack: 0, maps: 2, grid: 0, ai: 0 }, recommended: [row("Rival", "rival.example", 3), row("Maps Only", null, 0)], alsoSeen: [row("Seen Once", "once.example", 1)], chosenNotRecurring: [], cutScore: 80, notes: [] },
+  ],
+};
 const asked = [];
 setTransport(async (pathAndQuery, init = {}) => {
   asked.push({ path: pathAndQuery, method: init.method ?? "GET" });
   if (pathAndQuery.startsWith("/__vault/meta")) return Response.json({ mtimeMs: 1 });
   if (pathAndQuery.startsWith("/__vault/tables")) return Response.json({ mtimeMs: 1, tables: { project: [project] } });
   if (pathAndQuery.startsWith("/api/market/overview")) return Response.json({ ok: true, ...FIXTURE });
+  if (pathAndQuery.startsWith("/api/market/recommend")) {
+    const svc = new URL(pathAndQuery, "http://x").searchParams.get("service");
+    if (!svc) return Response.json({ ok: true, ...RECOMMEND });
+    const one = RECOMMEND.services.find((x) => x.service && x.service.toLowerCase() === svc.toLowerCase());
+    return one ? Response.json({ ok: true, asOf: RECOMMEND.asOf, client: RECOMMEND.client, services: [one] }) : Response.json({ ok: false, code: "no-such-service", message: `No service "${svc}": the services are Window Tinting.` }, { status: 404 });
+  }
   if (pathAndQuery.startsWith("/api/market/fleet")) return Response.json({ ok: true, ...FLEET });
   return Response.json({ ok: false, code: "not-found" }, { status: 404 });
 });
@@ -31,7 +46,7 @@ const call = async (name, args) => {
 };
 
 {
-  assert.deepEqual([...tools.keys()].sort(), ["competitor_map", "market_fleet", "market_overview"]);
+  assert.deepEqual([...tools.keys()].sort(), ["competitor_map", "market_fleet", "market_overview", "recommend_competitors"]);
   for (const [name, t] of tools) {
     const shape = t.def.inputSchema ?? {};
     assert.ok(!("dryRun" in shape) && !("confirm" in shape), `${name} is read-only: nothing to confirm`);
@@ -69,6 +84,27 @@ const call = async (name, args) => {
   assert.deepEqual(none.body.markets, []);
   assert.match(none.body.note, /No market "nothing\|nowhere"/);
   ok("sections trim the answer; market narrows to one market's row, causes, moves and timeline; an unknown market says which exist");
+}
+
+{
+  // recommend_competitors: every service with its reasons; one service; a place; an unknown service says which exist. Read-only.
+  const all = await call("recommend_competitors", { project: "sfsc" });
+  assert.equal(all.error, false);
+  assert.deepEqual(all.body.services.map((x) => x.service), ["All services", "Window Tinting"]);
+  assert.match(all.body.services[1].recommended[0].reasons, /Google's top 10 for 3 of 4/);
+  assert.equal(all.body.services[1].alsoSeen.length, 1);
+  const one = await call("recommend_competitors", { project: "sfsc", service: "window tinting" });
+  assert.deepEqual(one.body.services.map((x) => x.service), ["Window Tinting"]);
+  const maps = await call("recommend_competitors", { project: "sfsc", service: "Window Tinting", place: "maps" });
+  assert.equal(maps.body.place, "maps");
+  assert.equal(maps.body.services[0].recommended.length, 2, "both are in Google Maps' top 10 on a keyword");
+  const grid = await call("recommend_competitors", { project: "sfsc", service: "Window Tinting", place: "grid" });
+  assert.equal(grid.body.services[0].recommended.length, 0, "nobody was seen on a map grid");
+  const none = await call("recommend_competitors", { project: "sfsc", service: "Boat detailing" });
+  assert.equal(none.error, false);
+  assert.match(none.body.note, /No service "Boat detailing"/);
+  assert.ok(!asked.some((a) => a.method !== "GET"), "only reads");
+  ok("recommend_competitors: per service, one service, a place, an unknown service");
 }
 
 {

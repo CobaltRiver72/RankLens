@@ -4,12 +4,15 @@
 //                     the ranked next moves; the timelines. The same shape as the app's Market page and LinkMap's /api/v1 read.
 //   competitor_map    READ. Competitors by service: each competitor's footprint over service × place (Google results, map pack, grid, AI questions,
 //                     AI keyword, AI Overview), where it beats the client, its chips and the threat that sorts the list, why it wins.
+//   recommend_competitors  READ. Per service (or all): the businesses that KEEP showing up across the service's keywords in Google, the 3-pack, Maps,
+//                     the map grid and AI answers, scored and cut at a natural break (3 to 12), each with its reasons. The owner chooses; nothing is chosen here.
 //   market_fleet      READ. One row per client: markets won / lost per service, and what changed this week. The morning check.
 // Nothing here spends and nothing writes: a "not measured" cell says what switching it on would cost, and the tool that does it.
 import { z } from "zod";
 import { market } from "./competitors.mjs";
 import { PROJECT, guarded, json, projectRef, resolveProject } from "../toolkit.mjs";
 
+const RECOMMEND_PLACES = ["google", "pack", "maps", "grid", "ai"];
 const SECTIONS = ["coverage", "markets", "competitors", "causes", "moves", "timeline"];
 
 export function registerMarketTools(server) {
@@ -81,6 +84,45 @@ export function registerMarketTools(server) {
       };
       if (want && !map.services.some((s) => s.service.toLowerCase() === want)) out.note = `No service "${service}": the services are ${map.services.map((s) => s.service).join(", ") || "none yet"}.`;
       return json(out);
+    }),
+  );
+
+  server.registerTool(
+    "recommend_competitors",
+    {
+      title: "Recommended competitors per service, with the reasons",
+      description:
+        "Read-only, nothing is called, spent or chosen. For each of the client's services (and \"All services\"): the businesses that KEEP showing up across the service's tracked keywords, wherever a customer looks: Google's top 10, the 3-pack, Google Maps' top 10, the map grid (top 3 at 20% or more of a scan's points; imported BrightLocal scans count, labelled) and the AI answers. Not a fixed top 5 of one keyword: the count is whatever the scores break at (at least 3, at most 12), and the next few are `alsoSeen`. Each keyword counts by its weight (main ★ x3, money x2, high priority x1.5, times a damped log of its searches when known), each place by its own (Google 1.0, 3-pack 1.0, Maps 0.8, grid 0.8, AI 0.6); a place not measured for the service is left out, never counted as zero. The score also gets a smaller bonus where the business ranks ABOVE the client and a little for holding its place across the last checks. Directories and social sites are left out; national brands with a local page are marked (`national`), not dropped; the client itself is never listed. Every row has `reasons` in plain words (\"In Google's top 10 for 7 of 9 Window Tinting keywords (★ 3 of 3), in the 3-pack on 5, ahead of you on 4, named by AI in 3 of 16 answers\"), its place counts, its `domain` and Google listing `cid` (what set_keyword_competitors and set_keyword_map_competitors take), and whether it is already `chosen` (`seldom`: chosen but no longer recurring, `gone`: in no stored check). `chosenNotRecurring` lists the chosen ones that are not recommended now. The OWNER picks: show these to the user and agree the choice before set_keyword_competitors. `place` keeps only the businesses seen in that place, the most-seen first. suggest_competitors (one keyword's top 10) is unchanged.",
+      inputSchema: {
+        project: PROJECT,
+        service: z.string().max(100).optional().describe("One service (\"Window Tinting\", \"PPF\"; as list_services names it). Omit for every service and \"All services\"."),
+        place: z.enum(RECOMMEND_PLACES).optional().describe("Only the businesses seen in this place: google, pack (the 3-pack), maps, grid or ai."),
+      },
+    },
+    guarded(async ({ project, service, place }) => {
+      const p = await resolveProject(project);
+      const r = await market(`recommend?client=${encodeURIComponent(p.id)}${service ? `&service=${encodeURIComponent(service)}` : ""}`).catch((e) => {
+        if (/No service/.test(String(e?.message))) return { missing: String(e.message) };
+        throw e;
+      });
+      if (r.missing) return json({ project: projectRef(p), note: r.missing.replace(/^Market store: HTTP \d+ — /, "") });
+      const only = (rows) => {
+        if (!place) return rows;
+        const share = (x) => (x.places[place]?.of ? x.places[place].seen / x.places[place].of : 0);
+        return rows.filter((x) => (x.places[place]?.seen ?? 0) > 0).sort((a, b) => share(b) - share(a) || b.score - a.score);
+      };
+      const out = r.services.map((s) => ({
+        service: s.label,
+        keywords: s.keywords,
+        mainKeywords: s.main,
+        measured: s.measured,
+        recommended: only(s.recommended),
+        alsoSeen: only(s.alsoSeen),
+        chosenNotRecurring: s.chosenNotRecurring,
+        cutScore: s.cutScore,
+        notes: s.notes,
+      }));
+      return json({ project: projectRef(p), asOf: r.asOf, ...(place ? { place } : {}), services: out, note: "Recommendations, not choices: the owner decides. Choose with set_keyword_competitors (a business's domain) or set_keyword_map_competitors (its cid)." });
     }),
   );
 

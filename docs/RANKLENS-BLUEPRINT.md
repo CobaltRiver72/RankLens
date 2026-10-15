@@ -708,6 +708,7 @@ would take to pass them, and its check history.
 | Suggested competitors, "Use the top N" (organic and map) | `suggest_competitors` | Read |
 | Save a keyword's competitors / map competitors | `set_keyword_competitors`, `set_keyword_map_competitors` | Write |
 | Competitors by service | `competitor_map` | Read |
+| Recommended for this keyword's service | `recommend_competitors` | Read |
 | You vs the chosen competitors | `competitor_positions` | Read |
 | What it takes | `what_it_takes` | Read |
 | Pull missing competitor links | `pull_competitor_backlinks` | Write (paid, confirm) |
@@ -917,6 +918,24 @@ which date, how the client's Google Business Profile compares, and every shop ne
 *Tabs: **Competitors**, **What changed**, **Who moved when**, **Business profiles**, **All shops nearby**.*
 
 *Competitors tab*
+- **Recommended competitors** (on top; read-only, free; MCP `recommend_competitors`):
+  - A **service** switch (All services, then the client's services). For the service: the businesses that **keep showing up
+    across its tracked keywords**, wherever a customer looks: Google's top 10 (latest SERP check), the 3-pack, Google Maps' top 10,
+    the Map grid (top 3 at 20% or more of a scan's points; imported BrightLocal scans count, labelled) and the AI answers.
+  - Not a fixed top 5: it recommends the businesses above the biggest gap in the scores (at least 3, at most 12). The next few are
+    **Also seen**; chosen ones that no longer recur are **Chosen, not recurring** ("Seldom seen now", or "Not in any check now").
+  - A keyword counts by weight (main ★ ×3, money ×2, high priority ×1.5, times a damped log of its searches when known), a place by
+    its own (Google 1, 3-pack 1, Maps 0.8, grid 0.8, AI 0.6; a place that isn't measured is left out, never counted as zero). A little
+    extra where the business ranks **above the client**, and for holding its place across the last checks.
+  - Directories and social sites are left out; national brands with a local page (Tint World, Ceramic Pro, Sun Stoppers…) are marked
+    **National brand**, not dropped. The client itself is never listed.
+  - Each row: the business, a **Score** bar (0–100), **where it shows** (Google 7/9 · 3-pack 5/9 · Maps · Grid · AI with counts), the
+    **reasons** in words ("In Google's top 10 for 7 of 9 Window Tinting keywords (★ 3 of 3), in the 3-pack on 5, ahead of you on 4,
+    named by AI in 3 of 16 answers") and **Choose** (its site: adds it to the client's list and to the keywords it shows on) or
+    **Choose listing** (its Google listing: adds it to those keywords' Google Maps competitors).
+  - **Choose all recommended**: two clicks; the first lists who will be added (national brands are left out of it: choose them one at a
+    time). Nothing is ever chosen automatically.
+  - The same list shows in SERP Tracker → a keyword's panel → Competitors as **Recommended for <service>**.
 - **You**: the client's organic and map pack position on every checked keyword.
 - If the map pack isn't tracked: a note with the cost to switch it on in SERP Tracker → Tracking setup.
 - **Service** filter chips (All services, Ceramic coating, PPF…).
@@ -981,6 +1000,7 @@ which date, how the client's Google Business Profile compares, and every shop ne
 |---|---|---|
 | Organic, map and "in both" lists, your own positions | `market_competitors` | Read |
 | Service chips, filter by service, named by AI only | `competitor_map` | Read |
+| Recommended competitors per service (the ones that keep showing up), with the reasons | `recommend_competitors` | Read |
 | Choose a competitor | `choose_competitor` | Write |
 | The change log (what changed, by day) | `serp_changes` | Read |
 | Note, reviewed, action taken on a change or a day | `review_serp_change` | Write |

@@ -1,4 +1,5 @@
 // The Competitors tab: organic competitors and map competitors, separately, and the ones in both.
+// A Recommended section sits on top (Recommended.tsx: per service, the businesses that keep showing up across its keywords, with the reasons).
 // Built from the latest stored check of each keyword (lib/market/competitorsView.ts). Reads only.
 // "Choose" adds a competitor to the client's list and to the keywords it ranks on.
 // One table, grouped by where the competitor ranks (both Google lists, Google only, Google Maps only, named by AI only); inside each group
@@ -17,6 +18,7 @@ import { footprintFor } from "@/lib/market/competitorMap";
 import { useCompetitorMap } from "@/lib/market/useCompetitorMap";
 import type { CompetitorFootprint } from "@/lib/market/types";
 import { CompetitorChips } from "@/views/market/Chips";
+import { RecommendedCompetitors } from "@/views/competitors/Recommended";
 import { serviceLabel } from "@/views/market/format";
 import { projectDomain } from "@/lib/projectDomain";
 import { withCompetitors } from "@/lib/rank/competitors";
@@ -376,6 +378,7 @@ export function CompetitorList({ project }: { project: Project }) {
     <div className="space-y-6">
       {error && <Note tone="bad">The stored checks couldn't be read. Reload to try again. ({error})</Note>}
       {chooseError && <Note tone="bad">Couldn't add that competitor. Try again. ({chooseError})</Note>}
+      <RecommendedCompetitors project={project} />
       {!view.hasMaps && (
         <Note tone="warning">
           Google Maps isn't tracked for this client. Switch it on in SERP Tracker → Tracking setup ("Google Maps rank"): {fmtMoney(mapCost.perCheck)} a check, about {fmtMoney(mapCost.usd)} over 30 days. Until then only Google's results are listed here.

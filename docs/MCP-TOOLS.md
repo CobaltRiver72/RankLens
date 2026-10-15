@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 249 tools: 230 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 250 tools: 231 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -2519,6 +2519,16 @@ Read-only, nothing is called or spent. Competitors grouped by SERVICE (Ceramic c
 | `service` | string |  | One service ("PPF", "Ceramic coating"): only its group and the competitors that show in it. |
 | `competitor` | string |  | One competitor's name or domain. |
 | `limit` | integer |  | The most competitors to return (default 25, the biggest threat first). |
+
+### `recommend_competitors`
+
+Read-only, nothing is called, spent or chosen. For each of the client's services (and "All services"): the businesses that KEEP showing up across the service's tracked keywords, wherever a customer looks: Google's top 10, the 3-pack, Google Maps' top 10, the map grid (top 3 at 20% or more of a scan's points; imported BrightLocal scans count, labelled) and the AI answers. Not a fixed top 5 of one keyword: the count is whatever the scores break at (at least 3, at most 12), and the next few are `alsoSeen`. Each keyword counts by its weight (main ★ x3, money x2, high priority x1.5, times a damped log of its searches when known), each place by its own (Google 1.0, 3-pack 1.0, Maps 0.8, grid 0.8, AI 0.6); a place not measured for the service is left out, never counted as zero. The score also gets a smaller bonus where the business ranks ABOVE the client and a little for holding its place across the last checks. Directories and social sites are left out; national brands with a local page are marked (`national`), not dropped; the client itself is never listed. Every row has `reasons` in plain words ("In Google's top 10 for 7 of 9 Window Tinting keywords (★ 3 of 3), in the 3-pack on 5, ahead of you on 4, named by AI in 3 of 16 answers"), its place counts, its `domain` and Google listing `cid` (what set_keyword_competitors and set_keyword_map_competitors take), and whether it is already `chosen` (`seldom`: chosen but no longer recurring, `gone`: in no stored check). `chosenNotRecurring` lists the chosen ones that are not recommended now. The OWNER picks: show these to the user and agree the choice before set_keyword_competitors. `place` keeps only the businesses seen in that place, the most-seen first. suggest_competitors (one keyword's top 10) is unchanged.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `service` | string |  | One service ("Window Tinting", "PPF"; as list_services names it). Omit for every service and "All services". |
+| `place` | `google` \| `pack` \| `maps` \| `grid` \| `ai` |  | Only the businesses seen in this place: google, pack (the 3-pack), maps, grid or ai. |
 
 ### `market_fleet`
 

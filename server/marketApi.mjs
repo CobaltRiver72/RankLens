@@ -46,6 +46,8 @@
 // GET  /api/market/overview?client=   the five places × the client's markets, coverage, who owns what, why losing, next moves, the timelines
 // GET  /api/market/fleet              one row per client: markets won / lost, per service, with this week's changes
 // GET  /api/market/competitor-map?client=   competitors by service: every competitor's footprint over service × place, its threat and chips
+// GET  /api/market/recommend?client=[&service=]   recommended competitors per service (and all services): the businesses that keep showing up across a
+//      service's keywords in every place, scored and cut at a natural break, with the reasons. Reads only; nothing is chosen, nothing is paid for.
 // GET  /api/market/geocode?q=                               a place name → a point (OpenStreetMap), for "check from another city"
 //
 // Competitors' backlinks (Phase 2), never mixed with the client's own:
@@ -77,6 +79,8 @@ import { areaView } from "./areaShops.mjs";
 import { areaLabel, worthPerMonth } from "../src/lib/volumes/volumes.ts";
 import { monthlyShotsCost, normalizeReportShots, pickForSet, shotsCost } from "../src/lib/shots/shots.ts";
 import { clientMetrics, deltaOf } from "../src/lib/grid/metrics.ts";
+import { createRecommend } from "./marketRecommend.mjs";
+import { pickService } from "../src/lib/market/recommend.ts";
 import { gridConfigOut } from "../src/lib/grid/schedule.ts";
 
 const DAY = 86_400_000;
@@ -105,6 +109,7 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, now 
   const opt = (url, k) => url.searchParams.get(k) || null;
   /** ?kind=maps reads the map pack checks (Google Maps' businesses), ?kind=finder the Local Finder lists; the default is the Google results page. */
   const kindOf = (url) => (["maps", "finder"].includes(url.searchParams.get("kind")) ? url.searchParams.get("kind") : "organic");
+  const recommender = createRecommend({ store, overview: async () => (overview ? overview() : null), readTables: async (names) => (readTables ? readTables(names) : {}), now });
 
   return async function handle(req, res, url) {
     const p = url.pathname;
@@ -133,6 +138,16 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, now 
           return sendJson(res, 200, { ok: true, asOf: full.asOf, client: full.client, competitorMap: full.competitorMap ?? { services: [], competitors: [] }, markets: full.markets.map((m) => ({ id: m.id, service: m.service, area: m.area, keywords: m.keywords })) }), true;
         }
         return sendJson(res, 200, { ok: true, ...(await o.overview(client)) }), true;
+      }
+      // Recommended competitors per service (src/lib/market/recommend.ts): read-only, from the stored checks, scans and answers.
+      if (req.method === "GET" && p === "/api/market/recommend") {
+        if (!needClient()) return true;
+        const r = await recommender.recommend(client);
+        const service = opt(url, "service");
+        if (!service) return sendJson(res, 200, { ok: true, ...r }), true;
+        const one = pickService(r, service);
+        if (!one) return sendJson(res, 404, { ok: false, code: "no-such-service", message: `No service "${service}": the services are ${r.services.filter((x) => x.service).map((x) => x.service).join(", ") || "none yet"}.` }), true;
+        return sendJson(res, 200, { ok: true, asOf: r.asOf, client: r.client, services: [one] }), true;
       }
       if (req.method === "GET" && p === "/api/market/latest") {
         if (!needClient()) return true;
