@@ -5,6 +5,7 @@ import { db, uid, type Project } from "@/lib/db";
 import { flushSync, vaultSettled } from "@/lib/vault";
 import { purgeServerData, type PurgeReport } from "@/lib/projectPurge";
 import { deleteProjectData, trashProject as trashProjectData, restoreProject as restoreProjectData } from "@/lib/projects";
+import { PER_CLIENT_FILTERS, clientFilterKey } from "./clientFilters";
 import { isRangeId, resolveRange } from "@/lib/gsc/live";
 import { afterChange, entryKey, entryOf, replayable, stepOnLoad, type NavEntry } from "@/lib/navHistory";
 
@@ -89,17 +90,11 @@ interface AppStateContextValue {
   setFilter: (key: string, value: unknown) => void;
 }
 
+// Filters that belong to one client: src/store/clientFilters.ts.
 const AppStateContext = React.createContext<AppStateContextValue | null>(null);
 
 const VIEW_STATE_ID = "global";
 
-/**
- * Filters that belong to one client: Keywords' and Pages' search and preset used to carry over to the next client, so a search
- * typed for one shop silently filtered the next one's lists. Stored as "<key>@<projectId>"; the screens still read and write
- * plain "keywords" / "pages", answered for the active client.
- */
-const PER_CLIENT_FILTERS = new Set(["keywords", "pages"]);
-const clientFilterKey = (key: string, projectId: string | null) => (PER_CLIENT_FILTERS.has(key) && projectId ? `${key}@${projectId}` : key);
 
 export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = React.useState(false);
