@@ -26,7 +26,8 @@ import { TableFrame } from "@/components/ui/table-frame";
 import { Toolbar } from "@/components/ui/toolbar";
 import { PinMap, type PinMarker } from "@/components/PinMap";
 import { gridPlan, gridScan, gridScans, gridStart, type GridLeader, type GridPlan, type GridScanDetail, type GridScanRow } from "@/lib/grid/client";
-import { GRID_SIZES, gridSpanMiles, normalizeGrid, scanCost, type GridConfig } from "@/lib/grid/geometry";
+import { GRID_SIZES, gridSpanMiles, normalizeGrid, scanCost, spacingLabel, spacingOptions, type GridConfig } from "@/lib/grid/geometry";
+import { importLabel } from "@/lib/grid/import";
 import { GRID_CADENCES, GRID_CADENCE_LABEL, gridCadenceOf, gridMonthlyCost, gridSchedule, withGridSchedule, type GridCadence } from "@/lib/grid/schedule";
 import { BAND_COLOR, changeBetween, deltaOf, metricsOver, rankBand, rankIn, sameGrid, type GridMetrics, type ScanPoint } from "@/lib/grid/metrics";
 import { confirmedHome } from "@/lib/serp/point";
@@ -45,7 +46,52 @@ import { useChartPointer } from "@/components/charts/useChartPointer";
 import { dateWords, nearestIndex, shareText, toViewX } from "@/lib/charts/chartMath";
 import { whereFromShop } from "@/lib/grid/where";
 
-const SPACINGS = [0.5, 1, 2, 3];
+/** A dot's width on the map: a 15 × 15 grid fits a phone only with small dots, a 3 × 3 has room for big ones. */
+const dotSize = (size: number) => (size <= 5 ? 36 : size <= 7 ? 34 : size <= 9 ? 30 : size <= 11 ? 26 : size <= 13 ? 22 : 20);
+/** A scan's name in lists: an imported one carries its tool, size and spacing ("BrightLocal · 9×9 · 2 mi"). */
+const scanTag = (s: Pick<GridScanRow, "source" | "size" | "spacingMiles" | "imported">) => (s.imported ? importLabel(s) : null);
+/** The columns of an imported scan's competitor table: what the tool printed per competitor. */
+function importedColumns(): ColumnDef<GridLeader, unknown>[] {
+  const num = (id: string, header: string, label: string, get: (l: GridLeader) => number | null | undefined, show: (v: number) => string = String): ColumnDef<GridLeader, unknown> => ({
+    id,
+    header,
+    size: COL_W.number,
+    accessorFn: (l) => get(l) ?? -1,
+    cell: ({ row }) => (get(row.original) != null ? show(get(row.original) as number) : "—"),
+    meta: { label, align: "right", exportValue: (l: GridLeader) => get(l) ?? undefined } satisfies ColumnMetaRL,
+  });
+  return [
+    {
+      id: "name",
+      header: "Business",
+      size: COL_W.primary,
+      accessorFn: (l) => l.name,
+      cell: ({ row }) => {
+        const l = row.original;
+        const cats = [l.primaryCategory, ...(l.categories ?? [])].filter(Boolean) as string[];
+        return (
+          <div className="min-w-0">
+            <div className="truncate font-medium" title={l.name}>
+              {l.name}
+            </div>
+            {cats.length > 0 && (
+              <div className="truncate text-xs text-muted-foreground" title={cats.join("\n")}>
+                {cats.slice(0, 2).join(" · ")}
+                {cats.length > 2 ? ` · +${cats.length - 2} more` : ""}
+              </div>
+            )}
+          </div>
+        );
+      },
+      meta: { label: "Business" } satisfies ColumnMetaRL,
+    },
+    num("avg", "Avg rank", "Average rank (as the tool printed it)", (l) => l.avgRank),
+    num("reviews", "Reviews", "Reviews", (l) => l.reviews, (v) => v.toLocaleString("en-US")),
+    num("rating", "Rating", "Rating", (l) => l.rating),
+    num("links", "Links", "Links", (l) => l.links, (v) => v.toLocaleString("en-US")),
+    num("authority", "Authority", "Authority", (l) => l.authority),
+  ];
+}
 /** The dots that are not a rank band, from the meaning tokens (the rank bands themselves are BAND_COLOR, one place for the dots and the key). */
 const DOT = { good: "hsl(var(--good))", bad: "hsl(var(--bad))", muted: "hsl(var(--muted-foreground))", unknown: "hsl(var(--muted-foreground) / 0.4)" };
 
@@ -84,6 +130,8 @@ function Trend({ scans, metric, onPick, picked }: { scans: GridScanRow[]; metric
   const hi = Math.max(...vals);
   const span = hi - lo || 1;
   const xy = vals.map((v, i) => [xs[i], metric === "shareTop3" ? 42 - ((v - lo) / span) * 34 : 8 + ((v - lo) / span) * 34]);
+  // RankLens's own scans are one line; scans imported from another tool (another grid) are their own, dashed and hollow: never one line across both.
+  const lines = [false, true].map((imp) => xy.filter((_, i) => !!pts[i].imported === imp).map(([x, y]) => `${x},${y}`).join(" ")).map((p, i) => ({ imp: i === 1, p }));
   const name = metric === "shareTop3" ? "Share of the top 3" : "Average total rank";
   const a = ptr.active;
   const anchor = (() => {
@@ -104,21 +152,24 @@ function Trend({ scans, metric, onPick, picked }: { scans: GridScanRow[]; metric
         aria-label={`${name} over ${pts.length} scans, from ${vals[0]} to ${vals[vals.length - 1]}. Use the arrow keys to read each scan.`}
       >
         {a != null && <line x1={xy[a][0]} x2={xy[a][0]} y1={2} y2={48} stroke="currentColor" strokeOpacity="0.35" strokeDasharray="3 3" />}
-        <polyline fill="none" stroke="currentColor" strokeWidth="2" className="text-primary" points={xy.map(([x, y]) => `${x},${y}`).join(" ")} />
+        {lines.map((l) => l.p.includes(" ") && <polyline key={String(l.imp)} fill="none" stroke="currentColor" strokeWidth="2" strokeDasharray={l.imp ? "4 3" : undefined} className={l.imp ? "text-muted-foreground" : "text-primary"} points={l.p} />)}
         {xy.map(([x, y], i) => (
-          <circle key={i} cx={x} cy={y} r={a === i || pts[i].id === picked ? 4.5 : 3} className="fill-primary" />
+          <circle key={i} cx={x} cy={y} r={a === i || pts[i].id === picked ? 4.5 : 3} className={pts[i].imported ? "fill-card stroke-muted-foreground" : "fill-primary"} strokeWidth={pts[i].imported ? 1.5 : 0} />
         ))}
       </svg>
       {a != null && (
         <FloatingTooltip anchor={anchor}>
           <ChartTooltipBox
             title={dateWords(pts[a].startedAt)}
-            rows={[{ label: name, value: metric === "shareTop3" ? `${vals[a]}% of points` : String(vals[a]), swatchClass: "bg-primary", strong: true, note: pts[a].baseline ? "the baseline scan" : undefined }]}
+            rows={[{ label: name, value: metric === "shareTop3" ? `${vals[a]}% of points` : String(vals[a]), swatchClass: pts[a].imported ? "bg-muted-foreground" : "bg-primary", strong: true, note: scanTag(pts[a]) ?? (pts[a].baseline ? "the baseline scan" : undefined) }]}
             footer={onPick ? (pts[a].id === picked ? "This scan is on the map." : "Click, Enter or tap again to show it on the map.") : undefined}
           />
         </FloatingTooltip>
       )}
-      <figcaption className="text-xs text-muted-foreground">{name}, {fmtDate(pts[0].startedAt)} to {fmtDate(pts[pts.length - 1].startedAt)}</figcaption>
+      <figcaption className="text-xs text-muted-foreground">
+        {name}, {fmtDate(pts[0].startedAt)} to {fmtDate(pts[pts.length - 1].startedAt)}
+        {pts.some((x) => x.imported) ? ". Dashed, hollow dots are scans imported from another tool: a different grid, so a different line." : ""}
+      </figcaption>
     </figure>
   );
 }
@@ -356,13 +407,14 @@ export function MapGrid() {
       const label = p.suspect
         ? `This point's check failed: ${p.suspect} · ${where}`
         : `${r == null ? "Not in the top 20 from here" : `#${r} from here`} · ${where}${first ? ` · #1 here: ${p.rank === 1 && !key ? "you" : first}` : ""}`;
-      return { id: `${p.row}:${p.col}`, lat: p.lat, lng: p.lng, kind: "dot" as const, text, color, size: 36, ring: p.row === mid0 && p.col === mid0, label };
+      return { id: `${p.row}:${p.col}`, lat: p.lat, lng: p.lng, kind: "dot" as const, text, color, size: dotSize(detail?.scan.size ?? cfg.size), ring: p.row === mid0 && p.col === mid0, label };
     });
   }, [detail, cmpDetail, view, cfg.size]);
 
   const wide = useMediaQuery(TABLE_MEDIA);
-  const topLeaders = React.useMemo(() => (detail?.leaders ?? []).slice(0, 8), [detail]);
+  const topLeaders = React.useMemo(() => (detail?.leaders ?? []).slice(0, detail?.scan.imported ? 12 : 8), [detail]);
   const leaderCols = React.useMemo(() => leaderColumns(detail, competitorMap), [detail, competitorMap]);
+  const importedCols = React.useMemo(() => importedColumns(), []);
 
   async function saveGrid(patch: Partial<GridConfig>) {
     if (!project) return;
@@ -421,6 +473,8 @@ export function MapGrid() {
   const d = showMetrics && prevMetrics ? deltaOf(prevMetrics, showMetrics) : null;
   const changes = cmpDetail && detail && !showKey && sameGrid(cmpDetail.scan, detail.scan) ? true : null;
 
+  // A scan imported from another tool: its own grid and a competitor table, no businesses per point.
+  const imported = !!detail?.scan.imported;
   const pickedPoint = points.find((p) => `${p.row}:${p.col}` === picked) ?? null;
   const offset = (p: ScanPoint) => whereFromShop(p.row, p.col, scanSize, scanSpacing);
   const cadenceNow = gridCadenceOf(project.mapGrid, keyword);
@@ -448,7 +502,8 @@ export function MapGrid() {
                   {finished.map((s) => (
                     <option key={s.id} value={s.id}>
                       {fmtDate(s.startedAt)}
-                      {s.baseline ? " (baseline)" : ""} · {s.metrics?.shareTop3 ?? "–"}% in the top 3
+                      {s.baseline ? " (baseline)" : ""}
+                      {scanTag(s) ? ` · ${scanTag(s)}` : ""} · {s.metrics?.shareTop3 ?? "–"}% in the top 3
                     </option>
                   ))}
                 </Select>
@@ -462,6 +517,7 @@ export function MapGrid() {
                     <option key={s.id} value={s.id}>
                       {fmtDate(s.startedAt)}
                       {s.baseline ? " (baseline)" : ""}
+                      {scanTag(s) ? ` · ${scanTag(s)}` : ""}
                     </option>
                   ))}
                 </Select>
@@ -501,11 +557,11 @@ export function MapGrid() {
               ))}
             </Select>
           </Field>
-          <Field label="Miles apart">
+          <Field label="Apart">
             <Select value={cfg.spacingMiles} className="w-full" onChange={(e) => (void saveGrid({ spacingMiles: Number(e.target.value) }), setConfirm(null))}>
-              {[...new Set([...SPACINGS, cfg.spacingMiles])].sort((a, b) => a - b).map((n) => (
-                <option key={n} value={n}>
-                  {n}
+              {[...new Map([...spacingOptions(), { miles: cfg.spacingMiles, label: spacingLabel(cfg.spacingMiles) }].map((o) => [o.miles, o])).values()].sort((a, b) => a.miles - b.miles).map((o) => (
+                <option key={o.miles} value={o.miles}>
+                  {o.label}
                 </option>
               ))}
             </Select>
@@ -566,7 +622,7 @@ export function MapGrid() {
           </Note>
         )}
         <p className="text-xs text-muted-foreground">
-          {cfg.size * cfg.size} points {cfg.spacingMiles} mile{cfg.spacingMiles === 1 ? "" : "s"} apart cover {gridSpanMiles(cfg)} × {gridSpanMiles(cfg)} miles around your shop ({cfg.size * cfg.size} Google Maps checks, {fmtMoney(cost.perKeywordUsd)} a scan, a few minutes). A scan only starts when you press the button
+          {cfg.size * cfg.size} points {spacingLabel(cfg.spacingMiles)} apart cover {Math.round(gridSpanMiles(cfg) * 100) / 100} × {Math.round(gridSpanMiles(cfg) * 100) / 100} miles around your shop ({cfg.size * cfg.size} Google Maps checks at ${((cost.perKeywordUsd / cost.points) || 0).toFixed(4)}, {fmtMoney(cost.perKeywordUsd)} a scan, a few minutes). A scan only starts when you press the button
           {cadenceNow ? `, or ${GRID_CADENCE_LABEL[cadenceNow].toLowerCase()} for this keyword` : ""}. The same setting is on SERP Tracker → Tracking setup.
         </p>
       </Card>
@@ -588,6 +644,7 @@ export function MapGrid() {
             title="Your rank around the shop"
             description={`${showKey ? `${nameOf(showKey)}: where they rank, and where they beat you` : "Your rank at each point"} · scanned ${fmtDate(detail.scan.startedAt)}${changes ? ` · change since ${fmtDate(cmpDetail!.scan.startedAt)}` : ""}`}
             actions={
+              imported ? undefined : (
               <Field label="Show">
                 <Select value={view} onChange={(e) => (setViewKey(e.target.value), setPicked(null))} className="max-w-[14rem]">
                   <option value="you">You</option>
@@ -598,8 +655,15 @@ export function MapGrid() {
                   ))}
                 </Select>
               </Field>
+              )
             }
           >
+            {imported && detail && (
+              <Note tone="info">
+                Imported from {importLabel(detail.scan).split(" · ")[0]}: {importLabel(detail.scan)}, scanned {fmtDate(detail.scan.startedAt)}. It is that tool’s grid, read once, so it never counts in a RankLens average or a change since the last scan.
+                {detail.scan.printedAverageRank != null ? ` The tool printed an average map rank of ${detail.scan.printedAverageRank} (a point where you were not found counts as 21: the same as “Average total rank” below).` : " The tool printed no average rank (you were not found on its grid)."}
+              </Note>
+            )}
             <StatGrid cols={4}>
               <Metric label="Average rank" value={showMetrics?.avgRank != null ? String(showMetrics.avgRank) : "—"} hint="where it was found (1 is best)" delta={d?.avgRank} good="lower" />
               <Metric label="Average total rank" value={showMetrics?.avgTotalRank != null ? String(showMetrics.avgTotalRank) : "—"} hint="not found counts as 21" delta={d?.avgTotalRank} good="lower" />
@@ -633,6 +697,8 @@ export function MapGrid() {
                   <div className="text-xs text-muted-foreground">{offset(pickedPoint)}</div>
                   {pickedPoint.suspect ? (
                     <p>This point's check failed ({pickedPoint.suspect}); it is left out of the numbers.</p>
+                  ) : imported ? (
+                    <p>{pickedPoint.rank == null ? "You were not found here (not in the top 20)." : `You were #${pickedPoint.rank} here.`} The tool did not give the other businesses at each point.</p>
                   ) : (
                     <>
                       <p className="text-xs font-medium">The top 10 from here</p>
@@ -659,6 +725,26 @@ export function MapGrid() {
             </Card>
           </Section>
 
+          {imported ? (
+            <Section title={`Competitors in ${importLabel(detail.scan).split(" · ")[0]}’s scan`} description="The tool’s own table for this keyword: each competitor’s average rank over its grid, and what it printed about them.">
+              {wide ? (
+                <TableFrame rows={topLeaders.length} density="twoLine" empty={{ icon: MapPin, title: "No competitors imported", description: "The tool’s competitor table was not imported with this scan." }}>
+                  <DataTable<GridLeader> data={topLeaders} columns={importedCols} getRowId={(l) => l.key} searchText={(l) => l.name} searchPlaceholder="Search businesses…" exportName="ranklens-imported-grid-competitors" density="twoLine" />
+                </TableFrame>
+              ) : (
+                <PhoneCards
+                  rows={topLeaders}
+                  getId={(l) => l.key}
+                  title={(l) => <span className="block truncate font-medium">{l.name}</span>}
+                  stats={(l) => [
+                    { label: "Avg rank", value: l.avgRank != null ? String(l.avgRank) : "—" },
+                    { label: "Reviews", value: l.reviews != null ? l.reviews.toLocaleString("en-US") : "—" },
+                    { label: "Rating", value: l.rating != null ? String(l.rating) : "—" },
+                  ]}
+                />
+              )}
+            </Section>
+          ) : (
           <Section title="Who owns the map" description={`Businesses by their share of the top 3 over the ${detail.metrics.points} points of this scan. Click one to see where they rank.`}>
             {wide ? (
               <TableFrame rows={topLeaders.length} density="twoLine" empty={{ icon: MapPin, title: "No businesses found", description: "No business showed up in the top 3 at any point." }}>
@@ -689,6 +775,7 @@ export function MapGrid() {
               />
             )}
           </Section>
+          )}
 
           <Section title="How it has moved">
             <Card className="space-y-3 p-4">
@@ -697,8 +784,8 @@ export function MapGrid() {
                 <Trend scans={finished} metric="avgTotalRank" onPick={(id) => (setSel(id), setPicked(null))} picked={sel} />
               </div>
               <p className="text-xs text-muted-foreground">
-                Source: Google Maps checks from {detail.scan.size * detail.scan.size} points, {fmtDate(detail.scan.startedAt)}
-                {newest && newest.id !== detail.scan.id ? ` (the newest scan is ${fmtDate(newest.startedAt)})` : ""}. Cost of this scan {fmtMoney(detail.scan.costUsd)}.
+                {imported ? `Source: ${importLabel(detail.scan)}, ${points.length} points read, ${fmtDate(detail.scan.startedAt)}` : `Source: Google Maps checks from ${detail.scan.size * detail.scan.size} points, ${fmtDate(detail.scan.startedAt)}`}
+                {newest && newest.id !== detail.scan.id ? ` (the newest scan is ${fmtDate(newest.startedAt)})` : ""}. {imported ? "Imported: it cost nothing." : `Cost of this scan ${fmtMoney(detail.scan.costUsd)}.`}
               </p>
             </Card>
           </Section>

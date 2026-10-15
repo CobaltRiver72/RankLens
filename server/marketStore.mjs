@@ -20,6 +20,7 @@
 
 import crypto from "node:crypto";
 import { STRAY_CHECKS } from "../src/lib/serp/strayChecks.ts";
+import { OWN_GRID_SOURCES, isImportedSource } from "../src/lib/grid/import.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { WORKSPACE_SCHEMA } from "./lmWorkspaceStore.mjs";
@@ -145,7 +146,7 @@ CREATE TABLE IF NOT EXISTS grid_scan (
   finished_at INTEGER,
   cost REAL NOT NULL DEFAULT 0,
   status TEXT NOT NULL,           -- running | done | partial | failed
-  source TEXT NOT NULL DEFAULT 'manual',   -- manual | schedule | claude
+  source TEXT NOT NULL DEFAULT 'manual',   -- manual | schedule | claude | brightlocal (an imported scan: never paid, never RankLens's own)
   error TEXT
 );
 CREATE INDEX IF NOT EXISTS grid_scan_kw ON grid_scan (client, keyword, started_at);
@@ -328,6 +329,8 @@ CREATE INDEX IF NOT EXISTS comp_internal_project ON comp_internal (project, craw
 /** Where a link sits on its page (contract §13.3). */
 export const PLACEMENTS = ["article", "sidebar", "footer", "menu", "other"];
 
+/** RankLens's own scans in SQL: the weekly rule, "last scanned" and the baseline read these only; an imported scan is history, not a scan RankLens made. */
+const OWN_SQL = `(${OWN_GRID_SOURCES.map((x) => `'${x}'`).join(", ")})`;
 const kwKey = (k) => String(k ?? "").trim().replace(/\s+/g, " ").toLowerCase();
 const host = (raw) =>
   String(raw ?? "")
@@ -387,6 +390,14 @@ export async function openMarketStore(file) {
       db.exec("ALTER TABLE grid_scan ADD COLUMN baseline INTEGER NOT NULL DEFAULT 0");
     } catch {
       /* already there */
+    }
+    // A scan imported from another tool (BrightLocal): the average map rank as the tool printed it, and its competitor table (JSON).
+    for (const col of ["printed_avg REAL", "import_meta TEXT"]) {
+      try {
+        db.exec(`ALTER TABLE grid_scan ADD COLUMN ${col}`);
+      } catch {
+        /* already there */
+      }
     }
     // Volumes read before the table was keyed by place: kept (with no place: they match any place of that keyword until a new answer replaces them).
     try {
@@ -1020,14 +1031,48 @@ function createMarketStore(db, file) {
     return Number(
       prep(
         `UPDATE grid_scan SET baseline = 1 WHERE rowid IN (
-           SELECT (SELECT x.rowid FROM grid_scan x WHERE x.client = g.client AND x.keyword = g.keyword AND x.status IN ('done', 'partial') ORDER BY x.started_at, x.rowid LIMIT 1)
-           FROM (SELECT DISTINCT client, keyword FROM grid_scan WHERE status IN ('done', 'partial')) g
+           SELECT (SELECT x.rowid FROM grid_scan x WHERE x.client = g.client AND x.keyword = g.keyword AND x.status IN ('done', 'partial') AND x.source IN ${OWN_SQL} ORDER BY x.started_at, x.rowid LIMIT 1)
+           FROM (SELECT DISTINCT client, keyword FROM grid_scan WHERE status IN ('done', 'partial') AND source IN ${OWN_SQL}) g
            WHERE NOT EXISTS (SELECT 1 FROM grid_scan b WHERE b.client = g.client AND b.keyword = g.keyword AND b.baseline = 1))`,
       ).run().changes,
     );
   }
 
-  const scanOut = (r) => ({ id: r.id, client: r.client, keyword: r.keyword, center: { lat: r.center_lat, lng: r.center_lng }, size: r.size, spacingMiles: r.spacing, zoom: r.zoom, device: r.device, startedAt: r.started_at, finishedAt: r.finished_at, costUsd: r.cost, status: r.status, source: r.source, ...(r.baseline ? { baseline: true } : {}), ...(r.error ? { error: r.error } : {}) });
+  /**
+   * Write an imported scan (docs/PROMPT-GRID-IMPORT.md): `g` is a validated GridImport (src/lib/grid/import.ts), `points` placed on the map
+   * ({ row, col, lat, lng, rank }). The same client + keyword + day + source is the same scan: it is written again in place (its own points
+   * replaced, nothing else touched). Costs nothing and is never baselined or scheduled. Returns { id, replaced }.
+   */
+  function importGridScan({ client, g, center, points, importedAt = Date.now() }) {
+    const id = `gi_${g.source}_${crypto.createHash("sha1").update([client, kwKey(g.keyword), g.scannedOn, g.source].join("|")).digest("hex").slice(0, 16)}`;
+    const replaced = !!prep("SELECT 1 FROM grid_scan WHERE id = ?").get(id);
+    const meta = JSON.stringify({ importedAt, scannedOn: g.scannedOn, centerFrom: g.center ? "tool" : "pin", missingPoints: g.missing, competitors: g.competitors });
+    db.exec("BEGIN");
+    try {
+      if (replaced) prep("DELETE FROM grid_point WHERE scan_id = ?").run(id); // this scan's own points, written again below
+      prep(
+        "INSERT OR REPLACE INTO grid_scan (id, client, keyword, center_lat, center_lng, size, spacing, zoom, device, started_at, finished_at, cost, status, source, error, baseline, printed_avg, import_meta) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 'desktop', ?, ?, 0, 'done', ?, NULL, 0, ?, ?)",
+      ).run(id, String(client), kwKey(g.keyword), center.lat, center.lng, g.size, g.spacingMiles, g.scannedAt, g.scannedAt, g.source, g.averageRank ?? null, meta);
+      const ins = prep("INSERT INTO grid_point (scan_id, row, col, lat, lng, rank, top, suspect) VALUES (?, ?, ?, ?, ?, ?, '[]', NULL)");
+      for (const p of points) ins.run(id, p.row, p.col, p.lat, p.lng, p.rank ?? null);
+      db.exec("COMMIT");
+    } catch (e) {
+      db.exec("ROLLBACK");
+      throw e;
+    }
+    return { id, replaced };
+  }
+  /** The tool's competitor table of an imported scan (empty for a scan RankLens made). */
+  function importedMeta(id) {
+    const r = prep("SELECT import_meta FROM grid_scan WHERE id = ?").get(String(id));
+    try {
+      return r?.import_meta ? JSON.parse(r.import_meta) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  const scanOut = (r) => ({ id: r.id, client: r.client, keyword: r.keyword, center: { lat: r.center_lat, lng: r.center_lng }, size: r.size, spacingMiles: r.spacing, zoom: r.zoom, device: r.device, startedAt: r.started_at, finishedAt: r.finished_at, costUsd: r.cost, status: r.status, source: r.source, ...(isImportedSource(r.source) ? { imported: true, ...(r.printed_avg != null ? { printedAverageRank: r.printed_avg } : {}) } : {}), ...(r.baseline ? { baseline: true } : {}), ...(r.error ? { error: r.error } : {}) });
 
   /** A client's scans, newest first, optionally for one keyword. */
   const withProgress = (o) => (o.status === "running" ? { ...o, progress: scanProgress(o) } : o);
@@ -1046,10 +1091,10 @@ function createMarketStore(db, file) {
   }
   /** When each keyword was last scanned (a finished scan counts), for the weekly switch: { keyword → ms }. */
   function lastScans(client) {
-    return Object.fromEntries(prep("SELECT keyword, MAX(started_at) AS at FROM grid_scan WHERE client = ? AND status IN ('done', 'partial', 'running') GROUP BY keyword").all(String(client)).map((r) => [r.keyword, r.at]));
+    return Object.fromEntries(prep(`SELECT keyword, MAX(started_at) AS at FROM grid_scan WHERE client = ? AND status IN ('done', 'partial', 'running') AND source IN ${OWN_SQL} GROUP BY keyword`).all(String(client)).map((r) => [r.keyword, r.at]));
   }
   /** The newest scans of one keyword (any status), newest first: what the weekly rule reads (a failed scan counts, so it is never re-bought in a loop). */
-  const recentScans = (client, keyword, limit = 8) => prep("SELECT id, status, started_at FROM grid_scan WHERE client = ? AND keyword = ? ORDER BY started_at DESC LIMIT ?").all(String(client), kwKey(keyword), limit).map((r) => ({ id: r.id, status: r.status, startedAt: r.started_at }));
+  const recentScans = (client, keyword, limit = 8) => prep(`SELECT id, status, started_at FROM grid_scan WHERE client = ? AND keyword = ? AND source IN ${OWN_SQL} ORDER BY started_at DESC LIMIT ?`).all(String(client), kwKey(keyword), limit).map((r) => ({ id: r.id, status: r.status, startedAt: r.started_at }));
   /** A scan left "running" by a restart can never finish: mark it, keeping what it holds. */
   function failStaleScans(before, reason = "the server restarted while it ran") {
     return Number(prep("UPDATE grid_scan SET status = 'failed', finished_at = ?, error = ? WHERE status = 'running' AND started_at < ?").run(Date.now(), reason, before).changes);
@@ -1414,5 +1459,5 @@ function createMarketStore(db, file) {
     return r?.at ?? null;
   }
 
-  return { file, db, addCheck, has, latest, newestCheck, history, positions, lastChecked, failedChecks, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, createScan, addGridPoints, addGridTasks, gridTasksOf, finishGridTask, runningScans, scanProgress, addListTask, pendingListTasks, finishListTask, finishScan, markGridBaselines, scansOf, scanById, scanPoints, lastScans, failStaleScans, recentScans, addVolumeTask, pendingVolumeTasks, volumeTasks, finishVolumeTask, putVolumes, volumesOf, checkRow, addShot, shotOf, shotsOf, shotKeywords, lastShotSetAt, putArea, areaShops, areaPulls, firstAreaPull, suspectsBefore, markSuspect, noteCheck, removeStrayChecks, goodChecksSince, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, competitorSummaries, competitorDomains, competitorLinks, addInternal, internalOf, close: () => db.close() };
+  return { file, db, addCheck, has, latest, newestCheck, history, positions, lastChecked, failedChecks, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, createScan, importGridScan, importedMeta, addGridPoints, addGridTasks, gridTasksOf, finishGridTask, runningScans, scanProgress, addListTask, pendingListTasks, finishListTask, finishScan, markGridBaselines, scansOf, scanById, scanPoints, lastScans, failStaleScans, recentScans, addVolumeTask, pendingVolumeTasks, volumeTasks, finishVolumeTask, putVolumes, volumesOf, checkRow, addShot, shotOf, shotsOf, shotKeywords, lastShotSetAt, putArea, areaShops, areaPulls, firstAreaPull, suspectsBefore, markSuspect, noteCheck, removeStrayChecks, goodChecksSince, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, competitorSummaries, competitorDomains, competitorLinks, addInternal, internalOf, close: () => db.close() };
 }

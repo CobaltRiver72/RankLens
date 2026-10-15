@@ -48,7 +48,7 @@ export function marketSnapshot(store, project, spec) {
     for (const list of byKeyword.values()) {
       list.sort((a, b) => (a.finishedAt ?? a.startedAt) - (b.finishedAt ?? b.startedAt));
       const s = pickFor(list, (x) => x.finishedAt ?? x.startedAt, spec);
-      if (s) picked.push({ id: s.id, keyword: s.keyword, size: s.size, spacingMiles: s.spacingMiles, startedAt: s.startedAt, finishedAt: s.finishedAt, status: s.status, points: store.scanPoints(s.id).points });
+      if (s) picked.push({ id: s.id, keyword: s.keyword, size: s.size, spacingMiles: s.spacingMiles, startedAt: s.startedAt, finishedAt: s.finishedAt, status: s.status, source: s.source, points: store.scanPoints(s.id).points });
     }
     mapGrid = gridSnapshot(picked, spec);
   } catch {

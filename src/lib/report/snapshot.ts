@@ -12,6 +12,7 @@
 // Pure: the server reads the stored checks, scans and rounds and passes them in. Nothing here invents a number.
 // ---------------------------------------------------------------------------
 
+import { isImportedSource } from "../grid/import.ts";
 import { addDays } from "../placement/results.ts";
 import { clientMetrics } from "../grid/metrics.ts";
 import { googlePosition, mapPosition, ownMapItem, type RankCheck, type RankIdentity } from "./rankings.ts";
@@ -219,12 +220,16 @@ export interface GridScanIn {
   startedAt: number;
   finishedAt: number | null;
   status: string;
+  /** Who made the scan: RankLens's own ("manual", "schedule", "claude") or an import tool ("brightlocal"). */
+  source?: string;
   points: readonly { row: number; col: number; lat: number; lng: number; rank: number | null; top: string[]; suspect?: boolean }[];
 }
 export interface SnapGridScan {
   scanId: string;
   keyword: string;
   day: string;
+  /** Only on a scan imported from another tool ("brightlocal"): its grid is not RankLens's, so it never joins a RankLens average or comparison. */
+  source?: string;
   size: number;
   spacingMiles: number;
   points: number;
@@ -240,6 +245,9 @@ export interface SnapGrid extends Sourced {
   scans: SnapGridScan[];
 }
 
+/** Two map scans can be set against each other only when laid out alike: the same source family, size and spacing. */
+export const sameScanGrid = (a: Pick<SnapGridScan, "source" | "size" | "spacingMiles">, b: Pick<SnapGridScan, "source" | "size" | "spacingMiles">) => (a.source ?? "own") === (b.source ?? "own") && a.size === b.size && a.spacingMiles === b.spacingMiles;
+
 export function gridSnapshot(scans: readonly GridScanIn[], spec: SnapshotSpec): SnapGrid | null {
   const usable = scans.filter((s) => (s.status === "done" || s.status === "partial") && s.points.length > 0);
   const byKeyword = new Map<string, GridScanIn[]>();
@@ -253,7 +261,7 @@ export function gridSnapshot(scans: readonly GridScanIn[], spec: SnapshotSpec): 
     if (!m.points) continue;
     const cells: (number | null)[][] = Array.from({ length: s.size }, () => Array.from({ length: s.size }, () => null));
     for (const p of s.points) if (cells[p.row]?.[p.col] !== undefined) cells[p.row][p.col] = p.suspect ? null : p.rank;
-    out.push({ scanId: s.id, keyword: s.keyword, day: dayOf(s.finishedAt ?? s.startedAt), size: s.size, spacingMiles: s.spacingMiles, points: m.points, shareTop3: m.shareTop3, foundAt: m.foundAt, avgRank: m.avgRank, cells });
+    out.push({ scanId: s.id, keyword: s.keyword, day: dayOf(s.finishedAt ?? s.startedAt), ...(isImportedSource(s.source) ? { source: s.source } : {}), size: s.size, spacingMiles: s.spacingMiles, points: m.points, shareTop3: m.shareTop3, foundAt: m.foundAt, avgRank: m.avgRank, cells });
   }
   if (!out.length) return null;
   out.sort((a, b) => a.keyword.localeCompare(b.keyword));

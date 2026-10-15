@@ -82,6 +82,8 @@ import { clientMetrics, deltaOf } from "../src/lib/grid/metrics.ts";
 import { createRecommend } from "./marketRecommend.mjs";
 import { pickService } from "../src/lib/market/recommend.ts";
 import { gridConfigOut } from "../src/lib/grid/schedule.ts";
+import { confirmedHome } from "../src/lib/serp/point.ts";
+import { gridFamily, importSummary, placeImportedPoints, validateGridImport } from "../src/lib/grid/import.ts";
 
 const DAY = 86_400_000;
 const MAX_BODY = 12 * 1024 * 1024;
@@ -350,6 +352,7 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, now 
         // "The scan before" is the last one of the same keyword over the SAME grid: center, size, spacing and device. Points are matched by
         // row and column, so a 9×9 against a 7×7, another spacing, a moved pin or the other device compared different places.
         const sameGrid = (a, b) =>
+          gridFamily(a.source) === gridFamily(b.source) && // a BrightLocal scan never stands in for a RankLens one, nor the other way round
           a.size === b.size && a.spacingMiles === b.spacingMiles && a.device === b.device && Math.abs(a.center.lat - b.center.lat) < 1e-5 && Math.abs(a.center.lng - b.center.lng) < 1e-5;
         const scanBefore = (list, sc) => list.find((x) => x.keyword === sc.keyword && x.startedAt < sc.startedAt && (x.status === "done" || x.status === "partial") && sameGrid(x, sc));
         // The client's four numbers for a scan, and how they moved since the scan of the same keyword before it.
@@ -374,6 +377,23 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, now 
           const device = q("device") === "mobile" ? "mobile" : "desktop";
           const r = await grid.start(project, keywords, overrides, { source: q("source") === "claude" ? "claude" : "manual", device });
           return sendJson(res, r.ok ? 202 : r.code === "spend-ceiling" ? 429 : 400, { ...r, ok: !!r.ok, ...(r.ok ? {} : { message: r.reason }) }), true;
+        }
+        // An imported scan (BrightLocal's Local Search Grid, ...): free, never posted anywhere. Without confirm=1 it only checks and says what it would write.
+        if (req.method === "POST" && p === "/api/market/grid/import") {
+          const body = await readBody(req);
+          const v = validateGridImport(body);
+          if (!v.ok) return sendJson(res, 400, { ok: false, code: "bad-import", message: `Nothing was imported: ${v.errors.join(" ")}`, errors: v.errors }), true;
+          const g = v.value;
+          const home = confirmedHome(project);
+          const center = g.center ?? (home ? { lat: home.lat, lng: home.lng } : null);
+          if (!center) return sendJson(res, 409, { ok: false, code: "no-pin", message: "Confirm the shop's pin first (Client → Location), or give the grid's centre (center: { lat, lng }): the points are worked out from it." }), true;
+          const points = placeImportedPoints(g, center);
+          const replaces = store.scansOf(client, { keyword: g.keyword, limit: 500 }).some((x) => x.source === g.source && x.startedAt === g.scannedAt);
+          const summary = importSummary(g, { client: project.name ?? client, center, replaces });
+          const out = { ok: true, dryRun: q("confirm") !== "1", wrote: false, replaces, summary, warnings: v.warnings, scan: { source: g.source, keyword: g.keyword, scannedOn: g.scannedOn, size: g.size, spacingMiles: g.spacingMiles, center, centerFrom: g.center ? "the tool" : "the client's confirmed pin", points: points.length, missing: g.missing, printedAverageRank: g.averageRank, competitors: g.competitors.length } };
+          if (q("confirm") !== "1") return sendJson(res, 200, out), true;
+          const r = store.importGridScan({ client, g, center, points, importedAt: now() });
+          return sendJson(res, 200, { ...out, wrote: true, id: r.id, replaced: r.replaced }), true;
         }
         if (req.method === "GET" && p === "/api/market/grid/scans") {
           const list = store.scansOf(client, { keyword: q("keyword") });

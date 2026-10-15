@@ -13,6 +13,7 @@
 // ---------------------------------------------------------------------------
 
 import { NOT_FOUND_RANK } from "./geometry.ts";
+import { gridFamily } from "./import.ts";
 
 export interface ScanPoint {
   row: number;
@@ -89,15 +90,19 @@ export interface GridShape {
   spacingMiles: number;
   zoom?: number;
   device?: string;
+  /** Who made the scan: RankLens's own ("manual", "schedule", "claude", or nothing) or an import tool ("brightlocal"). */
+  source?: string;
 }
 
 /**
- * Same centre (to about 10 m), size, spacing, zoom and device. Row 2, column 3 of a 5 × 5 grid at 1 mile is not the same place
+ * Same centre (to about 10 m), size, spacing, zoom, device and family of source (RankLens's own scans, or one import tool: a BrightLocal
+ * scan never compares with a RankLens one, even over the same spot and size). Row 2, column 3 of a 5 × 5 grid at 1 mile is not the same place
  * as row 2, column 3 of a 7 × 7 at 2 miles, nor is a phone search the same as a desktop one: compared anyway, the arrows and the
  * "change since last scan" measured the grid change, not Google.
  */
 export function sameGrid(a: GridShape, b: GridShape): boolean {
   return (
+    gridFamily(a.source) === gridFamily(b.source) &&
     a.size === b.size &&
     a.spacingMiles === b.spacingMiles &&
     (a.zoom ?? null) === (b.zoom ?? null) &&

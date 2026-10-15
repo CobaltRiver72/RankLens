@@ -853,10 +853,12 @@ from Search Console) and **Map grid** (where the shop shows on Google Maps, poin
 
 *Map grid tab*
 - Needs the shop's pin confirmed (**Open Client → Location**) and at least one tracked keyword.
-- **Keyword**, **Grid** (5 × 5, 7 × 7, 9 × 9), **Miles apart** (0.5, 1, 2, 3), **Scan** (pick an earlier scan; "baseline" marks
-  the first), **Compare with** (an earlier scan, or Nothing).
-- **Scan now · $X** then **Yes, scan for $X**. (paid: $0.0006 a point: ~$0.015 for 5 × 5, ~$0.03 for 7 × 7, ~$0.05 for 9 × 9;
-  asks first)
+- **Keyword**, **Grid** (3 × 3, 5 × 5, 7 × 7, 9 × 9, 11 × 11, 13 × 13 or 15 × 15; default 7 × 7), **Apart** (0.1, 0.25, 0.5 mile,
+  then 1 to 10 miles, plus 250 m and 500 m; each shown in both units, "0.25 mi (402 m)"), **Scan** (pick an earlier scan; "baseline"
+  marks RankLens's first; a scan imported from another tool is tagged "BrightLocal · 9×9 · 2 mi"), **Compare with** (an earlier
+  scan of the same grid, or Nothing).
+- **Scan now · $X** then **Yes, scan for $X**. (paid: $0.0006 a point: ~$0.005 for 3 × 3, ~$0.015 for 5 × 5, ~$0.03 for 7 × 7, ~$0.05 for 9 × 9, ~$0.135 for 15 × 15 (225
+  points); the line under the settings gives the points, the price a check and the price a scan; asks first)
 - A bigger grid while keywords are scanned on a schedule asks first: **Yes, use 9 × 9** with the new monthly cost.
 - **Scan this keyword on a schedule**: Off (by hand only), Weekly, Every 2 weeks or Monthly, each with its monthly cost. More often
   asks first (**Yes, switch it on**); less often or off saves at once. The same setting as SERP Tracker → Tracking setup's Map
@@ -870,7 +872,16 @@ from Search Console) and **Map grid** (where the shop shows on Google Maps, poin
     far and in which direction it is from the shop, and who holds #1 there; tap or click it for the top 10 from there.
   - **Who owns the map**: each business's top-3 share, found-at and average rank. Click one to draw its map.
   - **How it has moved**: share of top 3 and average total rank over the scans; a point gives its date and number, and a click shows
-    that scan on the map.
+    that scan on the map. Imported scans are dashed hollow dots on their own line: another grid, never one line with RankLens's.
+  - The dots shrink with the grid (36 px for 3 × 3 to 5 × 5, down to 20 px for 15 × 15) so the map, the dots and the four cards fit at
+    1280 and 375 px.
+- **An imported scan** (a BrightLocal Local Search Grid PDF read by the `brightlocal-grid-import` skill): free, never posted to
+  DataForSEO, labelled "BrightLocal · 9×9 · 2 mi" in the Scan and Compare lists, the trend, Market's map grid cell and the reports.
+  It keeps its own size, spacing, centre (the confirmed pin unless the PDF states one) and date, the rank at each point (a point
+  shown as "-" is not found, counted 21; a point the tool didn't give is left out), the average map rank as the tool printed it and
+  the tool's competitor table (average rank, reviews, rating, categories, links, authority), shown in place of "Who owns the map".
+  It is never mixed into a RankLens average and never compared with a RankLens scan (the grids differ), and it never counts for
+  the schedule, "last scanned" or the baseline. The same client + keyword + date + source replaces itself; nothing is deleted.
 
 **How to use it.**
 1. On **Demand**, start at the top of the table: high score means real searches and a gap you can close.
@@ -891,9 +902,10 @@ from Search Console) and **Map grid** (where the shop shows on Google Maps, poin
 | Open the cell's searches | `search_keywords`, `opportunities` | Read |
 | Confirm or see the shop pin | `set_home_point` | Write |
 | Scan now | `grid_scan` | Write (paid, confirm) |
+| Bring in a scan made in another tool (BrightLocal): dry run, then `confirm: true` | `import_grid_scan` | Write (free) |
 | Grid size, spacing, scheduled keywords and a frequency each (`schedule`; old `weekly` list) | `set_grid_schedule` | Write (paid, confirm) |
-| The four numbers, a scan on a date | `grid_results` | Read |
-| Who owns the map, where they beat the client | `grid_competitors` | Read |
+| The four numbers, a scan on a date (imported scans included, with `source`; `source: "ranklens"` for RankLens's own) | `grid_results` | Read |
+| Who owns the map, where they beat the client (an imported scan: the tool's competitor table) | `grid_competitors` | Read |
 | Did a change move the map | `change_outcome` | Read |
 
 **Not in the MCP yet.** None found.

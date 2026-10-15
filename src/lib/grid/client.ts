@@ -16,7 +16,11 @@ export interface GridScanRow {
   finishedAt: number | null;
   costUsd: number;
   status: "running" | "done" | "partial" | "failed";
-  source: "manual" | "schedule" | "claude";
+  /** Who made the scan: RankLens ("manual", "schedule", "claude") or an import tool ("brightlocal": another tool's grid, free, never mixed into a RankLens comparison). */
+  source: "manual" | "schedule" | "claude" | "brightlocal";
+  imported?: boolean;
+  /** An imported scan: the average map rank as the tool printed it. */
+  printedAverageRank?: number;
   /** The first finished scan of this keyword: its baseline, kept for good. */
   baseline?: boolean;
   error?: string;
@@ -31,6 +35,13 @@ export interface GridLeader extends GridMetrics {
   key: string;
   name: string;
   domain: string | null;
+  /** From an imported scan's competitor table (the tool's own columns; `avgRank` is the average rank it printed). */
+  reviews?: number | null;
+  rating?: number | null;
+  primaryCategory?: string | null;
+  categories?: string[];
+  links?: number | null;
+  authority?: number | null;
 }
 
 export interface GridScanDetail {

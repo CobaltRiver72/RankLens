@@ -186,7 +186,7 @@ export function buildOverview(i: OverviewInputs): MarketOverview {
     else {
       const rated = scans.map((g) => ({ g, m: clientMetrics(g.points) }));
       const best = rated.reduce((a, b) => ((b.m.shareTop3 ?? -1) > (a.m.shareTop3 ?? -1) ? b : a));
-      cells.grid = gridCell({ shareTop3: best.m.shareTop3, points: best.m.points, size: best.g.size, checkedAt: best.g.startedAt, proof: { kind: "grid", id: best.g.id, keyword: best.g.keyword } });
+      cells.grid = gridCell({ shareTop3: best.m.shareTop3, points: best.m.points, size: best.g.size, source: best.g.source, spacingMiles: best.g.spacingMiles, checkedAt: best.g.startedAt, proof: { kind: "grid", id: best.g.id, keyword: best.g.keyword } });
     }
     // AI answers and the AI Overview
     for (const ao of [false, true]) {

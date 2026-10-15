@@ -2,7 +2,8 @@
 // The local map grid (docs/LOCAL-AND-AI-PLAN.md, phase L2): a square of points around the shop, each one a Google Maps check
 // from that exact spot, so the rank at every spot can be drawn: where the shop is found, and where a competitor owns the map.
 //
-// An odd size (5, 7 or 9) puts the shop's own pin at the middle point. Spacing is in miles between neighbouring points.
+// An odd size (3 to 15, BrightLocal's list) puts the shop's own pin at the middle point. Spacing is in miles between neighbouring
+// points (meters are accepted and shown beside the miles).
 // Row 0 is the northern edge, column 0 the western edge.
 //
 // Pure: the app, the server and the MCP load it.
@@ -12,7 +13,7 @@ import { validPoint, type LatLng } from "../serp/point.ts";
 import { mapsCoordinate } from "../serp/point.ts";
 import { gridScanCost } from "../dataforseo/prices.ts";
 
-export const GRID_SIZES = [5, 7, 9] as const;
+export const GRID_SIZES = [3, 5, 7, 9, 11, 13, 15] as const;
 export type GridSize = (typeof GRID_SIZES)[number];
 
 export interface GridConfig {
@@ -28,20 +29,39 @@ export const DEFAULT_GRID: GridConfig = { size: 7, spacingMiles: 1, zoom: 14 };
 export const GRID_DEPTH = 20;
 /** A business not found counts as this rank in the "average total rank". */
 export const NOT_FOUND_RANK = GRID_DEPTH + 1;
-export const MIN_SPACING = 0.25;
+export const MIN_SPACING = 0.1;
 export const MAX_SPACING = 10;
+
+/** Meters in a mile. */
+export const METERS_PER_MILE = 1609.344;
+export const milesToMeters = (miles: number) => Math.round(miles * METERS_PER_MILE);
+/** Meters as miles, to 4 places (250 m = 0.1553 mi), the unit the grid is stored in. */
+export const metersToMiles = (m: number) => Math.round((m / METERS_PER_MILE) * 10000) / 10000;
+
+/** The spacings offered: 0.1, 0.25 and 0.5 mile, then 1 to 10 whole miles, and two in meters. Each is stored in miles. */
+export const SPACING_MILES: readonly number[] = [0.1, 0.25, 0.5, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+export const SPACING_METERS: readonly number[] = [250, 500];
+
+/** "0.25 mi (402 m)", "1 mi (1,609 m)": a spacing in both units. */
+export const spacingLabel = (miles: number) => `${Math.round(miles * 10000) / 10000} mi (${milesToMeters(miles).toLocaleString("en-US")} m)`;
+
+/** Every spacing the grid can be set to, in miles, smallest first (the miles list and the meters presets, in one). */
+export const spacingOptions = (): { miles: number; label: string }[] =>
+  [...new Set([...SPACING_MILES, ...SPACING_METERS.map(metersToMiles)])].sort((a, b) => a - b).map((miles) => ({ miles, label: spacingLabel(miles) }));
+
+export const isGridSize = (n: unknown): n is GridSize => (GRID_SIZES as readonly number[]).includes(Number(n));
 
 const MILES_PER_DEG_LAT = 69.05;
 const MILES_PER_DEG_LNG_EQ = 69.172;
 
-/** A grid config as typed, made safe (odd size, sane spacing and zoom). */
+/** A grid config as typed, made safe (a size from the list, sane spacing and zoom). */
 export function normalizeGrid(g: Partial<GridConfig> | null | undefined): GridConfig {
   const size = (GRID_SIZES as readonly number[]).includes(Number(g?.size)) ? (Number(g?.size) as GridSize) : DEFAULT_GRID.size;
   const sp = Number(g?.spacingMiles);
   const z = Math.round(Number(g?.zoom));
   return {
     size,
-    spacingMiles: Number.isFinite(sp) ? Math.min(MAX_SPACING, Math.max(MIN_SPACING, Math.round(sp * 100) / 100)) : DEFAULT_GRID.spacingMiles,
+    spacingMiles: Number.isFinite(sp) ? Math.min(MAX_SPACING, Math.max(MIN_SPACING, Math.round(sp * 10000) / 10000)) : DEFAULT_GRID.spacingMiles,
     zoom: Number.isFinite(z) && z >= 3 && z <= 21 ? z : DEFAULT_GRID.zoom,
   };
 }

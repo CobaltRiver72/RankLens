@@ -84,7 +84,7 @@ export function createMarketOverview({ store, ai = () => null, readTables, learn
       if (seen.has(s.keyword) || !["done", "partial"].includes(s.status) || (at != null && s.startedAt > at)) continue;
       seen.add(s.keyword);
       const { points, businesses } = store.scanPoints(s.id);
-      if (points.length) out.push({ id: s.id, keyword: s.keyword, startedAt: s.startedAt, size: s.size, points, businesses });
+      if (points.length) out.push({ id: s.id, keyword: s.keyword, startedAt: s.startedAt, size: s.size, spacingMiles: s.spacingMiles, ...(s.imported ? { source: s.source } : {}), points, businesses });
     }
     return out;
   }

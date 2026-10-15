@@ -56,6 +56,20 @@ const identityOf = (project) => ({
 export function scanSummary(store, scan, { leaders = 0 } = {}) {
   const { points, businesses } = store.scanPoints(scan.id);
   const metrics = clientMetrics(points);
+  // An imported scan has no businesses per point: its "leaders" are the tool's own competitor table (their average rank as it printed it).
+  if (scan.imported) {
+    const competitors = store.importedMeta(scan.id)?.competitors ?? [];
+    return {
+      scan,
+      metrics,
+      points,
+      businesses,
+      competitors,
+      ...(leaders
+        ? { leaders: competitors.slice(0, leaders).map((c) => ({ key: `n:${letters(c.name)}`, name: c.name, domain: null, points: 0, avgRank: c.averageRank, avgTotalRank: null, shareTop3: null, foundAt: null, reviews: c.reviews, rating: c.rating, primaryCategory: c.primaryCategory, categories: c.categories, links: c.links, authority: c.authority })) }
+        : {}),
+    };
+  }
   return {
     scan,
     metrics,
