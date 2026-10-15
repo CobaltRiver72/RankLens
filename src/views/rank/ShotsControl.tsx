@@ -14,7 +14,7 @@ import { Card } from "@/components/ui/card";
 import { Chip } from "@/components/ui/chip";
 import { ConfirmCost } from "@/components/ui/confirm-cost";
 import { Note } from "@/components/ui/note";
-import { fmtDate, fmtMoney } from "@/lib/ui/format";
+import { fmtMoney, fmtDateTime } from "@/lib/ui/format";
 
 /** The pictures shown under the control; the rest are kept for the report. */
 const SHOWN = 6;
@@ -94,18 +94,18 @@ export function ShotsControl({ project, keywords, onChanged, compact = false }: 
       See the price for this month's set
     </Button>
   );
-  const lastSet = <span className="text-xs text-muted-foreground">{plan?.lastSetAt ? `Last set ${fmtDate(plan.lastSetAt)}.` : "No set yet: the first is taken within about 15 minutes of the next check."}</span>;
+  const lastSet = <span className="text-xs text-muted-foreground">{plan?.lastSetAt ? `Last set ${fmtDateTime(plan.lastSetAt)}.` : "No set yet: the first is taken within about 15 minutes of the next check."}</span>;
   const pictures =
     shots.length > 0 ? (
       <div className="space-y-1.5">
         <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3" aria-label="Pictures kept">
           {shots.slice(0, SHOWN).map((s) => (
             <li key={s.checkId} className="min-w-0">
-              <a href={s.url} target="_blank" rel="noreferrer noopener" className="block overflow-hidden rounded-lg border bg-card" title={`${s.keyword} · ${s.location ?? ""} · searched ${fmtDate(s.checkedAt)}`}>
-                <img src={s.url} alt={`Google results for ${s.keyword}, ${fmtDate(s.checkedAt)}`} loading="lazy" className="h-20 w-full object-cover object-top" />
+              <a href={s.url} target="_blank" rel="noreferrer noopener" className="block overflow-hidden rounded-lg border bg-card" title={`${s.keyword} · ${s.location ?? ""} · searched ${fmtDateTime(s.checkedAt)}`}>
+                <img src={s.url} alt={`Google results for ${s.keyword}, ${fmtDateTime(s.checkedAt)}`} loading="lazy" className="h-20 w-full object-cover object-top" />
               </a>
               <div className="truncate text-[11px] text-muted-foreground">
-                {s.keyword} · {fmtDate(s.checkedAt)}
+                {s.keyword} · {fmtDateTime(s.checkedAt)}
               </div>
             </li>
           ))}

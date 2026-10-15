@@ -65,6 +65,7 @@ import type {
   Transaction,
 } from "dexie";
 import { db } from "@/lib/db";
+import { OUTBOX, personEditsFor, personWriteNow, tracksTable } from "@/lib/personLog";
 
 const BASE = "/__vault";
 // Short on purpose — "even a single vendor edit should be saved instantly"
@@ -134,7 +135,7 @@ const LOCK_NAME = "ranklens-vault-sync";
  * deletes (FILE_IMPORT_TABLES in server/vaultCore.mjs). A pull applies only
  * synced tables, so they never come back down either.
  */
-const UNSYNCED_TABLES = new Set(["viewState", "marketplaceImportRun", "rankFact", "queryRow", "pageRow", "queryPageRow", "dateRow", "deviceRow", "countryRow", LOG]);
+const UNSYNCED_TABLES = new Set(["viewState", "marketplaceImportRun", "rankFact", "queryRow", "pageRow", "queryPageRow", "dateRow", "deviceRow", "countryRow", LOG, OUTBOX]);
 function syncTables(): Table[] {
   return db.tables.filter((t) => !UNSYNCED_TABLES.has(t.name));
 }
@@ -246,7 +247,7 @@ function tagRestore(tx: Transaction): void {
  * commits or rolls back with the data. The transaction's store list is widened
  * to include the log, which is how Dexie Cloud tracks its own mutations too.
  */
-async function mutateAndLog(table: DBCoreTable, log: DBCoreTable, req: DBCoreMutateRequest): Promise<DBCoreMutateResponse> {
+async function mutateAndLog(table: DBCoreTable, log: DBCoreTable, req: DBCoreMutateRequest, outbox?: DBCoreTable): Promise<DBCoreMutateResponse> {
   if (isRestore(req.trans)) return table.mutate(req);
   const name = table.name;
   const pk = table.schema.primaryKey;
@@ -272,6 +273,16 @@ async function mutateAndLog(table: DBCoreTable, log: DBCoreTable, req: DBCoreMut
     op = "put";
     keys = (req.keys as IndexableType[] | undefined) ?? req.values.map((v) => (pk.extractKey ? pk.extractKey(v) : undefined));
   }
+  // The person activity log: a write the owner just made to a table they decide in. The row as it was is read first (a delete already has it).
+  const person = !!outbox && tracksTable(name) && req.type !== "deleteRange" && personWriteNow();
+  let personBefore: unknown[] | undefined = before;
+  if (person && req.type !== "delete") {
+    try {
+      personBefore = keys.length ? await table.getMany({ trans: req.trans, keys: keys as IndexableType[] }) : [];
+    } catch {
+      personBefore = undefined;
+    }
+  }
   const res = await table.mutate(req);
   const seq = Date.now();
   const entries: LogEntry[] = [];
@@ -290,6 +301,26 @@ async function mutateAndLog(table: DBCoreTable, log: DBCoreTable, req: DBCoreMut
     await log.mutate({ type: "put", trans: req.trans, values: entries });
     noteLocalWrite();
   }
+  if (person && outbox && personBefore) {
+    try {
+      const ks: unknown[] = [];
+      const bs: unknown[] = [];
+      const as: unknown[] = [];
+      keys.forEach((k, i) => {
+        const key = res.results?.[i] ?? k;
+        if (key == null || res.failures[i]) return;
+        if (req.type === "delete" && personBefore![i] === undefined) return; // nothing was there to remove
+        ks.push(key);
+        bs.push(personBefore![i] ?? null);
+        as.push(req.type === "delete" ? null : (req as { values: unknown[] }).values[i]);
+      });
+      const rows = personEditsFor(name, ks, bs, as, Date.now());
+      if (rows.length) await outbox.mutate({ type: "put", trans: req.trans, values: rows });
+    } catch (e) {
+      // Never fail the write this describes.
+      console.warn("[vault] could not note an edit for the activity log:", e);
+    }
+  }
   return res;
 }
 
@@ -302,16 +333,23 @@ const changeLog: Middleware<DBCore> = {
     if (!down.schema.tables.some((t) => t.name === LOG)) return {};
     const tracked = new Set(down.schema.tables.map((t) => t.name).filter((n) => !UNSYNCED_TABLES.has(n)));
     const logTable = down.table(LOG);
+    // The person activity log's outbox (src/lib/personLog.ts): written in the same transaction, when this build's database has it.
+    const hasOutbox = down.schema.tables.some((t) => t.name === OUTBOX);
+    const outboxTable = hasOutbox ? down.table(OUTBOX) : undefined;
     return {
       transaction(stores, mode, options) {
-        const widened =
-          mode === "readwrite" && !stores.includes(LOG) && stores.some((s) => tracked.has(s)) ? [...stores, LOG] : stores;
+        let widened = stores;
+        if (mode === "readwrite" && stores.some((s) => tracked.has(s))) {
+          widened = [...stores];
+          if (!widened.includes(LOG)) widened.push(LOG);
+          if (hasOutbox && !widened.includes(OUTBOX)) widened.push(OUTBOX);
+        }
         return down.transaction(widened, mode, options);
       },
       table(name) {
         const table = down.table(name);
         if (!tracked.has(name)) return table;
-        return { ...table, mutate: (req) => mutateAndLog(table, logTable, req) };
+        return { ...table, mutate: (req) => mutateAndLog(table, logTable, req, outboxTable) };
       },
     };
   },

@@ -33,7 +33,7 @@ import { Button } from "@/components/ui/button";
 import { latestMapsChecks } from "@/lib/market/client";
 import { mapsIdentity } from "@/lib/rank/mapsPosition";
 import { categoriesSeen, compareHours, ownListingOf, type ListingItem, type OwnListing } from "@/lib/client/ownListing";
-import { fmtDate } from "@/lib/ui/format";
+import { fmtDateTime } from "@/lib/ui/format";
 import { Card } from "@/components/ui/card";
 import { Chip } from "@/components/ui/chip";
 import { ConfirmCost } from "@/components/ui/confirm-cost";
@@ -1015,10 +1015,10 @@ function HoursEditor({ b, onPatch, listing }: { b: BusinessFacts; onPatch: (p: P
           </Button>
           <span>
             {cmp.empty
-              ? `The hours Google shows for ${who} (read by the Google Maps check of ${fmtDate(listing.own!.checkedAt)}). Check them, then Save.`
+              ? `The hours Google shows for ${who} (read by the Google Maps check of ${fmtDateTime(listing.own!.checkedAt)}). Check them, then Save.`
               : cmp.differs
-                ? `Google's listing (Google Maps check of ${fmtDate(listing.own!.checkedAt)}) shows different hours.`
-                : `These hours match ${who}'s Google listing (Google Maps check of ${fmtDate(listing.own!.checkedAt)}).`}
+                ? `Google's listing (Google Maps check of ${fmtDateTime(listing.own!.checkedAt)}) shows different hours.`
+                : `These hours match ${who}'s Google listing (Google Maps check of ${fmtDateTime(listing.own!.checkedAt)}).`}
           </span>
         </div>
       )}
@@ -1033,7 +1033,7 @@ function HoursEditor({ b, onPatch, listing }: { b: BusinessFacts; onPatch: (p: P
             <DialogHeader>
               <DialogTitle>Hours differ from Google</DialogTitle>
               <DialogDescription>
-                RankLens's saved hours next to what {who}'s Google listing shows (Google Maps check of {listing.own ? fmtDate(listing.own.checkedAt) : ""}). The days that differ are marked.
+                RankLens's saved hours next to what {who}'s Google listing shows (Google Maps check of {listing.own ? fmtDateTime(listing.own.checkedAt) : ""}). The days that differ are marked.
               </DialogDescription>
             </DialogHeader>
             <div className="overflow-hidden rounded-lg border text-sm" role="list" aria-label="Opening hours, day by day">
@@ -1608,7 +1608,7 @@ function GbpCategories({ b, onPatch, listing, categoryLine }: { b: BusinessFacts
   const extra = b.gbpAdditionalCategories ?? [];
   const seen = listing.own?.category;
   // Google shows the category that fits the search, so it is the one shown most often, and says how often.
-  const shownText = listing.own?.categoryShown && listing.own.categoryShown.of > 1 ? ` on ${listing.own.categoryShown.times} of ${listing.own.categoryShown.of} Google Maps checks (it changes with the search)` : ` (Google Maps check of ${listing.own ? fmtDate(listing.own.checkedAt) : ""})`;
+  const shownText = listing.own?.categoryShown && listing.own.categoryShown.of > 1 ? ` on ${listing.own.categoryShown.times} of ${listing.own.categoryShown.of} Google Maps checks (it changes with the search)` : ` (Google Maps check of ${listing.own ? fmtDateTime(listing.own.checkedAt) : ""})`;
   const listId = "gbp-category-suggestions";
   function add(v: string) {
     const t = v.trim();

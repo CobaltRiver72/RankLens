@@ -20,7 +20,7 @@ import { TableFrame } from "@/components/ui/table-frame";
 import { SearchInput } from "@/components/ui/toolbar";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { COL_W, TABLE_MEDIA } from "@/lib/ui/sizes";
-import { fmtDate, fmtMoney } from "@/lib/ui/format";
+import { fmtMoney, fmtDateTime } from "@/lib/ui/format";
 import { cn, fmtInt } from "@/lib/utils";
 import { PLACES, type Cell, type CoverageRow, type Market, type MarketOverview, type Place } from "@/lib/market/types";
 import { CELL_STYLE, PLACE_LABEL, TIER_WORD, aheadLines, coverageRow, marketTitle, measuredPlaces, shortLine, sortMarkets } from "./format";
@@ -32,7 +32,7 @@ const NO_READING: Partial<Record<Place, string>> = { ai: "No AI question yet", a
 const OFF: Cell = { state: "off", value: null, label: "", detail: null, checkedAt: null, place: null, proof: null };
 
 function tooltip(cell: Cell): string {
-  return [cell.label, cell.detail, [cell.place && `checked from ${cell.place}`, cell.checkedAt ? fmtDate(cell.checkedAt) : ""].filter(Boolean).join(" · ")].filter(Boolean).join("\n");
+  return [cell.label, cell.detail, [cell.place && `checked from ${cell.place}`, cell.checkedAt ? fmtDateTime(cell.checkedAt) : ""].filter(Boolean).join(" · ")].filter(Boolean).join("\n");
 }
 
 function CellView({ cell, place, cover, nav }: { cell: Cell; place: Place; cover: CoverageRow | undefined; nav: MarketNav }) {

@@ -8,14 +8,11 @@ import * as React from "react";
 import { eventLine, newestFirst, whoLabel, SOURCE_NOTE, EDIT_FIELDS, type IssueEvent } from "@/lib/issues/history";
 import { fetchIssueEvents } from "@/lib/issues/store";
 import type { Issue } from "@/lib/issues/model";
-import { fmtAgo, fmtDate } from "@/lib/ui/format";
+import { fmtAgo, fmtDate, fmtDateTime } from "@/lib/ui/format";
 
 /** "5 min ago" for a recent change, the day for an older one (the day is in the line's title for the exact time). */
 const when = (at: number) => (Date.now() - at < 48 * 3_600_000 ? fmtAgo(at) : fmtDate(at));
-const exact = (at: number) => {
-  const d = new Date(at);
-  return `${fmtDate(at)} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-};
+const exact = (at: number) => fmtDateTime(at);
 
 export function IssueHistory({ issue }: { issue: Issue }) {
   const [events, setEvents] = React.useState<IssueEvent[] | null>(null);

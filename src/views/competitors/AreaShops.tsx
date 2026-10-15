@@ -26,7 +26,7 @@ import { TableFrame } from "@/components/ui/table-frame";
 import { SearchInput, Toolbar } from "@/components/ui/toolbar";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { COL_W, MAP_H, TABLE_MEDIA } from "@/lib/ui/sizes";
-import { fmtDate, fmtMoney } from "@/lib/ui/format";
+import { fmtDate, fmtMoney, fmtDateTime } from "@/lib/ui/format";
 import { fmtInt } from "@/lib/utils";
 
 /** What a shop says about the map pack: how many keywords it is in the top 10 for, and its best place. */
@@ -306,7 +306,7 @@ export function AreaShops({ project }: { project: Project }) {
             </>
           )}
         </div>
-        {cfg.on && <p className="text-xs text-muted-foreground">{data?.lastPullAt ? `Last check ${fmtDate(data.lastPullAt)}${data.pulls[0] ? `: ${data.pulls[0].found} shops, ${fmtMoney(data.pulls[0].costUsd)}` : ""}.` : "Not checked yet: the first check happens within about 15 minutes, or press Check now."}</p>}
+        {cfg.on && <p className="text-xs text-muted-foreground">{data?.lastPullAt ? `Last check ${fmtDateTime(data.lastPullAt)}${data.pulls[0] ? `: ${data.pulls[0].found} shops, ${fmtMoney(data.pulls[0].costUsd)}` : ""}.` : "Not checked yet: the first check happens within about 15 minutes, or press Check now."}</p>}
         {msg && <Note tone="good">{msg}</Note>}
         {error && <Note tone="bad">That didn't work. {error}</Note>}
       </Card>
@@ -318,7 +318,7 @@ export function AreaShops({ project }: { project: Project }) {
       ) : (
         <Section
           title={`${fmtInt(data.shops.length)} shops within ${data.tracking.radiusKm} km`}
-          description={`From the check of ${fmtDate(data.lastPullAt ?? Date.now())}${data.firstPullAt && data.firstPullAt !== data.lastPullAt ? `; “new” means not in the first list (${fmtDate(data.firstPullAt)})` : ""}.`}
+          description={`From the check of ${fmtDate(data.lastPullAt ?? Date.now())}${data.firstPullAt && data.firstPullAt !== data.lastPullAt ? `; “new” means not in the first list (${fmtDateTime(data.firstPullAt)})` : ""}.`}
           actions={newCount > 0 ? <Chip variant="info">{newCount} new</Chip> : undefined}
         >
           {home && <PinMap center={home} zoom={11} height={MAP_H.section} fitKey={`${shops.length}|${onlyNew}`} markers={markers} onPick={(id) => setPicked(id === "home" ? null : id)} label="Every shop near yours" />}

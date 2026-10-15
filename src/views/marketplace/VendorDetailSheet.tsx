@@ -35,7 +35,7 @@ import { Input } from "@/components/ui/input";
 import { Note } from "@/components/ui/note";
 import { Section } from "@/components/ui/section";
 import { Textarea } from "@/components/ui/textarea";
-import { fmtAgo, fmtDate } from "@/lib/ui/format";
+import { fmtAgo, fmtDateTime } from "@/lib/ui/format";
 import { fmtInt } from "@/lib/utils";
 
 /** One read-only fact: the label on the left, the value on the right (design guide §13: a list of facts may put the label on the left). */
@@ -154,7 +154,7 @@ function LiveMetricsSection({ vendor }: { vendor: LinkVendor }) {
   function describe(res: VendorMetricCheck): string {
     const what = res.kind === "dr-free" ? "Domain Rating" : "Organic traffic";
     if (res.outcome === "cache") {
-      return `${what} reused from the check on ${fmtDate(res.checkedAt)}. Nothing spent${res.unitsSaved > 0 ? `, ${res.unitsSaved} units saved` : ""}.`;
+      return `${what} reused from the check on ${fmtDateTime(res.checkedAt)}. Nothing spent${res.unitsSaved > 0 ? `, ${res.unitsSaved} units saved` : ""}.`;
     }
     return `${what} checked${res.unitsSpent > 0 ? `. ${res.unitsSpent} units used.` : ", free."}`;
   }
@@ -196,7 +196,7 @@ function LiveMetricsSection({ vendor }: { vendor: LinkVendor }) {
     if (own != null && ownAt != null) {
       return (
         <div className="text-sm">
-          {fmt(own)} <span className="text-xs text-muted-foreground">· {fmtDate(ownAt)}</span>
+          {fmt(own)} <span className="text-xs text-muted-foreground">· {fmtDateTime(ownAt)}</span>
         </div>
       );
     }
@@ -204,7 +204,7 @@ function LiveMetricsSection({ vendor }: { vendor: LinkVendor }) {
       return (
         <div className="text-sm">
           {fmt(cached.value)}{" "}
-          <span className="text-xs text-muted-foreground">· {fmtDate(cached.checkedAt)} (shared check)</span>
+          <span className="text-xs text-muted-foreground">· {fmtDateTime(cached.checkedAt)} (shared check)</span>
         </div>
       );
     }
@@ -477,7 +477,7 @@ export function VendorDetailSheet({
             </h3>
           </div>
           <p className="mt-0.5 truncate text-xs text-muted-foreground">
-            Added {fmtDate(vendor.createdAt)} · {vendor.source}
+            Added {fmtDateTime(vendor.createdAt)} · {vendor.source}
           </p>
         </div>
         <div className="min-h-0 flex-1 space-y-6 overflow-y-auto p-4 scrollbar-thin">
@@ -521,7 +521,7 @@ export function VendorDetailSheet({
                 to be able to say which this vendor is. */}
             <Fact label="LinkDetective checked">
               {vendor.lastLinkDetectiveCheckAt != null ? (
-                <span>{fmtDate(vendor.lastLinkDetectiveCheckAt)}</span>
+                <span>{fmtDateTime(vendor.lastLinkDetectiveCheckAt)}</span>
               ) : (
                 <span className="text-muted-foreground">Never asked</span>
               )}
@@ -532,7 +532,7 @@ export function VendorDetailSheet({
             <div className="divide-y">
               <Fact label="Last backlink scan">
                 {vendor.lastBacklinkScanAt != null ? (
-                  <span title={vendor.lastBacklinkScanFile}>{fmtDate(vendor.lastBacklinkScanAt)}</span>
+                  <span title={vendor.lastBacklinkScanFile}>{fmtDateTime(vendor.lastBacklinkScanAt)}</span>
                 ) : (
                   <span className="text-muted-foreground">Not logged yet</span>
                 )}

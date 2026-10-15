@@ -20,7 +20,7 @@ import { TableFrame } from "@/components/ui/table-frame";
 import { Textarea } from "@/components/ui/textarea";
 import { Toolbar } from "@/components/ui/toolbar";
 import { EmptyState } from "@/components/EmptyState";
-import { fmtDate } from "@/lib/ui/format";
+import { fmtDate, fmtDateTime } from "@/lib/ui/format";
 import { cn } from "@/lib/utils";
 
 const dateInput = (ms: number | undefined | null) => (ms ? new Date(ms).toISOString().slice(0, 10) : "");
@@ -61,7 +61,7 @@ function ReviewForm({ projectId, id, review, onSaved, children }: { projectId: s
           Save
         </Button>
         {children}
-        {review?.reviewedAt && !dirty && <span className="text-xs text-good">Reviewed {fmtDate(review.reviewedAt)}</span>}
+        {review?.reviewedAt && !dirty && <span className="text-xs text-good">Reviewed {fmtDateTime(review.reviewedAt)}</span>}
       </div>
       {error && <Note tone="bad">Couldn't save that. Try again. ({error})</Note>}
     </div>

@@ -52,7 +52,7 @@ import { TableFrame } from "@/components/ui/table-frame";
 import { Textarea } from "@/components/ui/textarea";
 import { SearchInput, Toolbar } from "@/components/ui/toolbar";
 import { COL_W, TABLE_MEDIA } from "@/lib/ui/sizes";
-import { fmtDate, fmtMoney } from "@/lib/ui/format";
+import { fmtDate, fmtDateTime, fmtMoney } from "@/lib/ui/format";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { VerifySettings } from "@/views/backlinks/VerifySettings";
 import { Chip } from "@/components/ui/chip";
@@ -167,7 +167,7 @@ function KeywordChecklist({ rows, selected, locked, onToggle, onAll, onNone }: {
   };
   const lastCell = (r: KwRow) =>
     r.last ? (
-      <div className="min-w-0">
+      <div className="min-w-0" title={fmtDateTime(r.last.checkedAt)}>
         <div className="truncate">{fmtDate(r.last.checkedAt)}</div>
         <div className="truncate text-[11px] text-muted-foreground">top {r.last.depth ?? LEGACY_SERP_DEPTH}</div>
       </div>

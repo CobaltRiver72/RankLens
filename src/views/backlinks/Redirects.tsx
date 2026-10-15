@@ -42,7 +42,7 @@ import {
 import { safeHref } from "@/lib/safeHref";
 import { buildLinkFlow } from "@/lib/backlinks/linkFlow";
 import { COL_W, TABLE_MEDIA } from "@/lib/ui/sizes";
-import { fmtAgo, fmtDate } from "@/lib/ui/format";
+import { fmtAgo, fmtDateTime } from "@/lib/ui/format";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { cn, fmtInt } from "@/lib/utils";
 
@@ -570,7 +570,7 @@ function TargetDetail({ row }: { row: TargetRow }) {
               </Section>
             )}
 
-            <p className="text-xs text-muted-foreground" title={fmtDate(t.checkedAt)}>
+            <p className="text-xs text-muted-foreground" title={fmtDateTime(t.checkedAt)}>
               Checked {fmtAgo(t.checkedAt)}
               {worst !== "ok" && ". Trace it again after you change the redirect to confirm the fix."}
             </p>

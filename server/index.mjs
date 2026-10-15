@@ -47,6 +47,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createVaultRoutes } from "./vaultCore.mjs";
 import { activityFilesIn } from "./activityLog.mjs";
+import { createOwnerSettings, createOwnerSettingsApi } from "./ownerSettings.mjs";
 import { clientIp as ipOf } from "./clientIp.mjs";
 import { createStatic } from "./static.mjs";
 import { CSP_HEADER } from "./csp.mjs";
@@ -155,6 +156,13 @@ const { createApiKeys, createApiKeysApi } = await import("./apiKeys.mjs");
 const apiKeys = createApiKeys({ dir: path.join(STATE_DIR, "secrets") });
 await apiKeys.load();
 const apiKeysApi = createApiKeysApi({ keys: apiKeys, sendJson: json });
+// The owner's settings (the time zone every time is shown in), kept once on the server beside the vault. A change is logged as the owner's (activityLog.mjs).
+const ownerSettings = createOwnerSettings({
+  dir: VAULT_DIR,
+  onChange: ({ before, after, at }) =>
+    vault.activity.appendPerson([{ uid: `tz|${at}`, at, table: "ownerSetting", key: "timeZone", projectId: null, status: "updated", title: "Time zone", before: { timeZone: before }, after: { timeZone: after } }]),
+});
+const ownerSettingsApi = createOwnerSettingsApi({ settings: ownerSettings, sendJson: json });
 /** The DataForSEO balance last read (GET /api/dataforseo/balance), kept a minute. */
 let dfsBalance = null;
 /** The balance, from DataForSEO's free user_data call: kept a minute (`fresh` asks again, at most every 10 s). Read for the SERP pages and by the spend ledger. */
@@ -340,6 +348,8 @@ const offsite = createOffsiteBackup({
         // The live file, the previous one and every archive: history is kept for good, so none of it may be left out of the set.
         ...activityFilesIn(VAULT_DIR).map((f) => ({ name: path.basename(f), path: f })),
         { name: "clients.json", path: path.join(process.env.RANKLENS_DATA_DIR, "clients.json") },
+        // The owner's settings (the time zone): one small file, kept with the rest.
+        ...((await fs.stat(ownerSettings.file).then(() => true, () => false)) ? [{ name: "owner-settings.json", path: ownerSettings.file }] : []),
         ...(fileKeys ? [{ name: "files-keys.json", path: fileKeys }] : []),
       ],
     };
@@ -681,7 +691,7 @@ async function handleRequestInner(req, res) {
       const isPut = req.method === "PUT";
       const isMeta = req.method === "GET" && pathname === "/__vault/meta";
       const isTables = req.method === "GET" && (pathname === "/__vault/tables" || pathname === "/__vault/activity");
-      const isPatch = req.method === "POST" && pathname === "/__vault/patch";
+      const isPatch = (req.method === "POST" && pathname === "/__vault/patch") || (req.method === "POST" && pathname === "/__vault/activity");
       const [bucket, max] = isPut
         ? ["vput", 30]
         : isMeta
@@ -763,6 +773,15 @@ async function handleRequestInner(req, res) {
         if (retryS) return rateLimited(res, retryS);
       }
       if (await apiKeysApi(req, res, url)) return;
+    }
+
+    // The owner's settings: the time zone (ownerSettings.mjs).
+    if (pathname === "/api/settings/owner") {
+      if (req.method !== "GET") {
+        const retryS = overLimit(`${ip}:ownersettings`, 20, 60 * 1000);
+        if (retryS) return rateLimited(res, retryS);
+      }
+      if (await ownerSettingsApi(req, res, url)) return;
     }
 
     // AI visibility: settings, overview, the prompts matrix, an answer's drawer, suggested prompts, run now.
@@ -1279,7 +1298,18 @@ async function buildLearnApi() {
     gsc: { read: async (fn, ...args) => (gscAccess ? gscAccess.read(fn, ...args) : []), tracked: (site) => !!gscAccess && !!gscAccess.info(site).tracked },
   });
   learnDataRef = learn;
-  return createLearnApi({ learn, sendJson: json });
+  // The change Log (changeLog.mjs): the stores above plus the vault's activity log and the spend ledger, read as they are up.
+  const { createChangeLog } = await import("./changeLog.mjs");
+  const changeLog = createChangeLog({
+    learn,
+    activity: vault.activity,
+    market: () => marketStoreRef,
+    watch: () => watchStoreRef,
+    patches: () => wsStoreRef,
+    spend: () => spendLedger,
+    zone: () => ownerSettings.timeZone(),
+  });
+  return createLearnApi({ learn, sendJson: json, changeLog });
 }
 
 /** The learn data, built on first use (the reports ask for the playbook table without a request). */

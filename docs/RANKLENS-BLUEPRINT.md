@@ -27,6 +27,10 @@ tracked keywords. Pick one in the sidebar's client switcher; every page shows th
 
 Everything is backed up daily to off-site storage and kept at least a year.
 
+**Times.** The server stores every moment in UTC. People read them in one zone, yours (default Pacific; Imports → Keys and tokens →
+Time zone), with its label: "Thu 15 Oct, 2:29 PM PDT". Claude's reads keep the ISO (UTC) field and add the same moment in your zone
+(`atLocal`, or a `…Local` twin of each `…At` field, and `timeZone`).
+
 **What runs on its own** (per client, only when switched on):
 - SERP checks of the tracked keywords (daily, weekly or monthly);
 - the map pack top 10;
@@ -206,7 +210,9 @@ and the line at the bottom of the sidebar that says whether your data is backed 
   - **Log a change** (clipboard icon): what changed on the site or profile (Title, Meta description, Content, Schema, Internal links,
     Google Business Profile, Technical, Other), the day, an optional page, keywords and note. Fills in the page or keyword the detail
     panel has open. Only the kind is needed. Refuses the word "disavow" and the agency's name.
-  - **Claude activity** (robot icon): opens what Claude created or changed through the MCP (this client, or all clients when none is open).
+  - **Change Log** (clock-history icon): opens the Timeline's Log for this client.
+  - **Clock**: a small analogue dial with the date, the zone's name and its label ("Thu, Oct 15 · Pacific time · PDT"), in your time
+    zone. It ticks each minute; on a narrow window only the dial shows. Set the zone under Imports → Keys and tokens → Time zone.
   - **Import**: opens the Imports page.
 - *Back and forward*
   - Every page or client switch is one step in the browser's history, so the browser's back button, a trackpad swipe or Cmd+[ goes to the
@@ -227,7 +233,7 @@ and the line at the bottom of the sidebar that says whether your data is backed 
 2. Click the client box, type part of the name or domain, press Enter.
 3. Pick a page from the sidebar, or press ⌘K and type the page, keyword or page address.
 4. Set the date range and the comparison in the top bar; every Search Console page follows it.
-5. After changing something on a client's site, click the clipboard icon and log it.
+5. After changing something on a client's site, click the clipboard icon and log it. The clock-history icon shows what was done, when and by whom.
 6. Glance at the bottom line of the sidebar: green "Synced" means your work is saved on the server.
 
 **For Claude (MCP).**
@@ -251,7 +257,8 @@ and the line at the bottom of the sidebar that says whether your data is backed 
 | What data is stored | `list_snapshots` | Read |
 | Command bar: find a keyword or page | `search_keywords`, `keywords_for_page`, `pages_for_keyword` | Read |
 | Log a change | `add_annotation` (kind, date, url, keywords, note); `list_annotations`, `update_annotation` | Write |
-| Claude activity | `list_activity` | Read |
+| Change Log (everything done on the client, with who, when, cost, result) | `change_log` | Read |
+| Claude's own changes, one client or all | `list_activity` | Read |
 | Is the data backed up | `backup_status`, `offsite_backup_status`, `storage_usage` | Read |
 | Reload the MCP's copy of the vault | `refresh_data` | Read |
 
@@ -2023,8 +2030,9 @@ line it up against what the rankings did next.
 
 ## Timeline (`timeline`)
 
-**What it's for.** One chart per client, page or keyword showing what the rankings did, with a dot for everything that was done
-or seen, so you can see what happened before a move.
+**What it's for.** Two views of one client, as tabs. **Chart**: one chart per client, page or keyword showing what the rankings
+did, with a dot for everything that was done or seen, so you can see what happened before a move. **Log**: every change and action
+on the client as a list, newest first, with the date and time, who did it, what changed and what followed.
 
 **Where the data comes from.**
 - The line: the server's daily Google rank checks (falls back to Search Console average position when there are fewer than
@@ -2035,6 +2043,7 @@ or seen, so you can see what happened before a move.
 - All read from the server's stores. Nothing here spends or fetches.
 
 **On the page.**
+- Tabs: **Chart** and **Log**, kept on reload.
 - Header: **Log a change** opens the Log a change dialog (pre-filled with the page or keyword you are viewing). Pick what
   changed (Title, Meta description, Content, Schema, Internal links, Google Business Profile, Technical, Other), the date
   (default today), the page, keywords and a note. Only the kind is required. It lands on the timeline as a "Logged change" dot.
@@ -2055,7 +2064,56 @@ or seen, so you can see what happened before a move.
 4. Press **Did it work?** on that event for the before/after reading.
 5. When you change something on the site or profile, press **Log a change** so it shows up next time.
 
+### Timeline › Log tab
+
+**What it's for.** What was done on this client, when, by whom, what it cost and what followed. One client at a time, never the
+whole fleet. It replaces the old Claude-only activity screen (that route now opens this tab). Free; nothing here changes anything
+and nothing in it can be deleted.
+
+**Where the data comes from** (merged; one record is never listed twice):
+- the vault's **activity log**: every change Claude made through the MCP, the server's own passes (the link monitor), and **your
+  own edits in the app** (below), each with the row before and after;
+- the records themselves: rows marked as Claude's from before the log existed, logged changes, work marked done, links that went
+  live or were lost, imported files;
+- the **spend ledger**: each paid run, who caused it, the balance before and after;
+- the **market store**: SERP checks, Google Maps checks, More businesses checks, map grid scans and competitor imports, each with its
+  source (schedule, a button, Claude, an imported report);
+- the weekly **page watch** (before → after), the client's own **Business Profile changes** RankLens saw, and the page patches
+  **LinkMap** handed over.
+
+**What each entry says.**
+- **When**: the date and time in your time zone with its label ("Thu 15 Oct, 2:29 PM PDT"). A change that only knows its day (work
+  marked done, a change logged for a date) shows the date alone.
+- **Who**: **You** (a person in the app), **Claude** (the MCP), **Schedule** (the server's own passes), **LinkMap**, or **Seen by
+  RankLens** (a change RankLens only noticed: a page or a profile that changed).
+- **Kind**: Business Profile; Site and pages; Backlinks and links; Rankings and checks; Imports; Settings and tracking; Spend;
+  Notes and work.
+- **What**, and **what changed** (before → after where the record has it). A pass of checks is one entry ("SERP check: 18
+  keywords"); many like changes at once (an import of keywords) are one entry with a count.
+- **Cost**, if it was paid (a check or scan carries what it cost; other spend is its own entry, with the balance before and after).
+- **Result so far**: the average rank, clicks or map coverage since it (the two weeks before against the latest week; "too soon"
+  under a week; "no readings" when nothing is stored). It sits beside the change; it is not proof the change caused it. The Chart's
+  **Did it work?** is the controlled reading.
+- **Chart**: opens the Chart on this entry's line, page or keyword and day (a dashed line marks it).
+
+**Controls.** **Kind**, **Who** (each with a count), **From / to** dates (whole days in your time zone), search, Columns, Export,
+**Refresh**, **Show more** (100 at a time). Click a row for the drawer: every before → after, the cost, the result, **See on the Chart**
+and **Open the record**. Below 1100 px each row is a card.
+
+**What your own edits record.** Every change you make in the app to a client's settings, Business Profile facts, hours, categories,
+tracked keywords, competitors, schedules and switches, work, logged changes, issues, links, press, services, imports: who ("You"),
+when, the client, and only the fields that changed (before → after; a nested field by its path, "business.hours"). A remove is kept
+with what was removed. It is written from this browser a few seconds after the edit to the server's activity log, so Claude's reads
+see it too. Edits made by a background process (a timer, a sync) are not logged as yours: only a change within 30 seconds of a click
+or key press counts.
+
 **For Claude (MCP).**
+
+| Task | Tool(s) | Read/Write |
+|---|---|---|
+| The same Log: one client, filter by kind, who and dates, local time and zone on every entry | `change_log` (`project`, `since`, `until`, `kind`, `who`, `limit`, `cursor`) | Read |
+
+**For Claude (MCP), the Chart.**
 
 | Task | Tool(s) | Read/Write |
 |---|---|---|
@@ -2073,7 +2131,7 @@ or seen, so you can see what happened before a move.
 - None found.
 
 **Related pages.** Work Plan (work done), Client → Business (start date), SERP Tracker (rank checks), Local (map grid), AI Visibility,
-Reports.
+Reports, Costs (spend), Imports (the time zone).
 
 # Part 6 · Client setup
 
@@ -2277,6 +2335,9 @@ keys, integration tokens and backups.
 - Integration tokens (for LinkMap and other apps)
   - **Name**, scope ticks (**read**, **jobs**, **results**), **Make a token**. The token shows once: **Copy**, **Done**.
   - Each token: scopes, made, last used, and **Revoke** (asks first).
+- Time zone (on the same tab)
+  - **Show times in**: the one zone every date and time is shown in (default Pacific). Saved on change, once, on the server (not
+    per browser); the Log, the header clock, "last checked" lines and Claude's reads all use it. The server itself keeps UTC.
 - Backups
   - Last backup, what is in it, what is kept, last restore test, space in R2, size on the server.
   - **Change the cap** → GB → **Save** (over 10 GB asks first, it can cost money). **Back up now**,
@@ -2318,6 +2379,7 @@ keys, integration tokens and backups.
 - Fetch the client's own backlinks through an API (`pull_competitor_backlinks` is for competitors only).
 - API keys: **Add / Replace / Remove / Test connection** (keys are entered only in the app, by rule).
 - Integration tokens: **Make a token** and **Revoke**.
+- The **time zone**: set in the app only (Claude reads it: every time it gives has a local twin).
 - Backups: **Back up now**, **Run the restore test now**, **Check sizes now**, **Change the cap**.
 
 **Related pages.** Client (the matched domain the checks use), Backlinks (Overview, Compare, Sources), Today's Focus, Link Plan
@@ -2745,31 +2807,11 @@ None found.
 
 ## Pages and controls outside the sidebar
 
-### Claude activity (`activity`, `fleetactivity`)
-**What it's for.** Every record Claude created or changed through the MCP: when, what changed, and where to find it.
-
-**Where the data comes from.** The server's change log (field by field), plus records marked as Claude's from before the log
-existed. Free.
-
-**On the page.**
-- Opened with the **robot icon** in the top bar (this client, or all clients when none is picked) or the command bar.
-- **Whose activity**: this client or **All clients**. **Refresh**.
-- **Record type** filter when more than one type is present.
-- Each entry: Created or Changed, the record, the time, the client, the evidence, the changes (old → new) and **Open** to go to the
-  record's screen.
-
-**How to use it.**
-1. After a Claude session, click the robot icon.
-2. Read what changed and press **Open** to check it in place.
-
-**For Claude (MCP).**
-| Task | Tool(s) | Read/Write |
-|---|---|---|
-| The same list, one client or all, by date and type | `list_activity` | Read |
-
-**Not in the MCP yet.** None found.
-
-**Related pages.** Every page Claude writes to (Work Plan, Issues, Game Plan, Link Plan, Campaigns).
+### Claude activity (`activity`, `fleetactivity`) → the Log
+Folded into **Timeline → Log** (2026-10-15): the Log lists everything done on the client, Claude's changes with before → after
+among them, so a second list of the same records is gone. The **clock-history icon** in the top bar and the old routes open the
+current client's Log. There is no all-clients list any more. `list_activity` (Claude's changes only, one client or all) is kept
+and now also gives the time in your zone.
 
 ### Page keywords (`pagekeywords`)
 **What it's for.** Every keyword one page gets clicks or impressions for.
@@ -3037,6 +3079,7 @@ The rest are candidates for new MCP tools. Ask SEO Claude to rank them by how of
 - Fetch the client's own backlinks through an API (`pull_competitor_backlinks` is for competitors only).
 - API keys: **Add / Replace / Remove / Test connection** (keys are entered only in the app, by rule).
 - Integration tokens: **Make a token** and **Revoke**.
+- The **time zone** (set in the app only; Claude reads it).
 - Backups: **Back up now**, **Run the restore test now**, **Check sizes now**, **Change the cap**.
 
 ### Link Marketplace (`marketplace`)

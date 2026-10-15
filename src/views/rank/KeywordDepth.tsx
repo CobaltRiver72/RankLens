@@ -12,7 +12,7 @@ import { normalizeSerpDepth } from "@/lib/serp/depth";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/field";
 import { Note } from "@/components/ui/note";
-import { fmtMoney } from "@/lib/ui/format";
+import { fmtDate, fmtMoney } from "@/lib/ui/format";
 import type { SerpCheckRow } from "@/views/serp/columns";
 
 /** The depths a keyword can be tracked at (DataForSEO reads any whole ten; these are the useful steps). */
@@ -79,7 +79,7 @@ export function KeywordDepth({ project, keyword, rows }: { project: Project; key
             </Button>
           }
         >
-          The check of {new Date(deeper!.checkedAt).toLocaleDateString("en-US", { day: "numeric", month: "short" })} found you at #{foundAt}, but tracked checks read only the top {tracked}: they would say “Not in top {tracked}”.
+          The check of {fmtDate(deeper!.checkedAt)} found you at #{foundAt}, but tracked checks read only the top {tracked}: they would say “Not in top {tracked}”.
         </Note>
       )}
     </div>

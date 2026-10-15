@@ -23,7 +23,7 @@ import { TableFrame } from "@/components/ui/table-frame";
 import { SearchInput, Toolbar } from "@/components/ui/toolbar";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { COL_W, TABLE_MEDIA } from "@/lib/ui/sizes";
-import { fmtDate } from "@/lib/ui/format";
+import { fmtDateTime } from "@/lib/ui/format";
 import { AnswerDrawer } from "@/views/ai/AnswerDrawer";
 import { cn } from "@/lib/utils";
 import { ReadError, namedVariant } from "./parts";
@@ -177,7 +177,7 @@ export function Prompts({ project, goSettings }: { project: Project; goSettings:
   return (
     <div className="space-y-3">
       <p className="text-xs text-muted-foreground">
-        {data.cycleAt ? `Check of ${fmtDate(data.cycleAt)}. ` : "No answers yet. "}
+        {data.cycleAt ? `Check of ${fmtDateTime(data.cycleAt)}. ` : "No answers yet. "}
         {starred} starred (run daily).
         {apiLabels.length > 0 ? ` ${apiLabels.join(" and ")} answers come from the model's API and may differ from the app.` : ""}
       </p>

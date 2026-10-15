@@ -39,7 +39,7 @@ import { useCompetitorMap } from "@/lib/market/useCompetitorMap";
 import { serviceLabel } from "@/views/market/format";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { COL_W, MAP_H, TABLE_MEDIA } from "@/lib/ui/sizes";
-import { fmtDate, fmtMoney } from "@/lib/ui/format";
+import { fmtDate, fmtMoney, fmtDateTime } from "@/lib/ui/format";
 import { gridScanCost } from "@/lib/dataforseo/prices";
 import { Tip } from "@/components/charts/BarTip";
 import { ChartTooltipBox, FloatingTooltip } from "@/components/charts/ChartTooltip";
@@ -53,9 +53,7 @@ const dotSize = (size: number) => (size <= 5 ? 36 : size <= 7 ? 34 : size <= 9 ?
 const scanTag = (s: Pick<GridScanRow, "source" | "size" | "spacingMiles" | "imported">) => (s.imported ? importLabel(s) : null);
 /** A scan in a list: its date (and time, when the same day has more than one), then its settings. */
 const scanWhen = (s: GridScanRow, all: readonly GridScanRow[]) =>
-  all.some((o) => o.id !== s.id && fmtDate(o.startedAt) === fmtDate(s.startedAt))
-    ? `${fmtDate(s.startedAt)} ${new Date(s.startedAt).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`
-    : fmtDate(s.startedAt);
+  all.some((o) => o.id !== s.id && fmtDate(o.startedAt) === fmtDate(s.startedAt)) ? fmtDateTime(s.startedAt) : fmtDate(s.startedAt);
 /** The columns of an imported scan's competitor table: what the tool printed per competitor. */
 function importedColumns(): ColumnDef<GridLeader, unknown>[] {
   const num = (id: string, header: string, label: string, get: (l: GridLeader) => number | null | undefined, show: (v: number) => string = String): ColumnDef<GridLeader, unknown> => ({
@@ -632,7 +630,7 @@ export function MapGrid() {
                 </Button>
               }
             >
-              The scan on the map ({fmtDate(s.startedAt)}) was made at {scanLabel(s)}. “Scan now” uses the settings above: {cfg.size}×{cfg.size} · {cfg.spacingMiles} mi · zoom {cfg.zoom}.
+              The scan on the map ({fmtDateTime(s.startedAt)}) was made at {scanLabel(s)}. “Scan now” uses the settings above: {cfg.size}×{cfg.size} · {cfg.spacingMiles} mi · zoom {cfg.zoom}.
             </Note>
           );
         })()}
@@ -709,7 +707,7 @@ export function MapGrid() {
           )}
           <Section
             title="Your rank around the shop"
-            description={`${showKey ? `${nameOf(showKey)}: where they rank, and where they beat you` : "Your rank at each point"} · scanned ${fmtDate(detail.scan.startedAt)} · ${scanLabel(detail.scan)}${changes ? ` · change since ${fmtDate(cmpDetail!.scan.startedAt)}` : ""}`}
+            description={`${showKey ? `${nameOf(showKey)}: where they rank, and where they beat you` : "Your rank at each point"} · scanned ${fmtDateTime(detail.scan.startedAt)} · ${scanLabel(detail.scan)}${changes ? ` · change since ${fmtDateTime(cmpDetail!.scan.startedAt)}` : ""}`}
             actions={
               imported ? undefined : (
               <Field label="Show">
@@ -727,7 +725,7 @@ export function MapGrid() {
           >
             {imported && detail && (
               <Note tone="info">
-                Imported from {importLabel(detail.scan).split(" · ")[0]}: {importLabel(detail.scan)}, scanned {fmtDate(detail.scan.startedAt)}. It is that tool’s grid, read once, so it never counts in a RankLens average or a change since the last scan.
+                Imported from {importLabel(detail.scan).split(" · ")[0]}: {importLabel(detail.scan)}, scanned {fmtDateTime(detail.scan.startedAt)}. It is that tool’s grid, read once, so it never counts in a RankLens average or a change since the last scan.
                 {detail.scan.printedAverageRank != null ? ` The tool printed an average map rank of ${detail.scan.printedAverageRank} (a point where you were not found counts as 21: the same as “Average total rank” below).` : " The tool printed no average rank (you were not found on its grid)."}
               </Note>
             )}
@@ -852,8 +850,8 @@ export function MapGrid() {
                 <Trend scans={finished} metric="avgTotalRank" onPick={(id) => (setSel(id), setPicked(null))} picked={sel} />
               </div>
               <p className="text-xs text-muted-foreground">
-                {imported ? `Source: ${importLabel(detail.scan)}, ${points.length} points read, ${fmtDate(detail.scan.startedAt)}` : `Source: Google Maps checks from ${detail.scan.size * detail.scan.size} points, ${fmtDate(detail.scan.startedAt)}`}
-                {newest && newest.id !== detail.scan.id ? ` (the newest scan is ${fmtDate(newest.startedAt)})` : ""}. {imported ? "Imported: it cost nothing." : `Cost of this scan ${fmtMoney(detail.scan.costUsd)}${detail.scan.widening?.usd ? `, including ${fmtMoney(detail.scan.widening.usd)} asking thin points again wider` : ""}.`}
+                {imported ? `Source: ${importLabel(detail.scan)}, ${points.length} points read, ${fmtDateTime(detail.scan.startedAt)}` : `Source: Google Maps checks from ${detail.scan.size * detail.scan.size} points, ${fmtDateTime(detail.scan.startedAt)}`}
+                {newest && newest.id !== detail.scan.id ? ` (the newest scan is ${fmtDateTime(newest.startedAt)})` : ""}. {imported ? "Imported: it cost nothing." : `Cost of this scan ${fmtMoney(detail.scan.costUsd)}${detail.scan.widening?.usd ? `, including ${fmtMoney(detail.scan.widening.usd)} asking thin points again wider` : ""}.`}
               </p>
             </Card>
           </Section>

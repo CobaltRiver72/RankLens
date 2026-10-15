@@ -4,16 +4,16 @@
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
-import { fmtDate } from "@/lib/ui/format";
+import { fmtDateTime, fmtTime as zoneTime } from "@/lib/ui/format";
 
 /** The device in plain words, lower case ("computer", "phone"). */
 export const deviceWord = (d: string): string => (d === "mobile" ? "phone" : "computer");
 
-/** "3:42 pm": the time of day of a check (fmtDate gives the day only, and two checks can share a day). */
-export const fmtTime = (ms: number): string => new Date(ms).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+/** "3:42 PM PDT": the time of day of a check in the owner's time zone, with its label (fmtDate gives the day only, and two checks can share a day). */
+export const fmtTime = (ms: number): string => zoneTime(ms);
 
-/** "14 Oct 2026, 3:42 pm". */
-export const fmtWhen = (ms: number): string => `${fmtDate(ms)}, ${fmtTime(ms)}`;
+/** "Thu 15 Oct, 3:42 PM PDT". */
+export const fmtWhen = (ms: number): string => fmtDateTime(ms);
 
 /** The place and device the most searches of a list were checked in. `all` is true when every one was. */
 export interface CommonSearch {

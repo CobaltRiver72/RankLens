@@ -15,7 +15,7 @@ import { Segmented } from "@/components/ui/segmented";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { StatCard, StatGrid } from "@/components/ui/stat-card";
 import { Toolbar } from "@/components/ui/toolbar";
-import { fmtDate } from "@/lib/ui/format";
+import { fmtDate, fmtDateTime, fmtTime } from "@/lib/ui/format";
 import { cn, fmtInt } from "@/lib/utils";
 import {
   spendCalls,
@@ -47,11 +47,11 @@ const BAD = "font-medium text-bad";
  * the very difference this screen exists to show, so this one keeps its own precision.)
  */
 const usd = (n: number | null | undefined): string => (n == null ? "—" : Math.abs(n) >= 1 ? `$${n.toFixed(2)}` : `$${n.toFixed(4)}`);
-const clock = (ms: number) => new Date(ms).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-const when = (ms: number) => `${fmtDate(ms)}, ${clock(ms)}`;
+const clock = (ms: number) => fmtTime(ms);
+const when = (ms: number) => fmtDateTime(ms);
 const hourLabel = (key: string) => {
   const d = new Date(`${key}:00:00Z`);
-  return `${fmtDate(d)}, ${d.toLocaleTimeString(undefined, { hour: "numeric" })} (${key.slice(11)}:00 UTC)`;
+  return `${fmtDateTime(d)} (${key.slice(11)}:00 UTC)`;
 };
 const plural = (n: number, one: string, many: string) => `${fmtInt(n)} ${n === 1 ? one : many}`;
 
@@ -187,7 +187,7 @@ export function Spend({ clients, refreshKey }: { clients: CostClient[]; refreshK
       </p>
 
       <StatGrid cols={4}>
-        <StatCard label="Account balance now" value={summary.balance?.ok && summary.balance.usd != null ? usd(summary.balance.usd) : "not read"} meta={summary.balance?.at ? `read ${new Date(summary.balance.at).toLocaleTimeString()}` : "DataForSEO key missing?"} />
+        <StatCard label="Account balance now" value={summary.balance?.ok && summary.balance.usd != null ? usd(summary.balance.usd) : "not read"} meta={summary.balance?.at ? `read ${fmtTime(summary.balance.at)}` : "DataForSEO key missing?"} />
         <StatCard label={`Charged in ${monthLong(month)}`} value={row && !row.beforeLedger ? usd(row.charged) : "—"} meta={row && !row.beforeLedger ? plural(row.calls, "call", "calls") : "before the ledger"} />
         <StatCard label="Expected (list price)" value={row && !row.beforeLedger ? usd(row.expected) : row?.expectedOnly != null ? usd(row.expectedOnly) : "—"} meta={row?.beforeLedger ? "counted, not charged" : undefined} />
         <StatCard label="Red flags" value={row && !row.beforeLedger ? String(row.flags.length) : "—"} meta={row && row.flags.length ? "see below" : "none"} tone={row && !row.beforeLedger && row.flags.length ? "bad" : "neutral"} />

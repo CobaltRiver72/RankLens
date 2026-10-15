@@ -14,7 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Note } from "@/components/ui/note";
 import { baselineOf, baselineWrite, type BaselineMeta, type StoredBaseline } from "@/lib/reports/client";
 import { isStartDay, startPatch, startedDay } from "@/lib/report/startDate";
-import { fmtDate } from "@/lib/ui/format";
+import { fmtDate, fmtDateTime } from "@/lib/ui/format";
 
 type Say = { tone: "good" | "info" | "warning" | "bad"; text: string };
 
@@ -129,7 +129,7 @@ export function StartDate({ project }: { project: Project }) {
       {locked && b && (
         <Note tone="good">
           <Lock className="mr-1.5 inline h-3.5 w-3.5 align-[-2px]" aria-hidden />
-          Starting point locked on {fmtDate(b.takenAt)} for {fmtDate(b.startedOn)}. It never changes.
+          Starting point locked on {fmtDateTime(b.takenAt)} for {fmtDate(b.startedOn)}. It never changes.
           {b.snapshot.gaps.length ? ` Not available for that day: ${b.snapshot.gaps.length === 1 ? "one thing" : `${b.snapshot.gaps.length} things`} (see Reports → Since we started).` : ""}
         </Note>
       )}

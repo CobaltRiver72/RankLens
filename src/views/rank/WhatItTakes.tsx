@@ -37,7 +37,7 @@ import { PhoneCards } from "@/components/ui/phone-cards";
 import { Select } from "@/components/ui/field";
 import { TableFrame } from "@/components/ui/table-frame";
 import { cn, fmtInt } from "@/lib/utils";
-import { fmtDate, fmtMoney } from "@/lib/ui/format";
+import { fmtMoney, fmtDateTime } from "@/lib/ui/format";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { COL_W, TABLE_MEDIA } from "@/lib/ui/sizes";
 
@@ -586,8 +586,8 @@ export function WhatItTakesPanel({ project, keyword, check }: { project: Project
       )}
       {sources && (
         <p className="text-xs text-muted-foreground">
-          Source: SERP check of {fmtDate(sources.checkedAt)}
-          {sources.mapsAt ? `, Google Maps check of ${fmtDate(sources.mapsAt)}` : ""}
+          Source: SERP check of {fmtDateTime(sources.checkedAt)}
+          {sources.mapsAt ? `, Google Maps check of ${fmtDateTime(sources.mapsAt)}` : ""}
           {sources.links.length ? `. Links: ${sources.links.join("; ")}` : ""}.
         </p>
       )}

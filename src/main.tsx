@@ -4,6 +4,7 @@ import App from "./App";
 import { AppStateProvider } from "./store/appState";
 import { DetailProvider } from "./store/detail";
 import { initVault } from "./lib/vault";
+import { startPersonLog } from "./lib/personLog";
 import { runOneTimeCleanup } from "./lib/oneTimeCleanup";
 import { setProviderCaps } from "./lib/backlinks/verifyConfig";
 import { isBackgroundPreloading } from "./lib/backgroundPreload";
@@ -76,6 +77,7 @@ void fetch("/api/providers", { cache: "no-store" })
   .catch(() => {})
   .finally(() => {
     void initVault();
+    startPersonLog();
     void runOneTimeCleanup();
   });
 

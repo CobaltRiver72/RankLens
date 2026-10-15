@@ -10,7 +10,7 @@ import { Chip } from "@/components/ui/chip";
 import { ConfirmCost } from "@/components/ui/confirm-cost";
 import { Note } from "@/components/ui/note";
 import { Section } from "@/components/ui/section";
-import { fmtDate, fmtMoney } from "@/lib/ui/format";
+import { fmtMoney, fmtDateTime } from "@/lib/ui/format";
 import { ReadError, Reading } from "./parts";
 
 const PLATFORM = { google: "Google AI Overviews", chatgpt: "ChatGPT" } as Record<string, string>;
@@ -83,7 +83,7 @@ export function Discovery({ project, goSettings }: { project: Project; goSetting
         <>
           {data.pulledAt ? (
             <>
-              <p className="text-sm text-muted-foreground">Checked {fmtDate(data.pulledAt)}. US / English only; these are counts of answers in the database, not rankings.</p>
+              <p className="text-sm text-muted-foreground">Checked {fmtDateTime(data.pulledAt)}. US / English only; these are counts of answers in the database, not rankings.</p>
               <ul className="flex flex-wrap gap-1.5">
                 {Object.entries(data.domain ?? {}).map(([id, d]) => (
                   <li key={id}>

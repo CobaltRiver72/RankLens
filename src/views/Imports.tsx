@@ -18,6 +18,7 @@ import { BacklinkImports } from "@/components/BacklinkImports";
 import { ApiConnections } from "@/components/ApiConnections";
 import { IntegrationTokens } from "@/components/IntegrationTokens";
 import { BackupsCard } from "@/components/BackupsCard";
+import { TimeZoneCard } from "@/components/TimeZoneCard";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Chip } from "@/components/ui/chip";
@@ -477,6 +478,7 @@ export function Imports() {
         <>
           <ApiConnections />
           <IntegrationTokens />
+          <TimeZoneCard />
         </>
       )}
 

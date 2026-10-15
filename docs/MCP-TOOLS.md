@@ -1671,6 +1671,20 @@ Read-only. What changes rankings and what doesn't, as patterns from the stored d
 | `part` | `playbook` \| `links` \| `both` |  |  |
 | `page` | string |  | One of the client's pages, for its links month by month. |
 
+### `change_log`
+
+Read-only, free. Everything done and seen on ONE client, newest first: Business Profile changes, site and page changes, links, rankings and checks (SERP checks, Google Maps checks, map grid scans), imports, settings and tracking switches, spend, and notes and work. Each entry has the moment in UTC (`at`) and in the owner's time zone (`atLocal`, `atLocalIso`, `zone`: Pacific unless the owner chose another), who did it (you = the owner in the app, claude = the MCP, schedule = the server's own passes, linkmap, seen = a change RankLens only noticed), what it was, what changed (before → after where the record has it), the cost if it was paid (with the balance before and after for spend), and the result so far (the rank, clicks or map coverage since it: the two weeks before against the latest week; 'too soon' under a week; a result is beside the change, never proof it caused it). `chart` says where the app's Chart would open for it. A day-only entry (work marked done, a change logged for a date) has `dayOnly: true` and no time. Filter by kind, who and a date range; page with `cursor`. list_activity is the older Claude-only list of records changed.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `since` | string |  | YYYY-MM-DD or an ISO date-time: only entries at or after it (whole days in the owner's zone for a bare date). |
+| `until` | string |  | YYYY-MM-DD or an ISO date-time: only entries up to it (the whole of that day for a bare date). |
+| `kind` | `gbp` \| `site` \| `links` \| `checks` \| `imports` \| `settings` \| `spend` \| `notes` |  | gbp = Business Profile; site = Site and pages; links = Backlinks and links; checks = Rankings and checks; imports = Imports; settings = Settings and tracking; spend = Spend; notes = Notes and work |
+| `who` | `you` \| `claude` \| `schedule` \| `linkmap` \| `seen` |  | you = You; claude = Claude; schedule = Schedule; linkmap = LinkMap; seen = Seen by RankLens |
+| `limit` | integer |  | Entries per page (default 100). |
+| `cursor` | string |  | Opaque cursor from a previous page's nextCursor. |
+
 ### `placement_report`
 
 What a client's links and press releases cost and did, for a month or a range of months: spend (committed, paid, unpaid) against the budget, by vendor; links verified now; cost per verified link (all-in: every committed dollar ÷ verified links; and verified-only); PR distribution spend with total placements beside independent sources; and for each link live in the range, the target page's (and its tracked keywords') clicks, impressions and position 28/56/90 days before vs after going live, with every Google update, annotation and piece of work on the same page in that window — labelled 'indicative, not proof' when anything overlaps.

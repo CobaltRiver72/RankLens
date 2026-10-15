@@ -1,5 +1,6 @@
 // What the Backups card shows, worked out from GET /api/backup/offsite (server/offsiteBackup.mjs, restoreDrill.mjs, sizeWatch.mjs).
 // Pure, so the wording and the numbers can be checked without a screen.
+import { fmtDateTime } from "./ui/format.ts";
 
 export interface BackupAlert {
   kind: string;
@@ -53,12 +54,11 @@ export function fmtBytes(n: number | null | undefined): string {
   return `${n} B`;
 }
 
-/** "9 Oct 2026, 08:12" in the viewer's time, or "never". */
+/** "Fri 9 Oct, 8:12 AM PDT" in the owner's time zone, or "never". */
 export function fmtWhen(iso: string | number | null | undefined): string {
   if (iso == null || iso === "") return "never";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "never";
-  return d.toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  const t = fmtDateTime(iso);
+  return t === "—" ? "never" : t;
 }
 
 /** The next monthly restore test: the 2nd of this month if it has not been done and is still ahead, else the 2nd of next month. */

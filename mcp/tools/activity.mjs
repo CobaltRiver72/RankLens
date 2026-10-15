@@ -4,7 +4,7 @@ import { z } from "zod";
 import { describeChanges, recordTitle } from "../../src/lib/activityFormat.ts";
 import { authedFetch } from "../vaultSource.mjs";
 import { readTables } from "../vaultWrite.mjs";
-import { PROJECT, allProjects, guarded, json, resolveProject } from "../toolkit.mjs";
+import { PROJECT, allProjects, guarded, json, localTime, ownerZone, resolveProject } from "../toolkit.mjs";
 
 const TABLES = ["workItem", "issue", "gamePlanItem", "trackedKeyword", "linkPlanItem", "linkBudget", "annotation", "playbook", "serpCheck", "project"];
 const SCREEN = {
@@ -108,11 +108,14 @@ export function registerActivityTools(server) {
       const names = new Map(allRows.map((x) => [x.id, x.name]));
       // Competitor exports Claude imported go to the server's market store, not the vault, so the vault's log doesn't hold them.
       const imported = type && type !== "competitorImport" ? [] : await claudeCompetitorImports(p ? [p.id] : allRows.map((x) => x.id), sinceMs);
+      const zone = await ownerZone();
       const entries = [...(logged ?? []), ...unlogged, ...imported]
         .sort((a, b) => b.at - a.at)
         .slice(0, limit)
         .map((e) => ({
           at: e.at ? new Date(e.at).toISOString() : null,
+          // The same moment in the owner's time zone (added; `at` stays UTC).
+          ...(e.at ? localTime(e.at, zone) : {}),
           action: e.status === "inserted" ? "created" : "changed",
           type: TYPE[e.table] ?? e.table,
           title: e.title ?? recordTitle(e.after ?? e.before, e.key),
