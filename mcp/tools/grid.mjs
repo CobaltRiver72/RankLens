@@ -2,11 +2,13 @@
 //   grid_scan           WRITE (spends). Scan keywords over a grid centered on the shop's CONFIRMED pin. Without confirm: true: the cost only.
 //   grid_results        READ. A scan: the client's four numbers, the change since the scan before, a text map of the ranks, who owns the map.
 //   grid_competitors    READ. Per competitor over the newest scan: their four numbers and where they beat the client.
+//   import_grid_scan    WRITE (free). Bring in a scan made in another tool (BrightLocal): dry run by default, confirm: true writes.
 //   set_grid_schedule   WRITE (spends over time). The grid's size/spacing/zoom and which keywords are scanned on their own, each weekly,
 //                       every 2 weeks or monthly (OFF by default; the old `weekly` list still works).
 // A scan takes a few minutes (DataForSEO's standard queue): start it, then read it back with grid_results.
 import { z } from "zod";
-import { normalizeGrid, scanCost } from "../../src/lib/grid/geometry.ts";
+import { GRID_SIZES, MAX_SPACING, MIN_SPACING, normalizeGrid, scanCost } from "../../src/lib/grid/geometry.ts";
+import { GRID_IMPORT_SOURCES, importLabel, isImportedSource } from "../../src/lib/grid/import.ts";
 import { GRID_CADENCE_LABEL, gridMonthlyCost, gridSchedule, withGridSchedule } from "../../src/lib/grid/schedule.ts";
 import { rankIn } from "../../src/lib/grid/metrics.ts";
 import { rosterKey } from "../../src/lib/rank/types.ts";
@@ -14,9 +16,13 @@ import { clock, readTables, writeTables } from "../vaultWrite.mjs";
 import { DRY_RUN, PROJECT, guarded, json, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
 import { market } from "./competitors.mjs";
 
+/** Does a scan belong to the `source` asked for (any | ranklens | an import tool)? */
+const fromSource = (s, want) => !want || want === "any" || (want === "ranklens" ? !isImportedSource(s.source) : s.source === want);
 const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
 const q = (p) => encodeURIComponent(p.id);
-const SIZE = z.union([z.literal(5), z.literal(7), z.literal(9)]);
+const SIZE = z.union(GRID_SIZES.map((n) => z.literal(n)));
+/** A scan's source in words: RankLens's own, or "BrightLocal · 9×9 · 2 mi". */
+const sourceOf = (s) => (isImportedSource(s.source) ? { source: s.source, imported: true, label: importLabel(s) } : { source: "ranklens", imported: false });
 const opts = ({ size, spacing, zoom }) => `${size ? `&size=${size}` : ""}${spacing ? `&spacing=${spacing}` : ""}${zoom ? `&zoom=${zoom}` : ""}`;
 
 /** The ranks as text, north at the top: "1 2 . 3" ("." not found, "x" no usable answer). */
@@ -31,12 +37,12 @@ export function registerGridTools(server) {
     {
       title: "Scan the local map grid",
       description:
-        "Scan keywords over a grid of points around the shop (default 7×7, a mile apart): one Google Maps check from each point, on DataForSEO's standard queue ($0.0006 each, so about $0.029 a keyword for 7×7). It needs the shop's pin CONFIRMED by the user (Client → Location). SPENDS: without confirm: true it returns only the plan and the cost. With it, the scans start at once and finish in a few minutes: read them with grid_results. Agree it with the user first. Never loops: one scan per keyword, and a keyword already being scanned is skipped.",
+        "Scan keywords over a grid of points around the shop (3×3 up to 15×15, default 7×7, 0.1 to 10 miles apart): one Google Maps check from each point, on DataForSEO's standard queue ($0.0006 each, so about $0.029 a keyword for 7×7). It needs the shop's pin CONFIRMED by the user (Client → Location). SPENDS: without confirm: true it returns only the plan and the cost. With it, the scans start at once and finish in a few minutes: read them with grid_results. Agree it with the user first. Never loops: one scan per keyword, and a keyword already being scanned is skipped.",
       inputSchema: {
         project: PROJECT,
         keywords: z.array(z.string().min(1)).min(1).max(20),
-        size: SIZE.optional().describe("Points per side (5, 7 or 9). Default: the client's grid, else 7."),
-        spacing: z.number().min(0.25).max(10).optional().describe("Miles between neighbouring points. Default: the client's grid, else 1."),
+        size: SIZE.optional().describe("Points per side: 3, 5, 7, 9, 11, 13 or 15. Default: the client's grid, else 7. A 15×15 is 225 checks, about $0.135 a keyword."),
+        spacing: z.number().min(MIN_SPACING).max(MAX_SPACING).optional().describe("Miles between neighbouring points: 0.1, 0.25, 0.5, then 1 to 10. Default: the client's grid, else 1."),
         zoom: z.number().int().min(3).max(21).optional().describe("Maps zoom per point. Default 14."),
         confirm: z.boolean().optional().describe("Must be true to start the scans: they cost money."),
         dryRun: DRY_RUN,
@@ -66,12 +72,18 @@ export function registerGridTools(server) {
     {
       title: "Map grid results",
       description:
-        "Read-only. A keyword's map grid scan (the newest finished one, or the nearest on or before `date`): the client's four numbers (average rank over the points where it was found; average total rank with not-found counting as 21; the share of points in the top 3; the share of points where it is found at all), the change since the scan before, the ranks as a text map (north at the top, \".\" not found), and who owns the map (the businesses with the best share of top 3). Without a scan it says how to start one (grid_scan).",
-      inputSchema: { project: PROJECT, keyword: z.string(), date: z.string().optional().describe("yyyy-mm-dd: the scan on or before this day.") },
+        "Read-only. A keyword's map grid scan (the newest finished one, or the nearest on or before `date`): the client's four numbers (average rank over the points where it was found; average total rank with not-found counting as 21; the share of points in the top 3; the share of points where it is found at all), the change since the scan before, the ranks as a text map (north at the top, \".\" not found), and who owns the map (the businesses with the best share of top 3). Includes scans imported from another tool (`source` brightlocal: that tool's own grid, labelled, free): they are never comparable with a RankLens scan; ask for only RankLens's own with source: \"ranklens\". Without a scan it says how to start one (grid_scan).",
+      inputSchema: {
+        project: PROJECT,
+        keyword: z.string(),
+        date: z.string().optional().describe("yyyy-mm-dd: the scan on or before this day."),
+        source: z.enum(["any", "ranklens", ...GRID_IMPORT_SOURCES]).optional().describe("Which scans to read: any (default), only RankLens's own, or only one import tool's (brightlocal). An imported scan is a different grid: never compare its numbers with a RankLens scan's."),
+      },
     },
-    guarded(async ({ project, keyword, date }) => {
+    guarded(async ({ project, keyword, date, source }) => {
       const p = await resolveProject(project);
-      const list = await market(`grid/scans?client=${q(p)}&keyword=${encodeURIComponent(rosterKey(keyword))}`);
+      const all = await market(`grid/scans?client=${q(p)}&keyword=${encodeURIComponent(rosterKey(keyword))}`);
+      const list = { ...all, scans: all.scans.filter((s) => fromSource(s, source)) };
       const cut = date ? Date.parse(`${date}T23:59:59Z`) : Infinity;
       const running = list.scans.filter((s) => s.status === "running");
       /** "34 of 81 points answered, running for 2:10": a running scan's progress, in words. */
@@ -93,13 +105,15 @@ export function registerGridTools(server) {
         status: sc.status,
         ...(running.length ? { newerScanRunning: running.map(progressOf) } : {}),
         ...(sc.error ? { problem: sc.error } : {}),
-        grid: { size: sc.size, spacingMiles: sc.spacingMiles, zoom: sc.zoom, center: sc.center },
+        ...sourceOf(sc),
+        ...(sc.imported ? { note: `Imported from ${importLabel(sc).split(" · ")[0]}: that tool's own grid (${sc.size}×${sc.size}, ${sc.spacingMiles} mi apart), read once, never paid for by RankLens. Do not compare it with a RankLens scan.`, printedAverageRank: sc.printedAverageRank ?? null } : {}),
+        grid: { size: sc.size, spacingMiles: sc.spacingMiles, ...(sc.imported ? {} : { zoom: sc.zoom }), center: sc.center },
         you: { pointsCounted: m.points, averageRank: m.avgRank, averageTotalRank: m.avgTotalRank, shareOfTop3Percent: m.shareTop3, foundAtPercent: m.foundAt },
         changeSinceLastScan: d.change ? { previousScan: iso(d.previous.scan.startedAt), shareOfTop3Points: d.change.shareTop3, averageTotalRank: d.change.avgTotalRank, foundAtPoints: d.change.foundAt } : null,
         map: textMap(d.points, sc.size),
         mapKey: "Ranks of the client at each point, north at the top. . = not found in the top 20, x = no usable answer.",
-        whoOwnsTheMap: d.leaders.slice(0, 8).map((l) => ({ name: l.name, domain: l.domain, shareOfTop3Percent: l.shareTop3, averageTotalRank: l.avgTotalRank, foundAtPercent: l.foundAt })),
-        history: list.scans.filter((s) => s.metrics).map((s) => ({ at: iso(s.startedAt), shareOfTop3Percent: s.metrics.shareTop3, averageTotalRank: s.metrics.avgTotalRank })).reverse(),
+        whoOwnsTheMap: d.leaders.slice(0, 8).map((l) => (sc.imported ? { name: l.name, averageRank: l.avgRank, reviews: l.reviews, rating: l.rating, primaryCategory: l.primaryCategory, categories: l.categories, links: l.links, authority: l.authority } : { name: l.name, domain: l.domain, shareOfTop3Percent: l.shareTop3, averageTotalRank: l.avgTotalRank, foundAtPercent: l.foundAt })),
+        history: list.scans.filter((s) => s.metrics).map((s) => ({ ...sourceOf(s), grid: `${s.size}×${s.size}, ${s.spacingMiles} mi`, at: iso(s.startedAt), shareOfTop3Percent: s.metrics.shareTop3, averageTotalRank: s.metrics.avgTotalRank })).reverse(),
       });
     }),
   );
@@ -110,14 +124,23 @@ export function registerGridTools(server) {
       title: "Who owns the map",
       description:
         "Read-only. For a keyword's newest map grid scan: every competitor's four numbers (average rank, average total rank, share of top 3, found at) and where they beat the client: how many points they rank above it, and in which direction from the shop (north, east, ...). The competitor with the best share of top 3 owns the map.",
-      inputSchema: { project: PROJECT, keyword: z.string(), limit: z.number().int().min(1).max(30).optional() },
+      inputSchema: {
+        project: PROJECT,
+        keyword: z.string(),
+        limit: z.number().int().min(1).max(30).optional(),
+        source: z.enum(["any", "ranklens", ...GRID_IMPORT_SOURCES]).optional().describe("any (default), only RankLens's own scans, or only one import tool's (brightlocal)."),
+      },
     },
-    guarded(async ({ project, keyword, limit }) => {
+    guarded(async ({ project, keyword, limit, source }) => {
       const p = await resolveProject(project);
       const list = await market(`grid/scans?client=${q(p)}&keyword=${encodeURIComponent(rosterKey(keyword))}`);
-      const sc = list.scans.find((s) => s.status === "done" || s.status === "partial");
+      const sc = list.scans.find((s) => (s.status === "done" || s.status === "partial") && fromSource(s, source));
       if (!sc) return json({ project: projectRef(p), keyword, found: false, note: "No finished map grid scan for this keyword: grid_scan first." });
       const d = await market(`grid/scan?client=${q(p)}&id=${sc.id}`);
+      if (sc.imported) {
+        // The tool's own competitor table: what it printed per competitor (no per-point ranks, so no "where they beat you").
+        return json({ project: projectRef(p), keyword: sc.keyword, scannedAt: iso(sc.startedAt), ...sourceOf(sc), you: { shareOfTop3Percent: d.metrics.shareTop3, averageTotalRank: d.metrics.avgTotalRank, foundAtPercent: d.metrics.foundAt, printedAverageRank: sc.printedAverageRank ?? null }, competitors: d.leaders.slice(0, limit ?? 10).map((l) => ({ name: l.name, averageRank: l.avgRank, reviews: l.reviews, rating: l.rating, primaryCategory: l.primaryCategory, categories: l.categories, links: l.links, authority: l.authority })), note: `Imported from ${importLabel(sc).split(" · ")[0]}: the competitors are the tool's table for that scan (average rank over its ${sc.size}×${sc.size} grid), not points RankLens read.` });
+      }
       const mid = (sc.size - 1) / 2;
       const dir = (r, c) => `${r < mid ? "north" : r > mid ? "south" : ""}${c < mid ? "west" : c > mid ? "east" : ""}` || "center";
       const used = d.points.filter((x) => !x.suspect);
@@ -125,6 +148,7 @@ export function registerGridTools(server) {
         project: projectRef(p),
         keyword: sc.keyword,
         scannedAt: iso(sc.startedAt),
+        ...sourceOf(sc),
         you: { shareOfTop3Percent: d.metrics.shareTop3, averageTotalRank: d.metrics.avgTotalRank, foundAtPercent: d.metrics.foundAt },
         competitors: d.leaders.slice(0, limit ?? 10).map((l) => {
           const better = used.filter((x) => {
@@ -140,11 +164,74 @@ export function registerGridTools(server) {
   );
 
   server.registerTool(
+    "import_grid_scan",
+    {
+      title: "Import a map grid scan from another tool",
+      description:
+        "Bring ONE keyword's map grid scan from another tool (source: brightlocal, from a BrightLocal Local Search Grid PDF) into RankLens, so the client's old history sits beside RankLens's own scans. FREE: it never spends and is never posted to DataForSEO. ALWAYS call it twice: first WITHOUT confirm (a dry run: it checks everything and returns what it would write, writes nothing), read the summary and the warnings, then again with confirm: true and the SAME arguments. Never confirm if the dry run refused or warned about the average: re-read the grid instead; never guess a number. " +
+        "Arguments: project (the client); source: \"brightlocal\"; scannedOn: the day the scan was made, yyyy-mm-dd; keyword: the search as the tool printed it; size: points per side (3, 5, 7, 9, 11, 13 or 15); spacingMiles (or spacingMeters): the distance between neighbouring points (BrightLocal: 0.1, 0.25, 0.5, then 1 to 10 miles; ask the owner if you do not know it); center: { lat, lng } only if the PDF states the grid's centre, else the client's confirmed pin is used; " +
+        "points: an array of `size` rows, NORTH row first, each an array of `size` numbers, WEST first: the client's rank at that point, 1 to 20, 21 when the tool shows it as not found (\"20+\" or a grey dot), null for a point you could not read (it is left out of every number). The row count and each row's length must equal size or it is refused. averageRank: the average map rank the tool printed for that keyword (BrightLocal counts a point shown as \"-\", not found, as 21), or null if it printed a dash; competitors: the tool's competitor table, each { name, averageRank, reviews, rating, primaryCategory, categories: [extra categories], links, authority } (every field but name may be null). " +
+        "Refused: a size not on the list, rows that do not match the size, a rank outside 1–21, a date that is not a real day, in the future or before 2012, no keyword or spacing, no pin and no centre. The same client + keyword + day + source is the same scan: importing it again REPLACES it (its points and competitors), nothing else is touched and nothing is ever deleted. Imported scans show on Local → Map grid labelled \"BrightLocal · 9×9 · 2 mi\", and in Market and the reports; they never join a RankLens average or a change since the last scan, because the grid differs. Needs the vault's confirmed pin (Client → Location) unless center is given.",
+      inputSchema: {
+        project: PROJECT,
+        source: z.enum(GRID_IMPORT_SOURCES).describe("The tool the scan came from: brightlocal."),
+        scannedOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe("The day the tool made the scan, yyyy-mm-dd (BrightLocal: the selected timeline date, also \"Generated:\" on page 1)."),
+        keyword: z.string().min(1).describe("The search term as the tool printed it (\"Results for '…'\")."),
+        size: SIZE.describe("Points per side: 3, 5, 7, 9, 11, 13 or 15."),
+        spacingMiles: z.number().min(MIN_SPACING).max(MAX_SPACING).optional().describe("Miles between neighbouring points."),
+        spacingMeters: z.number().positive().optional().describe("The same in meters, if the tool gave meters. Give miles or meters, not both."),
+        center: z.object({ lat: z.number(), lng: z.number() }).optional().describe("The grid's centre if the PDF states it; leave out to use the client's confirmed pin."),
+        points: z.array(z.array(z.number().int().min(1).max(21).nullable())).min(3).max(15).describe("size rows, north first, each size entries, west first: rank 1-20, 21 = not found, null = could not be read."),
+        averageRank: z.number().min(1).max(21).nullable().optional().describe("The average map rank the tool printed for this keyword (not found counted as 21); null when it printed a dash."),
+        competitors: z
+          .array(
+            z.object({
+              name: z.string().min(1),
+              averageRank: z.number().min(1).max(21).nullable().optional(),
+              reviews: z.number().min(0).nullable().optional(),
+              rating: z.number().min(0).max(5).nullable().optional(),
+              primaryCategory: z.string().nullable().optional(),
+              categories: z.array(z.string()).optional(),
+              links: z.number().min(0).nullable().optional(),
+              authority: z.number().min(0).nullable().optional(),
+            }),
+          )
+          .max(60)
+          .optional()
+          .describe("The tool's top competitors for this keyword."),
+        confirm: z.boolean().optional().describe("Must be true to write. Without it: a dry run that writes nothing."),
+        dryRun: DRY_RUN,
+      },
+    },
+    guarded(async ({ project, confirm, dryRun, ...scan }) => {
+      const p = await resolveProject(project);
+      const write = confirm === true && !dryRun;
+      let r;
+      try {
+        r = await market(`grid/import?client=${q(p)}${write ? "&confirm=1" : ""}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(scan) });
+      } catch (e) {
+        // A refusal is a normal answer here: say what to fix, write nothing.
+        return json({ project: projectRef(p), dryRun: !write, wrote: false, refused: true, problem: String(e?.message || e) });
+      }
+      return json({
+        project: projectRef(p),
+        dryRun: !write,
+        wrote: !!r.wrote,
+        replaced: r.replaced ?? r.replaces,
+        summary: r.summary,
+        ...(r.warnings?.length ? { warnings: r.warnings } : {}),
+        scan: r.scan,
+        ...(write ? { id: r.id, next: "Imported. It shows on Local → Map grid for this keyword. Import the next keyword the same way (dry run first)." } : { next: r.warnings?.length ? "Dry run only: nothing written. Check the warnings against the PDF; if the grid is right, run it again with confirm: true." : "Dry run only: nothing written. If the summary is right, run it again with the same arguments and confirm: true." }),
+      });
+    }),
+  );
+
+  server.registerTool(
     "set_grid_schedule",
     {
       title: "Set the map grid's size and scheduled scans",
       description:
-        "Set a client's map grid (size 5/7/9, miles between points, zoom) and which keywords are scanned on their own, each weekly, biweekly (every 2 weeks) or monthly (OFF for every keyword until set). `schedule` changes the keywords it names and leaves the others (cadence \"off\" takes one off); `weekly` (the old way) replaces the whole schedule with those keywords, weekly ([] switches every scan off). Each scan spends (about $0.029 a keyword for 7×7: about $0.13 a month weekly, $0.06 every 2 weeks, $0.03 monthly); anything that costs more, or a keyword new to the schedule, needs confirm: true (without it, only the cost). Needs the shop's pin confirmed by the user. Less, or off, needs no confirm. A one-time scan is grid_scan. Agree it with the user first.",
+        "Set a client's map grid (size 3 to 15, miles between points, zoom) and which keywords are scanned on their own, each weekly, biweekly (every 2 weeks) or monthly (OFF for every keyword until set). `schedule` changes the keywords it names and leaves the others (cadence \"off\" takes one off); `weekly` (the old way) replaces the whole schedule with those keywords, weekly ([] switches every scan off). Each scan spends (about $0.029 a keyword for 7×7: about $0.13 a month weekly, $0.06 every 2 weeks, $0.03 monthly); anything that costs more, or a keyword new to the schedule, needs confirm: true (without it, only the cost). Needs the shop's pin confirmed by the user. Less, or off, needs no confirm. A one-time scan is grid_scan. Agree it with the user first.",
       inputSchema: {
         project: PROJECT,
         schedule: z
@@ -154,7 +241,7 @@ export function registerGridTools(server) {
           .describe("Keywords and how often each is scanned; \"off\" takes a keyword off. Keywords not named keep their cadence."),
         weekly: z.array(z.string()).max(30).optional().describe("The old way: the keywords to scan every week, replacing the whole schedule; [] switches every scan off. Omit to leave as is."),
         size: SIZE.optional(),
-        spacing: z.number().min(0.25).max(10).optional(),
+        spacing: z.number().min(MIN_SPACING).max(MAX_SPACING).optional(),
         zoom: z.number().int().min(3).max(21).optional(),
         confirm: z.boolean().optional().describe("Must be true to save a schedule that costs more, or puts a new keyword on it."),
         dryRun: DRY_RUN,

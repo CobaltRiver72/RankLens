@@ -34,6 +34,9 @@ export interface GridIn {
   keyword: string;
   startedAt: number;
   size: number;
+  /** Spacing in miles, and who made the scan: an import tool ("brightlocal") or nothing (RankLens's own). Set for imported scans so the cell says so. */
+  spacingMiles?: number;
+  source?: string;
   points: readonly ScanPoint[];
   businesses: Record<string, { title: string; domain: string | null }>;
 }

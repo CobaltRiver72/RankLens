@@ -9,10 +9,11 @@
 // Pure: the server builds the two snapshots and the work list and passes them in; the app and the MCP show what is stored.
 // ---------------------------------------------------------------------------
 
+import { sourceName } from "../grid/import.ts";
 import { esc, REPORT_CSS, monthLabel } from "./monthly.ts";
 import { LOCAL_CSS } from "./local.ts";
 import { buildWorkGroups, SIDE_LABEL, type GroupWork, type WorkGroup } from "./workGroups.ts";
-import { matchedRanks, type Snapshot, type SnapGridScan } from "./snapshot.ts";
+import { matchedRanks, sameScanGrid, type Snapshot, type SnapGridScan } from "./snapshot.ts";
 
 const fmt = (n: number) => n.toLocaleString("en-US");
 const r1 = (n: number) => Math.round(n * 10) / 10;
@@ -68,7 +69,8 @@ export function sinceFigures(base: Snapshot, now: Snapshot): SinceFigures {
   };
   const bg = base.mapGrid?.scans ?? [];
   const ng = new Map((now.mapGrid?.scans ?? []).map((s) => [s.keyword, s]));
-  const paired = bg.filter((s) => ng.has(s.keyword) && s.shareTop3 != null && ng.get(s.keyword)!.shareTop3 != null);
+  // Only scans laid out alike are set against each other: a BrightLocal 9×9 is never read against a RankLens 7×7.
+  const paired = bg.filter((s) => ng.has(s.keyword) && s.shareTop3 != null && ng.get(s.keyword)!.shareTop3 != null && sameScanGrid(s, ng.get(s.keyword)!));
   const avg = (xs: number[]) => (xs.length ? Math.round(xs.reduce((a, b) => a + b, 0) / xs.length) : null);
   const bAi = base.ai?.named;
   const nAi = now.ai?.named;
@@ -237,7 +239,7 @@ ${m && m.compared ? `<div class="cmp">${kpi("On page 1 of Google", `${m.now.page
       sections.push(`<section><h2>Visibility on the map</h2><p class="src">Source: ${esc(b.mapGrid.source)}. Each number is the shop's place in Google Maps from one spot: dark green is the top 3, light green 4 to 6, orange 7 to 10, yellow 11 or lower, grey not found. First scan: ${esc(span(b.mapGrid.day, b.mapGrid.dayTo))}. Newest: ${esc(span(n.mapGrid.day, n.mapGrid.dayTo))}.</p>${pairs
         .map((s) => {
           const c = nm.get(s.keyword)!;
-          return `<h3>${esc(s.keyword)}</h3><div class="gridpair"><div><h4>First scan, ${esc(longDay(s.day))}</h4>${miniGrid(s)}<div class="sub">${s.shareTop3 == null ? "—" : `${s.shareTop3}% of spots in the top 3`} · found at ${s.foundAt == null ? "—" : `${s.foundAt}%`}</div></div><div><h4>Newest scan, ${esc(longDay(c.day))}</h4>${miniGrid(c)}<div class="sub">${c.shareTop3 == null ? "—" : `${c.shareTop3}% of spots in the top 3`} · found at ${c.foundAt == null ? "—" : `${c.foundAt}%`}</div></div></div>`;
+          return `<h3>${esc(s.keyword)}</h3><div class="gridpair"><div><h4>First scan, ${esc(longDay(s.day))}${s.source ? ` (${esc(sourceName(s.source))} · ${s.size}×${s.size} · ${s.spacingMiles} mi)` : ""}</h4>${miniGrid(s)}<div class="sub">${s.shareTop3 == null ? "—" : `${s.shareTop3}% of spots in the top 3`} · found at ${s.foundAt == null ? "—" : `${s.foundAt}%`}</div></div><div><h4>Newest scan, ${esc(longDay(c.day))}${c.source ? ` (${esc(sourceName(c.source))} · ${c.size}×${c.size} · ${c.spacingMiles} mi)` : ""}</h4>${miniGrid(c)}<div class="sub">${c.shareTop3 == null ? "—" : `${c.shareTop3}% of spots in the top 3`} · found at ${c.foundAt == null ? "—" : `${c.foundAt}%`}</div></div></div>`;
         })
         .join("")}</section>`);
   }

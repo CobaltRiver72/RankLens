@@ -106,13 +106,47 @@ async function main() {
   assert.ok(garage.pointsWhereTheyBeatYou > 0 && garage.wherePointsAreFromTheShop.west > 0, "the west side belongs to Garage Guy");
   log("  ok: grid_competitors — their numbers and where they beat the client");
 
+  // import_grid_scan: a BrightLocal scan, free. A dry run writes nothing; confirm writes; the same client + keyword + day replaces; imported scans read back labelled.
+  assert.ok((await client.listTools()).tools.map((t) => t.name).includes("import_grid_scan"));
+  const rows = Array.from({ length: 9 }, (_, r) => Array.from({ length: 9 }, (_, c) => (r + c < 3 ? 1 : r + c < 8 ? 2 : c > 6 ? null : 4)));
+  const imp = { keyword: "Window Tint", source: "brightlocal", scannedOn: "2026-08-10", size: 9, spacingMiles: 2, points: rows, averageRank: 2.3, competitors: [{ name: "Rival Tint", averageRank: 3.1, reviews: 90, rating: 4.6, primaryCategory: "Window tinting service", categories: ["Car detailer"], links: 12, authority: 20 }] };
+  const scansOf = async () => (await srv.app("GET", `/api/market/grid/scans?client=${P.id}&keyword=window%20tint`)).body.scans;
+  const dry = await call("import_grid_scan", imp);
+  assert.deepEqual([dry.dryRun, dry.wrote], [true, false]);
+  assert.match(dry.summary, /^Adds BrightLocal's 9×9 scan of “Window Tint” on 2026-08-10 .*Costs nothing\./);
+  assert.equal((await scansOf()).length, 0, "the dry run wrote nothing");
+  const refused = await call("import_grid_scan", { ...imp, points: rows.slice(0, 8) }, { }); // 8 rows for a 9×9: refused, never fixed
+  assert.equal(refused.refused, true);
+  assert.match(refused.problem, /8 row\(s\) but a 9×9 grid has 9/);
+  const lateDate = await call("import_grid_scan", { ...imp, scannedOn: "2999-01-01", confirm: true });
+  assert.equal(lateDate.refused, true, "a date in the future is refused even with confirm");
+  assert.equal((await scansOf()).length, 0, "refused imports write nothing");
+  const done = await call("import_grid_scan", { ...imp, confirm: true });
+  assert.deepEqual([done.wrote, done.dryRun, done.replaced], [true, false, false]);
+  const again = await call("import_grid_scan", { ...imp, averageRank: 2.4, confirm: true });
+  assert.equal(again.replaced, true);
+  const stored = await scansOf();
+  assert.equal(stored.length, 1, "the same client + keyword + day + source is one scan");
+  assert.deepEqual([stored[0].source, stored[0].imported, stored[0].costUsd, stored[0].printedAverageRank], ["brightlocal", true, 0, 2.4]);
+  const read = await call("grid_results", { keyword: "Window Tint" });
+  assert.deepEqual([read.source, read.imported, read.label], ["brightlocal", true, "BrightLocal · 9×9 · 2 mi"]);
+  assert.equal(read.map.length, 9);
+  assert.equal(read.whoOwnsTheMap[0].name, "Rival Tint");
+  assert.equal(read.changeSinceLastScan, null);
+  assert.equal((await call("grid_results", { keyword: "Window Tint", source: "ranklens" })).found, false, "asking for RankLens's own scans leaves the import out");
+  const cmp = await call("grid_competitors", { keyword: "Window Tint" });
+  assert.equal(cmp.imported, true);
+  assert.equal(cmp.competitors[0].averageRank, 3.1);
+  assert.equal((await srv.app("GET", `/api/market/grid/scans?client=${P.id}&keyword=auto%20detailing`)).body.scans.every((x) => !x.imported), true, "other keywords untouched");
+  log("  ok: import_grid_scan — dry run writes nothing, bad rows and dates are refused, confirm writes, a re-import replaces, grid_results and grid_competitors read it labelled");
+
   // Scanning: the cost first; never spends without confirm; needs a key on the server.
   const ask = await call("grid_scan", { keywords: ["auto detailing", "ceramic coating"], size: 5 });
   assert.equal(ask.wrote, false);
   assert.deepEqual(ask.cost, { points: 25, checks: 50, usd: 0.03, perKeywordUsd: 0.015 });
   assert.match(ask.summary, /2 keyword\(s\) × 25 points = 50 map checks, about \$0\.03/);
   await call("grid_scan", { keywords: ["auto detailing"], confirm: true }, { expectError: true }); // no DataForSEO key on this server
-  assert.equal((await srv.app("GET", `/api/market/grid/scans?client=${P.id}`)).body.scans.length, 3, "no scan record for one that never started (the three are the two finished scans and the running one seeded above)");
+  assert.equal((await srv.app("GET", `/api/market/grid/scans?client=${P.id}`)).body.scans.filter((x) => !x.imported).length, 3, "no scan record for one that never started (the three are the two finished scans and the running one seeded above)");
   log("  ok: grid_scan — the cost first; with no key on the server it refuses and nothing is recorded");
 
   // The weekly switch: OFF; cost shown; confirm to switch on; off needs none.

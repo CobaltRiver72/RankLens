@@ -10,7 +10,7 @@
 // ---------------------------------------------------------------------------
 
 import { esc, REPORT_CSS, monthLabel } from "./monthly.ts";
-import { matchedRanks, type Snapshot } from "./snapshot.ts";
+import { matchedRanks, sameScanGrid, type Snapshot } from "./snapshot.ts";
 
 const fmt = (n: number) => n.toLocaleString("en-US");
 const r1 = (n: number) => Math.round(n * 10) / 10;
@@ -44,7 +44,9 @@ export interface TrendRow {
  * and `tracked` is how many that is: keywords added later don't read as a rise.
  */
 export function trendRow(s: Snapshot, key: string, label: string, against?: Snapshot | null): TrendRow {
-  const grid = (s.mapGrid?.scans ?? []).filter((x) => x.shareTop3 != null);
+  // The average is over one family of grids: RankLens's own scans when there are any, else the imported ones (never both in one number).
+  const scored = (s.mapGrid?.scans ?? []).filter((x) => x.shareTop3 != null);
+  const grid = scored.some((x) => !x.source) ? scored.filter((x) => !x.source) : scored;
   const days = s.search ? daysIn(s.search.period.start, s.search.period.end) : 0;
   const m = against === undefined ? undefined : matchedRanks(against?.rankings, s.rankings);
   const ranks = m === undefined ? { tracked: s.rankings?.tracked ?? null, page1: s.rankings?.googlePage1 ?? null, top3: s.rankings?.googleTop3 ?? null } : m?.compared ? { tracked: m.compared, page1: m.now.page1, top3: m.now.top3 } : { tracked: null, page1: null, top3: null };
@@ -107,7 +109,7 @@ export function biggestWins(first: Snapshot | null, newest: Snapshot | null, bes
     const now = new Map(newest.mapGrid.scans.map((s) => [s.keyword, s]));
     for (const s of first.mapGrid.scans) {
       const n = now.get(s.keyword);
-      if (!n || s.shareTop3 == null || n.shareTop3 == null || n.shareTop3 - s.shareTop3 < 10) continue;
+      if (!n || s.shareTop3 == null || n.shareTop3 == null || !sameScanGrid(s, n) || n.shareTop3 - s.shareTop3 < 10) continue;
       wins.push({ score: 150 + (n.shareTop3 - s.shareTop3), w: { text: `On the map, “${s.keyword}”: the shop is in the top 3 at ${n.shareTop3}% of the spots around it, up from ${s.shareTop3}%.`, source: `Google Maps scans, ${s.day} and ${n.day}` } });
     }
   }

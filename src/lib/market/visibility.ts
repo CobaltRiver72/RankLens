@@ -15,6 +15,7 @@
 // ---------------------------------------------------------------------------
 
 import { expectedCtr } from "../engine/ctrCurve.ts";
+import { sourceName } from "../grid/import.ts";
 import type { Cell, CellState, Market, Place, Proof } from "./types.ts";
 import { PLACES } from "./types.ts";
 
@@ -69,16 +70,19 @@ export function mapPackCell(o: { position: number | null; depth: number; checked
 }
 
 /** The client's share of grid points in the top 3 (0..100), from the newest scan of a keyword. */
-export function gridCell(o: { shareTop3: number | null; points: number; size: number; checkedAt: number; proof: Proof }): Cell {
+export function gridCell(o: { shareTop3: number | null; points: number; size: number; checkedAt: number; proof: Proof; source?: string; spacingMiles?: number }): Cell {
   if (o.shareTop3 == null || !o.points) return offCell();
   const s = o.shareTop3 / 100;
+  // A scan imported from another tool says so: its grid is not RankLens's own.
+  const from = o.source ? `${sourceName(o.source)} import, ` : "";
+  const apart = o.source && o.spacingMiles ? `, ${o.spacingMiles} mi apart` : "";
   return {
     state: stateOfShare(s),
     value: Math.round(s * 1000) / 1000,
     label: `top 3 at ${o.shareTop3}% of points`,
-    detail: `${o.points} points read on a ${o.size}×${o.size} grid`,
+    detail: `${from}${o.points} points read on a ${o.size}×${o.size} grid${apart}`,
     checkedAt: iso(o.checkedAt),
-    place: `grid ${o.size}×${o.size} around the shop`,
+    place: `${from}grid ${o.size}×${o.size} around the shop${apart}`,
     proof: o.proof,
   };
 }

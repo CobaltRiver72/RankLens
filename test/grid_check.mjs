@@ -37,7 +37,7 @@ const HOME = { lat: 26.1421, lng: -81.7948 };
   assert.equal(gridPoints(HOME, { size: 9, spacingMiles: 0.5, zoom: 14 }).length, 81);
   assert.equal(gridPoints({ lat: 0, lng: 0 }, DEFAULT_GRID).length, 0, "no real center, no grid");
   assert.deepEqual(normalizeGrid({ size: 8, spacingMiles: 99, zoom: 40 }), { size: 7, spacingMiles: 10, zoom: 14 }, "an even size, a huge spacing and a wild zoom are made safe");
-  assert.deepEqual(normalizeGrid({ size: 5, spacingMiles: 0.01 }), { size: 5, spacingMiles: 0.25, zoom: 14 });
+  assert.deepEqual(normalizeGrid({ size: 5, spacingMiles: 0.01 }), { size: 5, spacingMiles: 0.1, zoom: 14 }, "the smallest spacing is 0.1 mile");
   assert.equal(pointCoordinate(mid, DEFAULT_GRID), "26.1421,-81.7948,14z");
   assert.equal(gridSpanMiles(DEFAULT_GRID), 6);
   assert.deepEqual(scanCost(DEFAULT_GRID, 1), { points: 49, checks: 49, usd: 0.0294, perKeywordUsd: 0.0294 }, "the plan's $0.029 a keyword for 7×7");
