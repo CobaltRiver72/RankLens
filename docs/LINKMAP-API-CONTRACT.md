@@ -1394,3 +1394,18 @@ off, `POST /api/v1/spend` answers `403 {"code": "spend-report-off"}`. It is turn
   reports stays Unexplained. RankLens never asks LinkMap what it spent: this is LinkMap's to send.
 - **Open for the LinkMap PM:** whether LinkMap shares the RankLens DataForSEO login at all (if it has its own, nothing needs reporting), and whether it can batch these
   with a result's `costUsd` in `complete`.
+
+## 18. The MCP read tools LinkMap's pull uses: frozen shapes (v1.15, 2026-10-15; asked by the LinkMap PM after `game_plan` broke the pull)
+LinkMap's RankLens pull (`seo/snapshot.py`) reads these MCP tools as well as the /api/v1 routes. Their answers are part of this contract:
+`list_tracked_keywords`, `summary`, `top_opportunities`, `keywords_for_page`, `top_pages`, `list_site_pages`, `local_grid`,
+`keywords_by_city`, `search_keywords`, `cannibalisation_report`, `serp_snapshot`, `game_plan`, `list_backlinks`, `links_to_page`.
+- **Allowed without asking:** adding fields.
+- **Never without telling the LinkMap PM first:**
+  - renaming or removing a field;
+  - changing a field's type;
+  - wrapping a list in an object, or the reverse;
+  - changing a default that filters rows out.
+- **What happened:** MCP round 8 (`7d719a7`) changed `game_plan` from a bare list to `{project, archivedHidden, items}`. LinkMap now
+  reads both shapes (LinkMap main `accf817`).
+- **Archived items:** `game_plan` hides archived items by default (`includeArchived: false`), for LinkMap too. LinkMap ignores
+  archived items anyway.
