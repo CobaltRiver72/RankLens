@@ -131,7 +131,7 @@ const DAY = 86_400_000;
   const pt = { lat: 26.141234567891, lng: -81.794321987654 };
   assert.equal(asked("gemini", { point: pt }).body.location_coordinate, "26.1412346,-81.794322,200", "an organic coordinate, rounded to 7 decimals");
   assert.equal(asked("ai_overview", { point: pt }).body.location_coordinate, "26.1412346,-81.794322,200");
-  assert.equal(asked("ai_mode", { point: pt }).body.location_coordinate, "26.1412346,-81.794322,14z", "a maps coordinate with the zoom");
+  assert.equal(asked("ai_mode", { point: pt }).body.location_coordinate, "26.1412346,-81.794322,12z", "a maps coordinate with the zoom (default 12)");
   const sent: any[] = [];
   const mk = (project: object) => {
     const tables = { project: [project], trackedKeyword: [{ id: "k", projectId: "c", query: "ceramic coating naples", status: "active", location: "Naples, FL" }] };
@@ -162,7 +162,7 @@ const DAY = 86_400_000;
   sent.length = 0;
   await run({ ...base, homePoint: { lat: 26.1412345678, lng: -81.7943219876, confirmedAt: 5 } });
   const coords = sent.flatMap((s) => s.bodies.map((b: any) => b.location_coordinate)).filter(Boolean);
-  assert.deepEqual(coords.sort(), ["26.1412346,-81.7943220,14z".replace("-81.7943220", "-81.794322"), "26.1412346,-81.794322,200"].sort(), "a confirmed pin, rounded");
+  assert.deepEqual(coords.sort(), ["26.1412346,-81.7943220,12z".replace("-81.7943220", "-81.794322"), "26.1412346,-81.794322,200"].sort(), "a confirmed pin, rounded");
   ok("#9 AI runs are asked from a CONFIRMED pin only, as rounded organic and maps coordinates");
 }
 

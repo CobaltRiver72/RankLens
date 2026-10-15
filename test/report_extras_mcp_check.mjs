@@ -38,7 +38,7 @@ const srv = await startThrowawayServer({
     const seed = (id, at, better) => {
       store.createScan({ id, client: P.id, keyword: "auto detailing naples", center: HOME, size: 5, spacing: 1, zoom: 14, device: "desktop", startedAt: at, cost: 0.015 });
       const pts = gridPoints(HOME, { size: 5, spacingMiles: 1, zoom: 14 }).map((p) => {
-        const top = p.col >= 3 && !better ? ["9", "5", "", "42"] : ["42", "9", "5"];
+        const top = [...(p.col >= 3 && !better ? ["9", "5", "", "42"] : ["42", "9", "5"]), "70", "71"]; // five businesses: fewer is a thin answer
         return { ...p, rank: top.indexOf("42") + 1, top };
       });
       store.addGridPoints(id, pts, [{ key: "42", title: "So Fresh Test Detailers", domain: "sofresh.invalid" }, { key: "9", title: "Rival Detailing", domain: "rival.invalid" }, { key: "5", title: "Garage Guy", domain: null }]);

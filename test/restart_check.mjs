@@ -18,7 +18,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ranklens-restart-"));
 const MIN = 60_000;
 const realFetch = globalThis.fetch;
 const P = { id: "p1", name: "So Fresh Test Detailers", client: "https://sofresh.invalid/", domain: "sofresh.invalid", homePoint: { lat: 26.14, lng: -81.79, cid: "42", source: "manual", confirmedAt: 1 }, mapGrid: { size: 5, spacingMiles: 1, zoom: 14 } };
-const answerFor = (item) => ({ id: item.id, keyword: item.keyword, checkedAt: Date.now(), items: [{ type: "maps", rankGroup: 1, title: "Rival", cid: "9" }, { type: "maps", rankGroup: 2, title: "So Fresh Test Detailers", cid: "42", domain: "sofresh.invalid" }], itemTypes: ["maps"] });
+const answerFor = (item) => ({ id: item.id, keyword: item.keyword, checkedAt: Date.now(), items: [{ type: "maps", rankGroup: 1, title: "Rival", cid: "9" }, { type: "maps", rankGroup: 2, title: "So Fresh Test Detailers", cid: "42", domain: "sofresh.invalid" }, ...[3, 4, 5].map((n) => ({ type: "maps", rankGroup: n, title: `Other ${n}`, cid: `o${n}` }))], itemTypes: ["maps"] }); // five businesses: fewer is a thin answer
 const open = async (name) => (await openMarketStore(path.join(dir, name))).store;
 const never = () => new Promise(() => {});
 
@@ -270,7 +270,7 @@ let scanId;
   key = false;
   mk("s_stale", "stale", { startedAt: clock - 31 * 86_400_000 });
   all("s_stale", clock - 31 * 86_400_000);
-  store.addGridPoints("s_stale", [{ row: 0, col: 0, lat: 26.2, lng: -81.8, rank: 2, top: ["9", "42"] }], [{ key: "42", title: "x", domain: null }]);
+  store.addGridPoints("s_stale", [{ row: 0, col: 0, lat: 26.2, lng: -81.8, rank: 2, top: ["9", "42", "70", "71", "72"] }], [{ key: "42", title: "x", domain: null }]);
   store.finishGridTask("s_stale", 0, 0);
   const out = await grid.resume(async () => [P]);
   assert.equal(out.failed, 1);
