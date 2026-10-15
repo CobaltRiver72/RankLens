@@ -49,7 +49,8 @@ its position on the page and gives each competitor as:
 `{position, name, averageRank, links, authority, reviews, rating, primaryCategory, categories[]}`.
 - `name` is cut by BrightLocal with "…" ("NVS Customs - Window …"): keep it as printed.
 - `links` "164.77k" is 164770; "N/A" is null. `authority` "43/100" is 43; "N/A" is null.
-- The shop itself is one row of its own table: `clientRow` names it (it is the row whose `averageRank` equals the printed average).
+- The shop itself is one row of its own table: `clientRow` names it (found by its name, which BrightLocal cuts with "…"). When the
+  shop is outside the top 10, BrightLocal adds it as an 11th row with **no position number** (`position: null`).
   **Leave that row out** of `competitors` when you import. If `clientRow` is null (the shop was not found, or no row matches), keep all rows.
 - The table is the top 10; send them all.
 

@@ -62,18 +62,21 @@ def competitors(page):
     if not head:
         return []
     top = max(w[3] for w in words if w[4] in ("Business", "Name", "Avg.Rank", "Links", "Authority", "Reviews", "Rating", "Primary", "Category", "Additional", "Categories") and abs(w[1] - head[0][1]) < 30)
-    anchors = sorted([w for w in words if w[0] < 50 and re.fullmatch(r"\d{1,2}", w[4]) and w[1] > top - 2], key=lambda w: w[1])
+    # Every row has an Avg.Rank value (a number or N/A); the client's own row under the top 10 has no position number, so rows are
+    # found by that column, not by the position digits (2026-10-15: 'PPF Near Me' put the client's 11th row inside row 10).
+    anchors = sorted([w for w in words if 158 <= w[0] < 205 and re.fullmatch(r"[\d.]+|N/A", w[4]) and w[1] > top - 2], key=lambda w: w[1])
     out = []
     for i, a in enumerate(anchors):
-        y0 = a[1] - 4
-        y1 = anchors[i + 1][1] - 4 if i + 1 < len(anchors) else 750
+        y0 = a[1] - 8
+        y1 = anchors[i + 1][1] - 8 if i + 1 < len(anchors) else 750
         inrow = [w for w in words if y0 <= w[1] < y1]
         col = lambda lo, hi: [w for w in inrow if lo <= w[0] < hi]  # noqa: E731
         name = " ".join(lines_of(col(50, 158)))
         cats = lines_of(col(483, 700))
+        pos = [w for w in col(0, 50) if re.fullmatch(r"\d{1,2}", w[4])]
         out.append(
             {
-                "position": int(a[4]),
+                "position": int(pos[0][4]) if pos else None,
                 "name": name,
                 "averageRank": num(" ".join(w[4] for w in col(158, 205))),
                 "links": num(" ".join(w[4] for w in col(205, 242))),
@@ -117,9 +120,16 @@ def main():
             out["problems"].append(f"'{k['keyword']}': no competitor table found")
         if k["printedAverageText"] is None:
             out["problems"].append(f"'{k['keyword']}': no 'Average Map Rank' number found on page {k['gridPage']}")
-        # The client is one row of its own table: its Avg.Rank is the grid's average.
-        mine = [c for c in k["competitors"] if c["averageRank"] is not None and k["printedAverageRank"] is not None and c["averageRank"] == k["printedAverageRank"]]
+        # The client is one row of its own table: found by its name (BrightLocal cuts it with "…": the printed part must start the
+        # location's name on page 1), else by its Avg.Rank equal to the grid's average when exactly one row has it. Two rows can share
+        # an average (2026-10-15: 'tint wilmington nc', Tint World and the client both 3), so the name comes first.
+        def norm(t):
+            return re.sub(r"\s+", " ", (t or "").replace("…", "").strip()).lower()
+        named = [c for c in k["competitors"] if client and norm(c["name"]) and norm(client).startswith(norm(c["name"]))]
+        mine = named or [c for c in k["competitors"] if c["averageRank"] is not None and k["printedAverageRank"] is not None and c["averageRank"] == k["printedAverageRank"]]
         k["clientRow"] = mine[0]["name"] if len(mine) == 1 else None
+        if len(mine) > 1:
+            out["problems"].append(f"'{k['keyword']}': more than one row could be the client ({', '.join(c['name'] for c in mine)}): ask the owner")
     if not out["scanDate"]:
         out["problems"].append("no 'Generated: <date>' on page 1: ask the owner for the scan date")
     print(json.dumps(out, indent=1, ensure_ascii=False))
