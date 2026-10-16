@@ -7,7 +7,7 @@ import { purgeServerData, type PurgeReport } from "@/lib/projectPurge";
 import { deleteProjectData, trashProject as trashProjectData, restoreProject as restoreProjectData } from "@/lib/projects";
 import { PER_CLIENT_FILTERS, clientFilterKey } from "./clientFilters";
 import { isRangeId, resolveRange } from "@/lib/gsc/live";
-import { afterChange, entryKey, entryOf, replayable, stepOnLoad, type NavEntry } from "@/lib/navHistory";
+import { afterChange, entryKey, entryOf, replayable, stepOnLoad, urlFor, type NavEntry } from "@/lib/navHistory";
 
 export type ViewKey =
   | "today"
@@ -135,7 +135,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       let projects = await db.project.toArray();
       // A reload comes back to its own step: client, screen and tab. The saved pointer is shared by every tab of this browser and
       // written a moment late, so it is only for a fresh open.
-      const step = stepOnLoad(onHistory, (id) => projects.some((p) => p.id === id && !p.trashedAt));
+      const step = stepOnLoad(onHistory, (id) => projects.some((p) => p.id === id && !p.trashedAt), window.location.search);
       let pid = step?.projectId ?? saved?.lastProjectId ?? null;
 
       // A trashed project is never picked as active — the saved pointer from a
@@ -431,8 +431,9 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     // The screen's first tab is set in the same moment the screen opens: it waits for the step after the screen's own.
     if (quietTab.current === now.tab) quietTab.current = null;
     const state = { ...(window.history.state ?? {}), rl: now };
-    if (step === "replace") window.history.replaceState(state, "");
-    else if (step === "push") window.history.pushState({ rl: now }, "");
+    const href = urlFor(now, window.location.search);
+    if (step === "replace") window.history.replaceState(state, "", href);
+    else if (step === "push") window.history.pushState({ rl: now }, "", href);
   }, [ready, projectId, view, screenTab, focusedPage]);
 
   React.useEffect(() => {
@@ -443,7 +444,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       // was on back. Another tab of the same screen keeps the form, so it isn't asked.
       const leaving = to.view !== current.current.view || to.projectId !== current.current.projectId;
       if (leaving && navGuardRef.current && navGuardRef.current() === false) {
-        window.history.pushState({ rl: current.current }, "");
+        window.history.pushState({ rl: current.current }, "", urlFor(current.current, window.location.search));
         return;
       }
       // Already there (nothing would change, so nothing would clear the flag): just remember where we are.
@@ -468,7 +469,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
             show();
           } else {
             restoring.current = null;
-            if (current.current) window.history.replaceState({ rl: current.current }, "");
+            if (current.current) window.history.replaceState({ rl: current.current }, "", urlFor(current.current, window.location.search));
           }
         },
         () => {

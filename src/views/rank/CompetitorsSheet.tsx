@@ -54,6 +54,8 @@ import { CompetitorChips } from "@/views/market/Chips";
 import { RecommendedForKeyword } from "@/views/rank/RecommendedForKeyword";
 import { KeywordDepth } from "@/views/rank/KeywordDepth";
 import { ItemNoteField } from "@/components/ItemNoteField";
+import { PagesShown } from "@/views/rank/PagesShown";
+import type { TrackedSummary } from "@/lib/rank/trackedPositions";
 import { useAppState } from "@/store/appState";
 
 /** One titled part of the keyword's panel: the shared section title, with the sheet's side padding and a rule between parts. */
@@ -139,7 +141,7 @@ function PositionsTable({ own, domains, points }: { own: string | null | undefin
   );
 }
 
-export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, volume, focus = null }: { open: boolean; onOpenChange: (v: boolean) => void; project: Project; keyword: TrackedKeyword | null; check: MarketCheck | null; volume?: { volume: number | null; cpc: number | null; area: string; level: string; worth: number | null } | null; focus?: "location" | null }) {
+export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, volume, focus = null, pages = null, pagesRange }: { open: boolean; onOpenChange: (v: boolean) => void; project: Project; keyword: TrackedKeyword | null; check: MarketCheck | null; volume?: { volume: number | null; cpc: number | null; area: string; level: string; worth: number | null } | null; focus?: "location" | "pages" | null; pages?: TrackedSummary | null; pagesRange?: { start: string; end: string } }) {
   const own = projectDomain(project);
   const [picked, setPicked] = React.useState<string[]>([]);
   const [extra, setExtra] = React.useState("");
@@ -181,6 +183,12 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, 
   React.useEffect(() => {
     setTab("overview");
   }, [keyword?.id, focus]);
+  const pagesRef = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => {
+    if (!open || focus !== "pages") return;
+    const t = window.setTimeout(() => pagesRef.current?.scrollIntoView({ block: "start", behavior: "smooth" }), 250);
+    return () => window.clearTimeout(t);
+  }, [open, focus, keyword?.id]);
   React.useEffect(() => {
     setSc(null);
     if (!open || !keyword || !gscClient?.gscProperty) return;
@@ -295,6 +303,14 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, 
                   The two lines answer different questions. Search Console's number is an average over every search that showed this keyword's page. A SERP check is where the client stood in one search, at one place, on one device.
                 </p>
               </SheetPart>
+              {pagesRange && (
+                // What the table's "Wrong page" and "URL swaps" chips count; a click on either opens the sheet here.
+                <div ref={pagesRef}>
+                  <SheetPart title="Which page Google shows">
+                    <PagesShown s={pages} target={keyword.pageUrl} range={pagesRange} />
+                  </SheetPart>
+                </div>
+              )}
               <SheetPart title="Note">
                 <ItemNoteField projectId={project.id} kind="keyword" value={keyword.query} />
               </SheetPart>

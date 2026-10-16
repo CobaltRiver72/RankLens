@@ -331,7 +331,10 @@ export function DetailDrawer() {
                             <span className="min-w-0 flex-1 truncate" title={it.value}>
                               {isKeyword ? it.value.replace(/^https?:\/\/[^/]+/, "") || "/" : it.value}
                             </span>
-                            <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{fmtInt(it.clicks)} clicks</span>
+                            {/* Impressions too (2026-10-16: "How many impressions those pages got?"): a page with 0 clicks may still show a lot. */}
+                            <span className="shrink-0 text-right text-xs tabular-nums text-muted-foreground">
+                              {fmtInt(it.impressions)} impr. · {fmtInt(it.clicks)} {it.clicks === 1 ? "click" : "clicks"}
+                            </span>
                             <PositionBadge position={it.position} className="shrink-0" />
                           </button>
                         </li>

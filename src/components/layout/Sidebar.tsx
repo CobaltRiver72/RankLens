@@ -45,6 +45,7 @@ import { RenameProjectDialog, TrashProjectDialog, PurgeProjectDialog } from "@/c
 import { TRASH_DAYS } from "@/lib/projects";
 import { EnrichmentRulesDialog } from "@/components/EnrichmentRulesDialog";
 import { LocalPlacesDialog } from "@/components/LocalPlacesDialog";
+import { plainClick, urlFor } from "@/lib/navHistory";
 
 type NavItem = { key: ViewKey; label: string; icon: typeof LayoutDashboard };
 
@@ -164,11 +165,20 @@ function useWorkDue(projectId: string | null): number {
   );
 }
 
-function NavButton({ item, active, badge, badgeTitle, onPick }: { item: NavItem; active: boolean; badge?: number; badgeTitle?: string; onPick: () => void }) {
+/**
+ * A screen in the sidebar: a real link to the screen's address (src/lib/navHistory.ts), so Cmd/Ctrl+click, a middle click or
+ * right-click → "Open in new tab" opens it in a new tab and this one stays put. A plain click moves this tab, as before.
+ */
+function NavButton({ item, active, badge, badgeTitle, href, onPick }: { item: NavItem; active: boolean; badge?: number; badgeTitle?: string; href: string; onPick: () => void }) {
   const Icon = item.icon;
   return (
-    <button
-      onClick={onPick}
+    <a
+      href={href}
+      onClick={(e) => {
+        if (!plainClick(e)) return;
+        e.preventDefault();
+        onPick();
+      }}
       aria-current={active ? "page" : undefined}
       className={cn(
         "flex w-full items-center gap-3 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors",
@@ -182,7 +192,7 @@ function NavButton({ item, active, badge, badgeTitle, onPick }: { item: NavItem;
           {badge}
         </Chip>
       )}
-    </button>
+    </a>
   );
 }
 
@@ -491,9 +501,15 @@ export function Sidebar({
                 </p>
               )}
               {shownProjects.map((p) => (
-                <DropdownMenu.Item
-                  key={p.id}
-                  onSelect={() => {
+                // A link to this client on the screen you're on: Cmd/Ctrl+click or right-click → "Open in new tab" opens it beside this
+                // one. A plain click (or Enter, which Radix turns into a click) switches this tab, as before.
+                <DropdownMenu.Item key={p.id} asChild>
+                <a
+                  href={urlFor({ projectId: p.id, view })}
+                  onClick={(e) => {
+                    if (!plainClick(e)) return;
+                    e.preventDefault();
+                    setMenuOpen(false);
                     setProjectId(p.id);
                     onNavigate?.();
                   }}
@@ -511,6 +527,7 @@ export function Sidebar({
                     </span>
                   </span>
                   {p.id === projectId && <Check className="h-4 w-4 shrink-0 text-primary" />}
+                </a>
                 </DropdownMenu.Item>
               ))}
               </div>
@@ -626,7 +643,7 @@ export function Sidebar({
       <nav className="relative mt-4 min-h-0 flex-1 overflow-y-auto px-3 pb-2 scrollbar-thin" aria-label="Screens">
         <div className="space-y-0.5">
           {TOP_NAV.map((item) => (
-            <NavButton key={item.key} item={item} active={view === item.key} onPick={() => pick(item.key)} />
+            <NavButton key={item.key} item={item} active={view === item.key} href={urlFor({ projectId, view: item.key })} onPick={() => pick(item.key)} />
           ))}
         </div>
 
@@ -653,6 +670,7 @@ export function Sidebar({
                       key={item.key}
                       item={item}
                       active={view === item.key}
+                      href={urlFor({ projectId, view: item.key })}
                       onPick={() => pick(item.key)}
                       {...(item.key === "workplan" && workDue ? { badge: workDue, badgeTitle: `${workDue} open item${workDue === 1 ? "" : "s"} planned for this month or earlier` } : {})}
                     />
@@ -667,7 +685,7 @@ export function Sidebar({
           <p className="px-3 pb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">All clients</p>
           <div className="space-y-0.5">
             {GLOBAL_NAV.map((item) => (
-              <NavButton key={item.key} item={item} active={view === item.key} onPick={() => pick(item.key)} />
+              <NavButton key={item.key} item={item} active={view === item.key} href={urlFor({ projectId, view: item.key })} onPick={() => pick(item.key)} />
             ))}
           </div>
         </div>

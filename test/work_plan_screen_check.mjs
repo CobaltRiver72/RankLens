@@ -119,8 +119,8 @@ async function main() {
   kids.push(chrome);
   await connect();
   await width(1500);
-  await until(() => ev(`return [...document.querySelectorAll('button')].some(b=>b.textContent.trim().startsWith('Work Plan'))`), "app loaded");
-  await ev(`const el=[...document.querySelectorAll('button')].find(b=>b.textContent.trim().startsWith('Work Plan')); el.click(); return 1`);
+  await until(() => ev(`return [...document.querySelectorAll('button, nav a')].some(b=>b.textContent.trim().startsWith('Work Plan'))`), "app loaded");
+  await ev(`const el=[...document.querySelectorAll('button, nav a')].find(b=>b.textContent.trim().startsWith('Work Plan')); el.click(); return 1`);
   const hasRows = (h1) => `return document.querySelector('main h1')?.textContent===${JSON.stringify(h1)} && /Outreach to the Naples chamber|Fix schema on homepage/.test(document.querySelector('main').innerText)`;
   await until(() => ev(hasRows("Work Plan")), "work plan rows");
 
@@ -168,7 +168,7 @@ async function main() {
   await sleep(400);
 
   // --- the all-clients screen ------------------------------------------------------------------------
-  await ev(`const el=[...document.querySelectorAll('button')].find(b=>b.textContent.trim().startsWith('Work · all clients')); el.click(); return 1`);
+  await ev(`const el=[...document.querySelectorAll('button, nav a')].find(b=>b.textContent.trim().startsWith('Work · all clients')); el.click(); return 1`);
   await until(() => ev(hasRows("Work · all clients")), "all-clients rows");
   assert.match(await ev(`return document.querySelector('main').innerText`), /Bravo Window Tint/);
   const wideAll = await sweep("all clients 1500px");

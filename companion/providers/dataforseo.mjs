@@ -257,11 +257,21 @@ async function standardBatch(batch, auth, payloadFn, resultBuilder, signal, fami
   return out;
 }
 
-/** `onResult`, if given, fires as each BATCH finishes (not at the very end) —
- *  callers use it to stream progress (job.done/job.results) incrementally
- *  across a large multi-batch run, matching the pre-refactor timing exactly. */
+/** `onResult`, if given, fires as each answer is read (queue mode) or as each batch finishes (live mode) — callers use it to stream
+ *  progress (job.done/job.results). Every result is reported exactly once. */
 async function runBatched(items, auth, mode, payloadFn, resultBuilder, onErrorResult, onResult, signal, family = "organic", hooks = {}) {
   const results = [];
+  // Each answer is reported the moment it is read, not when its whole batch is back (2026-10-16: SERP Explorer's bar sat on "0/35"
+  // for minutes, then jumped to done). The end-of-batch loop below then reports only what was not reported already.
+  const streamed = new Set();
+  const itemHooks = {
+    ...hooks,
+    onItem: async (r) => {
+      streamed.add(r);
+      onResult?.(r);
+      if (hooks.onItem) await hooks.onItem(r);
+    },
+  };
   for (let i = 0; i < items.length; i += 100) {
     // Between batches is where a cancel stops the spending: each batch is one
     // paid POST, and nothing after an abort should be posted.
@@ -272,7 +282,7 @@ async function runBatched(items, auth, mode, payloadFn, resultBuilder, onErrorRe
       batchResults =
         mode === "live"
           ? await liveBatch(batch, auth, payloadFn, resultBuilder, signal, family)
-          : await standardBatch(batch, auth, payloadFn, resultBuilder, signal, family, hooks);
+          : await standardBatch(batch, auth, payloadFn, resultBuilder, signal, family, itemHooks);
     } catch (e) {
       // A batch-level failure (auth, network) is reported per item so the job
       // still returns a complete result set rather than aborting outright.
@@ -280,7 +290,7 @@ async function runBatched(items, auth, mode, payloadFn, resultBuilder, onErrorRe
     }
     for (const r of batchResults) {
       results.push(r);
-      onResult?.(r);
+      if (!streamed.has(r)) onResult?.(r);
     }
   }
   return results;

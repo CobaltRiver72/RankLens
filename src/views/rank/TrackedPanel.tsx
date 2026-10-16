@@ -127,7 +127,7 @@ const attentionText = (r: Row) =>
     .join("; ");
 
 /** Today's Flags (the wrong page ranking, URL swaps) and a keyword with no readable location, which every automatic check skips. */
-function Attention({ r, onLocation }: { r: Row; onLocation?: (id: string) => void }) {
+function Attention({ r, onLocation, onPages }: { r: Row; onLocation?: (id: string) => void; onPages?: (id: string) => void }) {
   const loc = locationProblem(r.k);
   const s = r.s;
   const target = r.k.pageUrl;
@@ -151,14 +151,34 @@ function Attention({ r, onLocation }: { r: Row; onLocation?: (id: string) => voi
         </button>
       )}
       {hasDays(s) && s.cannibalization && (
-        // Still a history worth seeing, but not today's problem: muted once the target ranks again.
-        <Chip variant={s.targetRanksNow ? "neutral" : "warning"} title={`A page other than the target was the top page on ${s.daysOffTarget} of the ${s.daysWithPages} days with data.`}>
+        // Still a history worth seeing, but not today's problem: muted once the target ranks again. A click shows the pages.
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onPages?.(r.k.id);
+          }}
+          className={cn(chipVariants({ variant: s.targetRanksNow ? "neutral" : "warning" }), "hover:underline")}
+          title={`A page other than the target was the top page on ${s.daysOffTarget} of the ${s.daysWithPages} days with data. Click to see the pages.`}
+        >
           <TriangleAlert className="h-3 w-3" aria-hidden />
           {target && s.targetPosition == null ? "Target not ranking" : `Wrong page · ${s.daysOffTarget}/${s.daysWithPages} days`}
-        </Chip>
+        </button>
       )}
       {hasDays(s) && s.cannibalization && s.targetRanksNow && <Chip variant="good">target ranks now</Chip>}
-      {hasDays(s) && s.urlSwaps.length > 0 && <Chip>{s.urlSwaps.length} URL swap{s.urlSwaps.length === 1 ? "" : "s"}</Chip>}
+      {hasDays(s) && s.urlSwaps.length > 0 && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onPages?.(r.k.id);
+          }}
+          className={cn(chipVariants({ variant: "neutral" }), "hover:underline")}
+          title="Days Google's top page for this keyword changed. Click to see each one."
+        >
+          {s.urlSwaps.length} URL swap{s.urlSwaps.length === 1 ? "" : "s"}
+        </button>
+      )}
     </div>
   );
 }
@@ -332,7 +352,7 @@ interface Selection {
   toggle: (id: string) => void;
 }
 
-function makeColumns(onLocation: (id: string) => void, onOpen: (id: string) => void, sel: Selection): ColumnDef<Row, unknown>[] {
+function makeColumns(onLocation: (id: string) => void, onOpen: (id: string) => void, sel: Selection, onPages: (id: string) => void): ColumnDef<Row, unknown>[] {
   const extra: ColumnDef<Row, unknown>[] = [
     {
       id: "select",
@@ -382,7 +402,7 @@ function makeColumns(onLocation: (id: string) => void, onOpen: (id: string) => v
       header: "Attention",
       size: COL_W.text,
       accessorFn: attentionScore,
-      cell: ({ row }) => <Attention r={row.original} onLocation={onLocation} />,
+      cell: ({ row }) => <Attention r={row.original} onLocation={onLocation} onPages={onPages} />,
       meta: { label: "Attention (wrong page, URL swaps, missing location)", exportValue: (r: Row) => attentionText(r) || undefined } satisfies ColumnMetaRL,
     },
     {
@@ -650,12 +670,13 @@ export function TrackedPanel({ projectId, onOpenSetup, onOpenCompare }: { projec
   }, [projectId, reload, project?.mapsSchedule?.on]);
   const [sheetFor, setSheetFor] = React.useState<string | null>(null);
   // "location": the panel opens on the keyword's Location box (from the banner's "Review keyword" or a "Missing location" flag).
-  const [sheetFocus, setSheetFocus] = React.useState<"location" | null>(null);
-  const openSheet = React.useCallback((id: string, focus: "location" | null = null) => {
+  const [sheetFocus, setSheetFocus] = React.useState<"location" | "pages" | null>(null);
+  const openSheet = React.useCallback((id: string, focus: "location" | "pages" | null = null) => {
     setSheetFocus(focus);
     setSheetFor(id);
   }, []);
   const openLocation = React.useCallback((id: string) => openSheet(id, "location"), [openSheet]);
+  const openPages = React.useCallback((id: string) => openSheet(id, "pages"), [openSheet]);
   React.useEffect(() => {
     let live = true;
     latestChecks(projectId).then(
@@ -785,8 +806,8 @@ export function TrackedPanel({ projectId, onOpenSetup, onOpenCompare }: { projec
   const shownRows = attentionOnly ? byFind.filter((r) => attentionScore(r) > 0) : byFind;
   shownIdsRef.current = shownRows.map((r) => r.k.id);
   const columns = React.useMemo(
-    () => makeColumns(openLocation, openSheet, { ids: selected, toggle }),
-    [openLocation, openSheet, selected, toggle],
+    () => makeColumns(openLocation, openSheet, { ids: selected, toggle }, openPages),
+    [openLocation, openSheet, selected, toggle, openPages],
   );
 
   if (!tracked)
@@ -983,7 +1004,7 @@ export function TrackedPanel({ projectId, onOpenSetup, onOpenCompare }: { projec
                 { label: "SERP", value: <GoogleCell r={r} inCard /> },
                 { label: "Google Maps", value: <MapsCell r={r} /> },
                 { label: "GSC avg · 7d", value: <SearchConsoleCell r={r} /> },
-                { label: "Attention", value: <Attention r={r} onLocation={openLocation} /> },
+                { label: "Attention", value: <Attention r={r} onLocation={openLocation} onPages={openPages} /> },
                 { label: "Searches a month", value: <SearchesCell r={r} /> },
                 { label: "Competitors", value: <CompetitorsCell r={r} onOpen={openSheet} /> },
               ]}
@@ -1015,6 +1036,8 @@ export function TrackedPanel({ projectId, onOpenSetup, onOpenCompare }: { projec
           project={project}
           keyword={tracked.find((k) => k.id === sheetFor) ?? null}
           focus={sheetFocus}
+          pages={sheetFor ? (summaries.get(sheetFor)?.s ?? null) : null}
+          pagesRange={{ start, end }}
           volume={(() => {
             const k = tracked.find((x) => x.id === sheetFor);
             return k ? volumeFor(volumes?.volumes, k) ?? null : null;

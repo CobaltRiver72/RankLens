@@ -316,7 +316,8 @@ async function pollSerpJob(
     retryMs = POLL_MS;
     if (status.total > 0) {
       const pct = Math.min(99, Math.round((status.done / status.total) * 100));
-      report(pct, `Checking SERP ${status.done}/${status.total}…`);
+      // Google's queue answers all at once after a wait (usually 1–5 minutes, longer for top 100); then the count climbs fast.
+      report(pct, status.done ? `Checking SERP ${status.done}/${status.total}…` : `Waiting for Google's answers (usually 1–5 minutes) · 0/${status.total}`);
     }
     if (status.status === "done" || status.status === "error") return { status, stopped: false };
     await sleep(POLL_MS);

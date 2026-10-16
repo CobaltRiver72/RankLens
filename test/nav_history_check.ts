@@ -1,7 +1,7 @@
 // Back and forward inside the app (src/lib/navHistory.ts): every move to another screen or client is one history step, coming back
 // to a step pushes nothing, a "go to this row" drawer is not replayed. Run: TSX_TSCONFIG_PATH=./tsconfig.app.json node_modules/.bin/tsx test/nav_history_check.ts
 import assert from "node:assert/strict";
-import { afterChange, entryKey, entryOf, replayable, stepOnLoad, type NavEntry } from "../src/lib/navHistory";
+import { afterChange, entryFromUrl, entryKey, entryOf, plainClick, replayable, stepOnLoad, urlFor, type NavEntry } from "../src/lib/navHistory";
 
 const ok = (m: string) => console.log(`  ✓ ${m}`);
 const e = (view: NavEntry["view"], projectId = "p1", focusedPage: string | null = null, tab: string | null = null): NavEntry => ({ projectId, view, tab, focusedPage, payload: null });
@@ -43,4 +43,23 @@ assert.equal(afterChange(e("client", "p1", null, "profiles"), e("client", "p1", 
 assert.equal(afterChange(e("client", "p2", null, "profiles"), e("client", "p1", null, "profiles"), null, true), "replace", "its client is gone: the first screen takes the step over, adds none");
 assert.equal(afterChange(e("client", "p1", null, "business"), e("client", "p1", null, "gone-tab"), "business", false), "replace", "a tab the screen no longer has: its first tab fills in the step");
 ok("a reload comes back to its client, screen and tab, and adds no step");
+// The address (2026-10-16: "cmd + Click … open new page in new tab"): each step has one, and a new tab opened from it starts there.
+assert.equal(urlFor({ projectId: "p1", view: "ranktracker" }), "?client=p1&screen=ranktracker", "a clean link names the client and the screen");
+assert.equal(urlFor({ projectId: "p1", view: "ai", tab: "prompts" }), "?client=p1&screen=ai&tab=prompts", "and the tab");
+assert.equal(urlFor({ projectId: null, view: "portfolio" }), "?screen=portfolio", "no client: none named");
+assert.equal(urlFor({ projectId: "p2", view: "today" }, "?client=p1&screen=ai&tab=prompts&gsc=connected"), "?gsc=connected&client=p2&screen=today", "someone else's keys stay; ours are replaced, and an old tab goes");
+assert.equal(urlFor({ projectId: "p1", view: "keywords", focusedPage: "/x/" }), "?client=p1&screen=keywords", "a page only on the page's keywords screen");
+assert.equal(urlFor({ projectId: "p1", view: "pagekeywords", focusedPage: "/brakes/" }), "?client=p1&screen=pagekeywords&page=%2Fbrakes%2F");
+assert.deepEqual(entryFromUrl("?client=p1&screen=pagekeywords&page=%2Fbrakes%2F&tab=t"), { projectId: "p1", view: "pagekeywords", tab: "t", focusedPage: "/brakes/", payload: null }, "an address reads back as its step");
+assert.equal(entryFromUrl("?screen=nonsense&client=p1"), null, "a screen that doesn't exist is no step");
+assert.equal(entryFromUrl(""), null);
+assert.equal(entryOf({ rl: { view: "nonsense" } }), null, "nor in history");
+assert.deepEqual(stepOnLoad(null, here, "?client=p1&screen=serp"), e("serp", "p1", null, null), "a new tab opened from a link starts on its client and screen");
+assert.deepEqual(stepOnLoad(null, here, "?client=gone&screen=serp"), e("serp", null, null, null), "its client gone: the screen still");
+assert.deepEqual(stepOnLoad(intake, here, "?client=p1&screen=serp"), e("client", "p1", null, "profiles"), "a reload: the browser's own step wins");
+const click = { button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false };
+assert.equal(plainClick(click), true, "a plain click moves this tab");
+for (const k of ["metaKey", "ctrlKey", "shiftKey", "altKey"] as const) assert.equal(plainClick({ ...click, [k]: true }), false, `${k}: the browser opens it its way`);
+assert.equal(plainClick({ ...click, button: 1 }), false, "a middle click too");
+ok("every step has an address; a new tab opened from a link starts there; Cmd/Ctrl/Shift/middle click is left to the browser");
 console.log("nav history checks passed");

@@ -1,6 +1,8 @@
 // Back and forward inside the app (2026-10-09). Every move to another screen or client is one step in the browser's history, so a
 // trackpad swipe, the mouse's back button, Cmd+[ or the browser's arrows go to the previous screen instead of leaving RankLens.
-// The address stays as it is (nothing reads it, and a sign-in callback must keep its own); the step lives in history.state.rl.
+// The step lives in history.state.rl, and since 2026-10-16 in the address too ("?client=…&screen=…&tab=…"): the sidebar's screens are
+// real links, so Cmd/Ctrl+click, a middle click or right-click → "Open in new tab" opens that screen in a new tab and leaves this one
+// as it is ("Why I can't just cmd + Click … open new page in new tab??"). Other things in the address (a sign-in callback's) are kept.
 // The browser keeps history.state across a reload, so a reload comes back to the step it was on: its client, screen and tab (2026-10-14).
 // src/store/appState.tsx does the pushing and the restoring; this file is the rule, kept pure so it can be tested.
 
@@ -18,20 +20,57 @@ export interface NavEntry {
 
 export const entryKey = (e: NavEntry) => `${e.projectId ?? ""}|${e.view}|${e.tab ?? ""}|${e.view === "pagekeywords" ? (e.focusedPage ?? "") : ""}`;
 
+// Every screen, so an address can't open one that doesn't exist (the Record makes the compiler list a screen added to ViewKey).
+const VIEWS: Record<ViewKey, true> = {
+  today: true, client: true, schema: true, keywords: true, pages: true, cannibal: true, local: true, gameplan: true, imports: true,
+  pagekeywords: true, backlinks: true, market: true, serp: true, ranktracker: true, competitors: true, ai: true, workplan: true,
+  campaigns: true, workacross: true, marketplace: true, issues: true, fleetissues: true, linkplan: true, pr: true, activity: true,
+  fleetactivity: true, portfolio: true, linkspend: true, costs: true, timeline: true, whatworked: true, reports: true,
+};
+export const isView = (v: unknown): v is ViewKey => typeof v === "string" && Object.prototype.hasOwnProperty.call(VIEWS, v);
+
+/** The address's own keys; anything else in the address is someone else's and is kept. */
+const KEYS = { projectId: "client", view: "screen", tab: "tab", focusedPage: "page" } as const;
+
+/** The step an address names ("?client=…&screen=…"), or null: a new tab opened from a link starts here. */
+export function entryFromUrl(search: string): NavEntry | null {
+  const q = new URLSearchParams(search);
+  const view = q.get(KEYS.view);
+  if (!isView(view)) return null;
+  return { projectId: q.get(KEYS.projectId) || null, view, tab: q.get(KEYS.tab) || null, focusedPage: view === "pagekeywords" ? q.get(KEYS.focusedPage) || null : null, payload: null };
+}
+
+/** The address for a step: `search` is the current one (its other keys are kept), "" for a clean link. Starts with "?". */
+export function urlFor(e: Pick<NavEntry, "projectId" | "view"> & Partial<Pick<NavEntry, "tab" | "focusedPage">>, search = ""): string {
+  const q = new URLSearchParams(search);
+  for (const k of Object.values(KEYS)) q.delete(k);
+  if (e.projectId) q.set(KEYS.projectId, e.projectId);
+  q.set(KEYS.view, e.view);
+  if (e.tab) q.set(KEYS.tab, e.tab);
+  if (e.view === "pagekeywords" && e.focusedPage) q.set(KEYS.focusedPage, e.focusedPage);
+  return `?${q.toString()}`;
+}
+
+/** A plain left click (the app moves itself); with Cmd, Ctrl, Shift or Alt, or another button, the browser opens the link its way. */
+export const plainClick = (e: { button: number; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean }) =>
+  e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
+
 /** What history.state.rl holds, if it is one of ours. */
 export function entryOf(state: unknown): NavEntry | null {
   const rl = (state as { rl?: unknown } | null)?.rl as Partial<NavEntry> | undefined;
-  if (!rl || typeof rl !== "object" || typeof rl.view !== "string") return null;
+  if (!rl || typeof rl !== "object" || !isView(rl.view)) return null;
   return { projectId: typeof rl.projectId === "string" ? rl.projectId : null, view: rl.view as ViewKey, tab: typeof rl.tab === "string" ? rl.tab : null, focusedPage: typeof rl.focusedPage === "string" ? rl.focusedPage : null, payload: rl.payload && typeof rl.payload === "object" ? (rl.payload as NavPayload) : null };
 }
 
 /**
- * On load (a reload, Back into RankLens from another site, a reopened tab): the step the browser is on, if it is ours, so the client,
+ * On load (a reload, Back into RankLens from another site, a reopened tab, a link opened in a new tab): the step the browser is on,
+ * if it is ours, or the one the address names, so the client,
  * the screen and its tab come back as they were. The client only if it is still here and not in the trash (`usable`); otherwise none,
  * and the app picks one as it does on a fresh open. The tab is checked by the screen itself (useScreenTab knows its tabs).
  */
-export function stepOnLoad(state: unknown, usable: (projectId: string) => boolean): NavEntry | null {
-  const e = entryOf(state);
+export function stepOnLoad(state: unknown, usable: (projectId: string) => boolean, search = ""): NavEntry | null {
+  // The browser's own step (a reload) first; else the address (a new tab opened from a link).
+  const e = entryOf(state) ?? entryFromUrl(search);
   if (!e) return null;
   return e.projectId && !usable(e.projectId) ? { ...e, projectId: null } : e;
 }

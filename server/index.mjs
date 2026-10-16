@@ -667,7 +667,8 @@ async function handleRequestInner(req, res) {
         return json(res, 401, { ok: false, code: "unauthenticated" });
       }
       res.statusCode = 302;
-      res.setHeader("Location", `/login?next=${encodeURIComponent(pathname)}`);
+      // The query too: a screen's address ("/?client=…&screen=…") opened in a new tab comes back to that screen after signing in.
+      res.setHeader("Location", `/login?next=${encodeURIComponent(pathname + url.search)}`);
       return res.end();
     }
 
