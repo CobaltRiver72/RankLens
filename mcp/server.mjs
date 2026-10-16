@@ -4,6 +4,7 @@
 // manages: work items, issues, the Game Plan, playbooks, annotations, tracked
 // keywords, vendor status and the link plan. Writes go through mcp/vaultWrite.mjs,
 // one record at a time, never a whole-vault upload (docs/ROADMAP-2026-09-25-seo-suite.md).
+import { SERVER_INSTRUCTIONS } from "./instructions.mjs";
 import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -141,7 +142,8 @@ function latestSnapshotId(p) {
 }
 const rowsFor = (rows, snapId) => rows.filter((r) => r.snapshotId === snapId);
 
-const server = new McpServer({ name: "ranklens", version: "0.2.0" });
+// What every connected Claude session is told up front (setup reads all stored data; spend, Search Console and delete rules): mcp/instructions.mjs.
+const server = new McpServer({ name: "ranklens", version: "0.2.0" }, { instructions: SERVER_INSTRUCTIONS });
 // Write and spend tools refuse a client in the trash (toolkit.mjs): before any tool is registered.
 refuseTrashedForWrites(server);
 
