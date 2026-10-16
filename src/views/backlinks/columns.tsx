@@ -39,7 +39,7 @@ const gte = (row: { getValue: (id: string) => unknown }, id: string, value: unkn
  * The small mark that says a number came from a paid live check (the words are in the cell's hover text). A row without it keeps the
  * same space, so the numbers of a right-aligned column still line up.
  */
-function LiveMark({ live }: { live: boolean }) {
+export function LiveMark({ live }: { live: boolean }) {
   return live ? <BadgeCheck className="h-3.5 w-3.5 shrink-0 text-good" aria-label="Live check" /> : <span className="inline-block h-3.5 w-3.5 shrink-0" aria-hidden />;
 }
 
@@ -459,7 +459,7 @@ export function buildLinkColumns(pageLinkCount: Map<string, number>): ColumnDef<
  * check. With a 30-day reuse window, "live-checked" alone reads the same for a
  * number bought this morning and one about to expire.
  */
-function liveMetricTitle(checkedAt: number | undefined): string {
+export function liveMetricTitle(checkedAt: number | undefined): string {
   if (checkedAt == null) return "From an imported report — not a live Ahrefs check";
   const days = Math.floor((Date.now() - checkedAt) / 86_400_000);
   const when = days <= 0 ? "today" : days === 1 ? "1 day ago" : `${days} days ago`;

@@ -10,10 +10,8 @@ import { primaryLinkMap } from "@/lib/backlinks/primaryLink";
 import { verdictMap } from "@/lib/backlinks/verdict";
 import { domainFlagMap, isQuarantined } from "@/lib/backlinks/quarantine";
 import { ExternalLink, Gauge, Link2, Loader2, ShieldCheck, TrendingUp } from "lucide-react";
-import { db } from "@/lib/db";
 import type { DomainEntity } from "@/lib/backlinks/types";
-import { fillMetricGaps, indexMetricRows } from "@/lib/metricsCache";
-import { useBacklinkImports, useDomainEntities, useLinkEntities } from "@/lib/useBacklinks";
+import { useBacklinkImports, useLinkEntities } from "@/lib/useBacklinks";
 import { DOMAIN_FILTERS, DOMAIN_PINNED, GROUP_ORDER } from "./filterFields";
 import { useTableFilters } from "@/lib/filters/useTableFilters";
 import { FilterChipRow, FilterControls, type FilterUi } from "@/components/filters/FilterBar";
@@ -38,6 +36,7 @@ import { SpamToggleButton } from "@/components/SpamToggleButton";
 import { VerdictButton } from "@/components/VerdictButton";
 import { ClassificationBadge, ToolChips } from "./badges";
 import { buildDomainColumns } from "./columns";
+import { useFilledDomains } from "./useFilledDomains";
 import { DetailSheet } from "./DetailSheet";
 import { VerifySettings } from "./VerifySettings";
 import {
@@ -432,34 +431,9 @@ export function Domains({ projectId, mode = "clean" }: { projectId: string; mode
   const [selected, setSelected] = React.useState<DomainEntity | null>(null);
   const [sheetOpen, setSheetOpen] = React.useState(false);
 
-  const rawDomains = useDomainEntities(projectId);
+  // Paid DR and traffic checks merged in for display (shared with Links to a page: the same numbers on both tabs).
+  const domains = useFilledDomains(projectId);
   const links = useLinkEntities(projectId);
-
-  /**
-   * Every stored metric row, live-queried so a check that just finished lands in
-   * the table without a reload.
-   *
-   * Read unfiltered rather than by host: this view holds every referring domain
-   * for the project (1,067 for NVS Customs), so `.where("host").anyOf(...)` over
-   * a thousand hosts is more work than one scan, and every row is needed anyway.
-   */
-  const metricRows = useLiveQuery(() => db.domainMetricsResult.toArray(), []) ?? [];
-
-  /** Paid results merged in for DISPLAY only — see fillMetricGaps() for why. */
-  const domains = React.useMemo(
-    () =>
-      fillMetricGaps(
-        rawDomains,
-        indexMetricRows(metricRows),
-        (d) => ({ host: d.displayHost || d.domainKey, dr: d.bestDomainRating, traffic: d.domainTraffic }),
-        (d, fill) => ({
-          ...d,
-          ...(fill.dr ? { bestDomainRating: fill.dr.value, drLive: fill.dr.liveAt } : {}),
-          ...(fill.traffic ? { domainTraffic: fill.traffic.value, trafficLive: fill.traffic.liveAt } : {}),
-        }),
-      ) as DomainEntity[],
-    [rawDomains, metricRows],
-  );
 
   /**
    * The operator's manual verdicts, merged for DISPLAY and FILTERING only.

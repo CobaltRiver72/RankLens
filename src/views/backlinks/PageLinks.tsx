@@ -38,11 +38,19 @@ import { COL_W, TABLE_MEDIA } from "@/lib/ui/sizes";
 import { fmtDate } from "@/lib/ui/format";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { cn, fmtInt, fmtPct } from "@/lib/utils";
-import { DomainRatingCell, RelBadge, ToolChips } from "./badges";
+import { ClassificationBadge, DomainRatingCell, RelBadge, ToolChips } from "./badges";
+import { LiveMark, liveMetricTitle } from "./columns";
+import { useFilledDomains } from "./useFilledDomains";
+import { verdictMap } from "@/lib/backlinks/verdict";
+import { BUCKET_LABEL } from "@/lib/backlinks/copy";
+import type { DomainEntity } from "@/lib/backlinks/types";
+import { VerdictButton } from "@/components/VerdictButton";
 import { TYPE_COLOR, useClassifier, useReportLinks, type ReportLink } from "./Anchors";
 import { StackedBar } from "@/components/charts/BarTip";
 
 type Row = PageLink<ReportLink>;
+/** A linking site as the Domains tab knows it (traffic, authority score, classification, your verdict), by its domain key. */
+type Facts = Map<string, DomainEntity>;
 type TopPage = ReturnType<typeof linkedPages>[number];
 const FILTER_KEY = LINKS_TO_PAGE_FILTER;
 
@@ -69,6 +77,19 @@ export function PageLinks({ projectId }: { projectId: string }) {
 
   const wide = useMediaQuery(TABLE_MEDIA);
   const all = useReportLinks(projectId);
+  // Each linking site's numbers from the Domains tab, so they are here too (2026-10-16: "with the traffic and all other metrics, so I
+  // don't have to go back to the Domains tab and check").
+  const filledDomains = useFilledDomains(projectId);
+  const domainVerdicts = useLiveQuery(() => verdictMap(projectId, "domain"), [projectId]);
+  const facts = React.useMemo<Facts>(() => {
+    const m: Facts = new Map();
+    for (const d of filledDomains) {
+      const v = domainVerdicts?.get(d.domainKey);
+      m.set(d.domainKey, v ? { ...d, verdict: v.verdict } : d);
+    }
+    return m;
+  }, [filledDomains, domainVerdicts]);
+
   const { classify, ready } = useClassifier(projectId);
   const project = useLiveQuery(() => db.project.get(projectId), [projectId]);
   const redirects = useLiveQuery(() => db.redirectResult.toArray(), []);
@@ -160,7 +181,7 @@ export function PageLinks({ projectId }: { projectId: string }) {
           {page.startsWith("/") && !site ? "A path needs the client's domain, and this client has none set. Paste the full URL instead." : `"${page}" is not a web address RankLens can read.`}
         </Note>
       ) : result ? (
-        <PageResult result={result} view={view} onView={(v) => save({ view: v })} gscAsOf={gscTargets?.asOf} onOpen={go} wide={wide} />
+        <PageResult result={result} view={view} onView={(v) => save({ view: v })} gscAsOf={gscTargets?.asOf} onOpen={go} wide={wide} facts={facts} />
       ) : (
         <div className="h-24 animate-pulse rounded-xl bg-muted" role="status" aria-label="Loading" />
       )}
@@ -243,6 +264,7 @@ function PageResult({
   gscAsOf,
   onOpen,
   wide,
+  facts,
 }: {
   result: ReturnType<typeof linksToPage<ReportLink>>;
   view: "domains" | "links";
@@ -250,8 +272,11 @@ function PageResult({
   gscAsOf?: string;
   onOpen: (page: string) => void;
   wide: boolean;
+  facts: Facts;
 }) {
   const s = result.summary;
+  const domainColumns = React.useMemo(() => buildDomainColumns(facts), [facts]);
+  const linkColumns = React.useMemo(() => buildLinkColumns(facts), [facts]);
   const url = hrefOf(result.pageKey);
   const [cardSearch, setCardSearch] = React.useState("");
   const q = cardSearch.trim().toLowerCase();
@@ -339,7 +364,7 @@ function PageResult({
               {view === "domains" ? (
                 <DataTable<PageDomain>
                   data={result.domains}
-                  columns={DOMAIN_COLUMNS}
+                  columns={domainColumns}
                   getRowId={(d) => d.domain}
                   searchText={(d) => `${d.domain} ${d.anchors.join(" ")}`}
                   searchPlaceholder="Search sites or anchors…"
@@ -350,7 +375,7 @@ function PageResult({
               ) : (
                 <DataTable<Row>
                   data={result.links}
-                  columns={LINK_COLUMNS}
+                  columns={linkColumns}
                   getRowId={(l) => `${l.sourceUrlKey} ${l.targetUrlKey}`}
                   searchText={(l) => `${l.displayUrl} ${l.anchor ?? ""}`}
                   searchPlaceholder="Search linking pages or anchors…"
@@ -375,12 +400,15 @@ function PageResult({
                   </a>
                 )}
                 stats={(d) => [
-                  { label: "Domain rating", value: d.bestDr == null ? "—" : <span className="tabular-nums">{d.bestDr}</span> },
+                  { label: "Domain rating", value: drOf(d, facts) == null ? "—" : <span className="tabular-nums">{drOf(d, facts)}</span> },
+                  { label: "Traffic", value: <TrafficCell f={facts.get(d.domain)} /> },
+                  { label: "AS", value: facts.get(d.domain)?.bestAscore ?? "—" },
                   { label: "Links", value: <span className="tabular-nums">{fmtInt(d.links)}</span> },
                   { label: "Followed", value: <span className="tabular-nums">{fmtInt(d.dofollow)}</span> },
                   { label: "First seen", value: fmtDate(d.firstSeen) },
                   { label: "Status", value: <DomainStatus d={d} /> },
                   { label: "Anchors", value: <span className="block truncate" title={d.anchors.join(" · ")}>{d.anchors.join(" · ") || "—"}</span> },
+                  { label: "Your verdict", value: <VerdictButton subjectKind="domain" subjectKey={d.domain} compact /> },
                 ]}
                 empty="No site matches."
               />
@@ -396,6 +424,7 @@ function PageResult({
                 stats={(l) => [
                   { label: "Anchor", value: l.anchor ? <span className="block truncate" title={l.anchor}>{l.anchor}</span> : <span className="italic text-muted-foreground">(no text)</span> },
                   { label: "Domain rating", value: l.domainRating == null ? "—" : <span className="tabular-nums">{l.domainRating}</span> },
+                  { label: "Site traffic", value: <TrafficCell f={facts.get(l.sourceDomainKey)} /> },
                   { label: "Link type", value: <RelBadge nofollow={l.nofollow} ugc={l.ugc} sponsored={l.sponsored} mixed={l.relDisagreement} /> },
                   { label: "Found by", value: <ToolChips gsc={l.gsc} inAhrefs={l.inAhrefs} inSemrush={l.inSemrush} inMangools={l.inMangools} inDataforseo={l.inDataforseo} /> },
                   { label: "First seen", value: fmtDate(l.firstSeen) },
@@ -506,12 +535,27 @@ function LinkStatus({ l }: { l: Row }) {
   return <span className="text-xs text-muted-foreground">Not checked</span>;
 }
 
-const DOMAIN_COLUMNS: ColumnDef<PageDomain, unknown>[] = [
+/** The site's best domain rating: the Domains tab's (live checks merged in), else the best among its links to this page. */
+const drOf = (d: PageDomain, facts: Facts) => facts.get(d.domain)?.bestDomainRating ?? d.bestDr ?? null;
+
+/** A site's traffic as the Domains tab shows it: the live-check mark, and its date on hover. */
+function TrafficCell({ f }: { f: DomainEntity | undefined }) {
+  if (f?.domainTraffic == null) return <span className="text-muted-foreground">—</span>;
+  return (
+    <span className="inline-flex items-center gap-1 tabular-nums" title={liveMetricTitle(f.trafficLive)}>
+      {fmtInt(f.domainTraffic)}
+      <LiveMark live={f.trafficLive != null} />
+    </span>
+  );
+}
+
+/** Traffic, AS, classification and your verdict come from the Domains tab (`facts`), so a site reads the same on both tabs. */
+const buildDomainColumns = (facts: Facts): ColumnDef<PageDomain, unknown>[] => [
   {
     id: "domain",
     header: "Linking site",
     accessorFn: (d) => d.domain,
-    size: COL_W.primary,
+    size: COL_W.text,
     cell: ({ row }) => (
       <a href={hrefOf(row.original.domain)} target="_blank" rel="noreferrer" className="block truncate hover:underline" title={row.original.domain} onClick={(e) => e.stopPropagation()}>
         {row.original.domain}
@@ -519,14 +563,42 @@ const DOMAIN_COLUMNS: ColumnDef<PageDomain, unknown>[] = [
     ),
     meta: meta({ label: "Linking site" }),
   },
-  { id: "dr", header: "Domain rating", accessorFn: (d) => d.bestDr ?? -1, size: COL_W.number, cell: ({ row }) => <DomainRatingCell value={row.original.bestDr ?? undefined} />, meta: meta({ label: "Best domain rating", align: "right" }) },
+  {
+    id: "dr",
+    header: "Domain rating",
+    accessorFn: (d) => drOf(d, facts) ?? -1,
+    size: COL_W.number,
+    cell: ({ row }) => {
+      const f = facts.get(row.original.domain);
+      return (
+        <span className="flex w-full items-center justify-end gap-1" title={liveMetricTitle(f?.drLive)}>
+          <DomainRatingCell value={drOf(row.original, facts) ?? undefined} />
+          <LiveMark live={f?.drLive != null} />
+        </span>
+      );
+    },
+    meta: meta({ label: "Best domain rating", align: "right" }),
+  },
+  { id: "traffic", header: "Traffic", accessorFn: (d) => facts.get(d.domain)?.domainTraffic ?? -1, size: COL_W.number, sortDescFirst: true, cell: ({ row }) => <TrafficCell f={facts.get(row.original.domain)} />, meta: meta({ label: "Site traffic", align: "right", exportValue: (d: PageDomain) => facts.get(d.domain)?.domainTraffic ?? "" }) },
+  {
+    id: "as",
+    header: "AS",
+    accessorFn: (d) => facts.get(d.domain)?.bestAscore ?? -1,
+    size: COL_W.narrow,
+    sortDescFirst: true,
+    cell: ({ row }) => {
+      const v = facts.get(row.original.domain)?.bestAscore;
+      return v == null ? <span className="text-muted-foreground">—</span> : <span className="tabular-nums">{v}</span>;
+    },
+    meta: meta({ label: "AS (Semrush)", align: "right", exportValue: (d: PageDomain) => facts.get(d.domain)?.bestAscore ?? "" }),
+  },
   { id: "links", header: "Links", accessorFn: (d) => d.links, size: COL_W.narrow, cell: ({ getValue }) => fmtInt(getValue() as number), meta: meta({ label: "Links", align: "right" }) },
-  { id: "dofollow", header: "Followed", accessorFn: (d) => d.dofollow, size: COL_W.narrow, cell: ({ getValue }) => fmtInt(getValue() as number), meta: meta({ label: "Followed links", align: "right" }) },
+  { id: "dofollow", header: "Followed", accessorFn: (d) => d.dofollow, size: COL_W.narrow, cell: ({ getValue }) => fmtInt(getValue() as number), meta: meta({ label: "Followed links", align: "right", defaultHidden: true }) },
   {
     id: "anchors",
     header: "Anchors",
     accessorFn: (d) => d.anchors.join(" · "),
-    size: COL_W.text,
+    size: COL_W.status,
     cell: ({ row }) => (
       <span className="block truncate" title={row.original.anchors.join(" · ")}>
         {row.original.anchors.join(" · ") || "—"}
@@ -534,7 +606,7 @@ const DOMAIN_COLUMNS: ColumnDef<PageDomain, unknown>[] = [
     ),
     meta: meta({ label: "Anchors" }),
   },
-  { id: "firstSeen", header: "First seen", accessorFn: (d) => d.firstSeen ?? "", size: COL_W.number, cell: ({ row }) => fmtDate(row.original.firstSeen), meta: meta({ label: "First seen", align: "right", exportValue: (d: PageDomain) => d.firstSeen ?? "" }) },
+  { id: "firstSeen", header: "First seen", accessorFn: (d) => d.firstSeen ?? "", size: COL_W.number, cell: ({ row }) => fmtDate(row.original.firstSeen), meta: meta({ label: "First seen", align: "right", defaultHidden: true, exportValue: (d: PageDomain) => d.firstSeen ?? "" }) },
   {
     id: "state",
     header: "Status",
@@ -543,9 +615,32 @@ const DOMAIN_COLUMNS: ColumnDef<PageDomain, unknown>[] = [
     cell: ({ row }) => <DomainStatus d={row.original} />,
     meta: meta({ label: "Status" }),
   },
+  {
+    id: "classification",
+    header: "Classification",
+    accessorFn: (d) => {
+      const f = facts.get(d.domain);
+      return f ? BUCKET_LABEL[f.bucket] : "";
+    },
+    size: COL_W.status,
+    cell: ({ row }) => {
+      const f = facts.get(row.original.domain);
+      return f ? <ClassificationBadge bucket={f.bucket} gsc={f.inGsc ? "domain" : "none"} /> : <span className="text-muted-foreground">—</span>;
+    },
+    meta: meta({ label: "Classification" }),
+  },
+  {
+    id: "verdict",
+    header: "Review",
+    accessorFn: (d) => facts.get(d.domain)?.verdict ?? "",
+    size: COL_W.status,
+    enableSorting: false,
+    cell: ({ row }) => <VerdictButton subjectKind="domain" subjectKey={row.original.domain} compact />,
+    meta: meta({ label: "Your verdict", align: "right" }),
+  },
 ];
 
-const LINK_COLUMNS: ColumnDef<Row, unknown>[] = [
+const buildLinkColumns = (facts: Facts): ColumnDef<Row, unknown>[] => [
   {
     id: "source",
     header: "Linking page",
@@ -559,17 +654,18 @@ const LINK_COLUMNS: ColumnDef<Row, unknown>[] = [
     meta: meta({ label: "Linking page" }),
   },
   { id: "dr", header: "Rating", accessorFn: (l) => l.domainRating ?? -1, size: COL_W.narrow, cell: ({ row }) => <DomainRatingCell value={row.original.domainRating} />, meta: meta({ label: "Domain rating", align: "right" }) },
+  { id: "traffic", header: "Site traffic", accessorFn: (l) => facts.get(l.sourceDomainKey)?.domainTraffic ?? -1, size: COL_W.number, sortDescFirst: true, cell: ({ row }) => <TrafficCell f={facts.get(row.original.sourceDomainKey)} />, meta: meta({ label: "Site traffic", align: "right", exportValue: (l: Row) => facts.get(l.sourceDomainKey)?.domainTraffic ?? "" }) },
   {
     id: "anchor",
     header: "Anchor",
     accessorFn: (l) => l.anchor ?? "",
-    size: COL_W.text,
+    size: COL_W.status,
     cell: ({ row }) => (row.original.anchor ? <span className="block truncate" title={row.original.anchor}>{row.original.anchor}</span> : <span className="italic text-muted-foreground">(no text)</span>),
     meta: meta({ label: "Anchor" }),
   },
   { id: "rel", header: "Link type", accessorFn: (l) => (l.nofollow ? "nofollow" : "dofollow"), size: COL_W.status, cell: ({ row }) => <RelBadge nofollow={row.original.nofollow} ugc={row.original.ugc} sponsored={row.original.sponsored} mixed={row.original.relDisagreement} />, meta: meta({ label: "Link type" }) },
   { id: "tools", header: "Found by", accessorFn: (l) => [l.gsc !== "none" && "gsc", l.inAhrefs && "ahrefs", l.inSemrush && "semrush", l.inMangools && "mangools", l.inDataforseo && "dataforseo"].filter(Boolean).join(" "), size: COL_W.status, cell: ({ row }) => <ToolChips gsc={row.original.gsc} inAhrefs={row.original.inAhrefs} inSemrush={row.original.inSemrush} inMangools={row.original.inMangools} inDataforseo={row.original.inDataforseo} />, meta: meta({ label: "Found by" }) },
-  { id: "firstSeen", header: "First seen", accessorFn: (l) => l.firstSeen ?? "", size: COL_W.number, cell: ({ row }) => fmtDate(row.original.firstSeen), meta: meta({ label: "First seen", align: "right", exportValue: (l: Row) => l.firstSeen ?? "" }) },
+  { id: "firstSeen", header: "First seen", accessorFn: (l) => l.firstSeen ?? "", size: COL_W.number, cell: ({ row }) => fmtDate(row.original.firstSeen), meta: meta({ label: "First seen", align: "right", defaultHidden: true, exportValue: (l: Row) => l.firstSeen ?? "" }) },
   {
     id: "match",
     header: "Reaches it",
