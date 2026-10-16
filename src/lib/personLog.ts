@@ -36,11 +36,16 @@ export const personWriteNow = (): boolean => isPersonWrite(Date.now(), lastInput
 
 export const tracksTable = (table: string): boolean => PERSON_TABLES.has(table);
 
+// Each edit's moment is later than the one before, even within one millisecond: an add and its removal made in the same ms were read
+// back (ordered by `at`) either way round, in the outbox, the server's log and the change Log.
+let lastAt = 0;
+
 /** The outbox rows for a write's keys: before[i] / after[i] are the row at keys[i] (null for none). */
-export function personEditsFor(table: string, keys: readonly unknown[], before: readonly unknown[] | undefined, after: readonly unknown[] | undefined, at: number): OutboxRow[] {
+export function personEditsFor(table: string, keys: readonly unknown[], before: readonly unknown[] | undefined, after: readonly unknown[] | undefined, atGiven: number): OutboxRow[] {
   const out: OutboxRow[] = [];
   keys.forEach((k, i) => {
     if (k == null) return;
+    const at = (lastAt = Math.max(atGiven, lastAt + 1));
     const uid = crypto.randomUUID();
     const edit = buildPersonEdit({
       table,

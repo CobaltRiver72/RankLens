@@ -1705,7 +1705,7 @@ to the vendor). Nothing is deleted: a link not going ahead is "Cancelled".
 
 *Header*: **Month** dropdown and **Plan a link**.
 
-*Plan a link form*: Target page, Anchor type (Branded, Partial, Exact, Naked, Generic), Anchor text, Planned placement (Not
+*Plan a link form*: Target page (pick the kind first: **Keyword targets** (pages tracked keywords aim at, with those keywords), **Services**, **Locations**, **Blog**, **Main pages**, **Other**, each with its count; then the page, with search and **Show all**; a kind read from the sitemap and not confirmed says "kind guessed"; or type the URL), Anchor type (Branded, Partial, Exact, Naked, Generic), Anchor text, Planned placement (Not
 decided, article, sidebar, footer, author bio, other), Vendor domain, Price, Currency, **Add** / **Cancel**. Under the price: the
 month's budget, what is planned so far and what is left after this link, with a warning (never a block) when it goes over, and a
 note when the price is in another currency than the budget (it is not added in). Free: it only plans the link. The same form

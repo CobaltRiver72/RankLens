@@ -19,6 +19,7 @@ import { Card } from "@/components/ui/card";
 import { Field, Select } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Note } from "@/components/ui/note";
+import { TargetPagePicker } from "@/views/linkplan/TargetPagePicker";
 
 export const ANCHOR_LABEL: Record<PlanAnchorType, string> = {
   branded: "Branded",
@@ -100,8 +101,8 @@ export function PlanLinkForm({
   const body = (
     <>
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Target page" className="sm:col-span-2">
-          <Input value={target} onChange={(e) => setTarget(e.target.value)} placeholder="https://client.com/service/" autoFocus={bare} />
+        <Field label="Target page" help="Pick the kind of page, then the page; or type its URL." className="sm:col-span-2">
+          <TargetPagePicker projectId={projectId} value={target} onChange={setTarget} autoFocus={bare} />
         </Field>
         <Field label="Anchor type">
           <Select value={anchorType} onChange={(e) => setAnchorType(e.target.value as PlanAnchorType)} className="w-full">
