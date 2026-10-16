@@ -73,13 +73,30 @@ export const scheduleStatus = () => get<ScheduleStatus>("status");
 
 export const duePreview = (projectId: string) => get<{ due: number; costUsd: number; mapsDue?: number; finderDue?: number }>(`preview?client=${encodeURIComponent(projectId)}`);
 
-/** Check this client's due keywords now (force: every scheduled one). Spends. */
-export async function runChecksNow(projectId: string, force = false) {
-  const res = await fetch(`/api/market/run?client=${encodeURIComponent(projectId)}${force ? "&force=1" : ""}`, { method: "POST" });
-  const body = (await res.json().catch(() => null)) as { ok?: boolean; run?: ScheduleStatus["lastRun"]; message?: string } | null;
-  if (!res.ok || !body?.ok) throw new Error(body?.message || `HTTP ${res.status}`);
-  return body.run;
+/** How this client's Google checks are going in the run on the server: due, posted (paid), answered (stored), failed, done. */
+export interface RunProgress {
+  running: boolean;
+  client?: string;
+  total?: number;
+  posted?: number;
+  answered?: number;
+  failed?: number;
+  startedAt?: number;
+  done?: boolean;
 }
+
+/**
+ * Check this client's due keywords now (force: every scheduled one). Spends. The server runs it in the BACKGROUND and answers at once
+ * (a long request was cut off by the proxy: "HTTP 504" while the checks were running); follow it with runProgress.
+ */
+export async function runChecksNow(projectId: string, force = false): Promise<{ started: boolean; progress?: RunProgress; run?: ScheduleStatus["lastRun"] }> {
+  const res = await fetch(`/api/market/run?client=${encodeURIComponent(projectId)}${force ? "&force=1" : ""}`, { method: "POST" });
+  const body = (await res.json().catch(() => null)) as { ok?: boolean; started?: boolean; progress?: RunProgress; run?: ScheduleStatus["lastRun"]; message?: string } | null;
+  if (!res.ok || !body?.ok) throw new Error(body?.message || `HTTP ${res.status}`);
+  return { started: !!body.started, progress: body.progress, run: body.run };
+}
+
+export const runProgress = (projectId: string) => get<{ progress: RunProgress }>(`run/progress?client=${encodeURIComponent(projectId)}`).then((b) => b.progress);
 
 /** The check that answers for a tracked keyword: at its own location and device when there is one, else the newest. */
 export function checkFor(checks: readonly MarketCheck[], k: { query: string; location?: string; device?: string }, defaultDevice = "desktop"): MarketCheck | null {

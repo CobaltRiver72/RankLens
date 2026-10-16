@@ -92,9 +92,25 @@ export function registerRunNowTools(server) {
         },
         costOf: (pv) => pv.costUsd,
         run: async () => {
+          // The run goes on in the background on the server (a long request was cut off by the proxy); follow its progress for up to
+          // 4 minutes, then report where it is. Every posted check is written down, so nothing paid for is lost if this stops watching.
           const b = await call("POST", `/api/market/run?client=${q(p.id)}${f}`);
-          const r = b.run ?? {};
-          return { summary: { due: r.due, checked: r.checked, failed: r.failed, costUsd: r.costUsd, stopped: r.stopped ?? null }, run: r };
+          if (b.run) {
+            const r = b.run;
+            return { summary: { due: r.due, checked: r.checked, failed: r.failed, costUsd: r.costUsd, stopped: r.stopped ?? null }, run: r };
+          }
+          let pr = b.progress ?? {};
+          const until = Date.now() + 4 * 60_000;
+          // Done, or nothing of this client's in a run (nothing was due, or a scheduled pass took it): stop following.
+          const settled = (x) => x.done || (!x.running && !x.total);
+          while (Date.now() < until && !settled(pr)) {
+            await new Promise((r) => setTimeout(r, 5000));
+            pr = (await call("GET", `/api/market/run/progress?client=${q(p.id)}`).catch(() => ({ progress: pr }))).progress ?? pr;
+          }
+          return {
+            summary: { due: pr.total ?? 0, posted: pr.posted ?? 0, answered: pr.answered ?? 0, failed: pr.failed ?? 0, done: settled(pr) },
+            note: settled(pr) ? (pr.total ? "Finished." : "Nothing of this client's was checked in the run (nothing due, or the scheduled pass was already running).") : "Still running on the server: every check is paid and written down; the rest arrive within minutes (read them with list_serp_checks or list_tracked_keywords).",
+          };
         },
         confirm,
         dryRun,

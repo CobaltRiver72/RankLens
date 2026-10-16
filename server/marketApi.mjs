@@ -447,8 +447,20 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, now 
       if (req.method === "POST" && p === "/api/market/run") {
         if (!needClient()) return true;
         if (!scheduler) return sendJson(res, 503, { ok: false, code: "scheduler-off", message: "The rank schedule is off on this server (RANKLENS_RANK_SCHEDULER)." }), true;
-        const run = await scheduler.run({ projectId: client, force: url.searchParams.get("force") === "1" });
-        return sendJson(res, 200, { ok: true, run }), true;
+        // In the background: the checks take minutes (the standard queue) and a proxy gives up on a request long before that (it
+        // answered 504 and the app said the check did not run while it was running). The app follows GET /api/market/run/progress.
+        if (url.searchParams.get("wait") === "1") {
+          const run = await scheduler.run({ projectId: client, force: url.searchParams.get("force") === "1" });
+          return sendJson(res, 200, { ok: true, run }), true;
+        }
+        void scheduler.run({ projectId: client, force: url.searchParams.get("force") === "1" }).catch(() => {});
+        return sendJson(res, 202, { ok: true, started: true, progress: scheduler.progress(client) }), true;
+      }
+      // How the client's Google checks are going: due, posted (paid), answered (stored), failed, done.
+      if (req.method === "GET" && p === "/api/market/run/progress") {
+        if (!needClient()) return true;
+        if (!scheduler) return sendJson(res, 503, { ok: false, code: "scheduler-off" }), true;
+        return sendJson(res, 200, { ok: true, progress: scheduler.progress(client) }), true;
       }
       if (p.startsWith("/api/market/backlinks/")) {
         const q = (k) => url.searchParams.get(k);

@@ -146,8 +146,17 @@ function requestItems(chunk, g, maps) {
  *   maxPerRun?: number,
  * }} o
  */
-export function createRankScheduler({ vault, store, spend, serp, maps = null, finder = null, shots = null, gbp = null, grid = null, area = null, volumes = null, pullCompetitor = null, stateFile, now = Date.now, log = console, maxPerRun = 2000 }) {
+export function createRankScheduler({ vault, store, spend, serp, maps = null, finder = null, shots = null, gbp = null, grid = null, area = null, volumes = null, pullCompetitor = null, paidChecks = null, stateFile, now = Date.now, log = console, maxPerRun = 2000 }) {
   let state = { version: 1, runs: [] };
+  /**
+   * The Google checks of the run going on now, per client: how many are due, posted (paid, written down) and answered (stored), so the
+   * app can draw a progress bar and fill its table in while the run goes on. Kept for 10 minutes after the run ends ("done").
+   */
+  const progress = new Map();
+  const progressOf = (client, fn) => {
+    const pr = progress.get(client);
+    if (pr) fn(pr);
+  };
   let loaded = false;
   let running = null;
   let timer = null;
@@ -714,6 +723,41 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
    * ones written down (no waiting), stores an answer as the check that was bought (at the time its failure was recorded), judges it like any other, and puts it
    * in the vault only when no good check is newer. Given up on after three days. Returns how many were read.
    */
+  /**
+   * Google checks paid for but never stored (the spend ledger has their task ids): the run was cut off while it waited (2026-10-16: a
+   * restart three minutes after 71 checks were posted). Each is written down to be read, free, by the collect below, filed the way its
+   * tracked keyword is checked (place, device, point). Only the last COLLECT_FOR_MS (DataForSEO keeps answers 30 days; reading is free).
+   * `paidChecks(sinceMs)` → [{ taskId, client, what, depth, at }].
+   */
+  function recoverPaid(tables) {
+    if (typeof paidChecks !== "function" || typeof store.taskKnown !== "function") return 0;
+    let rows;
+    try {
+      rows = paidChecks(now() - COLLECT_FOR_MS) || [];
+    } catch {
+      return 0;
+    }
+    let n = 0;
+    // Old enough that the run that posted it (or the app's own copy, mirrored) has had its chance to store it; LinkMap's own checks are LinkMap's.
+    const settled = now() - 20 * 60_000;
+    for (const r of rows) {
+      if (!r?.taskId || !r.client || !r.what || r.at > settled || r.source === "linkmap-reported" || store.taskKnown(r.taskId)) continue;
+      const p = (tables.project || []).find((x) => x?.id === r.client && !x.trashedAt && !x.deletedAt);
+      const k = p && (tables.trackedKeyword || []).find((x) => x?.projectId === p.id && rosterKey(x.query) === rosterKey(r.what));
+      if (!p || !k) continue;
+      const loc = toSerpLocation(k.location);
+      if (!loc) continue;
+      const device = k.device ?? p.rankSchedule?.device ?? "desktop";
+      const depth = Number(r.depth) || p.rankSchedule?.depth || 20;
+      const c = { project: p, keyword: k.query, tracked: k, ...originOf(p, k, loc) };
+      const g = { loc, device, depth };
+      const [item] = requestItems([c], g, false);
+      store.addListTask({ taskId: r.taskId, kind: "organic", project: p.id, postedAt: r.at, request: { projectId: p.id, keyword: k.query, trackedId: k.id, loc, device, depth, from: c.from, item } });
+      n++;
+    }
+    return n;
+  }
+
   async function collectOrganic(tables) {
     const tasks = store.pendingListTasks("organic");
     if (!tasks.length || typeof serp?.poll !== "function" || serp.available?.() === false) return 0;
@@ -787,6 +831,9 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
       }
       const snap = await vault.read(["project", "trackedKeyword"]);
       if (!snap) return { ...run, note: "no vault yet" };
+      // Checks paid for that a cut-off run never stored: written down from the spend ledger, then read below, free.
+      const recovered = recoverPaid(snap.tables);
+      if (recovered) run.recovered = recovered;
       // Organic checks that timed out after they were paid for: read by task id, free.
       const collected = await collectOrganic(snap.tables);
       if (collected) run.collected = collected;
@@ -794,6 +841,10 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
       if (pullCompetitor && !force) run.pulls = await duePulls(snap.tables, projectId);
       const { groups, skipped, due } = dueOf(snap.tables, { projectId, force });
       run.due = due;
+      // Progress, per client, from what this run will check.
+      const perClient = new Map();
+      for (const g of groups) for (const c of g.items) perClient.set(c.project.id, (perClient.get(c.project.id) ?? 0) + 1);
+      for (const [client, total] of perClient) progress.set(client, { client, total, posted: 0, answered: 0, failed: 0, startedAt: ranAt, done: false });
       run.skipped = skipped.length;
       state.skipped = skipped.slice(0, 200);
       if (!due) {
@@ -825,18 +876,12 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
           run.costUsd = +(run.costUsd + cost).toFixed(6);
           budget -= chunk.length;
           const req = requestItems(chunk, g, false);
-          let results;
-          try {
-            // Each task says whose keyword it is (a batch holds several clients): the spend ledger writes one row per task.
-            results = await withDfsContext({ tasks: chunk.map((c) => ({ client: c.project.id, what: c.keyword })) }, () => serp(req));
-          } catch (e) {
-            run.failed += chunk.length;
-            run.error = String(e?.message || e);
-            continue;
-          }
-          for (const r of results || []) {
-            const c = chunk[Number(r.id)];
-            if (!c) continue;
+          // Each answer is stored the moment it arrives (the table fills in while the run goes on), once.
+          const taken = new Set();
+          const take = (r) => {
+            const c = chunk[Number(r?.id)];
+            if (!c || taken.has(Number(r.id))) return;
+            taken.add(Number(r.id));
             const checkedAt = r.checkedAt || now();
             const row = {
               id: `${scheduledRowId(c.project.id, c.keyword, g.loc.locationName, g.device)}|${checkedAt}`,
@@ -856,18 +901,42 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
               ...(r.error ? { error: String(r.error) } : {}),
             };
             store.addCheck(row, "schedule");
+            progressOf(c.project.id, (pr) => (pr.answered++, r.error && pr.failed++));
             if (r.error) {
               run.failed++;
-              // Timed out AFTER it was posted, so already paid for: its task id is written down and a later pass reads the answer, free
-              // (collectOrganic), instead of it being bought again.
-              if (r.taskId && /timed out/i.test(String(r.error))) {
-                store.addListTask({ taskId: r.taskId, kind: "organic", project: c.project.id, postedAt: checkedAt, request: { projectId: c.project.id, keyword: c.keyword, trackedId: c.tracked?.id ?? null, loc: g.loc, device: g.device, depth: g.depth, from: c.from, item: req[Number(r.id)] } });
-              }
-              continue;
+              // Timed out AFTER it was posted, so already paid for: its task id stays written down (onPosted) and a later pass reads
+              // the answer, free (collectOrganic), instead of it being bought again. Any other error is final.
+              if (r.taskId && !/timed out/i.test(String(r.error))) store.finishListTask(r.taskId);
+              return;
             }
+            if (r.taskId) store.finishListTask(r.taskId);
             run.checked++;
             fresh.push({ row, project: c.project, tracked: c.tracked, g, c });
+          };
+          let results;
+          try {
+            // Each task says whose keyword it is (a batch holds several clients): the spend ledger writes one row per task.
+            results = await withDfsContext({ tasks: chunk.map((c) => ({ client: c.project.id, what: c.keyword })) }, () =>
+              serp(req, {
+                // Paid when posted: every task id written down at once, so nothing paid for is lost to a timeout or a restart.
+                onPosted: (posted) => {
+                  const postedAt = now();
+                  for (const t of posted) {
+                    const c = chunk[Number(t.id)];
+                    if (!c) continue;
+                    store.addListTask({ taskId: t.taskId, kind: "organic", project: c.project.id, postedAt, request: { projectId: c.project.id, keyword: c.keyword, trackedId: c.tracked?.id ?? null, loc: g.loc, device: g.device, depth: g.depth, from: c.from, item: req[Number(t.id)] } });
+                    progressOf(c.project.id, (pr) => pr.posted++);
+                  }
+                },
+                onItem: take,
+              }),
+            );
+          } catch (e) {
+            run.failed += chunk.length;
+            run.error = String(e?.message || e);
+            continue;
           }
+          for (const r of results || []) take(r);
         }
       }
       // Read each new check against the good one before it. A broken one is kept, flagged, and does NOT become the
@@ -915,8 +984,13 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
     }
     // One run for the spend ledger: the account balance is read before the pass's first paid call and after it, and every call is written down.
     // The source is "schedule" unless something asked for it (a button, Claude's MCP): that answer is already in the context and stands.
+    const finish = () => {
+      for (const pr of progress.values()) if (!pr.done) Object.assign(pr, { done: true, endedAt: now() });
+      for (const [k, pr] of progress) if (pr.done && now() - pr.endedAt > 10 * MINUTE) progress.delete(k);
+    };
     running ??= runScope({ action: opts.force || opts.projectId ? "Check now" : "Scheduled pass", label: opts.projectId ? "Rank checks for one client" : opts.force ? "Rank checks, forced" : "Scheduled rank checks", client: opts.projectId || undefined, source: "schedule" }, () => runOnce(opts)).finally(() => {
       running = null;
+      finish();
     });
     return running;
   }
@@ -924,6 +998,10 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
   return {
     run,
     resumeLists,
+    /** Is a pass running now, and this client's Google checks in it (or in the last 10 minutes): total, posted, answered, failed, done. */
+    progress(client) {
+      return { running: !!running, ...(progress.get(client) ?? {}) };
+    },
     /** What is due now, without spending: the counts and the cost. */
     async preview({ projectId = null, force = false } = {}) {
       const snap = await vault.read(["project", "trackedKeyword"]);
@@ -1036,10 +1114,11 @@ export function dataforseoMapsLive(env = process.env) {
 
 /** DataForSEO's SERP call as the scheduler uses it (the standard queue: the cheaper one). The login is read at call time, so a key saved in the app works without a restart. */
 export function dataforseoSerp(env = process.env) {
-  const fn = async (items) => {
+  /** hooks: onPosted(tasks) when the batch is posted (write the task ids down), onItem(result) as each answer arrives. */
+  const fn = async (items, hooks = {}) => {
     if (!env.DATAFORSEO_LOGIN || !env.DATAFORSEO_PASSWORD) throw new Error("no DataForSEO key on this server");
     const { serpCheck } = await import("../companion/providers/dataforseo.mjs");
-    return serpCheck(items, { login: env.DATAFORSEO_LOGIN, password: env.DATAFORSEO_PASSWORD, mode: "standard", locationBook: await locationBookFor(env) });
+    return serpCheck(items, { login: env.DATAFORSEO_LOGIN, password: env.DATAFORSEO_PASSWORD, mode: "standard", locationBook: await locationBookFor(env), onPosted: hooks.onPosted, onItem: hooks.onItem });
   };
   fn.available = () => !!(env.DATAFORSEO_LOGIN && env.DATAFORSEO_PASSWORD);
   /** Free: read posted tasks again by id (a check that timed out after it was paid for). */

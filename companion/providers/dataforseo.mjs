@@ -210,10 +210,19 @@ async function liveBatch(batch, auth, payloadFn, resultBuilder, signal, family =
   });
 }
 
-async function standardBatch(batch, auth, payloadFn, resultBuilder, signal, family = "organic") {
+async function standardBatch(batch, auth, payloadFn, resultBuilder, signal, family = "organic", hooks = {}) {
   const body = batch.map(payloadFn);
   const json = await dfsRequest(`/v3/serp/google/${family}/task_post`, "POST", auth, body, signal);
   const tasks = Array.isArray(json.tasks) ? json.tasks : [];
+  // Paid the moment it is posted: the caller writes each task id down NOW, so a dropped connection, a timeout or a restart while
+  // waiting never loses an answer it paid for (it is read later, free, by id).
+  if (hooks.onPosted) {
+    try {
+      await hooks.onPosted(batch.map((it, i) => ({ id: it.id, taskId: tasks[i]?.id ?? null })).filter((x) => x.taskId));
+    } catch {
+      /* writing it down failed: the answers still come back below */
+    }
+  }
   const deadline = Date.now() + BATCH_DEADLINE_MS;
   const out = [];
   let waited = false;
@@ -235,6 +244,14 @@ async function standardBatch(batch, auth, payloadFn, resultBuilder, signal, fami
     } catch (e) {
       out.push({ ...resultBuilder(it, undefined, e?.message || e), taskId: id });
     }
+    // Each answer as it arrives (not at the end of the batch of 100): the caller stores it and shows progress.
+    if (hooks.onItem) {
+      try {
+        await hooks.onItem(out[out.length - 1]);
+      } catch {
+        /* the caller's trouble: the result is still returned */
+      }
+    }
     waited = true;
   }
   return out;
@@ -243,7 +260,7 @@ async function standardBatch(batch, auth, payloadFn, resultBuilder, signal, fami
 /** `onResult`, if given, fires as each BATCH finishes (not at the very end) —
  *  callers use it to stream progress (job.done/job.results) incrementally
  *  across a large multi-batch run, matching the pre-refactor timing exactly. */
-async function runBatched(items, auth, mode, payloadFn, resultBuilder, onErrorResult, onResult, signal, family = "organic") {
+async function runBatched(items, auth, mode, payloadFn, resultBuilder, onErrorResult, onResult, signal, family = "organic", hooks = {}) {
   const results = [];
   for (let i = 0; i < items.length; i += 100) {
     // Between batches is where a cancel stops the spending: each batch is one
@@ -255,7 +272,7 @@ async function runBatched(items, auth, mode, payloadFn, resultBuilder, onErrorRe
       batchResults =
         mode === "live"
           ? await liveBatch(batch, auth, payloadFn, resultBuilder, signal, family)
-          : await standardBatch(batch, auth, payloadFn, resultBuilder, signal, family);
+          : await standardBatch(batch, auth, payloadFn, resultBuilder, signal, family, hooks);
     } catch (e) {
       // A batch-level failure (auth, network) is reported per item so the job
       // still returns a complete result set rather than aborting outright.
@@ -589,7 +606,7 @@ function buildSerpResult(item, items, error, proof) {
  * @param {(r:object)=>void} [onResult] called as each result is produced
  */
 export async function serpCheck(items, opts = {}, onResult) {
-  const { login, password, mode = "standard", language = DEFAULT_LANGUAGE, signal, locationBook } = opts;
+  const { login, password, mode = "standard", language = DEFAULT_LANGUAGE, signal, locationBook, onPosted, onItem } = opts;
   if (!login || !password) {
     throw new Error("DataForSEO requires login and password.");
   }
@@ -597,7 +614,7 @@ export async function serpCheck(items, opts = {}, onResult) {
   // A place with no coordinate asks by its numeric code (the free list), not by a typed name.
   if (locationBook) await locationBook.resolveItems(items);
   const payloadFn = (it) => serpTaskPayload(it, language);
-  return runBatched(items, auth, mode, payloadFn, buildSerpResult, (it, e) => serpErrResult(it, e), onResult, signal);
+  return runBatched(items, auth, mode, payloadFn, buildSerpResult, (it, e) => serpErrResult(it, e), onResult, signal, "organic", { onPosted, onItem });
 }
 
 

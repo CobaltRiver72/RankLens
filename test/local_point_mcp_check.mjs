@@ -121,7 +121,7 @@ async function main() {
   await browserLogin();
   const seeded = await browserPut(DATA(P));
   assert.equal(seeded.status, 200, JSON.stringify(seeded.body));
-  await market("POST", `run?client=${P.id}`); // copies the hand-made checks into the market store
+  await market("POST", `run?client=${P.id}&wait=1`); // copies the hand-made checks into the market store (wait=1: in full)
   await connectMcp();
   const tools = (await client.listTools()).tools.map((t) => t.name);
   for (const t of ["set_home_point", "set_keyword_check_from"]) assert.ok(tools.includes(t), t);

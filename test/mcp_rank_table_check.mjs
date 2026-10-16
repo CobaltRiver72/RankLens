@@ -97,7 +97,7 @@ try {
   assert.equal(put.status, 200, JSON.stringify(put.body));
   const sync = await srv.app("POST", "/api/companion/v1/clients/sync", { clients: [{ clientId: "rank-test", projectId: P.id, name: P.name, domain: "rank-test.invalid", gscProperty: P.gscProperty }] });
   assert.equal(sync.status, 200, JSON.stringify(sync.body));
-  const run = await srv.app("POST", `/api/market/run?client=${P.id}`);
+  const run = await srv.app("POST", `/api/market/run?client=${P.id}&wait=1`); // wait=1: the run answered in full (the app starts it in the background)
   assert.equal(run.status, 200, JSON.stringify(run.body));
   assert.equal(run.body.run.mirrored, 3, "the three hand-made checks are in the market store");
   const checksBefore = (await srv.app("GET", `/api/market/history?client=${P.id}&keyword=ceramic%20coating%20naples&days=30`)).body.checks.length;

@@ -124,7 +124,7 @@ async function main() {
   assert.equal(seeded.status, 200, JSON.stringify(seeded.body));
 
   // A run copies the hand-made checks into the store; with no DataForSEO key it spends nothing and says so.
-  const run = await market("POST", `run?client=${P.id}`);
+  const run = await market("POST", `run?client=${P.id}&wait=1`); // wait=1: the run answered in full (the app starts it in the background)
   assert.equal(run.status, 200, JSON.stringify(run.body));
   assert.equal(run.body.run.mirrored, 4, "the three Google checks and the map pack check");
   assert.equal(run.body.run.due, 0, "the schedule is off: nothing is due");
@@ -214,7 +214,7 @@ async function main() {
   assert.equal(now2.keywords.find((k) => k.keyword === "ppf naples").everyDays, 7);
   assert.ok(now2.keywords.find((k) => k.keyword === "no location").cannotCheck);
   assert.equal(now2.dueNow.keywords, 1, "the daily one is due (checked 2 days ago); the weekly one is not yet");
-  const stillNoKey = await market("POST", `run?client=${P.id}`);
+  const stillNoKey = await market("POST", `run?client=${P.id}&wait=1`);
   assert.equal(stillNoKey.body.run.stopped, "no DataForSEO key on this server", "nothing spends without a key");
   // The map pack's top 10: its own switch, off until turned on, the cost first, confirm to spend.
   assert.ok(tools.includes("set_maps_schedule"));
@@ -226,7 +226,7 @@ async function main() {
   await call("set_maps_schedule", { project: P.id, on: true, confirm: true });
   assert.deepEqual((await vaultTable("project"))[0].mapsSchedule, { on: true, depth: 100 });
   assert.equal((await call("rank_schedule", { project: P.id })).mapsSchedule.on, true);
-  const mapsOnNoKey = await market("POST", `run?client=${P.id}&force=1`);
+  const mapsOnNoKey = await market("POST", `run?client=${P.id}&force=1&wait=1`);
   assert.equal(mapsOnNoKey.body.run.stopped, "no DataForSEO key on this server", "map checks never spend without a key either");
   const offDry = await call("set_maps_schedule", { project: P.id, on: false, dryRun: true });
   assert.equal(offDry.wrote, false);
