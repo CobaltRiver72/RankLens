@@ -1,6 +1,7 @@
 import * as React from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { useLiveQuery } from "dexie-react-hooks";
+import { itemNoteOf, saveItemNote } from "@/lib/notes/itemNote";
 import { ListChecks, Download } from "lucide-react";
 import { db, type GamePlanItem, type GamePlanPriority, type GamePlanStatus } from "@/lib/db";
 import { updateGamePlanItem, removeGamePlanItem, PRIORITIES, STATUSES } from "@/lib/gameplan";
@@ -75,7 +76,7 @@ function DraftInput({
 }
 
 /** What the plan row is about, and under it whether it is a keyword or a page. Done rows are dimmed. */
-function ItemCell({ item }: { item: GamePlanItem }) {
+function ItemCell({ item, note }: { item: GamePlanItem; note?: string }) {
   return (
     <div className="min-w-0 leading-tight">
       <div className="flex min-w-0 items-center gap-1.5">
@@ -84,7 +85,10 @@ function ItemCell({ item }: { item: GamePlanItem }) {
         </span>
         <ClaudeBadge row={item} />
       </div>
-      <div className="truncate text-[11px] text-muted-foreground">{item.kind === "page" ? "Page" : "Keyword"}</div>
+      <div className="truncate text-[11px] text-muted-foreground" title={note || undefined}>
+        {item.kind === "page" ? "Page" : "Keyword"}
+        {note ? ` · ${note}` : ""}
+      </div>
     </div>
   );
 }
@@ -164,6 +168,9 @@ export function GamePlan() {
    * not exist and lose the edit silently.
    */
   const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
+  // Each item's note is the keyword's ONE note (src/lib/notes/itemNote.ts): the one the Search Console drawer and the SERP Tracker sheet show.
+  const tagNotes = useLiveQuery(async () => (projectId ? new Map((await db.tag.where("projectId").equals(projectId).toArray()).map((t) => [`${t.kind}|${t.value}`, t] as const)) : new Map()), [projectId]);
+  const noteOf = React.useCallback((i: GamePlanItem) => itemNoteOf(tagNotes?.get(`${i.kind}|${i.value}`), [i]), [tagNotes]);
   const citations = useCitationActions(projectId);
   const library = useSourceLibrary();
   const gapRows = useSourceGap(projectId);
@@ -204,7 +211,7 @@ export function GamePlan() {
         { key: "targetPosition", label: "Target position", value: (i) => i.targetPosition ?? "" },
         { key: "priority", label: "Priority", value: (i) => i.priority },
         { key: "status", label: "Status", value: (i) => i.status },
-        { key: "notes", label: "Notes", value: (i) => i.notes ?? "" },
+        { key: "notes", label: "Notes", value: (i) => noteOf(i) },
       ],
       sorted,
     );
@@ -240,7 +247,7 @@ export function GamePlan() {
         header: "Keyword or page",
         size: COL_W.primary,
         accessorFn: (i) => i.value,
-        cell: ({ row }) => <ItemCell item={row.original} />,
+        cell: ({ row }) => <ItemCell item={row.original} note={noteOf(row.original)} />,
         meta: { label: "Keyword or page" } satisfies ColumnMetaRL,
       },
       {
@@ -268,7 +275,7 @@ export function GamePlan() {
         meta: { label: "Target (position and page)" } satisfies ColumnMetaRL,
       },
     ],
-    [],
+    [noteOf],
   );
 
   const editing = editId ? allItems.find((i) => i.id === editId) ?? null : null;
@@ -353,7 +360,7 @@ export function GamePlan() {
                       data={sorted}
                       columns={columns}
                       getRowId={(i) => i.id}
-                      searchText={(i) => `${i.value} ${i.targetPage ?? ""} ${i.notes ?? ""}`}
+                      searchText={(i) => `${i.value} ${i.targetPage ?? ""} ${noteOf(i)}`}
                       onRowClick={(i) => setEditId(i.id)}
                       density="twoLine"
                       searchPlaceholder="Search the plan"
@@ -367,7 +374,7 @@ export function GamePlan() {
                 <PhoneCards<GamePlanItem>
                   rows={sorted}
                   getId={(i) => i.id}
-                  title={(i) => <ItemCell item={i} />}
+                  title={(i) => <ItemCell item={i} note={noteOf(i)} />}
                   stats={(i) => [
                     { label: "Priority", value: <PriorityMenu item={i} /> },
                     { label: "Status", value: <StatusSwitch item={i} /> },
@@ -439,10 +446,11 @@ export function GamePlan() {
                 </Field>
                 <Field label="Notes">
                   <DraftInput
-                    stored={editing.notes ?? ""}
+                    stored={noteOf(editing)}
                     placeholder="Title rewrite, internal links, content gap…"
                     onCommit={(v) => {
-                      void updateGamePlanItem(editing.id, { notes: v || undefined });
+                      // The keyword's one note: also shown in the Search Console drawer and the SERP Tracker sheet.
+                      void saveItemNote(editing.projectId, editing.kind, editing.value, v || undefined);
                       flashSaved();
                     }}
                   />

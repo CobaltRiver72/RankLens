@@ -272,6 +272,17 @@ export function registerWorkTools(server) {
 
   // --- Game Plan -----------------------------------------------------------------
 
+  /**
+   * A keyword's ONE note (src/lib/notes/itemNote.ts) is kept on its tag record too, so the Search Console drawer, the SERP Tracker sheet
+   * and the Game Plan all show what Claude wrote. The ops that set it (update the record, or create it with the app's id).
+   */
+  const noteOps = (t, projectId, kind, value, note) => {
+    const text = note && note.trim() ? note : undefined;
+    const cur = (t.tag || []).find((x) => x.projectId === projectId && x.kind === kind && x.value === value);
+    if (cur) return (cur.note ?? undefined) === text ? [] : [{ op: "put", table: "tag", row: { ...cur, note: text } }];
+    return text ? [{ op: "put", table: "tag", row: { id: [projectId, kind, value].join("|"), projectId, kind, value, tags: [], note: text } }] : [];
+  };
+  const tagNoteOf = (t, projectId, kind, value) => (t.tag || []).find((x) => x.projectId === projectId && x.kind === kind && x.value === value)?.note;
   const GP_STATUS = z.enum(["todo", "doing", "done"]);
   const showGp = (g) => ({
     id: g.id,
@@ -308,7 +319,7 @@ export function registerWorkTools(server) {
     guarded(async ({ project, dryRun, ...a }) => {
       const p = await resolveProject(project);
       const out = await writeTables(
-        ["gamePlanItem"],
+        ["gamePlanItem", "tag"],
         (t) => {
           const prior = (t.gamePlanItem || []).find(
             (g) => g.projectId === p.id && ((g.kind === a.kind && g.value === a.value) || (a.dedupeKey && g.dedupeKey === a.dedupeKey)),
@@ -325,7 +336,8 @@ export function registerWorkTools(server) {
             targetPosition: a.targetPosition ?? 3,
             priority: a.priority ?? "medium",
             status: "todo",
-            notes: a.notes,
+            // The keyword's note: the one given, else the one already written for it (in the Search Console drawer).
+            notes: a.notes ?? tagNoteOf(t, p.id, a.kind, a.value),
             createdBy: CLAUDE,
             updatedBy: CLAUDE,
             evidence: a.evidence,
@@ -333,7 +345,7 @@ export function registerWorkTools(server) {
             createdAt: now,
             updatedAt: now,
           };
-          return { ops: [{ op: "insert", table: "gamePlanItem", row }] };
+          return { ops: [{ op: "insert", table: "gamePlanItem", row }, ...(a.notes !== undefined ? noteOps(t, p.id, a.kind, a.value, a.notes) : [])] };
         },
         { dryRun },
       );
@@ -364,7 +376,7 @@ export function registerWorkTools(server) {
       const clean = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
       let verb = "update";
       const out = await writeTables(
-        ["gamePlanItem"],
+        ["gamePlanItem", "tag"],
         (t) => {
           const cur = (t.gamePlanItem || []).find((g) => g.id === id);
           if (!cur) throw new Error(`No Game Plan item with id ${id}.`);
@@ -373,7 +385,7 @@ export function registerWorkTools(server) {
           const archived = archive === true ? { archivedAt: cur.archivedAt ?? now } : archive === false ? { archivedAt: undefined } : {};
           if (archive === true) verb = cur.archivedAt ? "keep archived" : "archive";
           if (archive === false) verb = cur.archivedAt ? "restore" : "update";
-          return { ops: [{ op: "put", table: "gamePlanItem", row: { ...cur, ...clean, ...archived, updatedBy: CLAUDE, updatedAt: now } }] };
+          return { ops: [{ op: "put", table: "gamePlanItem", row: { ...cur, ...clean, ...archived, updatedBy: CLAUDE, updatedAt: now } }, ...(clean.notes !== undefined ? noteOps(t, cur.projectId, cur.kind, cur.value, clean.notes) : [])] };
         },
         { dryRun },
       );

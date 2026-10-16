@@ -35,6 +35,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Chip } from "@/components/ui/chip";
 import { Note } from "@/components/ui/note";
+import { saveItemNote, useItemNote } from "@/lib/notes/itemNote";
 import { Section } from "@/components/ui/section";
 import { StatCard } from "@/components/ui/stat-card";
 import { ConfirmCost } from "@/components/ui/confirm-cost";
@@ -145,10 +146,12 @@ export function DetailDrawer() {
   const [noteSaved, setNoteSaved] = React.useState(false);
   const savedTimer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   React.useEffect(() => () => clearTimeout(savedTimer.current), []);
+  // The one note of this keyword or page (src/lib/notes/itemNote.ts): the same note the Game Plan and the SERP Tracker sheet show.
+  const sharedNote = useItemNote(projectId, kind, value);
   const note = useDraft(
-    tagRec?.note ?? "",
+    sharedNote ?? tagRec?.note ?? "",
     (next) =>
-      void saveTags(() => ({ note: next })).then(() => {
+      void (projectId && value ? saveItemNote(projectId, kind, value, next) : Promise.resolve()).then(() => {
         setNoteSaved(true);
         clearTimeout(savedTimer.current);
         savedTimer.current = setTimeout(() => setNoteSaved(false), 2000);

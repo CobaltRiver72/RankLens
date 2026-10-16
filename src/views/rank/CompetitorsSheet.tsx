@@ -53,6 +53,7 @@ import { useCompetitorMap } from "@/lib/market/useCompetitorMap";
 import { CompetitorChips } from "@/views/market/Chips";
 import { RecommendedForKeyword } from "@/views/rank/RecommendedForKeyword";
 import { KeywordDepth } from "@/views/rank/KeywordDepth";
+import { ItemNoteField } from "@/components/ItemNoteField";
 import { useAppState } from "@/store/appState";
 
 /** One titled part of the keyword's panel: the shared section title, with the sheet's side padding and a rule between parts. */
@@ -293,6 +294,9 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, 
                 <p className="mt-1.5 text-xs text-muted-foreground">
                   The two lines answer different questions. Search Console's number is an average over every search that showed this keyword's page. A SERP check is where the client stood in one search, at one place, on one device.
                 </p>
+              </SheetPart>
+              <SheetPart title="Note">
+                <ItemNoteField projectId={project.id} kind="keyword" value={keyword.query} />
               </SheetPart>
               <SheetPart title="Location">
                 <KeywordLocationEditor project={project} keyword={keyword} autoFocus={open && focus === "location"} />

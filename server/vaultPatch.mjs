@@ -44,6 +44,8 @@ export const PRIMARY_KEY = new Map([
   ["workItem", "id"],
   ["playbook", "id"],
   ["gamePlanItem", "id"],
+  // a keyword's or page's tags and its one note (src/lib/notes/itemNote.ts), kept in step by the MCP's Game Plan tools
+  ["tag", "id"],
   ["annotation", "id"],
   ["trackedKeyword", "id"],
   ["linkVendor", "id"],
@@ -79,7 +81,7 @@ export const PRIMARY_KEY = new Map([
 export const PATCHABLE_TABLES = new Set(PRIMARY_KEY.keys());
 
 /** Tables whose rows belong to a client through `projectId`, so a deleted client's tombstone covers them. */
-const PROJECT_SCOPED = new Set(["workItem", "gamePlanItem", "annotation", "trackedKeyword", "issue", "linkPlanItem", "linkBudget", "serpCheck", "placementKit", "placementVersion", "authorProfile", "prRelease", "syndication", "lmDecision", "linkVerdict", "linkAction", "sitePage", "servicePage", "profileEntry", "intakeAnswer"]);
+const PROJECT_SCOPED = new Set(["workItem", "gamePlanItem", "tag", "annotation", "trackedKeyword", "issue", "linkPlanItem", "linkBudget", "serpCheck", "placementKit", "placementVersion", "authorProfile", "prRelease", "syndication", "lmDecision", "linkVerdict", "linkAction", "sitePage", "servicePage", "profileEntry", "intakeAnswer"]);
 
 const NAME_RE = /^[A-Za-z][A-Za-z0-9]{0,63}$/;
 export const isTableName = (s) => typeof s === "string" && NAME_RE.test(s);

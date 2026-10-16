@@ -35,6 +35,8 @@ export const KEY_PATH = {
   workItem: "id",
   playbook: "id",
   gamePlanItem: "id",
+  // A keyword's or page's tags and its ONE note (src/lib/notes/itemNote.ts): the Game Plan tools keep its note.
+  tag: "id",
   annotation: "id",
   trackedKeyword: "id",
   linkVendor: "id",

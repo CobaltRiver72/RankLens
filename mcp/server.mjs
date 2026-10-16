@@ -410,7 +410,9 @@ server.registerTool(
     // Read the table itself, not the whole-vault copy: that copy is cached for
     // minutes, so an item archived or added a moment ago (by update_game_plan_item,
     // or in the app) still showed its old state.
-    const { tables } = await readTables(["gamePlanItem"]).catch(() => ({ tables: null }));
+    const { tables } = await readTables(["gamePlanItem", "tag"]).catch(() => ({ tables: null }));
+    // A keyword's ONE note (src/lib/notes/itemNote.ts): written in the Search Console drawer it lives on the tag record; shown here too.
+    const tagNote = new Map((tables?.tag || []).filter((t) => t.projectId === p.project.id && t.note).map((t) => [`${t.kind}|${t.value}`, t.note]));
     const items = tables ? (tables.gamePlanItem || []).filter((g) => g.projectId === p.project.id) : (p.gamePlan ?? []);
     const archived = items.filter((g) => g.archivedAt).length;
     return json({
@@ -424,7 +426,7 @@ server.registerTool(
         targetPosition: g.targetPosition ?? null,
         priority: g.priority,
         status: g.status,
-        notes: g.notes ?? null,
+        notes: (tagNote.get(`${g.kind}|${g.value}`) || g.notes) ?? null,
         ...(g.archivedAt ? { archived: true } : {}),
       })),
     });
