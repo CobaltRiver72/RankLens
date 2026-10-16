@@ -178,8 +178,19 @@ export function TrackingSetup({ projectId, onChanged }: { projectId: string; onC
   }, [keywords, project]);
   const labelOf = React.useCallback((key: string) => gridRows.find((r) => r.key === key)?.label ?? key, [gridRows]);
 
+  // Which tracked keywords the schedule checks: ticked ones follow it, an unticked one is paused (its own cadence Off). "Tick all", then
+  // Save, starts them all; a keyword with a cadence of its own keeps it when ticked.
+  const savedOff = React.useMemo(() => new Set(keywords.filter((k) => k.schedule?.cadence === "off").map((k) => k.id)), [keywords]);
+  const [offDraft, setOffDraft] = React.useState<Set<string> | null>(null);
+  const off = offDraft ?? savedOff;
+  const kwChanged = keywords.filter((k) => off.has(k.id) !== savedOff.has(k.id));
+  const keywordsAfter: TrackedKeyword[] = React.useMemo(
+    () => keywords.map((k) => (off.has(k.id) ? { ...k, schedule: { cadence: "off" as RankCadence } } : k.schedule?.cadence === "off" ? { ...k, schedule: undefined } : k)),
+    [keywords, off],
+  );
+
   const applied = project && d && saved ? applyDraft(project, d, saved, labelOf) : null;
-  const dirty = !!applied && Object.keys(applied.patch).length > 0;
+  const dirty = !!applied && (Object.keys(applied.patch).length > 0 || kwChanged.length > 0);
   React.useEffect(() => {
     if (!dirty) return;
     return registerNavGuard(() => window.confirm("You have unsaved tracking settings. Leave without saving?"));
@@ -193,8 +204,8 @@ export function TrackingSetup({ projectId, onChanged }: { projectId: string; onC
     setError(null);
   };
   const after: Setup = { ...project, ...applied.patch };
-  const change = trackingCostChange(project, after, keywords);
-  const lines = trackingMonthlyCost(after, keywords).lines;
+  const change = trackingCostChange(project, after, keywords, keywordsAfter);
+  const lines = trackingMonthlyCost(after, keywordsAfter).lines;
   const ready = keywords.filter((k) => !unschedulable(k)).length;
   const missing = keywords.length - ready;
   const googleOn = d.cadence !== "off";
@@ -214,8 +225,12 @@ export function TrackingSetup({ projectId, onChanged }: { projectId: string; onC
     setBusy(true);
     setError(null);
     try {
-      await db.project.update(project.id, { ...applied.patch, updatedAt: Date.now() });
+      const now = Date.now();
+      if (Object.keys(applied.patch).length) await db.project.update(project.id, { ...applied.patch, updatedAt: now });
+      // Ticked: follows the schedule (a paused one goes back to the client's cadence); unticked: paused.
+      for (const k of kwChanged) await db.trackedKeyword.update(k.id, { schedule: off.has(k.id) ? { cadence: "off" } : undefined, updatedAt: now });
       setDraft(null);
+      setOffDraft(null);
       setNote("Saved. The server picks it up within a few minutes.");
       setTick((n) => n + 1);
       onChanged?.();
@@ -289,6 +304,16 @@ export function TrackingSetup({ projectId, onChanged }: { projectId: string; onC
             <InfoNote id="info-google">A real Google search for each keyword from its city (or the shop's pin), reading the top {d.depth} results: where the client stood at that moment. {money(serpCheckCost(d.depth))} a keyword a check.</InfoNote>
           </div>
         </div>
+        <KeywordTicks
+          keywords={keywords}
+          off={off}
+          disabled={!googleOn}
+          onChange={(next) => {
+            setOffDraft(next);
+            setNote(null);
+            setError(null);
+          }}
+        />
         <p className="text-xs text-muted-foreground">{plural(ready, "keyword")} ready.</p>
         {missing > 0 && <Note tone="warning">{plural(missing, "keyword")} missing a location, so every automatic check skips {missing === 1 ? "it" : "them"}. Set it in the keyword's panel.</Note>}
         {applied.invalid && <Note tone="bad">{applied.invalid}</Note>}
@@ -541,6 +566,60 @@ export function TrackingSetup({ projectId, onChanged }: { projectId: string; onC
         )}
         <p className="basis-full text-xs text-muted-foreground">Every check also stays inside the server's daily DataForSEO limit.</p>
       </div>
+    </div>
+  );
+}
+
+/**
+ * Which tracked keywords the schedule checks: a tick each, "Tick all" / "None". Ticked ones follow the schedule (or their own cadence);
+ * an unticked one is paused (kept tracked, its history kept, not checked). Saved with the rest of the form, cost before → after shown.
+ */
+function KeywordTicks({ keywords, off, disabled, onChange }: { keywords: readonly TrackedKeyword[]; off: ReadonlySet<string>; disabled?: boolean; onChange: (next: Set<string>) => void }) {
+  const [open, setOpen] = React.useState(false);
+  const on = keywords.filter((k) => !off.has(k.id)).length;
+  if (!keywords.length) return null;
+  return (
+    <div className="space-y-2 rounded-lg border p-3">
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <span>
+          <span className="font-medium">{on}</span> of {keywords.length} tracked keywords checked on this schedule
+        </span>
+        <Button type="button" size="xs" variant="outline" disabled={disabled || on === keywords.length} onClick={() => onChange(new Set())}>
+          Tick all
+        </Button>
+        <Button type="button" size="xs" variant="ghost" disabled={disabled || on === 0} onClick={() => onChange(new Set(keywords.map((k) => k.id)))}>
+          None
+        </Button>
+        <Button type="button" size="xs" variant="link" className="h-auto p-0" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+          {open ? "Hide the list" : "Pick keywords"}
+        </Button>
+      </div>
+      {open && (
+        <ul className="grid gap-x-4 gap-y-1 sm:grid-cols-2">
+          {keywords.map((k) => (
+            <li key={k.id} className="min-w-0">
+              <CheckRow
+                checked={!off.has(k.id)}
+                disabled={disabled}
+                onChange={(v) => {
+                  const next = new Set(off);
+                  if (v) next.delete(k.id);
+                  else next.add(k.id);
+                  onChange(next);
+                }}
+                label={
+                  <span className="truncate">
+                    {k.query}
+                    {k.tier === "money" ? <span className="text-xs text-muted-foreground"> · money</span> : null}
+                    {k.schedule && k.schedule.cadence !== "off" ? <span className="text-xs text-muted-foreground"> · {CADENCE_LABEL[k.schedule.cadence].toLowerCase()}</span> : null}
+                  </span>
+                }
+              />
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="text-xs text-muted-foreground">An unticked keyword stays tracked and keeps its history; it just isn't checked until you tick it. Save to apply.</p>
     </div>
   );
 }

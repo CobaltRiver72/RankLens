@@ -67,9 +67,11 @@ export function trackingCostChange(
   before: TrackingSetup,
   after: TrackingSetup,
   keywords: readonly TrackingKeyword[],
+  /** The keywords as the change leaves them (some paused or started), when that differs from `keywords`. */
+  keywordsAfter: readonly TrackingKeyword[] = keywords,
 ): { before: number; after: number; delta: number; raised: { line: TrackingLine; before: number; after: number }[] } {
   const b = trackingMonthlyCost(before, keywords);
-  const a = trackingMonthlyCost(after, keywords);
+  const a = trackingMonthlyCost(after, keywordsAfter);
   const raised = TRACKING_LINES.filter((l) => a.lines[l] > b.lines[l] + 1e-9).map((line) => ({ line, before: b.lines[line], after: a.lines[line] }));
   return { before: b.usd, after: a.usd, delta: +(a.usd - b.usd).toFixed(4), raised };
 }

@@ -45,6 +45,9 @@ export async function trackKeyword(
   projectId: string,
   query: string,
   patch: Partial<Pick<TrackedKeyword, "tier" | "pageUrl" | "location">> = {},
+  /** false: on the roster (its tier, page, location) but NOT tracked: tracking is the owner's switch (the Tracked button). A keyword
+   *  already tracked stays tracked. */
+  o: { track?: boolean } = {},
 ): Promise<void> {
   const key = rosterKey(query);
   if (!key) return;
@@ -57,10 +60,11 @@ export async function trackKeyword(
     const location = patch.location ?? rows.find((r) => r.location)?.location ?? fallback;
     const addedAt = rows.length > 0 ? Math.min(...rows.map((r) => r.addedAt)) : Date.now();
     const cur = rows.find((r) => r.id === id);
+    const status: TrackedKeyword["status"] = o.track === false ? (rows.some((r) => r.status === "active") ? "active" : "retired") : "active";
     const next: TrackedKeyword[] = rows
       .filter((r) => r.id !== id)
-      .map((r) => ({ ...r, status: "active" as const, tier, pageUrl, ...(location ? { location } : {}) }));
-    next.push({ ...cur, id, projectId, query: key, addedAt, status: "active", tier, pageUrl, ...(location ? { location } : {}) });
+      .map((r) => ({ ...r, status, tier, pageUrl, ...(location ? { location } : {}) }));
+    next.push({ ...cur, id, projectId, query: key, addedAt, status, tier, pageUrl, ...(location ? { location } : {}) });
     await db.trackedKeyword.bulkPut(next);
   });
 }
@@ -80,5 +84,6 @@ export async function setKeywordTier(
 ): Promise<void> {
   const rows = await rowsFor(projectId, rosterKey(query));
   if (rows.length > 0) await db.trackedKeyword.bulkPut(rows.map((r) => ({ ...r, tier })));
-  else await trackKeyword(projectId, query, { tier });
+  // Marking a keyword money only labels it: it goes on the roster untracked; the Tracked button is the owner's switch.
+  else await trackKeyword(projectId, query, { tier }, { track: false });
 }

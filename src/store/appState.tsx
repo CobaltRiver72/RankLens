@@ -49,6 +49,11 @@ export interface NavPayload {
   search?: string;
   focusValue?: string; // open this row's detail drawer on arrival
   month?: string; // yyyy-mm — the month to open on (Campaigns, Link Plan)
+  /** SERP Explorer → Check now with exactly these tracked keywords ticked (SERP Tracker's "Re-check Google deeper"), at this depth. */
+  checkKeywordIds?: string[];
+  checkDepth?: number;
+  /** The screen tab to open on (set with the view, so the screen's own "first tab" never races it). */
+  tab?: string;
 }
 
 interface AppStateContextValue {
@@ -389,7 +394,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     if (navGuardRef.current && navGuardRef.current() === false) return false;
     navRef.current = payload ?? null;
     stepPayload.current = replayable(payload);
-    if (next !== viewRef.current) setScreenTabState(null);
+    if (next !== viewRef.current || payload?.tab) setScreenTabState(payload?.tab ?? null);
     setViewState(next);
     forceNav((n) => n + 1);
     return true;

@@ -11,7 +11,7 @@ import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { seedBrands, allBrands, addBrand, brandId, BRAND_CATEGORY_LABEL, type Brand, type BrandCategory } from "@/lib/schema/brands";
 import { createServicesFromPages } from "@/lib/client/services";
-import { Loader2, Sparkles } from "lucide-react";
+import { Loader2, Sparkles, Check } from "lucide-react";
 import { parsePrice, describePrice, priceProblem, currencyForCountry } from "@/lib/schema/price";
 import { safeHref } from "@/lib/safeHref";
 import { PAGE_KIND_LABEL, type PageKind } from "@/lib/schema/pageKinds";
@@ -400,12 +400,14 @@ function KeywordField({
                   size="xs"
                   variant={isMoney ? "secondary" : "outline"}
                   aria-pressed={isMoney}
-                  title={isMoney ? "Money keyword. Click to unmark it." : "Mark as a money keyword (one that brings leads)"}
+                  title={isMoney ? "Money keyword. Click to unmark it." : "Mark as a money keyword (one that brings leads). It does not start tracking."}
                   onClick={() => {
+                    // Only a label: it never starts tracking (the Tracked button does).
                     if (isMoney) void setKeywordTier(projectId, k, undefined);
-                    else void trackKeyword(projectId, k, { tier: "money", pageUrl });
+                    else void trackKeyword(projectId, k, { tier: "money", pageUrl }, { track: false });
                   }}
                 >
+                  {isMoney && <Check aria-hidden />}
                   Money
                 </Button>
                 <Button
@@ -419,7 +421,8 @@ function KeywordField({
                     else void trackKeyword(projectId, k, { pageUrl });
                   }}
                 >
-                  Tracked
+                  {isTracked && <Check aria-hidden />}
+                  {isTracked ? "Tracked" : "Track"}
                 </Button>
                 <Button
                   type="button"

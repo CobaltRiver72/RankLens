@@ -54,9 +54,13 @@ export function SerpTracker() {
   const [sheetOpen, setSheetOpen] = React.useState(false);
   const [search, setSearch] = React.useState("");
   // A link from the Market page names the search to look at: it opens with that search typed in.
+  // SERP Tracker's "Re-check Google deeper": Check now opens with exactly those keywords ticked, at the deeper depth.
+  const [preselect, setPreselect] = React.useState<{ ids: string[]; depth?: number } | null>(null);
   React.useEffect(() => {
     const p = consumeNavPayload();
     if (p?.search) setSearch(p.search);
+    if (p?.checkKeywordIds?.length) setPreselect({ ids: p.checkKeywordIds, depth: p.checkDepth });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [consumeNavPayload]);
   // Every check as one flat list (the table below), for export and sorting: off by default.
   const [flat, setFlat] = React.useState<"lines" | "every">("lines");
@@ -256,7 +260,7 @@ export function SerpTracker() {
         </section>
       )}
 
-      {tab === "check" && <CheckNow key={projectId} projectId={projectId} projectDomain={projectDomain} identity={identity} defaults={defaults} onRan={() => void refreshBalance()} />}
+      {tab === "check" && <CheckNow key={`${projectId}|${preselect?.ids.join(",") ?? ""}`} projectId={projectId} projectDomain={projectDomain} identity={identity} defaults={defaults} preselect={preselect} onRan={() => void refreshBalance()} />}
 
       {tab === "linkmap" && <LinkmapChecks projectId={projectId} defaultPlace={defaults.local} />}
 

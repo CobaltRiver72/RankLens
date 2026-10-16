@@ -223,9 +223,10 @@ export function registerServicesTools(server) {
           if (core !== undefined) set("core", core ? true : undefined);
           if (mainKeyword !== undefined) {
             if (mainKeyword) {
-              const tracked = (t.trackedKeyword || []).filter((k) => k.projectId === p.id && k.status !== "retired");
+              // Any keyword on the roster, tracked or not: tracking is the owner's switch, a main keyword is a choice about the page.
+              const tracked = (t.trackedKeyword || []).filter((k) => k.projectId === p.id);
               const hit = tracked.find((k) => k.query.trim().toLowerCase() === mainKeyword.trim().toLowerCase());
-              if (!hit) throw new Error(`"${mainKeyword}" is not one of ${p.name}'s tracked keywords. Track it first (add_tracked_keyword), or pick one of: ${tracked.slice(0, 12).map((k) => k.query).join(", ") || "none"}.`);
+              if (!hit) throw new Error(`"${mainKeyword}" is not on ${p.name}'s keyword roster. Add it first (add_tracked_keyword with track: false), or pick one of: ${tracked.slice(0, 12).map((k) => k.query).join(", ") || "none"}.`);
               set("mainKeyword", hit.query);
             } else set("mainKeyword", undefined);
           }

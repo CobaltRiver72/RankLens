@@ -38,6 +38,7 @@ import { normalizeFinderSchedule } from "@/lib/rank/finderSchedule";
 import { gridSchedule } from "@/lib/grid/schedule";
 import { trackingMonthlyCost } from "@/lib/rank/trackingCost";
 import { mapsIdentity, mapsPositionRead, type MapsRead } from "@/lib/rank/mapsPosition";
+import { deeperDepth, findState } from "@/lib/rank/findState";
 import { matchDomainInItems } from "@/lib/serp/serpCheck";
 import type { SerpResultItem } from "@/lib/serp/types";
 import { MiniSpark } from "@/views/rank/columns";
@@ -181,6 +182,12 @@ function Position({ s }: { s: TrackedSummary | null }) {
 // The positions as found (null: not in the results read, or not checked). The sort keys below put those last with 999 / 1000, and
 // the CSV used to export those stand-ins as if they were positions; it now gets the real value, or a blank.
 const googlePos = (r: Row) => (r.g && r.own ? positionOf(r.g.items, r.own) ?? null : null);
+/** Where this keyword is not found (lib/rank/findState.ts): Google read N deep, Maps read 100. */
+const findOf = (r: Row) =>
+  findState({
+    google: r.g ? { position: googlePos(r), depth: r.g.depth } : null,
+    maps: r.mp ? { position: r.mp.position, depth: r.mp.depth } : null,
+  });
 const finderPos = (r: Row) =>
   r.f && (r.own || r.project)
     ? finderPositionOf(r.f.items, r.own ?? "", r.project?.business?.gmbName ? [r.project.business.gmbName] : [r.project?.name ?? ""], r.project ? confirmedHome(r.project)?.cid : null) ?? null
@@ -564,6 +571,14 @@ function KeywordCell({ r }: { r: Row }) {
         </span>
         <ClaudeBadge row={k} />
         {k.tier === "supporting" && <Chip variant="money">supporting</Chip>}
+        {(() => {
+          const f = findOf(r);
+          return f.label ? (
+            <Chip variant={f.notRanking ? "bad" : "warning"} title={f.googleDeeper ? "Google read only this deep: re-check it deeper (above the table)." : f.notRanking ? "Not in Google's top 100 or Google Maps' top 100." : undefined}>
+              {f.notRanking ? "not ranking" : f.label.replace(/^Not in /, "not in ")}
+            </Chip>
+          ) : null;
+        })()}
       </div>
       <div className="truncate text-xs text-muted-foreground" title={k.pageUrl}>
         {second && <span className="text-foreground/70">{second}</span>}
@@ -760,7 +775,14 @@ export function TrackedPanel({ projectId, onOpenSetup, onOpenCompare }: { projec
   }, [tracked, summaries, by, checks, project, volumes, finder, trends, maps, services]);
   const commonPlace = React.useMemo(() => mostCommon(rows.map((r) => r.place)), [rows]);
 
-  const shownRows = attentionOnly ? rows.filter((r) => attentionScore(r) > 0) : rows;
+  // Where keywords are not found: counts for the bar above the table, and "Show them" to list only those.
+  const finds = React.useMemo(() => new Map(rows.map((r) => [r.k.id, findOf(r)])), [rows]);
+  const deeperRows = rows.filter((r) => finds.get(r.k.id)?.googleDeeper);
+  const mapsMissingRows = rows.filter((r) => finds.get(r.k.id)?.mapsMissing && !finds.get(r.k.id)?.notRanking);
+  const notRankingRows = rows.filter((r) => finds.get(r.k.id)?.notRanking);
+  const [findOnly, setFindOnly] = React.useState<null | "deeper" | "maps" | "none">(null);
+  const byFind = findOnly === "deeper" ? deeperRows : findOnly === "maps" ? mapsMissingRows : findOnly === "none" ? notRankingRows : rows;
+  const shownRows = attentionOnly ? byFind.filter((r) => attentionScore(r) > 0) : byFind;
   shownIdsRef.current = shownRows.map((r) => r.k.id);
   const columns = React.useMemo(
     () => makeColumns(openLocation, openSheet, { ids: selected, toggle }),
@@ -893,6 +915,16 @@ export function TrackedPanel({ projectId, onOpenSetup, onOpenCompare }: { projec
         </Note>
       )}
       {note && <Note tone="good">{note}</Note>}
+      {(deeperRows.length > 0 || mapsMissingRows.length > 0 || notRankingRows.length > 0) && (
+        <NotFoundBar
+          deeper={deeperRows}
+          mapsMissing={mapsMissingRows.length}
+          notRanking={notRankingRows.length}
+          only={findOnly}
+          onOnly={setFindOnly}
+          onRecheck={(ids, depth) => setView("serp", { checkKeywordIds: ids, checkDepth: depth, tab: "check" })}
+        />
+      )}
       {setLocationOpen && project && picked.length > 0 && (
         <SetLocationPanel
           project={project}
@@ -994,5 +1026,40 @@ export function TrackedPanel({ projectId, onOpenSetup, onOpenCompare }: { projec
         />
       )}
     </section>
+  );
+}
+
+/**
+ * Where the tracked keywords are not found, in one line above the table: not in Google's top N (a deeper Google re-check can still
+ * find them: "Re-check Google deeper" opens SERP Explorer → Check now with exactly those ticked, price first), not in Maps' top 100
+ * (Maps checks always read 100: nothing deeper), and not ranking at all (Google and Maps top 100). "Show" lists only those.
+ */
+function NotFoundBar({ deeper, mapsMissing, notRanking, only, onOnly, onRecheck }: { deeper: readonly Row[]; mapsMissing: number; notRanking: number; only: null | "deeper" | "maps" | "none"; onOnly: (v: null | "deeper" | "maps" | "none") => void; onRecheck: (ids: string[], depth: number) => void }) {
+  const read = deeper.length ? Math.min(...deeper.map((r) => r.g?.depth ?? 20)) : 0;
+  const depth = deeperDepth(read);
+  const show = (v: "deeper" | "maps" | "none", n: number, label: string) =>
+    n > 0 ? (
+      <Button type="button" size="sm" variant={only === v ? "secondary" : "outline"} aria-pressed={only === v} onClick={() => onOnly(only === v ? null : v)}>
+        {label} ({n})
+      </Button>
+    ) : null;
+  return (
+    <Note
+      tone="warning"
+      actions={
+        <>
+          {show("deeper", deeper.length, `Not in Google's top ${read}`)}
+          {show("maps", mapsMissing, "Not in Maps' top 100")}
+          {show("none", notRanking, "Not ranking")}
+          {deeper.length > 0 && (
+            <Button type="button" size="sm" onClick={() => onRecheck(deeper.map((r) => r.k.id), depth)}>
+              Re-check Google deeper ({deeper.length}) · top {depth}
+            </Button>
+          )}
+        </>
+      }
+    >
+      Some keywords aren't found. Google can be read deeper; Maps checks already read the top 100. "Not ranking" means neither Google's nor Maps' top 100.
+    </Note>
   );
 }

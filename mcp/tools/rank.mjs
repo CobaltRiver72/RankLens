@@ -447,10 +447,16 @@ export function registerRankTools(server) {
     "add_tracked_keyword",
     {
       title: "Track a keyword",
-      description: "Add a keyword to a client's SERP Tracker roster (idempotent: an active one is returned as is; a retired one is reactivated). Without a location it is given the client's keyword location (Client → Location; the business address's city until one is saved), as the app does, so it is checked locally rather than skipped.",
-      inputSchema: { project: PROJECT, keyword: z.string().min(1).max(300), ...TRACK_FIELDS, dryRun: DRY_RUN },
+      description: "Add a keyword to a client's SERP Tracker roster (idempotent: an active one is returned as is; a retired one is reactivated). Without a location it is given the client's keyword location (Client → Location; the business address's city until one is saved), as the app does, so it is checked locally rather than skipped. track: false puts it on the roster WITHOUT tracking it (its tier, target page, priority, location, tags saved; status stays not tracked): use it when filing keywords on services or marking money keywords. Tracking is the owner's switch (Client → Services → Track), unless he asks you to track; a keyword he already tracks stays tracked.",
+      inputSchema: {
+        project: PROJECT,
+        keyword: z.string().min(1).max(300),
+        ...TRACK_FIELDS,
+        track: z.boolean().optional().describe("Default true. false: on the roster, not tracked (the owner switches tracking on)."),
+        dryRun: DRY_RUN,
+      },
     },
-    guarded(async ({ project, keyword, dryRun, ...rest }) => {
+    guarded(async ({ project, keyword, dryRun, track = true, ...rest }) => {
       const p = await resolveProject(project);
       const out = await writeTables(
         ["trackedKeyword", "project"],
@@ -458,18 +464,21 @@ export function registerRankTools(server) {
           const key = rosterKey(keyword);
           const prior = (t.trackedKeyword || []).find((k) => k.projectId === p.id && rosterKey(k.query) === key);
           const { now } = clock();
-          if (prior && prior.status === "active") return { ops: [{ op: "insert", table: "trackedKeyword", row: prior }] };
+          if (prior && prior.status === "active" && track) return { ops: [{ op: "insert", table: "trackedKeyword", row: prior }] };
+          // Not tracking: the keyword's facts are saved; an untracked one stays untracked, one the owner tracks stays tracked.
+          const status = track ? "active" : prior?.status === "active" ? "active" : "retired";
           // No location given and none on the old row: the client's keyword location (the app's trackKeyword does the same).
           const fallback = rest.location || prior?.location ? null : clientKeywordLocation((t.project || []).find((x) => x.id === p.id) ?? p)?.location;
           const row = prior
-            ? { ...prior, ...trackedPatch(rest), ...(fallback ? { location: fallback } : {}), status: "active", updatedAt: now, updatedBy: CLAUDE }
-            : { id: trackedKeywordId(p.id, key), projectId: p.id, query: key, addedAt: now, status: "active", ...trackedPatch(rest), ...(fallback ? { location: fallback } : {}), createdBy: CLAUDE, updatedBy: CLAUDE, updatedAt: now };
+            ? { ...prior, ...trackedPatch(rest), ...(fallback ? { location: fallback } : {}), status, updatedAt: now, updatedBy: CLAUDE }
+            : { id: trackedKeywordId(p.id, key), projectId: p.id, query: key, addedAt: now, status, ...trackedPatch(rest), ...(fallback ? { location: fallback } : {}), createdBy: CLAUDE, updatedBy: CLAUDE, updatedAt: now };
           return { ops: [{ op: "put", table: "trackedKeyword", row }] };
         },
         { dryRun },
       );
       const ch = out.changes[0];
-      return json({ project: projectRef(p), ...writeReport(ch.status === "exists" ? "Already tracked." : dryRun ? "Would start tracking it." : "Tracking.", out), keyword: showTracked(ch.after, false) });
+      const tracking = ch.after?.status === "active";
+      return json({ project: projectRef(p), ...writeReport(ch.status === "exists" ? "Already tracked." : dryRun ? (tracking ? "Would start tracking it." : "Would put it on the roster, not tracked (the owner switches tracking on).") : tracking ? "Tracking." : "On the roster, not tracked: the owner switches tracking on (Client → Services → Track).", out), keyword: showTracked(ch.after, false) });
     }),
   );
 

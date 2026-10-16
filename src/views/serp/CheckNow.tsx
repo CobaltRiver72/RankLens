@@ -293,7 +293,7 @@ function KeywordChecklist({ rows, selected, locked, onToggle, onAll, onNone }: {
 
 type Phase = "idle" | "confirm" | "running" | "done" | "error";
 
-export function CheckNow({ projectId, projectDomain, identity, defaults, onRan }: { projectId: string; projectDomain?: string; identity?: ListingIdentity; defaults: PlaceDefaults; onRan: () => void }) {
+export function CheckNow({ projectId, projectDomain, identity, defaults, preselect, onRan }: { projectId: string; projectDomain?: string; identity?: ListingIdentity; defaults: PlaceDefaults; /** Tick exactly these tracked keywords (and read this deep): SERP Tracker's "Re-check Google deeper". */ preselect?: { ids: string[]; depth?: number } | null; onRan: () => void }) {
   // ---- tracked keywords ----
   const tracked = useLiveQuery(() => db.trackedKeyword.where("projectId").equals(projectId).filter((k) => k.status === "active").toArray(), [projectId]);
   const checks = useLiveQuery(() => db.serpCheck.where("projectId").equals(projectId).toArray(), [projectId]);
@@ -318,6 +318,11 @@ export function CheckNow({ projectId, projectDomain, identity, defaults, onRan }
   React.useEffect(() => {
     if (!tracked || seeded.current === projectId) return;
     seeded.current = projectId;
+    if (preselect?.ids.length) {
+      setSelected(new Set(rows.filter((r) => preselect.ids.includes(r.k.id) && r.loc).map((r) => r.k.id)));
+      if (preselect.depth) setDepth(preselect.depth);
+      return;
+    }
     setSelected(new Set(rows.filter((r) => !r.last && r.loc).map((r) => r.k.id)));
   }, [tracked, rows, projectId]);
   const toggle = (id: string) =>

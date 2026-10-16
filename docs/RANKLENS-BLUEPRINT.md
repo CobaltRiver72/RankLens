@@ -3154,3 +3154,12 @@ Useful questions to start a Claude session with this blueprint:
 - **Learning a page:** "Using the blueprint, walk me through the SERP Tracker page for So Fresh So Clean: what to look at first, and what to do next."
 - **Doing the work:** "For So Fresh So Clean, use the MCP tools listed under Market to read the overview, then draft this week's moves into the Work Plan (dry run first)."
 - **Keeping it true:** "Check the blueprint's section for <page> against the code and docs/MCP-TOOLS.md, and list anything out of date."
+
+## Tracking is the owner's switch (2026-10-16)
+- Client → Services → target keywords: **Money** only labels a keyword; **Track** (✓ Tracked when on) is the only thing that starts
+  tracking. Claude files keywords with `add_tracked_keyword` and `track: false`; a service's main keyword may be any listed keyword.
+- SERP Tracker → Tracking setup → SERP rankings: **N of M tracked keywords checked on this schedule**, **Tick all** / **None** /
+  **Pick keywords**; an unticked keyword is paused (its own cadence Off, history kept). Saved with the form, cost before → after.
+- SERP Tracker table: a mark on each keyword not found ("not in Google's top 20", "not in Maps' top 100", **not ranking** = neither
+  Google's nor Maps' top 100), a bar with **Show** filters per kind, and **Re-check Google deeper (N) · top 50/100**, which opens SERP
+  Explorer → Check now with exactly those keywords ticked at that depth (price first). Maps checks always read the top 100.
