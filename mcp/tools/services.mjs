@@ -12,6 +12,28 @@ import { normalizeDomain, projectDomain } from "../../src/lib/projectDomain.ts";
 import { CLAUDE, clock, readTables, writeTables } from "../vaultWrite.mjs";
 import { DRY_RUN, EVIDENCE, PROJECT, forgetProjects, guarded, json, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
 import { BUSINESS, OWNER, cleanFacts, mergeFacts } from "./clients.mjs";
+import { gazetteerFor } from "../placesSource.mjs";
+import { otherCityKeywords } from "../../src/lib/local/keywordPlace.ts";
+import { LOCAL_MODIFIER_WORDS } from "../../src/lib/local/modifiers.ts";
+
+/**
+ * Keywords filed on a service that name a city other than the shop's own: a service page is also the home city's page, so those
+ * belong on that city's location page (2026-10-16). Read from the client's cities and the US Census gazetteer; never blocks a write.
+ */
+async function otherCityOnService(p, services, keywords) {
+  if (!keywords?.length) return [];
+  const state = (p.business?.addressRegion || "").toUpperCase();
+  const gazetteer = await gazetteerFor(state).catch(() => new Map());
+  const places = p.localPlaces?.length ? p.localPlaces : (p.cities || []).map((name) => ({ name, region: state }));
+  const words = new Set([...(p.serviceTerms || []), ...services.flatMap((s) => [s.name, ...(s.synonyms || [])])].flatMap((w) => String(w).toLowerCase().split(/\s+/)).filter(Boolean));
+  return otherCityKeywords(keywords, p.business?.addressLocality, {
+    curated: places.filter((c) => c.name).map((c) => ({ name: c.name, region: (c.region || state || "").toUpperCase() || undefined })),
+    gazetteer,
+    clientState: state || undefined,
+    serviceSynonymWords: words,
+    modifierWords: LOCAL_MODIFIER_WORDS,
+  });
+}
 
 const AGENCY = /shop[^\p{L}\p{N}]{0,3}positioner/iu;
 const noRules = (path, v) => {
@@ -126,7 +148,7 @@ export function registerServicesTools(server) {
     {
       title: "Add or change a service",
       description:
-        "Write (dryRun: true first). With serviceId it changes that service; without, it adds one by name (or finds the one that already has that name and changes it). Only the fields passed change; the lists (keywords, brands, tiers, synonyms) REPLACE the whole list, so read list_services first. name on an existing service renames it (the id stays). A name typed here counts as confirmed, as in the app; pass nameConfirmed: false to leave it unconfirmed. page must be a page of the client's own site. Tiers, prices and warranties are the client's words: never invent them. No delete here: removing a service is done in the app.",
+        "Write (dryRun: true first). With serviceId it changes that service; without, it adds one by name (or finds the one that already has that name and changes it). Only the fields passed change; the lists (keywords, brands, tiers, synonyms) REPLACE the whole list, so read list_services first. KEYWORDS ON A SERVICE: the service page is also the shop's HOME-CITY page, so its keywords are the service plain ('ceramic coating'), near me, and the service + the home city or its ZIP ('ceramic coating alpharetta', 'ceramic coating 30004'). A keyword naming ANOTHER city ('ceramic coating buford', '… suwanee ga', '… atlanta') does NOT go here: it belongs on that city's location page (add_tracked_keyword with track: false and targetPage: the location page; if the site has none, say so). The answer's otherCity list flags any such keyword passed here. Filing keywords never starts tracking. name on an existing service renames it (the id stays). A name typed here counts as confirmed, as in the app; pass nameConfirmed: false to leave it unconfirmed. page must be a page of the client's own site. Tiers, prices and warranties are the client's words: never invent them. No delete here: removing a service is done in the app.",
       inputSchema: {
         project: PROJECT,
         serviceId: z.string().optional().describe("The service to change (from list_services)."),
@@ -153,6 +175,10 @@ export function registerServicesTools(server) {
       if (!serviceId && !name) throw new Error("Pass name to add a service, or serviceId to change one.");
       if (page) hostOk(p, page);
       if (page && !canonicalUrlKey(page)) throw new Error(`"${page}" is not a page address.`);
+      // Another city's keyword filed on a service page: flagged (a service page is the home city's).
+      const elsewhere = keywords?.length
+        ? await otherCityOnService(p, ((await readTables(["servicePage"])).tables.servicePage || []).filter((s) => s.projectId === p.id), keywords).catch(() => [])
+        : [];
       let changes = [];
       let after;
       const out = await writeTables(
@@ -242,7 +268,16 @@ export function registerServicesTools(server) {
       );
       const warn = after?.__warnings;
       const say = !changes.length ? "Nothing to change: the service already says this." : dryRun ? `Would ${changes[0].field === "service" ? "add" : "change"} the service "${after.name}" (${changes.map((x) => x.field).join(", ")}).` : `${changes[0].field === "service" ? "Added" : "Changed"} the service "${after.name}" (${changes.map((x) => x.field).join(", ")}).`;
-      return json({ project: projectRef(p), service: after && { id: after.id, name: after.name }, ...writeReport(say, { ...out, changes }), ...(warn ? { warnings: warn } : {}), ...(evidence ? { evidence } : {}) });
+      const cityWarnings = elsewhere.map((e) => `"${e.keyword}" names ${e.place}: it belongs on the ${e.place} location page, not on this service page (a service page is ${p.business?.addressLocality || "the shop's home city"}'s). Take it off this list and file it with add_tracked_keyword (track: false, targetPage: that location page).`);
+      const allWarn = [...(warn || []), ...cityWarnings];
+      return json({
+        project: projectRef(p),
+        service: after && { id: after.id, name: after.name },
+        ...writeReport(say, { ...out, changes }),
+        ...(allWarn.length ? { warnings: allWarn } : {}),
+        ...(elsewhere.length ? { otherCity: elsewhere } : {}),
+        ...(evidence ? { evidence } : {}),
+      });
     }),
   );
 
