@@ -395,6 +395,10 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, now 
           const r = store.importGridScan({ client, g, center, points, importedAt: now() });
           return sendJson(res, 200, { ...out, wrote: true, id: r.id, replaced: r.replaced }), true;
         }
+        // Per keyword: its newest RankLens scan, how many, its newest imported one, whether one runs (the Map grid's keyword list).
+        if (req.method === "GET" && p === "/api/market/grid/keywords") {
+          return sendJson(res, 200, { ok: true, keywords: store.scanKeywords(client) }), true;
+        }
         if (req.method === "GET" && p === "/api/market/grid/scans") {
           const list = store.scansOf(client, { keyword: q("keyword") });
           return sendJson(res, 200, { ok: true, config: gridConfigOut(project.mapGrid), scans: withMetrics(list) }), true;

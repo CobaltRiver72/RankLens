@@ -73,6 +73,15 @@ async function call<T>(method: "GET" | "POST", q: string): Promise<T> {
 const c = encodeURIComponent;
 const cfgQ = (g: Partial<GridConfig>) => `${g.size ? `&size=${g.size}` : ""}${g.spacingMiles ? `&spacing=${g.spacingMiles}` : ""}${g.zoom ? `&zoom=${g.zoom}` : ""}`;
 
+/** Per keyword: its newest RankLens scan, how many, its newest imported one (BrightLocal…), whether one is running. */
+export interface GridKeywordState {
+  keyword: string;
+  lastScanAt: number | null;
+  scans: number;
+  lastImportedAt: number | null;
+  running: boolean;
+}
+export const gridKeywords = (projectId: string) => call<{ ok: true; keywords: GridKeywordState[] }>("GET", `keywords?client=${c(projectId)}`);
 export const gridScans = (projectId: string, keyword?: string) => call<{ ok: true; config: GridConfig & { weekly: string[]; scheduled?: GridScheduled[] }; scans: GridScanRow[] }>("GET", `scans?client=${c(projectId)}${keyword ? `&keyword=${c(keyword)}` : ""}`);
 export const gridScan = (projectId: string, id: string) => call<{ ok: true } & GridScanDetail>("GET", `scan?client=${c(projectId)}&id=${c(id)}`);
 /** What a scan would be and cost; nothing is posted or spent. */

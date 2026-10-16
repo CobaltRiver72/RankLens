@@ -870,7 +870,9 @@ from Search Console) and **Map grid** (where the shop shows on Google Maps, poin
 
 *Map grid tab*
 - Needs the shop's pin confirmed (**Open Client → Location**) and at least one tracked keyword.
-- **Keyword**, **Grid** (3 × 3, 5 × 5, 7 × 7, 9 × 9, 11 × 11, 13 × 13 or 15 × 15; default 7 × 7), **Apart** (0.1, 0.25, 0.5 mile,
+- **Keyword**: grouped by where each stands — **On a schedule** (how often, last scan), **Scanned by hand** (last scan, how many),
+  **BrightLocal scans only**, **Not scanned yet** — so which keywords are covered shows at a glance (free; read from the stored scans).
+- **Grid** (3 × 3, 5 × 5, 7 × 7, 9 × 9, 11 × 11, 13 × 13 or 15 × 15; default 7 × 7), **Apart** (0.1, 0.25, 0.5 mile,
   then 1 to 10 miles, plus 250 m and 500 m; each shown in both units, "0.25 mi (402 m)"), **Scan** (pick an earlier scan; "baseline"
   marks RankLens's first; a scan imported from another tool is tagged "BrightLocal · 9×9 · 2 mi"), **Compare with** (an earlier
   scan of the same grid, or Nothing).

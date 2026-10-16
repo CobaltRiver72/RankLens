@@ -1118,6 +1118,22 @@ function createMarketStore(db, file) {
     const businesses = Object.fromEntries(prep("SELECT key, title, domain FROM grid_biz WHERE scan_id = ?").all(String(id)).map((r) => [r.key, { title: r.title, domain: r.domain }]));
     return { points, businesses };
   }
+  /**
+   * Per keyword, what its map grid scans are, for the Map grid's keyword list: the newest RankLens scan that worked (done or partial), how
+   * many there are, and the newest imported one (BrightLocal…). Cheap: no points read.
+   */
+  function scanKeywords(client) {
+    return prep(
+      `SELECT keyword,
+         MAX(CASE WHEN source IN ${OWN_SQL} AND status IN ('done', 'partial') THEN started_at END) AS own_at,
+         SUM(CASE WHEN source IN ${OWN_SQL} AND status IN ('done', 'partial') THEN 1 ELSE 0 END) AS own_n,
+         MAX(CASE WHEN source NOT IN ${OWN_SQL} THEN started_at END) AS imported_at,
+         MAX(CASE WHEN status = 'running' THEN 1 ELSE 0 END) AS running
+       FROM grid_scan WHERE client = ? GROUP BY keyword`,
+    )
+      .all(String(client))
+      .map((r) => ({ keyword: r.keyword, lastScanAt: r.own_at ?? null, scans: Number(r.own_n) || 0, lastImportedAt: r.imported_at ?? null, running: !!r.running }));
+  }
   /** When each keyword was last scanned (a finished scan counts), for the weekly switch: { keyword → ms }. */
   function lastScans(client) {
     return Object.fromEntries(prep(`SELECT keyword, MAX(started_at) AS at FROM grid_scan WHERE client = ? AND status IN ('done', 'partial', 'running') AND source IN ${OWN_SQL} GROUP BY keyword`).all(String(client)).map((r) => [r.keyword, r.at]));
@@ -1488,5 +1504,5 @@ function createMarketStore(db, file) {
     return r?.at ?? null;
   }
 
-  return { file, db, addCheck, has, latest, newestCheck, history, positions, lastChecked, failedChecks, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, createScan, importGridScan, importedMeta, addGridPoints, addScanCost, setWidening, addGridTasks, gridTasksOf, finishGridTask, runningScans, scanProgress, addListTask, pendingListTasks, finishListTask, finishScan, markGridBaselines, scansOf, scanById, scanPoints, lastScans, failStaleScans, recentScans, addVolumeTask, pendingVolumeTasks, volumeTasks, finishVolumeTask, putVolumes, volumesOf, checkRow, addShot, shotOf, shotsOf, shotKeywords, lastShotSetAt, putArea, areaShops, areaPulls, firstAreaPull, suspectsBefore, markSuspect, noteCheck, removeStrayChecks, goodChecksSince, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, competitorSummaries, competitorDomains, competitorLinks, addInternal, internalOf, close: () => db.close() };
+  return { file, db, addCheck, has, latest, newestCheck, history, positions, lastChecked, failedChecks, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, createScan, importGridScan, importedMeta, addGridPoints, addScanCost, setWidening, scanKeywords, addGridTasks, gridTasksOf, finishGridTask, runningScans, scanProgress, addListTask, pendingListTasks, finishListTask, finishScan, markGridBaselines, scansOf, scanById, scanPoints, lastScans, failStaleScans, recentScans, addVolumeTask, pendingVolumeTasks, volumeTasks, finishVolumeTask, putVolumes, volumesOf, checkRow, addShot, shotOf, shotsOf, shotKeywords, lastShotSetAt, putArea, areaShops, areaPulls, firstAreaPull, suspectsBefore, markSuspect, noteCheck, removeStrayChecks, goodChecksSince, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, competitorSummaries, competitorDomains, competitorLinks, addInternal, internalOf, close: () => db.close() };
 }

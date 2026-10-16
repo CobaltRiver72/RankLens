@@ -25,7 +25,8 @@ import { StatCard, StatGrid } from "@/components/ui/stat-card";
 import { TableFrame } from "@/components/ui/table-frame";
 import { Toolbar } from "@/components/ui/toolbar";
 import { PinMap, type PinMarker } from "@/components/PinMap";
-import { gridPlan, gridScan, gridScans, gridStart, type GridLeader, type GridPlan, type GridScanDetail, type GridScanRow } from "@/lib/grid/client";
+import { gridKeywords, gridPlan, gridScan, gridScans, gridStart, type GridKeywordState, type GridLeader, type GridPlan, type GridScanDetail, type GridScanRow } from "@/lib/grid/client";
+import { keywordOptions } from "@/lib/grid/keywordStatus";
 import { GRID_SIZES, ZOOM_CHOICES, gridSpanMiles, savedGrid, scanCost, spacingLabel, spacingOptions, zoomLabel, type GridConfig } from "@/lib/grid/geometry";
 import { importLabel, scanLabel } from "@/lib/grid/import";
 import { GRID_CADENCES, GRID_CADENCE_LABEL, gridCadenceOf, gridMonthlyCost, gridSchedule, withGridSchedule, type GridCadence } from "@/lib/grid/schedule";
@@ -310,6 +311,22 @@ export function MapGrid() {
     if (!keyword && kws.length) setKeyword(kws[0].query);
   }, [kws, keyword]);
 
+  // Where every keyword stands (scheduled, scanned, BrightLocal only, never), for the keyword list. Read again when a scan ends.
+  const [kwStates, setKwStates] = React.useState<GridKeywordState[]>([]);
+  React.useEffect(() => {
+    if (!projectId || !home) return;
+    let alive = true;
+    gridKeywords(projectId).then(
+      (r) => alive && setKwStates(r.keywords),
+      () => {},
+    );
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId, !!home, (scans ?? []).filter((s) => s.status !== "running").length]);
+  const kwGroups = React.useMemo(() => keywordOptions(kws, kwStates, scheduled, (ms) => fmtDate(ms).replace(/ \d{4}$/, "")), [kws, kwStates, scheduled]);
+
   // The scans of this keyword; while one runs, look again every few seconds.
   React.useEffect(() => {
     if (!projectId || !keyword || !home) return;
@@ -498,11 +515,16 @@ export function MapGrid() {
         left={
           <>
             <Field label="Keyword">
-              <Select value={keyword} onChange={(e) => (setKeyword(e.target.value), setConfirm(null), setScans(null))} className="max-w-[16rem]">
-                {kws.map((k) => (
-                  <option key={k.id} value={k.query}>
-                    {k.query}
-                  </option>
+              {/* Grouped by where each keyword stands, each saying how often and when it was last scanned. */}
+              <Select value={keyword} onChange={(e) => (setKeyword(e.target.value), setConfirm(null), setScans(null))} className="max-w-[24rem]">
+                {kwGroups.map((g) => (
+                  <optgroup key={g.group} label={`${g.label} (${g.options.length})`}>
+                    {g.options.map((o) => (
+                      <option key={o.query} value={o.query}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </optgroup>
                 ))}
               </Select>
             </Field>

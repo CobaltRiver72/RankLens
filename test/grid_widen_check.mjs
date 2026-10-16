@@ -76,6 +76,9 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ranklens-widen-"));
   assert.deepEqual(sc.widening, { state: "done", zoom: 10, points: 3, filled: 4, still: 3, zooms: [11, 10], usd: 0.006 });
   assert.equal(wideningText(sc.widening, 12), "7 points had fewer than 5 businesses at zoom 12 and were asked again wider (zoom 11, then 10) for $0.0060: 4 filled up and count; 3 still thin, left out.");
   assert.equal(wideningText({ state: "asking", zoom: 11, points: 7, filled: 0, still: 7, zooms: [11], usd: 0.0042 }, 12), "Google listed fewer than 5 businesses at 7 points at zoom 12: asking them again wider, at zoom 11 ($0.0042 so far).");
+  const kwState = store.scanKeywords("p");
+  assert.deepEqual(kwState.map((k) => [k.keyword, k.scans, k.running, k.lastImportedAt]), [["window tint", 1, false, null]], "the per-keyword summary the Map grid's keyword list reads");
+  assert.equal(kwState[0].lastScanAt, sc.startedAt);
   ok("thin points asked again at 11, then 10: 4 filled up at 11 (kept, marked), 3 still thin at 10 (left out, 'few businesses here')");
 }
 {
