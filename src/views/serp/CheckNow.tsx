@@ -343,7 +343,9 @@ export function CheckNow({ projectId, projectDomain, identity, defaults, onRan }
     if (defaults.stateCode) setStateCode(defaults.stateCode);
   }, [defaults.local, defaults.stateCode]);
   const resolvedPlace = placeName.trim() ? toSerpLocation(placeName) : null;
-  const [device, setDevice] = React.useState<SerpDevice>("desktop");
+  // "both" checks each typed keyword twice, on a computer and on a phone (two checks, twice the price, shown before it runs).
+  const [device, setDevice] = React.useState<SerpDevice | "both">("desktop");
+  const devices: SerpDevice[] = device === "both" ? ["desktop", "mobile"] : [device];
 
   // ---- both ----
   const [depth, setDepth] = useSerpDepth();
@@ -407,12 +409,12 @@ export function CheckNow({ projectId, projectDomain, identity, defaults, onRan }
       if (!atPlace && !acrossState) return setError("Choose “At a place”, “Across a state”, or both for the keywords you typed.");
       if (atPlace) {
         if (!placeName.trim()) return setError('Type a place, e.g. "Naples, FL".');
-        wanted.push({ tracked: false, scope: "local", locationName: resolvedPlace?.locationName ?? placeName.trim(), device, keywords: typed });
+        for (const d of devices) wanted.push({ tracked: false, scope: "local", locationName: resolvedPlace?.locationName ?? placeName.trim(), device: d, keywords: typed });
       }
       if (acrossState) {
         const state = US_STATES.find((s) => s.code === stateCode);
         if (!state) return setError("Pick a state.");
-        wanted.push({ tracked: false, scope: "state", locationCode: state.code, locationName: state.locationName, device, keywords: typed });
+        for (const d of devices) wanted.push({ tracked: false, scope: "state", locationCode: state.code, locationName: state.locationName, device: d, keywords: typed });
       }
     }
     if (!wanted.length) return setError("Tick a tracked keyword, or type one, first.");
@@ -591,6 +593,7 @@ export function CheckNow({ projectId, projectDomain, identity, defaults, onRan }
               options={[
                 { value: "desktop", label: "Computer" },
                 { value: "mobile", label: "Phone" },
+                { value: "both", label: "Both" },
               ]}
               value={device}
               onChange={setDevice}
