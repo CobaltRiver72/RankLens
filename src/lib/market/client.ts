@@ -46,7 +46,11 @@ async function get<T>(q: string): Promise<T> {
   return body;
 }
 
-export const latestChecks = (projectId: string) => get<{ checks: MarketCheck[] }>(`latest?client=${encodeURIComponent(projectId)}&items=20`).then((b) => b.checks);
+/**
+ * The latest check of every tracked search, with every result it read (up to 100). It was 20: a keyword tracked deeper (a client at #34
+ * in a top-50 check) then read "Not in top …" in SERP Tracker and the keyword sheet, because its own row was past the 20 sent.
+ */
+export const latestChecks = (projectId: string) => get<{ checks: MarketCheck[] }>(`latest?client=${encodeURIComponent(projectId)}&items=100`).then((b) => b.checks);
 
 /** The latest map pack check per keyword: Google Maps' businesses in order (kind "maps"). */
 export const latestMapsChecks = (projectId: string, items = 20) => get<{ checks: MarketCheck[] }>(`latest?client=${encodeURIComponent(projectId)}&items=${items}&kind=maps`).then((b) => b.checks);

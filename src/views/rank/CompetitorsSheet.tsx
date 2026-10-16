@@ -2,7 +2,7 @@
 // One keyword's panel (the SERP Tracker's hub, opened from a row): tabs for Overview (positions over time, both sources, one chart),
 // Competitors, What it takes, Backlink gap, Page changes and Checks (this keyword's SERP Explorer history, with "Check again").
 // It began as the competitors sheet (docs/COMPETITOR-PLAN.md, Phase 1): who holds the
-// top 4 in the latest SERP check, suggestions to tick (the client's own site
+// top 10 in the latest SERP check (all it read on a click), suggestions to tick (the client's own site
 // left out, directories marked), the keyword's own check cadence, and our
 // position against each chosen competitor's, check by check, from the server's
 // market store. Opened from the Tracked keywords table; writes only the
@@ -200,6 +200,13 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, 
     () => (keyword ? (storedChecks ?? []).filter((c) => rosterKey(c.keyword) === rosterKey(keyword.query)).map((c) => ({ ...c, domainMatch: matchDomainInItems(c.items, own, identity) })) : []),
     [storedChecks, keyword, own, identity],
   );
+  // Overview → Google's results now: the top 10, or every result the check read.
+  const [showAllResults, setShowAllResults] = React.useState(false);
+  React.useEffect(() => setShowAllResults(false), [check?.id]);
+  const allResults = React.useMemo(() => (check ? topDomains(check.items, 100) : []), [check]);
+  const shownResults = showAllResults ? allResults : allResults.slice(0, TOP_SHOWN);
+  const ownDomain = own ? normalizeDomain(own) : null;
+  const ownBelow = !showAllResults && ownDomain ? allResults.slice(TOP_SHOWN).find((t) => t.domain === ownDomain) ?? null : null;
   const [snap, setSnap] = React.useState<SerpCheckRow | null>(null);
   const snapLive = snap ? kwRows.find((r) => r.id === snap.id) ?? null : null;
   const snapHistory = React.useMemo(() => (snapLive ? kwRows.filter((r) => groupKey(r) === groupKey(snapLive)) : []), [kwRows, snapLive]);
@@ -294,22 +301,30 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, 
                 <CheckedFromEditor project={project} keyword={keyword} />
               </SheetPart>
               {check && (
-                <SheetPart title="Top 4 now">
+                <SheetPart title={showAllResults ? `Google's results now (${allResults.length})` : `Google's top ${Math.min(TOP_SHOWN, allResults.length)} now`}>
+                  {/* The top 10 by default (it was a fixed top 4, which hid even the client at #6), all the results the check read on a
+                      click. The client's own row always shows, in place or under the list when it ranks below what is shown. */}
                   <ol className="space-y-1 text-sm">
-                    {topDomains(check.items, 4).map((t) => (
-                      <li key={t.domain} className={cn("flex min-w-0 items-baseline gap-2", t.domain === normalizeDomain(own) && "font-semibold text-good")}>
-                        <span className="w-7 shrink-0 tabular-nums text-muted-foreground">#{t.position}</span>
-                        <span className="min-w-0 flex-1">
-                          <span className="block [overflow-wrap:anywhere]">
-                            {t.domain}
-                            {t.title ? <span className="text-xs font-normal text-muted-foreground"> — {t.title}</span> : null}
-                          </span>
-                          <ResultLink url={t.url} domain={t.domain} className="font-normal" />
-                        </span>
-                      </li>
+                    {shownResults.map((t) => (
+                      <ResultRow key={t.domain} t={t} mine={t.domain === normalizeDomain(own)} />
                     ))}
+                    {ownBelow && (
+                      <>
+                        <li className="pl-9 text-xs text-muted-foreground" aria-hidden>
+                          …
+                        </li>
+                        <ResultRow t={ownBelow} mine />
+                      </>
+                    )}
                   </ol>
-                  <p className="mt-1 text-xs text-muted-foreground">You: {posText(own ? positionOf(check.items, own) : null, check.depth)}</p>
+                  <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                    <span>You: {posText(own ? positionOf(check.items, own) : null, check.depth)}</span>
+                    {allResults.length > TOP_SHOWN && (
+                      <Button type="button" variant="link" size="sm" className="h-auto p-0 text-xs" onClick={() => setShowAllResults((v) => !v)}>
+                        {showAllResults ? `Show the top ${TOP_SHOWN}` : `Show all ${allResults.length} results`}
+                      </Button>
+                    )}
+                  </div>
                 </SheetPart>
               )}
             </>
@@ -453,5 +468,23 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, 
         <SerpDetailSheet open={!!snapLive} onOpenChange={(v) => !v && setSnap(null)} check={snapLive} projectDomain={own} identity={identity} history={snapHistory} onPick={setSnap} />
       </SheetContent>
     </Sheet>
+  );
+}
+
+/** How many results the keyword sheet's Overview lists before "Show all". */
+const TOP_SHOWN = 10;
+
+function ResultRow({ t, mine }: { t: { domain: string; position: number; url?: string; title?: string }; mine: boolean }) {
+  return (
+    <li className={cn("flex min-w-0 items-baseline gap-2", mine && "font-semibold text-good")}>
+      <span className="w-7 shrink-0 tabular-nums text-muted-foreground">#{t.position}</span>
+      <span className="min-w-0 flex-1">
+        <span className="block [overflow-wrap:anywhere]">
+          {t.domain}
+          {t.title ? <span className="text-xs font-normal text-muted-foreground"> — {t.title}</span> : null}
+        </span>
+        <ResultLink url={t.url} domain={t.domain} className="font-normal" />
+      </span>
+    </li>
   );
 }
