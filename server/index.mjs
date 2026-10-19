@@ -20,7 +20,7 @@
 //   RANKLENS_SESSION_SECRET  64 hex chars — `openssl rand -hex 32`
 //   PUBLIC_BASE_URL          https://your-host        (no trailing slash)
 // Optional:
-//   RANKLENS_SESSION_EPOCH   default 1 — bump to revoke every session
+//   RANKLENS_SESSION_EPOCH   default 1 — bump to revoke every session (so do a new password and "Sign out every device", signins.mjs)
 //   RANKLENS_VAULT_DIR       default <RANKLENS_STATE_DIR>/vault
 //   RANKLENS_STATE_DIR       default ~/ranklens-data  — MUST live outside the
 //                            deploy tree, or every deploy wipes the vault
@@ -156,6 +156,12 @@ const { createApiKeys, createApiKeysApi } = await import("./apiKeys.mjs");
 const apiKeys = createApiKeys({ dir: path.join(STATE_DIR, "secrets") });
 await apiKeys.load();
 const apiKeysApi = createApiKeysApi({ keys: apiKeys, sendJson: json });
+// Sign-ins (signins.mjs): the log of who signed in or tried, and the epoch every session cookie must match (the hPanel epoch, the
+// "Sign out every device" counter, and the password's fingerprint, so a new password signs every old browser out).
+const { createSignins, createSigninsApi } = await import("./signins.mjs");
+const signins = createSignins({ dir: path.join(STATE_DIR, "secrets"), envEpoch: SESSION_EPOCH, passwordHash: PASSWORD_HASH });
+await signins.load();
+const signinsApi = createSigninsApi({ signins, sendJson: json, freshCookie: () => issueCookie(SESSION_SECRET, signins.epoch()) });
 // The owner's settings (the time zone every time is shown in), kept once on the server beside the vault. A change is logged as the owner's (activityLog.mjs).
 const ownerSettings = createOwnerSettings({
   dir: VAULT_DIR,
@@ -550,11 +556,11 @@ async function handleRequestInner(req, res) {
     }
 
     if (pathname === "/auth/me") {
-      return json(res, 200, { authed: isAuthed(req, SESSION_SECRET, SESSION_EPOCH) });
+      return json(res, 200, { authed: isAuthed(req, SESSION_SECRET, signins.epoch()) });
     }
 
     if (pathname === "/login" && req.method === "GET") {
-      if (isAuthed(req, SESSION_SECRET, SESSION_EPOCH)) {
+      if (isAuthed(req, SESSION_SECRET, signins.epoch())) {
         res.statusCode = 302;
         res.setHeader("Location", "/");
         return res.end();
@@ -579,7 +585,10 @@ async function handleRequestInner(req, res) {
       };
       // Early refusal saves reading a body we would throw away. It is NOT the
       // gate — see reserveLoginAttempt, taken after the body is in hand.
-      if (loginThrottled(throttleKey)) return throttledPage();
+      if (loginThrottled(throttleKey)) {
+        signins.record(req, "throttled", { device });
+        return throttledPage();
+      }
       let form;
       try {
         form = await readForm(req);
@@ -591,16 +600,21 @@ async function handleRequestInner(req, res) {
       // The gate: count the attempt synchronously, before anything awaits, so
       // concurrent requests cannot all slip past a check that has not yet seen
       // the failures of the others.
-      if (!reserveLoginAttempt(throttleKey)) return throttledPage();
+      if (!reserveLoginAttempt(throttleKey)) {
+        signins.record(req, "throttled", { device });
+        return throttledPage();
+      }
       if (!(await verifyPassword(password, PASSWORD_HASH))) {
+        signins.record(req, "wrong-password", { device });
         res.statusCode = 401;
         res.setHeader("Content-Type", "text/html; charset=utf-8");
         res.setHeader("Cache-Control", "no-store");
         return res.end(loginPage({ error: "Wrong password.", next }));
       }
       clearLoginFailures(throttleKey);
+      signins.record(req, "ok", { device });
       res.statusCode = 302;
-      res.setHeader("Set-Cookie", [issueCookie(SESSION_SECRET, SESSION_EPOCH), issueDeviceCookie(SESSION_SECRET, device)]);
+      res.setHeader("Set-Cookie", [issueCookie(SESSION_SECRET, signins.epoch()), issueDeviceCookie(SESSION_SECRET, device)]);
       res.setHeader("Location", next);
       return res.end();
     }
@@ -650,7 +664,7 @@ async function handleRequestInner(req, res) {
 
     // --- everything below requires a session -----------------------------
 
-    const authed = isAuthed(req, SESSION_SECRET, SESSION_EPOCH);
+    const authed = isAuthed(req, SESSION_SECRET, signins.epoch());
 
     // Google's OAuth redirect: gated by the single-use 10-minute `state`, not by
     // the cookie. SameSite=Lax does forward the cookie on a top-level GET, but a
@@ -838,6 +852,15 @@ async function handleRequestInner(req, res) {
       }
       if (lmWorkspace && (await lmWorkspace.handleApp(req, res, url))) return;
       if (await lmApi.handleApp(req, res, url)) return;
+    }
+
+    // Sign-ins: the log, and "Sign out every device" (browser-only).
+    if (pathname === "/api/settings/signins" || pathname === "/api/settings/signins/sign-out-everywhere") {
+      if (req.method !== "GET") {
+        const retryS = overLimit(`${ip}:signins`, 10, 60 * 1000);
+        if (retryS) return rateLimited(res, retryS);
+      }
+      if (await signinsApi(req, res, url)) return;
     }
 
     // Integration tokens: list, make, revoke (making and revoking are browser-only).
@@ -1041,7 +1064,7 @@ async function mountV1Read(store) {
   // In-process, never a socket: on Hostinger a request to 127.0.0.1 from inside the app is refused (2026-10-08, every
   // /api/v1 read that needed the vault answered 500 live). See inProcessFetch.mjs.
   const { createInProcessFetch } = await import("./inProcessFetch.mjs");
-  setTransport(createInProcessFetch(handleRequest, () => ({ cookie: issueCookie(SESSION_SECRET, SESSION_EPOCH).split(";")[0], "x-ranklens-internal": INTERNAL_SECRET })));
+  setTransport(createInProcessFetch(handleRequest, () => ({ cookie: issueCookie(SESSION_SECRET, signins.epoch()).split(";")[0], "x-ranklens-internal": INTERNAL_SECRET })));
   const read = createV1Read({ vault: M.createInProcessVault(vault.handle, "linkmap-api"), store, sendJson: json, gsc: () => gscAccess });
   v1Api.add(...read.routes);
   v1ReadRef = read;

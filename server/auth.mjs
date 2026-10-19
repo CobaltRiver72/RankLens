@@ -9,8 +9,10 @@
 // STATELESS on purpose. Hostinger restarts the Node process on deploy and on
 // its own schedule; an in-memory session map would log the operator out at
 // random and an on-disk one is more state to lose. The cookie carries its own
-// proof, and RANKLENS_SESSION_EPOCH is the revoke-everything switch: bump it in
-// hPanel and every existing cookie stops verifying, everywhere, immediately.
+// proof, and its epoch is the revoke-everything switch (signins.mjs builds it from
+// RANKLENS_SESSION_EPOCH, the "Sign out every device" counter and the password's
+// fingerprint): change any of them and every existing cookie stops verifying,
+// everywhere, immediately.
 // ---------------------------------------------------------------------------
 
 import crypto from "node:crypto";
