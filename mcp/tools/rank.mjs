@@ -68,6 +68,77 @@ function defaultRange(start, end) {
   return { start: start ?? daysAgo(e, 89), end: e };
 }
 
+// ---- rank_history by week or month -------------------------------------------------------------------------------------------------
+const rangeDays = (r) => Math.round((Date.parse(`${r.end}T00:00:00Z`) - Date.parse(`${r.start}T00:00:00Z`)) / 86_400_000) + 1;
+/** The ISO week ("2026-W14") or month ("2026-03") a day falls in. */
+export function periodOf(day, by) {
+  if (by === "month") return day.slice(0, 7);
+  const d = new Date(`${day}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + 4 - (d.getUTCDay() || 7)); // the week's Thursday decides its year
+  const y = d.getUTCFullYear();
+  const week = Math.ceil(((d - Date.UTC(y, 0, 1)) / 86_400_000 + 1) / 7);
+  return `${y}-W${String(week).padStart(2, "0")}`;
+}
+const r1 = (n) => (n == null ? null : +n.toFixed(1));
+/** One row per period: Search Console best / average (impression-weighted) / last, SERP checks best / last, clicks, impressions, the URL that ranked most. */
+export function periodsOf(points, by) {
+  const map = new Map();
+  for (const x of points) {
+    const k = periodOf(x.date, by);
+    const g = map.get(k) ?? { period: k, from: x.date, to: x.date, gsc: [], serp: [], urls: new Map() };
+    if (x.date < g.from) g.from = x.date;
+    if (x.date > g.to) g.to = x.date;
+    (x.source === "gsc" ? g.gsc : g.serp).push(x);
+    if (x.source === "gsc" && x.rankingUrl) g.urls.set(x.rankingUrl, (g.urls.get(x.rankingUrl) ?? 0) + 1);
+    map.set(k, g);
+  }
+  return [...map.values()]
+    .sort((a, b) => a.period.localeCompare(b.period))
+    .map((g) => {
+      const gsc = g.gsc.sort((a, b) => a.date.localeCompare(b.date));
+      const impr = gsc.reduce((n, x) => n + (x.impressions ?? 0), 0);
+      const avg = impr ? gsc.reduce((n, x) => n + x.position * (x.impressions ?? 0), 0) / impr : gsc.length ? gsc.reduce((n, x) => n + x.position, 0) / gsc.length : null;
+      const serp = g.serp.sort((a, b) => a.date.localeCompare(b.date));
+      const serpFound = serp.filter((x) => x.position != null);
+      const topUrl = [...g.urls.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+      return {
+        period: g.period,
+        from: g.from,
+        to: g.to,
+        ...(gsc.length
+          ? { gsc: { days: gsc.length, best: r1(Math.min(...gsc.map((x) => x.position))), average: r1(avg), last: r1(gsc[gsc.length - 1].position), clicks: gsc.reduce((n, x) => n + (x.clicks ?? 0), 0), impressions: impr } }
+          : {}),
+        ...(serp.length ? { serp: { checks: serp.length, best: serpFound.length ? Math.min(...serpFound.map((x) => x.position)) : null, last: serp[serp.length - 1].position ?? null } } : {}),
+        ...(topUrl ? { rankingUrl: topUrl, ...(g.urls.size > 1 ? { otherUrls: g.urls.size - 1 } : {}) } : {}),
+      };
+    });
+}
+/** The biggest period-to-period moves of the Search Console average (a lower number is higher on Google): up to 5 each way. */
+export function movesOf(periods) {
+  const moves = [];
+  for (let i = 1; i < periods.length; i++) {
+    const a = periods[i - 1].gsc?.average;
+    const b = periods[i].gsc?.average;
+    if (a == null || b == null) continue;
+    moves.push({ from: periods[i - 1].period, to: periods[i].period, before: a, after: b, change: r1(a - b) });
+  }
+  const up = moves.filter((m) => m.change > 0).sort((a, b) => b.change - a.change).slice(0, 5);
+  const down = moves.filter((m) => m.change < 0).sort((a, b) => a.change - b.change).slice(0, 5);
+  return { up, down };
+}
+function mapsPeriods(history, by) {
+  const map = new Map();
+  for (const h of history) {
+    const k = periodOf(h.date, by);
+    const g = map.get(k) ?? { period: k, checks: 0, best: null, last: null };
+    g.checks++;
+    if (h.position != null && (g.best == null || h.position < g.best)) g.best = h.position;
+    g.last = h.position;
+    map.set(k, g);
+  }
+  return [...map.values()].sort((a, b) => a.period.localeCompare(b.period));
+}
+
 export const showTracked = (k, hasSerp) => ({
   id: k.id,
   keyword: k.query,
@@ -169,9 +240,14 @@ export function registerRankTools(server) {
         end: DAY.optional().describe("Default yesterday."),
         location: z.string().optional().describe("Only SERP checks for this location (substring)."),
         device: DEVICE.optional().describe("Only SERP checks for this device."),
+        summary: z
+          .union([z.boolean(), z.enum(["week", "month"])])
+          .optional()
+          .describe("Instead of every day: one row per week or month (true picks week for ranges up to 180 days, else month): best, average (impression-weighted) and last position from Search Console, best and last SERP check, clicks, impressions, the URL that ranked most, and the moves. Use it for long ranges (a whole stored range can be 180,000 characters day by day)."),
+        limit: z.number().int().min(1).max(5000).optional().describe("Day by day: only the newest N points (the answer says how many there were)."),
       },
     },
-    guarded(async ({ project, keyword, page, start, end, location, device }) => {
+    guarded(async ({ project, keyword, page, start, end, location, device, summary: summaryBy, limit }) => {
       if (!keyword === !page) throw new Error("Pass exactly one of keyword or page.");
       const p = await resolveProject(project);
       const range = defaultRange(start, end);
@@ -255,11 +331,18 @@ export function registerRankTools(server) {
         }
       }
 
+      // Long ranges (2026-10-19, asked by the LinkMap PM): periods instead of days, or only the newest N days.
+      const by = summaryBy === true ? (rangeDays(range) <= 180 ? "week" : "month") : summaryBy || null;
+      const periods = by ? periodsOf(points, by) : null;
+      const shown = by ? null : limit && points.length > limit ? points.slice(-limit) : points;
+      if (by && mapsPosition?.history) mapsPosition = { ...mapsPosition, history: undefined, historyByPeriod: mapsPeriods(mapsPosition.history, by) };
+
       return json({
         project: projectRef(p),
         ...(keyword ? { keyword, tracked: !!tracked, targetPage: tracked?.pageUrl ?? null } : { page }),
         range,
-        points,
+        ...(by ? { summaryBy: by, periods, moves: movesOf(periods), daysWithData: points.filter((x) => x.source === "gsc").length } : { points: shown }),
+        ...(!by && shown.length < points.length ? { pointsTotal: points.length, pointsShown: shown.length, pointsNote: "Only the newest points (limit). summary: true gives the whole range by week or month." } : {}),
         ...(keyword ? { mapsPosition } : {}),
         ...(keyword && summary
           ? {
@@ -267,7 +350,7 @@ export function registerRankTools(server) {
               rankingUrl: summary.rankingUrl,
               rankingUrlLast7Days: summary.recentRankingUrl,
               byUrl: summary.byUrl.slice(0, 5).map((u) => ({ page: u.page, position: round1(u.position), impressions: u.impressions, clicks: u.clicks, isTarget: u.isTarget })),
-              urlSwaps: summary.urlSwaps,
+              ...(by && summary.urlSwaps.length > 10 ? { urlSwaps: summary.urlSwaps.slice(-10), urlSwapsTotal: summary.urlSwaps.length } : { urlSwaps: summary.urlSwaps }),
               ...(target
                 ? {
                     daysRankingUrlWasNotTarget: summary.daysOffTarget,
@@ -478,7 +561,18 @@ export function registerRankTools(server) {
       );
       const ch = out.changes[0];
       const tracking = ch.after?.status === "active";
-      return json({ project: projectRef(p), ...writeReport(ch.status === "exists" ? "Already tracked." : dryRun ? (tracking ? "Would start tracking it." : "Would put it on the roster, not tracked (the owner switches tracking on).") : tracking ? "Tracking." : "On the roster, not tracked: the owner switches tracking on (Client → Services → Track).", out), keyword: showTracked(ch.after, false) });
+      const trackingBefore = ch.before ? ch.before.status === "active" : null;
+      return json({
+        project: projectRef(p),
+        ...writeReport(ch.status === "exists" ? "Already tracked." : dryRun ? (tracking ? "Would start tracking it." : "Would put it on the roster, not tracked (the owner switches tracking on).") : tracking ? "Tracking." : "On the roster, not tracked: the owner switches tracking on (Client → Services → Track).", out),
+        keyword: showTracked(ch.after, false),
+        // Said plainly (2026-10-19, asked by the LinkMap PM): what was asked, and whether the schedule checks it after this call (or would,
+        // on a dry run). A filed keyword's status reads "retired", which only means "on the roster, not tracked".
+        track,
+        tracking,
+        trackingBefore,
+        ...(tracking ? {} : { trackingNote: "Filed, not tracked: status \"retired\" here means on the roster without tracking. The owner switches tracking on." }),
+      });
     }),
   );
 

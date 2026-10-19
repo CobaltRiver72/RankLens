@@ -258,22 +258,48 @@ server.registerTool(
   "search_keywords",
   {
     title: "Search keywords",
-    description: "Find keywords matching a query in the latest snapshot, ranked by closeness (typo-tolerant).",
-    inputSchema: { query: z.string(), project: z.string().optional(), limit: z.number().int().min(1).max(5000).optional(), ...RANGE },
+    description:
+      "Find keywords matching a query in the latest snapshot, ranked by closeness (typo-tolerant). all: true lists every keyword instead (most clicks, then impressions, first; query is ignored). offset pages through (with limit up to 5000): the answer then says total and nextOffset. countOnly: true answers only how many match.",
+    inputSchema: {
+      query: z.string(),
+      project: z.string().optional(),
+      limit: z.number().int().min(1).max(5000).optional(),
+      ...RANGE,
+      // Added 2026-10-19 (asked by the LinkMap PM). search_keywords is frozen for LinkMap: these are options only, and the answer gains
+      // its paging fields only when one of them is passed, so a call without them answers exactly as before.
+      all: z.boolean().optional().describe("Every keyword (query ignored), most clicks first."),
+      offset: z.number().int().min(0).optional().describe("Skip this many (paging)."),
+      countOnly: z.boolean().optional().describe("Only the count of matching keywords."),
+    },
   },
-  async ({ query, project, limit = 25, start, end }) => {
+  async ({ query, project, limit = 25, start, end, all, offset, countOnly }) => {
     const { computeOpp } = await opportunityEngine();
+    const paging = !!(all || offset !== undefined || countOnly);
+    const pick = (rows) =>
+      all
+        ? [...rows].sort((a, b) => b.clicks - a.clicks || b.impressions - a.impressions || a.query.localeCompare(b.query))
+        : rows
+            .map((r) => ({ r, score: scoreMatch(query, r.query) }))
+            .filter((x) => x.score > 0)
+            .sort((a, b) => b.score - a.score)
+            .map(({ r }) => r);
+    const page = (matched, perMonth) => {
+      const from = offset ?? 0;
+      const slice = countOnly ? [] : matched.slice(from, from + limit).map((r) => fmtQuery({ ...r, ...computeOpp(r, perMonth) }));
+      const next = from + slice.length;
+      return { results: slice, ...(paging ? { total: matched.length, offset: from, returned: slice.length, nextOffset: !countOnly && next < matched.length ? next : null } : {}) };
+    };
     const c = await liveClient(project);
     if (c) {
       const { res, rows } = await liveQueries(c, start, end);
       const perMonth = perMonthOf(res.range.start, res.range.end);
-      const results = rows
-        .map((r) => ({ r, score: scoreMatch(query, r.query) }))
-        .filter((x) => x.score > 0)
-        .sort((a, b) => b.score - a.score)
-        .slice(0, limit)
-        .map(({ r }) => fmtQuery({ ...r, ...computeOpp(r, perMonth) }));
-      return json({ project: c.name, ...rangeOf(res), query, results });
+      if (!paging) {
+        const results = pick(rows)
+          .slice(0, limit)
+          .map((r) => fmtQuery({ ...r, ...computeOpp(r, perMonth) }));
+        return json({ project: c.name, ...rangeOf(res), query, results });
+      }
+      return json({ project: c.name, ...rangeOf(res), query, ...(all ? { all: true } : {}), ...page(pick(rows), perMonth) });
     }
     const p = await resolveProject(project);
     const ex = makeExcluder(p.project);
@@ -282,12 +308,10 @@ server.registerTool(
     const perMonth = perMonthOf(snap?.rangeStart, snap?.rangeEnd);
     const excludedQ = excludedQueries(p, snapId, ex);
     const rows = rowsFor(p.queryRows, snapId).filter((r) => !excludedQ.has(r.query));
-    const ranked = rows
-      .map((r) => ({ r, score: scoreMatch(query, r.query) }))
-      .filter((x) => x.score > 0)
-      .sort((a, b) => b.score - a.score)
+    if (paging) return json({ project: p.project.name, query, ...(all ? { all: true } : {}), ...page(pick(rows), perMonth) });
+    const ranked = pick(rows)
       .slice(0, limit)
-      .map(({ r }) => fmtQuery({ ...r, ...computeOpp(r, perMonth) }));
+      .map((r) => fmtQuery({ ...r, ...computeOpp(r, perMonth) }));
     return json({ project: p.project.name, query, results: ranked });
   },
 );

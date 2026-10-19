@@ -706,7 +706,7 @@ would take to pass them, and its check history.
 | Task | Tool(s) | Read/Write |
 |---|---|---|
 | The tracked table (positions, Maps position, 3-pack, Search Console, flags) | `list_tracked_keywords` (`mapsPosition` per keyword) | Read |
-| Add, change or stop tracking a keyword (star, tier, priority, tags, location, device) | `add_tracked_keyword`, `update_tracked_keyword` | Write |
+| Add, change or stop tracking a keyword (star, tier, priority, tags, location, device) | `add_tracked_keyword` (answers `track`, `tracking`, `trackingBefore`), `update_tracked_keyword` | Write |
 | Set the target page and check which page really ranks | `set_target_page` | Write |
 | Where a keyword is checked from | `set_keyword_check_from`, `set_home_point` | Write |
 | SERP checks: frequency (incl. `biweekly`), depth, per-keyword cadence and its cost | `rank_schedule`, `set_rank_schedule` | Read / Write (paid, confirm) |
@@ -716,7 +716,7 @@ would take to pass them, and its check history.
 | "Check now…" (what is due) | `run_due_checks` | Write (paid, confirm) |
 | Keyword volumes switch, numbers, "Refresh now" | `set_keyword_volumes`, `keyword_volumes` (`refresh` + `confirm`) | Write (paid) / Read |
 | Report screenshots switch, "Take this month's set", the pictures | `set_report_screenshots`, `take_screenshot_set`, `serp_screenshots` | Write (paid) / Read |
-| Position over time (both lines), URL swaps, the Maps position and its history | `rank_history` (`mapsPosition`) | Read |
+| Position over time (both lines), URL swaps, the Maps position and its history | `rank_history` (`mapsPosition`; `summary: true` by week or month for long ranges, `limit` for the newest days) | Read |
 | Top 4 now, one check's results | `serp_snapshot`, `competitor_positions` | Read |
 | Suggested competitors, "Use the top N" (organic and map) | `suggest_competitors` | Read |
 | Save a keyword's competitors / map competitors | `set_keyword_competitors`, `set_keyword_map_competitors` | Write |
@@ -1242,7 +1242,7 @@ is where you find quick wins, weak click rates and keywords that are slipping.
 | Task | Tool(s) | Read/Write |
 |---|---|---|
 | The opportunity table with presets (quick wins, low CTR, zero-click, branded, near-me, decaying) | `opportunities` (level: keywords), `top_opportunities` | Read |
-| Search for a keyword | `search_keywords` | Read |
+| Search for a keyword | `search_keywords` (`all` + `offset` pages through every keyword, `countOnly` counts) | Read |
 | One keyword's day-by-day trend | `gsc_history` (query), `rank_history` | Read |
 | Pages ranking for a keyword | `pages_for_keyword` | Read |
 | Biggest gains and losses | `rank_movers` | Read |
