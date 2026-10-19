@@ -2341,6 +2341,10 @@ keys, integration tokens and backups.
 - Integration tokens (for LinkMap and other apps)
   - **Name**, scope ticks (**read**, **jobs**, **results**), **Make a token**. The token shows once: **Copy**, **Done**.
   - Each token: scopes, made, last used, and **Revoke** (asks first).
+- Sign-ins (on the same tab)
+  - Every sign-in and every wrong password (the last 300): result, time, browser, where from. Last 30 days counted at the top.
+  - **Sign out every device** (asks first): every browser and Claude's MCP must sign in again; the one that clicked stays in.
+    A new password in hPanel also signs every device out.
 - Time zone (on the same tab)
   - **Show times in**: the one zone every date and time is shown in (default Pacific). Saved on change, once, on the server (not
     per browser); the Log, the header clock, "last checked" lines and Claude's reads all use it. The server itself keeps UTC.
@@ -2385,6 +2389,7 @@ keys, integration tokens and backups.
 - Fetch the client's own backlinks through an API (`pull_competitor_backlinks` is for competitors only).
 - API keys: **Add / Replace / Remove / Test connection** (keys are entered only in the app, by rule).
 - Integration tokens: **Make a token** and **Revoke**.
+- Sign-ins: the log and **Sign out every device** (in the app only, by rule).
 - The **time zone**: set in the app only (Claude reads it: every time it gives has a local twin).
 - Backups: **Back up now**, **Run the restore test now**, **Check sizes now**, **Change the cap**.
 
@@ -2918,6 +2923,7 @@ out, Save refused, Backup unavailable, or New version.
 - Per provider: **Test connection** (a free call: balance, plan or units left), **Add key** or **Replace key**, **Save and test**,
   **Remove**. Keys stay on the server; only the last four characters show.
 - Integration tokens: a name and what it may do (read, jobs, results), **Make a token** (copy it once), **Revoke**.
+- Sign-ins: every sign-in and wrong password (result, time, browser, where from), **Sign out every device**.
 
 **For Claude (MCP).**
 | Task | Tool(s) | Read/Write |

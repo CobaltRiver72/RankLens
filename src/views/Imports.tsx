@@ -17,6 +17,7 @@ import { GscStorageCard } from "@/components/GscStorageCard";
 import { BacklinkImports } from "@/components/BacklinkImports";
 import { ApiConnections } from "@/components/ApiConnections";
 import { IntegrationTokens } from "@/components/IntegrationTokens";
+import { SignIns } from "@/components/SignIns";
 import { BackupsCard } from "@/components/BackupsCard";
 import { TimeZoneCard } from "@/components/TimeZoneCard";
 import { Button } from "@/components/ui/button";
@@ -478,6 +479,7 @@ export function Imports() {
         <>
           <ApiConnections />
           <IntegrationTokens />
+          <SignIns />
           <TimeZoneCard />
         </>
       )}
