@@ -21,6 +21,8 @@ It is split across two parallel laptop sessions:
 
 **Why:** before this, market.sqlite, ai.sqlite and places.sqlite were on one disk only, R2 kept just 6 months, and AI answer text was cut after 4 rounds.
 
+**Status 2026-10-09:** every phase is built and live; the PM review fixes are deployed. No client has started SEO work yet, so there are no start dates; the user sets one on the day a client starts. Don't remind them before that.
+
 **How to apply:** treat any deletion or trimming of measured data as a regression. Reports read the frozen summaries, not recomputed numbers.
 
 Related: [[ranklens-gsc-storage-decision]], [[ranklens-next-phase-ux]].

@@ -5,7 +5,7 @@ metadata:
   node_type: memory
   type: project
   originSessionId: c75251fa-6a4b-4eeb-a69f-82a253b7d118
-  modified: 2026-09-24T22:08:50.512Z
+  modified: 2026-10-15T23:19:56.211Z
 ---
 
 RankLens is live at `https://saddlebrown-horse-415982.hostingersite.com`, served by
@@ -34,6 +34,11 @@ Hostinger to serve static files instead of running the Node entry, which is the 
 pushing commit `11d9e5b`, `/healthz` `startedAt` reset within ~2 minutes and the new routes
 (`/__vault/tables`, `/api/gsc/fleet`) answered on the live site. To confirm a deploy, poll
 `GET /healthz` (unauthenticated) and watch `startedAt` change.
+
+**But a `startedAt` change is NOT proof the new build is live (2026-10-15):** after pushing the change-log merge, `startedAt`
+changed within a minute, yet the new routes (`/api/settings/owner`, `/api/learn/changelog`) still served the SPA's index.html;
+the real new build restarted again ~6 minutes later. Always confirm with something only the new commit has: a new route
+answering JSON, a new field, or a new string in the live bundle (via the authed GET helper), not the restart alone.
 
 The hPanel sidebar for this site is Dashboard /
 **Deployments** / Environment variables / Runtime logs / … / Advanced → SSH Access. Use the

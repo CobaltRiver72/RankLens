@@ -8,3 +8,13 @@
 - [No unasked follow-ups](ranklens-no-unasked-followups.md) — no 'still open' lists; never re-raise Disavow, GSC for other clients; Semrush: wait
 - [RankLens v1 status](ranklens-v1-status.md) — DONE 2026-10-08; docs/SWITCHES.md = what's on/cost/proven; live LinkMap worker on this MacBook Air, SFSC Send-to-LinkMap ON, Jev off
 - [Hostinger gotchas](ranklens-hostinger-loopback.md) — root deps only (server_deps_check), no loopback self-calls (inProcessFetch), CSP via meta tag; check /healthz market+up after deploys
+- [Next phase: UX after use](ranklens-next-phase-ux.md) — user will use RankLens first, then redesign UI/UX; collect friction notes in docs/UX-NOTES.md; token rotation on hold
+- [Data plan](ranklens-data-plan.md) — keep all data 1yr+, back up every store, baselines (project.startedOn), change timeline; docs/DATA-PLAN.md, 2 laptop sessions
+- [MCP parity](ranklens-mcp-parity.md) — round 8 MCP gaps built by 2 laptop sessions (PROMPT-MCP-SESSION-A/B); I'm PM + live tester (dry runs only)
+- [Laptop: no heavy work](ranklens-laptop-no-heavy-work.md) — laptop prompts: code + push a branch only; no tests/tsc/dev server; I test, merge, deploy
+- [Talk to sessions directly](ranklens-talk-to-sessions-directly.md) — SendMessage builders + LinkMap PM (JEV-Main-Guider) myself; no paste relays; spend/GSC still his
+- [RankLens Blueprint](ranklens-blueprint.md) — docs/RANKLENS-BLUEPRINT.md: every page/control/MCP tool/gap; update a page section when it changes
+- [Competitor picking](ranklens-competitor-picking.md) — pick rivals that recur across a service's key keywords; no fixed top-N (GBP, AI, SERP too)
+- [LinkMap frozen shapes](ranklens-linkmap-frozen-shapes.md) — 14 MCP read tools LinkMap pulls: add fields only; tell JEV-Main-Guider before any other change (contract §18)
+- [On hold: onboarding, grid paste, time saved](ranklens-on-hold-onboarding-paste.md) — 3 features held 2026-10-15; build only when he asks
+- [Setup reads all data](ranklens-setup-reads-all-data.md) — first picks for a client use every stored day (gsc firstDay → start), never 28/90 days; in MCP instructions
