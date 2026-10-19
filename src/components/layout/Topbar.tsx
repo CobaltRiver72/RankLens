@@ -9,6 +9,7 @@ import { fmtRange } from "@/lib/ui/format";
 import { resolveCompareId } from "@/lib/useData";
 import { DateRangePicker } from "@/components/layout/DateRangePicker";
 import { HeaderClock } from "@/components/layout/HeaderClock";
+import { ActivityIndicator } from "@/components/layout/ActivityIndicator";
 import { TopbarLogChange } from "@/components/LogChange";
 import { isRangeId, rangeId, resolveRange, previousPeriod, sameLastYear } from "@/lib/gsc/live";
 
@@ -179,6 +180,9 @@ export function Topbar({ onOpenCommand, onOpenNav }: { onOpenCommand: () => void
           </DropdownMenu.Portal>
         </DropdownMenu.Root>
       )}
+
+      {/* What is running, what Claude just changed, how often each check runs (ActivityIndicator.tsx). */}
+      <ActivityIndicator />
 
       {/* Log a change: two clicks from any screen (components/LogChange.tsx). */}
       {projectId && <TopbarLogChange />}

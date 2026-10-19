@@ -1002,6 +1002,10 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
     progress(client) {
       return { running: !!running, ...(progress.get(client) ?? {}) };
     },
+    /** Every client's progress (the top bar's activity circle, server/activityApi.mjs). */
+    progressAll() {
+      return [...progress.values()].map((e) => ({ running: !!running, ...e }));
+    },
     /** What is due now, without spending: the counts and the cost. */
     async preview({ projectId = null, force = false } = {}) {
       const snap = await vault.read(["project", "trackedKeyword"]);

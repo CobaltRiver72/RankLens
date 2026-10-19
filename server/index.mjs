@@ -238,6 +238,10 @@ let learnDataRef = null;
 let costStore = null;
 let costApi = null;
 let spendLedger = null;
+// For the top bar's activity circle (server/activityApi.mjs): the rank scheduler and the change Log, once they are up.
+let rankSchedulerRef = null;
+let changeLogRef = null;
+let activityApi = null;
 let spendApi = null;
 let marketStoreRef = null;
 let aiStoreRef = null;
@@ -977,6 +981,28 @@ async function handleRequestInner(req, res) {
       if (await historyApi(req, res, url)) return;
     }
 
+    // What is going on right now, for the top bar's activity circle (activityApi.mjs): checks being collected, open paid runs, Claude's
+    // last 30 minutes for the client. Polled by the app, so it shares the learn routes' rate limit.
+    if (pathname === "/api/activity/now") {
+      const retryS = overLimit(`${ip}:learn`, 240, 60 * 1000);
+      if (retryS) return rateLimited(res, retryS);
+      if (!activityApi) {
+        const { createActivityApi } = await import("./activityApi.mjs");
+        const M = await import("./placementMonitor.mjs");
+        activityApi = createActivityApi({
+          ledger: () => spendLedger,
+          scheduler: () => rankSchedulerRef,
+          changeLog: async () => {
+            learnApiHandle ??= await buildLearnApi();
+            return changeLogRef;
+          },
+          names: async () => new Map((((await M.createInProcessVault(vault.handle, "activity").read(["project"]))?.tables.project) ?? []).map((p) => [p.id, p.name])),
+          sendJson: json,
+        });
+      }
+      if (await activityApi.handle(req, res, url)) return;
+    }
+
     // What a client's timeline and its outcomes read: events, daily series, what worked (learnApi.mjs, learnData.mjs).
     if (pathname.startsWith("/api/learn/")) {
       const retryS = overLimit(`${ip}:learn`, 240, 60 * 1000);
@@ -1324,7 +1350,7 @@ async function buildLearnApi() {
   learnDataRef = learn;
   // The change Log (changeLog.mjs): the stores above plus the vault's activity log and the spend ledger, read as they are up.
   const { createChangeLog } = await import("./changeLog.mjs");
-  const changeLog = createChangeLog({
+  const changeLog = (changeLogRef = createChangeLog({
     learn,
     activity: vault.activity,
     market: () => marketStoreRef,
@@ -1332,7 +1358,7 @@ async function buildLearnApi() {
     patches: () => wsStoreRef,
     spend: () => spendLedger,
     zone: () => ownerSettings.timeZone(),
-  });
+  }));
   return createLearnApi({ learn, sendJson: json, changeLog });
 }
 
@@ -1496,6 +1522,7 @@ async function startMarket() {
         stateFile: path.join(STATE_DIR, "market", "schedule.json"),
       });
       scheduler.start();
+      rankSchedulerRef = scheduler;
       console.log("[ranklens] market     store on; rank schedule on (only clients whose schedule is switched on)");
     }
     marketApi = createMarketApi({ store: opened.store, scheduler, sendJson: json, overview: getMarketOverview, spend: companion.spend, gbp: gbpTracker, grid: gridScanner, area: areaTracker, volumes: volumeTracker, shots: shotTracker, readTables: async (names) => (await M0.createInProcessVault(vault.handle, "market-api").read(names))?.tables ?? {}, readProject: async (id) => (((await M0.createInProcessVault(vault.handle, "market-api").read(["project"]))?.tables.project) || []).find((p) => p.id === id && !p.trashedAt) ?? null, mapsLive: (await import("./rankScheduler.mjs")).dataforseoMapsLive() });

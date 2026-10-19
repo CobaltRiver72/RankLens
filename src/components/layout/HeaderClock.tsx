@@ -1,7 +1,7 @@
 // ---------------------------------------------------------------------------
 // The clock in the header: a small analogue dial with the date, the zone's name and its label beside it ("Thu, Oct 15 · Pacific time · PDT"),
 // in the owner's time zone (Settings → Time zone; default Pacific). Neutral colours; the one accent is on the hands. It ticks each minute and
-// its text hides on a phone (the dial stays).
+// its text hides below 1024 px (the dial stays: the top bar has to fit at 800 px).
 //
 // A click opens it bigger (2026-10-15: "it's too small to read"): a large dial with a second hand, the time in digits, the full date and the
 // zone. Open, it ticks every second; closed, every minute.
@@ -80,7 +80,7 @@ export function HeaderClock() {
           title="Open the clock"
         >
           <Dial size={28} parts={p} />
-          <span className="hidden whitespace-nowrap text-xs text-muted-foreground md:inline">{line}</span>
+          <span className="hidden whitespace-nowrap text-xs text-muted-foreground lg:inline">{line}</span>
         </button>
       </Popover.Trigger>
       <Popover.Portal>
