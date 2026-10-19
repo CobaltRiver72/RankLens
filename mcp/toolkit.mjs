@@ -90,9 +90,11 @@ export function matchProject(projects, query) {
 const names = (ps) => ps.map((p) => `${p.name}${projectDomain(p) ? ` (${projectDomain(p)})` : ""}`).join(", ");
 
 let projectCache = null; // { at, rows }
-const PROJECT_TTL_MS = 30_000;
+// Only so one tool's several lookups share a read: readTables checks /meta and re-reads the table when the vault moved, so a
+// client edited in the app is seen within these 3 s. (It was 30 s, and a fix the owner had just saved read back as not done.)
+const PROJECT_TTL_MS = 3000;
 
-/** Every project row, fresh within 30 s. */
+/** Every project row, fresh within 3 s. */
 export async function allProjects() {
   if (projectCache && Date.now() - projectCache.at < PROJECT_TTL_MS) return projectCache.rows;
   let rows;
@@ -108,7 +110,7 @@ export async function allProjects() {
   return projectCache.rows;
 }
 
-/** Drop the 30 s project list: a client was just added, renamed or re-domained. */
+/** Drop the cached project list: a client was just added, renamed or re-domained. */
 export function forgetProjects() {
   projectCache = null;
 }
@@ -146,7 +148,7 @@ export async function resolveProject(query) {
   try {
     return refuseTrashed(matchProject(await allProjects(), query));
   } catch (e) {
-    // A client added or renamed in the last 30 s (by a tool, or in the app) is not in the cached list: look once more on a fresh read.
+    // A client added or renamed in the last 3 s (by a tool, or in the app) is not in the cached list: look once more on a fresh read.
     if (!projectCache || !/^Unknown project/.test(String(e?.message))) throw e;
     projectCache = null;
     return refuseTrashed(matchProject(await allProjects(), query));
