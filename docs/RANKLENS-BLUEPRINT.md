@@ -2165,6 +2165,10 @@ hold, and what they wrote in their intake form. Every other page reads it.
     blanks only. An intake file (keyed by client name) replaces an answer whose text changed. Clients it couldn't match show
     a card: **Choose a client…**, then **Attach N answers** (or **Replace**, which deletes another client's answers; asks
     twice). **Close**.
+- **Pinned links** (above the tabs, so on every tab; added 2026-10-19): the client's important links (Google Drive folders of
+  GBP photos, docs, sheets, any page) as a row of buttons, each opening in a new tab. **Pin a link** (link, name, what it is:
+  guessed from the address, note). Each link's **⋯** menu: **Edit**, **Unpin** (kept). **Unpinned (N)** lists them with **Pin
+  again**. Nothing is deleted; a link already pinned and a 31st pinned link are refused. MCP: `pinned_links`, `pin_link`.
 - Empty-record prompt: **Prefill from project** (name, website, US) and **Seed N profiles**.
 - Save bar (Business and Owner tabs): says if changes are unsaved, **Discard**, **Save**. Leaving the tab or client with unsaved
   changes asks first.

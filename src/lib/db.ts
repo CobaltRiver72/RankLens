@@ -43,6 +43,7 @@ import type { Issue } from "@/lib/issues/model";
 import type { LinkBudget, LinkPlanItem } from "@/lib/linkplan/model";
 import type { AuthorProfile, GoogleUpdate, PlacementKit, PlacementVersion, PrRelease, Syndication } from "@/lib/placement/types";
 import type { Provenance } from "@/lib/provenance";
+import type { PinnedLink } from "@/lib/client/pinnedLinks";
 
 // Re-export the backlink record types so consumers can import them from either
 // module. Their definitions + rationale live in src/lib/backlinks/types.ts.
@@ -135,6 +136,8 @@ export interface Project {
   rankSchedule?: RankSchedule;
   /** The day the SEO project started (ms, UTC midnight): the SERP change log counts from here. Absent = from the first check. */
   startedAt?: number;
+  /** Pinned links at the top of the Client page (Drive folders of GBP photos, docs…), and the unpinned ones kept (lib/client/pinnedLinks.ts). */
+  pinnedLinks?: PinnedLink[];
   /** The day the SEO work began (yyyy-mm-dd), set in Client → Business. The server writes the client's baseline from it (lib/report/startDate.ts). `startedAt` is the same day in ms. */
   startedOn?: string;
   /** AI visibility tracking (lib/ai): OFF until switched on; nothing is sent to an AI platform before. */

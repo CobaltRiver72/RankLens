@@ -70,6 +70,7 @@ import { StartDate } from "@/views/client/StartDate";
 import { Location } from "@/views/client/Location";
 import { KeywordLocationSetting } from "@/views/client/KeywordLocation";
 import { Intake } from "@/views/client/Intake";
+import { PinnedLinks } from "@/views/client/PinnedLinks";
 import { FillFromIntake } from "@/views/client/FillFromIntake";
 import {
   importIntake,
@@ -364,6 +365,9 @@ export function Client() {
           Nothing recorded for this client yet. Fill the fields below, or start from the defaults.
         </Note>
       )}
+
+      {/* Above the tabs, so the links are there whichever tab is open. */}
+      <PinnedLinks project={project} />
 
       <Tabs
         label="Client"
