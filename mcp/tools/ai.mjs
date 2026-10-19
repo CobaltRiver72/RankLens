@@ -25,7 +25,7 @@ async function ai(method, pathAndQuery, body) {
   if (!res.ok || !out?.ok) throw new Error(out?.message || `AI visibility: HTTP ${res.status}${out?.code ? ` (${out.code})` : ""}`);
   return out;
 }
-/** The client's prompts as saved NOW (the project list a tool resolves by name is cached for 30 s). */
+/** The client's prompts as saved NOW (the project list a tool resolves by name can be 3 s old). */
 async function savedPrompts(id) {
   const row = ((await readTables(["project"])).tables.project || []).find((x) => x.id === id);
   return row?.aiPrompts ?? [];

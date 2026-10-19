@@ -3028,7 +3028,7 @@ Pages by clicks (or impressions) for a date range, with excluded URLs hidden. Ne
 
 ### `refresh_data`
 
-Drop the cached copy of the hosted vault and fetch it again now. If the host is rate-limiting, says so with how long to wait instead of failing on the next call. No effect on file-based setups.
+Drop the cached copy of the hosted vault and fetch it again now. Rarely needed: every read already checks whether anything was saved since (in the app or by a tool) and fetches what changed. If the host is rate-limiting, says so with how long to wait instead of failing on the next call. No effect on file-based setups.
 
 _No input._
 

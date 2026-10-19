@@ -432,8 +432,8 @@ server.registerTool(
   },
   async ({ project, includeArchived }) => {
     const p = await resolveProject(project);
-    // Read the table itself, not the whole-vault copy: that copy is cached for
-    // minutes, so an item archived or added a moment ago (by update_game_plan_item,
+    // Read the table itself, not the whole-vault copy: that copy was cached for
+    // minutes (now re-checked on every read), so an item archived or added a moment ago (by update_game_plan_item,
     // or in the app) still showed its old state.
     const { tables } = await readTables(["gamePlanItem", "tag"]).catch(() => ({ tables: null }));
     // A keyword's ONE note (src/lib/notes/itemNote.ts): written in the Search Console drawer it lives on the tag record; shown here too.
@@ -920,7 +920,7 @@ const KIND_AREA_NOTE =
   "not independent evidence. State that when reporting them to a client.";
 
 /**
- * Work items read from the table itself, as game_plan does. The whole-vault copy is cached for 5 minutes, so an item Claude (or the
+ * Work items read from the table itself, as game_plan does. The whole-vault copy was then up to 5 minutes old, so an item Claude (or the
  * app) added or finished a moment ago was missing from work_plan, work_log and campaign_status (2026-10-09). Falls back to the
  * cached copy only when the table can't be read.
  */
@@ -1000,7 +1000,7 @@ server.registerTool(
   },
   async ({ month, playbook }) => {
     const projects = await loadProjects();
-    // Fresh tables (see freshWorkItems): the cached copy can be 5 minutes old.
+    // Fresh tables (see freshWorkItems), as game_plan reads them.
     const fresh = await readTables(["workItem", "playbook"]).catch(() => null);
     const itemsOf = (p) => (fresh ? (fresh.tables.workItem || []).filter((i) => i.projectId === p.project.id) : (p.workItems ?? []));
     // An archived playbook is the app's "deleted" (it is archived, never
@@ -1092,7 +1092,7 @@ server.registerTool(
   {
     title: "Refresh data",
     description:
-      "Drop the cached copy of the hosted vault and fetch it again now. If the host is rate-limiting, says so with how long to wait instead of failing on the next call. No effect on file-based setups.",
+      "Drop the cached copy of the hosted vault and fetch it again now. Rarely needed: every read already checks whether anything was saved since (in the app or by a tool) and fetches what changed. If the host is rate-limiting, says so with how long to wait instead of failing on the next call. No effect on file-based setups.",
   },
   async () => {
     const age = vaultCacheAge();

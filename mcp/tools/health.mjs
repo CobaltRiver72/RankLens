@@ -253,7 +253,7 @@ export function registerHealthTools(server) {
     guarded(async ({ project, start, end }) => {
       if (!(await gscStoreAvailable())) throw new Error("The Search Console store is not available on the server, so there is nothing to check.");
       const [clients, tables] = await Promise.all([gscClients(), readTables(["project", "servicePage", "sitePage", "brand"]).then((r) => r.tables)]);
-      // The client records as saved just now (the cached project list can be 30 s old).
+      // The client records as saved just now (the cached project list can be 3 s old).
       const projects = tables.project;
       const rowOf = (c) => projects.find((x) => x.id === c.projectId);
       const window = { start, end };

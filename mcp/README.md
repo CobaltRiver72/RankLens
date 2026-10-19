@@ -64,12 +64,19 @@ argument becomes optional:
 | --- | --- |
 | `RANKLENS_URL` | Site root, e.g. `https://your-site.hostingersite.com` |
 | `RANKLENS_PASSWORD` | The same password you sign in to the site with |
-| `RANKLENS_CACHE_MS` | Optional. How long a fetched snapshot is reused. Default 300000 (5 min). |
+| `RANKLENS_CACHE_MS` | Optional. How long the copy is trusted when the site cannot say whether anything changed (`/meta` down or rate-limited). Default 300000 (5 min). |
 
 It signs in at `POST /auth/login`, reads `GET /__vault/snapshot`, and splits that
 whole-database payload into per-project shape — so every tool below works
-identically whichever source is used. Call `refresh_data` to drop the cache
-early.
+identically whichever source is used.
+
+The copy is never served stale. Every read asks `GET /__vault/meta?tables=1`
+(~0.1 s) for the vault's version and per-table fingerprints: the same version
+reuses the copy; a moved one fetches only the tables that changed
+(`/__vault/tables`), and the whole snapshot only when that cannot be done
+safely. So a fix saved in the app, or a write tool's change, shows on Claude's
+very next read. Reads within 3 s of a check share it. `refresh_data` drops the
+copy outright.
 
 Parallel tool calls share one fetch, the session cookie is reused until the site
 answers 401, and a 429 from the host is waited out once (for its `Retry-After`,

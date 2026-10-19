@@ -86,14 +86,25 @@ const KEEP = {
   lmDecision: "lmDecisions",
 };
 
+// How long the copy is trusted when /meta cannot say whether the vault moved
+// (the host is down or rate-limiting /meta). Normally the copy is checked
+// against /meta on every read and reused only while the vault has not moved.
 const DEFAULT_TTL_MS = 5 * 60 * 1000;
+
+// A burst of tool calls inside this window shares one /meta check.
+const BURST_MS = 3000;
 
 // Longest a 429 is waited out before giving up. The server's windows are 60 s,
 // so its Retry-After never legitimately exceeds this.
 const MAX_RETRY_WAIT_MS = 60 * 1000;
 
-let cache = null; // { at: number, projects: object[] }
-let inflight = null; // Promise<object[]> while a fetch is running
+/**
+ * The copy: the tables splitByProject reads, the vault version (mtime) they are, that version's per-table fingerprints when
+ * the server gave them (null: the next change is a full fetch), and the split result the tools read.
+ * @type {null | { at: number, checkedAt: number, mtimeMs: number|undefined, hashes: Record<string,string>|null, tables: Record<string, any>, projects: object[] }}
+ */
+let cache = null;
+let inflight = null; // Promise<object[]> while a check or fetch is running
 let jar = null; // session cookie, reused until the server says 401
 
 function base() {
@@ -177,21 +188,72 @@ function splitByProject(snapshot) {
 }
 
 /**
- * Fetch + split, with a short cache so a burst of tool calls is one request.
+ * Fetch + split, reusing the copy only while the vault has not moved.
+ *
+ * THE COPY USED TO LIVE FOR 5 MINUTES, WHATEVER HAPPENED. The owner would fix
+ * something in the app, ask Claude to check, and Claude read the copy from
+ * before the fix and said it was still not done, for up to 5 minutes (and the
+ * same after Claude's own writes). Now every read asks /meta (a stat, ~0.1 s)
+ * for the vault's version and reuses the copy only when it is the same; a
+ * change saved in the app or by a write tool is seen on the very next read.
+ * Calls within BURST_MS of a check share it, so a burst is still one /meta.
  *
  * The cache alone did not make a burst one request. A client fires several tool
  * calls at once, and with the cache cold (first call, or straight after
  * refresh_data) every one of them missed it, signed in, and downloaded the
  * whole database in parallel — six calls, six logins, six copies of a payload
- * that is 180 MB on the real vault, and the host's 10-per-minute snapshot
+ * that is 80+ MB on the real vault, and the host's 10-per-minute snapshot
  * ceiling gone in one turn. Concurrent callers now share the one fetch in
  * flight.
  */
 export async function loadFromVault() {
-  const ttl = Number(process.env.RANKLENS_CACHE_MS || DEFAULT_TTL_MS);
-  if (cache && Date.now() - cache.at < ttl) return cache.projects;
-  if (!inflight) inflight = fetchVault().finally(() => (inflight = null));
+  if (cache && Date.now() - cache.checkedAt < BURST_MS) return cache.projects;
+  if (!inflight) inflight = (cache ? catchUp(cache) : fetchVault()).finally(() => (inflight = null));
   return inflight;
+}
+
+/** The tables splitByProject reads: everything else in the snapshot is dropped. */
+const SPLIT_TABLES = new Set([...Object.keys(KEEP), "project", "playbook", "backlinkMeta"]);
+const pickSplitTables = (snapshot) => Object.fromEntries([...SPLIT_TABLES].filter((t) => t in snapshot).map((t) => [t, snapshot[t]]));
+
+/**
+ * Bring the copy up to the vault's version. Same version: reuse it. Moved: fetch only the tables whose fingerprint changed
+ * (as the browser does, vault.ts pullChanged), and the whole snapshot only when that cannot be done safely.
+ */
+async function catchUp(held) {
+  const meta = await authedFetch("/__vault/meta?tables=1", {}, { waitOn429: false }).catch(() => null);
+  const m = meta?.ok ? await meta.json().catch(() => null) : null;
+  if (typeof m?.mtimeMs !== "number") {
+    // /meta could not answer: trust the copy for the TTL, as before.
+    const ttl = Number(process.env.RANKLENS_CACHE_MS || DEFAULT_TTL_MS);
+    if (Date.now() - held.at < ttl) return held.projects;
+    return fetchVault();
+  }
+  if (m.mtimeMs === held.mtimeMs) {
+    held.checkedAt = Date.now();
+    return held.projects;
+  }
+  const now = m.tableHashes;
+  const base = held.hashes;
+  if (!now || !base || [...SPLIT_TABLES].some((t) => t in base && !(t in now))) return fetchVault();
+  const changed = [...SPLIT_TABLES].filter((t) => base[t] !== now[t]);
+  if (changed.length === 0) {
+    // Only tables no tool reads changed (vendor directory, run checkpoints...).
+    Object.assign(held, { mtimeMs: m.mtimeMs, hashes: now, checkedAt: Date.now() });
+    return held.projects;
+  }
+  if (changed.length > 32) return fetchVault();
+  const res = await authedFetch(`/__vault/tables?names=${encodeURIComponent(changed.join(","))}&hashes=1`, { headers: { "accept-encoding": "gzip" } }, { waitOn429: false }).catch(() => null);
+  const r = res?.ok ? await res.json().catch(() => null) : null;
+  const got = r?.tableHashes;
+  if (!r?.tables || !got || typeof r.mtimeMs !== "number") return fetchVault();
+  // A table not fetched moved again between the two reads: its rows are not in hand.
+  if ([...SPLIT_TABLES].some((t) => !changed.includes(t) && got[t] !== base[t])) return fetchVault();
+  const tables = { ...held.tables };
+  for (const t of changed) tables[t] = r.tables[t] ?? [];
+  const at = Date.now();
+  cache = { at, checkedAt: at, mtimeMs: r.mtimeMs, hashes: got, tables, projects: splitByProject(tables) };
+  return cache.projects;
 }
 
 /**
@@ -225,10 +287,16 @@ export async function authedFetch(pathAndQuery, init = {}, { waitOn429 = true } 
   return res;
 }
 
-const getSnapshot = () => authedFetch("/__vault/snapshot", { headers: { "accept-encoding": "gzip" } });
+const getSnapshot = (opts) => authedFetch("/__vault/snapshot", { headers: { "accept-encoding": "gzip" } }, opts);
 
 async function fetchVault() {
-  const res = await getSnapshot();
+  // With a copy in hand, a rate-limited snapshot is not worth a minute's wait:
+  // answer from the copy (the old behaviour for 5 minutes anyway) and say so in the log.
+  const res = await getSnapshot({ waitOn429: !cache });
+  if (res.status === 429 && cache) {
+    console.error(`[ranklens] snapshot rate-limited; answering from the copy fetched ${Math.round((Date.now() - cache.at) / 1000)} s ago`);
+    return cache.projects;
+  }
   if (res.status === 429) {
     const retryAfterS = Number(res.headers.get("retry-after")) || 60;
     throw Object.assign(
@@ -270,7 +338,14 @@ async function fetchVault() {
     );
   }
   const projects = splitByProject(snapshot);
-  cache = { at: Date.now(), projects };
+  const mtimeMs = typeof body.mtimeMs === "number" ? body.mtimeMs : undefined;
+  // This version's fingerprints, so the next change fetches only the tables it touched. The server computes them once per
+  // version (every open tab asks too); if the vault already moved on they describe other bytes, and the next change is a full fetch.
+  const meta = await authedFetch("/__vault/meta?tables=1", {}, { waitOn429: false }).catch(() => null);
+  const m = meta?.ok ? await meta.json().catch(() => null) : null;
+  const hashes = m?.tableHashes && m.mtimeMs === mtimeMs ? m.tableHashes : null;
+  const at = Date.now();
+  cache = { at, checkedAt: at, mtimeMs, hashes, tables: pickSplitTables(snapshot), projects };
   return projects;
 }
 
