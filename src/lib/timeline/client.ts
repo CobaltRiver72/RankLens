@@ -71,3 +71,32 @@ export interface LinksOut {
   page?: ReturnType<typeof import("../links/dose").pageView>;
 }
 export const learnLinks = (client: string, page?: string) => get<LinksOut>(`links?client=${encodeURIComponent(client)}${page ? `&page=${encodeURIComponent(page)}` : ""}`);
+
+export interface KeywordOutcomeOut {
+  day: string;
+  today: string;
+  scope: import("./events").NoteScope;
+  event?: { id: string; day: string; source: string; kind: string; title: string; detail?: string; url?: string; keywords?: string[] };
+  windows: number[];
+  beforeDays: number;
+  rows: import("../work/beforeAfter").KeywordRow[];
+  summary: import("../work/beforeAfter").Summary[];
+  control: { keywords: number; appliesTo: string; why?: string };
+  overlaps: TimelineEvent[];
+  label: "indicative-not-proof" | "no-overlap-found";
+  truncated: number;
+  notes: string[];
+}
+
+/** "What changed after": a note, change or event by its id, or a scope and a day (server/learnData.mjs outcomeByKeyword). */
+export const learnKeywordOutcome = (projectId: string, o: { event?: string; day?: string; scope?: import("./events").NoteScope; keywords?: string[] }) => {
+  const q = [`client=${encodeURIComponent(projectId)}`];
+  if (o.event) q.push(`event=${encodeURIComponent(o.event)}`);
+  if (o.scope && o.day) {
+    q.push(`day=${o.day}`, `kind=${o.scope.kind}`);
+    if (o.scope.kind === "page" || o.scope.kind === "keyword") q.push(`value=${encodeURIComponent(o.scope.value)}`);
+    if (o.scope.kind === "keywords") q.push(`keywords=${encodeURIComponent(o.scope.values.join("|"))}`);
+    if (o.scope.kind === "page" && o.keywords?.length) q.push(`keywords=${encodeURIComponent(o.keywords.join("|"))}`);
+  }
+  return get<KeywordOutcomeOut>(`keyword-outcome?${q.join("&")}`);
+};

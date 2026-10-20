@@ -28,6 +28,8 @@ import { useOwnerZone } from "@/lib/ui/useOwnerZone";
 import { fetchChangeLog, type ChangeLogOut } from "@/lib/changelog/client";
 import { entryText } from "@/lib/changelog/filters";
 import { KIND_LABEL, LOG_KINDS, WHO_LABEL, WHO_LIST, type ChangeEntry, type ChartLink, type LogKind, type Who } from "@/lib/changelog/types";
+import { measuresFor } from "@/lib/changelog/result";
+import { WhatChangedAfterSheet, type Choice } from "@/views/timeline/WhatChangedAfter";
 import { cn } from "@/lib/utils";
 
 const PAGE = 100;
@@ -79,6 +81,7 @@ export function ChangeLog({ projectId, onOpenChart }: { projectId: string; onOpe
   const [busy, setBusy] = React.useState(true);
   const [loadingMore, setLoadingMore] = React.useState(false);
   const [detail, setDetail] = React.useState<Row | null>(null);
+  const [after, setAfter] = React.useState<Choice[] | null>(null);
 
   // The search goes to the server (it reads every entry, not only the ones shown) after a short pause.
   React.useEffect(() => {
@@ -351,13 +354,18 @@ export function ChangeLog({ projectId, onOpenChart }: { projectId: string; onOpe
           onOpenChart(c);
         }}
         onOpenRecord={(e) => e.ref && openRecord({ table: e.ref.table, key: e.ref.key, projectId })}
+        onWhatChanged={(e) => {
+          setDetail(null);
+          setAfter([{ event: e.id, label: e.title, day: e.chart?.day ?? new Date(e.at).toISOString().slice(0, 10), scope: e.resultScope ?? e.subject ?? { kind: "site" } }]);
+        }}
       />
+      <WhatChangedAfterSheet projectId={projectId} open={!!after} onOpenChange={(o) => !o && setAfter(null)} choices={after ?? []} />
     </section>
   );
 }
 
 /** Everything one entry says, in a drawer (a row never expands in place). */
-function DetailSheet({ row, onClose, onChart, onOpenRecord }: { row: Row | null; onClose: () => void; onChart: (c: ChartLink) => void; onOpenRecord: (e: ChangeEntry) => void }) {
+function DetailSheet({ row, onClose, onChart, onOpenRecord, onWhatChanged }: { row: Row | null; onClose: () => void; onChart: (c: ChartLink) => void; onOpenRecord: (e: ChangeEntry) => void; onWhatChanged: (e: ChangeEntry) => void }) {
   const e = row?.e;
   const canOpen = !!e?.ref && !!VIEW_FOR_TABLE[e.ref.table];
   return (
@@ -421,10 +429,15 @@ function DetailSheet({ row, onClose, onChart, onOpenRecord }: { row: Row | null;
                 ) : (
                   <p className="mt-1 text-muted-foreground">Nothing to measure on this one: it is a reading, a payment, an import or a setting.</p>
                 )}
-                <p className="mt-1 text-xs text-muted-foreground">The two weeks before against the latest week. The Chart's "Did it work?" compares with keywords nobody touched.</p>
+                <p className="mt-1 text-xs text-muted-foreground">The 28 days before against the days since, as far as the 28, 56 or 90-day window has got: the same reading as "What changed after", which gives it keyword by keyword and against keywords nobody touched.</p>
               </div>
             </div>
             <div className="flex flex-wrap gap-2 border-t p-3">
+              {measuresFor(e).length > 0 && (
+                <Button variant="outline" className="min-w-0 flex-1" onClick={() => onWhatChanged(e)} title="Each keyword's position, clicks and impressions before and after">
+                  What changed after →
+                </Button>
+              )}
               {e.chart && (
                 <Button variant="outline" className="min-w-0 flex-1" onClick={() => onChart(e.chart!)}>
                   See on the Chart →

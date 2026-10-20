@@ -361,8 +361,9 @@ of keywords to work on.
 - *KPI cards*: Clicks, Impressions, CTR, Avg. position, each with the change against the comparison period and a small trend line.
 - *Performance over time*
   - **Clicks / Impressions / Position** switch for the chart.
-  - **Annotate**: pick a date and type what changed, then **Add**; it shows as a dashed line on the chart. Each note shows as a chip below
-    with an **X** to remove it.
+  - **Notes** (the shared note layer, below): each note of the client is a dashed line and a dot on the chart; hover for its words, click
+    for **What changed after**. Click a day on the chart, then **Log what we did on 14 Oct**, or press **Add a note**. A list under the chart
+    names each note with its **What changed after** button. A note is never removed.
 - *Action cards* (top five each; click a keyword to open its detail panel)
   - **Top quick wins**: keywords at about position 4 to 15 with real demand, most extra clicks a month first. **View all** opens Search
     Console keywords with the Quick wins preset.
@@ -396,7 +397,7 @@ of keywords to work on.
 | Open a keyword's detail | `rank_history`, `pages_for_keyword`, `gsc_history` (query) | Read |
 
 **Not in the MCP yet.**
-- Removing an annotation (the X on a chart chip): `update_annotation` can edit one but nothing removes it.
+- Nothing removes a note: by rule notes are never deleted, in the app or the MCP.
 
 **Related pages.** Search Console keywords (View all), AI Visibility, Link Plan, Timeline (every dated change), Imports.
 
@@ -1115,7 +1116,8 @@ and Claude and Perplexity after a price check), how high, whether its site is ci
 - No answers yet: a note and **Open Settings**.
 - A card per platform: named in N of M runs, average rank, cited, change since the last cycle.
 - **Brand checks (not counted)**: answers to questions that name the client.
-- **Trend**, **Share of voice** against the competitors, **How the sentences about the client read** (with sentiment on), **What
+- **Trend** (carries the client's notes: a dashed line and a dot per note day, hover for the words, click for **What changed after**;
+  click a check, then **Log what we did on …**), **Share of voice** against the competitors, **How the sentences about the client read** (with sentiment on), **What
   changed since the last cycle**.
 
 *Questions tab*
@@ -1240,7 +1242,10 @@ is where you find quick wins, weak click rates and keywords that are slipping.
 *Keyword detail drawer (shared with Pages)*
 - Badges: brand, intent, city, modifier. Clicks, Impressions, CTR, Position, and "+N clicks/mo potential if moved to
   position X".
-- **Trend** chart with a **Clicks / Impressions / Position** switch (weekly over all stored history for a connected client).
+- **Trend** chart with a **Clicks / Impressions / Position** switch (weekly over all stored history for a connected client). It carries the
+  notes that concern this keyword or page (its own, the keywords or page it is meant to win, and the client's): a dashed line and a dot per
+  note day. Hover for the words, click a dot for **What changed after**; click a point, then **Log what we did on 14 Oct** (the dialog opens with
+  that day and this keyword or page filled in).
 - **Pages ranking for this**: the pages Google showed for it ("from GSC", or "inferred" from URL similarity when only an
   export exists). Click one to open that page's detail.
 - **Tags**: type and press Enter to add; x removes one. **Note**: free text, saved as you type.
@@ -2063,7 +2068,8 @@ on the client as a list, newest first, with the date and time, who did it, what 
 - The line: the server's daily Google rank checks (falls back to Search Console average position when there are fewer than
   3 readings), Search Console clicks, the map grid (share of points in the top 3), or AI Visibility (share of answers naming
   the client).
-- The dots: logged changes, page-watch changes, work marked done, links live or lost, the client's Google Business Profile
+- The notes: your annotations and Claude's (`add_annotation`), read from this browser's own copy of them, drawn by the shared note layer.
+- The dots: page-watch changes, work marked done, links live or lost, the client's Google Business Profile
   changes, Google updates, site issues, page patches handed over. The dashed line is the project start date.
 - All read from the server's stores. Nothing here spends or fetches.
 
@@ -2075,12 +2081,14 @@ on the client as a list, newest first, with the date and time, who did it, what 
 - **What the line shows**: **Position / Clicks / Map coverage / AI named-in**.
 - **For**: **The whole client**, **A page** (pages with tracked keywords), or **A keyword** (active tracked keywords).
 - **How far back**: **6 months / 12 months / 2 years**.
-- Chart: the line, coloured dots for events (click one to select its day; click again to clear), the "Work started" dashed
-  line, a colour key, and a source line saying which store the numbers came from and that a dot is not proof.
+- Chart: the line, coloured dots for events (click one to select its day; click again to clear), the **notes** (a dashed line and a dot
+  per note day: hover for the label and note, click for **What changed after**), the "Work started" dashed line, a colour key, and a
+  source line saying which store the numbers came from and that a dot is not proof. Click a day, then **Log what we did on 14 Oct** (opens
+  Log a change with that day and the chart's page or keyword).
 - Events list
   - With no dot picked: the newest 8 events ("Click a dot for what it was").
   - With a dot picked: everything on that day, each with date, source, title, before → after, detail, keywords, page, and a
-    **Did it work?** button (not for Google updates).
+    **Did it work?** button (not for Google updates) and **What changed after →** (what was done: notes, work, links, page patches).
 
 **How to use it.**
 1. Pick the client, then **Position** and **12 months**.
@@ -2088,6 +2096,40 @@ on the client as a list, newest first, with the date and time, who did it, what 
 3. Click a dot near a rise or drop to see what happened that day.
 4. Press **Did it work?** on that event for the before/after reading.
 5. When you change something on the site or profile, press **Log a change** so it shows up next time.
+
+### Timeline › What changed after (a note, keyword by keyword)
+
+**What it's for.** "We built links" or "we fixed X" on a date, and then what happened to each keyword. Opens from a note's dot on any
+chart, from **What changed after →** in the Timeline's event list, or from a Log entry's drawer. A side panel with a table and a CSV.
+
+**Where the notes show.** One shared layer (`src/components/charts/NoteMarkers.tsx`) draws them the same way on: the Timeline chart,
+Today's Focus ("Performance over time"), the keyword and page drawer's trend, and AI Visibility → Overview's trend. Each chart shows the
+notes that concern it: the client's, its page's, its keyword's. The SERP Tracker's keyword panel (Overview → Position over time) carries them too: a dashed line and a dot per note day over the computer and phone lines, and **Log what we did** under the chart.
+
+**Who is in the table** (a note's scope; written so an old note reads the same):
+- a note with a **page** (url): that page. Rows = the tracked keywords aimed at it, the keywords the note names, and the keywords
+  Search Console says the page ranks for (up to 60);
+- a note with **keywords and no page**: those keywords only (one or several; never the whole client);
+- a note with **neither**: the whole client. Rows = every tracked keyword.
+
+**The columns.** Google position before → after, **computer and phone apart** (a keyword with checks on only one device shows one);
+Maps position (the map check's rank, 100+ = not in the top 100); Search Console position, clicks and impressions; a short **Result**.
+Below 1100 px each keyword is a card.
+
+**The windows (one set, here and in the Log's "Result so far").** The 28 days **before** the day against the first **28, 56 or 90 days
+after** (switch at the top; the day itself is in neither side). A window not over yet reads **as far as it has got** ("so far: 14 of
+28 days"); under 7 days is **too soon**. A position is the middle of the days' checks; clicks and impressions compare the daily average.
+A keyword with too few readings is **too few to tell**, with too few clicks (under 30 in all) **too few clicks to tell**; nothing stored
+says so. Google ranks are judged **beyond a control**: tracked keywords nobody changed near the day (the same rule as "Did it work?").
+Maps, Search Console and the counts are not adjusted. The other changes near the day are listed under the table: **indicative, not
+proof**.
+
+**For Claude (MCP).**
+
+| Task | Tool(s) | Read/Write |
+|---|---|---|
+| Log what was done (page, keywords, kind, date) | `add_annotation` | Write |
+| The same table for a note or change id (or a day and a scope), all three windows or one | `change_results` | Read |
 
 ### Timeline › Log tab
 
@@ -2116,9 +2158,10 @@ and nothing in it can be deleted.
 - **What**, and **what changed** (before → after where the record has it). A pass of checks is one entry ("SERP check: 18
   keywords"); many like changes at once (an import of keywords) are one entry with a count.
 - **Cost**, if it was paid (a check or scan carries what it cost; other spend is its own entry, with the balance before and after).
-- **Result so far**: the average rank, clicks or map coverage since it (the two weeks before against the latest week; "too soon"
-  under a week; "no readings" when nothing is stored). It sits beside the change; it is not proof the change caused it. The Chart's
-  **Did it work?** is the controlled reading.
+- **Result so far**: the average rank, clicks or map coverage since it, read exactly as the **What changed after** table reads it (the 28
+  days before against the days since, as far as the 28, 56 or 90-day window has got; "too soon" under 7 days; "too few readings to tell";
+  "no readings" when nothing is stored). It sits beside the change; it is not proof the change caused it. A change typed later for an
+  earlier day is read from the day it names. **What changed after →** in the drawer gives it keyword by keyword.
 - **Chart**: opens the Chart on this entry's line, page or keyword and day (a dashed line marks it).
 
 **Controls.** **Kind**, **Who** (each with a count), **From / to** dates (whole days in your time zone), search, Columns, Export,
@@ -2145,7 +2188,7 @@ or key press counts.
 | Events and the chart's line (metric, scope, range) | `client_timeline` (`metric`, `scope`, `value`, `since`, `until`, `source`) | Read |
 | Did it work? on an event | `change_outcome` (`day`, `scope`, `value`, `event`); `work_results` for finished work items | Read |
 | Log a change | `add_annotation` (`kind`, `date`, `label`, `url`, `keywords`, `note`) | Write |
-| Fix a logged change (date, label, kind, page) | `update_annotation` | Write |
+| Fix a logged change (date, label, kind, page, keywords) | `update_annotation` | Write |
 | List logged changes | `list_annotations` | Read |
 | Search Console line with annotations | `gsc_history` | Read |
 | Rank line | `rank_history` | Read |
@@ -3025,7 +3068,7 @@ The rest are candidates for new MCP tools. Ask SEO Claude to rank them by how of
   preview.
 
 ### Today's Focus (`today`)
-- Removing an annotation (the X on a chart chip): `update_annotation` can edit one but nothing removes it.
+- Nothing removes a note: by rule notes are never deleted, in the app or the MCP.
 
 ### Reports (`reports`)
 - **Approve**: not in the MCP on purpose. Every report tool says approving is the owner's click.

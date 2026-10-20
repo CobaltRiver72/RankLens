@@ -2,6 +2,8 @@
 //   GET /api/learn/events?client=[&from=&to=]                          every dated thing on the client, and its start day
 //   GET /api/learn/series?client=&metric=&kind=site|page|keyword[&value=&from=&to=]   one metric's daily points
 //   GET /api/learn/outcome?client=&kind=&value=&day=[&measures=rank,coverage,ai&event=]   did a change move the ranks, the map grid, AI?
+//   GET /api/learn/keyword-outcome?client=&event=<note, change or event id>   "What changed after": one change keyword by keyword (28 days before vs 28/56/90 after)
+//   GET /api/learn/keyword-outcome?client=&kind=&value=&day=[&keywords=a|b]   the same for a scope and a day (kind: site, page, keyword, keywords)
 //   GET /api/learn/links?client=all|id[&page=]    the link dose table (0 / 1–2 / 3–5 / 6+ links a month, then 30/60/90 days of ranks), per page for one client
 //   GET /api/learn/playbook?client=all|id          what works: each kind of change, how many measured, how many gained, the typical size
 //   GET /api/learn/changelog?client=[&kind=&who=&from=&to=&q=&limit=&cursor=]   one client's change Log: everything done and seen, newest first (changeLog.mjs)
@@ -63,6 +65,26 @@ export function createLearnApi({ learn, sendJson, now = Date.now, extra = [], ch
       const measures = (q("measures") || "rank,coverage,ai").split(",").map((m) => m.trim()).filter(Boolean);
       const out = await learn.outcome(client, { scope: kind === "site" ? { kind } : { kind, value: q("value") }, day, measures, exceptEventId: q("event") || undefined });
       if (!out) return sendJson(res, 404, { ok: false, code: "no-such-client" }), true;
+      return sendJson(res, 200, { ok: true, ...out }), true;
+    }
+    if (req.method === "GET" && url.pathname === "/api/learn/keyword-outcome") {
+      if (!client) return bad("client-required", "Needs a client.");
+      const event = q("event") || undefined;
+      let scope;
+      let keywords;
+      const day = q("day") || undefined;
+      // An event id alone, or a day and a scope (alone, or beside an id that may not be a timeline event: it is then the fallback).
+      if (!event || q("kind")) {
+        if (!day || !DAY_RE.test(day)) return bad("bad-day", "Give an event id, or a day (yyyy-mm-dd) and a scope.");
+        const kind = q("kind") || "site";
+        const kws = (q("keywords") || "").split("|").map((x) => x.trim()).filter(Boolean).slice(0, 20);
+        if (!["site", "page", "keyword", "keywords"].includes(kind) || (kind === "keyword" && !q("value")) || (kind === "page" && !q("value")) || (kind === "keywords" && !kws.length)) return bad("bad-scope", "kind is site, page, keyword or keywords; a page or keyword needs a value; keywords needs keywords=a|b.");
+        scope = kind === "site" ? { kind } : kind === "keywords" ? { kind, values: kws } : { kind, value: q("value") };
+        if (kind === "page" && kws.length) keywords = kws;
+      }
+      const out = await learn.outcomeByKeyword(client, { event, scope, keywords, day });
+      if (!out) return sendJson(res, 404, { ok: false, code: "no-such-client" }), true;
+      if (out.error) return sendJson(res, 404, { ok: false, code: out.error, message: out.message }), true;
       return sendJson(res, 200, { ok: true, ...out }), true;
     }
     if (req.method === "GET" && url.pathname === "/api/learn/links") {

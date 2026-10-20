@@ -272,6 +272,33 @@ export interface ScopeContext {
 
 const kwKey = (k: string) => k.trim().replace(/\s+/g, " ").toLowerCase();
 
+/**
+ * What a note or change is about, for reading its results (docs/PROMPT-TIMELINE-NOTES.md): a page (its address; the keywords it names ride
+ * along), else the keywords it names (one: that keyword; several: those keywords, never the whole site), else the whole client.
+ */
+export type NoteScope = Scope | { kind: "keywords"; values: string[] };
+export interface ResultScope {
+  scope: NoteScope;
+  /** Keywords a page note also names. */
+  keywords?: string[];
+}
+export function eventScope(e: Pick<TimelineEvent, "subject" | "keywords">): ResultScope {
+  const seen = new Set<string>();
+  const kws: string[] = [];
+  for (const k of e.keywords ?? []) {
+    const key = kwKey(k);
+    if (key && !seen.has(key)) {
+      seen.add(key);
+      kws.push(k.trim().replace(/\s+/g, " "));
+    }
+  }
+  if (e.subject.kind === "page") return { scope: { kind: "page", value: e.subject.value }, ...(kws.length ? { keywords: kws } : {}) };
+  if (kws.length === 1) return { scope: { kind: "keyword", value: kws[0] } };
+  if (kws.length > 1) return { scope: { kind: "keywords", values: kws } };
+  if (e.subject.kind === "keyword") return { scope: { kind: "keyword", value: e.subject.value } };
+  return { scope: { kind: "site" } };
+}
+
 /** The tracked keywords' target pages as the context the scope check needs. */
 export function scopeContext(tracked: readonly { query: string; pageUrl?: string; status?: string }[]): ScopeContext {
   const m = new Map<string, string>();
@@ -284,8 +311,9 @@ export function scopeContext(tracked: readonly { query: string; pageUrl?: string
  * scope. For a page: events on that page, or naming a keyword whose target page it is. For a keyword: events naming it, or on the
  * page it is meant to win.
  */
-export function inScope(e: TimelineEvent, scope: Scope, ctx: ScopeContext): boolean {
+export function inScope(e: TimelineEvent, scope: Scope | { kind: "keywords"; values: string[] }, ctx: ScopeContext): boolean {
   if (scope.kind === "site") return true;
+  if (scope.kind === "keywords") return scope.values.some((v) => inScope(e, { kind: "keyword", value: v }, ctx));
   if (e.subject.kind === "site" && !e.keywords?.length) return true;
   const kws = (e.keywords ?? []).map(kwKey);
   if (scope.kind === "page") {

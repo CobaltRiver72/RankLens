@@ -82,7 +82,17 @@ try {
   await call("update_annotation", { project: "p-a", annotationId: "nope", date: "2026-09-15" }, true);
   await call("update_annotation", { project: "p-a", annotationId: "an1", label: "By Shop Positioner" }, true);
   await call("update_annotation", { project: "p-a", annotationId: "an1" }, true);
-  ok("update_annotation: dry run writes nothing, the date moves, the rest is kept, bad input refused");
+  // keywords: add (dry run first), identical is nothing, replace, clear; a banned word is refused
+  const dryKw = await call("update_annotation", { project: "p-a", annotationId: "an1", keywords: ["ceramic coating", "ppf"], dryRun: true });
+  assert.match(dryKw.summary, /^Would change keywords/);
+  assert.equal((await table("annotation"))[0].keywords, undefined);
+  await call("update_annotation", { project: "p-a", annotationId: "an1", keywords: ["ceramic coating", "Ceramic  coating", "ppf"] });
+  assert.deepEqual((await table("annotation"))[0].keywords, ["ceramic coating", "ppf"], "tidied and de-duplicated");
+  assert.match((await call("update_annotation", { project: "p-a", annotationId: "an1", keywords: ["ceramic coating", "ppf"] })).summary, /Nothing to change/);
+  await call("update_annotation", { project: "p-a", annotationId: "an1", keywords: null });
+  assert.equal((await table("annotation"))[0].keywords, undefined, "null clears");
+  await call("update_annotation", { project: "p-a", annotationId: "an1", keywords: ["disavow file"] }, true);
+  ok("update_annotation: dry run writes nothing, the date moves, the rest is kept, keywords can be added, replaced or cleared, bad input refused");
 
   // --- review_serp_change annotationId
   await call("review_serp_change", { project: "p-a", id: "chg|x", annotationId: "no-such-annotation" }, true);

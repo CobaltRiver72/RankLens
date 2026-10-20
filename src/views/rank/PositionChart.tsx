@@ -21,6 +21,9 @@ import { ChartTooltipBox, FloatingTooltip, type TipRow } from "@/components/char
 import { useChartPointer } from "@/components/charts/useChartPointer";
 import { RangeButtons, shownRange, useChartRange } from "@/components/charts/RangeButtons";
 import { ChartLegend } from "@/components/charts/ChartLegend";
+import { NoteDot, useChartNotes } from "@/components/charts/NoteMarkers";
+import { useAppState } from "@/store/appState";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { dateWords, nearestIndex, numText, posText, rangeOptions, rangeStart, spanDays, toViewX, toggleSeries } from "@/lib/charts/chartMath";
 
@@ -74,6 +77,7 @@ export function PositionChart({
   google,
   onGoogleClick,
   chartId = "position-over-time",
+  keyword,
 }: {
   searchConsole: readonly ScDay[];
   google: readonly ChartPoint[];
@@ -81,7 +85,13 @@ export function PositionChart({
   onGoogleClick?: (p: ChartPoint) => void;
   /** Keeps the range per chart while the page is open. */
   chartId?: string;
+  /** The keyword this chart is for: its notes (its own, the ones on its target page and the client's) are drawn on it (charts/NoteMarkers). */
+  keyword?: string;
 }) {
+  const { projectId } = useAppState();
+  const chartNotes = useChartNotes(keyword ? projectId : null, keyword ? { kind: "keyword", value: keyword } : { kind: "site" });
+  // The day last under the pointer, for "Log what we did on …".
+  const lastDay = React.useRef<string | null>(null);
   // The width of the box it sits in: the chart draws at that width, so nothing is stretched.
   const box = React.useRef<HTMLDivElement>(null);
   const [W, setW] = React.useState(W0);
@@ -194,6 +204,7 @@ export function PositionChart({
   const rungs = [top, Math.round(top + (bottom - top) / 2), bottom];
 
   const act = p.active != null ? targets[p.active] : null;
+  if (act) lastDay.current = act.day;
   // Both sources on the active day.
   const scDay = act ? sc.find((q) => q.date === act.day) : undefined;
   const gcDay = act ? gc.filter((q) => dayOf(q.at) === act.day) : [];
@@ -249,6 +260,20 @@ export function PositionChart({
             </>
           )}
           {act && <line x1={x(act.at)} x2={x(act.at)} y1={PAD.t} y2={H - PAD.b} className="stroke-muted-foreground" strokeWidth="1" strokeDasharray="3 3" />}
+          {/* Notes: a dashed line on each note day and a dot on it (hover for the words, click for what changed after). */}
+          {all.length > 0 &&
+            [...new Set(chartNotes.notes.map((n) => n.day))]
+              .filter((d) => dayMs(d) >= t0 && dayMs(d) <= t1)
+              .map((d) => {
+                const day = chartNotes.notes.filter((n) => n.day === d);
+                const nx = x(dayMs(d));
+                return (
+                  <g key={`note-${d}`}>
+                    <line x1={nx} x2={nx} y1={PAD.t} y2={H - PAD.b} className="stroke-muted-foreground" strokeWidth="1" strokeDasharray="4 3" strokeOpacity="0.7" />
+                    <NoteDot cx={nx} cy={PAD.t + 4} notes={day} day={d} onOpen={() => chartNotes.open(day)} />
+                  </g>
+                );
+              })}
           {sc.length > 1 && <polyline points={line(sc)} fill="none" className="stroke-primary" strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" />}
           {DEVS.map((d) => gcShown[d].length > 1 && <polyline key={d} points={line(gcShown[d])} fill="none" className={DEV_STROKE[d]} strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" strokeDasharray={split && d === "mobile" ? "5 3" : undefined} />)}
           {sc.length === 1 && <circle cx={x(sc[0].at)} cy={y(sc[0].position)} r="2.5" className="fill-primary" />}
@@ -262,7 +287,18 @@ export function PositionChart({
             <ChartTooltipBox title={dateWords(act.day)} rows={rows} footer={canOpen ? "Click, Enter or tap again to open the check" : undefined} />
           </FloatingTooltip>
         )}
-        <figcaption>{legend}</figcaption>
+        <figcaption>
+          {legend}
+          {keyword && projectId && (
+            <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              {chartNotes.notes.length > 0 && <span>{chartNotes.notes.length} note{chartNotes.notes.length === 1 ? "" : "s"} on this chart: hover a dot for the words, click it for what changed after.</span>}
+              <Button size="xs" variant="outline" onClick={() => chartNotes.log(lastDay.current ?? undefined)} title="Log what was done on a day: the day last under the pointer, else today">
+                Log what we did{lastDay.current ? ` on ${fmtDate(lastDay.current).replace(/,? \d{4}$/, "")}` : ""}
+              </Button>
+            </div>
+          )}
+          {chartNotes.ui}
+        </figcaption>
       </figure>
     </div>
   );

@@ -188,6 +188,8 @@ const records = {
   annotation: [
     { id: "a1", projectId: P, date: "2026-10-12", kind: "gbp", label: "Added photos to the profile", createdAt: T("2026-10-12T15:00:00Z"), note: "12 new photos" },
     { id: "a2", projectId: P, date: "2026-10-10", kind: "title", label: "Title changed", source: "log-a-change" },
+    // Typed on 15 Oct for 5 Oct, naming two keywords and no page.
+    { id: "a3", projectId: P, date: "2026-10-05", kind: "content", label: "New copy", keywords: ["k one", "k two"], createdAt: T("2026-10-15T15:00:00Z") },
     { id: "ann|link-live|l9", projectId: P, date: "2026-10-09", kind: "links", label: "the link-live twin" },
     { id: "gu", projectId: P, date: "2026-10-01", kind: "algorithm-update", label: "A Google update" },
   ],
@@ -263,7 +265,13 @@ const ann2 = log1.find((e) => e.id === "rec|annotation|a2");
 assert.equal(ann2.dayOnly, true, "a change logged only for a day has no time");
 assert.equal(ann2.kind, "site");
 assert.equal(ann2.at, T("2026-10-10T12:00:00Z"));
-ok("records marked as Claude's, logged changes and day-only entries");
+const ann3 = log1.find((e) => e.id === "rec|annotation|a3");
+assert.equal(ann3.chart.day, "2026-10-05", "a change typed on 15 Oct for 5 Oct is read from 5 Oct, not from the day it was typed");
+assert.equal(ann3.onDay, "2026-10-05");
+assert.deepEqual(ann3.resultScope, { kind: "keywords", values: ["k one", "k two"] }, "a note naming two keywords is read for those keywords, not the whole client");
+assert.equal(ann.onDay, undefined, "a change typed on its own day has nothing to say");
+assert.equal(ann2.resultScope, undefined);
+ok("records marked as Claude's, logged changes and day-only entries; a note is read from the day it says and for the keywords it names");
 
 // checks, scans, spend: one record, one entry, with its cost
 const sched = log1.find((e) => e.id.startsWith("chk|organic|schedule"));
@@ -398,21 +406,30 @@ ok("paging by cursor: every entry once, in order");
 
 // --- the result so far -------------------------------------------------------------------------------------------------------------------
 const pts = (rows) => rows.map(([day, value]) => ({ day, value }));
-const rank = pts([["2026-09-20", 12], ["2026-09-25", 12], ["2026-10-02", 11], ["2026-10-08", 8], ["2026-10-14", 8]]);
+// Daily readings, one value from a day to a day.
+const flat = (from, to, v) => {
+  const out = [];
+  for (let t = Date.parse(`${from}T00:00:00Z`); t <= Date.parse(`${to}T00:00:00Z`); t += 86_400_000) out.push({ day: new Date(t).toISOString().slice(0, 10), value: v });
+  return out;
+};
+const rank = [...flat("2026-09-03", "2026-09-30", 12), ...flat("2026-10-02", "2026-10-14", 8)];
 const up = resultSince("rank", rank, "2026-10-01", "2026-10-15");
 assert.equal(up.tone, "up", "a lower rank number is better");
-assert.equal(up.before, 12, "the two weeks before the day: 12 and 12");
+assert.equal(up.before, 12, "the 28 days before the day");
 assert.equal(up.after, 8);
-assert.match(up.text, /Average rank 12 → 8 \(better\)/);
+assert.match(up.text, /Average rank 12 → 8: Better after the change \(so far: 14 of 28 days, against the 28 days before\)/);
+assert.match(resultSince("rank", [...flat("2026-06-12", "2026-07-09", 12), ...flat("2026-07-11", "2026-10-08", 8)], "2026-07-10", "2026-10-15").text, /\(90 days, against the 28 days before\)/, "a change over 90 days old is read against the 90-day window");
 assert.equal(resultSince("rank", rank, "2026-10-12", "2026-10-15").tone, "soon", "under a week there is nothing to say");
 assert.equal(resultSince("rank", [], "2026-09-01", "2026-10-15").tone, "none");
-assert.equal(resultSince("rank", pts([["2026-09-30", 5]]), "2026-10-01", "2026-10-15").tone, "none", "no readings since");
-assert.equal(resultSince("rank", pts([["2026-10-10", 5], ["2026-10-14", 5]]), "2026-10-01", "2026-10-15").tone, "none", "no readings from before");
-const clicks = pts([["2026-09-20", 10], ["2026-09-28", 10], ["2026-10-10", 20], ["2026-10-14", 20]]);
+assert.equal(resultSince("rank", pts([["2026-09-30", 5]]), "2026-10-01", "2026-10-15").tone, "none", "too few readings (and none since)");
+assert.match(resultSince("rank", pts([["2026-09-30", 5]]), "2026-10-01", "2026-10-15").text, /Too few readings to tell/);
+assert.equal(resultSince("rank", flat("2026-10-02", "2026-10-14", 5), "2026-10-01", "2026-10-15").tone, "none", "no readings from before");
+const clicks = [...flat("2026-09-03", "2026-09-30", 10), ...flat("2026-10-02", "2026-10-14", 20)];
 assert.equal(resultSince("clicks", clicks, "2026-10-01", "2026-10-15").tone, "up");
-assert.equal(resultSince("clicks", pts([["2026-09-20", 20], ["2026-10-14", 10]]), "2026-10-01", "2026-10-15").tone, "down");
-assert.equal(resultSince("rank", pts([["2026-09-25", 8], ["2026-10-12", 8.2], ["2026-10-14", 8.2]]), "2026-10-01", "2026-10-15").tone, "flat", "about the same");
-assert.equal(resultSince("coverage", pts([["2026-09-25", 30], ["2026-10-14", 55]]), "2026-10-01", "2026-10-15").tone, "up");
+assert.equal(resultSince("clicks", [...flat("2026-09-03", "2026-09-30", 20), ...flat("2026-10-02", "2026-10-14", 10)], "2026-10-01", "2026-10-15").tone, "down");
+assert.match(resultSince("clicks", [...flat("2026-09-03", "2026-09-30", 0), ...flat("2026-10-02", "2026-10-14", 1)], "2026-10-01", "2026-10-15").text, /Too few clicks to tell/, "13 clicks in all say nothing");
+assert.equal(resultSince("rank", [...flat("2026-09-03", "2026-09-30", 8), ...flat("2026-10-02", "2026-10-14", 8.4)], "2026-10-01", "2026-10-15").tone, "flat", "under a position is no clear change");
+assert.equal(resultSince("coverage", pts([["2026-09-25", 30], ["2026-09-29", 30], ["2026-10-10", 55], ["2026-10-14", 55]]), "2026-10-01", "2026-10-15").tone, "up");
 assert.equal(MEASURE_LABEL.coverage, "Map coverage");
 assert.deepEqual(measuresFor({ kind: "checks" }), [], "a reading is not a change to measure");
 assert.deepEqual(measuresFor({ kind: "spend" }), []);

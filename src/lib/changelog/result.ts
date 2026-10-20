@@ -1,10 +1,14 @@
 // ---------------------------------------------------------------------------
 // "The result so far" on a change Log entry: what the rank, clicks or map coverage did since it, from the daily points RankLens already
-// stores (server/learnData.mjs series). The same plain comparison everywhere: the two weeks before the day against the latest week. It says
-// "too soon" under a week, and "no readings" when the store has none; it never claims the entry caused the move (a result is beside it, not
-// proof: the Chart's "Did it work?" is the controlled reading). Pure.
+// stores (server/learnData.mjs series). It is the SAME reading as the "What changed after" table (src/lib/work/beforeAfter.ts): the 28 days
+// before the day against the days since (as far as the 28, 56 or 90-day window has got), the same minimum readings, the same flat band and the
+// same words ("Better after the change", "Too soon", "Too few readings to tell"). It never claims the entry caused the move (a result is beside
+// it, not proof). Pure.
 // ---------------------------------------------------------------------------
 
+import { AFTER_WINDOWS, BEFORE_DAYS, CLICKS_VERDICT_TEXT, FLAT_BELOW_POSITIONS, MIN_READINGS, TOO_SOON_DAYS, VERDICT_TEXT, daysBetween, spanOf, stateText, type Verdict } from "../work/beforeAfter.ts";
+import { RULES, sideOf } from "../work/outcomes.ts";
+import { FLAT_BELOW_PCT, MIN_CLICKS_FOR_VERDICT } from "../work/results.ts";
 import type { ChangeEntry, Measure, ResultLine } from "./types.ts";
 
 export interface DayPoint {
@@ -13,17 +17,11 @@ export interface DayPoint {
 }
 
 export const MEASURE_LABEL: Record<Measure, string> = { rank: "Average rank", clicks: "Clicks a day", coverage: "Map coverage" };
-const BETTER: Record<Measure, "lower" | "higher"> = { rank: "lower", clicks: "higher", coverage: "higher" };
 
-/** Days of readings compared on each side. */
-export const BEFORE_DAYS = 14;
-export const AFTER_DAYS = 7;
-/** Under this many days since the entry there is nothing to say yet. */
-export const SOON_DAYS = 7;
+/** Days of readings compared before the day (the table's), and the window's days after it. */
+export { BEFORE_DAYS };
+export const SOON_DAYS = TOO_SOON_DAYS;
 
-const DAY = 86_400_000;
-const ms = (d: string) => Date.parse(`${d}T00:00:00Z`);
-const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
 const round1 = (n: number) => Math.round(n * 10) / 10;
 
 /** Which measures say something about an entry. A reading, a payment or an import is not a change to measure. */
@@ -38,33 +36,51 @@ function line(measure: Measure, before: number | null, after: number | null, day
   return { measure, label: MEASURE_LABEL[measure], before, after, days, text, tone };
 }
 
-const fmt = (m: Measure, v: number) => (m === "coverage" ? `${Math.round(v)}%` : m === "clicks" ? String(round1(v)) : String(round1(v)));
+const fmt = (m: Measure, v: number) => (m === "coverage" ? `${Math.round(v)}%` : String(round1(v)));
+
+/** The window an entry is read against: the shortest of 28, 56, 90 that is not over yet, else the widest. */
+function windowFor(since: number): number {
+  return AFTER_WINDOWS.find((w) => since <= w) ?? AFTER_WINDOWS[AFTER_WINDOWS.length - 1];
+}
 
 /**
- * One measure since a day. `points` are the daily values (any order); `today` is yyyy-mm-dd. Before = the mean of the 14 days before the day
- * (the last reading in the 45 days before when those days have none); after = the mean of the latest 7 days of readings.
+ * One measure since a day. `points` are the daily values (any order); `today` is yyyy-mm-dd. Before = the middle of the 28 days before the day;
+ * after = the middle of the days since (up to the window of 28, 56 or 90 days it is in). Clicks are the daily average and need enough of them.
  */
 export function resultSince(measure: Measure, points: readonly DayPoint[] | null | undefined, atDay: string, today: string): ResultLine {
-  const since = Math.round((ms(today) - ms(atDay)) / DAY);
+  const since = Math.max(0, daysBetween(atDay, today));
   if (since < SOON_DAYS) return line(measure, null, null, since, "soon", `Too soon: ${since < 1 ? "today" : `${since} day${since === 1 ? "" : "s"} since`}. Look again in a week.`);
-  const pts = (points ?? []).filter((p): p is { day: string; value: number } => p.value != null && Number.isFinite(p.value)).sort((a, b) => a.day.localeCompare(b.day));
+  const pts = (points ?? []).filter((p): p is { day: string; value: number } => p.value != null && Number.isFinite(p.value));
   if (!pts.length) return line(measure, null, null, since, "none", "No readings stored for this.");
-  const t0 = ms(atDay);
-  const beforeRows = pts.filter((p) => ms(p.day) < t0 && ms(p.day) >= t0 - BEFORE_DAYS * DAY);
-  const lastBefore = [...pts].reverse().find((p) => ms(p.day) < t0 && ms(p.day) >= t0 - 45 * DAY);
-  const before = beforeRows.length ? mean(beforeRows.map((p) => p.value)) : (lastBefore?.value ?? null);
-  const latest = pts[pts.length - 1];
-  if (ms(latest.day) < t0) return line(measure, before, null, since, "none", "No readings since.");
-  const afterRows = pts.filter((p) => ms(p.day) > ms(latest.day) - AFTER_DAYS * DAY && ms(p.day) >= t0);
-  const after = mean(afterRows.map((p) => p.value));
-  if (before == null || after == null) return line(measure, before, after, since, "none", before == null ? "No readings from before it." : "No readings since.");
-  const delta = round1(after) - round1(before);
-  const better = BETTER[measure] === "lower" ? delta < 0 : delta > 0;
-  // A move under a tenth of a position, or under 5% of the level (for clicks and coverage), is "about the same".
-  const small = Math.abs(delta) < (measure === "rank" ? 0.5 : Math.max(0.5, Math.abs(before) * 0.05));
-  const tone: ResultLine["tone"] = small ? "flat" : better ? "up" : "down";
-  const words = small ? "about the same" : better ? (measure === "rank" ? "better" : "up") : measure === "rank" ? "worse" : "down";
-  return line(measure, round1(before), round1(after), since, tone, `${MEASURE_LABEL[measure]} ${fmt(measure, before)} → ${fmt(measure, after)} (${words}) in the ${since} days since`);
+  const win = windowFor(since);
+  const sp = spanOf(atDay, today, win);
+  const b = sideOf(pts, sp.before.from, sp.before.to);
+  const a = sideOf(pts, sp.after.from, sp.after.to);
+  const when = `${stateText(win, sp.elapsed, sp.state)}, against the ${BEFORE_DAYS} days before`;
+  if (measure === "clicks") {
+    // The daily clicks: their mean (not the middle: a day with none is a real zero), and enough clicks in all to say anything.
+    const mean = (from: string, to: string) => {
+      const xs = pts.filter((p) => p.day >= from && p.day <= to).map((p) => p.value);
+      return { n: xs.length, total: xs.reduce((x, y) => x + y, 0), mean: xs.length ? xs.reduce((x, y) => x + y, 0) / xs.length : null };
+    };
+    const cb = mean(sp.before.from, sp.before.to);
+    const ca = mean(sp.after.from, sp.after.to);
+    if (cb.mean == null || ca.mean == null) return line(measure, cb.mean == null ? null : round1(cb.mean), ca.mean == null ? null : round1(ca.mean), since, "none", cb.mean == null ? "No readings from before it." : "No readings since.");
+    const bm = round1(cb.mean);
+    const am = round1(ca.mean);
+    if (cb.total + ca.total < MIN_CLICKS_FOR_VERDICT) return line(measure, bm, am, since, "none", `${MEASURE_LABEL[measure]} ${bm} → ${am}: ${CLICKS_VERDICT_TEXT["too-few"]} (${when}).`);
+    const pct = bm > 0 ? ((am - bm) / bm) * 100 : null;
+    const v: Verdict = pct == null ? (am > 0 ? "improved" : "flat") : pct >= FLAT_BELOW_PCT ? "improved" : pct <= -FLAT_BELOW_PCT ? "declined" : "flat";
+    return line(measure, bm, am, since, v === "improved" ? "up" : v === "declined" ? "down" : "flat", `${MEASURE_LABEL[measure]} ${bm} → ${am}: ${VERDICT_TEXT[v]} (${when}).`);
+  }
+  const min = measure === "rank" ? MIN_READINGS.rank : RULES.coverage.minPerSide;
+  if (b.n + a.n === 0) return line(measure, null, null, since, "none", "No readings in these days.");
+  if (b.value == null || a.value == null || b.n < min || a.n < min) return line(measure, b.value, a.value, since, "none", `${MEASURE_LABEL[measure]}: ${VERDICT_TEXT["too-few"]} (${b.n} readings before, ${a.n} since).`);
+  const change = round1(a.value - b.value);
+  const flat = measure === "rank" ? FLAT_BELOW_POSITIONS : RULES.coverage.flatBelow;
+  const good = measure === "rank" ? -change : change;
+  const v: Verdict = good >= flat ? "improved" : good <= -flat ? "declined" : "flat";
+  return line(measure, b.value, a.value, since, v === "improved" ? "up" : v === "declined" ? "down" : "flat", `${MEASURE_LABEL[measure]} ${fmt(measure, b.value)} → ${fmt(measure, a.value)}: ${VERDICT_TEXT[v]} (${when}).`);
 }
 
 /** The lines for an entry from the series it asked for, `series[measure]` → daily points. */

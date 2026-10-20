@@ -1282,7 +1282,7 @@ SPENDS only what the client's AI tracking switch and schedule already allow (it 
 
 ### `update_annotation`
 
-Write (dryRun: true first). Edit an annotation on a client's timeline: move its date (a launch that slipped), reword its label, change its kind or the page it concerns. Only the fields given change. The annotation is found by id (from list_annotations). Removing one is not possible from here: the app has no archive state for annotations.
+Write (dryRun: true first). Edit an annotation on a client's timeline: move its date (a launch that slipped), reword its label, change its kind, the page it concerns or the keywords it was meant to move (a note naming keywords is read for those keywords only; one with a page, for that page; one with neither, for the whole client: use this to fix a note's scope). Only the fields given change. The annotation is found by id (from list_annotations). Removing one is not possible from here: the app has no archive state for annotations.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1292,6 +1292,7 @@ Write (dryRun: true first). Edit an annotation on a client's timeline: move its 
 | `label` | string |  |  |
 | `kind` | `launch` \| `redirect` \| `title` \| `content` \| `schema` \| `links` \| `gbp` \| `algorithm-update` \| `note` \| `meta` \| `internal-links` \| `technical` \| `other` |  |  |
 | `url` | string \| null |  | null clears. |
+| `keywords` | string[] or null |  | The keywords the change was meant to move (replaces the list); null clears. |
 | `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
@@ -1660,6 +1661,20 @@ Read-only. For one dated change (a page, a keyword, or the whole client) the out
 | `scope` | `site` \| `page` \| `keyword` |  |  |
 | `value` | string |  | The page address or the keyword. |
 | `event` | string |  | The change's id from client_timeline: it is then not listed as 'also near this day' (which would make every result 'indicative, not proof'). |
+
+### `change_results`
+
+Read-only. Did it work? For one note or change (give its id: from list_annotations, client_timeline or change_log) the table of every keyword in its scope: where Google had it before → after (computer and phone apart), Maps, Search Console position, clicks and impressions, the 28 days before against the first 28, 56 and 90 days after. A page note: the keywords the page ranks for (tracked ones and Search Console's); a site note: the tracked keywords; a note naming keywords: those keywords. Google ranks are judged beyond tracked keywords nobody changed near the day; a window not over is 'so far', under 7 days is 'too soon', and a keyword with too few readings or clicks is 'too few to tell', never a number. The other changes near the day are listed beside it: indicative, not proof. Without an id, give a day and a scope (site, page, keyword or keywords). Same table as the app's 'What changed after'. After logging a note, read this when asked 'did it work'.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `id` | string |  | A note's id (list_annotations), a timeline event id (client_timeline) or a change Log entry id (change_log). |
+| `day` | string |  | With no id: the day of the change. |
+| `scope` | `site` \| `page` \| `keyword` \| `keywords` |  | With no id: what the change was about (default the whole client). |
+| `value` | string |  | The page address, or the keyword, for scope page or keyword. |
+| `keywords` | string[] |  | The keywords, for scope keywords (or extra keywords of a page change). |
+| `windowDays` | 28 \| 56 \| 90 |  | One window only; default all three. |
 
 ### `what_works`
 

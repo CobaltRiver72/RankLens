@@ -156,7 +156,7 @@ export function createChangeLog(deps) {
     const earliest = need.reduce((d, e) => (e.chart.day < d ? e.chart.day : d), today);
     const from = new Date(Math.max(Date.parse(`${earliest}T00:00:00Z`) - 60 * DAY, now() - 800 * DAY)).toISOString().slice(0, 10);
     const seriesOf = async (scope, measure) => {
-      const key = `${scope.kind}|${scope.value ?? ""}|${measure}`;
+      const key = `${scope.kind}|${scope.value ?? (scope.values ?? []).join("+")}|${measure}`;
       if (memo.has(key)) return memo.get(key);
       if (asked >= MAX_SERIES) return undefined;
       asked++;
@@ -174,7 +174,7 @@ export function createChangeLog(deps) {
       return pts;
     };
     for (const e of need) {
-      const scope = e.subject ?? { kind: "site" };
+      const scope = e.resultScope ?? e.subject ?? { kind: "site" };
       const series = {};
       for (const measure of measuresFor(e)) {
         const pts = await seriesOf(scope, measure);

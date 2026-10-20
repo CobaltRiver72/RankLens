@@ -1,27 +1,22 @@
 import * as React from "react";
-import { useLiveQuery } from "dexie-react-hooks";
 import {
   CartesianGrid,
   Line,
   LineChart,
-  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from "recharts";
-import { Flag, Plus, TrendingUp } from "lucide-react";
-import { db, type DateRow } from "@/lib/db";
-import { addAnnotation, removeAnnotation } from "@/lib/annotations";
+import { Flag, TrendingUp } from "lucide-react";
+import { type DateRow } from "@/lib/db";
 import { Card } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { ConfirmCost } from "@/components/ui/confirm-cost";
-import { Field } from "@/components/ui/field";
 import { Segmented } from "@/components/ui/segmented";
 import { EmptyState } from "@/components/EmptyState";
 import { rechartsTip } from "@/components/charts/ChartTooltip";
 import { useTouchDismiss } from "@/components/charts/useChartPointer";
+import { noteMarkerElements, useChartNotes, valueOnLine } from "@/components/charts/NoteMarkers";
 import { RangeButtons, shownRange, useChartRange } from "@/components/charts/RangeButtons";
 import { dateWords, filterByRange, numText, posText, rangeOptions, spanDays } from "@/lib/charts/chartMath";
 import { CHART_H, ICON } from "@/lib/ui/sizes";
@@ -41,13 +36,9 @@ const METRICS: { key: Metric; label: string; color: string }[] = [
  */
 export function PerformanceChart({ projectId, dates }: { projectId: string | null; dates: DateRow[] }) {
   const [metric, setMetric] = React.useState<Metric>("clicks");
-  const [adding, setAdding] = React.useState(false);
-  const [annDate, setAnnDate] = React.useState("");
-  const [annLabel, setAnnLabel] = React.useState("");
-
-  const annotations =
-    useLiveQuery(() => (projectId ? db.annotation.where("projectId").equals(projectId).toArray() : []), [projectId]) ??
-    [];
+  // The notes of the whole client (the shared layer, src/components/charts/NoteMarkers.tsx): a line and a dot per note day.
+  const chartNotes = useChartNotes(projectId, { kind: "site" });
+  const annotations = chartNotes.notes;
 
   const all = React.useMemo(() => [...dates].sort((a, b) => a.date.localeCompare(b.date)), [dates]);
   const [range, setRange] = useChartRange("performance-over-time", "all");
@@ -60,7 +51,7 @@ export function PerformanceChart({ projectId, dates }: { projectId: string | nul
 
   const minDate = data[0]?.date ?? "";
   const maxDate = data[data.length - 1]?.date ?? "";
-  const inRange = thin ? [] : annotations.filter((a) => a.date >= minDate && a.date <= maxDate);
+  const inRange = thin ? [] : annotations.filter((a) => a.day >= minDate && a.day <= maxDate);
   // A short date on the axis ("14 Oct"); the year comes back when the chart spans more than one.
   const tickDate = (d: string) => (minDate.slice(0, 4) === maxDate.slice(0, 4) ? fmtDate(d).slice(0, -5) : fmtDate(d));
   const muted = "hsl(var(--muted-foreground))";
@@ -69,7 +60,7 @@ export function PerformanceChart({ projectId, dates }: { projectId: string | nul
   const tipContent = rechartsTip((label) => {
     const d = data.find((x) => x.date === label);
     if (!d) return null;
-    const notes = annotations.filter((a) => a.date === d.date).map((a) => a.label);
+    const notes = annotations.filter((a) => a.day === d.date).map((a) => a.label);
     const others = METRICS.filter((m) => m.key !== metric).map((m) => (m.key === "position" ? `position ${posText(d.position)}` : `${numText(d[m.key])} ${m.label.toLowerCase()}`));
     return {
       title: dateWords(d.date),
@@ -77,17 +68,6 @@ export function PerformanceChart({ projectId, dates }: { projectId: string | nul
       footer: notes.length ? `Annotated: ${notes.join("; ")}` : undefined,
     };
   });
-
-  async function submit() {
-    // Enter reaches here even while the Add button is disabled. addAnnotation
-    // quietly refuses a missing date, and the reset below then threw the typed
-    // label away and closed the form — so refuse here, keeping what was typed.
-    if (!projectId || !annDate || !annLabel.trim()) return;
-    await addAnnotation(projectId, annDate, annLabel);
-    setAnnLabel("");
-    setAnnDate("");
-    setAdding(false);
-  }
 
   return (
     <Card className="p-4">
@@ -101,25 +81,11 @@ export function PerformanceChart({ projectId, dates }: { projectId: string | nul
             onChange={setMetric}
             label="Chart metric"
           />
-          <Button size="sm" variant="outline" onClick={() => setAdding((v) => !v)}>
-            <Flag aria-hidden /> Annotate
+          <Button size="sm" variant="outline" onClick={() => chartNotes.log()}>
+            <Flag aria-hidden /> Add a note
           </Button>
         </div>
       </div>
-
-      {adding && (
-        <div className="mb-3 flex flex-wrap items-end gap-3 border-t pt-3">
-          <Field label="Date" className="w-full sm:w-44">
-            <Input type="date" min={all[0].date} max={all[all.length - 1].date} value={annDate} onChange={(e) => setAnnDate(e.target.value)} />
-          </Field>
-          <Field label="What changed?" className="min-w-56 flex-1">
-            <Input value={annLabel} onChange={(e) => setAnnLabel(e.target.value)} onKeyDown={(e) => e.key === "Enter" && submit()} placeholder="e.g. Rewrote homepage title" />
-          </Field>
-          <Button onClick={submit} disabled={!annDate || !annLabel.trim()}>
-            <Plus aria-hidden /> Add
-          </Button>
-        </div>
-      )}
 
       {thin ? (
         <div style={{ height: CHART_H.section }} className="flex items-center">
@@ -128,7 +94,7 @@ export function PerformanceChart({ projectId, dates }: { projectId: string | nul
       ) : (
         <div {...touch.containerProps} className="touch-pan-y">
           <ResponsiveContainer width="100%" height={CHART_H.section}>
-            <LineChart data={data} margin={{ top: 8, right: 12, bottom: 0, left: -12 }} accessibilityLayer>
+            <LineChart data={data} margin={{ top: 8, right: 12, bottom: 0, left: -12 }} accessibilityLayer onClick={(st: { activeLabel?: string | number } | undefined) => st?.activeLabel != null && chartNotes.pickDay(String(st.activeLabel))}>
               <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
               <XAxis dataKey="date" tick={{ fontSize: 11, fill: muted }} tickFormatter={tickDate} stroke={muted} minTickGap={32} />
               <YAxis
@@ -139,36 +105,30 @@ export function PerformanceChart({ projectId, dates }: { projectId: string | nul
                 allowDecimals={false}
               />
               <Tooltip content={tipContent} active={touch.tooltipActive} cursor={{ stroke: muted, strokeDasharray: "3 3" }} isAnimationActive={false} />
-              {inRange.map((a) => (
-                <ReferenceLine key={a.id} x={a.date} stroke={muted} strokeDasharray="4 3" label={{ value: a.label, position: "top", fontSize: 11, fill: muted }} />
-              ))}
+              {noteMarkerElements({ notes: inRange, x: (d) => d, y: (d) => valueOnLine(data.map((r) => ({ day: r.date, value: r[metric] })), d), onOpen: chartNotes.open })}
               <Line type="monotone" dataKey={metric} stroke={color} strokeWidth={2} dot={false} activeDot={{ r: 4 }} isAnimationActive={false} />
             </LineChart>
           </ResponsiveContainer>
         </div>
       )}
 
+      {chartNotes.bar && <div className="mt-3">{chartNotes.bar}</div>}
       {inRange.length > 0 && (
         <ul className="mt-3 divide-y border-t" aria-label="Notes on this chart">
           {inRange.map((a) => (
             <li key={a.id} className="flex min-h-11 flex-wrap items-center gap-2 py-2 text-sm">
               <Flag className={`${ICON.inline} shrink-0 text-muted-foreground`} aria-hidden />
               <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-                <span className="text-muted-foreground">{fmtDate(a.date)}</span> {a.label}
+                <span className="text-muted-foreground">{fmtDate(a.day)}</span> {a.label}
               </span>
-              <ConfirmCost
-                label="Remove"
-                variant="destructive"
-                size="xs"
-                title={`Remove the note "${a.label}"`}
-                onConfirm={async () => {
-                  await removeAnnotation(a.id);
-                }}
-              />
+              <Button size="xs" variant="outline" onClick={() => chartNotes.open([a])} title="Each keyword's position, clicks and impressions before and after">
+                What changed after
+              </Button>
             </li>
           ))}
         </ul>
       )}
+      {chartNotes.ui}
     </Card>
   );
 }

@@ -28,6 +28,7 @@ import { rechartsTip } from "@/components/charts/ChartTooltip";
 import { useTouchDismiss } from "@/components/charts/useChartPointer";
 import { RangeButtons, shownRange, useChartRange } from "@/components/charts/RangeButtons";
 import { ChartLegend } from "@/components/charts/ChartLegend";
+import { noteMarkerElements, useChartNotes, valueOnLine } from "@/components/charts/NoteMarkers";
 import { dateWords, filterByRange, rangeOptions, spanDays, toggleSeries } from "@/lib/charts/chartMath";
 import { ReadError, Reading, namedVariant } from "./parts";
 
@@ -102,13 +103,15 @@ const SCORE_COLUMNS: ColumnDef<PlatformScore, unknown>[] = [
   },
 ];
 
-function Trend({ points }: { points: AiOverview["trend"] }) {
+function Trend({ points, projectId }: { points: AiOverview["trend"]; projectId: string }) {
   // Interactive (docs/PROMPT-INTERACTIVE-CHARTS.md): hover, tap or the arrow keys give a check's date and both numbers; the legend shows or
   // hides each line; more than 60 days of checks get range buttons.
   const all = points.filter((p) => p.share != null);
   const [hidden, setHidden] = React.useState<string[]>([]);
   const [range, setRange] = useChartRange("ai-trend", "all");
   const touch = useTouchDismiss();
+  // The client's notes ("we fixed X"): AI answers are about the whole business, so every note of the client (shared layer, charts/NoteMarkers).
+  const chartNotes = useChartNotes(projectId, { kind: "site" });
   const options = rangeOptions(spanDays(all.map((p) => p.cycleAt)));
   const pts = filterByRange(all, shownRange(range, options), (p) => p.cycleAt);
   const data = pts.map((p) => ({ t: p.cycleAt, share: p.share == null ? undefined : Math.round(p.share * 100), rolling: p.rolling == null ? undefined : Math.round(p.rolling * 100) }));
@@ -136,13 +139,14 @@ function Trend({ points }: { points: AiOverview["trend"] }) {
       )}
       <div {...touch.containerProps} className="w-full min-w-0 touch-pan-y" role="img" aria-label="Share of answers naming the client, by check. Use the arrow keys to read each check.">
         <ResponsiveContainer width="100%" height={CHART_H.panel}>
-          <LineChart data={data} margin={{ top: 8, right: 12, bottom: 0, left: 0 }} accessibilityLayer>
+          <LineChart data={data} margin={{ top: 8, right: 12, bottom: 0, left: 0 }} accessibilityLayer onClick={(st: { activeLabel?: string | number } | undefined) => st?.activeLabel != null && chartNotes.pickDay(new Date(Number(st.activeLabel)).toISOString().slice(0, 10))}>
             <CartesianGrid strokeDasharray="3 3" vertical={false} />
             <XAxis dataKey="t" type="number" scale="time" domain={[lo, hi === lo ? lo + 86_400_000 : hi]} tickFormatter={(t: number) => fmtDate(t).slice(0, -5)} tick={{ fontSize: 11 }} />
             <YAxis domain={[0, 100]} tickFormatter={(v: number) => `${v}%`} tick={{ fontSize: 11 }} width={40} />
             <Tooltip content={tip} active={touch.tooltipActive} cursor={{ stroke: GREY, strokeDasharray: "3 3" }} isAnimationActive={false} />
             <Line type="monotone" dataKey="share" name="Each check" stroke={GREY} strokeOpacity={0.6} strokeWidth={1.5} dot={{ r: 2.5 }} connectNulls isAnimationActive={false} hide={hidden.includes("share")} />
             <Line type="monotone" dataKey="rolling" name="Average of the last four checks" stroke={PRIMARY} strokeWidth={2} dot={false} activeDot={{ r: 4 }} connectNulls isAnimationActive={false} hide={hidden.includes("rolling")} />
+            {noteMarkerElements({ notes: chartNotes.notes, x: (d) => Date.parse(`${d}T12:00:00Z`), y: (d) => valueOnLine(data.map((r) => ({ day: new Date(r.t).toISOString().slice(0, 10), value: r.rolling ?? r.share ?? null })), d), onOpen: chartNotes.open })}
           </LineChart>
         </ResponsiveContainer>
       </div>
@@ -153,6 +157,8 @@ function Trend({ points }: { points: AiOverview["trend"] }) {
         ]}
         onToggle={(k) => setHidden((h) => toggleSeries(h, k, ["share", "rolling"]))}
       />
+      {chartNotes.bar}
+      {chartNotes.ui}
       <p className="text-xs text-muted-foreground">
         Share of answers that name the client, per check ({fmtDate(pts[0].cycleAt)} to {fmtDate(pts[pts.length - 1].cycleAt)}).
       </p>
@@ -264,7 +270,7 @@ export function Overview({ project, goSettings }: { project: Project; goSettings
       <div className="grid items-stretch gap-3 lg:grid-cols-2">
         <Card className="space-y-3 p-4">
           <h3 className="text-sm font-semibold">Trend</h3>
-          <Trend points={data.trend} />
+          <Trend points={data.trend} projectId={project.id} />
         </Card>
         <Card className="space-y-3 p-4">
           <h3 className="text-sm font-semibold">Share of voice</h3>

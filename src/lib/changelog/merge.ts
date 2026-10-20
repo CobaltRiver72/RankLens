@@ -237,8 +237,8 @@ const noonOf = (day: string) => Date.parse(`${day.slice(0, 10)}T12:00:00Z`);
 const DAY_RE = /^\d{4}-\d{2}-\d{2}/;
 
 /** The chart for an entry: its day in the owner's zone (the day itself for a day-only entry) and the line that fits its kind. */
-export function chartFor(e: Pick<ChangeEntry, "at" | "dayOnly" | "kind" | "subject">, tz?: string): ChartLink {
-  const day = e.dayOnly ? new Date(e.at).toISOString().slice(0, 10) : dayInZone(e.at, tz);
+export function chartFor(e: Pick<ChangeEntry, "at" | "dayOnly" | "kind" | "subject"> & { onDay?: string }, tz?: string): ChartLink {
+  const day = e.onDay ?? (e.dayOnly ? new Date(e.at).toISOString().slice(0, 10) : dayInZone(e.at, tz));
   return { day, metric: e.kind === "gbp" ? "coverage" : "position", scope: e.subject ?? { kind: "site" } };
 }
 
@@ -408,11 +408,16 @@ export function entriesFromRecords(rec: RecordsIn, o: { projectId: string; tz?: 
       title: `Logged: ${String(a.label ?? changeKindLabel(String(a.kind)))}`,
       ...(typeof a.note === "string" && a.note ? { detail: a.note } : {}),
       ...(subject ? { subject } : {}),
+      ...(!a.url && Array.isArray(a.keywords) && a.keywords.length > 1 ? { resultScope: { kind: "keywords" as const, values: (a.keywords as unknown[]).map(String) } } : {}),
       ref: { table: "annotation", key: String(a.id) },
       source: "record",
     };
     // A change logged for another day than the one it was typed: say so.
-    if (created && day && day !== new Date(created).toISOString().slice(0, 10)) e.detail = [`Dated ${day}.`, e.detail].filter(Boolean).join(" ");
+    if (created && day && day !== new Date(created).toISOString().slice(0, 10)) {
+      e.detail = [`Dated ${day}.`, e.detail].filter(Boolean).join(" ");
+      // Its result and its place on the chart are from the day it says, not the day it was typed.
+      e.onDay = day;
+    }
     out.push(e);
   }
 

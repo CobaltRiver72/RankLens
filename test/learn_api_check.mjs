@@ -79,6 +79,32 @@ try {
   assert.equal((await srv.app("GET", "/api/learn/playbook?client=all")).status, 200);
   console.log("  ✓ MCP change_outcome and what_works: with nothing stored they say so instead of making a number; the playbook and dose tables are empty and labelled");
   console.log("  ✓ MCP client_timeline reads events and the series; add_annotation takes the new kinds, keywords and note, and refuses disavow");
+
+  // "What changed after": the route and the MCP's change_results, on a client with a tracked keyword and nothing stored.
+  assert.equal((await srv.app("GET", "/api/learn/keyword-outcome")).status, 400);
+  assert.equal((await srv.app("GET", "/api/learn/keyword-outcome?client=p-learn")).status, 400, "an id or a day is needed");
+  assert.equal((await srv.app("GET", "/api/learn/keyword-outcome?client=p-learn&day=2026-09-10&kind=keywords")).status, 400, "keywords needs keywords");
+  assert.equal((await srv.app("GET", "/api/learn/keyword-outcome?client=nope&event=an|a1")).status, 404);
+  assert.equal((await srv.app("GET", "/api/learn/keyword-outcome?client=p-learn&event=an|nothing")).status, 404);
+  const ko = await srv.app("GET", "/api/learn/keyword-outcome?client=p-learn&event=a1");
+  assert.equal(ko.status, 200, JSON.stringify(ko.body));
+  assert.equal(ko.body.event.id, "an|a1", "a bare note id finds its event");
+  assert.deepEqual(ko.body.scope, { kind: "page", value: "https://learn-test.invalid/x/" });
+  assert.deepEqual(ko.body.windows, [28, 56, 90]);
+  assert.deepEqual(ko.body.rows.map((r) => r.keyword), ["x keyword"], "the keyword the note names is a row even though nothing is tracked");
+  const kd = await srv.app("GET", "/api/learn/keyword-outcome?client=p-learn&day=2026-09-10&kind=keywords&keywords=a|b");
+  assert.equal(kd.status, 200);
+  assert.deepEqual(kd.body.rows.map((r) => r.keyword), ["a", "b"], "named keywords are rows even when nothing is stored for them");
+  assert.ok(kd.body.rows.every((r) => r.google.length === 0 && r.maps === null && r.clicks === null), "nothing stored: no number is made up");
+  const cr = await client.callTool({ name: "change_results", arguments: { project: "p-learn", id: "a1", windowDays: 28 } });
+  assert.ok(!cr.isError, cr.content?.[0]?.text);
+  const crj = JSON.parse(cr.content[0].text);
+  assert.equal(crj.change.id, "an|a1");
+  assert.match(crj.howToRead, /Correlation, not proof/);
+  assert.deepEqual(Object.keys(crj.summary), ["28 days"]);
+  const noId = await client.callTool({ name: "change_results", arguments: { project: "p-learn" } });
+  assert.ok(noId.isError, "an id, or a day and a scope");
+  console.log("  ✓ /api/learn/keyword-outcome and MCP change_results: validated, a note id or a day and scope, honest when nothing is stored");
 } finally {
   await srv.stop();
 }
