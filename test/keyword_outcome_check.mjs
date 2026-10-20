@@ -21,7 +21,7 @@ const CERAMIC = "https://sofresh.com/ceramic/";
 const tk = (q, page) => ({ id: `${P}|${q}`, projectId: P, query: q, status: "active", pageUrl: page });
 const tables = {
   project: [{ id: P, name: "SFSC", client: "sofresh.com", gscProperty: "sc-domain:sofresh.com" }],
-  trackedKeyword: [tk("ceramic coating", CERAMIC), tk("ceramic coating naples", CERAMIC), tk("window tint", "https://sofresh.com/tint/"), tk("ppf", "https://sofresh.com/ppf/"), tk("detailing", "https://sofresh.com/detail/"), tk("boat wash", "https://sofresh.com/boat/")],
+  trackedKeyword: [tk("ceramic coating", CERAMIC), tk("ceramic coating naples", CERAMIC), tk("window tint", "https://sofresh.com/tint/"), tk("ppf", "https://sofresh.com/ppf/"), { ...tk("detailing", "https://sofresh.com/detail/"), device: "both" }, tk("boat wash", "https://sofresh.com/boat/")],
   workItem: [],
   annotation: [
     { id: "n1", projectId: P, date: EVENT, kind: "links", label: "Built 6 links to the ceramic page", url: CERAMIC, createdAt: 1, updatedAt: 1 },
@@ -157,6 +157,8 @@ const ok = (m) => console.log(`  ✓ ${++n}. ${m}`);
   const before = s.points.find((p) => p.day === "2026-05-20");
   assert.equal(before.value, 12, "the computer's line (the phone's 15 is not averaged in)");
   assert.equal(before.n, 1);
+  const both = await learn.series(P, "rank", { kind: "keyword", value: "detailing" }, { from: "2026-05-01", to: "2026-06-30" });
+  assert.equal(both.points.length > 50, true, "a keyword checked on 'both' devices still has its rank line (the computer's)");
   ok("the daily rank line of a keyword with no device set is one device's, never both mixed (12, not 13.5)");
 }
 {

@@ -177,7 +177,8 @@ export function createLearnData(deps) {
    */
   function rankDays(clientId, domain, k) {
     const by = rankDaysByDevice(clientId, domain, k);
-    if (k.device) return by.get(k.device) ?? new Map();
+    // "both" (two checks a day, one per device) is no single device: it reads like none set.
+    if (k.device === "desktop" || k.device === "mobile") return by.get(k.device) ?? new Map();
     const d = by.get("desktop");
     const mo = by.get("mobile");
     if (d && mo) return mo.size > d.size ? mo : d;
