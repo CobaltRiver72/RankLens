@@ -43,6 +43,8 @@ const lastKind = (): string => {
 export interface LogChangeContext {
   url?: string;
   keywords?: string[];
+  /** The day to start on (yyyy-mm-dd): a day clicked on a chart ("Log what we did on 14 Oct"). Today when left out. */
+  date?: string;
 }
 
 /** The dialog. `context` is what to fill in (a page, a keyword); the person can still change it. */
@@ -62,13 +64,13 @@ export function LogChangeDialog({ open, onOpenChange, projectId, context }: { op
   React.useEffect(() => {
     if (!open) return;
     setKind(lastKind());
-    setDate(isoDay(Date.now()));
+    setDate(context?.date && /^\d{4}-\d{2}-\d{2}$/.test(context.date) && context.date <= isoDay(Date.now()) ? context.date : isoDay(Date.now()));
     setUrl(context?.url ?? "");
     setKeywords((context?.keywords ?? []).join(", "));
     setNote("");
     setError(null);
     setSaved(null);
-  }, [open, context?.url, context?.keywords?.join("|")]);
+  }, [open, context?.url, context?.date, context?.keywords?.join("|")]);
 
   async function save() {
     setError(null);

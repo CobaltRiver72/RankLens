@@ -12,9 +12,15 @@ const NOW = T("2026-10-15T21:29:00Z");
 const P = "p1";
 
 const day = (d, v) => ({ day: d, value: v, n: 1 });
+// Daily readings from `from` to `to` at one value (the change on 1 Oct: 28 days before, 13 since).
+const span = (from, to, v) => {
+  const out = [];
+  for (let t = T(`${from}T00:00:00Z`); t <= T(`${to}T00:00:00Z`); t += 86_400_000) out.push(day(new Date(t).toISOString().slice(0, 10), v));
+  return out;
+};
 const SERIES = {
-  rank: [day("2026-09-22", 14), day("2026-09-28", 14), day("2026-10-08", 9), day("2026-10-14", 9)],
-  clicks: [day("2026-09-22", 10), day("2026-09-28", 10), day("2026-10-08", 30), day("2026-10-14", 30)],
+  rank: [...span("2026-09-03", "2026-09-30", 14), ...span("2026-10-02", "2026-10-14", 9)],
+  clicks: [...span("2026-09-03", "2026-09-30", 10), ...span("2026-10-02", "2026-10-14", 30)],
   coverage: [day("2026-09-22", 20), day("2026-09-28", 20), day("2026-10-14", 45)],
 };
 const asked = [];
@@ -60,7 +66,7 @@ const rank = title.result.find((r) => r.measure === "rank");
 assert.equal(rank.tone, "up", "the rank got better after the title change");
 assert.equal(rank.before, 14);
 assert.equal(rank.after, 9);
-assert.match(rank.text, /Average rank 14 → 9 \(better\)/);
+assert.match(rank.text, /Average rank 14 → 9: Better after the change \(so far: 14 of 28 days, against the 28 days before\)/);
 assert.equal(title.result.find((r) => r.measure === "clicks").tone, "up");
 assert.deepEqual(title.subject, { kind: "page", value: "https://acme.com/naples/" });
 assert.equal(title.chart.day, "2026-10-01");

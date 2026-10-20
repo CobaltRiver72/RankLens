@@ -7,7 +7,10 @@
 // never fetches anything and never spends. Each number says where it comes from (`source`).
 // ---------------------------------------------------------------------------
 
-import { buildEvents, eventsAround, inScope, scopeContext } from "../src/lib/timeline/events.ts";
+import { buildEvents, eventScope, eventsAround, inScope, scopeContext } from "../src/lib/timeline/events.ts";
+import { AFTER_WINDOWS, BEFORE_DAYS, MIN_READINGS, NOT_IN_GOOGLE, NOT_IN_MAPS, countWindow, positionWindow, summarize } from "../src/lib/work/beforeAfter.ts";
+import { mapsIdentity } from "../src/lib/rank/mapsPosition.ts";
+import { mapsPositionOf } from "../src/lib/market/competitorsView.ts";
 import { issueTimelineEvents } from "../src/lib/issues/timeline.ts";
 import { RULES, addDays, meanSeries, outcomeOf } from "../src/lib/work/outcomes.ts";
 import { buildUnits, doseTable, pageView } from "../src/lib/links/dose.ts";
@@ -27,6 +30,8 @@ const startOfDay = (d) => Date.parse(`${d}T00:00:00Z`);
 const endOfDay = (d) => Date.parse(`${d}T23:59:59.999Z`);
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const round1 = (n) => Math.round(n * 10) / 10;
+/** Search Console keeps a query lower-cased and single-spaced. */
+const gscQuery = (q) => String(q).trim().replace(/\s+/g, " ").toLowerCase();
 
 export const METRICS = {
   clicks: { label: "Clicks", unit: "clicks a day", better: "higher", source: "Google Search Console (the lifetime store on this server)" },
@@ -77,6 +82,10 @@ export function createLearnData(deps) {
 
   /** The tracked keywords a scope is about: the keyword; the page's keywords; or all of them. */
   function keywordsOf(scope, tracked) {
+    if (scope.kind === "keywords") {
+      const want = new Set((scope.values ?? []).map((v) => rosterKey(v)));
+      return tracked.filter((k) => want.has(rosterKey(k.query)));
+    }
     if (scope.kind === "keyword") return tracked.filter((k) => rosterKey(k.query) === rosterKey(scope.value));
     if (scope.kind === "page") return tracked.filter((k) => k.pageUrl && pageKey(k.pageUrl) === pageKey(scope.value));
     return tracked;
@@ -135,29 +144,44 @@ export function createLearnData(deps) {
   // --- series ---------------------------------------------------------------------------------------------------------------------
 
   /** Positions are capped here: a check deeper than the top 20 must not make a page look better or worse than one checked at 20. */
-  const NOT_IN_TOP = 21;
+  const NOT_IN_TOP = NOT_IN_GOOGLE;
   const rankMemo = new Map();
   /**
-   * One tracked keyword's daily position (the day's last check), its whole history, read once and kept ten minutes: the playbook and
-   * the link table read the same keywords again and again, and reading every check per event blocked the server for seconds.
+   * One tracked keyword's daily position (the day's last check) per device, its whole history, read once and kept ten minutes: the playbook
+   * and the link table read the same keywords again and again, and reading every check per event blocked the server for seconds.
+   * @returns {Map<"desktop"|"mobile", Map<string, number>>}
    */
-  function rankDays(clientId, domain, k) {
+  function rankDaysByDevice(clientId, domain, k) {
     // Checks are stored under DataForSEO's spelling of the place ("Naples,Florida,United States"), not the keyword's ("Naples, FL"):
     // asking with the keyword's own spelling found no check at all, and every rank line, outcome and dose table came out empty.
     const loc = k.location ? (toSerpLocation(k.location)?.locationName ?? k.location) : null;
-    const key = `${clientId}|${domain}|${rosterKey(k.query)}|${loc ?? ""}|${k.device ?? ""}`;
+    const key = `${clientId}|${domain}|${rosterKey(k.query)}|${loc ?? ""}`;
     const hit = rankMemo.get(key);
-    if (hit && now() - hit.at < 10 * 60_000) return hit.days;
-    const checks = m().positions(clientId, k.query, [domain], { from: 0, to: now() + DAY, ...(loc ? { location: loc } : {}), ...(k.device ? { device: k.device } : {}) });
+    if (hit && now() - hit.at < 10 * 60_000) return hit.byDevice;
+    const checks = m().positions(clientId, k.query, [domain], { from: 0, to: now() + DAY, ...(loc ? { location: loc } : {}) });
     // Not in the results read = just past the top 20, whatever the check's depth: a fall out of the top 20 still counts as a fall.
-    const days = new Map();
+    const byDevice = new Map();
     for (const c of checks) {
+      const dev = c.device === "mobile" ? "mobile" : "desktop";
       const p = c.positions[domain];
-      days.set(dayOf(c.checkedAt), p == null ? NOT_IN_TOP : Math.min(p, NOT_IN_TOP));
+      if (!byDevice.has(dev)) byDevice.set(dev, new Map());
+      byDevice.get(dev).set(dayOf(c.checkedAt), p == null ? NOT_IN_TOP : Math.min(p, NOT_IN_TOP));
     }
     if (rankMemo.size > 5000) rankMemo.clear();
-    rankMemo.set(key, { at: now(), days });
-    return days;
+    rankMemo.set(key, { at: now(), byDevice });
+    return byDevice;
+  }
+  /**
+   * The ONE daily line a keyword's rank is drawn and judged from: the device the keyword is set to; with none set, the device with the
+   * most days (the computer on a tie). Never both mixed into one line: a computer check and a phone check of one day are two readings.
+   */
+  function rankDays(clientId, domain, k) {
+    const by = rankDaysByDevice(clientId, domain, k);
+    if (k.device) return by.get(k.device) ?? new Map();
+    const d = by.get("desktop");
+    const mo = by.get("mobile");
+    if (d && mo) return mo.size > d.size ? mo : d;
+    return d ?? mo ?? new Map();
   }
 
   const points = (map) => [...map.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([day, v]) => ({ day, value: v.n ? round1(v.sum / v.n) : null, n: v.n }));
@@ -182,7 +206,19 @@ export function createLearnData(deps) {
 
     if (metric === "clicks" || metric === "gsc-position") {
       if (!g() || !p.gscProperty || !g().tracked(p.gscProperty)) return { ...head, points: [], note: "Search Console is not connected and synced for this client." };
-      const filter = scope.kind === "page" ? { page: scope.value } : scope.kind === "keyword" ? { query: scope.value } : {};
+      // Several keywords: each one's days, added up (the position is each day's mean over the keywords that had impressions).
+      if (scope.kind === "keywords") {
+        const sums = new Map();
+        for (const v of scope.values ?? []) {
+          for (const r of (await g().read("series", p.gscProperty, from, to, { query: gscQuery(v) })) ?? []) {
+            if (metric === "clicks") sums.set(r.date, (sums.get(r.date) ?? 0) + r.clicks);
+            else if (r.impressions > 0 && r.position != null) add(map, r.date, r.position);
+          }
+        }
+        for (const [d, v] of sums) map.set(d, { sum: v, n: 1 });
+        return { ...head, points: points(map), keywords: (scope.values ?? []).length };
+      }
+      const filter = scope.kind === "page" ? { page: scope.value } : scope.kind === "keyword" ? { query: gscQuery(scope.value) } : {};
       let rows = (await g().read("series", p.gscProperty, from, to, filter)) ?? [];
       // A page is stored under one spelling of its address: try the common ones until one has rows.
       if (scope.kind === "page" && !rows.length) {
@@ -296,6 +332,183 @@ export function createLearnData(deps) {
     return { day, scope, subjectKeywords: subject.map((k) => k.query), controlKeywords: controls.length, results, overlaps: around.slice(0, 30) };
   }
 
+  // --- "What changed after": one change, keyword by keyword (docs/PROMPT-TIMELINE-NOTES.md) ------------------------------------------
+
+  const MAX_ROWS = 60;
+  const MAX_CONTROLS = 40;
+  /** The event an id names: a timeline event id, a change Log entry id (rec|annotation|…, rec|work|…, patch|…), or a bare note id. */
+  function findEvent(list, id) {
+    const want = String(id ?? "");
+    const tries = [want, `an|${want}`];
+    let m1;
+    if ((m1 = /^rec\|annotation\|(.+)$/.exec(want))) tries.push(`an|${m1[1]}`);
+    if ((m1 = /^rec\|work\|(.+)$/.exec(want))) tries.push(`wk|${m1[1]}`);
+    if ((m1 = /^rec\|link\|(.+)\|(live|lost)$/.exec(want))) tries.push(`lk|${m1[1]}|${m1[2]}`);
+    if ((m1 = /^patch\|(.+)$/.exec(want))) tries.push(`pp|${m1[1]}`);
+    for (const t of tries) {
+      const hit = list.find((e) => e.id === t);
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  /**
+   * One change, keyword by keyword: for each keyword in its scope, where Google (computer and phone apart), Maps and Search Console had it, and its
+   * clicks and impressions, in the 28 days before against the first 28, 56 and 90 days after (src/lib/work/beforeAfter.ts: the same windows and
+   * words as the Change Log's "Result so far"). Positions are judged beyond a control of tracked keywords nobody changed near the day.
+   * @param {string} clientId
+   * @param {{ event?: string, scope?: object, keywords?: string[], day?: string }} o   an event/note/change id, or a scope and a day
+   */
+  async function outcomeByKeyword(clientId, { event, scope: scopeIn, keywords: namedIn, day: dayIn } = {}) {
+    const p = await projectOf(clientId);
+    if (!p) return null;
+    const ev0 = await events(clientId, {});
+    const evAll = ev0.events.filter((e) => e.kind !== "issue-found");
+    let found = null;
+    let scope = scopeIn;
+    let named = namedIn ?? [];
+    let day = dayIn;
+    if (event) {
+      found = findEvent(ev0.events, event);
+      // A change Log entry that is not a timeline event (a profile edit, a setting): read for the scope and day it came with, when it gave them.
+      if (!found && !(scopeIn && DAY_RE.test(dayIn ?? ""))) return { error: "no-such-change", message: `No change or note "${event}" on this client.` };
+      if (found) {
+        const r = eventScope(found);
+        scope = r.scope;
+        named = r.keywords ?? [];
+        day = found.day;
+      }
+    }
+    if (!scope || !DAY_RE.test(day ?? "")) return null;
+    const today = dayOf(now());
+    const tracked = await trackedOf(clientId);
+    const ctx = scopeContext(tracked);
+    const except = found ? [found.id] : [];
+    const domain = projectDomain(p);
+    const ident = mapsIdentity(p, domain);
+    const notes = [];
+
+    // --- who is in the table
+    const subjectTracked = keywordsOf(scope, tracked);
+    const items = new Map();
+    const put = (keyword, source, page) => {
+      const key = rosterKey(keyword);
+      if (!key || items.has(key)) return;
+      items.set(key, { keyword: String(keyword).trim().replace(/\s+/g, " "), source, page: page ?? null });
+    };
+    for (const k of subjectTracked) put(k.query, "tracked", k.pageUrl ?? null);
+    for (const v of [...(scope.kind === "keyword" ? [scope.value] : scope.kind === "keywords" ? scope.values : []), ...named]) {
+      const t = tracked.find((k) => rosterKey(k.query) === rosterKey(v));
+      put(v, t ? "tracked" : "named", t?.pageUrl ?? null);
+    }
+    const hasGsc = !!(g() && p.gscProperty && g().tracked(p.gscProperty));
+    const gscStart = addDays(day, -BEFORE_DAYS);
+    const gscEnd = addDays(day, 90) < today ? addDays(day, 90) : today;
+    if (scope.kind === "page") {
+      if (!hasGsc) notes.push("Search Console is not connected and synced for this client, so only this page's tracked keywords are listed.");
+      else {
+        for (const alt of pageSpellings(scope.value)) {
+          const rows = (await g().read("queryPages", p.gscProperty, gscStart, gscEnd, { pageExact: alt, limit: 400 })) ?? [];
+          if (!rows.length) continue;
+          rows.sort((a, b) => b.clicks - a.clicks || b.impressions - a.impressions);
+          for (const r of rows) {
+            if (items.size >= MAX_ROWS) break;
+            put(r.query, "search-console", scope.value);
+          }
+          break;
+        }
+      }
+    }
+    if (scope.kind === "site" && !items.size) notes.push("This client has no tracked keywords yet, so there is nothing to compare.");
+    const all = [...items.values()];
+    const truncated = Math.max(0, all.length - MAX_ROWS);
+    const list = all.slice(0, MAX_ROWS);
+
+    // --- the control for Google rank
+    const subjectKeys = new Set(list.map((r) => rosterKey(r.keyword)));
+    const near = eventsAround(evAll, day, 90, except);
+    const controls =
+      scope.kind === "site" || !list.length
+        ? []
+        : tracked
+            .filter((k) => !subjectKeys.has(rosterKey(k.query)) && (scope.kind !== "page" || !!k.pageUrl) && !near.some((e) => touches(e, k.query, ctx)))
+            .slice(0, MAX_CONTROLS);
+    const controlWhy = scope.kind === "site" ? "the change is on the whole client, so nothing was left untouched to compare with" : !controls.length ? "every other tracked keyword had a change of its own near this day" : null;
+    const controlSeries = (dev) => {
+      if (!m() || !domain) return null;
+      const members = [];
+      for (const k of controls) {
+        const d = rankDaysByDevice(clientId, domain, k).get(dev);
+        if (d?.size) members.push([...d].map(([dd, value]) => ({ day: dd, value })));
+      }
+      return members.length ? meanSeries(members) : null;
+    };
+    const ctl = { desktop: controlSeries("desktop"), mobile: controlSeries("mobile") };
+
+    // --- each keyword's row
+    const dayPts = (map) => [...map].map(([d, value]) => ({ day: d, value }));
+    const maxMapsAt = addDays(day, 90) < today ? addDays(day, 90) : today;
+    const rows = [];
+    for (const it of list) {
+      const t = tracked.find((k) => rosterKey(k.query) === rosterKey(it.keyword));
+      const pseudo = { query: it.keyword, location: t?.location };
+      const google = [];
+      if (m() && domain) {
+        const by = rankDaysByDevice(clientId, domain, pseudo);
+        for (const dev of ["desktop", "mobile"]) {
+          const d = by.get(dev);
+          if (!d?.size) continue;
+          google.push({ device: dev, windows: AFTER_WINDOWS.map((n) => positionWindow(dayPts(d), ctl[dev], day, today, n, MIN_READINGS.rank)) });
+        }
+      }
+      let maps = null;
+      if (m() && (ident.domain || ident.cid)) {
+        const md = new Map();
+        try {
+          for (const c of m().history(clientId, it.keyword, { from: startOfDay(gscStart), to: endOfDay(maxMapsAt), items: 150, limit: 1500, kind: "maps" })) {
+            const pos = mapsPositionOf(c.items ?? [], ident.domain, ident.names, "maps", ident.cid);
+            md.set(dayOf(c.checkedAt), pos == null ? NOT_IN_MAPS : Math.min(pos, NOT_IN_MAPS));
+          }
+        } catch {
+          /* no map checks of it */
+        }
+        if (md.size) maps = AFTER_WINDOWS.map((n) => positionWindow(dayPts(md), null, day, today, n, MIN_READINGS.maps));
+      }
+      let gscPosition = null;
+      let clicks = null;
+      let impressions = null;
+      if (hasGsc) {
+        const raw = (await g().read("series", p.gscProperty, gscStart, gscEnd, { query: gscQuery(it.keyword) })) ?? [];
+        if (raw.length) {
+          const counts = raw.map((r) => ({ day: r.date, clicks: r.clicks, impressions: r.impressions }));
+          gscPosition = AFTER_WINDOWS.map((n) => positionWindow(raw.filter((r) => r.impressions > 0 && r.position != null).map((r) => ({ day: r.date, value: r.position })), null, day, today, n, MIN_READINGS["gsc-position"]));
+          clicks = AFTER_WINDOWS.map((n) => countWindow(counts, "clicks", day, today, n));
+          impressions = AFTER_WINDOWS.map((n) => countWindow(counts, "impressions", day, today, n));
+        }
+      }
+      rows.push({ keyword: it.keyword, source: it.source, page: it.page, google, maps, gscPosition, clicks, impressions });
+    }
+    if (!hasGsc && scope.kind !== "page") notes.push("Search Console is not connected and synced for this client: no clicks, impressions or Search Console position.");
+    if (!m()) notes.push("The rank-check store is not available.");
+
+    const overlaps = near.filter((e) => inScope(e, scope, ctx)).slice(0, 30);
+    return {
+      day,
+      today,
+      scope,
+      ...(found ? { event: { id: found.id, day: found.day, source: found.source, kind: found.kind, title: found.title, ...(found.detail ? { detail: found.detail } : {}), ...(found.url ? { url: found.url } : {}), ...(found.keywords?.length ? { keywords: found.keywords } : {}) } } : {}),
+      windows: [...AFTER_WINDOWS],
+      beforeDays: BEFORE_DAYS,
+      rows,
+      summary: AFTER_WINDOWS.map((_, i) => summarize(rows, i)),
+      control: { keywords: controls.length, appliesTo: "Google rank checks", ...(controlWhy ? { why: controlWhy } : {}) },
+      overlaps,
+      label: overlaps.length ? "indicative-not-proof" : "no-overlap-found",
+      truncated,
+      notes,
+    };
+  }
+
   // --- links: what happened after the links went live (docs/DATA-PLAN.md §5.4) ------------------------------------------------------
 
   const memo = new Map();
@@ -363,14 +576,18 @@ export function createLearnData(deps) {
         // A link LOST is not a change that was made: only links going live are tallied (judged on the kind, never on the id, which holds
         // the page's address: a page called /lost-car-keys/ lost every change).
         const own = ev.events.filter((e) => ["work", "logged", "page-watch", "link", "patch"].includes(e.source) && e.kind !== "algorithm-update" && e.kind !== "link-lost" && e.day >= dayOf(now() - 540 * DAY)).slice(-200);
-        const scopeOf = (e) => (e.subject.kind === "page" ? { kind: "page", value: e.subject.value } : e.subject.kind === "keyword" ? { kind: "keyword", value: e.subject.value } : e.keywords?.length === 1 ? { kind: "keyword", value: e.keywords[0] } : null);
+        // A note naming several keywords is measured on those keywords (never dropped, never the whole client).
+        const scopeOf = (e) => {
+          const r = eventScope(e);
+          return r.scope.kind === "site" ? null : r.scope;
+        };
         // One edit the page watch sees as a new title, meta, content and schema on the same day is ONE change measured once: credited
         // to "several changes at once", not the same gain counted in four rows. Same for anything else on one subject on one day.
         const groups = new Map();
         for (const e of own) {
           const scope = scopeOf(e);
           if (!scope) continue;
-          const k = `${scope.kind}|${scope.kind === "page" ? pageKey(scope.value) : rosterKey(scope.value)}|${e.day}`;
+          const k = `${scope.kind}|${scope.kind === "page" ? pageKey(scope.value) : scope.kind === "keywords" ? scope.values.map(rosterKey).sort().join("+") : rosterKey(scope.value)}|${e.day}`;
           const g = groups.get(k) ?? { scope, day: e.day, events: [] };
           g.events.push(e);
           groups.set(k, g);
@@ -394,7 +611,7 @@ export function createLearnData(deps) {
     });
   }
 
-  return { events, series, outcome, links, playbook, projectOf, trackedOf, keywordsOf, tables, METRICS };
+  return { events, series, outcome, outcomeByKeyword, links, playbook, projectOf, trackedOf, keywordsOf, tables, METRICS };
 }
 
 /** The spellings a page address is stored under: with and without www, with and without a trailing slash. */

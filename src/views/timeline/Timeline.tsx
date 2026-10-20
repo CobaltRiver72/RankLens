@@ -29,7 +29,9 @@ import type { ChartLink } from "@/lib/changelog/types";
 import { LogChangeButton } from "@/components/LogChange";
 import { DidItWork } from "@/views/work/DidItWork";
 import { learnEvents, learnSeries, type EventsOut, type SeriesOut } from "@/lib/timeline/client";
-import { SOURCE_LABEL, inScope, markersByDay, scopeContext, type EventSource, type Marker, type Scope, type TimelineEvent } from "@/lib/timeline/events";
+import { SOURCE_LABEL, eventScope, inScope, markersByDay, scopeContext, type EventSource, type Marker, type Scope, type TimelineEvent } from "@/lib/timeline/events";
+import { WhatChangedAfterButton } from "@/views/timeline/WhatChangedAfter";
+import { noteMarkerElements, useChartNotes } from "@/components/charts/NoteMarkers";
 import { cn } from "@/lib/utils";
 import { rechartsTip } from "@/components/charts/ChartTooltip";
 import { useTouchDismiss } from "@/components/charts/useChartPointer";
@@ -149,6 +151,10 @@ function ChartTab({ projectId, focus, onContext }: { projectId: string; focus: C
   const pages = React.useMemo(() => [...new Set(tracked.filter((t) => t.status !== "retired" && t.pageUrl).map((t) => t.pageUrl as string))], [tracked]);
   const keywords = React.useMemo(() => tracked.filter((t) => t.status !== "retired").map((t) => t.query), [tracked]);
   const scope: Scope = scopeKey === "site" ? { kind: "site" } : scopeKey.startsWith("p:") ? { kind: "page", value: scopeKey.slice(2) } : { kind: "keyword", value: scopeKey.slice(2) };
+  // The notes (what was done, by you or Claude) are the shared layer's: a dashed line and a dot per day, hover for the words, click for "What changed after".
+  // A Google update logged as a note is the "Google update" dot below, so it is not drawn twice.
+  const chartNotes = useChartNotes(projectId, scope);
+  const shownNotes = React.useMemo(() => (hiddenSources.includes("logged") ? [] : chartNotes.notes.filter((n) => n.kind !== "algorithm-update")), [chartNotes.notes, hiddenSources]);
   // A scope the Log named that is not a tracked page or keyword (a page nobody tracks) falls back to the whole client, once the tracked ones are known.
   React.useEffect(() => {
     if (!tracked.length || scopeKey === "site") return;
@@ -221,7 +227,7 @@ function ChartTab({ projectId, focus, onContext }: { projectId: string; focus: C
   const startedOn = data?.startedOn && data.startedOn >= from ? data.startedOn : null;
   // The chart starts where the line does: a dot before the first number would sit on nothing (it is still in the list below).
   const domainMin = pts.length ? pts[0].t : dayMs(from);
-  const drawn = React.useMemo(() => markersByDay(events.filter((e) => !hiddenSources.includes(e.source))), [events, hiddenSources]).filter((m) => dayMs(m.day) >= domainMin);
+  const drawn = React.useMemo(() => markersByDay(events.filter((e) => e.source !== "logged" && !hiddenSources.includes(e.source))), [events, hiddenSources]).filter((m) => dayMs(m.day) >= domainMin);
   const valueText = (v: number) => (lower ? posText(v) : series?.unit.startsWith("%") ? `${Math.round(v * 10) / 10}%` : numText(v));
   const tipContent = rechartsTip((label) => {
     const t = Number(label);
@@ -233,8 +239,9 @@ function ChartTab({ projectId, focus, onContext }: { projectId: string; focus: C
       rows: [
         { label: series?.label ?? "Value", value: valueText(pt.value), color: "hsl(var(--primary))", note: series?.unit },
         ...(m?.events ?? []).slice(0, 4).map((e) => ({ label: SOURCE_LABEL[e.source], value: "", swatchClass: undefined, color: COLOR[e.source], note: e.title })),
+        ...shownNotes.filter((n) => n.day === pt.day).slice(0, 3).map((n) => ({ label: SOURCE_LABEL.logged, value: "", swatchClass: undefined, color: COLOR.logged, note: n.label })),
       ],
-      footer: m ? `${m.events.length > 4 ? `${m.events.length - 4} more. ` : ""}Click or press Enter for what happened that day.` : startedOn === pt.day ? "Work started this day." : undefined,
+      footer: m || shownNotes.some((n) => n.day === pt.day) ? `${m && m.events.length > 4 ? `${m.events.length - 4} more. ` : ""}Click or press Enter for what happened that day.` : startedOn === pt.day ? "Work started this day." : undefined,
     };
   });
   const domainMax = Date.now();
@@ -317,6 +324,7 @@ function ChartTab({ projectId, focus, onContext }: { projectId: string; focus: C
                 onClick={(st: { activeLabel?: string | number } | undefined) => {
                   // A tap or click on a point with events opens them (the dots are small to hit on a phone).
                   const day = st?.activeLabel != null ? iso(Number(st.activeLabel)) : null;
+                  if (day) chartNotes.pickDay(day);
                   if (day && drawn.some((m) => m.day === day)) setPicked(day === picked ? null : day);
                 }}
               >
@@ -345,6 +353,7 @@ function ChartTab({ projectId, focus, onContext }: { projectId: string; focus: C
                     />
                   );
                 })}
+                {noteMarkerElements({ notes: shownNotes.filter((n) => dayMs(n.day) >= domainMin), x: (d) => dayMs(d), y: (d) => valueAt(series?.points ?? [], d), onOpen: chartNotes.open })}
               </ComposedChart>
             </ResponsiveContainer>
           </div>
@@ -363,6 +372,8 @@ function ChartTab({ projectId, focus, onContext }: { projectId: string; focus: C
             )}
           </ChartLegend>
         </div>
+        {chartNotes.bar && <div className="mt-2">{chartNotes.bar}</div>}
+        {chartNotes.ui}
         {series && (
           <p className="mt-2 text-xs text-muted-foreground">
             Source: {series.source}, {fmtRange(series.from, series.to)}. {data ? `${events.length} events on this view` : "Reading the events…"}; the dots are what was done or seen, and a dot on the line is not proof that it moved it.
@@ -381,12 +392,20 @@ function ChartTab({ projectId, focus, onContext }: { projectId: string; focus: C
   );
 }
 
-/** A synthetic finished work item, so an event reads through the same "Did it work?" as work does. */
-function asWork(projectId: string, e: TimelineEvent): WorkItem {
-  const subjectKind = e.subject.kind === "page" ? "page" : e.keywords?.length === 1 ? "keyword" : e.subject.kind;
-  const subjectValue = e.subject.kind === "page" ? e.subject.value : e.keywords?.length === 1 ? e.keywords[0] : e.subject.kind === "keyword" ? e.subject.value : undefined;
+/**
+ * A synthetic finished work item, so an event reads through the same "Did it work?" as work does. A note naming several keywords has no single
+ * subject there: its table is "What changed after" (null here).
+ */
+function asWork(projectId: string, e: TimelineEvent): WorkItem | null {
+  const { scope } = eventScope(e);
+  if (scope.kind === "keywords") return null;
+  const subjectKind = scope.kind;
+  const subjectValue = scope.kind === "site" ? undefined : scope.value;
   return { id: `event|${e.id}`, projectId, kind: e.kind, title: e.title, status: "done", doneOn: e.day, subjectKind, subjectValue } as unknown as WorkItem;
 }
+
+/** Events a keyword-by-keyword table can be read for: what was done (not a Google update, an issue marker or a profile read). */
+const READABLE: EventSource[] = ["logged", "work", "link", "patch", "page-watch"];
 
 function EventList({ projectId, events, compact = false }: { projectId: string; events: TimelineEvent[]; compact?: boolean }) {
   return (
@@ -408,7 +427,15 @@ function EventList({ projectId, events, compact = false }: { projectId: string; 
           {e.detail && <p className="mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">{e.detail}</p>}
           {e.keywords && e.keywords.length > 0 && <p className="mt-1 text-xs text-muted-foreground">Keywords: {e.keywords.join(", ")}</p>}
           {e.url && e.source !== "google-update" && <p className="mt-1 break-all text-xs text-muted-foreground">Page: {e.url}</p>}
-          {!compact && e.source !== "google-update" && <DidItWork item={asWork(projectId, e)} />}
+          {!compact && e.source !== "google-update" && (() => {
+            const w = asWork(projectId, e);
+            return w ? <DidItWork item={w} /> : null;
+          })()}
+          {READABLE.includes(e.source) && e.kind !== "link-lost" && (
+            <div className="mt-2">
+              <WhatChangedAfterButton projectId={projectId} event={e.id} label={e.title} day={e.day} />
+            </div>
+          )}
         </li>
       ))}
     </ul>

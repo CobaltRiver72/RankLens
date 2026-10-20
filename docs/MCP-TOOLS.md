@@ -1661,6 +1661,20 @@ Read-only. For one dated change (a page, a keyword, or the whole client) the out
 | `value` | string |  | The page address or the keyword. |
 | `event` | string |  | The change's id from client_timeline: it is then not listed as 'also near this day' (which would make every result 'indicative, not proof'). |
 
+### `change_results`
+
+Read-only. Did it work? For one note or change (give its id: from list_annotations, client_timeline or change_log) the table of every keyword in its scope: where Google had it before → after (computer and phone apart), Maps, Search Console position, clicks and impressions, the 28 days before against the first 28, 56 and 90 days after. A page note: the keywords the page ranks for (tracked ones and Search Console's); a site note: the tracked keywords; a note naming keywords: those keywords. Google ranks are judged beyond tracked keywords nobody changed near the day; a window not over is 'so far', under 7 days is 'too soon', and a keyword with too few readings or clicks is 'too few to tell', never a number. The other changes near the day are listed beside it: indicative, not proof. Without an id, give a day and a scope (site, page, keyword or keywords). Same table as the app's 'What changed after'. After logging a note, read this when asked 'did it work'.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `id` | string |  | A note's id (list_annotations), a timeline event id (client_timeline) or a change Log entry id (change_log). |
+| `day` | string |  | With no id: the day of the change. |
+| `scope` | `site` \| `page` \| `keyword` \| `keywords` |  | With no id: what the change was about (default the whole client). |
+| `value` | string |  | The page address, or the keyword, for scope page or keyword. |
+| `keywords` | string[] |  | The keywords, for scope keywords (or extra keywords of a page change). |
+| `windowDays` | 28 \| 56 \| 90 |  | One window only; default all three. |
+
 ### `what_works`
 
 Read-only. What changes rankings and what doesn't, as patterns from the stored daily rank checks: (1) the playbook table — each kind of change (title rewrites, content changes, internal links, schema, Google Business Profile changes, links going live …), how many were measured, how many were followed by a gain beyond keywords nobody touched, and the typical size; (2) the link dose table — pages grouped by links gained in a month (0, 1–2, 3–5, 6+) with the median change in position 30/60/90 days later beside pages that gained none, split by kind of link and anchor type. Fewer than 5 measured (or 5 pages) is 'too few to say', never a number. Patterns, not proof. With a project it reads that client only (and, with `page`, that page's months).

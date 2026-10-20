@@ -48,6 +48,8 @@ import { fmtInt, fmtPct } from "@/lib/utils";
 import { rechartsTip } from "@/components/charts/ChartTooltip";
 import { useTouchDismiss } from "@/components/charts/useChartPointer";
 import { numText, posText } from "@/lib/charts/chartMath";
+import { noteMarkerElements, useChartNotes, valueOnLine } from "@/components/charts/NoteMarkers";
+import { fmtDate } from "@/lib/ui/format";
 import { Segmented } from "@/components/ui/segmented";
 
 type MetricKey = "clicks" | "impressions" | "position";
@@ -159,14 +161,19 @@ export function DetailDrawer() {
     `${projectId ?? ""}|${kind}|${value ?? ""}`,
   );
 
-  const chartData = trend.map((p) => ({ label: p.label, value: p[metric], clicks: p.clicks, impressions: p.impressions, position: p.position, ctr: p.ctr }));
+  // The notes of this page or keyword (and the client's own): lines and dots on the trend; click a point to log what was done that day.
+  const chartNotes = useChartNotes(target ? projectId : null, value ? (isKeyword ? { kind: "keyword", value } : { kind: "page", value }) : { kind: "site" });
+  const dayOf = (t: number) => new Date(t).toISOString().slice(0, 10);
+  const chartData = trend.map((p) => ({ label: p.label, sort: p.sort, value: p[metric], clicks: p.clicks, impressions: p.impressions, position: p.position, ctr: p.ctr }));
   // The trend's tooltip: the period's label, the metric's exact value, and the period's other numbers.
-  const tipContent = rechartsTip((label, payload) => {
+  const tipContent = rechartsTip((_label, payload) => {
     const d = payload[0]?.payload as (typeof chartData)[number] | undefined;
     if (!d) return null;
     const m = METRICS.find((x) => x.key === metric)!;
+    const notes = chartNotes.notes.filter((n) => n.day === dayOf(d.sort));
     return {
-      title: String(label),
+      title: d.label,
+      footer: notes.length ? `Note: ${notes.map((n) => n.label).join("; ")}` : undefined,
       rows: [{ label: m.label, value: metric === "position" ? posText(d.position) : numText(d.value), color: m.color, note: `${numText(d.clicks)} clicks · ${numText(d.impressions)} impressions · CTR ${fmtPct(d.ctr)} · position ${posText(d.position)}` }],
     };
   });
@@ -265,9 +272,9 @@ export function DetailDrawer() {
                 ) : (
                   <div {...touch.containerProps} className="touch-pan-y">
                     <ResponsiveContainer width="100%" height={CHART_H.panel}>
-                      <LineChart data={chartData} margin={{ top: 8, right: 8, bottom: 0, left: -16 }} accessibilityLayer>
+                      <LineChart data={chartData} margin={{ top: 8, right: 8, bottom: 0, left: -16 }} accessibilityLayer onClick={(st: { activeLabel?: string | number } | undefined) => st?.activeLabel != null && chartNotes.pickDay(dayOf(Number(st.activeLabel)))}>
                         <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
-                        <XAxis dataKey="label" tick={{ fontSize: 11 }} stroke="hsl(var(--muted-foreground))" />
+                        <XAxis dataKey="sort" type="number" scale="time" domain={["dataMin", "dataMax"]} tickFormatter={(t: number) => fmtDate(t).slice(0, -5)} tick={{ fontSize: 11 }} stroke="hsl(var(--muted-foreground))" minTickGap={28} />
                         <YAxis
                           tick={{ fontSize: 11 }}
                           stroke="hsl(var(--muted-foreground))"
@@ -284,10 +291,14 @@ export function DetailDrawer() {
                           dot={{ r: 3 }}
                           activeDot={{ r: 5 }}
                         />
+                        {noteMarkerElements({ notes: chartNotes.notes, x: (d) => Date.parse(`${d}T00:00:00Z`), y: (d) => valueOnLine(chartData.map((r) => ({ day: dayOf(r.sort), value: r.value })), d), onOpen: chartNotes.open })}
                       </LineChart>
                     </ResponsiveContainer>
                   </div>
                 )}
+                {chartNotes.bar && <div className="mt-2">{chartNotes.bar}</div>}
+                {chartNotes.notes.length > 0 && trend.length >= 2 && <p className="mt-1 text-xs text-muted-foreground">{chartNotes.notes.length} note{chartNotes.notes.length === 1 ? "" : "s"} on this chart: hover a dot for the words, click it for what changed after.</p>}
+                {chartNotes.ui}
               </Section>
 
               {/* Related keyword <-> page */}

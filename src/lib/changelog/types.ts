@@ -74,6 +74,8 @@ export interface ChangeEntry {
   at: number;
   /** Only the day is known (a work item marked done, a change logged for a date): show the date, not a time. */
   dayOnly?: boolean;
+  /** yyyy-mm-dd: the day the change HAPPENED, when that is not the day it was recorded (a note typed on 20 Oct for 5 Sep). The chart and the result read from it. */
+  onDay?: string;
   kind: LogKind;
   who: Who;
   /** "monitor", "Check now" … the finer words behind `who`. */
@@ -89,6 +91,8 @@ export interface ChangeEntry {
   /** The first few of them, by name. */
   items?: string[];
   subject?: LogScope;
+  /** A note naming several keywords (and no page): its result is read for those keywords, not the whole client. */
+  resultScope?: { kind: "keywords"; values: string[] };
   /** The record behind it, to open it. */
   ref?: { table: string; key: string };
   /** Which store it came from (for the tests and the "Source" line). */
