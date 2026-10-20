@@ -24,7 +24,7 @@ import { Note } from "@/components/ui/note";
 import { Section } from "@/components/ui/section";
 import { cn } from "@/lib/utils";
 import { fmtAgo, fmtMoney } from "@/lib/ui/format";
-import { CADENCE_LABEL, DEFAULT_RANK_SCHEDULE, OWN_CADENCES, normalizeSchedule, scheduleText, unschedulable, type OwnCadence, type RankCadence } from "@/lib/rank/schedule";
+import { CADENCE_LABEL, DEFAULT_RANK_SCHEDULE, DEVICE_CHOICES, DEVICE_LABEL, OWN_CADENCES, devicesOf, normalizeSchedule, scheduleText, unschedulable, type DeviceChoice, type OwnCadence, type RankCadence } from "@/lib/rank/schedule";
 import { mapsMonthlyCost, normalizeMapsSchedule } from "@/lib/rank/mapsSchedule";
 import { finderMonthlyCost, normalizeFinderSchedule } from "@/lib/rank/finderSchedule";
 import { TRACKING_LINE_LABEL, trackingCostChange, trackingMonthlyCost, type TrackingSetup as Setup } from "@/lib/rank/trackingCost";
@@ -54,6 +54,8 @@ interface Draft {
   cadence: RankCadence;
   everyDays: number;
   depth: number;
+  /** What the client's keywords are checked on when a keyword has no device of its own: a computer, a phone, or both. */
+  device: DeviceChoice;
   maps: boolean;
   mapsCadence: ListCadence;
   finder: boolean;
@@ -73,6 +75,7 @@ function draftOf(p: Project): Draft {
     cadence: r?.cadence ?? "off",
     everyDays: r?.everyDays ?? 3,
     depth: r?.depth ?? DEFAULT_RANK_SCHEDULE.depth ?? 20,
+    device: r?.device ?? "desktop",
     maps: !!p.mapsSchedule?.on,
     mapsCadence: normalizeMapsSchedule(p.mapsSchedule).cadence ?? "same",
     finder: !!p.finderSchedule?.on,
@@ -85,7 +88,7 @@ function draftOf(p: Project): Draft {
 }
 
 /** The draft with the parts that mean nothing left out (an off schedule's depth, a custom gap when not custom), so two drafts compare. */
-const canonGoogle = (d: Draft) => (d.cadence === "off" ? "off" : `${d.cadence}|${d.cadence === "custom" ? d.everyDays : ""}|${d.depth}`);
+const canonGoogle = (d: Draft) => (d.cadence === "off" ? `off|${d.device}` : `${d.cadence}|${d.cadence === "custom" ? d.everyDays : ""}|${d.depth}|${d.device}`);
 const canonGrid = (d: Draft) => JSON.stringify(Object.entries(d.grid).sort(([a], [b]) => a.localeCompare(b)));
 const canonShots = (d: Draft) => (d.shots ? `on|${d.shotsMax}` : "off");
 
@@ -95,7 +98,7 @@ function applyDraft(p: Project, d: Draft, saved: Draft, labelOf: (key: string) =
   let invalid: string | null = null;
   if (canonGoogle(d) !== canonGoogle(saved)) {
     try {
-      patch.rankSchedule = normalizeSchedule({ cadence: d.cadence, everyDays: d.everyDays, depth: d.depth, device: p.rankSchedule?.device });
+      patch.rankSchedule = normalizeSchedule({ cadence: d.cadence, everyDays: d.everyDays, depth: d.depth, device: d.device });
     } catch (e) {
       invalid = e instanceof Error ? e.message : String(e);
     }
@@ -299,9 +302,18 @@ export function TrackingSetup({ projectId, onChanged }: { projectId: string; onC
               ))}
             </Select>
           </Field>
+          <Field label="Check on">
+            <Select value={d.device} onChange={(e) => set({ device: e.target.value as DeviceChoice })} aria-label="Check on a computer, a phone, or both">
+              {DEVICE_CHOICES.map((c) => (
+                <option key={c} value={c}>
+                  {DEVICE_LABEL[c]}
+                </option>
+              ))}
+            </Select>
+          </Field>
           <div className="flex flex-wrap items-center gap-1 pb-2 text-xs text-muted-foreground">
             {googleOn ? <>about <span className="font-medium text-foreground">{money(lines.google)}</span> a month</> : "nothing checked or spent"}
-            <InfoNote id="info-google">A real Google search for each keyword from its city (or the shop's pin), reading the top {d.depth} results: where the client stood at that moment. {money(serpCheckCost(d.depth))} a keyword a check.</InfoNote>
+            <InfoNote id="info-google">A real Google search for each keyword from its city (or the shop's pin), reading the top {d.depth} results: where the client stood at that moment. {money(serpCheckCost(d.depth))} a keyword a check{devicesOf(d.device).length > 1 ? ", on each device: Computer and phone is two checks a time, so twice the price. Google Maps rank and More businesses rank follow it" : ""}. A keyword can have its own device (open it → Location).</InfoNote>
           </div>
         </div>
         <KeywordTicks

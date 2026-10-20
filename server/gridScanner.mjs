@@ -464,7 +464,8 @@ export function createGridScanner({ store, spend, maps, now = Date.now, log = co
           const d = gridScanDue(store.recentScans(p.id, kw), now(), GRID_CADENCE_DAYS[cadence]);
           if (d.stopped) (out.gaveUp ??= []).push(kw);
           if (!d.due) continue;
-          const device = (tables.trackedKeyword || []).find((k) => k.projectId === p.id && rosterKey(k.query) === rosterKey(kw))?.device ?? "desktop";
+          // One device per scan: a keyword on "both" (computer and phone) scans on the computer, as before.
+          const device = (tables.trackedKeyword || []).find((k) => k.projectId === p.id && rosterKey(k.query) === rosterKey(kw))?.device === "mobile" ? "mobile" : "desktop";
           const r = await start(p, [kw], {}, { source: "schedule", device });
           if (r.started?.length) {
             out.scans += r.started.length;

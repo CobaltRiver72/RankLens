@@ -26,7 +26,7 @@ import { market } from "./competitors.mjs";
 import { organicCoordinate, resolveCheckPoint, checkedFromLabel } from "../../src/lib/serp/point.ts";
 
 import { lsaOf } from "../../src/lib/serp/lsa.ts";
-import { effectiveSchedule, monthlyCost } from "../../src/lib/rank/schedule.ts";
+import { devicesOf, effectiveSchedule, keywordDevices, monthlyCost } from "../../src/lib/rank/schedule.ts";
 import { DEFAULT_SERP_DEPTH, LEGACY_SERP_DEPTH, compactSerpItems, normalizeSerpDepth, serpCheckCost } from "../../src/lib/serp/depth.ts";
 /** A check this recent for the same keyword, location and device is not bought again unless asked. */
 const SERP_FRESH_MS = 12 * 60 * 60 * 1000;
@@ -53,6 +53,8 @@ async function runSerpJob(items, meta) {
 }
 
 const DEVICE = z.enum(["desktop", "mobile"]);
+/** What a keyword or a check run is on: a computer, a phone, or both (a check on each). */
+const DEVICE_OR_BOTH = z.enum(["desktop", "mobile", "both"]);
 const PRIORITY = z.enum(["low", "medium", "high"]);
 
 // One definition of "same page", shared with the SERP Tracker screen.
@@ -146,7 +148,11 @@ export const showTracked = (k, hasSerp) => ({
   tier: k.tier ?? null,
   targetPage: k.pageUrl ?? null,
   location: k.location ?? null,
-  device: k.device ?? null,
+  // list_tracked_keywords is frozen for LinkMap: `device` stays one device (a keyword on both shows its first, the computer); the new
+  // fields say the rest: deviceChoice is what is stored ("desktop" / "mobile" / "both" / null = the client's), devices every device.
+  device: k.device === "both" ? "desktop" : k.device ?? null,
+  deviceChoice: k.device ?? null,
+  ...(k.device ? { devices: devicesOf(k.device) } : {}),
   /** Results its tracked checks read when not the client's (set_keyword_depth); null = the client's. */
   checkDepth: k.depth ?? null,
   priority: k.priority ?? null,
@@ -512,7 +518,7 @@ export function registerRankTools(server) {
   const TRACK_FIELDS = {
     targetPage: z.string().max(2000).optional().describe("The page this keyword should rank with."),
     location: z.string().max(200).optional().describe('City, zip, or "lat,long".'),
-    device: DEVICE.optional(),
+    device: DEVICE_OR_BOTH.optional().describe('"desktop" (a computer), "mobile" (a phone) or "both": checked on each, twice the checks and the cost (Maps and More businesses follow). Omit to follow the client\'s device.'),
     priority: PRIORITY.optional(),
     tags: z.array(z.string().max(60)).max(20).optional(),
     tier: z.enum(["money", "supporting"]).optional(),
@@ -594,7 +600,7 @@ export function registerRankTools(server) {
     "update_tracked_keyword",
     {
       title: "Update a tracked keyword",
-      description: "Change a tracked keyword's target page, location, device, priority, tags or tier; status retired stops tracking it (history is kept).",
+      description: "Change a tracked keyword's target page, location, device (desktop, mobile or both: both is a check on each, so the keyword costs twice), priority, tags or tier; status retired stops tracking it (history is kept).",
       inputSchema: { project: PROJECT, keyword: z.string(), status: z.enum(["active", "retired"]).optional(), ...TRACK_FIELDS, dryRun: DRY_RUN },
     },
     guarded(async ({ project, keyword, status, dryRun, ...rest }) => {
@@ -675,7 +681,7 @@ export function registerRankTools(server) {
         project: PROJECT,
         keywords: z.union([z.literal("tracked"), z.array(z.string().min(1)).min(1).max(100)]).optional().describe('"tracked" (default) or a list of keywords.'),
         location: z.string().optional().describe('Override every keyword\'s location: "Naples, FL", "Florida", or DataForSEO\'s "Naples,Florida,United States".'),
-        device: DEVICE.optional().describe("Override every keyword's device. Default: the keyword's saved device, else desktop."),
+        device: DEVICE_OR_BOTH.optional().describe('Override every keyword\'s device: "desktop", "mobile", or "both" (each keyword checked on a computer AND a phone: twice the checks and the cost). Default: the keyword\'s saved device, else the client\'s (set_rank_schedule), else desktop; a keyword saved as both is checked on both.'),
         depth: z.number().int().min(10).max(100).optional().describe("How many Google results to read, 10–100 in steps of 10. Default 100. DataForSEO bills per 10 results: 100 costs $0.006 a keyword, 10 costs $0.0006."),
         recheck: z.boolean().optional().describe("Also re-buy keywords checked in the last 12 hours."),
         dryRun: DRY_RUN.describe("true: return the plan and estimated cost only. Same as leaving confirm off."),
@@ -687,12 +693,16 @@ export function registerRankTools(server) {
       const p = await resolveProject(project);
       const { tables } = await readTables(["project", "trackedKeyword", "serpCheck"]);
       const roster = (tables.trackedKeyword || []).filter((k) => k.projectId === p.id && k.status === "active");
+      // The devices a keyword is checked on: the caller's override, else its own device, else the CLIENT's (it was skipped here, so a phone
+      // client's keywords were checked as computer ones), else a computer. "both" is a check on each.
+      const client = (tables.project || []).find((x) => x.id === p.id) ?? p;
+      const devicesFor = (t) => (device ? devicesOf(device) : keywordDevices(client, t));
       const wanted =
         !keywords || keywords === "tracked"
-          ? roster.map((k) => ({ keyword: k.query, location: k.location, device: k.device }))
+          ? roster.map((k) => ({ keyword: k.query, location: k.location, devices: devicesFor(k) }))
           : keywords.map((kw) => {
               const t = roster.find((k) => rosterKey(k.query) === rosterKey(kw));
-              return { keyword: kw.trim(), location: t?.location, device: t?.device };
+              return { keyword: kw.trim(), location: t?.location, devices: devicesFor(t) };
             });
       if (!wanted.length) throw new Error(`${p.name} has no active tracked keywords. Add some with add_tracked_keyword, or pass keywords.`);
       const override = location ? toSerpLocation(location) : null;
@@ -710,18 +720,19 @@ export function registerRankTools(server) {
           skipped.push({ keyword: w.keyword, reason: w.location ? `cannot read the saved location "${w.location}"` : "no location saved — pass location" });
           continue;
         }
-        const dev = device ?? w.device ?? "desktop";
-        const fresh = !recheck && (tables.serpCheck || []).some(
-          // A shallower check does not answer a deeper question.
-          (c) => c.projectId === p.id && !c.error && c.checkedAt >= since && c.device === dev && (c.depth ?? LEGACY_SERP_DEPTH) >= depth && rosterKey(c.keyword) === rosterKey(w.keyword) && (loc.locationCode != null ? c.locationCode === loc.locationCode : (c.locationName || "").toLowerCase() === loc.locationName.toLowerCase()),
-        );
-        if (fresh) {
-          skipped.push({ keyword: w.keyword, reason: `checked here to the top ${depth} or deeper in the last 12 hours (pass recheck to buy again)` });
-          continue;
+        for (const dev of w.devices) {
+          const fresh = !recheck && (tables.serpCheck || []).some(
+            // A shallower check does not answer a deeper question.
+            (c) => c.projectId === p.id && !c.error && c.checkedAt >= since && c.device === dev && (c.depth ?? LEGACY_SERP_DEPTH) >= depth && rosterKey(c.keyword) === rosterKey(w.keyword) && (loc.locationCode != null ? c.locationCode === loc.locationCode : (c.locationName || "").toLowerCase() === loc.locationName.toLowerCase()),
+          );
+          if (fresh) {
+            skipped.push({ keyword: w.keyword, device: dev, reason: `checked here on a ${dev === "mobile" ? "phone" : "computer"} to the top ${depth} or deeper in the last 12 hours (pass recheck to buy again)` });
+            continue;
+          }
+          const key = `${loc.locationName}|${dev}`;
+          if (!groups.has(key)) groups.set(key, { ...loc, device: dev, keywords: [] });
+          groups.get(key).keywords.push(w.keyword);
         }
-        const key = `${loc.locationName}|${dev}`;
-        if (!groups.has(key)) groups.set(key, { ...loc, device: dev, keywords: [] });
-        groups.get(key).keywords.push(w.keyword);
       }
       const count = [...groups.values()].reduce((n, g) => n + g.keywords.length, 0);
       const plan = {

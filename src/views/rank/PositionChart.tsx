@@ -7,6 +7,9 @@
 // Interactive (docs/PROMPT-INTERACTIVE-CHARTS.md): hover, tap or the arrow keys show the day under the pointer with both sources'
 // numbers and a crosshair; the legend shows or hides each source; a history longer than 60 days gets range buttons (kept while the
 // page is open); a SERP check point opens that check (`onGoogleClick`).
+//
+// One line per device: a keyword checked on a computer AND a phone draws two lines (Computer, Phone), each with its own legend entry and
+// colour (the second is also dashed, so colour is never the only difference). A computer check and a phone check are never joined.
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
@@ -18,14 +21,16 @@ import { ChartTooltipBox, FloatingTooltip, type TipRow } from "@/components/char
 import { useChartPointer } from "@/components/charts/useChartPointer";
 import { RangeButtons, shownRange, useChartRange } from "@/components/charts/RangeButtons";
 import { ChartLegend } from "@/components/charts/ChartLegend";
+import { cn } from "@/lib/utils";
 import { dateWords, nearestIndex, numText, posText, rangeOptions, rangeStart, spanDays, toViewX, toggleSeries } from "@/lib/charts/chartMath";
 
 export interface ChartPoint {
   /** Milliseconds. */
   at: number;
   position: number;
-  /** Where and how the check ran, for the tooltip ("Wilmington", "desktop"). */
+  /** Where and how the check ran, for the tooltip ("Wilmington", "computer"). */
   location?: string;
+  /** "computer" / "phone" (or DataForSEO's "desktop" / "mobile"): which line the point is on. Absent = the computer's. */
   device?: string;
   /** One more line about it ("checked from the shop"). */
   note?: string;
@@ -45,10 +50,20 @@ const PAD = { l: 34, r: 10, t: 10, b: 22 };
 
 const dayMs = (iso: string) => Date.parse(`${iso}T12:00:00Z`);
 const dayOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
-const SERIES = ["sc", "google"] as const;
+/** Which device's line a SERP check point is on. */
+type Dev = "desktop" | "mobile";
+const devOf = (p: { device?: string }): Dev => (p.device === "phone" || p.device === "mobile" ? "mobile" : "desktop");
+const DEV_LABEL: Record<Dev, string> = { desktop: "Computer", mobile: "Phone" };
+const DEVS: readonly Dev[] = ["desktop", "mobile"];
+// The second device's colour is the guide's next series colour (good), and its line is dashed.
+const DEV_STROKE: Record<Dev, string> = { desktop: "stroke-info", mobile: "stroke-good" };
+const DEV_FILL: Record<Dev, string> = { desktop: "fill-info", mobile: "fill-good" };
+const DEV_BG: Record<Dev, string> = { desktop: "bg-info", mobile: "bg-good" };
+const SERIES = ["sc", "desktop", "mobile"] as const;
 
 interface Target {
   kind: "sc" | "google";
+  device?: Dev;
   at: number;
   position: number;
   day: string;
@@ -92,11 +107,16 @@ export function PositionChart({
   const start = rangeStart(shownRange(range, options), allTimes.length ? Math.max(...allTimes) : 0);
   const inRange = (t: number) => start == null || t >= start;
   const sc = hidden.includes("sc") ? [] : scAll.filter((p) => inRange(p.at));
-  const gc = hidden.includes("google") ? [] : gcAll.filter((p) => inRange(p.at));
+  // Each device's own points: the lines are drawn from these, never from the mix.
+  const gcBy: Record<Dev, ChartPoint[]> = { desktop: gcAll.filter((p) => devOf(p) === "desktop"), mobile: gcAll.filter((p) => devOf(p) === "mobile") };
+  const present = DEVS.filter((d) => gcBy[d].length > 0);
+  const split = present.length > 1;
+  const gcShown: Record<Dev, ChartPoint[]> = { desktop: hidden.includes("desktop") ? [] : gcBy.desktop.filter((p) => inRange(p.at)), mobile: hidden.includes("mobile") ? [] : gcBy.mobile.filter((p) => inRange(p.at)) };
+  const gc = [...gcShown.desktop, ...gcShown.mobile].sort((a, b) => a.at - b.at);
   const all = [...sc, ...gc];
 
   // Every point the pointer can land on, in time order: a Search Console day or a SERP check.
-  const targets: Target[] = [...sc.map((q) => ({ kind: "sc" as const, at: q.at, position: q.position, day: q.date })), ...gc.map((q) => ({ kind: "google" as const, at: q.at, position: q.position, day: dayOf(q.at) }))].sort((a, b) => a.at - b.at || (a.kind === "sc" ? -1 : 1));
+  const targets: Target[] = [...sc.map((q) => ({ kind: "sc" as const, at: q.at, position: q.position, day: q.date })), ...gc.map((q) => ({ kind: "google" as const, device: devOf(q), at: q.at, position: q.position, day: dayOf(q.at) }))].sort((a, b) => a.at - b.at || (a.kind === "sc" ? -1 : 1));
 
   const t0 = all.length ? Math.min(...all.map((p) => p.at)) : 0;
   const t1 = all.length ? Math.max(...all.map((p) => p.at)) : 0;
@@ -115,7 +135,7 @@ export function PositionChart({
       ? (i) => {
           const t = targets[i];
           // A Search Console day with a SERP check on it opens that check too.
-          const g = t.kind === "google" ? gc.find((c) => c.at === t.at) : gc.find((c) => dayOf(c.at) === t.day);
+          const g = t.kind === "google" ? gc.find((c) => c.at === t.at && devOf(c) === t.device) : gc.find((c) => dayOf(c.at) === t.day);
           if (g) onGoogleClick(g);
         }
       : undefined,
@@ -130,14 +150,20 @@ export function PositionChart({
           swatch: <span className="inline-block h-0.5 w-4 rounded bg-primary" aria-hidden />,
           label: <>Search Console average, by day (free){scAll.length === 0 ? ": none for this keyword" : ""}</>,
         },
-        {
-          key: "google",
-          hidden: hidden.includes("google"),
-          swatch: <span className="inline-block h-2 w-2 rounded-full bg-info" aria-hidden />,
-          label: <>SERP checks (paid){gcAll.length === 0 ? ": none stored" : ""}</>,
-        },
+        // One entry per device with checks (a keyword on one device keeps the one "SERP checks" entry it always had).
+        ...(present.length ? present : (["desktop"] as Dev[])).map((d) => ({
+          key: d,
+          hidden: hidden.includes(d),
+          swatch: <span className={cn("inline-block rounded-full", DEV_BG[d], split && d === "mobile" ? "h-2 w-2 ring-1 ring-offset-1 ring-good" : "h-2 w-2")} aria-hidden />,
+          label: (
+            <>
+              {split ? `${DEV_LABEL[d]} SERP checks (paid)` : d === "mobile" ? "SERP checks on a phone (paid)" : "SERP checks (paid)"}
+              {gcAll.length === 0 ? ": none stored" : ""}
+            </>
+          ),
+        })),
       ]}
-      onToggle={(k) => setHidden((h) => toggleSeries(h, k, SERIES.filter((s) => (s === "sc" ? scAll.length : gcAll.length) > 0)))}
+      onToggle={(k) => setHidden((h) => toggleSeries(h, k, SERIES.filter((s) => (s === "sc" ? scAll.length : gcBy[s].length) > 0)))}
     >
       <span>Higher on the chart is higher on Google.</span>
     </ChartLegend>
@@ -175,7 +201,8 @@ export function PositionChart({
   if (scDay) rows.push({ label: "Search Console avg", value: posText(scDay.position), swatchClass: "bg-primary", note: scDay.clicks != null || scDay.impressions != null ? `${numText(scDay.clicks ?? 0)} click${scDay.clicks === 1 ? "" : "s"} · ${numText(scDay.impressions ?? 0)} impression${scDay.impressions === 1 ? "" : "s"}` : undefined });
   for (const g of gcDay) {
     const where = [g.location?.split(",")[0], g.device].filter(Boolean).join(", ");
-    rows.push({ label: "SERP check", value: `${posText(g.position, 0)}${where ? `, ${where}` : ""}`, swatchClass: "bg-info", note: g.note ?? (gcDay.length > 1 ? dateWords(g.at, { time: true }).split(", ")[1] : undefined) });
+    const d = devOf(g);
+    rows.push({ label: split ? `${DEV_LABEL[d]} SERP check` : "SERP check", value: `${posText(g.position, 0)}${where ? `, ${where}` : ""}`, swatchClass: DEV_BG[d], note: g.note ?? (gcDay.length > 1 ? dateWords(g.at, { time: true }).split(", ")[1] : undefined) });
   }
   const canOpen = !!onGoogleClick && gcDay.length > 0;
   const anchor = (() => {
@@ -199,7 +226,7 @@ export function PositionChart({
           className="block w-full touch-pan-y rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring"
           role="img"
           tabIndex={0}
-          aria-label="Position over time: Search Console's daily average and the SERP checks. Use the arrow keys to read each day."
+          aria-label={`Position over time: Search Console's daily average and the SERP checks${split ? ", one line for the computer and one for the phone" : ""}. Use the arrow keys to read each day.`}
           style={{ cursor: canOpen ? "pointer" : undefined }}
           {...p.handlers}
         >
@@ -223,10 +250,10 @@ export function PositionChart({
           )}
           {act && <line x1={x(act.at)} x2={x(act.at)} y1={PAD.t} y2={H - PAD.b} className="stroke-muted-foreground" strokeWidth="1" strokeDasharray="3 3" />}
           {sc.length > 1 && <polyline points={line(sc)} fill="none" className="stroke-primary" strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" />}
-          {gc.length > 1 && <polyline points={line(gc)} fill="none" className="stroke-info" strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" />}
+          {DEVS.map((d) => gcShown[d].length > 1 && <polyline key={d} points={line(gcShown[d])} fill="none" className={DEV_STROKE[d]} strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" strokeDasharray={split && d === "mobile" ? "5 3" : undefined} />)}
           {sc.length === 1 && <circle cx={x(sc[0].at)} cy={y(sc[0].position)} r="2.5" className="fill-primary" />}
           {gc.map((q) => (
-            <circle key={q.at} cx={x(q.at)} cy={y(q.position)} r={act && dayOf(q.at) === act.day ? 5 : 3} className="fill-info stroke-background" strokeWidth={act && dayOf(q.at) === act.day ? 1.5 : 0} />
+            <circle key={`${devOf(q)}|${q.at}`} cx={x(q.at)} cy={y(q.position)} r={act && dayOf(q.at) === act.day ? 5 : 3} className={cn(DEV_FILL[devOf(q)], "stroke-background")} strokeWidth={act && dayOf(q.at) === act.day ? 1.5 : 0} />
           ))}
           {scDay && <circle cx={x(scDay.at)} cy={y(scDay.position)} r="4" className="fill-primary stroke-background" strokeWidth="1.5" />}
         </svg>

@@ -38,6 +38,7 @@ import type { SerpCheckedFrom } from "@/lib/serp/types";
 import { US_STATES } from "@/lib/serp/usStates";
 import { fetchDfsBalance } from "@/lib/serp/balance";
 import { rosterKey } from "@/lib/rank/types";
+import { keywordDevices } from "@/lib/rank/schedule";
 import { ClaudeBadge } from "@/components/Provenance";
 import { DataTable, type ColumnMetaRL } from "@/components/DataTable";
 import { Button } from "@/components/ui/button";
@@ -112,7 +113,9 @@ function addOutcome(a: SerpRunOutcome | null, b: SerpRunOutcome): SerpRunOutcome
 interface KwRow {
   k: TrackedKeyword;
   loc: SerpLocation | null;
+  /** The first device it is checked on, and every one (two for a keyword on a computer AND a phone). */
   device: SerpDevice;
+  devices: SerpDevice[];
   last: SerpCheck | undefined;
   match: DomainMatch | undefined;
 }
@@ -131,6 +134,7 @@ function KeywordChecklist({ rows, selected, locked, onToggle, onAll, onNone }: {
   const lineOf = React.useCallback(
     (r: KwRow): string | null => {
       if (!r.loc) return r.k.location ? `can't read "${r.k.location}"` : "no place saved: it can't be checked";
+      if (r.devices.length > 1) return `${r.k.location} · computer and phone`;
       return isCommon(common, { place: r.k.location ?? "", device: r.device }) ? null : `${r.k.location} · ${deviceWord(r.device)}`;
     },
     [common],
@@ -297,21 +301,25 @@ export function CheckNow({ projectId, projectDomain, identity, defaults, presele
   // ---- tracked keywords ----
   const tracked = useLiveQuery(() => db.trackedKeyword.where("projectId").equals(projectId).filter((k) => k.status === "active").toArray(), [projectId]);
   const checks = useLiveQuery(() => db.serpCheck.where("projectId").equals(projectId).toArray(), [projectId]);
+  // The client's own device is the default of a keyword with none (it was skipped here: a phone client's keywords were checked as computer ones).
+  const client = useLiveQuery(() => db.project.get(projectId), [projectId]);
   const [selected, setSelected] = React.useState<Set<string>>(new Set());
   const rows = React.useMemo(
     () =>
       (tracked ?? [])
         .map((k) => {
           const loc = toSerpLocation(k.location);
-          const device: SerpDevice = k.device ?? "desktop";
+          // The keyword's own device, else the client's, else a computer; "both" is a check on each.
+          const devices: SerpDevice[] = keywordDevices(client, k);
+          const device = devices[0];
           const mine = (checks ?? [])
-            .filter((c) => !c.error && rosterKey(c.keyword) === rosterKey(k.query) && c.device === device && (!loc || sameLocation(c, loc)))
+            .filter((c) => !c.error && rosterKey(c.keyword) === rosterKey(k.query) && devices.includes(c.device) && (!loc || sameLocation(c, loc)))
             .sort((a, b) => b.checkedAt - a.checkedAt);
           const last = mine[0];
-          return { k, loc, device, last, match: last ? matchDomainInItems(last.items, projectDomain, identity) : undefined };
+          return { k, loc, device, devices, last, match: last ? matchDomainInItems(last.items, projectDomain, identity) : undefined };
         })
         .sort((a, b) => (a.last ? 1 : 0) - (b.last ? 1 : 0) || a.k.query.localeCompare(b.k.query)),
-    [tracked, checks, projectDomain, identity],
+    [tracked, checks, projectDomain, identity, client],
   );
   // Start with the never-checked, checkable keywords ticked.
   const seeded = React.useRef<string | null>(null);
@@ -404,9 +412,11 @@ export function CheckNow({ projectId, projectDomain, identity, defaults, presele
     const groups = new Map<string, Omit<PlannedBatch, "fresh">>();
     for (const r of rows) {
       if (!selected.has(r.k.id) || !r.loc) continue;
-      const key = `${r.loc.locationName}|${r.device}`;
-      if (!groups.has(key)) groups.set(key, { tracked: true, scope: r.loc.scope, locationCode: r.loc.locationCode, locationName: r.loc.locationName, device: r.device, keywords: [] });
-      groups.get(key)!.keywords.push(r.k.query);
+      for (const device of r.devices) {
+        const key = `${r.loc.locationName}|${device}`;
+        if (!groups.has(key)) groups.set(key, { tracked: true, scope: r.loc.scope, locationCode: r.loc.locationCode, locationName: r.loc.locationName, device, keywords: [] });
+        groups.get(key)!.keywords.push(r.k.query);
+      }
     }
     wanted.push(...groups.values());
     // Typed keywords: at a place and/or across a state, on the chosen device.

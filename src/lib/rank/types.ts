@@ -27,7 +27,7 @@
 
 import type { KeywordCompetitor } from "./competitors.ts";
 import type { KeywordMapCompetitor } from "./mapCompetitors.ts";
-import type { KeywordSchedule } from "./schedule.ts";
+import type { DeviceChoice, KeywordSchedule } from "./schedule.ts";
 import type { CheckFrom } from "../serp/point.ts";
 import type { Provenance } from "../provenance.ts";
 
@@ -84,7 +84,8 @@ export interface TrackedKeyword extends Provenance {
    * "wherever Search Console sees it", i.e. no fixed location.
    */
   location?: string;
-  device?: "desktop" | "mobile";
+  /** A computer, a phone, or "both" (two checks a due day, one per device); absent = the client's (RankSchedule.device), else a computer. */
+  device?: DeviceChoice;
   /**
    * Where this keyword is checked from, when not the default (lib/serp/point.ts): the shop, a placed point, or another
    * city's point. Absent = the shop for "near me" and the client's own city, otherwise the city's location code.

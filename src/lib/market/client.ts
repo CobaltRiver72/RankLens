@@ -2,7 +2,6 @@
 // docs/COMPETITOR-PLAN.md, Phase 1.
 
 import { rosterKey } from "@/lib/rank/types";
-import { toSerpLocation } from "@/lib/serp/location";
 import type { RankedItem } from "@/lib/rank/competitors";
 import type { SerpCheck, SerpCheckedFrom } from "@/lib/serp/types";
 
@@ -64,9 +63,10 @@ export const keywordHistory = (projectId: string, keyword: string, days = 60, lo
     `history?client=${encodeURIComponent(projectId)}&keyword=${encodeURIComponent(rosterKey(keyword))}&days=${days}${location ? `&location=${encodeURIComponent(location)}` : ""}`,
   ).then((b) => b.checks);
 
-export const competitorPositions = (projectId: string, keyword: string, domains: string[], days = 90) =>
+/** Each domain's position in one keyword's stored checks. `device` keeps one device's checks only (a computer and a phone are two lines). */
+export const competitorPositions = (projectId: string, keyword: string, domains: string[], days = 90, device?: "desktop" | "mobile") =>
   get<{ points: { checkedAt: number; depth: number; location: string; device: string; positions: Record<string, number | null> }[] }>(
-    `positions?client=${encodeURIComponent(projectId)}&keyword=${encodeURIComponent(rosterKey(keyword))}&domains=${encodeURIComponent(domains.join(","))}&days=${days}`,
+    `positions?client=${encodeURIComponent(projectId)}&keyword=${encodeURIComponent(rosterKey(keyword))}&domains=${encodeURIComponent(domains.join(","))}&days=${days}${device ? `&device=${device}` : ""}`,
   ).then((b) => b.points);
 
 export const scheduleStatus = () => get<ScheduleStatus>("status");
@@ -98,14 +98,11 @@ export async function runChecksNow(projectId: string, force = false): Promise<{ 
 
 export const runProgress = (projectId: string) => get<{ progress: RunProgress }>(`run/progress?client=${encodeURIComponent(projectId)}`).then((b) => b.progress);
 
-/** The check that answers for a tracked keyword: at its own location and device when there is one, else the newest. */
-export function checkFor(checks: readonly MarketCheck[], k: { query: string; location?: string; device?: string }, defaultDevice = "desktop"): MarketCheck | null {
-  const mine = checks.filter((c) => c.keyword === rosterKey(k.query));
-  if (!mine.length) return null;
-  const loc = toSerpLocation(k.location)?.locationName.toLowerCase();
-  const dev = k.device ?? defaultDevice;
-  return mine.find((c) => c.location.toLowerCase() === loc && c.device === dev) ?? mine.find((c) => c.location.toLowerCase() === loc) ?? [...mine].sort((a, b) => b.checkedAt - a.checkedAt)[0];
-}
+/**
+ * The check that answers for a tracked keyword (its own location and device, else the newest; "both" reads the computer's), and one
+ * device's check alone (`checkOnDevice`: never the other device's). One copy with the MCP's list_tracked_keywords: lib/rank/deviceCheck.ts.
+ */
+export { checkFor, checkOnDevice } from "@/lib/rank/deviceCheck";
 
 /** A stored good check with its results (organic, or maps when `kind` is "maps"), for the Competitors page. */
 export interface StoredCheck {

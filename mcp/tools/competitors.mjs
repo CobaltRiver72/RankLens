@@ -13,8 +13,9 @@ import { z } from "zod";
 import { rosterKey } from "../../src/lib/rank/types.ts";
 import { normalizeDomain, projectDomain } from "../../src/lib/projectDomain.ts";
 import { positionOf, suggestCompetitors, topDomains, topOrganicPick, withCompetitors } from "../../src/lib/rank/competitors.ts";
-import { CADENCE_LABEL, effectiveSchedule, monthlyCost, normalizeSchedule, unschedulable } from "../../src/lib/rank/schedule.ts";
+import { CADENCE_LABEL, DEVICE_LABEL, effectiveSchedule, monthlyCost, normalizeSchedule, unschedulable } from "../../src/lib/rank/schedule.ts";
 import { mapsMonthlyCost, normalizeMapsSchedule } from "../../src/lib/rank/mapsSchedule.ts";
+import { finderMonthlyCost } from "../../src/lib/rank/finderSchedule.ts";
 import { mapsPositionOf } from "../../src/lib/market/competitorsView.ts";
 import { MAX_MAP_COMPETITORS, suggestMapCompetitors, topMapsPick, withMapCompetitors } from "../../src/lib/rank/mapCompetitors.ts";
 import { DEFAULT_PULL_SCHEDULE, competitorsToPull, monthlyPullCost, normalizePullSchedule } from "../../src/lib/market/pullSchedule.ts";
@@ -256,7 +257,7 @@ export function registerCompetitorTools(server) {
         mapsSchedule: { on: !!p.mapsSchedule?.on, depth: normalizeMapsSchedule(p.mapsSchedule).depth, cadence: normalizeMapsSchedule(p.mapsSchedule).cadence ?? "same", howOften: listCadenceText(normalizeMapsSchedule(p.mapsSchedule).cadence, p.rankSchedule), costOver30Days: mapsMonthlyCost({ ...p, mapsSchedule: { ...normalizeMapsSchedule(p.mapsSchedule), on: true } }, roster) },
         keywords: roster.map((k) => {
           const e = effectiveSchedule(p, k);
-          return { keyword: k.query, everyDays: e?.everyDays ?? null, ...(k.schedule ? { ownCadence: k.schedule } : {}), ...(e && unschedulable(k) ? { cannotCheck: unschedulable(k) } : {}) };
+          return { keyword: k.query, everyDays: e?.everyDays ?? null, ...(e ? { devices: e.devices } : {}), ...(k.schedule ? { ownCadence: k.schedule } : {}), ...(e && unschedulable(k) ? { cannotCheck: unschedulable(k) } : {}) };
         }),
         dueNow: preview.error ? { error: preview.error } : { keywords: preview.due, costUsd: preview.costUsd },
         competitorPulls: (() => {
@@ -280,7 +281,7 @@ export function registerCompetitorTools(server) {
         cadence: CADENCE_OR_SAME.describe('"inherit" (with keyword only): reset the keyword to the client\'s own cadence.'),
         everyDays: z.number().int().min(1).max(90).optional().describe('For "custom".'),
         depth: z.number().int().min(10).max(100).optional().describe("Results read per check (client schedule only). Default 20."),
-        device: z.enum(["desktop", "mobile"]).optional().describe("For keywords with no device of their own (client schedule only)."),
+        device: z.enum(["desktop", "mobile", "both"]).optional().describe('For keywords with no device of their own (client schedule only): a computer, a phone, or "both" (a check on each: twice the checks and twice the cost, Maps and More businesses checks follow).'),
         keyword: z.string().optional().describe("Set this keyword's own cadence instead of the client's."),
         confirm: z.boolean().optional().describe("Must be true to save a schedule that spends."),
         dryRun: DRY_RUN,
@@ -296,16 +297,32 @@ export function registerCompetitorTools(server) {
       const roster = (tables.trackedKeyword || []).filter((k) => k.projectId === p0.id && k.status === "active");
       const beforeCost = monthlyCost(p0, roster);
       let after;
+      // The client and the roster as the change leaves them: what the Maps and More businesses checks (which follow them) are priced on too.
+      let afterProject = p0;
+      let afterRoster = roster;
       if (keyword) {
         const k = roster.find((x) => rosterKey(x.query) === rosterKey(keyword));
         if (!k) throw new Error(`"${keyword}" is not an active tracked keyword for ${p0.name}.`);
         const own = { cadence: sched.cadence, ...(sched.everyDays ? { everyDays: sched.everyDays } : {}) };
-        after = monthlyCost(p0, roster.map((x) => (x === k ? (inherit ? (({ schedule: _drop, ...rest }) => rest)(x) : { ...x, schedule: own }) : x)));
+        afterRoster = roster.map((x) => (x === k ? (inherit ? (({ schedule: _drop, ...rest }) => rest)(x) : { ...x, schedule: own }) : x));
+        after = monthlyCost(p0, afterRoster);
       } else {
-        after = monthlyCost({ ...p0, rankSchedule: sched }, roster);
+        afterProject = { ...p0, rankSchedule: sched };
+        after = monthlyCost(afterProject, roster);
       }
-      const spendsMore = after.usd > beforeCost.usd;
-      const plan = { before: beforeCost, after, ...(p0.rankSchedule || keyword ? {} : { note: "This client's schedule is off today." }) };
+      // A device change moves the Maps and More businesses checks too (they follow the keyword's devices): said apart, for the owner.
+      const followers = [
+        ...(p0.mapsSchedule?.on ? [["googleMaps", mapsMonthlyCost]] : []),
+        ...(p0.finderSchedule?.on ? [["moreBusinesses", finderMonthlyCost]] : []),
+      ].map(([name, cost]) => [name, cost(p0, roster).usd, cost(afterProject, afterRoster).usd]);
+      const spendsMore = after.usd > beforeCost.usd || followers.some(([, b, a]) => a > b);
+      const plan = {
+        before: beforeCost,
+        after,
+        ...(device && !keyword ? { devices: device === "both" ? "computer and phone (each check is made on both)" : DEVICE_LABEL[device].toLowerCase() } : {}),
+        ...(followers.length ? { followingChecksOver30Days: Object.fromEntries(followers.map(([n, b, a]) => [n, { before: b, after: a }])) } : {}),
+        ...(p0.rankSchedule || keyword ? {} : { note: "This client's schedule is off today." }),
+      };
       if (dryRun || (spendsMore && !confirm)) {
         return json({
           project: projectRef(p0),

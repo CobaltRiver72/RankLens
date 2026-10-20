@@ -25,7 +25,7 @@
 import fs from "node:fs/promises";
 import { isStrayCheck } from "../src/lib/serp/strayChecks.ts";
 import path from "node:path";
-import { effectiveSchedule, isDue, unschedulable } from "../src/lib/rank/schedule.ts";
+import { effectiveSchedule, isDue, keywordDevices, unschedulable } from "../src/lib/rank/schedule.ts";
 import { rosterKey } from "../src/lib/rank/types.ts";
 import { toSerpLocation } from "../src/lib/serp/location.ts";
 import { compactSerpItems, serpCheckCost } from "../src/lib/serp/depth.ts";
@@ -216,24 +216,28 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
           continue;
         }
         const loc = toSerpLocation(k.location);
-        const prev = last.get(`${rosterKey(k.query)}|${loc.locationName.toLowerCase()}|${e.device}`);
-        if (!force && prev && prev.depth >= e.depth && !isDue(prev.at, e.everyDays, at)) continue;
-        // A check that ERRORED (a refusal, a standard task that timed out after it was already paid for) is kept but is not a check, and
-        // `last` only sees good ones — so without this the keyword was due again on EVERY pass and bought again each time, until the
-        // daily ceiling stopped everything else too. The same wait the map and Local Finder checks have: a day after a failure, a week
-        // after three in a row (until one works, or the owner presses "check now").
-        const bad = failed.get(`${rosterKey(k.query)}|${loc.locationName.toLowerCase()}|${e.device}`);
-        if (!force && bad && (!prev || bad.at > prev.at) && at - bad.at < (bad.n >= LIST_FAILS_BEFORE_WEEK ? 7 * DAY_MS : DAY_MS)) continue;
-        // A check since the last good one looked wrong and was set aside: wait an hour, re-try once; if the re-try was
-        // set aside too, wait for the next normal slot (the third is accepted whatever it shows).
-        if (!force && prev?.suspectAt && prev.suspectAt > prev.at) {
-          if (at - prev.suspectAt < RETRY_AFTER_MS) continue;
-          if (prev.suspectCount >= ACCEPT_AFTER_SUSPECTS && !isDue(prev.suspectAt, e.everyDays, at)) continue;
+        // A keyword on both devices is due once PER device, each with its own last-checked key (the keys carry the device): a fresh computer
+        // check never hides a stale phone one.
+        for (const device of e.devices) {
+          const prev = last.get(`${rosterKey(k.query)}|${loc.locationName.toLowerCase()}|${device}`);
+          if (!force && prev && prev.depth >= e.depth && !isDue(prev.at, e.everyDays, at)) continue;
+          // A check that ERRORED (a refusal, a standard task that timed out after it was already paid for) is kept but is not a check, and
+          // `last` only sees good ones — so without this the keyword was due again on EVERY pass and bought again each time, until the
+          // daily ceiling stopped everything else too. The same wait the map and Local Finder checks have: a day after a failure, a week
+          // after three in a row (until one works, or the owner presses "check now").
+          const bad = failed.get(`${rosterKey(k.query)}|${loc.locationName.toLowerCase()}|${device}`);
+          if (!force && bad && (!prev || bad.at > prev.at) && at - bad.at < (bad.n >= LIST_FAILS_BEFORE_WEEK ? 7 * DAY_MS : DAY_MS)) continue;
+          // A check since the last good one looked wrong and was set aside: wait an hour, re-try once; if the re-try was
+          // set aside too, wait for the next normal slot (the third is accepted whatever it shows).
+          if (!force && prev?.suspectAt && prev.suspectAt > prev.at) {
+            if (at - prev.suspectAt < RETRY_AFTER_MS) continue;
+            if (prev.suspectCount >= ACCEPT_AFTER_SUSPECTS && !isDue(prev.suspectAt, e.everyDays, at)) continue;
+          }
+          const key = `${loc.locationName}|${loc.locationCode ?? ""}|${device}|${e.depth}`;
+          if (!groups.has(key)) groups.set(key, { loc, device, depth: e.depth, items: [] });
+          groups.get(key).items.push({ project: p, keyword: k.query, tracked: k, ...originOf(p, k, loc) });
+          due++;
         }
-        const key = `${loc.locationName}|${loc.locationCode ?? ""}|${e.device}|${e.depth}`;
-        if (!groups.has(key)) groups.set(key, { loc, device: e.device, depth: e.depth, items: [] });
-        groups.get(key).items.push({ project: p, keyword: k.query, tracked: k, ...originOf(p, k, loc) });
-        due++;
       }
     }
     return { groups: [...groups.values()], skipped, due };
@@ -267,20 +271,22 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
         const e = scheduleOf(p, k);
         if (!e || unschedulable(k)) continue;
         const loc = toSerpLocation(k.location);
-        const prev = last.get(`${rosterKey(k.query)}|${loc.locationName.toLowerCase()}|${e.device}`);
-        if (!force && prev && !isDue(prev.at, e.everyDays, at)) continue;
-        // A check that ERRORED (a refusal, a timed-out standard task that was already paid for) is kept but isn't a check: without this it was posted
-        // again every pass. Wait a day after a failure, a week after three in a row (until a check works, or the owner presses "check now").
-        const bad = failed.get(`${rosterKey(k.query)}|${loc.locationName.toLowerCase()}|${e.device}`);
-        if (!force && bad && (!prev || bad.at > prev.at) && at - bad.at < (bad.n >= LIST_FAILS_BEFORE_WEEK ? 7 * DAY_MS : DAY_MS)) continue;
-        if (!force && prev?.suspectAt && prev.suspectAt > prev.at) {
-          if (at - prev.suspectAt < RETRY_AFTER_MS) continue;
-          if (prev.suspectCount >= ACCEPT_AFTER_SUSPECTS && !isDue(prev.suspectAt, e.everyDays, at)) continue;
+        for (const device of e.devices) {
+          const prev = last.get(`${rosterKey(k.query)}|${loc.locationName.toLowerCase()}|${device}`);
+          if (!force && prev && !isDue(prev.at, e.everyDays, at)) continue;
+          // A check that ERRORED (a refusal, a timed-out standard task that was already paid for) is kept but isn't a check: without this it was posted
+          // again every pass. Wait a day after a failure, a week after three in a row (until a check works, or the owner presses "check now").
+          const bad = failed.get(`${rosterKey(k.query)}|${loc.locationName.toLowerCase()}|${device}`);
+          if (!force && bad && (!prev || bad.at > prev.at) && at - bad.at < (bad.n >= LIST_FAILS_BEFORE_WEEK ? 7 * DAY_MS : DAY_MS)) continue;
+          if (!force && prev?.suspectAt && prev.suspectAt > prev.at) {
+            if (at - prev.suspectAt < RETRY_AFTER_MS) continue;
+            if (prev.suspectCount >= ACCEPT_AFTER_SUSPECTS && !isDue(prev.suspectAt, e.everyDays, at)) continue;
+          }
+          const key = `${loc.locationName}|${loc.locationCode ?? ""}|${device}|${e.depth}`;
+          if (!groups.has(key)) groups.set(key, { loc, device, depth: e.depth, items: [] });
+          groups.get(key).items.push({ project: p, keyword: k.query, tracked: k, ...originOf(p, k, loc) });
+          due++;
         }
-        const key = `${loc.locationName}|${loc.locationCode ?? ""}|${e.device}|${e.depth}`;
-        if (!groups.has(key)) groups.set(key, { loc, device: e.device, depth: e.depth, items: [] });
-        groups.get(key).items.push({ project: p, keyword: k.query, tracked: k, ...originOf(p, k, loc) });
-        due++;
       }
     }
     return { groups: [...groups.values()], due };
@@ -747,7 +753,8 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
       if (!p || !k) continue;
       const loc = toSerpLocation(k.location);
       if (!loc) continue;
-      const device = k.device ?? p.rankSchedule?.device ?? "desktop";
+      // The ledger row does not say which device was bought: a keyword on both is filed as the computer's (its first device).
+      const device = keywordDevices(p, k)[0];
       const depth = Number(r.depth) || p.rankSchedule?.depth || 20;
       const c = { project: p, keyword: k.query, tracked: k, ...originOf(p, k, loc) };
       const g = { loc, device, depth };

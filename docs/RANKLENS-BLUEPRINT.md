@@ -608,6 +608,11 @@ would take to pass them, and its check history.
   due and its price, "Check 12 + 12 map now ($0.02)"; a second click runs it; **Nothing due** when nothing is; shown when anything
   runs on its own; paid: $0.0006 per 10 results a keyword, asks first), **Filter tracked keywords…**, **Columns** and **Export**
   (CSV).
+- **Computer and phone** (2026-10-20): when any keyword is checked on both devices, the one **SERP** column becomes **Computer** and
+  **Phone**, side by side, each with its own position, move since that device's earlier check, trend line and check date (never
+  mixed), and a **Phone vs computer** column ("phone −4" = four places lower on a phone; sort it to find the biggest gap; empty
+  until both devices found the client). A keyword on one device shows in its device's column ("—" in the other). Phone cards carry
+  the same three lines. With no keyword on both, the table is as it was.
 - Default columns: a tick box, **Keyword / target page** (with "money" tag, where it is checked: "Wilmington, NC", "NC statewide"
   or "Nationwide", phone/computer, priority, tags, and the target page with where it ranks), **SERP check** (position, move since the check before, a small trend line, the check date, "Ads" tag when
   Local Services Ads show), **Maps** (the client's own Google Maps position from the latest map check, "#14" or "Not in top 100",
@@ -621,12 +626,16 @@ would take to pass them, and its check history.
 
 *Keyword panel* (header: place, device, check date, depth, searches a month and worth)
 - **Overview** tab:
-  - **Position over time**: one chart with two lines: Search Console's average and the paid SERP checks.
+  - **Position over time**: Search Console's average and the paid SERP checks. A keyword checked on both devices draws one line per
+    device (**Computer** in blue, **Phone** in green and dashed, each with its own legend entry that shows/hides it); a computer
+    check and a phone check are never joined. "You vs the chosen competitors" says "· phone"/"· computer" under each check time when
+    both are stored.
   - **Location**: "Now: Wilmington, NC" (or "no location"), then **Client default (Wilmington, NC)**, **Another city** (a city
     box), **The state (North Carolina, statewide)** or **Nationwide (the whole country)**, and **Save location** (an unreadable
     city, or a state typed as a city, shows an error). "A state or the whole country costs the same per check, but a city keyword
-    gives the local result people see." **Device** (the client's default, Computer, Phone) and **Priority** (None, High, Medium,
-    Low) save at once. Saving moves the next check there; the change log starts a new baseline (it compares a check only with the
+    gives the local result people see." **Device** (the client's default, Computer, Phone, Computer and phone) and **Priority** (None, High, Medium,
+    Low) save at once, except a device change that costs more (Computer and phone is two checks every time, Maps and More
+    businesses follow): it asks a second click with "about $X a month, was $Y". Saving moves the next check there; the change log starts a new baseline (it compares a check only with the
     one before at the same place and device). A state or nationwide keyword is never checked from the shop's pin. Free.
   - **Checked from**: **Automatic**, **The shop** (needs the confirmed pin), **Another city's center…** (type a city, **Look
     up**, then **Use …**) or **A point I choose…** (latitude, longitude, name, **Save**). Changing it starts a new baseline.
@@ -674,6 +683,11 @@ would take to pass them, and its check history.
 - **Google rankings**: **Check frequency** (Off, Daily, Weekly, Every 2 weeks, Monthly, Custom with **every N days**), **Search
   depth** (top 10 to 100, with the price a check), the monthly cost, "8 keywords ready · 1 missing a location", and the server's
   last run (or "This server has no DataForSEO key"). (paid: $0.0006 per 10 results a keyword a check)
+  - **Check on** (2026-10-20): **Computer**, **Phone** or **Computer and phone**: the device for every keyword that has none of its
+    own (a keyword picks its own in its panel → Location). Computer and phone is a check on each device every time: **twice the
+    checks and twice the price**, and Google Maps rank and More businesses rank follow it, so the footer's monthly total (before →
+    after) roughly doubles those three lines and the save asks a second click. Each device is due on its own: a fresh computer check
+    never hides a stale phone one. Precision Auto Styling (71 keywords, weekly): Google $0.37 → $0.74 and Maps $0.18 → $0.36 a month.
 - **Local visibility**: **Google Maps rank** and **More businesses rank**, each with **Include** and **Frequency** ("Same
   as SERP checks", the default, or Daily, Weekly, Every 2 weeks, Monthly), with the monthly cost (or "off · about $X a month if
   included"). A frequency of its own runs whether the SERP checks are on or not; "Same as SERP checks" with the SERP checks
@@ -706,11 +720,11 @@ would take to pass them, and its check history.
 
 | Task | Tool(s) | Read/Write |
 |---|---|---|
-| The tracked table (positions, Maps position, 3-pack, Search Console, flags) | `list_tracked_keywords` (`mapsPosition` per keyword) | Read |
-| Add, change or stop tracking a keyword (star, tier, priority, tags, location, device) | `add_tracked_keyword` (answers `track`, `tracking`, `trackingBefore`), `update_tracked_keyword` | Write |
+| The tracked table (positions, Maps position, 3-pack, Search Console, flags) | `list_tracked_keywords` (`mapsPosition` per keyword; `devices` and `positionByDevice` { desktop, mobile } for the computer's and the phone's own position; `device` stays one device, `deviceChoice` is the stored choice incl. "both") | Read |
+| Add, change or stop tracking a keyword (star, tier, priority, tags, location, device: desktop, mobile or both) | `add_tracked_keyword` (answers `track`, `tracking`, `trackingBefore`), `update_tracked_keyword` | Write |
 | Set the target page and check which page really ranks | `set_target_page` | Write |
 | Where a keyword is checked from | `set_keyword_check_from`, `set_home_point` | Write |
-| SERP checks: frequency (incl. `biweekly`), depth, per-keyword cadence and its cost | `rank_schedule`, `set_rank_schedule` | Read / Write (paid, confirm) |
+| SERP checks: frequency (incl. `biweekly`), depth, device (desktop / mobile / both), per-keyword cadence and its cost | `rank_schedule`, `set_rank_schedule` | Read / Write (paid, confirm) |
 | Google Maps rank switch and its frequency (`cadence`: same / daily / weekly / biweekly / monthly) | `set_maps_schedule` | Write (paid, confirm) |
 | Local Finder switch, its frequency (`cadence`) and ranks | `set_local_finder`, `local_finder_ranks` | Write (paid, confirm) / Read |
 | Map grid keywords and a frequency each (`schedule`), "One time now" | `set_grid_schedule`, `grid_scan` | Write (paid, confirm) |

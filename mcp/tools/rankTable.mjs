@@ -8,10 +8,11 @@ import { z } from "zod";
 import { rosterKey } from "../../src/lib/rank/types.ts";
 import { normalizeDomain, projectDomain } from "../../src/lib/projectDomain.ts";
 import { positionOf, withCompetitors } from "../../src/lib/rank/competitors.ts";
-import { effectiveSchedule, unschedulable } from "../../src/lib/rank/schedule.ts";
+import { effectiveSchedule, keywordDevices, unschedulable } from "../../src/lib/rank/schedule.ts";
+// The app's own checkFor (one copy: SERP Tracker and this table pick the same check), and one device's check for keywords on both.
+import { checkFor, checkOnDevice } from "../../src/lib/rank/deviceCheck.ts";
 import { buildCompetitorView, finderPositionOf } from "../../src/lib/market/competitorsView.ts";
 import { confirmedHome, resolveCheckPoint, checkedFromLabel } from "../../src/lib/serp/point.ts";
-import { toSerpLocation } from "../../src/lib/serp/location.ts";
 import { summarizeTracked } from "../../src/lib/rank/trackedPositions.ts";
 import { mapsIdentity, mapsPositionRead } from "../../src/lib/rank/mapsPosition.ts";
 import { gsc, gscClientForProject } from "../gscSource.mjs";
@@ -36,15 +37,6 @@ async function pool(list, n, fn) {
     }),
   );
   return out;
-}
-
-/** The check that answers for a keyword: at its own location and device when there is one, else the newest (the app's checkFor). */
-function checkFor(checks, k, defaultDevice = "desktop") {
-  const mine = checks.filter((c) => c.keyword === rosterKey(k.query));
-  if (!mine.length) return null;
-  const loc = toSerpLocation(k.location)?.locationName.toLowerCase();
-  const dev = k.device ?? defaultDevice;
-  return mine.find((c) => c.location.toLowerCase() === loc && c.device === dev) ?? mine.find((c) => c.location.toLowerCase() === loc) ?? [...mine].sort((a, b) => b.checkedAt - a.checkedAt)[0];
 }
 
 /** A position and how it moved since the check before (positive change = moved up). */
@@ -106,6 +98,12 @@ export async function trackedWithPositions(p, roster, base) {
   const cid = confirmedHome(p)?.cid ?? null;
   const names = [p.business?.gmbName, p.name].filter(Boolean);
 
+  /** One stored Google check as the table reports it: the client's position, its move since the check before, when, where and on what. */
+  const googleOut = (g) =>
+    g
+      ? { ...moved(own ? positionOf(g.items, own) : null, g.previous && own ? positionOf(g.previous.items, own) : undefined), checkedAt: iso(g.checkedAt), previousCheckedAt: iso(g.previous?.checkedAt), location: g.location, device: g.device, depth: g.depth, source: g.source, ...(own && positionOf(g.items, own) == null ? { notIn: `not in the top ${g.depth}` } : {}) }
+      : null;
+
   const keywords = roster.map((k) => {
     const sum = summaries.get(k.id);
     const s = sum?.s ?? null;
@@ -143,9 +141,11 @@ export async function trackedWithPositions(p, roster, base) {
               },
             }
           : null,
-      google: g
-        ? { ...moved(own ? positionOf(g.items, own) : null, g.previous && own ? positionOf(g.previous.items, own) : undefined), checkedAt: iso(g.checkedAt), previousCheckedAt: iso(g.previous?.checkedAt), location: g.location, device: g.device, depth: g.depth, source: g.source, ...(own && positionOf(g.items, own) == null ? { notIn: `not in the top ${g.depth}` } : {}) }
-        : null,
+      google: googleOut(g),
+      // Every device the keyword is checked on, and each one's own latest check (a computer's and a phone's are never mixed; null = none yet).
+      // Additive (this tool's rows are read by LinkMap): `google` above is the keyword's one check as ever, the computer's for a keyword on both.
+      devices: keywordDevices(p, k),
+      positionByDevice: { desktop: googleOut(checkOnDevice(organic, k, "desktop")), mobile: googleOut(checkOnDevice(organic, k, "mobile")) },
       mapsPosition: mapsPositionOut(maps.length ? checkFor(maps, k, p.rankSchedule?.device) : null, mapsId),
       localFinder: f ? { ...moved(own || cid ? finderPositionOf(f.items, own ?? "", names, cid) : null, f.previous && (own || cid) ? finderPositionOf(f.previous.items, own ?? "", names, cid) : undefined), checkedAt: iso(f.checkedAt), depth: f.depth } : null,
       competitors: (k.competitors ?? []).map((c) => ({ domain: c.domain, chosenBy: c.chosenBy ?? null, ...(g ? moved(positionOf(g.items, c.domain), g.previous ? positionOf(g.previous.items, c.domain) : undefined) : {}) })),
@@ -160,7 +160,7 @@ export async function trackedWithPositions(p, roster, base) {
     notes,
     sources: {
       rank: "Search Console, from the lifetime store: 7-day = the last 7 days with data, change7d vs the 7 days before (positive = moved up), 28-day over the range.",
-      google: "the latest stored Google check for the keyword (its own location and device when it has them); localFinder only when that switch is on. Nothing is checked by this call.",
+      google: "the latest stored Google check for the keyword (its own location and device when it has them; for a keyword on both devices, the computer's); positionByDevice has the computer's and the phone's own latest check side by side; localFinder only when that switch is on. Nothing is checked by this call.",
       mapsPosition: "the client's own place on Google Maps (1–100) in the keyword's latest map check (Map pack top 10, read 100 deep), matched by its confirmed listing id, its website or its business name; change = places moved since the map check before (positive = up). The 3-pack on the Google results page is a different number.",
     },
   };

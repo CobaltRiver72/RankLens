@@ -9,7 +9,7 @@ their first real request runs the first time you switch them on, and costs cents
 
 | Feature | Where to switch it on | Cost per client / month | Proven |
 |---|---|---|---|
-| Google rank checks (daily, top 20) | Rank Tracker → schedule | ~$0.58 | Yes. SFSC is on. |
+| Google rank checks (daily, top 20) | Rank Tracker → schedule | ~$0.58 on one device; **Computer and phone is twice that** (a check on each; Maps and More businesses follow). Choose it per client in Tracking setup → "Check on", or per keyword in its Location box. Precision (71 keywords, weekly): $0.37 → $0.74 Google, $0.18 → $0.36 Maps | Yes. SFSC is on. |
 | Exact shop pin for checks | Client → Location → Confirm pin | $0 | Location code yes; exact pin from SFSC's next daily run |
 | Google Maps rank (daily) | Rank Tracker → schedule → "Google Maps rank" | ~$0.29 | Yes (same request as the map grid) |
 | Map grid scan | Local → Map grid → "Scan now" (or weekly per keyword) | $0.03 (7×7) / $0.05 (9×9) a scan; weekly 7×7 ~$0.13 a keyword | Yes. SFSC 7×7 and 9×9 ran. |
