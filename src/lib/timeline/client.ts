@@ -29,7 +29,8 @@ export interface EventsOut {
 async function get<T>(q: string): Promise<T> {
   const res = await fetch(`/api/learn/${q}`, { cache: "no-store" });
   const body = (await res.json().catch(() => null)) as ({ ok?: boolean; message?: string; code?: string } & T) | null;
-  if (!res.ok || !body?.ok) throw new Error(body?.message || `The timeline: HTTP ${res.status}${body?.code ? ` (${body.code})` : ""}`);
+  // An answer that isn't the timeline's (no JSON: the server is restarting, or a sign-in page) says so plainly, never "HTTP 200".
+  if (!res.ok || !body?.ok) throw new Error(body?.message || (res.ok ? "The timeline isn't answering right now. Try again in a minute." : `The timeline: HTTP ${res.status}${body?.code ? ` (${body.code})` : ""}`));
   return body;
 }
 
