@@ -31,7 +31,7 @@ const MUTED = "hsl(var(--muted-foreground))";
 const NOTE = "hsl(var(--primary))";
 
 /** One dot: hover or focus for the words, click, tap or Enter to open "What changed after". */
-function NoteDot({ cx, cy, notes, day, onOpen }: { cx?: number; cy?: number; notes: ChartNote[]; day: string; onOpen: () => void }) {
+export function NoteDot({ cx, cy, notes, day, onOpen }: { cx?: number; cy?: number; notes: ChartNote[]; day: string; onOpen: () => void }) {
   const [anchor, setAnchor] = React.useState<{ x: number; y: number } | null>(null);
   if (cx == null || cy == null) return null;
   const label = `${notes.length} note${notes.length === 1 ? "" : "s"} on ${fmtDate(day)}: ${notes.map((n) => n.label).join("; ")}. Press Enter for what changed after.`;

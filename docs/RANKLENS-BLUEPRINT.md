@@ -2104,7 +2104,7 @@ chart, from **What changed after →** in the Timeline's event list, or from a L
 
 **Where the notes show.** One shared layer (`src/components/charts/NoteMarkers.tsx`) draws them the same way on: the Timeline chart,
 Today's Focus ("Performance over time"), the keyword and page drawer's trend, and AI Visibility → Overview's trend. Each chart shows the
-notes that concern it: the client's, its page's, its keyword's. (The SERP Tracker's position chart joins after the device work merges.)
+notes that concern it: the client's, its page's, its keyword's. The SERP Tracker's keyword panel (Overview → Position over time) carries them too: a dashed line and a dot per note day over the computer and phone lines, and **Log what we did** under the chart.
 
 **Who is in the table** (a note's scope; written so an old note reads the same):
 - a note with a **page** (url): that page. Rows = the tracked keywords aimed at it, the keywords the note names, and the keywords
@@ -2188,7 +2188,7 @@ or key press counts.
 | Events and the chart's line (metric, scope, range) | `client_timeline` (`metric`, `scope`, `value`, `since`, `until`, `source`) | Read |
 | Did it work? on an event | `change_outcome` (`day`, `scope`, `value`, `event`); `work_results` for finished work items | Read |
 | Log a change | `add_annotation` (`kind`, `date`, `label`, `url`, `keywords`, `note`) | Write |
-| Fix a logged change (date, label, kind, page) | `update_annotation` | Write |
+| Fix a logged change (date, label, kind, page, keywords) | `update_annotation` | Write |
 | List logged changes | `list_annotations` | Read |
 | Search Console line with annotations | `gsc_history` | Read |
 | Rank line | `rank_history` | Read |

@@ -302,7 +302,7 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, 
           {tab === "overview" && (
             <>
               <SheetPart title="Position over time">
-                {sc === null && gscClient?.gscProperty ? <p className="text-xs text-muted-foreground">Reading Search Console…</p> : <PositionChart searchConsole={sc ?? []} google={googlePoints} onGoogleClick={openCheck} chartId="keyword-position-over-time" />}
+                {sc === null && gscClient?.gscProperty ? <p className="text-xs text-muted-foreground">Reading Search Console…</p> : <PositionChart searchConsole={sc ?? []} google={googlePoints} onGoogleClick={openCheck} chartId="keyword-position-over-time" keyword={keyword?.query} />}
                 <p className="mt-1.5 text-xs text-muted-foreground">
                   The two lines answer different questions. Search Console's number is an average over every search that showed this keyword's page. A SERP check is where the client stood in one search, at one place, on one device.
                 </p>

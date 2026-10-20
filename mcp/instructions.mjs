@@ -25,7 +25,7 @@ WHERE A KEYWORD GOES: A SERVICE PAGE IS ALSO THE HOME-CITY PAGE.
 
 NOTES: LOG WHAT YOU DO, THEN READ WHETHER IT WORKED.
 - Whenever you do work for a client (links built, a page fixed, a title or schema changed, a Business Profile post), log it the same day with add_annotation: date, a plain label ("built 6 links to /ceramic-coating/"), kind, the page url, and the keywords it was meant to move. A note naming keywords is read for those keywords only; a note with a url is read for that page's keywords; a note with neither is the whole client.
-- Notes show on every chart in the app (the owner adds his own on any chart, by clicking a day). Never reword or re-date his; nothing deletes a note.
+- Notes show on every chart in the app (the owner adds his own on any chart, by clicking a day). Never reword or re-date his; nothing deletes a note. If a note has no keywords or page, update_annotation can add them (so it is read for the right keywords).
 - When asked "did it work", read change_results with the note's id: keyword by keyword, the 28 days before against the first 28, 56 and 90 days after (Google computer and phone, Maps, Search Console position, clicks, impressions). Say which window you read, say "too soon" or "too few to tell" where it says so, and name the other changes near the day: it is indicative, never proof.
 
 ALWAYS:

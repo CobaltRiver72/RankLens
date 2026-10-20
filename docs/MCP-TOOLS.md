@@ -1282,7 +1282,7 @@ SPENDS only what the client's AI tracking switch and schedule already allow (it 
 
 ### `update_annotation`
 
-Write (dryRun: true first). Edit an annotation on a client's timeline: move its date (a launch that slipped), reword its label, change its kind or the page it concerns. Only the fields given change. The annotation is found by id (from list_annotations). Removing one is not possible from here: the app has no archive state for annotations.
+Write (dryRun: true first). Edit an annotation on a client's timeline: move its date (a launch that slipped), reword its label, change its kind, the page it concerns or the keywords it was meant to move (a note naming keywords is read for those keywords only; one with a page, for that page; one with neither, for the whole client: use this to fix a note's scope). Only the fields given change. The annotation is found by id (from list_annotations). Removing one is not possible from here: the app has no archive state for annotations.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1292,6 +1292,7 @@ Write (dryRun: true first). Edit an annotation on a client's timeline: move its 
 | `label` | string |  |  |
 | `kind` | `launch` \| `redirect` \| `title` \| `content` \| `schema` \| `links` \| `gbp` \| `algorithm-update` \| `note` \| `meta` \| `internal-links` \| `technical` \| `other` |  |  |
 | `url` | string \| null |  | null clears. |
+| `keywords` | string[] or null |  | The keywords the change was meant to move (replaces the list); null clears. |
 | `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 

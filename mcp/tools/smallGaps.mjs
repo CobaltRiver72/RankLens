@@ -20,6 +20,7 @@ import { DAY, DRY_RUN, EVIDENCE, PROJECT, guarded, json, projectRef, resolveProj
 import { authedFetch } from "../vaultSource.mjs";
 import { fileLink, uploadFile } from "../filesSource.mjs";
 import { ANNOTATION_KINDS, showAnnotation } from "./annotations.mjs";
+import { parseKeywords } from "../../src/lib/timeline/changeKinds.ts";
 import { market } from "./competitors.mjs";
 import { spendSnapshot } from "./health.mjs";
 
@@ -47,7 +48,7 @@ export function registerSmallGapTools(server) {
     {
       title: "Change an annotation",
       description:
-        "Write (dryRun: true first). Edit an annotation on a client's timeline: move its date (a launch that slipped), reword its label, change its kind or the page it concerns. Only the fields given change. The annotation is found by id (from list_annotations). Removing one is not possible from here: the app has no archive state for annotations.",
+        "Write (dryRun: true first). Edit an annotation on a client's timeline: move its date (a launch that slipped), reword its label, change its kind, the page it concerns or the keywords it was meant to move (a note naming keywords is read for those keywords only; one with a page, for that page; one with neither, for the whole client: use this to fix a note's scope). Only the fields given change. The annotation is found by id (from list_annotations). Removing one is not possible from here: the app has no archive state for annotations.",
       inputSchema: {
         project: PROJECT,
         annotationId: z.string().min(1),
@@ -55,13 +56,16 @@ export function registerSmallGapTools(server) {
         label: z.string().min(1).max(300).optional(),
         kind: z.enum(ANNOTATION_KINDS).optional(),
         url: z.string().max(2000).nullable().optional().describe("null clears."),
+        keywords: z.array(z.string().min(1).max(120)).max(20).nullable().optional().describe("The keywords the change was meant to move (replaces the list); null clears."),
         evidence: EVIDENCE,
         dryRun: DRY_RUN,
       },
     },
-    guarded(async ({ project, annotationId, date, label, kind, url, evidence, dryRun }) => {
+    guarded(async ({ project, annotationId, date, label, kind, url, keywords, evidence, dryRun }) => {
       const p = await resolveProject(project);
-      if (date === undefined && label === undefined && kind === undefined && url === undefined) throw new Error("Give date, label, kind or url.");
+      if (date === undefined && label === undefined && kind === undefined && url === undefined && keywords === undefined) throw new Error("Give date, label, kind, url or keywords.");
+      const kwList = keywords ? parseKeywords(keywords) : keywords;
+      if (kwList && (AGENCY.test(kwList.join(" ")) || /disavow/i.test(kwList.join(" ")))) throw new Error("A keyword breaks a RankLens rule (the agency name and disavow never go in a client's record). Nothing was written.");
       if (label && (AGENCY.test(label) || /disavow/i.test(label))) throw new Error("That label breaks a RankLens rule (the agency name and disavow never go in a client's record). Nothing was written.");
       const c = clock();
       let log = [];
@@ -83,6 +87,15 @@ export function registerSmallGapTools(server) {
           if (label !== undefined) set("label", label.trim());
           if (kind !== undefined) set("kind", kind);
           if (url !== undefined) set("url", url ? url.trim() : null);
+          if (kwList !== undefined) {
+            const was = JSON.stringify(cur.keywords ?? null);
+            const now = kwList && kwList.length ? kwList : null;
+            if (was !== JSON.stringify(now)) {
+              log.push({ field: "keywords", before: cur.keywords ?? null, after: now });
+              if (now) next.keywords = now;
+              else delete next.keywords;
+            }
+          }
           after = next;
           if (!log.length) return { ops: [] };
           Object.assign(next, { updatedAt: c.now, updatedBy: CLAUDE, ...(evidence ? { evidence } : {}) });
