@@ -39,6 +39,7 @@ import {
   type ServiceTier,
 } from "@/lib/client/services";
 import { trackKeyword, untrackKeyword, setKeywordTier } from "@/lib/rank/roster";
+import { KeywordLink } from "@/views/keyword/KeywordLink";
 import type { TrackedKeyword } from "@/lib/rank/types";
 
 export function Services({ projectId }: { projectId: string }) {
@@ -391,7 +392,9 @@ function KeywordField({
               <li key={k} className="flex flex-wrap items-center gap-2 py-2">
                 <span className="flex min-w-0 flex-1 basis-40 items-center gap-2">
                   <span className="min-w-0 truncate text-sm" title={k}>
-                    {k}
+                    <KeywordLink query={k} className="hover:text-primary hover:underline">
+                      {k}
+                    </KeywordLink>
                   </span>
                   {mainKeyword && mainKeyword.toLowerCase() === k.toLowerCase() && <Chip variant="main">Main</Chip>}
                 </span>

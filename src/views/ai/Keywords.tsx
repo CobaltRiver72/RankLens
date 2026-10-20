@@ -28,13 +28,14 @@ import { useMediaQuery } from "@/lib/useMediaQuery";
 import { COL_W, TABLE_MEDIA } from "@/lib/ui/sizes";
 import { fmtDate, fmtMoney } from "@/lib/ui/format";
 import { AnswerDrawer } from "@/views/ai/AnswerDrawer";
+import { KeywordLink } from "@/views/keyword/KeywordLink";
 import { cn } from "@/lib/utils";
 import { ReadError, Reading } from "./parts";
 
 const when = (ms: number | null) => (ms ? fmtDate(ms) : "");
 
 /** Google's AI Overview on one keyword: the text as the check kept it, and who it cites. */
-function OverviewDrawer({ row, read, onClose }: { row: KeywordBoardRow; read: KeywordRead; onClose: () => void }) {
+export function OverviewDrawer({ row, read, onClose }: { row: KeywordBoardRow; read: KeywordRead; onClose: () => void }) {
   return (
     <Sheet open onOpenChange={(o) => !o && onClose()}>
       <SheetContent width="max-w-2xl">
@@ -117,7 +118,9 @@ function KeywordCell({ row, wrap }: { row: KeywordBoardRow; wrap: boolean }) {
   return (
     <span className="block min-w-0">
       <span className={cn("block text-sm [overflow-wrap:anywhere]", !wrap && "truncate")} title={row.keyword}>
-        {row.keyword}
+        <KeywordLink query={row.keyword} className="hover:text-primary hover:underline">
+          {row.keyword}
+        </KeywordLink>
       </span>
       <span className={cn("block text-[11px] text-muted-foreground", !wrap && "truncate")} title={line}>
         {line}

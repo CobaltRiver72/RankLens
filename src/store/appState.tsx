@@ -41,7 +41,8 @@ export type ViewKey =
   | "costs"
   | "timeline"
   | "whatworked"
-  | "reports";
+  | "reports"
+  | "keyword";
 
 /** Payload carried when deep-linking from a dashboard card into a table view. */
 export interface NavPayload {
@@ -87,6 +88,10 @@ interface AppStateContextValue {
   restoreProject: (id: string) => Promise<void>;
   focusedPage: string | null;
   openPageKeywords: (page: string) => void;
+  /** The keyword the Keyword page shows (the address's `kw`). */
+  focusedKeyword: string | null;
+  /** Open the Keyword page on one keyword (everything about it on one screen). */
+  openKeyword: (query: string) => void;
   /** The tab open inside the current screen (null until the screen says): part of back and forward. Use useScreenTab(). */
   screenTab: string | null;
   setScreenTab: (tab: string, o?: { quiet?: boolean }) => void;
@@ -109,6 +114,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [compareSnapshotId, setCompareSnapshotIdState] = React.useState<string | null>(null);
   const [filters, setFilters] = React.useState<Record<string, unknown>>({});
   const [focusedPage, setFocusedPage] = React.useState<string | null>(null);
+  const [focusedKeyword, setFocusedKeyword] = React.useState<string | null>(null);
   const [screenTab, setScreenTabState] = React.useState<string | null>(null);
   // A tab set without the user choosing it (the screen's first tab, a deep link): it fills in the current history step.
   const quietTab = React.useRef<string | null>(null);
@@ -200,6 +206,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       if (step) {
         setScreenTabState(step.tab);
         if (step.view === "pagekeywords") setFocusedPage(step.focusedPage);
+        if (step.view === "keyword") setFocusedKeyword(step.focusedKeyword ?? null);
         // Kept on the step for back and forward; not handed to the screen, whose own saved filters already show what it had.
         stepPayload.current = step.payload;
       }
@@ -323,6 +330,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     (id: string) => {
       // Switching client leaves the view as surely as clicking the sidebar does.
       if (navGuardRef.current && navGuardRef.current() === false) return;
+      // A keyword belongs to its client: the Keyword page asks for one again.
+      setFocusedKeyword(null);
       switchProject(id, true);
     },
     [switchProject],
@@ -408,6 +417,14 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     setViewState("pagekeywords");
   }, []);
 
+  const openKeyword = React.useCallback((query: string) => {
+    // A change of view like any other: a dirty form gets its say first.
+    if (navGuardRef.current && navGuardRef.current() === false) return;
+    setFocusedKeyword(query);
+    setScreenTabState(null);
+    setViewState("keyword");
+  }, []);
+
   // ---- Back and forward (src/lib/navHistory.ts) ----------------------------------------------------------------------------------
   // How the screen being opened was opened (its preset, search, month), for the history step; read once by the effect below.
   const stepPayload = React.useRef<NavPayload | null>(null);
@@ -418,7 +435,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   React.useEffect(() => {
     if (!ready) return;
     viewRef.current = view;
-    const now: NavEntry = { projectId, view, tab: screenTab, focusedPage: view === "pagekeywords" ? focusedPage : null, payload: stepPayload.current };
+    const now: NavEntry = { projectId, view, tab: screenTab, focusedPage: view === "pagekeywords" ? focusedPage : null, ...(view === "keyword" ? { focusedKeyword } : {}), payload: stepPayload.current };
     stepPayload.current = null;
     if (restoring.current) {
       if (entryKey(restoring.current) !== entryKey(now)) return; // the client switch and the screen change land one after the other
@@ -434,7 +451,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     const href = urlFor(now, window.location.search);
     if (step === "replace") window.history.replaceState(state, "", href);
     else if (step === "push") window.history.pushState({ rl: now }, "", href);
-  }, [ready, projectId, view, screenTab, focusedPage]);
+  }, [ready, projectId, view, screenTab, focusedPage, focusedKeyword]);
 
   React.useEffect(() => {
     const onPop = (e: PopStateEvent) => {
@@ -456,6 +473,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       const show = () => {
         navRef.current = to.payload;
         if (to.view === "pagekeywords" && to.focusedPage) setFocusedPage(to.focusedPage);
+        if (to.view === "keyword" && to.focusedKeyword) setFocusedKeyword(to.focusedKeyword);
         setScreenTabState(to.tab);
         setViewState(to.view);
         forceNav((n) => n + 1);
@@ -629,6 +647,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       restoreProject,
       focusedPage,
       openPageKeywords,
+      focusedKeyword,
+      openKeyword,
       screenTab,
       setScreenTab,
       filters: visibleFilters,
@@ -654,6 +674,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       restoreProject,
       focusedPage,
       openPageKeywords,
+      focusedKeyword,
+      openKeyword,
       screenTab,
       setScreenTab,
       visibleFilters,

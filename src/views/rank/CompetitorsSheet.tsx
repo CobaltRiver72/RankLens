@@ -15,25 +15,14 @@ import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db, type Project, type TrackedKeyword } from "@/lib/db";
 import { competitorPositions, type MarketCheck } from "@/lib/market/client";
-import { normalizeDomain, projectDomain } from "@/lib/projectDomain";
-import { positionOf, suggestCompetitors, topDomains, topOrganicPick, withCompetitors } from "@/lib/rank/competitors";
-import { CADENCE_LABEL, type RankCadence } from "@/lib/rank/schedule";
+import { projectDomain } from "@/lib/projectDomain";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Select } from "@/components/ui/field";
 import { Note } from "@/components/ui/note";
-import { PhoneCards } from "@/components/ui/phone-cards";
 import { Section } from "@/components/ui/section";
-import { TableFrame } from "@/components/ui/table-frame";
 import { Tabs } from "@/components/ui/tabs";
-import { DataTable, type ColumnMetaRL } from "@/components/DataTable";
-import type { ColumnDef } from "@tanstack/react-table";
-import { cn, fmtInt } from "@/lib/utils";
-import { fmtAgo, fmtDate, fmtDateTime, fmtMoney, fmtWhenLines } from "@/lib/ui/format";
-import { useMediaQuery } from "@/lib/useMediaQuery";
-import { COL_W, TABLE_MEDIA } from "@/lib/ui/sizes";
-import { ResultLink } from "@/components/ResultLink";
+import { fmtInt } from "@/lib/utils";
+import { fmtAgo, fmtMoney } from "@/lib/ui/format";
 import { WhatItTakesPanel } from "@/views/rank/WhatItTakes";
 import { BacklinkGapPanel } from "@/views/rank/BacklinkGap";
 import { PageChangesCard } from "@/components/LinkmapScore";
@@ -41,6 +30,10 @@ import { CheckedFromEditor } from "@/views/rank/CheckedFrom";
 import { KeywordLocationEditor } from "@/views/rank/KeywordLocation";
 import { MapCompetitorsSection } from "@/views/rank/MapCompetitors";
 import { PositionChart, type ChartPoint, type ScDay } from "@/views/rank/PositionChart";
+import { PositionsTable } from "@/views/keyword/PositionsTable";
+import { GoogleResults } from "@/views/keyword/GoogleResults";
+import { CompetitorPicker } from "@/views/keyword/CompetitorPicker";
+import { CadenceSelect } from "@/views/keyword/CadenceSelect";
 import { HistoryGroups } from "@/views/serp/HistoryGroups";
 import { SerpDetailSheet } from "@/views/serp/SerpDetailSheet";
 import type { SerpCheckRow } from "@/views/serp/columns";
@@ -48,10 +41,6 @@ import { addDays, keywordHistory, useLiveGsc } from "@/lib/gsc/live";
 import { matchDomainInItems } from "@/lib/serp/serpCheck";
 import { groupKey } from "@/lib/serp/groups";
 import { rosterKey } from "@/lib/rank/types";
-import { footprintFor, serviceOfKeyword } from "@/lib/market/competitorMap";
-import { useCompetitorMap } from "@/lib/market/useCompetitorMap";
-import { CompetitorChips } from "@/views/market/Chips";
-import { RecommendedForKeyword } from "@/views/rank/RecommendedForKeyword";
 import { KeywordDepth } from "@/views/rank/KeywordDepth";
 import { ItemNoteField } from "@/components/ItemNoteField";
 import { PagesShown } from "@/views/rank/PagesShown";
@@ -67,97 +56,13 @@ function SheetPart({ title, children }: { title: string; children: React.ReactNo
   );
 }
 
-const posText = (p: number | null | undefined, depth?: number) => (p == null ? (depth ? `>${depth}` : "—") : `#${p}`);
-
-type PosPoint = Awaited<ReturnType<typeof competitorPositions>>[number];
-
-/** "You against the chosen competitors", check by check: a table from 1100 px, cards below (a matrix of dates by sites). */
-function PositionsTable({ own, domains, points }: { own: string | null | undefined; domains: string[]; points: PosPoint[] }) {
-  const wide = useMediaQuery(TABLE_MEDIA);
-  // Checks on both a computer and a phone are told apart under their time ("10:02 AM, phone"); one device keeps the plain time.
-  const mixed = new Set(points.map((p) => p.device)).size > 1;
-  const withDevice = (t: string | null | undefined, device: string) => (mixed ? [t, device === "mobile" ? "phone" : "computer"].filter(Boolean).join(" · ") : t);
-  const rows = React.useMemo(() => [...points].reverse().slice(0, 30), [points]);
-  const domainKey = domains.join("|");
-  const columns = React.useMemo<ColumnDef<PosPoint, unknown>[]>(
-    () => [
-      {
-        id: "checked",
-        header: "Checked",
-        size: COL_W.number,
-        accessorFn: (pt) => pt.checkedAt,
-        cell: ({ row }) => {
-          const [d, t0] = fmtWhenLines(row.original.checkedAt);
-          const t = withDevice(t0, row.original.device);
-          return (
-            <div className="min-w-0" title={`${d}${t ? `, ${t}` : ""}`}>
-              <div className="truncate">{d}</div>
-              {t && <div className="truncate text-[11px] text-muted-foreground">{t}</div>}
-            </div>
-          );
-        },
-        meta: { label: "Checked", sticky: true } satisfies ColumnMetaRL,
-      },
-      ...domains.map(
-        (d): ColumnDef<PosPoint, unknown> => ({
-          id: `site:${d}`,
-          header: () => (
-            <span className="block max-w-[5.25rem] truncate" title={d}>
-              {d === own ? "You" : d}
-            </span>
-          ),
-          size: COL_W.number,
-          accessorFn: (pt) => pt.positions[d] ?? 999,
-          cell: ({ row }) => <span className={cn(d === own && "font-medium")}>{posText(row.original.positions[d], row.original.depth)}</span>,
-          meta: { label: d === own ? "You" : d, align: "right" } satisfies ColumnMetaRL,
-        }),
-      ),
-    ],
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [domainKey, own, mixed],
-  );
-  if (!wide) {
-    const shown = rows.slice(0, 10);
-    return (
-      <div className="space-y-2">
-        <PhoneCards
-          rows={shown}
-          getId={(pt) => `${pt.checkedAt}|${pt.device}`}
-          title={(pt) => <span className="font-medium">{fmtDateTime(pt.checkedAt)}{mixed ? ` · ${pt.device === "mobile" ? "phone" : "computer"}` : ""}</span>}
-          stats={(pt) => domains.map((d) => ({ label: d === own ? "You" : d, value: posText(pt.positions[d], pt.depth) }))}
-        />
-        {rows.length > shown.length && <p className="text-xs text-muted-foreground">Showing the latest {shown.length} of {rows.length} checks.</p>}
-      </div>
-    );
-  }
-  return (
-    <TableFrame rows={rows.length} density="twoLine">
-      <DataTable<PosPoint>
-        data={rows}
-        columns={columns}
-        density="twoLine"
-        getRowId={(pt) => `${pt.checkedAt}|${pt.device}`}
-        searchText={(pt) => fmtDate(pt.checkedAt)}
-        searchPlaceholder="Filter checks…"
-        exportName="ranklens-competitor-positions"
-      />
-    </TableFrame>
-  );
-}
-
 export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, volume, focus = null, pages = null, pagesRange }: { open: boolean; onOpenChange: (v: boolean) => void; project: Project; keyword: TrackedKeyword | null; check: MarketCheck | null; volume?: { volume: number | null; cpc: number | null; area: string; level: string; worth: number | null } | null; focus?: "location" | "pages" | null; pages?: TrackedSummary | null; pagesRange?: { start: string; end: string } }) {
   const own = projectDomain(project);
-  const [picked, setPicked] = React.useState<string[]>([]);
-  const [extra, setExtra] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
   const [points, setPoints] = React.useState<Awaited<ReturnType<typeof competitorPositions>> | null>(null);
 
   const chosenKey = (keyword?.competitors ?? []).map((c) => c.domain).join(",");
-  React.useEffect(() => {
-    setPicked(keyword?.competitors?.map((c) => c.domain) ?? []);
-    setError(null);
-    setExtra("");
-  }, [keyword?.id, chosenKey]);
+  React.useEffect(() => setError(null), [keyword?.id, chosenKey]);
 
   React.useEffect(() => {
     if (!open || !keyword) return;
@@ -174,14 +79,10 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, 
     };
   }, [open, keyword?.id, chosenKey, own, project.id]);
 
-  // Competitors by service (docs/MARKET-PLAN-2.md §1): who competes for this keyword's service, with chips for where they beat the client.
-  const { map } = useCompetitorMap(project.id, open);
-  const serviceGroup = React.useMemo(() => (keyword ? serviceOfKeyword(map, keyword.query, rosterKey) : null), [map, keyword]);
-
   // ---- tabs, and what the Overview and Checks tabs read ----
   type PanelTab = "overview" | "competitors" | "ittakes" | "gap" | "changes" | "checks";
   const [tab, setTab] = React.useState<PanelTab>("overview");
-  const { setView } = useAppState();
+  const { setView, openKeyword } = useAppState();
   const { client: gscClient } = useLiveGsc(project.id);
   const [sc, setSc] = React.useState<ScDay[] | null>(null);
   React.useEffect(() => {
@@ -213,45 +114,11 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, 
     () => (keyword ? (storedChecks ?? []).filter((c) => rosterKey(c.keyword) === rosterKey(keyword.query)).map((c) => ({ ...c, domainMatch: matchDomainInItems(c.items, own, identity) })) : []),
     [storedChecks, keyword, own, identity],
   );
-  // Overview → Google's results now: the top 10, or every result the check read.
-  const [showAllResults, setShowAllResults] = React.useState(false);
-  React.useEffect(() => setShowAllResults(false), [check?.id]);
-  const allResults = React.useMemo(() => (check ? topDomains(check.items, 100) : []), [check]);
-  const shownResults = showAllResults ? allResults : allResults.slice(0, TOP_SHOWN);
-  const ownDomain = own ? normalizeDomain(own) : null;
-  const ownBelow = !showAllResults && ownDomain ? allResults.slice(TOP_SHOWN).find((t) => t.domain === ownDomain) ?? null : null;
   const [snap, setSnap] = React.useState<SerpCheckRow | null>(null);
   const snapLive = snap ? kwRows.find((r) => r.id === snap.id) ?? null : null;
   const snapHistory = React.useMemo(() => (snapLive ? kwRows.filter((r) => groupKey(r) === groupKey(snapLive)) : []), [kwRows, snapLive]);
 
   if (!keyword) return null;
-  const suggestions = check ? suggestCompetitors(check.items, { clientDomain: own, chosen: keyword.competitors, clientCompetitors: project.competitorDomains, top: 10 }) : [];
-  const offered = [...new Set([...suggestions.map((s) => s.domain), ...(project.competitorDomains ?? []), ...picked])];
-  const dirty = picked.join(",") !== chosenKey;
-  const top5 = topOrganicPick(suggestions, 5);
-  const toggle = (d: string) => setPicked((p) => (p.includes(d) ? p.filter((x) => x !== d) : [...p, d]));
-
-  async function save() {
-    setError(null);
-    try {
-      const now = Date.now();
-      const competitors = withCompetitors(keyword!.competitors, picked, "user", now, own);
-      await db.transaction("rw", db.trackedKeyword, db.project, async () => {
-        await db.trackedKeyword.update(keyword!.id, { competitors, updatedAt: now });
-        const known = project.competitorDomains ?? [];
-        const added = competitors.map((c) => c.domain).filter((d) => !known.includes(d));
-        if (added.length) await db.project.update(project.id, { competitorDomains: [...known, ...added], updatedAt: now });
-      });
-    } catch {
-      setError("Couldn't save the competitors. Try again.");
-    }
-  }
-
-  async function setCadence(v: string) {
-    const now = Date.now();
-    await db.trackedKeyword.update(keyword!.id, { schedule: v === "client" ? undefined : { cadence: v as RankCadence, ...(v === "custom" ? { everyDays: 3 } : {}) }, updatedAt: now });
-  }
-
   const chosen = keyword.competitors ?? [];
   const googlePoints: ChartPoint[] = (points ?? []).flatMap((pt) => {
     const position = own ? pt.positions[own] : undefined;
@@ -279,6 +146,10 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, 
       <SheetContent width="max-w-3xl">
         <div className="border-b px-4 py-4 pr-12 sm:px-6">
           <h3 className="truncate text-base font-semibold">{keyword.query}</h3>
+          {/* The quick view stays; everything about the keyword on one screen is the Keyword page. */}
+          <Button type="button" variant="link" size="sm" className="h-auto p-0 text-xs" onClick={() => (onOpenChange(false), openKeyword(keyword.query))}>
+            Open the full page
+          </Button>
           <p className="mt-0.5 truncate text-xs text-muted-foreground">
             {check ? `${check.location} · ${check.device === "mobile" ? "phone" : "computer"} · checked ${fmtAgo(check.checkedAt)} · top ${check.depth}` : "Not checked on Google yet: switch the schedule on, or check it in SERP Explorer."}
           </p>
@@ -325,30 +196,8 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, 
                 <CheckedFromEditor project={project} keyword={keyword} />
               </SheetPart>
               {check && (
-                <SheetPart title={showAllResults ? `Google's results now (${allResults.length})` : `Google's top ${Math.min(TOP_SHOWN, allResults.length)} now`}>
-                  {/* The top 10 by default (it was a fixed top 4, which hid even the client at #6), all the results the check read on a
-                      click. The client's own row always shows, in place or under the list when it ranks below what is shown. */}
-                  <ol className="space-y-1 text-sm">
-                    {shownResults.map((t) => (
-                      <ResultRow key={t.domain} t={t} mine={t.domain === normalizeDomain(own)} />
-                    ))}
-                    {ownBelow && (
-                      <>
-                        <li className="pl-9 text-xs text-muted-foreground" aria-hidden>
-                          …
-                        </li>
-                        <ResultRow t={ownBelow} mine />
-                      </>
-                    )}
-                  </ol>
-                  <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                    <span>You: {posText(own ? positionOf(check.items, own) : null, check.depth)}</span>
-                    {allResults.length > TOP_SHOWN && (
-                      <Button type="button" variant="link" size="sm" className="h-auto p-0 text-xs" onClick={() => setShowAllResults((v) => !v)}>
-                        {showAllResults ? `Show the top ${TOP_SHOWN}` : `Show all ${allResults.length} results`}
-                      </Button>
-                    )}
-                  </div>
+                <SheetPart title="Google's results now">
+                  <GoogleResults check={check} own={own} />
                 </SheetPart>
               )}
             </>
@@ -357,58 +206,7 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, 
           {tab === "competitors" && (
             <>
               <SheetPart title="Competitors for this keyword">
-                <p className="mb-2 text-xs text-muted-foreground">Tick the ones that matter. Suggestions are the latest top 10 without your own site; directories and social sites are marked.</p>
-                {top5.length > 0 && (
-                  <Button size="sm" variant="outline" className="mb-2" onClick={() => setPicked(top5)} disabled={picked.join(",") === top5.join(",")} title={top5.join(", ")}>
-                    Use the top {top5.length} Google results
-                  </Button>
-                )}
-                <RecommendedForKeyword project={project} keyword={keyword} open={open} picked={picked} onAdd={(d) => setPicked((p) => (p.includes(d) ? p : [...p, d]))} />
-                {offered.length === 0 && <p className="text-xs text-muted-foreground">No suggestions yet. Add a domain below.</p>}
-                <ul className="space-y-1">
-                  {offered.map((d) => {
-                    const s = suggestions.find((x) => x.domain === d);
-                    const by = chosen.find((c) => c.domain === d);
-                    return (
-                      <li key={d}>
-                        <label className="flex min-w-0 cursor-pointer items-center gap-2 text-sm">
-                          <input type="checkbox" className="h-4 w-4 shrink-0" checked={picked.includes(d)} onChange={() => toggle(d)} aria-label={`Competitor: ${d}`} />
-                          <span className="min-w-0 truncate">{d}</span>
-                          <span className="shrink-0 text-xs text-muted-foreground">
-                            {s ? `#${s.position}` : "not in top 10"}
-                            {s?.directory ? " · directory" : ""}
-                            {by ? ` · chosen by ${by.chosenBy === "claude" ? "Claude" : "you"}` : ""}
-                          </span>
-                        </label>
-                        <CompetitorChips tags={footprintFor(map, { domain: d })?.tags} service={serviceGroup?.service} className="ml-6 mt-0.5" />
-                      </li>
-                    );
-                  })}
-                </ul>
-                <div className="mt-2 flex flex-wrap items-center gap-2">
-                  <Input value={extra} onChange={(e) => setExtra(e.target.value)} placeholder="Add a domain, e.g. rival.com" className="min-w-[12rem] flex-1" aria-label="Add a competitor domain" />
-                  <Button
-                    variant="outline"
-                    onClick={() => {
-                      const d = normalizeDomain(extra);
-                      if (!d) return setError(`"${extra}" isn't a website address. Type one like rival.com.`);
-                      setPicked((p) => (p.includes(d) ? p : [...p, d]));
-                      setExtra("");
-                    }}
-                    disabled={!extra.trim()}
-                  >
-                    Add
-                  </Button>
-                  {dirty && picked.length > 0 && <span className="text-xs text-warning">Not saved yet</span>}
-                  <Button onClick={() => void save()} disabled={!dirty}>
-                    Save competitors
-                  </Button>
-                </div>
-                {error && (
-                  <Note tone="bad" className="mt-2">
-                    {error}
-                  </Note>
-                )}
+                <CompetitorPicker project={project} keyword={keyword} check={check} open={open} />
               </SheetPart>
 
               <SheetPart title="Google Maps competitors (business profile)">
@@ -416,7 +214,9 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, 
               </SheetPart>
 
               <SheetPart title="You vs the chosen competitors">
-                {!chosen.length ? (
+                {error ? (
+                  <Note tone="bad">{error}</Note>
+                ) : !chosen.length ? (
                   <p className="text-xs text-muted-foreground">Choose competitors above to follow their positions here.</p>
                 ) : !points ? (
                   <p className="text-xs text-muted-foreground">Reading the stored checks…</p>
@@ -451,14 +251,7 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, 
             <>
               <SheetPart title="How often this keyword is checked">
                 <div className="flex flex-wrap items-center gap-2">
-                  <Select size="sm" value={keyword.schedule?.cadence ?? "client"} onChange={(e) => void setCadence(e.target.value)} aria-label="How often this keyword is checked">
-                    <option value="client">Same as the client ({CADENCE_LABEL[project.rankSchedule?.cadence ?? "off"]})</option>
-                    {(["daily", "weekly", "biweekly", "monthly", "off"] as const).map((c) => (
-                      <option key={c} value={c}>
-                        {CADENCE_LABEL[c]}
-                      </option>
-                    ))}
-                  </Select>
+                  <CadenceSelect project={project} keyword={keyword} />
                 </div>
                 {!keyword.location && (
                   <Note
@@ -492,23 +285,5 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, 
         <SerpDetailSheet open={!!snapLive} onOpenChange={(v) => !v && setSnap(null)} check={snapLive} projectDomain={own} identity={identity} history={snapHistory} onPick={setSnap} />
       </SheetContent>
     </Sheet>
-  );
-}
-
-/** How many results the keyword sheet's Overview lists before "Show all". */
-const TOP_SHOWN = 10;
-
-function ResultRow({ t, mine }: { t: { domain: string; position: number; url?: string; title?: string }; mine: boolean }) {
-  return (
-    <li className={cn("flex min-w-0 items-baseline gap-2", mine && "font-semibold text-good")}>
-      <span className="w-7 shrink-0 tabular-nums text-muted-foreground">#{t.position}</span>
-      <span className="min-w-0 flex-1">
-        <span className="block [overflow-wrap:anywhere]">
-          {t.domain}
-          {t.title ? <span className="text-xs font-normal text-muted-foreground"> — {t.title}</span> : null}
-        </span>
-        <ResultLink url={t.url} domain={t.domain} className="font-normal" />
-      </span>
-    </li>
   );
 }

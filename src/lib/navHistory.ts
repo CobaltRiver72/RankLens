@@ -15,39 +15,42 @@ export interface NavEntry {
   /** The tab inside the screen (AI Visibility's Prompts, Backlinks' Domains …); null on screens without tabs. */
   tab: string | null;
   focusedPage: string | null;
+  /** The keyword the Keyword page shows (the address's `kw`); only on that screen, absent everywhere else. */
+  focusedKeyword?: string | null;
   payload: NavPayload | null;
 }
 
-export const entryKey = (e: NavEntry) => `${e.projectId ?? ""}|${e.view}|${e.tab ?? ""}|${e.view === "pagekeywords" ? (e.focusedPage ?? "") : ""}`;
+export const entryKey = (e: NavEntry) => `${e.projectId ?? ""}|${e.view}|${e.tab ?? ""}|${e.view === "pagekeywords" ? (e.focusedPage ?? "") : ""}|${e.view === "keyword" ? (e.focusedKeyword ?? "") : ""}`;
 
 // Every screen, so an address can't open one that doesn't exist (the Record makes the compiler list a screen added to ViewKey).
 const VIEWS: Record<ViewKey, true> = {
   today: true, client: true, schema: true, keywords: true, pages: true, cannibal: true, local: true, gameplan: true, imports: true,
   pagekeywords: true, backlinks: true, market: true, serp: true, ranktracker: true, competitors: true, ai: true, workplan: true,
   campaigns: true, workacross: true, marketplace: true, issues: true, fleetissues: true, linkplan: true, pr: true, activity: true,
-  fleetactivity: true, portfolio: true, linkspend: true, costs: true, timeline: true, whatworked: true, reports: true,
+  fleetactivity: true, portfolio: true, linkspend: true, costs: true, timeline: true, whatworked: true, reports: true, keyword: true,
 };
 export const isView = (v: unknown): v is ViewKey => typeof v === "string" && Object.prototype.hasOwnProperty.call(VIEWS, v);
 
 /** The address's own keys; anything else in the address is someone else's and is kept. */
-const KEYS = { projectId: "client", view: "screen", tab: "tab", focusedPage: "page" } as const;
+const KEYS = { projectId: "client", view: "screen", tab: "tab", focusedPage: "page", focusedKeyword: "kw" } as const;
 
 /** The step an address names ("?client=…&screen=…"), or null: a new tab opened from a link starts here. */
 export function entryFromUrl(search: string): NavEntry | null {
   const q = new URLSearchParams(search);
   const view = q.get(KEYS.view);
   if (!isView(view)) return null;
-  return { projectId: q.get(KEYS.projectId) || null, view, tab: q.get(KEYS.tab) || null, focusedPage: view === "pagekeywords" ? q.get(KEYS.focusedPage) || null : null, payload: null };
+  return { projectId: q.get(KEYS.projectId) || null, view, tab: q.get(KEYS.tab) || null, focusedPage: view === "pagekeywords" ? q.get(KEYS.focusedPage) || null : null, ...(view === "keyword" ? { focusedKeyword: q.get(KEYS.focusedKeyword) || null } : {}), payload: null };
 }
 
 /** The address for a step: `search` is the current one (its other keys are kept), "" for a clean link. Starts with "?". */
-export function urlFor(e: Pick<NavEntry, "projectId" | "view"> & Partial<Pick<NavEntry, "tab" | "focusedPage">>, search = ""): string {
+export function urlFor(e: Pick<NavEntry, "projectId" | "view"> & Partial<Pick<NavEntry, "tab" | "focusedPage" | "focusedKeyword">>, search = ""): string {
   const q = new URLSearchParams(search);
   for (const k of Object.values(KEYS)) q.delete(k);
   if (e.projectId) q.set(KEYS.projectId, e.projectId);
   q.set(KEYS.view, e.view);
   if (e.tab) q.set(KEYS.tab, e.tab);
   if (e.view === "pagekeywords" && e.focusedPage) q.set(KEYS.focusedPage, e.focusedPage);
+  if (e.view === "keyword" && e.focusedKeyword) q.set(KEYS.focusedKeyword, e.focusedKeyword);
   return `?${q.toString()}`;
 }
 
@@ -59,7 +62,7 @@ export const plainClick = (e: { button: number; metaKey: boolean; ctrlKey: boole
 export function entryOf(state: unknown): NavEntry | null {
   const rl = (state as { rl?: unknown } | null)?.rl as Partial<NavEntry> | undefined;
   if (!rl || typeof rl !== "object" || !isView(rl.view)) return null;
-  return { projectId: typeof rl.projectId === "string" ? rl.projectId : null, view: rl.view as ViewKey, tab: typeof rl.tab === "string" ? rl.tab : null, focusedPage: typeof rl.focusedPage === "string" ? rl.focusedPage : null, payload: rl.payload && typeof rl.payload === "object" ? (rl.payload as NavPayload) : null };
+  return { projectId: typeof rl.projectId === "string" ? rl.projectId : null, view: rl.view as ViewKey, tab: typeof rl.tab === "string" ? rl.tab : null, focusedPage: typeof rl.focusedPage === "string" ? rl.focusedPage : null, ...(rl.view === "keyword" ? { focusedKeyword: typeof rl.focusedKeyword === "string" ? rl.focusedKeyword : null } : {}), payload: rl.payload && typeof rl.payload === "object" ? (rl.payload as NavPayload) : null };
 }
 
 /**

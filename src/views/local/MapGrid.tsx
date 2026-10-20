@@ -21,7 +21,7 @@ import { Field, Select } from "@/components/ui/field";
 import { Note } from "@/components/ui/note";
 import { PhoneCards } from "@/components/ui/phone-cards";
 import { Section } from "@/components/ui/section";
-import { StatCard, StatGrid } from "@/components/ui/stat-card";
+import { StatGrid } from "@/components/ui/stat-card";
 import { TableFrame } from "@/components/ui/table-frame";
 import { Toolbar } from "@/components/ui/toolbar";
 import { PinMap, type PinMarker } from "@/components/PinMap";
@@ -30,7 +30,7 @@ import { keywordOptions } from "@/lib/grid/keywordStatus";
 import { GRID_SIZES, ZOOM_CHOICES, gridSpanMiles, savedGrid, scanCost, spacingLabel, spacingOptions, zoomLabel, type GridConfig } from "@/lib/grid/geometry";
 import { importLabel, scanLabel } from "@/lib/grid/import";
 import { GRID_CADENCES, GRID_CADENCE_LABEL, gridCadenceOf, gridMonthlyCost, gridSchedule, withGridSchedule, type GridCadence } from "@/lib/grid/schedule";
-import { BAND_COLOR, changeBetween, deltaOf, metricsOver, rankBand, rankIn, sameGrid, wideningText, type GridMetrics, type ScanPoint } from "@/lib/grid/metrics";
+import { BAND_COLOR, deltaOf, metricsOver, rankIn, sameGrid, wideningText, type GridMetrics, type ScanPoint } from "@/lib/grid/metrics";
 import { confirmedHome } from "@/lib/serp/point";
 import { rosterKey } from "@/lib/rank/types";
 import { cn } from "@/lib/utils";
@@ -47,9 +47,9 @@ import { ChartTooltipBox, FloatingTooltip } from "@/components/charts/ChartToolt
 import { useChartPointer } from "@/components/charts/useChartPointer";
 import { dateWords, nearestIndex, shareText, toViewX } from "@/lib/charts/chartMath";
 import { whereFromShop } from "@/lib/grid/where";
+import { Metric, gridMarkers } from "@/views/local/gridParts";
+import { KeywordLink } from "@/views/keyword/KeywordLink";
 
-/** A dot's width on the map: a 15 × 15 grid fits a phone only with small dots, a 3 × 3 has room for big ones. */
-const dotSize = (size: number) => (size <= 5 ? 36 : size <= 7 ? 34 : size <= 9 ? 30 : size <= 11 ? 26 : size <= 13 ? 22 : 20);
 /** A scan's name in lists: an imported one carries its tool, size and spacing ("BrightLocal · 9×9 · 2 mi"). */
 const scanTag = (s: Pick<GridScanRow, "source" | "size" | "spacingMiles" | "imported">) => (s.imported ? importLabel(s) : null);
 /** A scan in a list: its date (and time, when the same day has more than one), then its settings. */
@@ -97,25 +97,6 @@ function importedColumns(): ColumnDef<GridLeader, unknown>[] {
     num("authority", "Authority", "Authority", (l) => l.authority),
   ];
 }
-/** The dots that are not a rank band, from the meaning tokens (the rank bands themselves are BAND_COLOR, one place for the dots and the key). */
-const DOT = { good: "hsl(var(--good))", bad: "hsl(var(--bad))", muted: "hsl(var(--muted-foreground))", unknown: "hsl(var(--muted-foreground) / 0.4)" };
-
-/** What a change since the scan before says, in words ("lower" is the good direction for ranks); null when there is none to say. */
-function deltaText(v: number | null | undefined, unit = ""): string | null {
-  if (v == null) return null;
-  if (v === 0) return "no change since the scan before";
-  return `${v > 0 ? "+" : "−"}${Math.abs(v)}${unit} since the scan before`;
-}
-function deltaTone(v: number | null | undefined, good: "lower" | "higher"): "good" | "bad" | "neutral" {
-  if (v == null || v === 0) return "neutral";
-  return (good === "lower" ? v < 0 : v > 0) ? "good" : "bad";
-}
-
-/** One of the four numbers: a StatCard whose number takes a colour only when it moved (and the words say how much). */
-function Metric({ label, value, hint, delta, good, unit }: { label: string; value: string; hint: string; delta?: number | null; good: "lower" | "higher"; unit?: string }) {
-  return <StatCard label={label} value={value} meta={deltaText(delta, unit) ?? hint} tone={deltaTone(delta, good)} title={hint} />;
-}
-
 function Trend({ scans, metric, onPick, picked }: { scans: GridScanRow[]; metric: "shareTop3" | "avgTotalRank"; onPick?: (id: string) => void; picked?: string }) {
   // Interactive (docs/PROMPT-INTERACTIVE-CHARTS.md): hover, tap or the arrow keys give a scan's date and its number; a click (Enter, or a
   // second tap) shows that scan on the map.
@@ -282,7 +263,7 @@ function leaderColumns(detail: GridScanDetail | null, map: CompetitorMap | null)
 }
 
 export function MapGrid() {
-  const { projectId, setView } = useAppState();
+  const { projectId, setView, consumeNavPayload } = useAppState();
   const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
   const tracked = useLiveQuery(() => (projectId ? db.trackedKeyword.where("projectId").equals(projectId).filter((k) => k.status === "active").toArray() : []), [projectId]);
   // Who each business is across services (docs/MARKET-PLAN-2.md §1): the same entity Market and Competitors use, with its chips.
@@ -307,8 +288,19 @@ export function MapGrid() {
   const cfg: GridConfig = savedGrid(project?.mapGrid);
   const scheduled = gridSchedule(project?.mapGrid);
   const kws = React.useMemo(() => [...(tracked ?? [])].sort((a, b) => (a.tier === "money" ? 0 : 1) - (b.tier === "money" ? 0 : 1) || a.query.localeCompare(b.query)), [tracked]);
+  // Opened from a link that names a keyword (the Keyword page's "Open Map grid"): start on it.
+  const wanted = React.useRef<string | null>(null);
   React.useEffect(() => {
-    if (!keyword && kws.length) setKeyword(kws[0].query);
+    const p = consumeNavPayload();
+    if (p?.search) wanted.current = p.search;
+  }, [consumeNavPayload]);
+  React.useEffect(() => {
+    if (!kws.length) return;
+    const w = wanted.current ? kws.find((k) => rosterKey(k.query) === rosterKey(wanted.current as string)) : null;
+    if (w) {
+      wanted.current = null;
+      setKeyword(w.query);
+    } else if (!keyword) setKeyword(kws[0].query);
   }, [kws, keyword]);
 
   // Where every keyword stands (scheduled, scanned, BrightLocal only, never), for the keyword list. Read again when a scan ends.
@@ -410,33 +402,7 @@ export function MapGrid() {
   }, [projectId, keyword, !!home, cfg.size, cfg.spacingMiles, cfg.zoom]);
   const cost = plan?.cost ?? scanCost(cfg, 1);
   // The dots, rebuilt only when what they show changes (picking one must not redraw the map).
-  const markers = React.useMemo<PinMarker[]>(() => {
-    const pts = detail?.points ?? [];
-    const key = view === "you" ? null : view;
-    const mid0 = ((detail?.scan.size ?? cfg.size) - 1) / 2;
-    const rk = (p: ScanPoint) => (key ? rankIn(p.top, key) : p.rank);
-    const ch = cmpDetail && detail && !key && sameGrid(cmpDetail.scan, detail.scan) ? new Map(changeBetween(cmpDetail.points, pts).map((c) => [`${c.row}:${c.col}`, c])) : null;
-    return pts.map((p) => {
-      const r = rk(p);
-      const c = ch?.get(`${p.row}:${p.col}`);
-      let text = p.suspect ? "!" : r == null ? "–" : String(r);
-      let color = p.suspect ? DOT.muted : BAND_COLOR[rankBand(r)];
-      if (ch) {
-        if (!c) (text = "?"), (color = DOT.unknown);
-        else if (c.arrived) (text = "new"), (color = DOT.good);
-        else if (c.gone) (text = "lost"), (color = DOT.bad);
-        else if (c.change == null) (text = "–"), (color = DOT.muted);
-        else (text = c.change === 0 ? "=" : `${c.change < 0 ? "▲" : "▼"}${Math.abs(c.change)}`), (color = c.change === 0 ? DOT.muted : c.change < 0 ? DOT.good : DOT.bad);
-      }
-      // The rank there, where it is from the shop and who holds #1 there (the dot's tooltip; a click lists the point's top 10).
-      const where = whereFromShop(p.row, p.col, detail?.scan.size ?? cfg.size, detail?.scan.spacingMiles ?? cfg.spacingMiles);
-      const first = p.top[0] ? detail?.businesses[p.top[0]]?.title ?? null : null;
-      const label = p.suspect
-        ? `Left out of the numbers: ${p.suspect} · ${where}`
-        : `${r == null ? "Not in the top 20 from here" : `#${r} from here`} · ${where}${first ? ` · #1 here: ${p.rank === 1 && !key ? "you" : first}` : ""}${p.widenedZoom != null ? ` · widened to zoom ${p.widenedZoom} (too few businesses closer in)` : ""}`;
-      return { id: `${p.row}:${p.col}`, lat: p.lat, lng: p.lng, kind: "dot" as const, text, color, size: dotSize(detail?.scan.size ?? cfg.size), ring: p.row === mid0 && p.col === mid0, label };
-    });
-  }, [detail, cmpDetail, view, cfg.size]);
+  const markers = React.useMemo<PinMarker[]>(() => gridMarkers(detail, cmpDetail, view === "you" ? null : view, { size: cfg.size, spacingMiles: cfg.spacingMiles }), [detail, cmpDetail, view, cfg.size, cfg.spacingMiles]);
 
   const wide = useMediaQuery(TABLE_MEDIA);
   const topLeaders = React.useMemo(() => (detail?.leaders ?? []).slice(0, detail?.scan.imported ? 12 : 8), [detail]);
@@ -528,6 +494,9 @@ export function MapGrid() {
                 ))}
               </Select>
             </Field>
+            <div className="pb-2 text-xs">
+              <KeywordLink query={keyword}>Keyword page</KeywordLink>
+            </div>
             {finished.length > 0 && (
               <Field label="Scan">
                 <Select value={sel} onChange={(e) => setSel(e.target.value)}>

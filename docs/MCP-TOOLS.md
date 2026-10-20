@@ -1460,6 +1460,17 @@ A client's tracked-keyword roster in ONE call: target page, location, device, pr
 | `status` | `active` \| `retired` \| `all` |  | Default active. |
 | `positions` | boolean |  | Include the rank table fields (default true). false: the roster alone, no Search Console reads. |
 
+### `keyword_overview`
+
+Read-only. The app's Keyword page as JSON: for ONE keyword, the one-line summary ('Google #4 on computer, #11 on phone · Maps #3 · Search Console 34.7 · … · named by 2 of 4 AI tools') and then each part: its facts (service, tier, target page, location, devices), Search Console for the period and the period before (clicks, impressions, CTR, average position, the pages that show), Google now on a computer and on a phone apart (position and move, the URL that ranks, the top 10, the 3-pack, ads), Google Maps and the Local Finder, the latest Map grid scan, AI Visibility (named in X of Y AI tools, cited, which competitors they named, Google's AI Overview), the chosen competitors' positions, and the notes for the keyword, its page and the site with 'What changed after' (28 days) for the newest ones. Use it for 'tell me everything about this keyword'. A keyword that is not tracked still answers (Search Console, AI and grid parts show what exists). Nothing is checked, scanned or bought; a part that could not be read says so in `errors` and the rest still comes back. Longer reads: rank_history, gsc_history, grid_results, ai_keyword_visibility, change_results (the note ids are in `notes`), what_it_takes, backlink_gap.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `keyword` | string | yes | The keyword, as tracked or as Search Console has it (case and spacing do not matter). |
+| `start` | string |  | Search Console period start (default: the 28 days ending at the last stored day). Use the client's firstDay (gsc_status) for everything stored. |
+| `end` | string |  | Search Console period end (default: the last stored day). |
+
 ### `rank_history`
 
 Day-by-day position for one keyword (or one page) over a range, every point with its source (gsc / dataforseo), fetchedAt and location. For a keyword it also says which URL ranked each day and flags URL swaps and days the ranking URL was not the target page, and gives mapsPosition: the client's own Google Maps position (1–100) in the latest map check with its move, and each map check in the range. Annotations inside the range are included.

@@ -8,6 +8,9 @@
 // numbers and a crosshair; the legend shows or hides each source; a history longer than 60 days gets range buttons (kept while the
 // page is open); a SERP check point opens that check (`onGoogleClick`).
 //
+// Google Maps (the keyword page, docs/PROMPT-KEYWORD-PAGE.md): `maps` adds the client's Maps position over time as a fourth line (squares, warning
+// colour). Maps counts to 100, so a legend entry hides it and the axis re-fits the other lines.
+//
 // One line per device: a keyword checked on a computer AND a phone draws two lines (Computer, Phone), each with its own legend entry and
 // colour (the second is also dashed, so colour is never the only difference). A computer check and a phone check are never joined.
 // ---------------------------------------------------------------------------
@@ -62,10 +65,10 @@ const DEVS: readonly Dev[] = ["desktop", "mobile"];
 const DEV_STROKE: Record<Dev, string> = { desktop: "stroke-info", mobile: "stroke-good" };
 const DEV_FILL: Record<Dev, string> = { desktop: "fill-info", mobile: "fill-good" };
 const DEV_BG: Record<Dev, string> = { desktop: "bg-info", mobile: "bg-good" };
-const SERIES = ["sc", "desktop", "mobile"] as const;
+const SERIES = ["sc", "desktop", "mobile", "maps"] as const;
 
 interface Target {
-  kind: "sc" | "google";
+  kind: "sc" | "google" | "maps";
   device?: Dev;
   at: number;
   position: number;
@@ -78,6 +81,7 @@ export function PositionChart({
   onGoogleClick,
   chartId = "position-over-time",
   keyword,
+  maps = [],
 }: {
   searchConsole: readonly ScDay[];
   google: readonly ChartPoint[];
@@ -87,6 +91,8 @@ export function PositionChart({
   chartId?: string;
   /** The keyword this chart is for: its notes (its own, the ones on its target page and the client's) are drawn on it (charts/NoteMarkers). */
   keyword?: string;
+  /** The client's Google Maps position per map check (1–100), drawn as its own line; none draws nothing. */
+  maps?: readonly ChartPoint[];
 }) {
   const { projectId } = useAppState();
   const chartNotes = useChartNotes(keyword ? projectId : null, keyword ? { kind: "keyword", value: keyword } : { kind: "site" });
@@ -110,9 +116,10 @@ export function PositionChart({
   }, []);
   const scAll = React.useMemo(() => searchConsole.filter((p) => p.position > 0).map((p) => ({ ...p, at: dayMs(p.date) })).sort((a, b) => a.at - b.at), [searchConsole]);
   const gcAll = React.useMemo(() => [...google].filter((p) => p.position >= 0).sort((a, b) => a.at - b.at), [google]);
+  const mapsAll = React.useMemo(() => [...maps].filter((p) => p.position >= 0).sort((a, b) => a.at - b.at), [maps]);
   const [hidden, setHidden] = React.useState<string[]>([]);
   const [range, setRange] = useChartRange(chartId, "all");
-  const allTimes = [...scAll.map((p) => p.at), ...gcAll.map((p) => p.at)];
+  const allTimes = [...scAll.map((p) => p.at), ...gcAll.map((p) => p.at), ...mapsAll.map((p) => p.at)];
   const options = rangeOptions(spanDays(allTimes));
   const start = rangeStart(shownRange(range, options), allTimes.length ? Math.max(...allTimes) : 0);
   const inRange = (t: number) => start == null || t >= start;
@@ -123,10 +130,11 @@ export function PositionChart({
   const split = present.length > 1;
   const gcShown: Record<Dev, ChartPoint[]> = { desktop: hidden.includes("desktop") ? [] : gcBy.desktop.filter((p) => inRange(p.at)), mobile: hidden.includes("mobile") ? [] : gcBy.mobile.filter((p) => inRange(p.at)) };
   const gc = [...gcShown.desktop, ...gcShown.mobile].sort((a, b) => a.at - b.at);
-  const all = [...sc, ...gc];
+  const mp = hidden.includes("maps") ? [] : mapsAll.filter((p) => inRange(p.at));
+  const all = [...sc, ...gc, ...mp];
 
   // Every point the pointer can land on, in time order: a Search Console day or a SERP check.
-  const targets: Target[] = [...sc.map((q) => ({ kind: "sc" as const, at: q.at, position: q.position, day: q.date })), ...gc.map((q) => ({ kind: "google" as const, device: devOf(q), at: q.at, position: q.position, day: dayOf(q.at) }))].sort((a, b) => a.at - b.at || (a.kind === "sc" ? -1 : 1));
+  const targets: Target[] = [...sc.map((q) => ({ kind: "sc" as const, at: q.at, position: q.position, day: q.date })), ...gc.map((q) => ({ kind: "google" as const, device: devOf(q), at: q.at, position: q.position, day: dayOf(q.at) })), ...mp.map((q) => ({ kind: "maps" as const, at: q.at, position: q.position, day: dayOf(q.at) }))].sort((a, b) => a.at - b.at || (a.kind === "sc" ? -1 : 1));
 
   const t0 = all.length ? Math.min(...all.map((p) => p.at)) : 0;
   const t1 = all.length ? Math.max(...all.map((p) => p.at)) : 0;
@@ -145,6 +153,7 @@ export function PositionChart({
       ? (i) => {
           const t = targets[i];
           // A Search Console day with a SERP check on it opens that check too.
+          if (t.kind === "maps") return;
           const g = t.kind === "google" ? gc.find((c) => c.at === t.at && devOf(c) === t.device) : gc.find((c) => dayOf(c.at) === t.day);
           if (g) onGoogleClick(g);
         }
@@ -172,15 +181,25 @@ export function PositionChart({
             </>
           ),
         })),
+        ...(mapsAll.length
+          ? [
+              {
+                key: "maps",
+                hidden: hidden.includes("maps"),
+                swatch: <span className="inline-block h-2 w-2 bg-warning" aria-hidden />,
+                label: <>Google Maps position (paid){Math.max(...mapsAll.map((q) => q.position)) > 30 ? ": counts to 100, hide it to read the Google lines closer" : ""}</>,
+              },
+            ]
+          : []),
       ]}
-      onToggle={(k) => setHidden((h) => toggleSeries(h, k, SERIES.filter((s) => (s === "sc" ? scAll.length : gcBy[s].length) > 0)))}
+      onToggle={(k) => setHidden((h) => toggleSeries(h, k, SERIES.filter((s) => (s === "sc" ? scAll.length : s === "maps" ? mapsAll.length : gcBy[s].length) > 0)))}
     >
       <span>Higher on the chart is higher on Google.</span>
     </ChartLegend>
   );
 
-  if (scAll.length + gcAll.length < 2) {
-    const n = scAll.length + gcAll.length;
+  if (scAll.length + gcAll.length + mapsAll.length < 2) {
+    const n = scAll.length + gcAll.length + mapsAll.length;
     // The chart's own height, so the sheet does not jump when the first point arrives.
     return (
       <div ref={box} className="grid" style={{ minHeight: CHART_H.panel }}>
@@ -215,6 +234,7 @@ export function PositionChart({
     const d = devOf(g);
     rows.push({ label: split ? `${DEV_LABEL[d]} SERP check` : "SERP check", value: `${posText(g.position, 0)}${where ? `, ${where}` : ""}`, swatchClass: DEV_BG[d], note: g.note ?? (gcDay.length > 1 ? dateWords(g.at, { time: true }).split(", ")[1] : undefined) });
   }
+  for (const m of mp.filter((q) => dayOf(q.at) === act?.day)) rows.push({ label: "Google Maps", value: `${posText(m.position, 0)}${m.location ? `, ${m.location.split(",")[0]}` : ""}`, swatchClass: "bg-warning", note: m.note });
   const canOpen = !!onGoogleClick && gcDay.length > 0;
   const anchor = (() => {
     if (!act || !p.ref.current) return null;
@@ -237,7 +257,7 @@ export function PositionChart({
           className="block w-full touch-pan-y rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring"
           role="img"
           tabIndex={0}
-          aria-label={`Position over time: Search Console's daily average and the SERP checks${split ? ", one line for the computer and one for the phone" : ""}. Use the arrow keys to read each day.`}
+          aria-label={`Position over time: Search Console's daily average and the SERP checks${split ? ", one line for the computer and one for the phone" : ""}${mapsAll.length ? " and Google Maps" : ""}. Use the arrow keys to read each day.`}
           style={{ cursor: canOpen ? "pointer" : undefined }}
           {...p.handlers}
         >
@@ -276,6 +296,10 @@ export function PositionChart({
               })}
           {sc.length > 1 && <polyline points={line(sc)} fill="none" className="stroke-primary" strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" />}
           {DEVS.map((d) => gcShown[d].length > 1 && <polyline key={d} points={line(gcShown[d])} fill="none" className={DEV_STROKE[d]} strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" strokeDasharray={split && d === "mobile" ? "5 3" : undefined} />)}
+          {mp.length > 1 && <polyline points={line(mp)} fill="none" className="stroke-warning" strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" strokeDasharray="2 3" />}
+          {mp.map((q) => (
+            <rect key={`maps|${q.at}`} x={x(q.at) - 3} y={y(q.position) - 3} width={6} height={6} className={cn("fill-warning", "stroke-background")} strokeWidth={act && dayOf(q.at) === act.day ? 1.5 : 0} />
+          ))}
           {sc.length === 1 && <circle cx={x(sc[0].at)} cy={y(sc[0].position)} r="2.5" className="fill-primary" />}
           {gc.map((q) => (
             <circle key={`${devOf(q)}|${q.at}`} cx={x(q.at)} cy={y(q.position)} r={act && dayOf(q.at) === act.day ? 5 : 3} className={cn(DEV_FILL[devOf(q)], "stroke-background")} strokeWidth={act && dayOf(q.at) === act.day ? 1.5 : 0} />

@@ -25,6 +25,7 @@ import { Select } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Section } from "@/components/ui/section";
 import { EmptyState } from "@/components/EmptyState";
+import { KeywordLink } from "@/views/keyword/KeywordLink";
 
 const pathOf = (url: string) => url.replace(/^https?:\/\/[^/]+/i, "") || "/";
 
@@ -182,7 +183,9 @@ function KeywordRow({ projectId, k, pageUrl, pages }: { projectId: string; k: Tr
   return (
     <li className="flex flex-wrap items-center gap-2 py-1.5">
       <span className="min-w-0 flex-1 basis-40 truncate text-sm" title={k.location ? `${k.query} · checked from ${k.location}` : k.query}>
-        {k.query}
+        <KeywordLink query={k.query} className="hover:text-primary hover:underline">
+          {k.query}
+        </KeywordLink>
       </span>
       {pages && pages.length > 0 && (
         <Select size="sm" className="w-44" value="" aria-label={`Put ${k.query} on a page`} onChange={(e) => e.target.value && void setKeywordPage(projectId, k.query, e.target.value)}>

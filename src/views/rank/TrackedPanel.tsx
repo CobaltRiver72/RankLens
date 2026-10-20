@@ -63,6 +63,7 @@ import { clientKeywordLocation } from "@/lib/rank/keywordLocation";
 import { locationLabel } from "@/lib/serp/location";
 import { keywordServiceOf, serviceOrder } from "@/lib/rank/keywordService";
 import { useAppState } from "@/store/appState";
+import { KeywordLink } from "@/views/keyword/KeywordLink";
 import { keywordVolumes, type VolumeRow, type VolumesResponse } from "@/lib/volumes/client";
 import { volumeFor as volumeForKeyword } from "@/lib/volumes/volumes";
 import { CompetitorsSheet } from "@/views/rank/CompetitorsSheet";
@@ -512,13 +513,14 @@ function makeColumns(onLocation: (id: string) => void, onOpen: (id: string) => v
       size: COL_W.narrow,
       accessorFn: () => 0,
       enableSorting: false,
-      cell: () => (
-        <span className="inline-flex items-center text-primary" title="Open the keyword">
+      // The full Keyword page (a real link: Cmd/Ctrl+click opens it in a new tab); a click on the rest of the row opens the quick view (the sheet).
+      cell: ({ row }) => (
+        <KeywordLink query={row.original.k.query} className="inline-flex items-center text-primary hover:underline" title="Open the keyword page: everything about it on one screen">
           <ChevronRight className="h-4 w-4" aria-hidden />
-          <span className="sr-only">Open</span>
-        </span>
+          <span className="sr-only">Open the keyword page</span>
+        </KeywordLink>
       ),
-      meta: { label: "Open the keyword", exportSkip: true } satisfies ColumnMetaRL,
+      meta: { label: "Open the keyword page", exportSkip: true } satisfies ColumnMetaRL,
     },
   ];
   const all = [...extra, ...COLUMNS];
@@ -1081,6 +1083,7 @@ export function TrackedPanel({ projectId, onOpenSetup, onOpenCompare }: { projec
                 { label: "Attention", value: <Attention r={r} onLocation={openLocation} onPages={openPages} /> },
                 { label: "Searches a month", value: <SearchesCell r={r} /> },
                 { label: "Competitors", value: <CompetitorsCell r={r} onOpen={openSheet} /> },
+                { label: "Keyword page", value: <KeywordLink query={r.k.query} className="text-xs text-primary hover:underline">Open the full page</KeywordLink> },
               ]}
               onOpen={(r) => openSheet(r.k.id)}
             />

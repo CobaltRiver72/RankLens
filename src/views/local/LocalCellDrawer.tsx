@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { Section } from "@/components/ui/section";
 import { PositionBadge } from "@/components/PositionBadge";
+import { KeywordLink } from "@/views/keyword/KeywordLink";
 import { ICON } from "@/lib/ui/sizes";
 import { fmtInt } from "@/lib/utils";
 
@@ -211,7 +212,9 @@ export function LocalCellDrawer({
                 <ul className="divide-y text-sm">
                   {cell.queries.sample.map((q) => (
                     <li key={q} className="py-2 first:pt-0 last:pb-0 [overflow-wrap:anywhere]">
-                      {q}
+                      <KeywordLink query={q} className="hover:text-primary hover:underline" title="Open the keyword page" onOpen={onClose}>
+                        {q}
+                      </KeywordLink>
                     </li>
                   ))}
                 </ul>

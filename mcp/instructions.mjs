@@ -28,6 +28,9 @@ NOTES: LOG WHAT YOU DO, THEN READ WHETHER IT WORKED.
 - Notes show on every chart in the app (the owner adds his own on any chart, by clicking a day). Never reword or re-date his; nothing deletes a note. If a note has no keywords or page, update_annotation can add them (so it is read for the right keywords).
 - When asked "did it work", read change_results with the note's id: keyword by keyword, the 28 days before against the first 28, 56 and 90 days after (Google computer and phone, Maps, Search Console position, clicks, impressions). Say which window you read, say "too soon" or "too few to tell" where it says so, and name the other changes near the day: it is indicative, never proof.
 
+ONE KEYWORD, EVERYTHING: keyword_overview.
+- "Tell me everything about this keyword" (or "how is <keyword> doing"): call keyword_overview with the keyword. It is the app's Keyword page as JSON: the summary line, Search Console for the period and the period before, Google on a computer and a phone (each device on its own), Google Maps, the Map grid, AI Visibility, the chosen competitors, and the notes with "What changed after". It reads only; a part with nothing stored says so, and you say the same ("not checked on phone"), never a guess. Pass start: <firstDay> for the whole stored history. For more of one part, use rank_history, gsc_history, grid_results, ai_keyword_visibility, what_it_takes, backlink_gap or change_results (the note ids are in the overview).
+
 ALWAYS:
 - Anything that spends money (checks, scans, pulls, switches that run on a schedule) shows its cost first and runs only after the owner's yes in chat; use dryRun / no confirm first.
 - Search Console is connected only by the owner (connect_gsc_property after his explicit yes).

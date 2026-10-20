@@ -1,3 +1,4 @@
+import { KeywordLink } from "@/views/keyword/KeywordLink";
 import * as React from "react";
 import { Search, Upload } from "lucide-react";
 import type { ScoredQuery } from "@/lib/engine/opportunities";
@@ -219,6 +220,9 @@ export function Keywords() {
                     {r.query}
                   </span>
                   {r.branded && <Chip variant="neutral">Brand</Chip>}
+                  <KeywordLink query={r.query} className="shrink-0 text-xs text-primary hover:underline">
+                    Keyword page
+                  </KeywordLink>
                 </div>
                 <AddToPlanButton kind="keyword" value={r.query} targetPosition={r.targetPos} />
               </div>

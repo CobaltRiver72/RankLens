@@ -57,6 +57,20 @@ assert.equal(entryOf({ rl: { view: "nonsense" } }), null, "nor in history");
 assert.deepEqual(stepOnLoad(null, here, "?client=p1&screen=serp"), e("serp", "p1", null, null), "a new tab opened from a link starts on its client and screen");
 assert.deepEqual(stepOnLoad(null, here, "?client=gone&screen=serp"), e("serp", null, null, null), "its client gone: the screen still");
 assert.deepEqual(stepOnLoad(intake, here, "?client=p1&screen=serp"), e("client", "p1", null, "profiles"), "a reload: the browser's own step wins");
+// The Keyword page (docs/PROMPT-KEYWORD-PAGE.md): the keyword is part of the step and of the address, so it opens in a new tab and back/forward move between keywords.
+const kw = (kw: string | null, projectId = "p1"): NavEntry => ({ projectId, view: "keyword", tab: null, focusedPage: null, focusedKeyword: kw, payload: null });
+assert.equal(afterChange(kw("ppf alpharetta"), kw("ceramic coating")), "push", "another keyword is a new step");
+assert.equal(afterChange(kw("ppf alpharetta"), kw("ppf alpharetta")), "none", "back on a keyword: nothing pushed");
+assert.equal(entryKey(kw("a")) === entryKey(kw("b")), false, "the keyword matters on the Keyword page");
+assert.equal(entryKey({ ...e("ai", "p1"), focusedKeyword: "x" }), entryKey(e("ai", "p1")), "and only there");
+assert.equal(urlFor({ projectId: "p1", view: "keyword", focusedKeyword: "ceramic coating alpharetta" }), "?client=p1&screen=keyword&kw=ceramic+coating+alpharetta", "the keyword is in the address");
+assert.equal(urlFor({ projectId: "p1", view: "ai", focusedKeyword: "x" }), "?client=p1&screen=ai", "a keyword only on the Keyword page");
+assert.deepEqual(entryFromUrl("?client=p1&screen=keyword&kw=ceramic+coating+alpharetta"), kw("ceramic coating alpharetta"), "an address reads back as its keyword");
+assert.deepEqual(entryFromUrl("?client=p1&screen=keyword"), kw(null), "no keyword: the page asks for one");
+assert.equal(entryOf({ rl: { view: "keyword", projectId: "p1", focusedKeyword: "ppf" } })?.focusedKeyword, "ppf", "the keyword comes back from the history state");
+assert.equal(stepOnLoad(null, here, "?client=p1&screen=keyword&kw=ppf")?.focusedKeyword, "ppf", "a new tab opened from a keyword link starts on that keyword");
+ok("the Keyword page: the keyword is in the step and the address; another keyword is a step; a new tab opens on it");
+
 const click = { button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false };
 assert.equal(plainClick(click), true, "a plain click moves this tab");
 for (const k of ["metaKey", "ctrlKey", "shiftKey", "altKey"] as const) assert.equal(plainClick({ ...click, [k]: true }), false, `${k}: the browser opens it its way`);

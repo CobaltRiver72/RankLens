@@ -1,3 +1,4 @@
+import { KeywordLink } from "@/views/keyword/KeywordLink";
 import type { ColumnDef } from "@tanstack/react-table";
 import type { Intent } from "@/lib/db";
 import type { ScoredQuery, ScoredPage } from "@/lib/engine/opportunities";
@@ -203,6 +204,10 @@ export const keywordColumns: ColumnDef<ScoredQuery, unknown>[] = [
         {row.original.branded && (
           <Chip variant="neutral">Brand</Chip>
         )}
+        {/* Everything about this keyword on one page (a click on the rest of the row opens the drawer). */}
+        <KeywordLink query={row.original.query} className="shrink-0 text-xs text-primary hover:underline">
+          Keyword page
+        </KeywordLink>
       </div>
     ),
   },

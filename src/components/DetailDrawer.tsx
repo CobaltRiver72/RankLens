@@ -63,7 +63,7 @@ const sentence = (w: string) => w.charAt(0).toUpperCase() + w.slice(1);
 
 export function DetailDrawer() {
   const { target, close, open } = useDetail();
-  const { projectId, activeSnapshotId, setView, openPageKeywords } = useAppState();
+  const { projectId, activeSnapshotId, setView, openPageKeywords, openKeyword } = useAppState();
   const openLinksToPage = useOpenLinksToPage();
   const [metric, setMetric] = React.useState<MetricKey>("clicks");
   const [tagInput, setTagInput] = React.useState("");
@@ -228,6 +228,23 @@ export function DetailDrawer() {
                   <span className="font-medium">+{fmtInt(opp.opportunityScore)} clicks a month</span> if it moved to position {opp.targetPos}.
                   {opp.ctrGap > 0 ? ` Its click rate is about ${fmtPct(opp.ctrGap)} lower than usual for where it ranks.` : ""}
                 </Note>
+              )}
+
+              {isKeyword && value && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="w-full justify-between"
+                  onClick={() => {
+                    openKeyword(value);
+                    close();
+                  }}
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Search /> Open the keyword page
+                  </span>
+                  <ArrowRight />
+                </Button>
               )}
 
               {!isKeyword && value && (

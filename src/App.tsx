@@ -26,6 +26,7 @@ const GamePlan = React.lazy(() => import("@/views/GamePlan").then((m) => ({ defa
 const Backlinks = React.lazy(() => import("@/views/Backlinks").then((m) => ({ default: m.Backlinks })));
 const Imports = React.lazy(() => import("@/views/Imports").then((m) => ({ default: m.Imports })));
 const PageKeywords = React.lazy(() => import("@/views/PageKeywords").then((m) => ({ default: m.PageKeywords })));
+const KeywordPage = React.lazy(() => import("@/views/keyword/KeywordPage").then((m) => ({ default: m.KeywordPage })));
 const LinkMarketplace = React.lazy(() => import("@/views/LinkMarketplace").then((m) => ({ default: m.LinkMarketplace })));
 const Market = React.lazy(() => import("@/views/Market").then((m) => ({ default: m.Market })));
 const SerpTracker = React.lazy(() => import("@/views/SerpTracker").then((m) => ({ default: m.SerpTracker })));
@@ -65,6 +66,7 @@ const VIEW_MODULES = [
   () => import("@/views/Backlinks"),
   () => import("@/views/Imports"),
   () => import("@/views/PageKeywords"),
+  () => import("@/views/keyword/KeywordPage"),
   () => import("@/views/LinkMarketplace"),
   () => import("@/views/Market"),
   () => import("@/views/SerpTracker"),
@@ -297,6 +299,7 @@ export default function App() {
               {view === "costs" && <Costs />}
               {view === "reports" && <Reports />}
               {view === "pagekeywords" && <PageKeywords />}
+              {view === "keyword" && <KeywordPage />}
               {view === "gameplan" && <GamePlan />}
               {view === "imports" && <Imports />}
               {view === "marketplace" && <LinkMarketplace />}

@@ -622,7 +622,7 @@ would take to pass them, and its check history.
 - **Columns** menu: Searches / worth, Competitors ("3 chosen, best: rival.com #2"), Local Finder, Worth / mo, 28-day avg, Clicks,
   Ranking now (7 d), Target page, 3-pack, Source.
 - Under the table: "SERP check = a position at one moment. GSC avg = Search Console's average over 7 days."
-- Click a row (or the › at its end) to open the keyword panel.
+- Click a row to open the keyword panel (the quick view; **Open the full page** in it). The **›** at the end of a row opens the Keyword page: everything about the keyword on one screen ([Keyword page](#keyword-page-keyword)).
 
 *Keyword panel* (header: place, device, check date, depth, searches a month and worth)
 - **Overview** tab:
@@ -1237,7 +1237,7 @@ is where you find quick wins, weak click rates and keywords that are slipping.
 - Columns: Query, Clicks, Impressions, CTR, Position, Opportunity (extra clicks a month), CTR gap, and the optional ones above.
 - **Add to Game Plan** button on each row (shows "In Game Plan" once added): puts the keyword on the Game Plan with its target
   position.
-- Click a row to open the **keyword detail** drawer.
+- Click a row to open the **keyword detail** drawer (**Open the keyword page** inside it, and **Keyword page** beside each keyword, show everything about it on one screen).
 
 *Keyword detail drawer (shared with Pages)*
 - Badges: brand, intent, city, modifier. Clicks, Impressions, CTR, Position, and "+N clicks/mo potential if moved to
@@ -2933,6 +2933,48 @@ and now also gives the time in your zone.
 
 **Related pages.** Pages, Game Plan.
 
+### Keyword page (`keyword`)
+**What it's for.** Everything RankLens holds about ONE keyword on a single page, so there is no going back and forth between the Search Console
+drawer, the SERP Tracker panel, Local, AI Visibility, the Map grid and the Timeline (asked for on 2026-10-20). It reads what is stored; **nothing on it
+spends**. A paid action (check now, a grid scan, asking the AI tools) is a link to the screen that already shows the price and asks twice.
+
+**How to get there.** Every keyword opens it: the **›** at the end of a SERP Tracker row (a click on the rest of the row still opens the quick
+view, which now has **Open the full page**), **Open the keyword page** in the Search Console keyword drawer, **Keyword page** beside a keyword in
+Search Console keywords, a sample search in a Local cell, a keyword in AI Visibility → Keywords, **Keyword page** beside the Map grid's keyword picker,
+the keyword rows on Client → Services and Service areas, and the command bar (Cmd-K: Search Console keywords and tracked keywords). It is a real
+link (Cmd/Ctrl+click opens a new tab). The address is `?client=…&screen=keyword&kw=ceramic+coating+alpharetta`; Back and Forward move between keywords. A keyword
+that is not tracked still opens: Search Console, AI and the grid show what exists, and **Track** is on the page.
+
+**Where the data comes from.** The same reads as the screens it gathers, with the same functions, so the numbers match them: Search Console's stored days
+(Search Console keywords), the stored Google checks per device (SERP Tracker), the map checks and the Local Finder, the Map grid scans, AI Visibility's keyword
+board, the competitor lists and the note layer. One read per part; the parts load in parallel and each has its own loading, empty and error state.
+
+**On the page, top to bottom.**
+- **Header.** The keyword, its service, where it is checked from, the **Money** and **Tracked** buttons (the same as Client → Services), the target page, and a
+  one-line summary: "Google #4 on computer, #11 on phone · Maps #3 · Search Console 34.7 · 120 impressions in the last 28 days · named by 2 of 4 AI tools". A part
+  with nothing stored says so in its own words ("not checked on phone"), never a number.
+- **Position over time.** One chart: Search Console's daily average, Google on a computer and on a phone, the Google Maps position (squares; hide it to read the
+  others closer, it counts to 100) and the notes (a dashed line and a dot per note day; click one for What changed after). It follows the report period picker.
+- **Search Console.** Clicks, impressions, CTR and average position for the period and the period before, and the pages that show for it (a click opens the page).
+  Devices and countries are stored for the whole site only, so they are not split out here.
+- **Google results now.** The latest check on each device: position and move, the page that ranks, the 3-pack, ads, when it was checked, the top 10 (Show all). **Check now in SERP Explorer** opens it with this keyword ticked.
+- **Google Maps.** The Maps position (1 to 100) per device and its move, the Local Finder place when that is on, the last map checks, and the map competitors (chosen like the organic ones).
+- **Map grid.** The latest scan (picture, the four numbers, change since the scan before, who owns the map) with older scans to pick; "Not scanned yet" links to Local → Map grid.
+- **AI Visibility.** Named in X of Y AI tools, cited or not, the competitors they named, Google's AI Overview; a click on a tool opens its answer. A keyword the AI tools are not asked says how it gets measured.
+- **Competitors.** The chosen competitors' positions in the latest checks and check by check, the picker, **What it takes** and the **Backlink gap**.
+- **Notes and changes.** The notes for the keyword, its page and the site, newest first, each with **What changed after →**, and **Log what we did**.
+- **Settings.** Location and device, checked from, how many results are read, how often, and the note (the same note as on the Game Plan).
+
+**For Claude (MCP).**
+| Task | Tool(s) | Read/Write |
+|---|---|---|
+| Everything about one keyword, the page as JSON | `keyword_overview` | Read |
+| One part in depth | `rank_history`, `gsc_history`, `grid_results`, `ai_keyword_visibility`, `what_it_takes`, `backlink_gap`, `change_results` | Read |
+
+**Not in the MCP yet.** Nothing: the page has no control the tools lack.
+
+**Related pages.** SERP Tracker, Search Console keywords, Local, AI Visibility, Timeline.
+
 ### Client switcher menu (top of the sidebar)
 **What it's for.** Pick a client and manage the client itself.
 
@@ -2979,7 +3021,7 @@ out, Save refused, Backup unavailable, or New version.
 ### Command bar (Cmd-K or Ctrl-K, or the search box in the top bar)
 **What it's for.** Jump to any screen, keyword or page.
 
-**On the page.** One search box with three groups: **Go to** (every screen), **Keywords**, **Pages**.
+**On the page.** One search box with four groups: **Go to** (every screen), **Keywords** (Search Console's), **Tracked keywords** (tracked ones Search Console has no row for yet) and **Pages**. A keyword opens the Keyword page; a page opens its drawer.
 
 **For Claude (MCP).**
 | Task | Tool(s) | Read/Write |

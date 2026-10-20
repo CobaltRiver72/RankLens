@@ -29,6 +29,8 @@ import {
 } from "lucide-react";
 import { rankStrings } from "@/lib/engine/search";
 import { pageSearchText } from "@/lib/utils";
+import { useLiveQuery } from "dexie-react-hooks";
+import { db } from "@/lib/db";
 import { useQueryRows, usePageRows } from "@/lib/useData";
 import { useAppState, type ViewKey } from "@/store/appState";
 import { useDetail } from "@/store/detail";
@@ -70,7 +72,7 @@ const VIEWS: { key: ViewKey; label: string; icon: typeof LayoutDashboard }[] = [
 ];
 
 export function CommandBar({ open, onOpenChange }: { open: boolean; onOpenChange: (v: boolean) => void }) {
-  const { activeSnapshotId, setView } = useAppState();
+  const { activeSnapshotId, setView, openKeyword, projectId } = useAppState();
   const { open: openDetail } = useDetail();
   const [q, setQ] = React.useState("");
 
@@ -87,6 +89,14 @@ export function CommandBar({ open, onOpenChange }: { open: boolean; onOpenChange
     if (!q) return [];
     return rankStrings(q, keywords.map((k) => k.query)).slice(0, 7).map((r) => keywords[r.index]);
   }, [q, keywords]);
+  // Tracked keywords Search Console has no row for (a keyword with no impressions yet) are found too: the Keyword page shows what exists.
+  const trackedRows = useLiveQuery(() => (open && projectId ? db.trackedKeyword.where("projectId").equals(projectId).filter((k) => k.status === "active").toArray() : []), [open, projectId]) ?? [];
+  const trackedMatches = React.useMemo(() => {
+    if (!q) return [];
+    const seen = new Set(kwMatches.map((k) => k.query.toLowerCase()));
+    const needle = q.toLowerCase();
+    return trackedRows.filter((t) => !seen.has(t.query.toLowerCase()) && t.query.toLowerCase().includes(needle)).slice(0, 5);
+  }, [q, trackedRows, kwMatches]);
   const pageMatches = React.useMemo(() => {
     if (!q) return [];
     return rankStrings(q, pages.map((p) => pageSearchText(p.page))).slice(0, 5).map((r) => pages[r.index]);
@@ -124,11 +134,22 @@ export function CommandBar({ open, onOpenChange }: { open: boolean; onOpenChange
               <Command.Item
                 key={k.id}
                 value={`kw:${k.id}`}
-                onSelect={() => go(() => openDetail({ kind: "keyword", value: k.query }))}
+                onSelect={() => go(() => openKeyword(k.query))}
               >
                 <Search className="h-4 w-4 text-muted-foreground" />
                 <span className="flex-1 truncate">{k.query}</span>
                 <PositionBadge position={k.position} />
+              </Command.Item>
+            ))}
+          </Command.Group>
+        )}
+
+        {trackedMatches.length > 0 && (
+          <Command.Group heading="Tracked keywords">
+            {trackedMatches.map((t) => (
+              <Command.Item key={t.id} value={`tk:${t.id}`} onSelect={() => go(() => openKeyword(t.query))}>
+                <Search className="h-4 w-4 text-muted-foreground" />
+                <span className="flex-1 truncate">{t.query}</span>
               </Command.Item>
             ))}
           </Command.Group>
