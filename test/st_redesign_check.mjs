@@ -60,7 +60,7 @@ const KW = (query, extra = {}) => ({ query, status: "active", location: "Naples,
   assert.equal(effectiveMapsSchedule({ rankSchedule: off, mapsSchedule: { on: true } }, KW("a")), null, "no cadence of its own and the Google checks off: nothing");
   assert.equal(effectiveMapsSchedule({ mapsSchedule: { on: true } }, KW("a")), null);
   // A cadence of its own: whether the Google checks are on or not.
-  assert.deepEqual(effectiveMapsSchedule({ rankSchedule: off, mapsSchedule: { on: true, cadence: "weekly" } }, KW("a")), { everyDays: 7, depth: 100, device: "desktop" });
+  assert.deepEqual(effectiveMapsSchedule({ rankSchedule: off, mapsSchedule: { on: true, cadence: "weekly" } }, KW("a")), { everyDays: 7, depth: 100, device: "desktop", devices: ["desktop"] });
   assert.equal(effectiveMapsSchedule({ rankSchedule: daily, mapsSchedule: { on: true, cadence: "monthly" } }, KW("a")).everyDays, 30, "its own cadence over the Google one");
   assert.equal(effectiveMapsSchedule({ rankSchedule: daily, mapsSchedule: { on: true, cadence: "biweekly" } }, KW("a", { schedule: { cadence: "daily" } })).everyDays, 14, "and over the keyword's own Google cadence");
   assert.equal(effectiveMapsSchedule({ rankSchedule: daily, mapsSchedule: { on: true, cadence: "weekly" } }, KW("a", { schedule: { cadence: "off" } })), null, "a keyword switched off stays off");
@@ -77,7 +77,7 @@ const KW = (query, extra = {}) => ({ query, status: "active", location: "Naples,
   // The Local Finder the same way.
   assert.equal(effectiveFinderSchedule({ rankSchedule: daily, finderSchedule: { on: true } }, KW("a")).everyDays, 1);
   assert.equal(effectiveFinderSchedule({ rankSchedule: off, finderSchedule: { on: true } }, KW("a")), null);
-  assert.deepEqual(effectiveFinderSchedule({ rankSchedule: off, finderSchedule: { on: true, cadence: "biweekly" } }, KW("a")), { everyDays: 14, depth: 20, device: "desktop" });
+  assert.deepEqual(effectiveFinderSchedule({ rankSchedule: off, finderSchedule: { on: true, cadence: "biweekly" } }, KW("a")), { everyDays: 14, depth: 20, device: "desktop", devices: ["desktop"] });
   // The costs follow the cadence; a keyword without a location is counted apart, never priced.
   const kws = [KW("a"), KW("b"), { query: "c", status: "active" }];
   const m = mapsMonthlyCost({ rankSchedule: off, mapsSchedule: { on: true, cadence: "weekly" } }, kws);

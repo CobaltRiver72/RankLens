@@ -29,10 +29,10 @@ import { rosterKey } from "@/lib/rank/types";
 import { useFocusRecord } from "@/lib/recordNav";
 import { ByFilterSwitch, ClaudeBadge, EvidenceLine, matchesBy, type ByFilter } from "@/components/Provenance";
 import { DataTable, type ColumnMetaRL } from "@/components/DataTable";
-import { checkFor, competitorPositions, latestChecks, latestFinderChecks, latestMapsChecks, type MarketCheck } from "@/lib/market/client";
+import { checkFor, checkOnDevice, competitorPositions, latestChecks, latestFinderChecks, latestMapsChecks, type MarketCheck } from "@/lib/market/client";
 import { finderPositionOf } from "@/lib/market/competitorsView";
 import { positionOf } from "@/lib/rank/competitors";
-import { scheduleText, unschedulable } from "@/lib/rank/schedule";
+import { keywordDevices, scheduleText, unschedulable, type CheckDevice } from "@/lib/rank/schedule";
 import { normalizeMapsSchedule } from "@/lib/rank/mapsSchedule";
 import { normalizeFinderSchedule } from "@/lib/rank/finderSchedule";
 import { gridSchedule } from "@/lib/grid/schedule";
@@ -89,6 +89,10 @@ interface Row {
   /** The client's positions in this keyword's stored SERP checks, oldest first (the trend line), and when each check ran. */
   trend?: number[];
   trendAt?: number[];
+  /** The devices it is checked on (a computer, a phone, or both), and each device's own latest check and trend: never mixed. */
+  devs: CheckDevice[];
+  gBy: Record<CheckDevice, MarketCheck | null>;
+  trendBy: Record<CheckDevice, { values: number[]; at: number[] } | undefined>;
   /** The latest Google Maps check for this keyword (read 100 deep) and the client's own place in it. */
   mc?: MarketCheck | null;
   mp?: MapsRead | null;
@@ -202,6 +206,14 @@ function Position({ s }: { s: TrackedSummary | null }) {
 // The positions as found (null: not in the results read, or not checked). The sort keys below put those last with 999 / 1000, and
 // the CSV used to export those stand-ins as if they were positions; it now gets the real value, or a blank.
 const googlePos = (r: Row) => (r.g && r.own ? positionOf(r.g.items, r.own) ?? null : null);
+/** The client's position in one device's latest check, or null (not in the results read, or not checked on it). */
+const devicePos = (r: Row, device: CheckDevice) => (r.gBy[device] && r.own ? positionOf(r.gBy[device]!.items, r.own) ?? null : null);
+/** Places the phone is below the computer (negative: the phone is higher), when both found the client; null otherwise. */
+const phoneGap = (r: Row): number | null => {
+  const d = devicePos(r, "desktop");
+  const m = devicePos(r, "mobile");
+  return d != null && m != null ? m - d : null;
+};
 /** Where this keyword is not found (lib/rank/findState.ts): Google read N deep, Maps read 100. */
 const findOf = (r: Row) =>
   findState({
@@ -215,9 +227,14 @@ const finderPos = (r: Row) =>
 
 // ---- the cells, shared by the table and the phone cards ------------------------------------------------------------------------------
 
-function GoogleCell({ r, inCard = false }: { r: Row; inCard?: boolean }) {
-  const { g, own, project } = r;
-  if (!g) return <span className="text-[11px] text-muted-foreground">not checked</span>;
+const DEVICE_WORD: Record<CheckDevice, string> = { desktop: "Computer", mobile: "Phone" };
+
+/** The SERP cell: the keyword's one check, or (`device`) that device's own check, with its own trend. */
+function GoogleCell({ r, inCard = false, device }: { r: Row; inCard?: boolean; device?: CheckDevice }) {
+  const { own, project } = r;
+  const g = device ? r.gBy[device] : r.g;
+  const tr = device ? r.trendBy[device] : r.trend && { values: r.trend, at: r.trendAt ?? [] };
+  if (!g) return <span className="text-[11px] text-muted-foreground" title={device && !r.devs.includes(device) ? `This keyword is not checked on a ${DEVICE_WORD[device].toLowerCase()}` : undefined}>{device && !r.devs.includes(device) ? "—" : "not checked"}</span>;
   const now = own ? positionOf(g.items, own) : null;
   const before = g.previous && own ? positionOf(g.previous.items, own) : undefined;
   const lsa = lsaOf(g.items, own, project?.business ? { phone: project.business.telephone, name: project.business.gmbName } : undefined);
@@ -226,7 +243,7 @@ function GoogleCell({ r, inCard = false }: { r: Row; inCard?: boolean }) {
       {/* A flex row ignores the column's text-right: in the table it is pushed right, to line up with the date under it. */}
       <div className={cn("flex items-center gap-2", !inCard && "justify-end")}>
         <Moved now={now} before={before} depth={g.depth} />
-        {r.trend && r.trend.length > 1 && <MiniSpark values={r.trend} labels={r.trendAt?.map((t) => dateWords(t, { time: true }))} name="SERP check" format={(v) => posText(v, 0)} />}
+        {tr && tr.values.length > 1 && <MiniSpark values={tr.values} labels={tr.at.map((t) => dateWords(t, { time: true }))} name={device ? `${DEVICE_WORD[device]} SERP check` : "SERP check"} format={(v) => posText(v, 0)} />}
       </div>
       <div className="text-[11px] text-muted-foreground">checked {fmtDateTime(g.checkedAt)}</div>
       {lsa.shown && (
@@ -352,7 +369,7 @@ interface Selection {
   toggle: (id: string) => void;
 }
 
-function makeColumns(onLocation: (id: string) => void, onOpen: (id: string) => void, sel: Selection, onPages: (id: string) => void): ColumnDef<Row, unknown>[] {
+function makeColumns(onLocation: (id: string) => void, onOpen: (id: string) => void, sel: Selection, onPages: (id: string) => void, split: boolean): ColumnDef<Row, unknown>[] {
   const extra: ColumnDef<Row, unknown>[] = [
     {
       id: "select",
@@ -372,6 +389,38 @@ function makeColumns(onLocation: (id: string) => void, onOpen: (id: string) => v
         />
       ),
       meta: { exportSkip: true } satisfies ColumnMetaRL,
+    },
+    ...(["desktop", "mobile"] as const).map(
+      (device): ColumnDef<Row, unknown> => ({
+        id: `google-${device}`,
+        header: DEVICE_WORD[device],
+        size: COL_W.status,
+        accessorFn: (r) => (r.gBy[device] && r.own ? devicePos(r, device) ?? 999 : 1000),
+        cell: ({ row }) => <GoogleCell r={row.original} device={device} />,
+        meta: { label: `${DEVICE_WORD[device]} SERP (Google results on a ${DEVICE_WORD[device].toLowerCase()}: a position at one moment, paid)`, align: "right", exportValue: (r: Row) => devicePos(r, device) ?? undefined } satisfies ColumnMetaRL,
+      }),
+    ),
+    {
+      id: "gap",
+      header: "Phone vs computer",
+      size: COL_W.number,
+      // Sorted by how far apart the two are (either way); keywords without both readings last.
+      accessorFn: (r) => {
+        const g = phoneGap(r);
+        return g == null ? -1 : Math.abs(g);
+      },
+      cell: ({ row }) => {
+        const g = phoneGap(row.original);
+        if (g == null) return <span className="text-[11px] text-muted-foreground" title="Needs a computer check and a phone check that both found the client">—</span>;
+        return g === 0 ? (
+          <span className="text-xs text-muted-foreground">same</span>
+        ) : (
+          <span className={cn("text-xs tabular-nums", g > 0 ? "text-warning" : "text-good")} title={g > 0 ? `${g} place${g === 1 ? "" : "s"} lower on a phone` : `${-g} place${g === -1 ? "" : "s"} higher on a phone`}>
+            {g > 0 ? `phone −${g}` : `phone +${-g}`}
+          </span>
+        );
+      },
+      meta: { label: "Phone vs computer (the gap between the two positions: sort to find the biggest)", align: "right", exportValue: (r: Row) => phoneGap(r) ?? undefined } satisfies ColumnMetaRL,
     },
     {
       id: "google",
@@ -471,7 +520,9 @@ function makeColumns(onLocation: (id: string) => void, onOpen: (id: string) => v
     },
   ];
   const all = [...extra, ...COLUMNS];
-  return COUNT_FIRST.map((id) => all.find((c) => c.id === id)).filter((c): c is ColumnDef<Row, unknown> => !!c);
+  // When any keyword is checked on both devices the one SERP column becomes Computer and Phone side by side, with the gap between them.
+  const order = split ? COUNT_FIRST.flatMap((id) => (id === "google" ? ["google-desktop", "google-mobile", "gap"] : [id])) : COUNT_FIRST;
+  return order.map((id) => all.find((c) => c.id === id)).filter((c): c is ColumnDef<Row, unknown> => !!c);
 }
 
 const COLUMNS: ColumnDef<Row, unknown>[] = [
@@ -733,6 +784,7 @@ export function TrackedPanel({ projectId, onOpenSetup, onOpenCompare }: { projec
 
   // The trend lines: the client's position in each keyword's stored SERP checks (one small read per keyword, from the server's market store).
   const own = project ? projectDomain(project) : undefined;
+  // Keyed `${keyword id}|${device}`: a computer's line and a phone's line are never mixed.
   const [trends, setTrends] = React.useState<Map<string, { values: number[]; at: number[] }>>(new Map());
   React.useEffect(() => {
     if (!tracked || !own || checks === null) return;
@@ -740,13 +792,18 @@ export function TrackedPanel({ projectId, onOpenSetup, onOpenCompare }: { projec
     void (async () => {
       const next = new Map<string, { values: number[]; at: number[] }>();
       await Promise.all(
-        tracked.map(async (k) => {
-          try {
-            const pts = (await competitorPositions(projectId, k.query, [own], 60)).filter((pt) => typeof pt.positions[own] === "number").slice(-14);
-            next.set(k.id, { values: pts.map((pt) => pt.positions[own] as number), at: pts.map((pt) => pt.checkedAt) });
-          } catch {
-            // No trend for this keyword: the row simply shows none.
-          }
+        tracked.flatMap((k) => {
+          const devs = keywordDevices(project, k);
+          return devs.map(async (device) => {
+            try {
+              let pts = (await competitorPositions(projectId, k.query, [own], 60, device)).filter((pt) => typeof pt.positions[own] === "number").slice(-14);
+              // One device and none of its checks stored (a keyword checked by hand on the other): the line it always had.
+              if (!pts.length && devs.length === 1) pts = (await competitorPositions(projectId, k.query, [own], 60)).filter((pt) => typeof pt.positions[own] === "number").slice(-14);
+              next.set(`${k.id}|${device}`, { values: pts.map((pt) => pt.positions[own] as number), at: pts.map((pt) => pt.checkedAt) });
+            } catch {
+              // No trend for this keyword: the row simply shows none.
+            }
+          });
         }),
       );
       if (live) setTrends(next);
@@ -755,7 +812,7 @@ export function TrackedPanel({ projectId, onOpenSetup, onOpenCompare }: { projec
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [keys, own, projectId, checks]);
+  }, [keys, own, projectId, checks, project?.rankSchedule?.device]);
 
   const rows: Row[] = React.useMemo(() => {
     const id = project ? mapsIdentity(project, projectDomain(project)) : null;
@@ -763,16 +820,20 @@ export function TrackedPanel({ projectId, onOpenSetup, onOpenCompare }: { projec
       .filter((k) => matchesBy(k, by))
       .map((k) => {
         const mc = maps.length ? checkFor(maps, k, project?.rankSchedule?.device) : null;
+        const devs = keywordDevices(project, k);
         return {
           k,
+          devs,
+          gBy: { desktop: checks ? checkOnDevice(checks, k, "desktop") : null, mobile: checks ? checkOnDevice(checks, k, "mobile") : null },
+          trendBy: { desktop: trends.get(`${k.id}|desktop`), mobile: trends.get(`${k.id}|mobile`) },
           ...(summaries.get(k.id) ?? { s: null, source: "none" as const }),
           g: checks ? checkFor(checks, k, project?.rankSchedule?.device) : null,
           own: project ? projectDomain(project) : undefined,
           project,
           f: finder.length ? checkFor(finder, k, project?.rankSchedule?.device) : null,
           vol: volumeFor(volumes?.volumes, k),
-          trend: trends.get(k.id)?.values,
-          trendAt: trends.get(k.id)?.at,
+          trend: trends.get(`${k.id}|${devs[0]}`)?.values,
+          trendAt: trends.get(`${k.id}|${devs[0]}`)?.at,
           mc,
           mp: id ? mapsPositionRead(mc, id) : null,
           ...keywordServiceOf(k, services ?? []),
@@ -805,9 +866,10 @@ export function TrackedPanel({ projectId, onOpenSetup, onOpenCompare }: { projec
   const byFind = findOnly === "deeper" ? deeperRows : findOnly === "maps" ? mapsMissingRows : findOnly === "none" ? notRankingRows : rows;
   const shownRows = attentionOnly ? byFind.filter((r) => attentionScore(r) > 0) : byFind;
   shownIdsRef.current = shownRows.map((r) => r.k.id);
+  const split = rows.some((r) => r.devs.length > 1);
   const columns = React.useMemo(
-    () => makeColumns(openLocation, openSheet, { ids: selected, toggle }, openPages),
-    [openLocation, openSheet, selected, toggle, openPages],
+    () => makeColumns(openLocation, openSheet, { ids: selected, toggle }, openPages, split),
+    [openLocation, openSheet, selected, toggle, openPages, split],
   );
 
   if (!tracked)
@@ -1001,7 +1063,13 @@ export function TrackedPanel({ projectId, onOpenSetup, onOpenCompare }: { projec
                 </>
               )}
               stats={(r) => [
-                { label: "SERP", value: <GoogleCell r={r} inCard /> },
+                ...(split
+                  ? [
+                      { label: "Computer", value: <GoogleCell r={r} inCard device="desktop" /> },
+                      { label: "Phone", value: <GoogleCell r={r} inCard device="mobile" /> },
+                      { label: "Phone vs computer", value: phoneGap(r) == null ? <span className="text-[11px] text-muted-foreground">—</span> : <span className="text-xs">{phoneGap(r) === 0 ? "same" : phoneGap(r)! > 0 ? `phone −${phoneGap(r)}` : `phone +${-phoneGap(r)!}`}</span> },
+                    ]
+                  : [{ label: "SERP", value: <GoogleCell r={r} inCard /> }]),
                 { label: "Google Maps", value: <MapsCell r={r} /> },
                 { label: "GSC avg · 7d", value: <SearchConsoleCell r={r} /> },
                 { label: "Attention", value: <Attention r={r} onLocation={openLocation} onPages={openPages} /> },

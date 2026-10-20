@@ -260,7 +260,9 @@ export function createV1Read({ vault, store, sendJson, now = Date.now, gsc = () 
           tier: k.tier ?? null,
           targetPage: k.pageUrl ?? null,
           location: k.location ?? null,
-          device: k.device ?? null,
+          // LinkMap reads this (contract §18): one device or null as ever; a keyword on both shows its first (the computer) and lists `devices`.
+          device: k.device === "both" ? "desktop" : k.device ?? null,
+          ...(k.device === "both" ? { devices: ["desktop", "mobile"] } : {}),
           competitors: (k.competitors ?? []).map((c) => c.domain),
           // The map-pack businesses the owner chose to compare the client's Google Business Profile with (contract §14; gbp/gap reads them).
           mapCompetitors: (k.mapCompetitors ?? []).map((c) => ({ cid: c.cid, name: c.name, domain: c.domain ?? null })),

@@ -9,7 +9,7 @@
 // Pure: the app and the MCP load it.
 // ---------------------------------------------------------------------------
 
-import { monthlyCost, type KeywordSchedule, type RankSchedule } from "./schedule.ts";
+import { monthlyCost, type DeviceChoice, type KeywordSchedule, type RankSchedule } from "./schedule.ts";
 import { mapsMonthlyCost, type MapsSchedule } from "./mapsSchedule.ts";
 import { finderMonthlyCost, type FinderSchedule } from "./finderSchedule.ts";
 import { gridMonthlyCost, gridSchedule, type MapGridSetting } from "../grid/schedule.ts";
@@ -29,7 +29,7 @@ export interface TrackingKeyword {
   query: string;
   status?: string;
   location?: string;
-  device?: "desktop" | "mobile";
+  device?: DeviceChoice;
   schedule?: KeywordSchedule | null;
 }
 

@@ -24,7 +24,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ranklens-rank-"));
   assert.equal(cadenceDays({ cadence: "off" }), null);
   assert.equal(effectiveSchedule({}, {}), null, "no schedule: off, nothing spends");
   assert.equal(effectiveSchedule({ rankSchedule: { cadence: "off" } }, {}), null);
-  assert.deepEqual(effectiveSchedule({ rankSchedule: { cadence: "daily", depth: 20 } }, {}), { everyDays: 1, depth: 20, device: "desktop" });
+  assert.deepEqual(effectiveSchedule({ rankSchedule: { cadence: "daily", depth: 20 } }, {}), { everyDays: 1, depth: 20, device: "desktop", devices: ["desktop"] });
   assert.equal(effectiveSchedule({ rankSchedule: { cadence: "daily" } }, { schedule: { cadence: "off" } }), null, "a keyword can opt out");
   assert.equal(effectiveSchedule({ rankSchedule: { cadence: "weekly" } }, { schedule: { cadence: "daily" } }).everyDays, 1, "a money keyword daily on a weekly client");
   assert.equal(effectiveSchedule({ rankSchedule: { cadence: "daily" } }, { status: "retired" }), null);

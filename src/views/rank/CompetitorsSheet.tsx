@@ -74,6 +74,9 @@ type PosPoint = Awaited<ReturnType<typeof competitorPositions>>[number];
 /** "You against the chosen competitors", check by check: a table from 1100 px, cards below (a matrix of dates by sites). */
 function PositionsTable({ own, domains, points }: { own: string | null | undefined; domains: string[]; points: PosPoint[] }) {
   const wide = useMediaQuery(TABLE_MEDIA);
+  // Checks on both a computer and a phone are told apart under their time ("10:02 AM, phone"); one device keeps the plain time.
+  const mixed = new Set(points.map((p) => p.device)).size > 1;
+  const withDevice = (t: string | null | undefined, device: string) => (mixed ? [t, device === "mobile" ? "phone" : "computer"].filter(Boolean).join(" · ") : t);
   const rows = React.useMemo(() => [...points].reverse().slice(0, 30), [points]);
   const domainKey = domains.join("|");
   const columns = React.useMemo<ColumnDef<PosPoint, unknown>[]>(
@@ -84,7 +87,8 @@ function PositionsTable({ own, domains, points }: { own: string | null | undefin
         size: COL_W.number,
         accessorFn: (pt) => pt.checkedAt,
         cell: ({ row }) => {
-          const [d, t] = fmtWhenLines(row.original.checkedAt);
+          const [d, t0] = fmtWhenLines(row.original.checkedAt);
+          const t = withDevice(t0, row.original.device);
           return (
             <div className="min-w-0" title={`${d}${t ? `, ${t}` : ""}`}>
               <div className="truncate">{d}</div>
@@ -110,7 +114,7 @@ function PositionsTable({ own, domains, points }: { own: string | null | undefin
       ),
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [domainKey, own],
+    [domainKey, own, mixed],
   );
   if (!wide) {
     const shown = rows.slice(0, 10);
@@ -118,8 +122,8 @@ function PositionsTable({ own, domains, points }: { own: string | null | undefin
       <div className="space-y-2">
         <PhoneCards
           rows={shown}
-          getId={(pt) => String(pt.checkedAt)}
-          title={(pt) => <span className="font-medium">{fmtDateTime(pt.checkedAt)}</span>}
+          getId={(pt) => `${pt.checkedAt}|${pt.device}`}
+          title={(pt) => <span className="font-medium">{fmtDateTime(pt.checkedAt)}{mixed ? ` · ${pt.device === "mobile" ? "phone" : "computer"}` : ""}</span>}
           stats={(pt) => domains.map((d) => ({ label: d === own ? "You" : d, value: posText(pt.positions[d], pt.depth) }))}
         />
         {rows.length > shown.length && <p className="text-xs text-muted-foreground">Showing the latest {shown.length} of {rows.length} checks.</p>}
@@ -132,7 +136,7 @@ function PositionsTable({ own, domains, points }: { own: string | null | undefin
         data={rows}
         columns={columns}
         density="twoLine"
-        getRowId={(pt) => String(pt.checkedAt)}
+        getRowId={(pt) => `${pt.checkedAt}|${pt.device}`}
         searchText={(pt) => fmtDate(pt.checkedAt)}
         searchPlaceholder="Filter checks…"
         exportName="ranklens-competitor-positions"

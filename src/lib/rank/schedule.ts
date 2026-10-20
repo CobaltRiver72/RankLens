@@ -10,6 +10,11 @@
 // The map pack and Local Finder checks follow these rules too, unless they have
 // a cadence of their own (followSchedule below).
 //
+// Devices (2026-10-20): a client or a keyword is checked on a computer, a phone,
+// or both (DeviceChoice). Both is two checks a due day, each kept and keyed on its
+// own device, and costs twice: monthlyCost, mapsMonthlyCost and finderMonthlyCost
+// count every device.
+//
 // The server's scheduler (server/rankScheduler.mjs), the app's schedule editor
 // and the MCP's set_rank_schedule all read these same rules.
 //
@@ -27,9 +32,35 @@ export interface RankSchedule {
   everyDays?: number;
   /** Results read per check, 10–100 in tens (serp/depth.ts). */
   depth?: number;
-  /** Used when a keyword has no device of its own. */
-  device?: "desktop" | "mobile";
+  /** Used when a keyword has no device of its own. "both" = a computer check AND a phone check (twice the checks). */
+  device?: DeviceChoice;
 }
+
+/** One device a check runs on (DataForSEO's `device`). */
+export type CheckDevice = "desktop" | "mobile";
+/**
+ * What a client or a keyword is checked on: a computer, a phone, or both (2026-10-20: "the Desktop and Mobile rankings"). "both" is stored
+ * as is on RankSchedule.device and TrackedKeyword.device; every check is still made, stored and keyed on ONE device, so a keyword on
+ * both has two checks per due day, each with its own last-checked key (`keyword|place|desktop`, `keyword|place|mobile`).
+ */
+export type DeviceChoice = CheckDevice | "both";
+export const DEVICE_CHOICES: readonly DeviceChoice[] = ["desktop", "mobile", "both"];
+export const isDeviceChoice = (d: unknown): d is DeviceChoice => (DEVICE_CHOICES as readonly unknown[]).includes(d);
+/** The words the app shows for a device choice. */
+export const DEVICE_LABEL: Record<DeviceChoice, string> = { desktop: "Computer", mobile: "Phone", both: "Computer and phone" };
+/** The devices a choice checks on, computer first. Absent or unknown = a computer. */
+export function devicesOf(choice: DeviceChoice | string | null | undefined): CheckDevice[] {
+  return choice === "both" ? ["desktop", "mobile"] : choice === "mobile" ? ["mobile"] : ["desktop"];
+}
+/** The device choice a keyword gets: its own over its client's, else a computer. */
+export function deviceChoiceOf(client: { rankSchedule?: RankSchedule | null } | null | undefined, kw: { device?: DeviceChoice | null } | null | undefined): DeviceChoice {
+  const own = kw?.device;
+  if (isDeviceChoice(own)) return own;
+  const c = client?.rankSchedule?.device;
+  return isDeviceChoice(c) ? c : "desktop";
+}
+/** The devices one keyword is checked on (its own choice over its client's). */
+export const keywordDevices = (client: { rankSchedule?: RankSchedule | null } | null | undefined, kw: { device?: DeviceChoice | null } | null | undefined): CheckDevice[] => devicesOf(deviceChoiceOf(client, kw));
 
 /** A keyword's own cadence over the client's (its own depth and device are fields of the keyword: TrackedKeyword.depth, .device). */
 export interface KeywordSchedule {
@@ -75,18 +106,23 @@ export function cadenceDays(s: { cadence: RankCadence; everyDays?: number } | nu
   }
 }
 
-/** What one keyword actually gets: its client's schedule with the keyword's cadence over it. Null = not checked on a schedule. */
+/**
+ * What one keyword actually gets: its client's schedule with the keyword's cadence over it. Null = not checked on a schedule.
+ * `devices` is every device it is checked on (two for "both"); `device` is the first of them (a computer for "both"), kept for the
+ * callers that read one.
+ */
 export function effectiveSchedule(
   client: { rankSchedule?: RankSchedule | null },
-  kw: { schedule?: KeywordSchedule | null; device?: "desktop" | "mobile"; status?: string; depth?: number | null },
-): { everyDays: number; depth: number; device: "desktop" | "mobile" } | null {
+  kw: { schedule?: KeywordSchedule | null; device?: DeviceChoice; status?: string; depth?: number | null },
+): { everyDays: number; depth: number; device: CheckDevice; devices: CheckDevice[] } | null {
   const c = client.rankSchedule;
   if (!c || c.cadence === "off") return null;
   if (kw.status && kw.status !== "active") return null;
   const days = cadenceDays(kw.schedule ?? c);
   if (days === null) return null;
   // The keyword's own depth over the client's.
-  return { everyDays: days, depth: normalizeSerpDepth(kw.depth ?? c.depth ?? DEFAULT_RANK_SCHEDULE.depth), device: kw.device ?? c.device ?? "desktop" };
+  const devices = keywordDevices(client, kw);
+  return { everyDays: days, depth: normalizeSerpDepth(kw.depth ?? c.depth ?? DEFAULT_RANK_SCHEDULE.depth), device: devices[0], devices };
 }
 
 /** The cadences a map pack or Local Finder check can have of its own. Absent = the same as the SERP checks. */
@@ -102,16 +138,17 @@ export const isOwnCadence = (c: unknown): c is OwnCadence => (OWN_CADENCES as re
  */
 export function followSchedule(
   client: { rankSchedule?: RankSchedule | null },
-  kw: { schedule?: KeywordSchedule | null; device?: "desktop" | "mobile"; status?: string },
+  kw: { schedule?: KeywordSchedule | null; device?: DeviceChoice; status?: string },
   own: OwnCadence | null | undefined,
-): { everyDays: number; device: "desktop" | "mobile" } | null {
+): { everyDays: number; device: CheckDevice; devices: CheckDevice[] } | null {
   if (!isOwnCadence(own)) {
     const e = effectiveSchedule(client, kw);
-    return e ? { everyDays: e.everyDays, device: e.device } : null;
+    return e ? { everyDays: e.everyDays, device: e.device, devices: e.devices } : null;
   }
   if (kw.status && kw.status !== "active") return null;
   if (kw.schedule?.cadence === "off") return null;
-  return { everyDays: cadenceDays({ cadence: own }) as number, device: kw.device ?? client.rankSchedule?.device ?? "desktop" };
+  const devices = keywordDevices(client, kw);
+  return { everyDays: cadenceDays({ cadence: own }) as number, device: devices[0], devices };
 }
 
 /**
@@ -134,11 +171,11 @@ export function unschedulable(kw: { location?: string }): string | null {
 
 /**
  * The cost of a schedule over 30 days, in dollars, for the given keywords:
- * what the editor shows before anything is saved.
+ * what the editor shows before anything is saved. A keyword on both devices counts twice (two checks a due day).
  */
 export function monthlyCost(
   client: { rankSchedule?: RankSchedule | null },
-  keywords: readonly { schedule?: KeywordSchedule | null; device?: "desktop" | "mobile"; status?: string; location?: string; depth?: number | null }[],
+  keywords: readonly { schedule?: KeywordSchedule | null; device?: DeviceChoice; status?: string; location?: string; depth?: number | null }[],
 ): { usd: number; checks: number; keywords: number; skipped: number } {
   let usd = 0;
   let checks = 0;
@@ -151,7 +188,7 @@ export function monthlyCost(
       skipped++;
       continue;
     }
-    const n = 30 / e.everyDays;
+    const n = (30 / e.everyDays) * e.devices.length;
     checks += n;
     usd += n * serpCheckCost(e.depth);
     counted++;
@@ -169,6 +206,7 @@ export function normalizeSchedule(s: Partial<RankSchedule> | null | undefined): 
     if (!Number.isFinite(n) || n < 1 || n > 90) throw new Error("a custom schedule needs everyDays between 1 and 90");
     out.everyDays = n;
   }
-  if (s?.device === "desktop" || s?.device === "mobile") out.device = s.device;
+  const dev = s?.device;
+  if (isDeviceChoice(dev)) out.device = dev;
   return out;
 }

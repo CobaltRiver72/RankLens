@@ -17,6 +17,9 @@ import { Field, Select } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Note } from "@/components/ui/note";
 import { cn } from "@/lib/utils";
+import { DEVICE_CHOICES, DEVICE_LABEL, deviceChoiceOf, effectiveSchedule, isDeviceChoice, type DeviceChoice } from "@/lib/rank/schedule";
+import { trackingMonthlyCost } from "@/lib/rank/trackingCost";
+import { fmtMoney } from "@/lib/ui/format";
 
 type Choice = "default" | "city" | "state" | "nationwide";
 
@@ -80,6 +83,8 @@ export function KeywordLocationEditor({ project, keyword, autoFocus = false }: {
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState("");
   const [done, setDone] = React.useState("");
+  // A device change that costs more waits for a second click, with the monthly cost before → after (Both is twice the checks).
+  const [askDevice, setAskDevice] = React.useState<DeviceChoice | "default" | null>(null);
   const box = React.useRef<HTMLDivElement>(null);
 
   React.useEffect(() => {
@@ -88,6 +93,7 @@ export function KeywordLocationEditor({ project, keyword, autoFocus = false }: {
     setCity(c === "city" ? keyword.location ?? "" : "");
     setError("");
     setDone("");
+    setAskDevice(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [keyword.id, keyword.location]);
   // Opened from "Review keyword": bring the box into view and focus the first choice.
@@ -116,6 +122,22 @@ export function KeywordLocationEditor({ project, keyword, autoFocus = false }: {
       setBusy(false);
     }
   }
+  // What this keyword's own checks cost a month on a device choice: Google, Maps and More businesses, as Tracking setup adds them up.
+  const costOn = (device: DeviceChoice | undefined) => {
+    const l = trackingMonthlyCost(project, [{ ...keyword, device }]).lines;
+    return l.google + l.maps + l.finder;
+  };
+  const scheduled = !!effectiveSchedule(project, keyword);
+  const chosen = (v: string): DeviceChoice | undefined => (isDeviceChoice(v) ? v : undefined);
+  async function saveDevice(device: DeviceChoice | undefined) {
+    setAskDevice(null);
+    await patch({ device }, device === "both" ? "Device saved: the next check runs on a computer and on a phone." : "Device saved: the next check uses it.");
+  }
+  function pickDevice(v: string) {
+    const device = chosen(v);
+    if (scheduled && costOn(device) > costOn(keyword.device) + 1e-9) setAskDevice(device ?? "default");
+    else void saveDevice(device);
+  }
   async function save() {
     if (!choice) return;
     const r = locationFor(project, choice, city, keyword.location);
@@ -142,11 +164,14 @@ export function KeywordLocationEditor({ project, keyword, autoFocus = false }: {
             size="sm"
             value={keyword.device ?? ""}
             disabled={busy}
-            onChange={(e) => void patch({ device: (e.target.value || undefined) as TrackedKeyword["device"] }, "Device saved: the next check uses it.")}
+            onChange={(e) => pickDevice(e.target.value)}
           >
-            <option value="">The client's default</option>
-            <option value="desktop">Computer</option>
-            <option value="mobile">Phone</option>
+            <option value="">The client's default ({DEVICE_LABEL[deviceChoiceOf(project, null)].toLowerCase()})</option>
+            {DEVICE_CHOICES.map((c) => (
+              <option key={c} value={c}>
+                {DEVICE_LABEL[c]}
+              </option>
+            ))}
           </Select>
         </Field>
         <Field label="Priority">
@@ -163,6 +188,23 @@ export function KeywordLocationEditor({ project, keyword, autoFocus = false }: {
           </Select>
         </Field>
       </div>
+      {askDevice != null && (
+        <Note
+          tone="warning"
+          actions={
+            <>
+              <Button size="sm" onClick={() => void saveDevice(askDevice === "default" ? undefined : askDevice)}>
+                Yes, check {askDevice === "default" ? "on the client's default" : DEVICE_LABEL[askDevice].toLowerCase()} · about {fmtMoney(costOn(askDevice === "default" ? undefined : askDevice))} a month, was {fmtMoney(costOn(keyword.device))}
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setAskDevice(null)}>
+                Cancel
+              </Button>
+            </>
+          }
+        >
+          This keyword's checks cost more: computer and phone are two checks every time, and Maps and More businesses follow.
+        </Note>
+      )}
       <p className="text-xs text-muted-foreground">{LOCATION_COST_NOTE} A new place or device starts a new baseline in the change log: positions from two places aren't compared.</p>
       {done && <Note tone="good">{done}</Note>}
       {error && <Note tone="bad">{error}</Note>}

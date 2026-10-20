@@ -15,7 +15,7 @@
 // ---------------------------------------------------------------------------
 
 import { DEFAULT_MAPS_DEPTH, mapsCheckCost } from "../serp/depth.ts";
-import { followSchedule, isOwnCadence, unschedulable, type KeywordSchedule, type OwnCadence, type RankSchedule } from "./schedule.ts";
+import { followSchedule, isOwnCadence, unschedulable, type CheckDevice, type DeviceChoice, type KeywordSchedule, type OwnCadence, type RankSchedule } from "./schedule.ts";
 
 export interface MapsSchedule {
   on: boolean;
@@ -48,19 +48,19 @@ export function normalizeMapsSchedule(s: Partial<MapsSchedule> | null | undefine
 /** What a keyword's map check gets: its own cadence or its SERP check's, the device, the map depth. Null = no map checks for it. */
 export function effectiveMapsSchedule(
   client: { rankSchedule?: RankSchedule | null; mapsSchedule?: MapsSchedule | null },
-  kw: { schedule?: KeywordSchedule | null; device?: "desktop" | "mobile"; status?: string },
-): { everyDays: number; depth: number; device: "desktop" | "mobile" } | null {
+  kw: { schedule?: KeywordSchedule | null; device?: DeviceChoice; status?: string },
+): { everyDays: number; depth: number; device: CheckDevice; devices: CheckDevice[] } | null {
   if (!client.mapsSchedule?.on) return null;
   const m = normalizeMapsSchedule(client.mapsSchedule);
   const e = followSchedule(client, kw, m.cadence);
   if (!e) return null;
-  return { everyDays: e.everyDays, depth: Math.max(DEFAULT_MAPS_DEPTH, m.depth ?? DEFAULT_MAPS_DEPTH), device: e.device };
+  return { everyDays: e.everyDays, depth: Math.max(DEFAULT_MAPS_DEPTH, m.depth ?? DEFAULT_MAPS_DEPTH), device: e.device, devices: e.devices };
 }
 
 /** The cost of a client's map checks over 30 days, for the editor and the MCP. */
 export function mapsMonthlyCost(
   client: { rankSchedule?: RankSchedule | null; mapsSchedule?: MapsSchedule | null },
-  keywords: readonly { schedule?: KeywordSchedule | null; device?: "desktop" | "mobile"; status?: string; location?: string }[],
+  keywords: readonly { schedule?: KeywordSchedule | null; device?: DeviceChoice; status?: string; location?: string }[],
 ): { usd: number; checks: number; keywords: number; skipped: number; perCheck: number } {
   let usd = 0;
   let checks = 0;
@@ -74,7 +74,7 @@ export function mapsMonthlyCost(
       skipped++;
       continue;
     }
-    const n = 30 / e.everyDays;
+    const n = (30 / e.everyDays) * e.devices.length; // both devices: two checks a due day
     checks += n;
     usd += n * mapsCheckCost(e.depth);
     counted++;
