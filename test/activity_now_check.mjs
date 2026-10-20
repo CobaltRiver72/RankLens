@@ -3,7 +3,7 @@
 // Run: node test/activity_now_check.mjs
 import assert from "node:assert/strict";
 import { createActivityApi, openRuns, recentClaude } from "../server/activityApi.mjs";
-import { scheduleLines } from "../src/lib/activity/now.ts";
+import { placesOf, scheduleLines } from "../src/lib/activity/now.ts";
 import { startThrowawayServer } from "./lib/throwawayServer.mjs";
 
 const ok = (m) => console.log(`  ✓ ${m}`);
@@ -61,6 +61,18 @@ const off = scheduleLines({}, 0);
 assert.ok(off.every((l) => !l.on && l.value.startsWith("Off")), "nothing set: everything off");
 assert.equal(scheduleLines({ rankSchedule: { cadence: "off" }, mapsSchedule: { on: true } }, 3)[1].value, "Off (follows Google results)");
 ok("schedules in words: cadence and keyword count, Maps following Google results, the grid by cadence, AI, profiles");
+
+// --- which Market card a running item belongs to (most runs carry no feature: the label decides)
+const at = (label, kind = "run") => placesOf({ kind, label });
+assert.deepEqual(at("Google checks", "rank"), ["organic"]);
+for (const l of ["Scheduled rank checks", "Rank checks for one client", "Check now: 35 keywords, Alpharetta", "Check deeper: 8 keywords", "Claude check: ppf alpharetta"]) assert.deepEqual(at(l), ["organic"], l);
+assert.deepEqual(at("Map grid: ppf installers"), ["grid"]);
+assert.deepEqual(at("Maps checks for one client"), ["mapPack"]);
+assert.deepEqual(at("AI visibility pass"), ["ai", "aiKeyword"]);
+assert.deepEqual(at("AI run for one client"), ["ai", "aiKeyword"]);
+assert.deepEqual(at("Keyword volumes: 40 keywords"), ["demand"]);
+assert.deepEqual(at("Backlink pull: nvscustoms.com"), [], "not a Market card: shown only in the top bar");
+ok("Market cards: rank checks → Google results, grid scans → Map grid, AI passes → the AI cards, volumes → Demand");
 
 // --- the route
 const srv = await startThrowawayServer();

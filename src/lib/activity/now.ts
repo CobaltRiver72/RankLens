@@ -35,6 +35,19 @@ export async function fetchActivity(projectId: string | null, signal?: AbortSign
 export const CLAUDE_BUSY_MS = 3 * 60_000;
 export const isBusy = (a: ActivityNow | null, now = Date.now()) => !!a && (a.running.length > 0 || (a.claude.lastAt != null && now - a.claude.lastAt < CLAUDE_BUSY_MS));
 
+/** The Market cards ("What is measured") a running item belongs to, from its kind and label (most runs carry no feature). */
+export type ActivityPlace = "organic" | "mapPack" | "grid" | "ai" | "aiKeyword" | "aiOverview" | "demand";
+export function placesOf(r: Pick<RunningItem, "kind" | "label">): ActivityPlace[] {
+  if (r.kind === "rank") return ["organic"];
+  const l = r.label.toLowerCase();
+  if (/^map grid/.test(l)) return ["grid"];
+  if (/^(scheduled rank checks|rank checks|check now|check deeper|claude check|google checks)/.test(l)) return ["organic"];
+  if (/\bmaps?\b/.test(l)) return ["mapPack"];
+  if (/^ai /.test(l) || /\bai (visibility|run|pass|keyword)/.test(l)) return ["ai", "aiKeyword"];
+  if (/^keyword volumes/.test(l)) return ["demand"];
+  return [];
+}
+
 export const WHO_LABEL: Record<string, string> = { person: "You", "claude-mcp": "Claude", schedule: "Schedule", "linkmap-request": "LinkMap", "linkmap-reported": "LinkMap" };
 
 export interface ScheduleLine {

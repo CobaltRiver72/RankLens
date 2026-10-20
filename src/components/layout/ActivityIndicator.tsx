@@ -5,7 +5,7 @@
 //   (Check now, a map grid scan, Claude's tools, the schedule), or Claude changing this client (the last 3 minutes).
 // - A click opens what is running (with progress), what Claude changed in the last 30 minutes (→ the Change Log), and how often each
 //   automatic check runs for this client (→ Market's "What is measured").
-// It asks the server every 8 s while something runs or the panel is open, else every 45 s, and not at all while the tab is hidden.
+// It reads the shared poll (lib/activity/useActivity.ts): every 8 s while something runs or the panel is open, else every 45 s.
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
@@ -20,53 +20,8 @@ import { Progress } from "@/components/ui/progress";
 import { cn } from "@/lib/utils";
 import { fmtAgo, fmtTime } from "@/lib/ui/format";
 import { useOwnerZone } from "@/lib/ui/useOwnerZone";
-import { fetchActivity, isBusy, scheduleLines, WHO_LABEL, type ActivityNow, type RunningItem } from "@/lib/activity/now";
-
-const FAST_MS = 8_000;
-const SLOW_MS = 45_000;
-
-function useActivity(projectId: string | null, open: boolean) {
-  const [data, setData] = React.useState<ActivityNow | null>(null);
-  const [failed, setFailed] = React.useState(false);
-  const busy = isBusy(data);
-  React.useEffect(() => {
-    let stop = false;
-    let timer: number | undefined;
-    const ctl = new AbortController();
-    const tick = async () => {
-      if (document.visibilityState === "visible") {
-        try {
-          const next = await fetchActivity(projectId, ctl.signal);
-          if (!stop) {
-            setData(next);
-            setFailed(false);
-          }
-        } catch {
-          if (!stop && !ctl.signal.aborted) setFailed(true);
-        }
-      }
-      if (!stop) timer = window.setTimeout(tick, open || busy ? FAST_MS : SLOW_MS);
-    };
-    void tick();
-    const onVisible = () => {
-      if (document.visibilityState === "visible") {
-        window.clearTimeout(timer);
-        void tick();
-      }
-    };
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      stop = true;
-      ctl.abort();
-      window.clearTimeout(timer);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-    // A new client starts fresh; open/busy change the pace.
-  }, [projectId, open, busy]);
-  // Another client's answer is never shown under this one.
-  React.useEffect(() => setData(null), [projectId]);
-  return { data, failed };
-}
+import { isBusy, scheduleLines, WHO_LABEL, type RunningItem } from "@/lib/activity/now";
+import { useActivity } from "@/lib/activity/useActivity";
 
 export function ActivityIndicator() {
   const { projectId, setView, setScreenTab } = useAppState();

@@ -88,7 +88,7 @@ export function Market() {
             As of {fmtDate(data.asOf)} · checks made from {data.checkedFrom}
             {loading ? " · refreshing…" : ""}
           </p>
-          <Coverage data={data} nav={nav} />
+          <Coverage data={data} nav={nav} projectId={projectId} onSettled={reload} />
           <Scoreboard data={data} nav={nav} />
           <Owners data={data} project={project} sample={sample} nav={nav} />
           <Causes data={data} nav={nav} />
