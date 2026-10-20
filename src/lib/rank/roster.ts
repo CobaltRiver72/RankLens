@@ -87,3 +87,19 @@ export async function setKeywordTier(
   // Marking a keyword money only labels it: it goes on the roster untracked; the Tracked button is the owner's switch.
   else await trackKeyword(projectId, query, { tier }, { track: false });
 }
+
+/**
+ * Put a keyword on a page, or take it off its page (`pageUrl` undefined): every row of it, tracked or not; a keyword not on the roster
+ * yet is filed untracked (Client → Service areas). Never starts or stops tracking.
+ */
+export async function setKeywordPage(projectId: string, query: string, pageUrl: string | undefined): Promise<void> {
+  const rows = await rowsFor(projectId, rosterKey(query));
+  if (rows.length > 0) {
+    await db.trackedKeyword.bulkPut(
+      rows.map((r) => {
+        const { pageUrl: _drop, ...rest } = r;
+        return pageUrl ? { ...rest, pageUrl } : rest;
+      }),
+    );
+  } else if (pageUrl) await trackKeyword(projectId, query, { pageUrl }, { track: false });
+}

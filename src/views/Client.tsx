@@ -71,6 +71,7 @@ import { Location } from "@/views/client/Location";
 import { KeywordLocationSetting } from "@/views/client/KeywordLocation";
 import { Intake } from "@/views/client/Intake";
 import { PinnedLinks } from "@/views/client/PinnedLinks";
+import { ServiceAreas } from "@/views/client/ServiceAreas";
 import { FillFromIntake } from "@/views/client/FillFromIntake";
 import {
   importIntake,
@@ -90,8 +91,8 @@ const KINDS: { v: BusinessKind; label: string }[] = [
   { v: "other", label: "Other" },
 ];
 
-type Tab = "business" | "location" | "owner" | "services" | "profiles" | "intake";
-const TAB_IDS: Tab[] = ["business", "location", "owner", "services", "profiles", "intake"];
+type Tab = "business" | "location" | "owner" | "services" | "areas" | "profiles" | "intake";
+const TAB_IDS: Tab[] = ["business", "location", "owner", "services", "areas", "profiles", "intake"];
 
 const SUBTITLE = "Who this business is, who runs it, and which profiles they hold: the record every other page refers to.";
 
@@ -304,6 +305,7 @@ export function Client() {
     },
     { id: "owner", label: "Owner" },
     { id: "services", label: "Services" },
+    { id: "areas", label: "Service areas" },
     { id: "profiles", label: "Profiles", count: profiles.length },
     { id: "intake", label: "Intake", count: intakeCount },
   ];
@@ -406,6 +408,7 @@ export function Client() {
       )}
 
       {tab === "services" && <Services projectId={project.id} />}
+      {tab === "areas" && <ServiceAreas projectId={project.id} />}
 
       {tab === "profiles" && <ProfilesTab projectId={project.id} entries={profiles} />}
 

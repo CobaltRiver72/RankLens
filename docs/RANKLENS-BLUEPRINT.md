@@ -2177,8 +2177,15 @@ hold, and what they wrote in their intake form. Every other page reads it.
 - Empty-record prompt: **Prefill from project** (name, website, US) and **Seed N profiles**.
 - Save bar (Business and Owner tabs): says if changes are unsaved, **Discard**, **Save**. Leaving the tab or client with unsaved
   changes asks first.
-- Tabs: **Business**, **Location** (reads "Location · confirm" until the pin is confirmed), **Owner**, **Services**,
+- Tabs: **Business**, **Location** (reads "Location · confirm" until the pin is confirmed), **Owner**, **Services**, **Service areas**,
   **Profiles (N)**, **Intake (N)**.
+- **Service areas** tab (added 2026-10-20): every filed keyword no service holds, under the page it targets, with the same **Money**
+  and **Track** switches as Services (one keyword list for all of RankLens). **City pages**: one card per location page from the
+  sitemap ("Milton", with its service pages nested under it), each with its keywords, an add box (files the keyword on that page,
+  untracked) and **×** (takes it off the page: it moves to No page yet; nothing is deleted). **No page yet**: keywords with no page and
+  on no service ("car ceramic coating atlanta"), each with **Put on a page…**, and a link to Local → Possible new targets. **Other
+  pages**: keywords aimed at the home page, a blog post or the FAQ, or a page the sitemap no longer lists ("not in the sitemap").
+  No city pages stored: **Open Schema** to read the sitemap (free).
 - Business tab
   - **Project start date**: the day the SEO work began. Saving it makes the server write a locked baseline (Search Console,
     rankings, map, AI answers, reviews, links). Changing it asks first; the old baseline is kept. **Write the starting point
