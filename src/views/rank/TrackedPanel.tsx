@@ -243,9 +243,11 @@ function GoogleCell({ r, inCard = false, device }: { r: Row; inCard?: boolean; d
       {/* A flex row ignores the column's text-right: in the table it is pushed right, to line up with the date under it. */}
       <div className={cn("flex items-center gap-2", !inCard && "justify-end")}>
         <Moved now={now} before={before} depth={g.depth} />
-        {tr && tr.values.length > 1 && <MiniSpark values={tr.values} labels={tr.at.map((t) => dateWords(t, { time: true }))} name={device ? `${DEVICE_WORD[device]} SERP check` : "SERP check"} format={(v) => posText(v, 0)} />}
+        {/* Two device columns side by side have no room for a mini chart each: the keyword's chart draws both lines. */}
+        {tr && tr.values.length > 1 && (!device || inCard) && <MiniSpark values={tr.values} labels={tr.at.map((t) => dateWords(t, { time: true }))} name={device ? `${DEVICE_WORD[device]} SERP check` : "SERP check"} format={(v) => posText(v, 0)} />}
       </div>
-      <div className="text-[11px] text-muted-foreground">checked {fmtDateTime(g.checkedAt)}</div>
+      {/* Two device columns side by side: the day only (the time is in the hover), so each fits its column. */}
+      <div className="text-[11px] text-muted-foreground">{device && !inCard ? fmtDate(g.checkedAt) : `checked ${fmtDateTime(g.checkedAt)}`}</div>
       {lsa.shown && (
         <div className="mt-0.5">
           <Chip variant={lsa.mineRuns ? "good" : "warning"} title={lsa.text}>
@@ -394,7 +396,7 @@ function makeColumns(onLocation: (id: string) => void, onOpen: (id: string) => v
       (device): ColumnDef<Row, unknown> => ({
         id: `google-${device}`,
         header: DEVICE_WORD[device],
-        size: COL_W.status,
+        size: COL_W.number,
         accessorFn: (r) => (r.gBy[device] && r.own ? devicePos(r, device) ?? 999 : 1000),
         cell: ({ row }) => <GoogleCell r={row.original} device={device} />,
         meta: { label: `${DEVICE_WORD[device]} SERP (Google results on a ${DEVICE_WORD[device].toLowerCase()}: a position at one moment, paid)`, align: "right", exportValue: (r: Row) => devicePos(r, device) ?? undefined } satisfies ColumnMetaRL,
@@ -402,8 +404,8 @@ function makeColumns(onLocation: (id: string) => void, onOpen: (id: string) => v
     ),
     {
       id: "gap",
-      header: "Phone vs computer",
-      size: COL_W.number,
+      header: "Phone gap",
+      size: COL_W.narrow,
       // Sorted by how far apart the two are (either way); keywords without both readings last.
       accessorFn: (r) => {
         const g = phoneGap(r);
@@ -416,7 +418,7 @@ function makeColumns(onLocation: (id: string) => void, onOpen: (id: string) => v
           <span className="text-xs text-muted-foreground">same</span>
         ) : (
           <span className={cn("text-xs tabular-nums", g > 0 ? "text-warning" : "text-good")} title={g > 0 ? `${g} place${g === 1 ? "" : "s"} lower on a phone` : `${-g} place${g === -1 ? "" : "s"} higher on a phone`}>
-            {g > 0 ? `phone −${g}` : `phone +${-g}`}
+            {g > 0 ? `−${g}` : `+${-g}`}
           </span>
         );
       },
@@ -522,7 +524,11 @@ function makeColumns(onLocation: (id: string) => void, onOpen: (id: string) => v
   const all = [...extra, ...COLUMNS];
   // When any keyword is checked on both devices the one SERP column becomes Computer and Phone side by side, with the gap between them.
   const order = split ? COUNT_FIRST.flatMap((id) => (id === "google" ? ["google-desktop", "google-mobile", "gap"] : [id])) : COUNT_FIRST;
-  return order.map((id) => all.find((c) => c.id === id)).filter((c): c is ColumnDef<Row, unknown> => !!c);
+  // Two device columns and the gap make the table wider: the keyword column gives up the room (its text truncates, the hover has it all).
+  return order
+    .map((id) => all.find((c) => c.id === id))
+    .filter((c): c is ColumnDef<Row, unknown> => !!c)
+    .map((c) => (split && c.id === "keyword" ? { ...c, size: COL_W.text } : c));
 }
 
 const COLUMNS: ColumnDef<Row, unknown>[] = [
