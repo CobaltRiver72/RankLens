@@ -859,9 +859,14 @@ from Search Console) and **Map grid** (where the shop shows on Google Maps, poin
 *Demand tab*
 - No data yet: **Import data** (goes to Imports).
 - **Retry** if the list of places couldn't load.
-- **Outside your curated service area**: places with real searches that are not on the client's place list, each a button that
-  adds it to the list ("+ Fort Myers · 120 impr.").
-- The table, sorted by what to do next: **Place** ("outside area" tag), **Service**, **Impr.** (with up/down arrow), **Position**,
+- Two lists (2026-10-19), each its own table sorted by what to do next:
+  - **Your target cities**: the client's place list (Client → Local places, else its city list) and every city the website has its
+    own page for (a globe chip), plus "Implicit local" ("near me"). Chips of the target cities, **Edit the list**, and the target
+    cities with no searches yet. LinkMap plans pages and links for these only (MCP `local_grid` / `keywords_by_city`: `target` on
+    every row, `targetCities`, `targetOnly: true`).
+  - **Possible new targets**: cities people search for the client's services that are not on the list and have no page: candidates
+    for a new location page or a new website. **Add to your targets** buttons ("+ Marietta, GA · 62 impressions") move a city up.
+- Each table: **Place**, **Service**, **Impr.** (with up/down arrow), **Position**,
   **Queries**, **Page** ("our page ranks", "wrong page ranks", "no page yet"), **Flags** (Demand no page, Page no demand, Wrong
   page, Cannibalised, Close to page 1), **Score**.
 - Click a row for the cell's detail: its flags, the page that should win against the page Google shows, sample searches with

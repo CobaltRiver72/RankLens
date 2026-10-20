@@ -1,8 +1,11 @@
 import * as React from "react";
 import type { ColumnDef } from "@tanstack/react-table";
-import { MapPin, Plus, Upload } from "lucide-react";
+import { Globe, MapPin, Pencil, Plus, Upload } from "lucide-react";
 import { useAppState, useScreenTab } from "@/store/appState";
-import { useLocalGrid } from "@/lib/local/useLocalGrid";
+import { useLocalGrid, type TargetPlace } from "@/lib/local/useLocalGrid";
+import { useLiveQuery } from "dexie-react-hooks";
+import { db } from "@/lib/db";
+import { LocalPlacesDialog } from "@/components/LocalPlacesDialog";
 import { addLocalPlace } from "@/lib/local/localRules";
 import type { LocalCell } from "@/lib/local/grid";
 import { MapGrid } from "@/views/local/MapGrid";
@@ -13,7 +16,6 @@ import { DataTable, type ColumnMetaRL } from "@/components/DataTable";
 import { PositionBadge } from "@/components/PositionBadge";
 import { ScrollView } from "@/components/ViewContainer";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { Chip } from "@/components/ui/chip";
 import { Note } from "@/components/ui/note";
 import { PhoneCards } from "@/components/ui/phone-cards";
@@ -33,6 +35,7 @@ const FLAG_LABEL: Record<string, string> = {
   "close-to-page1": "Close to page 1",
 };
 
+const plural = (n: number, one: string, many: string) => `${fmtInt(n)} ${n === 1 ? one : many}`;
 /** A score, rounded for reading. */
 const score = (n: number) => String(Math.round(n * 10) / 10);
 const placeOf = (c: LocalCell) => `${c.place}${c.region ? `, ${c.region}` : ""}`;
@@ -70,7 +73,6 @@ function PlaceCell({ cell }: { cell: LocalCell }) {
       <span className="truncate font-medium" title={placeOf(cell)}>
         {placeOf(cell)}
       </span>
-      {cell.isOutsideServiceArea && <Chip variant="warning">outside area</Chip>}
     </span>
   );
 }
@@ -146,12 +148,82 @@ const COLUMNS: ColumnDef<LocalCell, unknown>[] = [
   },
 ];
 
+/** One list of place × service rows: the table on a wide screen, cards on a phone. */
+function DemandTable({ cells, exportName, onOpen, empty }: { cells: LocalCell[]; exportName: string; onOpen: (c: LocalCell) => void; empty: string }) {
+  const wide = useMediaQuery(TABLE_MEDIA);
+  const [cardSearch, setCardSearch] = React.useState("");
+  if (cells.length === 0) return <p className="text-xs text-muted-foreground">{empty}</p>;
+  const q = cardSearch.trim().toLowerCase();
+  const cards = q ? cells.filter((c) => `${placeOf(c)} ${c.service}`.toLowerCase().includes(q)) : cells;
+  return (
+    <>
+      {wide ? (
+        <TableFrame rows={cells.length} density="standard">
+          <DataTable<LocalCell>
+            data={cells}
+            columns={COLUMNS}
+            getRowId={(c) => `${c.place}|${c.region ?? ""}|${c.service}`}
+            searchText={(c) => `${placeOf(c)} ${c.service}`}
+            searchPlaceholder="Search places and services…"
+            exportName={exportName}
+            density="standard"
+            onRowClick={onOpen}
+          />
+        </TableFrame>
+      ) : (
+        <div className="space-y-2">
+          <SearchInput value={cardSearch} onChange={setCardSearch} placeholder="Search places and services…" className="sm:max-w-none" />
+          <PhoneCards
+            rows={cards}
+            getId={(c) => `${c.place}|${c.region ?? ""}|${c.service}`}
+            title={(c) => <PlaceCell cell={c} />}
+            stats={(c) => [
+              { label: "Service", value: c.service },
+              { label: "Impressions", value: <Impressions cell={c} /> },
+              { label: "Position", value: <PositionBadge position={c.position.weighted} /> },
+              { label: "Page", value: pageOf(c) },
+              { label: "Flags", value: <Flags cell={c} /> },
+              { label: "Score", value: <span className="font-medium text-primary">{score(c.score)}</span> },
+            ]}
+            onOpen={onOpen}
+            empty={`No place or service matches “${cardSearch}”.`}
+          />
+        </div>
+      )}
+      <p className="text-xs text-muted-foreground">Click a row to open it.</p>
+    </>
+  );
+}
+
+/** The target cities as chips (a globe: the website has its own page for it), the ones with no searches yet, and the list's editor. */
+function TargetCities({ projectId, places, quiet }: { projectId: string | null; places: TargetPlace[]; quiet: TargetPlace[] }) {
+  const [editing, setEditing] = React.useState(false);
+  const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
+  const name = (t: TargetPlace) => `${t.name}${t.region ? `, ${t.region}` : ""}`;
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-1.5">
+        {places.length === 0 && <span className="text-xs text-muted-foreground">No target cities yet.</span>}
+        {places.map((t) => (
+          <Chip key={`${t.name}|${t.region ?? ""}`} variant={t.from === "site" ? "info" : "neutral"} title={t.from === "site" ? "The website has its own page for this city" : "On your list"}>
+            {t.from === "site" && <Globe className="h-3 w-3" aria-hidden />}
+            {name(t)}
+          </Chip>
+        ))}
+        <Button size="sm" variant="ghost" onClick={() => setEditing(true)}>
+          <Pencil aria-hidden /> Edit the list
+        </Button>
+      </div>
+      {quiet.length > 0 && <p className="text-xs text-muted-foreground">No searches in this period yet for: {quiet.map(name).join(", ")}.</p>}
+      <LocalPlacesDialog project={project} open={editing} onOpenChange={setEditing} />
+    </div>
+  );
+}
+
 function LocalDemand() {
   const { projectId, activeSnapshotId, compareSnapshotId, setView } = useAppState();
   const report = useLocalGrid(projectId, activeSnapshotId, compareSnapshotId);
-  const wide = useMediaQuery(TABLE_MEDIA);
   const [selected, setSelected] = React.useState<LocalCell | null>(null);
-  const [cardSearch, setCardSearch] = React.useState("");
 
   if (!activeSnapshotId) {
     return (
@@ -170,9 +242,13 @@ function LocalDemand() {
 
   if (!report) return <TableFrame rows={0} loading>{null}</TableFrame>;
 
-  const flagged = report.cells.filter((c) => c.flags.length > 0).length;
-  const q = cardSearch.trim().toLowerCase();
-  const cards = q ? report.cells.filter((c) => `${placeOf(c)} ${c.service}`.toLowerCase().includes(q)) : report.cells;
+  // Two lists (2026-10-19: "at the top the cities we have on the website, below the possible targets"): the cities the client targets now
+  // (its list and every city its site has a page for, plus "Implicit local"), then every other city people search for its services.
+  // LinkMap reads only the first (local_grid targetOnly / target: true).
+  const targets = report.cells.filter((c) => !c.isOutsideServiceArea);
+  const possible = report.cells.filter((c) => c.isOutsideServiceArea);
+  const seenPlaces = new Set(report.cells.map((c) => c.place.toLowerCase()));
+  const quiet = report.targetPlaces.filter((t) => !seenPlaces.has(t.name.toLowerCase()));
 
   return (
     <div className="space-y-6">
@@ -190,33 +266,6 @@ function LocalDemand() {
         </Note>
       )}
 
-      {report.outsideServiceArea.length > 0 && (
-        <Card className="space-y-3 p-4">
-          <div>
-            <h2 className="text-sm font-semibold">Outside your service area</h2>
-            <p className="mt-0.5 text-xs text-muted-foreground">Real demand found for places not yet on your Local grid places list. They are already in the table below, marked “outside area”. Add one to include it in your service area.</p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {report.outsideServiceArea.slice(0, 12).map((o) => (
-              <Button
-                key={`${o.place}|${o.region ?? ""}`}
-                size="sm"
-                variant="outline"
-                title="Add to your service area"
-                onClick={() => {
-                  if (!projectId) return;
-                  // From the list the grid is really using (it may be the older `cities` list), once, in one transaction.
-                  void addLocalPlace(projectId, { name: o.place, region: o.region ?? "" });
-                }}
-              >
-                <Plus aria-hidden /> {o.place}
-                {o.region ? `, ${o.region}` : ""} · {fmtInt(o.impressions)} impressions
-              </Button>
-            ))}
-          </div>
-        </Card>
-      )}
-
       {report.cells.length === 0 && report.placesError ? null : report.cells.length === 0 ? (
         <EmptyState
           icon={MapPin}
@@ -224,42 +273,45 @@ function LocalDemand() {
           description="No queries with a place or 'near me' were found in this range. Add service-area places under Local grid places to catch more."
         />
       ) : (
-        <Section title="Where the demand is" description={`${fmtInt(report.cells.length)} places and services, ${fmtInt(flagged)} flagged. The ones to act on first are at the top.`}>
-          {wide ? (
-            <TableFrame rows={report.cells.length} density="standard">
-              <DataTable<LocalCell>
-                data={report.cells}
-                columns={COLUMNS}
-                getRowId={(c) => `${c.place}|${c.region ?? ""}|${c.service}`}
-                searchText={(c) => `${placeOf(c)} ${c.service}`}
-                searchPlaceholder="Search places and services…"
-                exportName="ranklens-local-demand"
-                density="standard"
-                onRowClick={setSelected}
-              />
-            </TableFrame>
-          ) : (
-            <div className="space-y-2">
-              <SearchInput value={cardSearch} onChange={setCardSearch} placeholder="Search places and services…" className="sm:max-w-none" />
-              <PhoneCards
-                rows={cards}
-                getId={(c) => `${c.place}|${c.region ?? ""}|${c.service}`}
-                title={(c) => <PlaceCell cell={c} />}
-                stats={(c) => [
-                  { label: "Service", value: c.service },
-                  { label: "Impressions", value: <Impressions cell={c} /> },
-                  { label: "Position", value: <PositionBadge position={c.position.weighted} /> },
-                  { label: "Page", value: pageOf(c) },
-                  { label: "Flags", value: <Flags cell={c} /> },
-                  { label: "Score", value: <span className="font-medium text-primary">{score(c.score)}</span> },
-                ]}
-                onOpen={setSelected}
-                empty={`No place or service matches “${cardSearch}”.`}
-              />
-            </div>
+        <>
+          <Section
+            title="Your target cities"
+            description={`The cities you target now: your list and every city the website has its own page for, plus searches with no city ("near me"). ${plural(targets.length, "place and service", "places and services")}, ${fmtInt(targets.filter((c) => c.flags.length > 0).length)} flagged. LinkMap plans pages and links for these only.`}
+          >
+            <TargetCities projectId={projectId} places={report.targetPlaces} quiet={quiet} />
+            <DemandTable cells={targets} exportName="ranklens-local-targets" onOpen={setSelected} empty="No searches in this period for your target cities." />
+          </Section>
+
+          {possible.length > 0 && (
+            <Section
+              title="Possible new targets"
+              description={`Cities people search for your services that aren't on your list and have no page on the website: candidates for a new location page, or a new website. ${plural(new Set(possible.map((c) => placeOf(c))).size, "city", "cities")}, ${plural(possible.length, "place and service", "places and services")}.`}
+            >
+              {report.outsideServiceArea.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs text-muted-foreground">Add to your targets:</span>
+                  {report.outsideServiceArea.slice(0, 12).map((o) => (
+                    <Button
+                      key={`${o.place}|${o.region ?? ""}`}
+                      size="sm"
+                      variant="outline"
+                      title="Add this city to your target cities"
+                      onClick={() => {
+                        if (!projectId) return;
+                        // From the list the grid is really using (it may be the older `cities` list), once, in one transaction.
+                        void addLocalPlace(projectId, { name: o.place, region: o.region ?? "" });
+                      }}
+                    >
+                      <Plus aria-hidden /> {o.place}
+                      {o.region ? `, ${o.region}` : ""} · {fmtInt(o.impressions)} impressions
+                    </Button>
+                  ))}
+                </div>
+              )}
+              <DemandTable cells={possible} exportName="ranklens-local-possible-targets" onOpen={setSelected} empty="No other cities." />
+            </Section>
           )}
-          <p className="text-xs text-muted-foreground">Click a row to open it.</p>
-        </Section>
+        </>
       )}
 
       <LocalCellDrawer projectId={projectId} cell={selected} onClose={() => setSelected(null)} onOpenKeywords={(search) => setView("keywords", { search })} />

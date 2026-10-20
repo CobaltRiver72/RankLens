@@ -138,6 +138,9 @@ export function registerLocalTools(server) {
         service: z.string().optional().describe("Filter to one service (by name)."),
         place: z.string().optional().describe("Filter to one place (or \"Implicit local\")."),
         limit: z.number().int().min(1).max(500).optional().describe("Cells to return (default 100), sorted by score desc."),
+        // Added 2026-10-19 (Kalraj: "it should know which cities / location pages we are targeting right now"). local_grid is frozen for
+        // LinkMap: an option and fields only; a call without targetOnly answers as before, plus the target fields.
+        targetOnly: z.boolean().optional().describe("Only the client's target cities (its place list, Client → Local places) and \"Implicit local\": the cells LinkMap should plan pages and links for. The others are possible new targets."),
       },
     },
     guarded(async (a) => {
@@ -159,6 +162,7 @@ export function registerLocalTools(server) {
       let cells = report.cells;
       if (a.service) cells = cells.filter((c) => c.service.toLowerCase() === a.service.trim().toLowerCase());
       if (a.place) cells = cells.filter((c) => c.place.toLowerCase() === a.place.trim().toLowerCase());
+      if (a.targetOnly) cells = cells.filter((c) => !c.isOutsideServiceArea);
       const limit = a.limit ?? 100;
       const r1 = (n) => +n.toFixed(1);
       const { localCellIssueKey } = await import("../../src/lib/local/grid.ts");
@@ -187,6 +191,8 @@ export function registerLocalTools(server) {
           service: c.service,
           isImplicitLocal: c.isImplicitLocal,
           isOutsideServiceArea: c.isOutsideServiceArea,
+          // A city the client targets now (on its list), or "Implicit local": plan pages and links for these. false = a possible new target.
+          target: !c.isOutsideServiceArea,
           demand: c.demand,
           position: { weighted: r1(c.position.weighted), best: r1(c.position.best) },
           queries: c.queries,
@@ -198,6 +204,9 @@ export function registerLocalTools(server) {
           issueDedupeKeys: c.flags.map((f) => localCellIssueKey(c.place, c.service, f.kind)),
         })),
         outsideServiceArea: report.outsideServiceArea,
+        // The cities the client targets now (Client → Local places, else its city list), and whether only those were returned.
+        targetCities: curatedPlaces.map((c) => (c.region ? `${c.name}, ${c.region}` : c.name)),
+        ...(a.targetOnly ? { targetOnly: true, cellsTarget: report.cells.filter((c) => !c.isOutsideServiceArea).length } : {}),
         unmatchedServiceOther: report.unmatchedServiceOther,
         otherOverflow,
         totals: { cellsFlagged: report.cells.filter((c) => c.flags.length > 0).length, byFlagKind },
@@ -221,6 +230,8 @@ export function registerLocalTools(server) {
         city: z.string().optional().describe("Filter to one place (substring match on its name)."),
         start: DAY.optional(),
         end: DAY.optional().describe("Default: the last 28 days to yesterday."),
+        // Added 2026-10-19 (frozen for LinkMap: an option and fields only).
+        targetOnly: z.boolean().optional().describe("Only the client's target cities (its place list), \"near me\" and ZIP codes: leave out the possible new targets."),
       },
     },
     guarded(async (a) => {
@@ -253,7 +264,7 @@ export function registerLocalTools(server) {
         const keywords = [];
         for (const row of current) {
           const g = geoOf(row);
-          if (g && g.geo.toLowerCase().includes(cc)) keywords.push({ query: row.query, clicks: row.clicks, impressions: row.impressions, position: r1(row.position) });
+          if (g && g.geo.toLowerCase().includes(cc) && (!a.targetOnly || g.place !== "outside service area")) keywords.push({ query: row.query, clicks: row.clicks, impressions: row.impressions, position: r1(row.position), target: g.place !== "outside service area" });
         }
         return json({ project: p.name, range: { start, end }, city: a.city, keywords });
       }
@@ -269,11 +280,17 @@ export function registerLocalTools(server) {
         if (e.examples.length < 3) e.examples.push(row.query);
         byGeo.set(g.geo, e);
       }
-      const cities = [...byGeo.values()].sort((a, b) => b.clicks - a.clicks);
+      // A group is a target unless it is a real place outside the client's list (a possible new target).
+      const cities = [...byGeo.values()]
+        .map((e) => ({ ...e, target: e.place !== "outside service area" }))
+        .filter((e) => !a.targetOnly || e.target)
+        .sort((a, b) => b.clicks - a.clicks);
       return json({
         project: p.name,
         range: { start, end },
         placeList: { curatedPlaces: curatedPlaces.length, gazetteerSize: gazetteer.size },
+        targetCities: curatedPlaces.map((c) => (c.region ? `${c.name}, ${c.region}` : c.name)),
+        ...(a.targetOnly ? { targetOnly: true } : {}),
         cities,
       });
     }),

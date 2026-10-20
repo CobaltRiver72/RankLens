@@ -22,7 +22,18 @@ import { deriveServicesFromPages } from "@/lib/local/deriveServices";
 import { makeExcluder } from "@/lib/exclude";
 
 /** The grid, and why the place list is missing when it is (see useGazetteer). */
-export type LocalGridView = LocalGridReport & { placesError: string | null; retryPlaces: () => void };
+export type LocalGridView = LocalGridReport & {
+  placesError: string | null;
+  retryPlaces: () => void;
+  /** The cities the client targets now: its own list (Client → Local places, else its city list) and every city its site has a page for. */
+  targetPlaces: TargetPlace[];
+};
+export interface TargetPlace {
+  name: string;
+  region?: string;
+  /** "list": on the client's list; "site": a city the website has its own page for. */
+  from: "list" | "site";
+}
 
 export function useLocalGrid(
   projectId: string | null,
@@ -102,7 +113,11 @@ export function useLocalGrid(
       curatedPlaces.map((c) => ({ name: c.name, region: c.region ?? "" })),
     );
     const brandTerms = project.brandTerms !== undefined ? project.brandTerms : deriveBrandTerms(project.name, project.client);
-    return buildLocalGrid(rows, prev, joined, ourPages, {
+    const targetPlaces: TargetPlace[] = [
+      ...manualPlaces.map((c) => ({ name: c.name, region: c.region, from: "list" as const })),
+      ...autoPlaces.filter((c) => !seen.has(`${c.name.toLowerCase()}|${(c.region ?? "").toLowerCase()}`)).map((c) => ({ name: c.name, region: c.region || undefined, from: "site" as const })),
+    ];
+    const grid = buildLocalGrid(rows, prev, joined, ourPages, {
       curatedPlaces,
       gazetteer,
       clientState: clientState || undefined,
@@ -111,6 +126,7 @@ export function useLocalGrid(
       brandMatcher: makeBrandMatcher(brandTerms),
       minImpressions,
     });
+    return { ...grid, targetPlaces };
   }, [currentRows, prevRows, queryPageRows, project, servicePages, sitePages, gazetteer, addressState, minImpressions]);
   return React.useMemo(() => (report ? { ...report, placesError, retryPlaces } : null), [report, placesError, retryPlaces]);
 }
