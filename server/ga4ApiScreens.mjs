@@ -213,3 +213,8 @@ export function createGa4ApiScreens(ctx) {
   }
   return { handle };
 }
+
+/** The module-level handler (GA-1's stub test calls it with no context): answers nothing. The real one lives in createGa4ApiScreens(ctx). */
+export async function handle(_req, _res, _url) {
+  return false;
+}
