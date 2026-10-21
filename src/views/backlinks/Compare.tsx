@@ -92,7 +92,9 @@ function MixBar({ mix }: { mix: Mix | null }) {
 /** What "link strength" means, in the words a shop owner uses (the estimate itself is lib/market/backlinkGap.ts). */
 const STRENGTH_HINT = "A rough score of how strong each site's links are: stronger links count more, followed links count in full, nofollow links a little, spam and lost links not at all.";
 
-const SOURCE_LABEL: Record<PullSource, string> = { dataforseo: "DataForSEO", ahrefs: "Ahrefs", semrush: "Semrush" };
+const SOURCE_LABEL: Record<PullSource, string> = { dataforseo: "DataForSEO", ahrefs: "Ahrefs", semrush: "Semrush", mangools: "Mangools" };
+/** What each source charges, in the list a source is picked from (Mangools has no dollars: it draws on the plan's monthly Backlink rows). */
+const SOURCE_PRICE: Record<PullSource, string> = { dataforseo: "about $0.06 per 1,000 rows", ahrefs: "about 6 API units a row", semrush: "40 API units a line", mangools: "backlink rows from the monthly plan, no dollars" };
 
 /** A failure in a sentence a shop owner reads; the reason the call gave stays in the hover text. */
 interface Said {
@@ -114,6 +116,7 @@ function PullPanel({ projectId, competitors, onPulled }: { projectId: string; co
   const [estimate, setEstimate] = React.useState<PullEstimate | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [note, setNote] = React.useState<{ ok: boolean; text: string; detail?: string } | null>(null);
+  const [progress, setProgress] = React.useState<string | null>(null);
   const alive = React.useRef(true);
   React.useEffect(
     () => () => {
@@ -154,12 +157,12 @@ function PullPanel({ projectId, competitors, onPulled }: { projectId: string; co
     setNote(null);
     setBusy(true);
     try {
-      const r = await pullNow(projectId, competitor, source, perDomain, limit);
+      const r = await pullNow(projectId, competitor, source, perDomain, limit, (pr) => alive.current && setProgress(`Pulling in the background: page ${fmtInt(Math.min(pr.pages + 1, pr.expectedPages))} of up to ${fmtInt(pr.expectedPages)}, ${fmtInt(pr.rows)} links so far. It can take a few minutes (Mangools allows one request every 11 seconds).`));
       if (!alive.current) return;
       setEstimate(null);
       if (!r.ok) setNote({ ok: false, text: "Nothing was pulled. Check the API key in Imports, then try again.", detail: String(r.stopped ?? r.message ?? "refused") });
       else {
-        const spent = r.spent?.dataforseoUsd != null ? fmtMoney(r.spent.dataforseoUsd) : r.spent?.ahrefsUnits != null ? `${r.spent.ahrefsUnits} Ahrefs units` : r.spent?.semrushUnits != null ? `${r.spent.semrushUnits} Semrush units` : "cost not reported";
+        const spent = r.spent?.dataforseoUsd != null ? fmtMoney(r.spent.dataforseoUsd) : r.spent?.ahrefsUnits != null ? `${r.spent.ahrefsUnits} Ahrefs units` : r.spent?.semrushUnits != null ? `${r.spent.semrushUnits} Semrush units` : r.spent?.mangoolsRows != null ? `${fmtInt(r.spent.mangoolsRows)} Mangools backlink rows` : "cost not reported";
         const of = r.total != null ? ` of ${fmtInt(r.total)} it knows about` : r.pageCap ? `, ${fmtInt(r.pageCap)} a request on this plan, fetched page by page` : "";
         setNote({ ok: true, text: `${fmtInt(r.rows ?? 0)} ${r.report === "refdomains" ? "linking sites" : "links"} from ${SOURCE_LABEL[source]} for ${competitor} (${spent}${of}).${r.stopped ? ` Stopped early: ${r.stopped}.` : ""}` });
         onPulled();
@@ -168,7 +171,10 @@ function PullPanel({ projectId, competitors, onPulled }: { projectId: string; co
       const s = said("The pull failed. Try again in a minute.", e);
       if (alive.current) setNote({ ok: false, text: s.text, detail: s.detail });
     } finally {
-      if (alive.current) setBusy(false);
+      if (alive.current) {
+        setBusy(false);
+        setProgress(null);
+      }
     }
   }
 
@@ -190,7 +196,7 @@ function PullPanel({ projectId, competitors, onPulled }: { projectId: string; co
           <Select size="sm" value={source} onChange={(e) => setSource(e.target.value as PullSource)}>
             {(Object.keys(SOURCE_LABEL) as PullSource[]).map((s) => (
               <option key={s} value={s} disabled={sources ? !sources[s] : false}>
-                {SOURCE_LABEL[s]}
+                {SOURCE_LABEL[s]} ({SOURCE_PRICE[s]})
                 {sources && !sources[s] ? " (no key yet: Imports → API connections)" : ""}
               </option>
             ))}
@@ -218,6 +224,7 @@ function PullPanel({ projectId, competitors, onPulled }: { projectId: string; co
         )}
         {unavailable && <span className="text-xs text-muted-foreground">There is no key for {SOURCE_LABEL[source]} yet. Add it in Imports → API connections.</span>}
       </div>
+      {busy && progress && <p className="text-xs text-muted-foreground">{progress}</p>}
       {note && (
         <Note tone={note.ok ? "good" : "bad"}>
           <span title={note.detail}>{note.text}</span>
@@ -273,7 +280,7 @@ function AutoPulls({ project }: { project: Project }) {
               <Select size="sm" value={draft.source} onChange={(e) => setDraft((d) => ({ ...d, source: e.target.value as CompetitorPullSchedule["source"] }))}>
                 {(Object.keys(SOURCE_LABEL) as PullSource[]).map((x) => (
                   <option key={x} value={x}>
-                    {SOURCE_LABEL[x]}
+                    {SOURCE_LABEL[x]} ({SOURCE_PRICE[x]})
                   </option>
                 ))}
               </Select>

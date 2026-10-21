@@ -81,8 +81,8 @@ const fetchImpl = async (url, init = {}) => {
 const deps = { store, spend, fetchImpl, env, now: () => Date.parse("2026-10-05T12:00:00Z") };
 
 {
-  assert.deepEqual(pullSources(env), { dataforseo: true, ahrefs: true, semrush: true });
-  assert.deepEqual(pullSources({}), { dataforseo: false, ahrefs: false, semrush: false });
+  assert.deepEqual(pullSources(env), { dataforseo: true, ahrefs: true, semrush: true, mangools: false }, "no Mangools key in this fake environment");
+  assert.deepEqual(pullSources({}), { dataforseo: false, ahrefs: false, semrush: false, mangools: false });
   assert.equal(estimatePull({ source: "dataforseo", limit: 1000 }).dataforseoUsd, 0.06);
   assert.equal(estimatePull({ source: "ahrefs", limit: 5 }).ahrefsUnits, 50, "Ahrefs' 50-unit minimum");
   assert.equal(estimatePull({ source: "semrush", limit: 100 }).semrushUnits, 4000);

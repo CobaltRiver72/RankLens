@@ -313,8 +313,16 @@ async function main() {
   const est = await call("pull_competitor_backlinks", { project: P.id, competitor: "rival.invalid", source: "dataforseo", limit: 1000 });
   assert.equal(est.dryRun, true);
   assert.equal(est.estimate.dataforseoUsd, 0.06);
-  assert.deepEqual(est.keysOnServer, { dataforseo: false, ahrefs: false, semrush: false });
+  assert.deepEqual(est.keysOnServer, { dataforseo: false, ahrefs: false, semrush: false, mangools: false });
   await call("pull_competitor_backlinks", { project: P.id, competitor: "rival.invalid", source: "dataforseo", confirm: true }, { expectError: true });
+  // Mangools: rows from the plan's monthly Backlink rows, never dollars; no key here, so a real pull is refused (and no job starts).
+  const mg = await call("pull_competitor_backlinks", { project: P.id, competitor: "rival.invalid", source: "mangools", limit: 1000 });
+  assert.equal(mg.dryRun, true);
+  assert.equal(mg.estimate.mangoolsRows, 1000);
+  assert.equal(mg.estimate.requests, 2);
+  assert.ok(!("dataforseoUsd" in mg.estimate) && !mg.estimate.label.includes("$"), "no dollars");
+  await call("pull_competitor_backlinks", { project: P.id, competitor: "rival.invalid", source: "mangools", confirm: true }, { expectError: true });
+  await call("pull_competitor_backlinks", { project: P.id, competitor: "rival.invalid", source: "mangools", jobId: "pj_unknown" }, { expectError: true });
   log("  ok: pull_competitor_backlinks — estimate first, refused without a key on the server");
   log("  ok: competitor backlinks — chunked upload, commit, competitor_backlinks, link_gap, anchor_compare, newest import current, the client's own links untouched");
 

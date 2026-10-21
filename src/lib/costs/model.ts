@@ -80,6 +80,8 @@ export interface DailyRow {
   aiUsd: number;
   ahrefsUnits: number;
   semrushUnits: number;
+  /** Mangools Backlink rows used that day (no dollars: the plan's monthly pool). Absent on rows from before it was counted. */
+  mangoolsRows?: number;
 }
 
 /** A client the costs are split across. */

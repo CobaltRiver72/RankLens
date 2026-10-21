@@ -1922,13 +1922,13 @@ Switch a client's Google Maps checks (the map pack's top 10 businesses per keywo
 
 ### `set_competitor_pulls`
 
-Switch a client's monthly re-pull of competitor backlinks on or off: once a month the server pulls every competitor chosen on the client's active tracked keywords from the chosen API (dataforseo / ahrefs / semrush), up to `limit` rows each, inside the daily spend limit. Switching on SPENDS: without confirm: true it only returns the competitors and the most a month can cost. Off needs no confirm but stops the pulls at once: preview it with dryRun: true. Agree either with the user first.
+Switch a client's monthly re-pull of competitor backlinks on or off: once a month the server pulls every competitor chosen on the client's active tracked keywords from the chosen API (dataforseo / ahrefs / semrush / mangools), up to `limit` rows each, inside the daily spend limit. Mangools has no dollars: it draws on the plan's monthly Backlink rows (500 a request) and the cost shown is those rows. Switching on SPENDS: without confirm: true it only returns the competitors and the most a month can cost. Off needs no confirm but stops the pulls at once: preview it with dryRun: true. Agree either with the user first.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `cadence` | `off` \| `monthly` | yes |  |
-| `source` | `dataforseo` \| `ahrefs` \| `semrush` |  | Default dataforseo. |
+| `source` | `dataforseo` \| `ahrefs` \| `semrush` \| `mangools` |  | Default dataforseo. mangools draws on the plan's monthly Backlink rows (no dollar cost). |
 | `limit` | integer |  | Rows per competitor per pull (default 1000). |
 | `perDomain` | boolean |  |  |
 | `confirm` | boolean |  |  |
@@ -2312,16 +2312,17 @@ Read-only, nothing is pulled or spent. For one tracked keyword (`keyword`): the 
 
 ### `pull_competitor_backlinks`
 
-Fetch one competitor's backlinks into RankLens from DataForSEO, Ahrefs or Semrush (up to 20,000 rows, paged), stored apart from the client's own links and used by competitor_backlinks, link_gap and anchor_compare. SPENDS: without confirm: true it returns only the estimate (DataForSEO about $0.024 + $0.000036 a row; Ahrefs units per row, at least 50; Semrush 40 units a line) and which APIs this server has keys for. perDomain: one link per referring domain (DataForSEO/Ahrefs) or Semrush's referring-domains report — a wider, cheaper view. Every pull goes through the server's daily spend ceiling. Agree the pull with the user first.
+Fetch one competitor's backlinks into RankLens from DataForSEO, Ahrefs, Semrush or Mangools (up to 20,000 rows, paged), stored apart from the client's own links and used by competitor_backlinks, link_gap and anchor_compare. SPENDS: without confirm: true it returns only the estimate (DataForSEO about $0.024 + $0.000036 a row; Ahrefs units per row, at least 50; Semrush 40 units a line; Mangools no dollars: rows from the plan's monthly Backlink rows, 500 a request, with how many are left this month) and which APIs this server has keys for. perDomain: one link per referring domain (DataForSEO/Ahrefs/Mangools) or Semrush's referring-domains report — a wider, cheaper view. Every pull goes through the server's daily spend ceiling. Agree the pull with the user first. Mangools is slow by design (one request every 11 seconds, about 15 seconds for 1,000 rows) so it runs in the background on the server: this call waits up to about 50 seconds and returns the finished result, or `running: true` with a `jobId` — call again with `jobId` (no confirm needed) to read its progress and result.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string | yes |  |
 | `competitor` | string | yes | The competitor's domain, e.g. naplesautoarmour.com |
-| `source` | `dataforseo` \| `ahrefs` \| `semrush` | yes |  |
+| `source` | `dataforseo` \| `ahrefs` \| `semrush` \| `mangools` | yes |  |
 | `perDomain` | boolean |  |  |
-| `limit` | integer |  | Rows to fetch (default 1000, up to 20,000: DataForSEO pages 1,000 a request, Ahrefs pages past its per-request plan cap by date; Semrush is 40 units a row, so fewer is cheaper). |
+| `limit` | integer |  | Rows to fetch (default 1000, up to 20,000: DataForSEO pages 1,000 a request, Ahrefs pages past its per-request plan cap by date; Semrush is 40 units a row, so fewer is cheaper; Mangools pages 500 a request and draws those rows from the plan's monthly Backlink rows). |
 | `confirm` | boolean |  | Must be true to actually pull (it spends). |
+| `jobId` | string |  | A Mangools pull's jobId from an earlier call that said `running`: reads its progress and, when finished, its result. Spends nothing. |
 
 ### `competitor_backlinks`
 
