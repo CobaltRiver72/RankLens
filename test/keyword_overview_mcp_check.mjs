@@ -37,6 +37,9 @@ const srv = await startThrowawayServer({
       rows.queryPage.push({ day: d, keys: [KW, `${SITE}/ceramic-coating/`], clicks, impressions, position });
       rows.page.push({ day: d, keys: [`${SITE}/ceramic-coating/`], clicks, impressions, position });
       rows.total.push({ day: d, keys: [], clicks: 12, impressions: 150, position: 5 });
+      // A short keyword with 60 longer ones above it by clicks (the search is a substring match ordered by clicks).
+      rows.query.push({ day: d, keys: ["ceramic"], clicks: 1, impressions: 10, position: 12 });
+      for (let v = 0; v < 60; v++) rows.query.push({ day: d, keys: [`ceramic variant ${v}`], clicks: 3, impressions: 30, position: 8 });
     }
     o.store.replaceDays("sc-domain:kw-test.invalid", Math.min(END - 60, HISTORY_FROM), END, rows, () => true);
     o.store.setTracked("sc-domain:kw-test.invalid", true);
@@ -90,6 +93,11 @@ try {
   const sync = await srv.app("POST", "/api/companion/v1/clients/sync", { clients: [{ clientId: "kw-test", projectId: P.id, name: P.name, domain: "kw-test.invalid", gscProperty: P.gscProperty }] });
   assert.equal(sync.status, 200, JSON.stringify(sync.body));
   await connectMcp();
+
+  log("\n0. a short keyword with many longer ones above it");
+  const short = await call("keyword_overview", { project: P.id, keyword: "ceramic" });
+  assert.equal(short.searchConsole.period.impressions, 280, "its own row is found past the first 50 longer keywords: 28 × 10");
+  assert.equal(short.searchConsole.period.clicks, 28);
 
   log("\n1. a tracked keyword on both devices");
   const o = await call("keyword_overview", { project: P.id, keyword: "Ceramic  Coating NAPLES" });

@@ -81,7 +81,7 @@ function Page({ project, query, tracked }: { project: Project; query: string; tr
       maps: m?.read ? { position: m.read.position, depth: m.read.depth } : null,
       searchConsole: sc.cur ? { position: sc.cur.position, impressions: sc.cur.impressions, periodLabel: period?.label ?? "in this period" } : null,
       ai: row && !row.brand && row.named.of ? { named: row.named.hits, of: row.named.of } : null,
-      pending: { google: waiting(reads.checks), maps: waiting(reads.maps), ai: waiting(reads.ai) },
+      pending: { google: waiting(reads.checks), maps: waiting(reads.maps), ai: waiting(reads.ai), searchConsole: !sc.activeSnapshotId ? "none" : sc.cur === undefined ? "loading" : undefined },
     };
     return summaryParts(input);
   }, [project, query, tracked, reads.checks.data, reads.maps.data, reads.ai.data, reads.checks.loading, reads.maps.loading, reads.ai.loading, reads.checks.error, reads.maps.error, reads.ai.error, sc.cur, period]);

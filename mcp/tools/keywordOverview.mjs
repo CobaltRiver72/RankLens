@@ -68,8 +68,9 @@ async function part(name, fn, errors) {
 }
 
 /** Search Console over one period for the keyword: the numbers the page's four cards show (the keyword's own row for the days), and its pages. */
+// The search is a substring match ordered by clicks: a short keyword has many longer ones above it, so the page of rows must not be cut at 50.
 async function scPeriod(client, key, start, end) {
-  const [{ rows }, qp] = await Promise.all([gsc.queries(client, start, end, { search: key, limit: 50 }), gsc.queryPages(client, start, end, { query: key }).catch(() => ({ rows: [] }))]);
+  const [{ rows }, qp] = await Promise.all([gsc.queries(client, start, end, { search: key, limit: 500000 }), gsc.queryPages(client, start, end, { query: key }).catch(() => ({ rows: [] }))]);
   const row = (rows ?? []).find((r) => r.query === key) ?? null;
   return {
     start,

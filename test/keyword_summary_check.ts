@@ -35,4 +35,8 @@ assert.equal(waiting[3], "AI: reading…", "a read still on its way is not 'not 
 assert.equal(summaryParts({ ...none, pending: { ai: "failed" } })[3], "AI: could not be read");
 assert.equal(summaryParts({ ...full, pending: { ai: "loading" } })[4], "named by 2 of 4 AI tools", "an answer already in wins over a pending flag");
 ok("a part still reading, or that failed, says so instead of 'not read yet'");
+assert.equal(summaryParts({ ...none, pending: { searchConsole: "loading" } })[2], "Search Console: reading…");
+assert.equal(summaryParts({ ...none, pending: { searchConsole: "none" } })[2], "Search Console: no period selected", "no period picked is not 'nothing in this period'");
+assert.equal(summaryParts({ ...none, pending: {} })[2], "Search Console: nothing in this period");
+ok("Search Console still reading, or no period selected, says so");
 console.log("keyword summary checks passed");

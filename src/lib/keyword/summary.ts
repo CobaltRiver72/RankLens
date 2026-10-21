@@ -24,7 +24,7 @@ export interface SummaryInput {
   /** AI tools that named the client, of the tools that answered; null = no AI answer read. */
   ai: { named: number; of: number } | null;
   /** A part whose read has not answered yet (or failed) says so, instead of "not read yet", which would claim nothing is stored. */
-  pending?: Partial<Record<"google" | "maps" | "ai", "loading" | "failed">>;
+  pending?: Partial<Record<"google" | "maps" | "ai" | "searchConsole", "loading" | "failed" | "none">>;
 }
 
 const DEV_WORD = { desktop: "computer", mobile: "phone" } as const;
@@ -37,7 +37,10 @@ export function summaryParts(i: SummaryInput): string[] {
   const out: string[] = [];
   const devs = i.devices.length ? i.devices : (["desktop"] as const);
   const g = devs.map((d) => ({ d, r: i.google[d] }));
-  const wait = (part: "google" | "maps" | "ai", name: string) => (i.pending?.[part] === "failed" ? `${name}: could not be read` : i.pending?.[part] === "loading" ? `${name}: reading…` : null);
+  const wait = (part: "google" | "maps" | "ai" | "searchConsole", name: string) => {
+    const w = i.pending?.[part];
+    return w === "failed" ? `${name}: could not be read` : w === "loading" ? `${name}: reading…` : w === "none" ? `${name}: no period selected` : null;
+  };
   if (g.every((x) => !x.r) && wait("google", "Google")) out.push(wait("google", "Google")!);
   else if (g.every((x) => !x.r)) out.push("Google: not checked yet");
   else if (devs.length === 1) out.push(`Google ${g[0].r ? placeText(g[0].r) : "not checked"}${g[0].d === "mobile" ? " on phone" : ""}`);
@@ -46,7 +49,7 @@ export function summaryParts(i: SummaryInput): string[] {
   if (i.searchConsole && i.searchConsole.impressions > 0) {
     out.push(`Search Console ${i.searchConsole.position != null ? i.searchConsole.position.toFixed(1) : "—"}`);
     out.push(`${num(i.searchConsole.impressions)} impression${i.searchConsole.impressions === 1 ? "" : "s"} ${i.searchConsole.periodLabel}`);
-  } else out.push("Search Console: nothing in this period");
+  } else out.push(wait("searchConsole", "Search Console") ?? "Search Console: nothing in this period");
   out.push(i.ai && i.ai.of > 0 ? `named by ${i.ai.named} of ${i.ai.of} AI tool${i.ai.of === 1 ? "" : "s"}` : wait("ai", "AI") ?? "AI: not read yet");
   return out;
 }
