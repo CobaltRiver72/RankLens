@@ -231,3 +231,8 @@ export function createGa4ApiChannels(ctx) {
 
   return { handle };
 }
+
+/** The module-level stub of the foundation (GA-1's test asks it): answers nothing. The routes are in createGa4ApiChannels(ctx).handle. */
+export async function handle(_req, _res, _url) {
+  return false;
+}
