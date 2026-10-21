@@ -19,6 +19,8 @@ import { useLiveGsc } from "@/lib/gsc/live";
 import { useProjectSnapshots } from "@/lib/useData";
 import { summaryParts, type SummaryInput } from "@/lib/keyword/summary";
 import { useAppState } from "@/store/appState";
+import { useMediaQuery } from "@/lib/useMediaQuery";
+import { SectionBar } from "./SectionBar";
 import { AiPart } from "./AiPart";
 import { CompetitorsPart } from "./CompetitorsPart";
 import { googleNow, mapsNow } from "./derive";
@@ -70,6 +72,7 @@ function Page({ project, query, tracked }: { project: Project; query: string; tr
   const sc = useKeywordSc(project.id, query);
   const scSeries = useScSeries(client, query, period);
 
+  const sideBySide = useMediaQuery("(min-width: 1280px)");
   const service = React.useMemo(() => keywordServiceOf({ query, location: tracked?.location, tags: tracked?.tags }, services ?? []), [query, tracked, services]);
   const summary = React.useMemo(() => {
     const g = googleNow(project, query, tracked, reads.checks.data);
@@ -89,10 +92,14 @@ function Page({ project, query, tracked }: { project: Project; query: string; tr
   return (
     <ScrollView>
       <Header project={project} query={query} tracked={tracked} service={service} summary={summary} />
+      <SectionBar />
       <PositionOverTime project={project} query={query} reads={reads} sc={scSeries} period={period} />
       <SearchConsolePart sc={sc} period={period} />
-      <GoogleNowPart project={project} query={query} tracked={tracked} reads={reads} />
-      <MapsPart project={project} query={query} tracked={tracked} reads={reads} />
+      {/* From 1280 px Google and Maps sit side by side (each with its devices stacked); below, one under the other with the devices side by side. */}
+      <div className="grid items-start gap-6 xl:grid-cols-2">
+        <GoogleNowPart project={project} query={query} tracked={tracked} reads={reads} narrow={sideBySide} />
+        <MapsPart project={project} query={query} tracked={tracked} reads={reads} narrow={sideBySide} />
+      </div>
       <GridPart project={project} query={query} reads={reads} />
       <AiPart project={project} query={query} reads={reads} />
       <CompetitorsPart project={project} query={query} tracked={tracked} reads={reads} />

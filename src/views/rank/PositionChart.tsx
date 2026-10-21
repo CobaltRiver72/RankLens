@@ -65,6 +65,8 @@ const DEVS: readonly Dev[] = ["desktop", "mobile"];
 const DEV_STROKE: Record<Dev, string> = { desktop: "stroke-info", mobile: "stroke-good" };
 const DEV_FILL: Record<Dev, string> = { desktop: "fill-info", mobile: "fill-good" };
 const DEV_BG: Record<Dev, string> = { desktop: "bg-info", mobile: "bg-good" };
+/** The numbers a long rank axis is marked at. */
+const RUNG_STEPS = [10, 20, 50, 100];
 const SERIES = ["sc", "desktop", "mobile", "maps"] as const;
 
 interface Target {
@@ -215,12 +217,14 @@ export function PositionChart({
 
   const maxPos = all.length ? Math.max(...all.map((q) => q.position)) : 10;
   const minPos = all.length ? Math.min(...all.map((q) => q.position)) : 1;
-  // Whole-number rungs from the best position seen to the worst, never fewer than 4 apart so the lines don't flatten.
+  // Whole-number rungs from the best position seen to the worst, never fewer than 4 apart so the lines don't flatten. A long axis snaps to the
+  // numbers people read (1, 10, 20, 50, 100), not whatever the data's worst happened to be (1, 38, 74).
   const top = Math.max(1, Math.floor(minPos));
-  const bottom = Math.max(top + 4, Math.ceil(maxPos));
+  const worst = Math.max(top + 4, Math.ceil(maxPos));
+  const bottom = worst <= 12 ? worst : (RUNG_STEPS.find((v) => v >= worst) ?? worst);
+  const rungs = bottom <= 12 ? [top, Math.round(top + (bottom - top) / 2), bottom] : [top, ...RUNG_STEPS.filter((v) => v > top + (bottom - top) / 12 && v <= bottom)];
   const y = (pos: number) => PAD.t + ((pos - top) / (bottom - top)) * (H - PAD.t - PAD.b);
   const line = (pts: readonly { at: number; position: number }[]) => pts.map((q) => `${x(q.at).toFixed(1)},${y(q.position).toFixed(1)}`).join(" ");
-  const rungs = [top, Math.round(top + (bottom - top) / 2), bottom];
 
   const act = p.active != null ? targets[p.active] : null;
   if (act) lastDay.current = act.day;
@@ -311,15 +315,19 @@ export function PositionChart({
             <ChartTooltipBox title={dateWords(act.day)} rows={rows} footer={canOpen ? "Click, Enter or tap again to open the check" : undefined} />
           </FloatingTooltip>
         )}
-        <figcaption>
-          {legend}
-          {keyword && projectId && (
-            <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-              {chartNotes.notes.length > 0 && <span>{chartNotes.notes.length} note{chartNotes.notes.length === 1 ? "" : "s"} on this chart: hover a dot for the words, click it for what changed after.</span>}
-              <Button size="xs" variant="outline" onClick={() => chartNotes.log(lastDay.current ?? undefined)} title="Log what was done on a day: the day last under the pointer, else today">
+        <figcaption className="space-y-1.5">
+          <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+            <div className="min-w-0 flex-1">{legend}</div>
+            {keyword && projectId && (
+              <Button size="xs" variant="outline" className="shrink-0" onClick={() => chartNotes.log(lastDay.current ?? undefined)} title="Log what was done on a day: the day last under the pointer, else today">
                 Log what we did{lastDay.current ? ` on ${fmtDate(lastDay.current).replace(/,? \d{4}$/, "")}` : ""}
               </Button>
-            </div>
+            )}
+          </div>
+          {keyword && projectId && chartNotes.notes.length > 0 && (
+            <p className="text-xs text-muted-foreground">
+              {chartNotes.notes.length} note{chartNotes.notes.length === 1 ? "" : "s"} on this chart: hover a dot for the words, click it for what changed after.
+            </p>
           )}
           {chartNotes.ui}
         </figcaption>

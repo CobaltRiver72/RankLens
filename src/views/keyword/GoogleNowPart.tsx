@@ -2,13 +2,10 @@
 // move since the check before, the URL that ranks, the top 10 ("Show all"), the 3-pack and ads, and when it was checked. Reads what is stored;
 // "Check now" is a link to SERP Explorer, which shows the price and asks twice.
 
-import { Globe } from "lucide-react";
 import type { Project, TrackedKeyword } from "@/lib/db";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { Chip } from "@/components/ui/chip";
 import { MoveMark } from "@/components/ui/move";
-import { EmptyState } from "@/components/EmptyState";
 import { projectDomain, normalizeDomain } from "@/lib/projectDomain";
 import { topDomains } from "@/lib/rank/competitors";
 import { fmtAgo, fmtDateTime } from "@/lib/ui/format";
@@ -19,12 +16,12 @@ import { GoogleResults } from "./GoogleResults";
 import { Part } from "./Part";
 import type { KeywordReads } from "./useKeywordReads";
 
-function DeviceCard({ g, own }: { g: GoogleNow; own: string | null }) {
+function DeviceBlock({ g, own }: { g: GoogleNow; own: string | null }) {
   const c = g.check!;
   const moved = g.position != null && g.previous != null ? g.previous - g.position : null;
   const ownUrl = own ? topDomains(c.items, 100).find((t) => t.domain === normalizeDomain(own))?.url : undefined;
   return (
-    <Card className="min-w-0 space-y-3 p-4">
+    <div className="min-w-0 space-y-3">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
         <h3 className="text-sm font-semibold">{DEVICE_NAME[g.device]}</h3>
         <span className="text-xs text-muted-foreground" title={fmtDateTime(c.checkedAt)}>
@@ -49,12 +46,12 @@ function DeviceCard({ g, own }: { g: GoogleNow; own: string | null }) {
         </p>
       )}
       {g.lsa.shown && <p className="text-xs text-muted-foreground">{g.lsa.text}</p>}
-      <GoogleResults check={c} own={own} heading={(n, all, showingAll) => (showingAll ? `All ${all} results` : `Google's top ${n}`)} />
-    </Card>
+      <GoogleResults check={c} own={own} initial={5} heading={(n, all, showingAll) => (showingAll ? `All ${all} results` : `Google's top ${n}`)} />
+    </div>
   );
 }
 
-export function GoogleNowPart({ project, query, tracked, reads }: { project: Project; query: string; tracked: TrackedKeyword | null; reads: KeywordReads }) {
+export function GoogleNowPart({ project, query, tracked, reads, narrow }: { project: Project; query: string; tracked: TrackedKeyword | null; reads: KeywordReads; narrow: boolean }) {
   const { setView } = useAppState();
   const own = projectDomain(project) ?? null;
   const devs = googleNow(project, query, tracked, reads.checks.data);
@@ -65,21 +62,27 @@ export function GoogleNowPart({ project, query, tracked, reads }: { project: Pro
     </Button>
   );
   return (
-    <Part id="google" title="Google results now" description="The latest stored check on each device." what="the stored Google checks" reads={[reads.checks]} actions={checkNow}>
-      {have.length === 0 ? (
-        <EmptyState compact icon={Globe} title="Not checked on Google yet" description={tracked ? "Switch the schedule on in SERP Tracker → Tracking setup, or check it in SERP Explorer." : "This keyword is not tracked, so no Google check is made for it. Track it above, or check it once in SERP Explorer."} />
-      ) : (
-        <div className="grid gap-3 xl:grid-cols-2">
-          {have.map((g) => (
-            <DeviceCard key={g.device} g={g} own={own} />
-          ))}
-          {devs.filter((d) => !d.check && d.checked).map((g) => (
-            <Card key={g.device} className="p-4 text-sm text-muted-foreground">
-              {DEVICE_NAME[g.device]}: this keyword is set to be checked on a {DEVICE_NAME[g.device].toLowerCase()}, but no check is stored yet.
-            </Card>
-          ))}
-        </div>
-      )}
+    <Part
+      id="google"
+      title="Google results now"
+      description="The latest stored check on each device."
+      what="the stored Google checks"
+      reads={[reads.checks]}
+      actions={checkNow}
+      empty={have.length === 0 ? { text: tracked ? "Not checked on Google yet: switch the schedule on in SERP Tracker → Tracking setup." : "Not tracked, so no Google check is made for it.", action: checkNow } : null}
+    >
+      <div className={narrow ? "space-y-4" : "grid gap-6 md:grid-cols-2"}>
+        {have.map((g, i) => (
+          <div key={g.device} className={narrow && i > 0 ? "border-t pt-4" : !narrow && i > 0 ? "min-w-0 md:border-l md:pl-6" : "min-w-0"}>
+            <DeviceBlock g={g} own={own} />
+          </div>
+        ))}
+      </div>
+      {devs.filter((d) => !d.check && d.checked).map((g) => (
+        <p key={g.device} className="text-sm text-muted-foreground">
+          {DEVICE_NAME[g.device]}: this keyword is set to be checked on a {DEVICE_NAME[g.device].toLowerCase()}, but no check is stored yet.
+        </p>
+      ))}
     </Part>
   );
 }
