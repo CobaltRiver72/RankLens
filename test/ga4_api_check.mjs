@@ -295,6 +295,9 @@ const RANGE = "start=2026-01-01&end=2026-04-14";
   assert.equal(await stubs.handle({}, {}, new URL("http://x/api/ga4/screens/x")), false);
   assert.equal(await chans.handle({}, {}, new URL("http://x/api/ga4/health")), false);
   assert.equal(typeof api.ctx.read, "function");
+  assert.equal(await api.ctx.profileWebsite({ id: "p-precision" }), null, "no profile source: null");
+  const withProfile = createGa4Api({ store, google, googleStatus, readProjects: async () => projects, sendJson, profileWebsite: async (p) => (p.id === "p-precision" ? "https://precisionx.com/?utm_source=GBP" : null) });
+  assert.equal(await withProfile.ctx.profileWebsite({ id: "p-precision" }), "https://precisionx.com/?utm_source=GBP");
 }
 
 server.close();

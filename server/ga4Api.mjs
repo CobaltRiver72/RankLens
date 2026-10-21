@@ -54,9 +54,10 @@ const CHANNEL_SET = new Set([...CHANNELS, "all"]);
  *   sendJson: (res: any, code: number, obj: any) => void,
  *   now?: () => number,
  *   writer?: any, reader?: any, backupDir?: string,
+ *   profileWebsite?: (project: object) => string | null | Promise<string | null>,
  * }} deps
  */
-export function createGa4Api({ store, read = null, ingest = null, google = null, googleStatus = () => ({ connected: false, analytics: { granted: false } }), readProjects, unavailableReason = "the Analytics store is starting", sendJson, now = Date.now, writer = null, reader = null }) {
+export function createGa4Api({ store, read = null, ingest = null, google = null, googleStatus = () => ({ connected: false, analytics: { granted: false } }), readProjects, unavailableReason = "the Analytics store is starting", sendJson, now = Date.now, writer = null, reader = null, profileWebsite = null }) {
   const rd = read ?? (store ? async (fn, ...a) => store[fn](...a) : null);
   const alerts = store ? createGa4Alerts({ read: rd, listClients: async () => (await connected()).map((p) => ({ client: p.id, name: p.name, propertyId: p.ga4.propertyId, project: p })), analyticsGranted: () => !!googleStatus().analytics?.granted, now }) : null;
 
@@ -242,6 +243,8 @@ export function createGa4Api({ store, read = null, ingest = null, google = null,
     sendJson,
     readJsonBody,
     now,
+    /** The client's own Business Profile website link (from the newest stored profile snapshot), or null: for the "profile link tagged" check. */
+    profileWebsite: async (project) => (profileWebsite ? profileWebsite(project) : null),
   };
   const screens = createGa4ApiScreens(ctx);
   const channelsApi = createGa4ApiChannels(ctx);

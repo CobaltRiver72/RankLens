@@ -1837,7 +1837,15 @@ async function openGa4() {
         .map((p) => ({ client: p.id, name: p.name, propertyId: String(p.ga4.propertyId), hosts: p.ga4.hosts ?? [], leadEvents: Array.isArray(p.ga4.leadEvents) ? p.ga4.leadEvents : null })),
     canSync,
   });
-  ga4Api = createGa4Api({ store, read: reader ? reader.read : null, ingest, google, googleStatus, readProjects, sendJson: json, writer, reader });
+  // The client's own Business Profile website link, from the newest stored profile snapshot in the market store (null while it is starting or has none).
+  const profileWebsite = async (project) => {
+    if (!marketStoreRef) return null;
+    const { projectDomain, normalizeDomain } = await import("../src/lib/projectDomain.ts");
+    const profiles = marketStoreRef.latestProfiles(project.id);
+    const own = (project.homePoint?.cid && profiles[project.homePoint.cid]) || Object.values(profiles).find((x) => x.profile?.website && normalizeDomain(x.profile.website) === projectDomain(project));
+    return own?.profile?.website ?? null;
+  };
+  ga4Api = createGa4Api({ store, read: reader ? reader.read : null, ingest, google, googleStatus, readProjects, sendJson: json, writer, reader, profileWebsite });
   console.log(`[ranklens] GA4 store  ${store.file} (${Math.round(store.sizeBytes() / 1e6)} MB, reads ${reader?.status().running ? "on a worker thread" : "on the main thread"}, writes ${writer?.status().running ? "on a worker thread" : "on the main thread"})`);
   if (process.env.RANKLENS_GA4_INGEST !== "0") ingest.start();
 
