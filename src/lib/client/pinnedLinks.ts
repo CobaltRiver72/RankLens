@@ -104,7 +104,8 @@ export function editLink(links: readonly PinnedLink[] | undefined, id: string, p
   const cur = (links ?? []).find((l) => l.id === id);
   if (!cur) throw new Error("That link isn't on this client.");
   const next = { name: patch.name ?? cur.name, url: patch.url ?? cur.url, kind: patch.kind ?? cur.kind, note: patch.note ?? cur.note };
-  const problem = cur.archivedAt ? null : problemWith(next, links, id);
+  // An unpinned link is not held to the duplicate and cap rules (it is not on the row), but its name and note still are.
+  const problem = problemWith(next, cur.archivedAt ? [] : links, id);
   if (problem) throw new Error(problem);
   const url = cleanUrl(next.url);
   if (!url) throw new Error("That isn't a web address.");

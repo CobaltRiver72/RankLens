@@ -108,15 +108,19 @@ export function linkGap(domains: readonly CompetitorDomain[], ours: ReadonlySet<
   return domains.filter((d) => d.competitors.length >= min && !ours.has(d.domain) && !ours.has(d.domain.replace(/^www\./, "")));
 }
 
-// --- Phase 3: pulling from DataForSEO / Ahrefs / Semrush (server/backlinkPull.mjs) ----------------
+// --- Phase 3: pulling from DataForSEO / Ahrefs / Semrush / Mangools (server/backlinkPull.mjs) ----------------
 
-export type PullSource = "dataforseo" | "ahrefs" | "semrush";
+export type PullSource = "dataforseo" | "ahrefs" | "semrush" | "mangools";
 export interface PullEstimate {
   rows: number;
   label: string;
   dataforseoUsd?: number;
   ahrefsUnits?: number;
   semrushUnits?: number;
+  /** Mangools: the Backlink rows a pull can use (pages of 500), and what the plan has left this month when it could be read. No dollars. */
+  mangoolsRows?: number;
+  rowsLeft?: number | null;
+  enough?: boolean;
 }
 export interface PullResult {
   ok: boolean;
@@ -129,7 +133,7 @@ export interface PullResult {
   report?: string;
   stopped?: string;
   message?: string;
-  spent?: { dataforseoUsd?: number | null; ahrefsUnits?: number | null; semrushUnits?: number | null };
+  spent?: { dataforseoUsd?: number | null; ahrefsUnits?: number | null; semrushUnits?: number | null; mangoolsRows?: number | null };
 }
 
 export const pullSources = () => get<{ sources: Record<PullSource, boolean> }>("sources").then((b) => b.sources);
@@ -145,5 +149,31 @@ async function pull(projectId: string, competitor: string, source: PullSource, p
 
 /** What a pull would cost. Calls nothing at the provider and spends nothing. */
 export const pullEstimate = (projectId: string, competitor: string, source: PullSource, perDomain: boolean, limit: number) => pull(projectId, competitor, source, perDomain, limit, false).then((b) => b.estimate as PullEstimate);
-/** Pull now. SPENDS (inside the server's daily ceiling). */
-export const pullNow = (projectId: string, competitor: string, source: PullSource, perDomain: boolean, limit: number) => pull(projectId, competitor, source, perDomain, limit, true);
+/** Progress of a background pull (Mangools): pages read of the most expected, and the links so far. */
+export interface PullProgress {
+  pages: number;
+  expectedPages: number;
+  rows: number;
+}
+const POLL_MS = 3000;
+/** The longest a page waits on one background pull: 40 pages at 11 seconds is under 8 minutes. */
+const POLL_GIVE_UP_MS = 30 * 60_000;
+
+/**
+ * Pull now. SPENDS (inside the server's daily ceiling). Mangools runs in the background on the server (one request every 11 seconds):
+ * the answer is a job, which is read every few seconds until it has finished, `onProgress` told how far it is. The other sources answer at once.
+ */
+export async function pullNow(projectId: string, competitor: string, source: PullSource, perDomain: boolean, limit: number, onProgress?: (p: PullProgress) => void): Promise<PullResult> {
+  const first = (await pull(projectId, competitor, source, perDomain, limit, true)) as PullResult & { started?: boolean; jobId?: string; job?: PullProgress };
+  if (!first.jobId) return first;
+  const started = Date.now();
+  for (;;) {
+    const res = await fetch(`/api/market/backlinks/pull-status?job=${encodeURIComponent(first.jobId)}`, { cache: "no-store" });
+    const body = (await res.json().catch(() => null)) as { ok?: boolean; message?: string; job?: PullProgress & { state: string }; result?: PullResult } | null;
+    if (!res.ok || !body?.ok || !body.job) throw new Error(body?.message || `Pull: HTTP ${res.status}`);
+    if (body.job.state !== "running") return body.result ?? { ok: false, message: "The pull ended without an answer." };
+    onProgress?.(body.job);
+    if (Date.now() - started > POLL_GIVE_UP_MS) throw new Error("The pull is still running on the server; check Backlinks → Compare in a few minutes.");
+    await new Promise((r) => setTimeout(r, POLL_MS));
+  }
+}

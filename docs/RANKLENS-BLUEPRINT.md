@@ -1677,11 +1677,18 @@ follow-up work.
 - Tables with Export. Opening an anchor shows each link using it with the sentence around it, and **Open in All Links**.
 
 *Compare tab*
-- **Pull from an API**: competitor, API (DataForSEO, Ahrefs, Semrush; greyed without a key), **up to N rows**, **one per
-  referring domain**, then **Estimate** and **Yes, pull ($X)**. (paid: DataForSEO ~$0.024 + $0.000036 a row; Ahrefs and Semrush
-  units, asks first)
-- **Keep competitors fresh**: Off / Monthly, API, rows each, one per referring domain; **Save** asks **Yes, $X** when switching
-  on. (paid: up to ~$1.40 a client a month, asks first)
+- **Pull from an API**: competitor, API (DataForSEO, Ahrefs, Semrush, Mangools; each shows its price in the list; greyed without a
+  key), **up to N rows**, **one per referring domain**, then **See the price** and **Yes, pull (cost)**. (paid: DataForSEO ~$0.024 +
+  $0.000036 a row; Ahrefs and Semrush units, asks first.) **Mangools has no dollars**: the price reads "up to 1,000 backlink rows of
+  the Mangools plan (2 requests …); 1,198,500 rows left this month, resets in N days", and a pull that could use more rows than are
+  left is refused before any link is asked for. Pages are 500 links, one request at a time with 11 seconds between them, so it runs
+  **in the background on the server**: the page shows "page 3 of up to 10, 1,500 links so far" and the result lands in Compare like any
+  other pull (stored and labelled as a Mangools import; Trust Flow / Citation Flow are not kept, there is no DR from Mangools).
+  A daily ceiling of `MAX_MANGOOLS_ROWS_PER_DAY` (default 50,000 rows) stops a pull between pages and keeps what it read. Needs the
+  Mangools API token in Imports → API connections.
+- **Keep competitors fresh**: Off / Monthly, API (the same four, each with its price), rows each, one per referring domain;
+  **Save** asks **Yes, $X** when switching on (Mangools: asks with "up to N Mangools backlink rows a month (no dollars)").
+  (paid: up to ~$1.40 a client a month on DataForSEO, asks first)
 - **You vs your competitors**: referring domains, links, dofollow, pages with links, weight (an estimate), anchor mix per site.
   **Hide spam** checkbox and **Refresh**.
 - Injected-spam warning: sites sending links to pages the client doesn't have, with **Mark all N as spam** (asks; applies to
@@ -2479,13 +2486,16 @@ keys, integration tokens and backups.
   - **Whose links**: this client, a saved competitor, or **Another competitor…** (type the domain).
   - Export files: **Upload files** opens the import dialog (CSV, Excel, ZIP from Ahrefs, Semrush, Mangools, or Search Console's
     Links report for the client; column mapping; a paste-a-list option).
-  - Fetch through an API: pick **DataForSEO / Ahrefs / Semrush** ("no key yet" ones are greyed), **up to N** rows
+  - Fetch through an API: pick **DataForSEO / Ahrefs / Semrush** ("no key yet" ones are greyed; **Mangools** is offered only for a
+    competitor, in the background, in plan backlink rows rather than dollars), **up to N** rows
     (250 to 20,000), **one per referring domain**. **Estimate for (domain)** → **Yes, fetch (cost)** / **Cancel**
     (paid: DataForSEO ~$0.024 + $0.000036 a row; Ahrefs and Semrush in units; asks first). A competitor fetched here is added
     to the client's competitor list.
-- API connections (DataForSEO, Ahrefs, Semrush)
+- API connections (DataForSEO, Ahrefs, Semrush, Mangools)
   - API keys are typed here only, kept on the server only, and never shown again (only the last four characters).
-  - **Add key / Replace key** → fields → **Save and test**. **Test connection** (free). **Remove** (keys saved in the app).
+  - **Add key / Replace key** → fields → **Save and test**. **Test connection** (free). **Remove** (keys saved in the app). Mangools: the
+    token from its API token page; Test connection proves the key and reads "N backlink rows left this month (of 1,200,000), resets in
+    N days" from its limits.
 - Integration tokens (for LinkMap and other apps)
   - **Name**, scope ticks (**read**, **jobs**, **results**), **Make a token**. The token shows once: **Copy**, **Done**.
   - Each token: scopes, made, last used, and **Revoke** (asks first).
@@ -2706,7 +2716,7 @@ cost).
 the same tools. Internal: it never goes in a client's report.
 
 **Where the data comes from.**
-- **Measured** (counted by RankLens, free to read): the daily spend log (DataForSEO dollars, AI runs, Ahrefs and Semrush units), rank
+- **Measured** (counted by RankLens, free to read): the daily spend log (DataForSEO dollars, AI runs, Ahrefs and Semrush units, Mangools backlink rows), rank
   and map checks, grid scans, area pulls, keyword tasks, screenshots, AI answers, LinkMap jobs, and Link Plan links (price plus
   fees). **DataForSEO is the exception from the day the spend ledger began** (see **DataForSEO spend** below): its months hold what
   DataForSEO **charged**, call by call, not a count times the list price. Months before the ledger keep the counted figure, and the
@@ -2725,7 +2735,7 @@ the same tools. Internal: it never goes in a client's report.
   - **The last 12 months**: one bar per month, measured and entered stacked.
   - **By category** and **By vendor** tables (total, measured, entered).
   - **What RankLens measured**: each feature, its vendor, cost and how it was worked out, plus the daily spend log line (Ahrefs and
-    Semrush in units, not dollars).
+    Semrush in units, Mangools in backlink rows, not dollars).
   - **Cost per client**: own costs, share of shared costs, total.
   - **Which clients share the shared costs** (fold-out): a tick per client. Sample projects and "My First Project" are always left
     out.
@@ -3024,7 +3034,7 @@ that is not tracked still opens: Search Console, AI and the grid show what exist
 (Search Console keywords), the stored Google checks per device (SERP Tracker), the map checks and the Local Finder, the Map grid scans, AI Visibility's keyword
 board, the competitor lists and the note layer. One read per part; the parts load in parallel and each has its own loading, empty and error state.
 
-**On the page, top to bottom.**
+**On the page, top to bottom.** Under the header a sticky **section bar** jumps to each part (Overview · Search Console · Google · Maps · Map grid · AI · Competitors · Notes · Settings; it scrolls sideways inside itself on a phone). Every part is one card; a part with nothing to show is one line with its link; long lists (Google's top 5, the pages that show, notes) start short with **Show all**; from 1280 px Google and Maps sit side by side.
 - **Header.** The keyword, its service, where it is checked from, the **Money** and **Tracked** buttons (the same as Client → Services), the target page, and a
   one-line summary: "Google #4 on computer, #11 on phone · Maps #3 · Search Console 34.7 · 120 impressions in the last 28 days · named by 2 of 4 AI tools". A part
   with nothing stored says so in its own words ("not checked on phone"), never a number.
@@ -3038,7 +3048,7 @@ board, the competitor lists and the note layer. One read per part; the parts loa
 - **AI Visibility.** Named in X of Y AI tools, cited or not, the competitors they named, Google's AI Overview; a click on a tool opens its answer. A keyword the AI tools are not asked says how it gets measured.
 - **Competitors.** The chosen competitors' positions in the latest checks and check by check, the picker, **What it takes** and the **Backlink gap**.
 - **Notes and changes.** The notes for the keyword, its page and the site, newest first, each with **What changed after →**, and **Log what we did**.
-- **Settings.** Location and device, checked from, how many results are read, how often, and the note (the same note as on the Game Plan).
+- **Settings.** One card, two groups: **Where it's checked** (location with its one Save, checked from) and **How it's checked** (device, results read with its cost, how often, priority), then the note (the same note as on the Game Plan). Long explanations sit behind the "i".
 
 **For Claude (MCP).**
 | Task | Tool(s) | Read/Write |
@@ -3107,10 +3117,10 @@ out, Save refused, Backup unavailable, or New version.
 **Not in the MCP yet.** None found.
 
 ### API connections and Integration tokens (cards on Imports)
-**What it's for.** The DataForSEO, Ahrefs and Semrush keys the server uses, and the tokens LinkMap uses to reach RankLens.
+**What it's for.** The DataForSEO, Ahrefs, Semrush and Mangools keys the server uses, and the tokens LinkMap uses to reach RankLens.
 
 **On the page.**
-- Per provider: **Test connection** (a free call: balance, plan or units left), **Add key** or **Replace key**, **Save and test**,
+- Per provider: **Test connection** (a free call: balance, plan, units left, or Mangools' backlink rows left this month), **Add key** or **Replace key**, **Save and test**,
   **Remove**. Keys stay on the server; only the last four characters show.
 - Integration tokens: a name and what it may do (read, jobs, results), **Make a token** (copy it once), **Revoke**.
 - Sign-ins: every sign-in and wrong password (result, time, browser, where from), **Sign out every device**.

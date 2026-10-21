@@ -169,4 +169,20 @@ const ok = (m) => console.log(`  ✓ ${++n}. ${m}`);
   assert.equal(r.keywords, 2);
   ok("several keywords read as a group: their clicks are added, their ranks averaged");
 }
+{
+  // Search Console lags: a note 10 days old reads Search Console to the last settled day (3 days back), not to today.
+  const day = "2026-09-21";
+  const out = await learn.outcomeByKeyword(P, { scope: { kind: "keyword", value: "ceramic coating" }, day });
+  assert.equal(out.settledTo, "2026-09-28");
+  const c = out.rows[0].clicks[0];
+  assert.equal(c.after.days, 7, "the 7 settled days after the note, not the 10 since");
+  assert.equal(c.state, "so-far");
+  assert.equal(c.elapsed, 7);
+  assert.equal(out.rows[0].google[0].windows[0].elapsed, 10, "Google's own checks are same-day: read to today");
+  // The store starts 5 days before that note: no 28 days before to compare with.
+  const late = createLearnData({ vault, market, gsc: { ...gsc, firstDay: () => "2026-09-16" }, now: () => NOW });
+  const short = (await late.outcomeByKeyword(P, { scope: { kind: "keyword", value: "ceramic coating" }, day })).rows[0].clicks[0];
+  assert.deepEqual([short.historyShort, short.verdict, short.changePct], [true, "too-few", null], "not enough history before, never a number built on missing days");
+  ok("Search Console is read to the last settled day (7 of the 10 days since), and a store that starts late says 'not enough history before'");
+}
 console.log("keyword outcome checks passed");

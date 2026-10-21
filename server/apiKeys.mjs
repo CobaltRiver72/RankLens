@@ -1,6 +1,6 @@
 // ---------------------------------------------------------------------------
 // API keys the user saves in the app (Imports → API connections): DataForSEO,
-// Ahrefs, Semrush. So a key can be added or changed without editing
+// Ahrefs, Semrush, Mangools. So a key can be added or changed without editing
 // Hostinger's environment and restarting.
 //
 // Kept on the SERVER only, in STATE_DIR/secrets/api-keys.json (owner-only
@@ -17,17 +17,20 @@
 //
 // Test connection uses each provider's free endpoint: DataForSEO user_data
 // (balance, Backlinks subscription), Ahrefs limits-and-usage (plan, units),
-// Semrush countapiunits (units left).
+// Semrush countapiunits (units left), Mangools requests (proves the key) then
+// limits (Backlink rows left this month).
 // ---------------------------------------------------------------------------
 
 import fs from "node:fs/promises";
 import path from "node:path";
 import { dfsFetch } from "./dfsClient.mjs";
+import { mangoolsGet, mangoolsRowsLeft } from "./mangoolsClient.mjs";
 
 export const PROVIDERS = {
   dataforseo: { label: "DataForSEO", env: ["DATAFORSEO_LOGIN", "DATAFORSEO_PASSWORD"], fields: ["login", "password"] },
   ahrefs: { label: "Ahrefs", env: ["AHREFS_API_KEY"], fields: ["key"] },
   semrush: { label: "Semrush", env: ["SEMRUSH_API_KEY"], fields: ["key"] },
+  mangools: { label: "Mangools", env: ["MANGOOLS_API_KEY"], fields: ["key"] },
 };
 
 const tail = (s) => (s ? `…${String(s).slice(-4)}` : null);
@@ -129,6 +132,19 @@ export function createApiKeys({ dir, env = process.env, fetchImpl = globalThis.f
             ok: true,
             message: `Connected. Plan: ${u.subscription ?? "unknown"}. Units ${used != null ? used.toLocaleString("en-US") : "?"} used of ${limit != null ? limit.toLocaleString("en-US") : "?"}${u.usage_reset_date ? `, resets ${String(u.usage_reset_date).slice(0, 10)}` : ""}.`,
             details: { subscription: u.subscription ?? null, unitsLimit: limit ?? null, unitsUsed: used ?? null, resetDate: u.usage_reset_date ?? null },
+          };
+        }
+        if (id === "mangools") {
+          // /kwfinder/limits answers 200 with nothing left for ANY key (or none), so it can't prove the key works:
+          // the free lookup history, which needs a real key, does. Then the limits say what is left.
+          const opts = { env, fetchImpl };
+          await mangoolsGet("/kwfinder/requests", opts);
+          const { rowsLeft, rowsLimit, resetsInSeconds } = await mangoolsRowsLeft(opts);
+          const days = resetsInSeconds != null ? Math.max(1, Math.ceil(resetsInSeconds / 86400)) : null;
+          return {
+            ok: true,
+            message: `Connected. ${rowsLeft.toLocaleString("en-US")} backlink rows left this month${rowsLimit != null ? ` (of ${rowsLimit.toLocaleString("en-US")})` : ""}${days != null ? `, resets in ${days} day${days === 1 ? "" : "s"}` : ""}.`,
+            details: { backlinkRowsLeft: rowsLeft, backlinkRowsLimit: rowsLimit, resetsInSeconds },
           };
         }
         const res = await fetchImpl(`https://www.semrush.com/users/countapiunits.html?key=${encodeURIComponent(env.SEMRUSH_API_KEY)}`);

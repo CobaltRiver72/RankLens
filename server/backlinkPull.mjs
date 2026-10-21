@@ -15,6 +15,12 @@
 //               request; estimated before, read back from the account after.
 //   Semrush     GET analytics/v1 type=backlinks | backlinks_refdomains, one
 //               request (display_limit), 40 units a line.
+//   Mangools    GET /v3/linkminer/links (LinkMiner), 500 links a page, paged by `page`,
+//               one request at a time with 11 seconds between them (server/
+//               mangoolsClient.mjs). No dollars: every returned link draws on the
+//               plan's monthly Backlink rows. The rows left are read first (free) and
+//               a pull that could exceed them is refused. Each page reserves 500 rows
+//               through MAX_MANGOOLS_ROWS_PER_DAY.
 //
 // Each request reserves its estimate through the daily spend ceiling first;
 // at the ceiling the fetch stops and keeps what it has, and says so. Nothing
@@ -24,14 +30,16 @@
 // ---------------------------------------------------------------------------
 
 import { dfsFetch, runScope } from "./dfsClient.mjs";
+import { LINKS_GAP_MS, LINKS_PAGE, MangoolsError, mangoolsGet, mangoolsRowsLeft, sharedGate } from "./mangoolsClient.mjs";
 
-export const PULL_SOURCES = ["dataforseo", "ahrefs", "semrush"];
+export const PULL_SOURCES = ["dataforseo", "ahrefs", "semrush", "mangools"];
 /** DataForSEO's offset goes to 20,000; the same bound keeps an Ahrefs date-paged fetch finite. */
 export const MAX_PULL_ROWS = 20000;
 const DFS_PAGE = 1000;
 const DFS_PER_REQUEST = 0.024;
 const DFS_PER_ROW = 0.000036;
 const SEMRUSH_UNITS_PER_LINE = 40;
+const mangoolsPages = (n) => Math.ceil(n / LINKS_PAGE);
 const AHREFS_REQUEST = 1000; // asked for; the plan decides how many come back
 const ahrefsUnitsPerRow = () => Number(process.env.AHREFS_UNITS_PER_ROW) || 6;
 
@@ -60,7 +68,30 @@ export function estimatePull({ source, perDomain = false, limit = 1000 }) {
     return { rows: n, ahrefsUnits: units, label: `up to about ${units.toLocaleString("en-US")} Ahrefs API units (read back from your account after)` };
   }
   if (source === "semrush") return { rows: n, semrushUnits: n * SEMRUSH_UNITS_PER_LINE, label: `up to ${(n * SEMRUSH_UNITS_PER_LINE).toLocaleString("en-US")} Semrush API units (40 a line)`, report: perDomain ? "refdomains" : "backlinks" };
+  if (source === "mangools") {
+    // Pages of 500: the last page is paid for whole, so the rows are the pages' worth.
+    const pages = mangoolsPages(n);
+    const rows = pages * LINKS_PAGE;
+    return { rows, mangoolsRows: rows, requests: pages, label: `up to ${rows.toLocaleString("en-US")} backlink rows of the Mangools plan (${pages} request${pages > 1 ? "s" : ""}, about ${Math.ceil(((pages - 1) * LINKS_GAP_MS) / 1000)} seconds; no dollars)` };
+  }
   throw new Error(`source must be one of ${PULL_SOURCES.join(", ")}`);
+}
+
+/**
+ * The estimate, plus what the source says is left, for the sources that can say: Mangools' Backlink rows this month (a free
+ * call). A pull that could use more than are left says so in the label. When the rows left can't be read, the estimate stands alone.
+ */
+export async function estimatePullWithQuota(o, { env = process.env, fetchImpl = globalThis.fetch } = {}) {
+  const est = estimatePull(o);
+  if (o.source !== "mangools" || !env.MANGOOLS_API_KEY) return est;
+  try {
+    const { rowsLeft, resetsInSeconds } = await mangoolsRowsLeft({ env, fetchImpl });
+    const resets = resetsInSeconds != null ? `, resets in ${Math.max(1, Math.ceil(resetsInSeconds / 86400))} day${Math.ceil(resetsInSeconds / 86400) === 1 ? "" : "s"}` : "";
+    const enough = rowsLeft >= est.rows;
+    return { ...est, rowsLeft, ...(resetsInSeconds != null ? { resetsInSeconds } : {}), enough, label: `${est.label}; ${rowsLeft.toLocaleString("en-US")} rows left this month${resets}${enough ? "" : ". NOT ENOUGH ROWS LEFT: this pull would be refused"}` };
+  } catch (e) {
+    return { ...est, rowsLeft: null, label: `${est.label}; the rows left this month couldn't be read just now (${String(e?.message || e).slice(0, 100)})` };
+  }
 }
 
 /** Which sources this server has keys for (read at call time: saving a key takes effect at once). */
@@ -69,6 +100,7 @@ export function pullSources(env = process.env) {
     dataforseo: !!(env.DATAFORSEO_LOGIN && env.DATAFORSEO_PASSWORD),
     ahrefs: !!env.AHREFS_API_KEY,
     semrush: !!env.SEMRUSH_API_KEY,
+    mangools: !!env.MANGOOLS_API_KEY,
   };
 }
 
@@ -239,32 +271,104 @@ async function semrush({ target, perDomain, limit, fetchImpl, env, reserve }) {
   return { rows, total: null, pages: 1, stopped: null, report: perDomain ? "refdomains" : "backlinks", spent: { semrushUnits: recs.length * SEMRUSH_UNITS_PER_LINE } };
 }
 
+// --- Mangools -----------------------------------------------------------------------------------
+
+/**
+ * A LinkMiner link as the stored row. Mangools' fields: source / target (URLs), anchor, type ("TextLink", "ImageLink" …),
+ * no_follow, deleted (the link is gone), first_seen / last_seen (yyyy-mm-dd), domainId (the linking site). Its Trust Flow /
+ * Citation Flow (source_tf / source_cf) are Majestic metrics on their own scale, not Domain Rating, so they are not
+ * stored in the DR column (a Mangools export file doesn't keep them in the market store either).
+ */
+export function mangoolsRow(l) {
+  return {
+    sourceUrl: l.source,
+    sourceDomain: host(l.domainId || l.source),
+    targetUrl: l.target,
+    anchor: l.anchor ?? "",
+    nofollow: l.no_follow === undefined || l.no_follow === null ? undefined : !!l.no_follow,
+    linkType: l.type,
+    firstSeen: day(l.first_seen),
+    lastSeen: day(l.last_seen),
+    lost: l.deleted === true,
+  };
+}
+
+async function mangools({ target, perDomain, limit, fetchImpl, env, reserve, gate = sharedGate, onProgress }) {
+  const opts = { env, fetchImpl, gate };
+  const pages = mangoolsPages(limit);
+  const refused = (why) => ({ rows: [], total: null, pages: 0, stopped: why, report: "backlinks", spent: { mangoolsRows: 0 } });
+  // The rows left come first (free): a pull that could use more than that is refused before it asks for any link.
+  let left;
+  try {
+    left = await mangoolsRowsLeft(opts);
+  } catch (e) {
+    throw new Error(`Mangools: couldn't read the plan's rows left (${String(e?.message || e).replace(/^Mangools:? ?/, "")}), so nothing was pulled.`);
+  }
+  const worst = pages * LINKS_PAGE;
+  if (left.rowsLeft < worst) {
+    return refused(left.rowsLeft > 0 ? `Mangools has ${left.rowsLeft.toLocaleString("en-US")} backlink rows left this month and this pull could use ${worst.toLocaleString("en-US")}` : "Mangools shows no backlink rows left this month (or doesn't accept the key)");
+  }
+  const rows = [];
+  let total = null;
+  let got = 0;
+  let done = 0;
+  let stopped = null;
+  for (let page = 0; page < pages; page++) {
+    // A page is at most 500 links; once the total is known, the last page can't hold more than what is left to read.
+    const want = total != null && !perDomain ? Math.max(1, Math.min(LINKS_PAGE, total - got)) : LINKS_PAGE;
+    const verdict = await reserve({ mangoolsRows: want });
+    if (!verdict.ok) {
+      stopped = verdict.reason;
+      break;
+    }
+    const qs = new URLSearchParams({ url: target, page: String(page), links_per_domain: perDomain ? "1" : "0", source: "0" });
+    let json;
+    try {
+      json = await mangoolsGet(`/linkminer/links?${qs}`, { ...opts, paced: true });
+    } catch (e) {
+      const why = e instanceof MangoolsError ? e.message : `Mangools: ${String(e?.message || e)}`;
+      if (!rows.length) throw new Error(why);
+      stopped = why;
+      break;
+    }
+    done++;
+    if (typeof json?.meta?.available_links === "number") total = json.meta.available_links;
+    const links = Array.isArray(json?.links) ? json.links : [];
+    for (const l of links) rows.push(mangoolsRow(l));
+    got += links.length;
+    onProgress?.({ pages: done, expectedPages: pages, rows: rows.length, total: perDomain ? null : total });
+    // The end: a page with fewer than 500 links, or (all links, not one per site) every link there is read.
+    if (links.length < LINKS_PAGE || (!perDomain && total != null && got >= total)) break;
+  }
+  return { rows, total: perDomain ? null : total, pages: done, stopped, report: "backlinks", spent: { mangoolsRows: got } };
+}
+
 // --- entry points -------------------------------------------------------------------------------
 
 /**
  * Fetch a domain's backlinks from one API, page by page inside the daily ceiling.
- * @param {{ spend: { reserve(c: object): Promise<{ ok: boolean, reason?: string }>, record?(c: object): Promise<void> }, fetchImpl?: typeof fetch, env?: Record<string, string|undefined> }} deps
- * @param {{ target: string, source: "dataforseo"|"ahrefs"|"semrush", perDomain?: boolean, limit?: number }} o
+ * @param {{ spend: { reserve(c: object): Promise<{ ok: boolean, reason?: string }>, record?(c: object): Promise<void> }, fetchImpl?: typeof fetch, env?: Record<string, string|undefined>, gate?: { pace(): Promise<void>, sleep(ms: number): Promise<void> }, onProgress?: (p: { pages: number, expectedPages: number, rows: number, total: number|null }) => void }} deps
+ * @param {{ target: string, source: "dataforseo"|"ahrefs"|"semrush"|"mangools", perDomain?: boolean, limit?: number }} o
  * @returns {Promise<{ rows: object[], total: number|null, pages: number, pageCap?: number|null, stopped: string|null, report: "backlinks"|"refdomains", spent: object, estimate: object, target: string }>}
  */
 export async function fetchBacklinks(deps, o) {
-  const { spend, fetchImpl = globalThis.fetch, env = process.env } = deps;
+  const { spend, fetchImpl = globalThis.fetch, env = process.env, gate, onProgress = o.onProgress } = deps;
   const target = host(o.target);
   if (!target || !/\./.test(target)) throw new Error("the site must be a domain");
   if (!PULL_SOURCES.includes(o.source)) throw new Error(`source must be one of ${PULL_SOURCES.join(", ")}`);
-  if (!pullSources(env)[o.source]) throw new Error(`No ${o.source === "semrush" ? "Semrush API key" : o.source === "ahrefs" ? "Ahrefs API key" : "DataForSEO login"} is saved on the server (Imports → API connections), so it can't fetch from ${o.source}.`);
+  if (!pullSources(env)[o.source]) throw new Error(`No ${o.source === "semrush" ? "Semrush API key" : o.source === "ahrefs" ? "Ahrefs API key" : o.source === "mangools" ? "Mangools API key" : "DataForSEO login"} is saved on the server (Imports → API connections), so it can't fetch from ${o.source}.`);
   const limit = clampRows(o.limit ?? 1000);
   const estimate = estimatePull({ source: o.source, perDomain: !!o.perDomain, limit });
-  const impl = { dataforseo, ahrefs, semrush }[o.source];
+  const impl = { dataforseo, ahrefs, semrush, mangools }[o.source];
   // One run for the spend ledger: the balance is read before and after the pull (a Semrush or Ahrefs pull makes no DataForSEO call, so it records nothing).
-  const got = await runScope({ client: o.project || undefined, feature: o.source === "dataforseo" ? "backlinks-pull" : undefined, action: "Backlinks pull", label: `Backlinks pull: ${target}`, source: "person" }, () => impl({ target, perDomain: !!o.perDomain, limit, fetchImpl, env, reserve: (c) => spend.reserve(c), spend }));
+  const got = await runScope({ client: o.project || undefined, feature: o.source === "dataforseo" ? "backlinks-pull" : undefined, action: "Backlinks pull", label: `Backlinks pull: ${target}`, source: "person" }, () => impl({ target, perDomain: !!o.perDomain, limit, fetchImpl, env, reserve: (c) => spend.reserve(c), spend, gate, onProgress }));
   return { ...got, estimate, target };
 }
 
 /** Fetch one competitor's backlinks and store them as a committed import in the market store. */
 export async function pullCompetitorBacklinks(deps, o) {
   const { store, now = Date.now } = deps;
-  const got = await fetchBacklinks(deps, { target: o.competitor, source: o.source, perDomain: o.perDomain, limit: o.limit, project: o.project });
+  const got = await fetchBacklinks(deps, { target: o.competitor, source: o.source, perDomain: o.perDomain, limit: o.limit, project: o.project, onProgress: o.onProgress });
   if (!got.rows.length && got.stopped) return { ok: false, stopped: got.stopped, estimate: got.estimate };
   const id = `bli_${now()}_${o.source}_${Math.random().toString(36).slice(2, 8)}`;
   store.beginImport({ id, project: o.project, competitor: got.target, tool: o.source, report: got.report, fileName: null, asOf: new Date(now()).toISOString().slice(0, 10), source: "api", now: now() });

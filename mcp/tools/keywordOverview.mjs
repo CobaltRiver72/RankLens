@@ -16,7 +16,7 @@ import { keywordLine } from "../../src/lib/ai/keywords.ts";
 import { notesInScope } from "../../src/lib/timeline/notes.ts";
 import { summaryParts } from "../../src/lib/keyword/summary.ts";
 import { scanLabel } from "../../src/lib/grid/import.ts";
-import { AFTER_WINDOWS } from "../../src/lib/work/beforeAfter.ts";
+import { AFTER_WINDOWS, SETTLED_LAG_DAYS } from "../../src/lib/work/beforeAfter.ts";
 import { authedFetch } from "../vaultSource.mjs";
 import { gsc, gscClientForProject } from "../gscSource.mjs";
 import { readTables } from "../vaultWrite.mjs";
@@ -68,8 +68,9 @@ async function part(name, fn, errors) {
 }
 
 /** Search Console over one period for the keyword: the numbers the page's four cards show (the keyword's own row for the days), and its pages. */
+// The search is a substring match ordered by clicks: a short keyword has many longer ones above it, so the page of rows must not be cut at 50.
 async function scPeriod(client, key, start, end) {
-  const [{ rows }, qp] = await Promise.all([gsc.queries(client, start, end, { search: key, limit: 50 }), gsc.queryPages(client, start, end, { query: key }).catch(() => ({ rows: [] }))]);
+  const [{ rows }, qp] = await Promise.all([gsc.queries(client, start, end, { search: key, limit: 500000 }), gsc.queryPages(client, start, end, { query: key }).catch(() => ({ rows: [] }))]);
   const row = (rows ?? []).find((r) => r.query === key) ?? null;
   return {
     start,
@@ -82,6 +83,12 @@ async function scPeriod(client, key, start, end) {
       .slice(0, 10)
       .map((r) => ({ page: r.page, impressions: r.impressions, clicks: r.clicks, position: round1(r.position) })),
   };
+}
+
+/** The period's end when none is given: the last stored day, but never later than the last SETTLED day (Search Console's last days are not final), as the page's live range ends. */
+export function defaultEnd(lastDay, today) {
+  const settled = addDays(today, -SETTLED_LAG_DAYS);
+  return lastDay && lastDay < settled ? lastDay : settled;
 }
 
 export function registerKeywordOverviewTools(server) {
@@ -113,7 +120,7 @@ export function registerKeywordOverviewTools(server) {
       const devices = tracked ? keywordDevices(p, row) : [];
 
       const client = await gscClientForProject(p.id).catch(() => null);
-      const endDay = end ?? client?.stored?.lastDay ?? addDays(new Date().toISOString().slice(0, 10), -3);
+      const endDay = end ?? defaultEnd(client?.stored?.lastDay, new Date().toISOString().slice(0, 10));
       const startDay = start ?? addDays(endDay, -27);
       const prevEnd = addDays(startDay, -1);
       const prevStart = addDays(prevEnd, -(span(startDay, endDay) - 1));

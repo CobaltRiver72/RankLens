@@ -4,18 +4,29 @@
 // - running: the Google checks a run is collecting (rankScheduler progress: N of M), and every paid run still open in the spend ledger
 //   (Check now, a map grid scan, Claude's tools, the schedule), with its checks so far and what they cost, for every client;
 // - claude: what Claude changed for this client in the last 30 minutes (the change Log, who = claude).
-// Read only. A run left open by a restart is not "running" forever: an open run with no checks after 10 minutes, or any open run
-// after 3 hours, is left out.
+// Read only. A run left open by a restart is not "running" forever: an open run whose last call was over 15 minutes ago (or that made
+// none in 15 minutes), or any open run after 3 hours, is left out. A run row keeps its calls and cost only when it ends, so an open
+// run's are counted from the calls written down so far (the ledger's openProgress).
 //
 // GET /api/activity/now?client=<project id>
 
-const STALE_EMPTY_MS = 10 * 60_000;
+const STALE_QUIET_MS = 15 * 60_000;
 const STALE_ANY_MS = 3 * 3_600_000;
 const CLAUDE_WINDOW_MS = 30 * 60_000;
 
-/** The runs still going: open, and not left over from a restart. Pure, for the test. */
-export function openRuns(runs, now) {
-  return runs.filter((r) => r.endedAt == null && now - r.startedAt < STALE_ANY_MS && (r.calls > 0 || now - r.startedAt < STALE_EMPTY_MS));
+/** The runs still going: open, not over 3 hours old, and not quiet for 15 minutes (a restart leaves its run open). Pure, for the test.
+ *  `progress`: run id → { calls, charged, lastAt } as written down so far; without it a run's own calls and start time are judged. */
+export function openRuns(runs, now, progress) {
+  return runs
+    .filter((r) => {
+      if (r.endedAt != null || now - r.startedAt >= STALE_ANY_MS) return false;
+      const p = progress?.get(r.id);
+      return now - (p?.lastAt ?? r.startedAt) < STALE_QUIET_MS;
+    })
+    .map((r) => {
+      const p = progress?.get(r.id);
+      return p ? { ...r, calls: p.calls, charged: p.charged } : r;
+    });
 }
 
 /** Claude's changes in the window, newest first. Pure, for the test. */
@@ -31,14 +42,18 @@ export function createActivityApi({ ledger, scheduler, changeLog, names, sendJso
     // The Google checks being collected (the progress the SERP Tracker's Check now shows), per client.
     for (const p of scheduler()?.progressAll?.() ?? []) {
       if (p.done) continue;
-      running.push({ kind: "rank", client: p.client, clientName: nameOf.get(p.client) ?? null, label: "Google checks", startedAt: p.startedAt, progress: { done: (p.answered ?? 0) + (p.failed ?? 0), total: p.total ?? 0 } });
+      running.push({ kind: "rank", client: p.client, clientName: nameOf.get(p.client) ?? null, label: "Google checks", startedAt: p.startedAt, progress: { done: p.answered ?? 0, total: p.total ?? 0 } }); // a failed answer is an answer: `failed` is a subset of `answered`
     }
     const l = ledger();
     if (l) {
-      for (const r of openRuns(l.runs({ from: t - STALE_ANY_MS, limit: 200 }), t)) {
-        // The rank pass already shows above with its progress: the same work is not listed twice.
-        if (r.feature === "google-check" && running.some((x) => x.kind === "rank" && (x.client === r.client || !r.client))) continue;
-        running.push({ kind: "run", client: r.client ?? null, clientName: r.client ? (nameOf.get(r.client) ?? null) : null, label: r.label, source: r.source, startedAt: r.startedAt, checks: r.calls, charged: +Number(r.charged || 0).toFixed(4) });
+      const open = l.runs({ from: t - STALE_ANY_MS, limit: 200 }).filter((r) => r.endedAt == null);
+      for (const r of openRuns(open, t, l.openProgress?.(open.map((x) => x.id)))) {
+        // A run for every client is recorded under "agency": no client.
+        const client = r.client && r.client !== "agency" ? r.client : null;
+        // The rank pass already shows above with its progress: the same work is not listed twice (its run carries no feature, only its label).
+        const rankPass = r.feature === "google-check" || /^(scheduled )?rank checks/i.test(r.label ?? "");
+        if (rankPass && running.some((x) => x.kind === "rank" && (x.client === client || !client))) continue;
+        running.push({ kind: "run", client, clientName: client ? (nameOf.get(client) ?? null) : null, label: r.label, source: r.source, startedAt: r.startedAt, checks: r.calls, charged: +Number(r.charged || 0).toFixed(4) });
       }
     }
     running.sort((a, b) => (a.client === client ? -1 : 0) - (b.client === client ? -1 : 0) || b.startedAt - a.startedAt);

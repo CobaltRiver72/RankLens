@@ -19,6 +19,8 @@ import { useLiveGsc } from "@/lib/gsc/live";
 import { useProjectSnapshots } from "@/lib/useData";
 import { summaryParts, type SummaryInput } from "@/lib/keyword/summary";
 import { useAppState } from "@/store/appState";
+import { useMediaQuery } from "@/lib/useMediaQuery";
+import { SectionBar } from "./SectionBar";
 import { AiPart } from "./AiPart";
 import { CompetitorsPart } from "./CompetitorsPart";
 import { googleNow, mapsNow } from "./derive";
@@ -57,6 +59,9 @@ function PickKeyword({ projectId }: { projectId: string }) {
   );
 }
 
+/** A read that has not answered (or failed) is not "nothing stored": the summary says which. */
+const waiting = (r: { data: unknown; loading: boolean; error: string | null }): "loading" | "failed" | undefined => (r.data != null ? undefined : r.error ? "failed" : r.loading ? "loading" : undefined);
+
 function Page({ project, query, tracked }: { project: Project; query: string; tracked: TrackedKeyword | null }) {
   const { activeSnapshotId } = useAppState();
   const snapshots = useProjectSnapshots(project.id);
@@ -67,6 +72,7 @@ function Page({ project, query, tracked }: { project: Project; query: string; tr
   const sc = useKeywordSc(project.id, query);
   const scSeries = useScSeries(client, query, period);
 
+  const sideBySide = useMediaQuery("(min-width: 1280px)");
   const service = React.useMemo(() => keywordServiceOf({ query, location: tracked?.location, tags: tracked?.tags }, services ?? []), [query, tracked, services]);
   const summary = React.useMemo(() => {
     const g = googleNow(project, query, tracked, reads.checks.data);
@@ -78,17 +84,22 @@ function Page({ project, query, tracked }: { project: Project; query: string; tr
       maps: m?.read ? { position: m.read.position, depth: m.read.depth } : null,
       searchConsole: sc.cur ? { position: sc.cur.position, impressions: sc.cur.impressions, periodLabel: period?.label ?? "in this period" } : null,
       ai: row && !row.brand && row.named.of ? { named: row.named.hits, of: row.named.of } : null,
+      pending: { google: waiting(reads.checks), maps: waiting(reads.maps), ai: waiting(reads.ai), searchConsole: !sc.activeSnapshotId ? "none" : sc.cur === undefined ? "loading" : undefined },
     };
     return summaryParts(input);
-  }, [project, query, tracked, reads.checks.data, reads.maps.data, reads.ai.data, sc.cur, period]);
+  }, [project, query, tracked, reads.checks.data, reads.maps.data, reads.ai.data, reads.checks.loading, reads.maps.loading, reads.ai.loading, reads.checks.error, reads.maps.error, reads.ai.error, sc.cur, period]);
 
   return (
     <ScrollView>
       <Header project={project} query={query} tracked={tracked} service={service} summary={summary} />
+      <SectionBar />
       <PositionOverTime project={project} query={query} reads={reads} sc={scSeries} period={period} />
       <SearchConsolePart sc={sc} period={period} />
-      <GoogleNowPart project={project} query={query} tracked={tracked} reads={reads} />
-      <MapsPart project={project} query={query} tracked={tracked} reads={reads} />
+      {/* From 1280 px Google and Maps sit side by side (each with its devices stacked); below, one under the other with the devices side by side. */}
+      <div className="grid items-start gap-6 xl:grid-cols-2">
+        <GoogleNowPart project={project} query={query} tracked={tracked} reads={reads} narrow={sideBySide} />
+        <MapsPart project={project} query={query} tracked={tracked} reads={reads} narrow={sideBySide} />
+      </div>
       <GridPart project={project} query={query} reads={reads} />
       <AiPart project={project} query={query} reads={reads} />
       <CompetitorsPart project={project} query={query} tracked={tracked} reads={reads} />

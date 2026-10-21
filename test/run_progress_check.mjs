@@ -107,4 +107,31 @@ let clock = Date.parse("2026-10-16T20:56:00Z");
   assert.equal(again.recovered ?? 0, 0, "known now: never recovered twice");
   ok("checks the spend ledger shows as paid but never stored are recovered and read, free; a check under 20 minutes old, LinkMap's own, or an untracked keyword is left alone");
 }
+{
+  // A keyword on both devices: each paid task is filed on the device it was bought for, not always the computer's.
+  const store = (await openMarketStore(path.join(dir, "recover-both.sqlite"))).store;
+  const both = [{ id: "p|d", projectId: "p", query: "d", status: "active", location: "Naples, FL", device: "both" }, { id: "p|e", projectId: "p", query: "e", status: "active", location: "Naples, FL", device: "both" }];
+  const vault = fakeVault({ project: [project], trackedKeyword: both });
+  const asked = new Map();
+  const serp = async () => [];
+  serp.poll = async (tasks, _o, onResult) => {
+    for (const t of tasks) {
+      asked.set(t.taskId, t.item.device);
+      onResult({ id: t.id, taskId: t.taskId, items: items(5), itemTypes: ["organic"] });
+    }
+  };
+  const at = clock - 60 * 60_000;
+  const ledger = [
+    { taskId: "d-desk", client: "p", what: "d", depth: 20, at, source: "person", device: "desktop" },
+    { taskId: "d-phone", client: "p", what: "d", depth: 20, at, source: "person", device: "mobile" },
+    { taskId: "e-legacy", client: "p", what: "e", depth: 20, at, source: "person" },
+  ];
+  const sched = createRankScheduler({ vault, store, spend: { async reserve() { return { ok: true }; } }, serp, paidChecks: () => ledger, stateFile: path.join(dir, "recover-both.json"), now: () => clock });
+  const r = await sched.run();
+  assert.equal(r.recovered, 3);
+  assert.equal(asked.get("d-desk"), "desktop");
+  assert.equal(asked.get("d-phone"), "mobile", "the phone's paid check is filed as the phone's, not the computer's");
+  assert.equal(asked.get("e-legacy"), "desktop", "a ledger row from before the device was kept falls back to the keyword's first device");
+  ok("a recovered paid check on a keyword with both devices is filed on the device it was bought for");
+}
 console.log("run progress checks passed");

@@ -251,6 +251,40 @@ assert.equal(runs[0].flags.overExpected, true, "the run charged 0.002 against 0.
 assert.equal(reads.length, 2, "one balance read before, one after");
 ok("the wrapper writes one row per task (client, feature, source, expected, charged) and the run's balance before and after");
 
+// an open run keeps calls 0 / charged 0 on its row until it ends: openProgress counts what it has bought so far (the top bar's circle)
+await runScope({ client: "c1", label: "Map grid: open run" }, async () => {
+  await post(dfs(), ["x", "y", "z"]);
+  const open = ledger.runs({}).filter((r) => r.endedAt == null);
+  assert.equal(open.length, 1);
+  assert.equal(open[0].calls, 0, "the row itself knows nothing yet");
+  const p = ledger.openProgress([open[0].id]).get(open[0].id);
+  assert.equal(p.calls, 3);
+  near(p.charged, 0.0018);
+  assert.ok(p.lastAt > 0);
+});
+ok("openProgress: an open run's calls, charge and last call, counted from the calls written down");
+
+// the device a task was posted for is kept on its row (a paid check never stored is filed on the right device); rows without one say null
+await runScope({ client: "c1", label: "device rows" }, async () => {
+  await post(dfs(), ["phone kw"], { device: "mobile" });
+  await post(dfs(), ["computer kw"], { device: "desktop" });
+  await post(dfs(), ["no device kw"]);
+});
+{
+  const devs = Object.fromEntries(ledger.rows({}).rows.filter((r) => ["phone kw", "computer kw", "no device kw"].includes(r.what)).map((r) => [r.what, r.device]));
+  assert.deepEqual(devs, { "phone kw": "mobile", "computer kw": "desktop", "no device kw": null });
+}
+{
+  // A ledger kept before the column existed opens, and gains it.
+  const { DatabaseSync } = await import("node:sqlite");
+  const old = new DatabaseSync(":memory:");
+  old.exec("CREATE TABLE dfs_call (id TEXT PRIMARY KEY, at INTEGER NOT NULL, month TEXT NOT NULL, client TEXT NOT NULL, feature TEXT NOT NULL, action TEXT, endpoint TEXT NOT NULL, queue TEXT NOT NULL DEFAULT '', task_id TEXT, what TEXT NOT NULL DEFAULT '', depth INTEGER, source TEXT NOT NULL, source_detail TEXT, expected REAL, estimate INTEGER NOT NULL DEFAULT 0, charged REAL NOT NULL, status TEXT NOT NULL, run_id TEXT, over INTEGER NOT NULL DEFAULT 0)");
+  old.exec("INSERT INTO dfs_call (id, at, month, client, feature, endpoint, source, charged, status) VALUES ('old1', 1000, '2026-10', 'c1', 'google-check', '/v3/serp', 'schedule', 0.0006, 'ok')");
+  const l2 = openSpendLedger(old, { now: () => clock, log: { warn() {} } });
+  assert.equal(l2.rows({}).rows[0].device, null, "an old row has no device");
+}
+ok("the device a task was posted for is kept on its ledger row; an older ledger gains the column");
+
 // the call itself is untouched: the same Response comes back and can be read
 const res = await runScope({ client: "c1" }, () => post(dfs(), ["a"]));
 assert.equal((await res.json()).tasks[0].id, "task-0");
