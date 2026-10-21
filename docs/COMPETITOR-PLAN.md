@@ -124,6 +124,13 @@ The original plan:
   `AHREFS_UNITS_PER_ROW` (default 6), the real use read back from the account and booked against the ceiling.
 - Semrush `backlinks` / `backlinks_refdomains`: 40 units a line; needs **`SEMRUSH_API_KEY`** in Hostinger
   (not set yet); new daily cap `MAX_SEMRUSH_UNITS_PER_DAY` (default 20,000).
+- Mangools LinkMiner `/linkminer/links` (2026-10-21, the fourth source): 500 links a page, one request at a time with
+  11 seconds between them (their burst limit is 3 per 30 s; a 429 waits its `retry_after` and resends; a spent pool,
+  `CreditLimit`, is never retried). No dollars: every returned link draws on the plan's monthly Backlink rows (1.2M on the
+  M Agency plan), read free from `/kwfinder/limits` first, and a pull that could use more than are left is refused. Key
+  `MANGOOLS_API_KEY` (saved in Imports → API connections); daily cap `MAX_MANGOOLS_ROWS_PER_DAY` (default 50,000 rows). It
+  runs as a background job on the server (`POST …/pull` answers 202 with a jobId; `GET …/pull-status`); stored as an "api"
+  import with tool `mangools`. `server/mangoolsClient.mjs`, `test/mangools_*_check.*`.
 - Every pull: estimate first, reserve through the daily ceiling, then call; up to 1,000 rows; stored as an
   "api" import (the newest per competitor + tool + report is current).
 - `POST /api/market/backlinks/pull` (without `confirm=1`: the estimate only); app: Backlinks → Compare →

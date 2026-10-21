@@ -510,6 +510,7 @@ export function Sidebar({
                     if (!plainClick(e)) return;
                     e.preventDefault();
                     setMenuOpen(false);
+                    setProjectQuery(""); // closing it ourselves bypasses onOpenChange, which clears the search
                     setProjectId(p.id);
                     onNavigate?.();
                   }}

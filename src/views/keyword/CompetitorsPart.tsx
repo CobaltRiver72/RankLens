@@ -1,9 +1,7 @@
 // Competitors for this keyword: the chosen competitors' positions in the latest checks (per device) and check by check, the picker (the SERP
 // Tracker sheet's own), "What it takes" and the backlink gap. All of it reads what is stored; ticking a competitor writes only the keyword's list.
 
-import { Swords } from "lucide-react";
 import type { Project, TrackedKeyword } from "@/lib/db";
-import { EmptyState } from "@/components/EmptyState";
 import { Chip } from "@/components/ui/chip";
 import { positionOf } from "@/lib/rank/competitors";
 import { projectDomain } from "@/lib/projectDomain";
@@ -19,11 +17,7 @@ import type { KeywordReads } from "./useKeywordReads";
 export function CompetitorsPart({ project, query, tracked, reads }: { project: Project; query: string; tracked: TrackedKeyword | null; reads: KeywordReads }) {
   const own = projectDomain(project) ?? null;
   if (!tracked) {
-    return (
-      <Part id="competitors" title="Competitors" what="the competitors">
-        <EmptyState compact icon={Swords} title="Competitors are chosen for tracked keywords" description="Track this keyword and its latest Google results suggest who to compare with. What it takes and the backlink gap then show here." />
-      </Part>
-    );
+    return <Part id="competitors" title="Competitors" what="the competitors" empty={{ text: "Chosen for tracked keywords: track this one and its latest Google results suggest who to compare with." }} />;
   }
   const chosen = tracked.competitors ?? [];
   const devs = googleNow(project, query, tracked, reads.checks.data).filter((g) => g.check);

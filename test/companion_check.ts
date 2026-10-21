@@ -311,6 +311,25 @@ async function main() {
     delete process.env.MAX_AHREFS_UNITS_PER_DAY;
   }
 
+  console.log("spend: Mangools backlink rows have their own daily ceiling (MAX_MANGOOLS_ROWS_PER_DAY, default 50,000)");
+  {
+    const { createSpendGuard } = await import("../server/companionMount.mjs");
+    const dflt = await createSpendGuard(path.join(dataDir, "state-mg0")).status();
+    assert(dflt.maxMangools === 50000 && dflt.mangoolsRows === 0, `default 50,000 rows a day, none used (${dflt.maxMangools}/${dflt.mangoolsRows})`);
+    process.env.MAX_MANGOOLS_ROWS_PER_DAY = "1000";
+    const guard = createSpendGuard(path.join(dataDir, "state-mg"));
+    assert((await guard.reserve({ mangoolsRows: 500 })).ok && (await guard.reserve({ mangoolsRows: 500 })).ok, "two pages of 500 fit under 1,000");
+    const third = await guard.reserve({ mangoolsRows: 500 });
+    assert(!third.ok && /daily Mangools ceiling reached \(1000\/1000 backlink rows used; this request needs 500\)/.test(String((third as { reason?: string }).reason)), `a third page is refused, with the rows said (${(third as { reason?: string }).reason})`);
+    assert((await guard.reserve({ dataforseoUsd: 1 })).ok, "Mangools rows don't use up the dollar ceiling");
+    const st = await guard.status();
+    assert(st.mangoolsRows === 1000 && st.maxMangools === 1000, `status reports rows used and the ceiling (${st.mangoolsRows}/${st.maxMangools})`);
+    const dir2 = path.join(dataDir, "state-mg", "spend");
+    const rec = JSON.parse(fs.readFileSync(path.join(dir2, `${new Date().toISOString().slice(0, 10)}.json`), "utf8"));
+    assert(rec.mangoolsRows === 1000, "kept in the day's spend file");
+    delete process.env.MAX_MANGOOLS_ROWS_PER_DAY;
+  }
+
   console.log("spend: a count that cannot be read or saved refuses the call instead of resetting the ceiling");
   {
     const { createSpendGuard } = await import("../server/companionMount.mjs");

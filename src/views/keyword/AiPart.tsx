@@ -3,9 +3,8 @@
 // Keywords' board, one read); asking the AI tools is the keyword switch in AI Visibility → Settings, which shows its cost first.
 
 import * as React from "react";
-import { Link2, Sparkles } from "lucide-react";
+import { Link2 } from "lucide-react";
 import type { Project } from "@/lib/db";
-import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { Note } from "@/components/ui/note";
@@ -39,10 +38,16 @@ export function AiPart({ project, query, reads }: { project: Project; query: str
   );
   const who = row ? competitorsNamed(row) : [];
   return (
-    <Part id="ai" title="AI Visibility" description="Whether the AI tools name the client when this keyword is asked." what="the stored AI answers" reads={[reads.ai]} actions={settings}>
-      {!row ? (
-        <EmptyState compact icon={Sparkles} title="Not read by the AI tools" description="AI answers are read for tracked keywords: Google's AI Overview comes free with the Google check, and AI Mode and the chat assistants are asked when the keyword switch is on (AI Visibility → Settings, which shows the cost first). Track this keyword to include it." />
-      ) : (
+    <Part
+      id="ai"
+      title="AI Visibility"
+      description="Whether the AI tools name the client when this keyword is asked."
+      what="the stored AI answers"
+      reads={[reads.ai]}
+      actions={settings}
+      empty={!row ? { text: "Not measured: AI answers are read for tracked keywords (Google's AI Overview free with the Google check; the other tools when the keyword switch is on).", action: settings } : null}
+    >
+      {row && (
         <>
           <p className="text-sm">
             <span className="font-medium">{row.brand ? "This keyword names the client, so it is shown and not counted." : keywordLine(row)}</span>
@@ -54,7 +59,7 @@ export function AiPart({ project, query, reads }: { project: Project; query: str
               const label = platformOf(pl)?.label ?? pl;
               const ov = pl === "ai_overview" ? row.overview : null;
               return (
-                <li key={pl} className="min-w-0 rounded-lg border bg-card p-3">
+                <li key={pl} className="min-w-0 rounded-lg border p-3">
                   <div className="text-xs font-medium text-muted-foreground">{label}</div>
                   {read ? (
                     <button type="button" onClick={() => setOpen(read)} className="mt-1 block w-full rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label={`${label}: ${read.mentioned ? "named" : "not named"}. Open the answer.`}>

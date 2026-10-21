@@ -13,6 +13,7 @@ import { Chip } from "@/components/ui/chip";
 import { Field, Select } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Note } from "@/components/ui/note";
+import { SettingRow } from "@/components/ui/setting-row";
 
 type Mode = "auto" | "home" | "city" | "point";
 
@@ -96,7 +97,7 @@ export function CheckedFromEditor({ project, keyword }: { project: Project; keyw
       </div>
       {mode === "auto" && (
         <p className="text-xs text-muted-foreground">
-          The shop for “near me” searches and {project.business?.addressLocality ?? "the shop's own city"}; any other city from that city's center.
+          The shop for “near me” searches and {project.business?.addressLocality ?? "the shop's own city"}; any other city from its center.
           {!home && " The shop's pin isn't confirmed yet, so every check uses the middle of the city."}
         </p>
       )}
@@ -140,8 +141,19 @@ export function CheckedFromEditor({ project, keyword }: { project: Project; keyw
           </Button>
         </div>
       )}
-      <p className="text-xs text-muted-foreground">Changing where a keyword is checked from starts a new baseline in the change log: positions from two places aren't compared.</p>
       {error && <Note tone="bad">{error}</Note>}
     </div>
+  );
+}
+
+/** The sentence behind the "i" next to Checked from. */
+export const CHECKED_FROM_NOTE = "Changing where a keyword is checked from starts a new baseline in the change log: positions from two places aren't compared.";
+
+/** Checked from as a row of a settings list (the Keyword page's Settings card). */
+export function CheckedFromRow({ project, keyword }: { project: Project; keyword: TrackedKeyword }) {
+  return (
+    <SettingRow label="Checked from" info={CHECKED_FROM_NOTE}>
+      <CheckedFromEditor project={project} keyword={keyword} />
+    </SettingRow>
   );
 }

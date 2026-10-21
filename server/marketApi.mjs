@@ -60,13 +60,17 @@
 // GET  /api/market/backlinks/internal?client=[&keyword=]   the newest internal-link post LinkMap sent (that has the keyword, when given), or null
 // GET  /api/market/backlinks/sources               which APIs this server has keys for
 // POST /api/market/backlinks/pull?client=&competitor=&source=[&perDomain=1&limit=][&confirm=1]
-//      pull from DataForSEO / Ahrefs / Semrush (Phase 3). Without confirm=1 only the estimate. SPENDS.
+//      pull from DataForSEO / Ahrefs / Semrush / Mangools (Phase 3). Without confirm=1 only the estimate. SPENDS.
+//      Mangools is slow by design (500 links a request, 11 seconds between requests), so with confirm=1 it answers 202
+//      { started, jobId } at once and runs in the background; the other sources answer when they are done.
+// GET  /api/market/backlinks/pull-status?job=  (or ?client=&competitor= for that competitor's newest) a background pull:
+//      { job: { state: running | done | stopped | failed, pages, expectedPages, rows, total, ... }, result }
 // POST /api/market/backlinks/fetch?target=&source=[&perDomain=1&limit=][&confirm=1]
 //      the CLIENT's own links from an API, returned to the app, which imports them like an export
 //      (Backlinks tables + reconcile). Nothing is stored here. Without confirm=1 only the estimate. SPENDS.
 // ---------------------------------------------------------------------------
 
-import { estimatePull, fetchBacklinks, pullCompetitorBacklinks, pullSources } from "./backlinkPull.mjs";
+import { estimatePull, estimatePullWithQuota, fetchBacklinks, pullCompetitorBacklinks, pullSources } from "./backlinkPull.mjs";
 import { groupByDay } from "../src/lib/serp/changes.ts";
 import { mapsCheckCost } from "../src/lib/serp/depth.ts";
 import { createGeocoder } from "./geocode.mjs";
@@ -103,7 +107,7 @@ async function readBody(req) {
   }
 }
 
-export function createMarketApi({ store, scheduler, sendJson, spend = null, now = Date.now, mapsLive = null, geocoder = createGeocoder(), gbp = null, grid = null, area = null, volumes = null, shots = null, readTables = null, readProject = null, overview = null }) {
+export function createMarketApi({ store, scheduler, sendJson, spend = null, now = Date.now, mapsLive = null, geocoder = createGeocoder(), gbp = null, grid = null, area = null, volumes = null, shots = null, readTables = null, readProject = null, overview = null, pullDeps = {} }) {
   const days = (url, dflt) => {
     const n = Number(url.searchParams.get("days"));
     return Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), 3650) : dflt;
@@ -111,6 +115,25 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, now 
   const opt = (url, k) => url.searchParams.get(k) || null;
   /** ?kind=maps reads the map pack checks (Google Maps' businesses), ?kind=finder the Local Finder lists; the default is the Google results page. */
   const kindOf = (url) => (["maps", "finder"].includes(url.searchParams.get("kind")) ? url.searchParams.get("kind") : "organic");
+  /** Background pulls (Mangools), newest last: in memory only. The rows are stored when a pull finishes, so a restart loses a running one and nothing half-stored. */
+  const pullJobs = new Map();
+  const jobView = (j) => ({ id: j.id, client: j.client, competitor: j.competitor, source: j.source, state: j.state, pages: j.pages, expectedPages: j.expectedPages, rows: j.rows, total: j.total, startedAt: j.startedAt, finishedAt: j.finishedAt });
+  const hostOf = (raw) => String(raw ?? "").trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/[/?#:].*$/, "");
+  function startPullJob(o) {
+    const competitor = hostOf(o.competitor);
+    const running = [...pullJobs.values()].find((j) => j.state === "running" && j.client === o.project && j.competitor === competitor && j.source === o.source);
+    if (running) return { job: running, already: true };
+    const job = { id: `pj_${now()}_${Math.random().toString(36).slice(2, 8)}`, client: o.project, competitor, source: o.source, state: "running", pages: 0, expectedPages: Math.ceil((o.limit || 1000) / 500), rows: 0, total: null, startedAt: now(), finishedAt: null, result: null };
+    pullJobs.set(job.id, job);
+    // Keep the last 30 finished ones; a running one is never dropped.
+    for (const [id, j] of pullJobs) if (pullJobs.size > 30 && j.state !== "running") pullJobs.delete(id);
+    const onProgress = (pr) => Object.assign(job, { pages: pr.pages, expectedPages: pr.expectedPages, rows: pr.rows, total: pr.total });
+    void pullCompetitorBacklinks({ store, spend, now, ...pullDeps }, { ...o, onProgress }).then(
+      (r) => Object.assign(job, { state: r.ok ? "done" : "stopped", result: r, finishedAt: now(), ...(r.ok ? { rows: r.rows, pages: r.pages } : {}) }),
+      (e) => Object.assign(job, { state: "failed", result: { ok: false, message: String(e?.message || e) }, finishedAt: now() }),
+    );
+    return { job, already: false };
+  }
   const recommender = createRecommend({ store, overview: async () => (overview ? overview() : null), readTables: async (names) => (readTables ? readTables(names) : {}), now });
 
   return async function handle(req, res, url) {
@@ -479,20 +502,40 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, now 
           return sendJson(res, 200, { ok: true, ...store.commitImport(q("import")) }), true;
         }
         if (req.method === "GET" && p === "/api/market/backlinks/sources") {
-          return sendJson(res, 200, { ok: true, sources: pullSources() }), true;
+          return sendJson(res, 200, { ok: true, sources: pullSources(pullDeps.env) }), true;
         }
         if (req.method === "POST" && p === "/api/market/backlinks/pull") {
           if (!needClient()) return true;
           const o = { project: client, competitor: q("competitor"), source: q("source"), perDomain: q("perDomain") === "1", limit: Number(q("limit")) || 1000 };
-          // Without confirm=1: the estimate only. Nothing is called and nothing is spent.
-          if (q("confirm") !== "1") return sendJson(res, 200, { ok: true, dryRun: true, estimate: estimatePull(o), sources: pullSources() }), true;
+          // Without confirm=1: the estimate only. Nothing is spent (Mangools' rows left are read, which is free).
+          if (q("confirm") !== "1") return sendJson(res, 200, { ok: true, dryRun: true, estimate: await estimatePullWithQuota(o, pullDeps), sources: pullSources(pullDeps.env) }), true;
           if (!spend) return sendJson(res, 503, { ok: false, code: "no-spend-guard" }), true;
+          if (o.source === "mangools") {
+            // One request every 11 seconds: too long to hold a request open, so it runs in the background and the caller reads its progress.
+            if (!pullSources(pullDeps.env)[o.source]) return sendJson(res, 400, { ok: false, code: "no-key", message: "No Mangools API key is saved on the server (Imports → API connections), so it can't fetch from mangools." }), true;
+            if (!o.competitor) return sendJson(res, 400, { ok: false, code: "competitor-required", message: "?competitor= is required" }), true;
+            const { job, already } = startPullJob(o);
+            return sendJson(res, 202, { ok: true, started: !already, alreadyRunning: already, jobId: job.id, job: jobView(job), estimate: estimatePull(o) }), true;
+          }
           const r = await pullCompetitorBacklinks({ store, spend, now }, o);
           return sendJson(res, r.ok ? 200 : 429, { ...r, ok: r.ok }), true;
         }
+        if (req.method === "GET" && p === "/api/market/backlinks/pull-status") {
+          let job = null;
+          if (q("job")) job = pullJobs.get(q("job"));
+          else {
+            if (!needClient()) return true;
+            if (!q("competitor")) return sendJson(res, 400, { ok: false, code: "job-or-competitor-required", message: "?job= or ?client=&competitor= is required" }), true;
+            job = [...pullJobs.values()].filter((j) => j.client === client && j.competitor === hostOf(q("competitor"))).pop() ?? null;
+          }
+          if (!job) return sendJson(res, 404, { ok: false, code: "no-such-job", message: "No background pull like that is known (the server forgets them when it restarts)." }), true;
+          return sendJson(res, 200, { ok: true, job: jobView(job), ...(job.result ? { result: job.result } : {}) }), true;
+        }
         if (req.method === "POST" && p === "/api/market/backlinks/fetch") {
           const o = { target: q("target"), source: q("source"), perDomain: q("perDomain") === "1", limit: Number(q("limit")) || 1000 };
-          if (q("confirm") !== "1") return sendJson(res, 200, { ok: true, dryRun: true, estimate: estimatePull(o), sources: pullSources() }), true;
+          // Mangools runs in the background (one request every 11 seconds) and is a competitor pull: the client's own links come from a LinkMiner export.
+          if (o.source === "mangools") return sendJson(res, 400, { ok: false, code: "mangools-competitors-only", message: "Mangools pulls are for competitors (Backlinks → Compare). For this client's own links, import a LinkMiner export." }), true;
+          if (q("confirm") !== "1") return sendJson(res, 200, { ok: true, dryRun: true, estimate: estimatePull(o), sources: pullSources(pullDeps.env) }), true;
           if (!spend) return sendJson(res, 503, { ok: false, code: "no-spend-guard" }), true;
           const got = await fetchBacklinks({ spend }, o);
           return sendJson(res, got.rows.length || !got.stopped ? 200 : 429, { ok: got.rows.length > 0 || !got.stopped, ...got }), true;

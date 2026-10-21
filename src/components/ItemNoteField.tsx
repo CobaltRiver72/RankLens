@@ -4,7 +4,6 @@ import type { GamePlanKind } from "@/lib/db";
 import { saveItemNote, useItemNote } from "@/lib/notes/itemNote";
 import { useDraft } from "@/lib/useData";
 import { Textarea } from "@/components/ui/textarea";
-import { Note } from "@/components/ui/note";
 
 export function ItemNoteField({ projectId, kind, value, placeholder = "Jot a note: title idea, content gap, redirect…" }: { projectId: string; kind: GamePlanKind; value: string; placeholder?: string }) {
   const stored = useItemNote(projectId, kind, value);
@@ -24,8 +23,14 @@ export function ItemNoteField({ projectId, kind, value, placeholder = "Jot a not
   return (
     <div className="space-y-1.5">
       <Textarea value={note.value} onFocus={note.onFocus} onChange={(e) => note.onChange(e.target.value)} onBlur={note.onBlur} placeholder={placeholder} aria-label="Note" />
-      <p className="text-xs text-muted-foreground">The same note shows in Search Console keywords and on the Game Plan.</p>
-      {saved && <Note tone="good">Saved</Note>}
+      <p className="flex flex-wrap items-center justify-between gap-x-3 text-xs text-muted-foreground">
+        <span>The same note shows in Search Console keywords and on the Game Plan.</span>
+        {saved && (
+          <span role="status" className="font-medium text-good">
+            Saved
+          </span>
+        )}
+      </p>
     </div>
   );
 }

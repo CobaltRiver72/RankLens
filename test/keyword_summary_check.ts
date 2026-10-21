@@ -28,4 +28,15 @@ assert.equal(summaryParts({ ...full, searchConsole: { position: 2, impressions: 
 assert.equal(summaryParts({ ...full, ai: { named: 0, of: 1 } })[4], "named by 0 of 1 AI tool", "never a bare percentage; zero is said");
 assert.equal(summaryParts({ ...full, searchConsole: { position: null, impressions: 0, periodLabel: "x" } })[2], "Search Console: nothing in this period");
 ok("an untracked keyword with nothing stored still reads plainly; a depth, one impression and zero named are worded right");
+const waiting = summaryParts({ ...none, pending: { google: "loading", maps: "loading", ai: "loading" } });
+assert.equal(waiting[0], "Google: reading…");
+assert.equal(waiting[1], "Maps: reading…");
+assert.equal(waiting[3], "AI: reading…", "a read still on its way is not 'not read yet'");
+assert.equal(summaryParts({ ...none, pending: { ai: "failed" } })[3], "AI: could not be read");
+assert.equal(summaryParts({ ...full, pending: { ai: "loading" } })[4], "named by 2 of 4 AI tools", "an answer already in wins over a pending flag");
+ok("a part still reading, or that failed, says so instead of 'not read yet'");
+assert.equal(summaryParts({ ...none, pending: { searchConsole: "loading" } })[2], "Search Console: reading…");
+assert.equal(summaryParts({ ...none, pending: { searchConsole: "none" } })[2], "Search Console: no period selected", "no period picked is not 'nothing in this period'");
+assert.equal(summaryParts({ ...none, pending: {} })[2], "Search Console: nothing in this period");
+ok("Search Console still reading, or no period selected, says so");
 console.log("keyword summary checks passed");

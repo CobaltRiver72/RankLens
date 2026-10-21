@@ -8,7 +8,7 @@
 // ---------------------------------------------------------------------------
 
 import { buildEvents, eventScope, eventsAround, inScope, scopeContext } from "../src/lib/timeline/events.ts";
-import { AFTER_WINDOWS, BEFORE_DAYS, MIN_READINGS, NOT_IN_GOOGLE, NOT_IN_MAPS, countWindow, positionWindow, summarize } from "../src/lib/work/beforeAfter.ts";
+import { AFTER_WINDOWS, BEFORE_DAYS, MIN_READINGS, NOT_IN_GOOGLE, NOT_IN_MAPS, SETTLED_LAG_DAYS, countWindow, positionWindow, summarize } from "../src/lib/work/beforeAfter.ts";
 import { mapsIdentity } from "../src/lib/rank/mapsPosition.ts";
 import { mapsPositionOf } from "../src/lib/market/competitorsView.ts";
 import { issueTimelineEvents } from "../src/lib/issues/timeline.ts";
@@ -404,7 +404,11 @@ export function createLearnData(deps) {
     }
     const hasGsc = !!(g() && p.gscProperty && g().tracked(p.gscProperty));
     const gscStart = addDays(day, -BEFORE_DAYS);
-    const gscEnd = addDays(day, 90) < today ? addDays(day, 90) : today;
+    // Search Console reports with a lag: its windows end at the last settled day, never at today, so a day Google has not finished
+    // reporting is not counted as a quiet one; and the before side starts at the store's first day, never counting earlier days as zero.
+    const settledTo = addDays(today, -SETTLED_LAG_DAYS);
+    const gscFirstDay = hasGsc ? ((await g().firstDay?.(p.gscProperty)) ?? null) : null;
+    const gscEnd = addDays(day, 90) < settledTo ? addDays(day, 90) : settledTo;
     if (scope.kind === "page") {
       if (!hasGsc) notes.push("Search Console is not connected and synced for this client, so only this page's tracked keywords are listed.");
       else {
@@ -482,9 +486,9 @@ export function createLearnData(deps) {
         const raw = (await g().read("series", p.gscProperty, gscStart, gscEnd, { query: gscQuery(it.keyword) })) ?? [];
         if (raw.length) {
           const counts = raw.map((r) => ({ day: r.date, clicks: r.clicks, impressions: r.impressions }));
-          gscPosition = AFTER_WINDOWS.map((n) => positionWindow(raw.filter((r) => r.impressions > 0 && r.position != null).map((r) => ({ day: r.date, value: r.position })), null, day, today, n, MIN_READINGS["gsc-position"]));
-          clicks = AFTER_WINDOWS.map((n) => countWindow(counts, "clicks", day, today, n));
-          impressions = AFTER_WINDOWS.map((n) => countWindow(counts, "impressions", day, today, n));
+          gscPosition = AFTER_WINDOWS.map((n) => positionWindow(raw.filter((r) => r.impressions > 0 && r.position != null).map((r) => ({ day: r.date, value: r.position })), null, day, settledTo, n, MIN_READINGS["gsc-position"]));
+          clicks = AFTER_WINDOWS.map((n) => countWindow(counts, "clicks", day, settledTo, n, gscFirstDay));
+          impressions = AFTER_WINDOWS.map((n) => countWindow(counts, "impressions", day, settledTo, n, gscFirstDay));
         }
       }
       rows.push({ keyword: it.keyword, source: it.source, page: it.page, google, maps, gscPosition, clicks, impressions });
@@ -496,6 +500,8 @@ export function createLearnData(deps) {
     return {
       day,
       today,
+      /** The last day Search Console has settled: its clicks, impressions and position are read to here (src/lib/work/beforeAfter.ts). */
+      settledTo,
       scope,
       ...(found ? { event: { id: found.id, day: found.day, source: found.source, kind: found.kind, title: found.title, ...(found.detail ? { detail: found.detail } : {}), ...(found.url ? { url: found.url } : {}), ...(found.keywords?.length ? { keywords: found.keywords } : {}) } } : {}),
       windows: [...AFTER_WINDOWS],
