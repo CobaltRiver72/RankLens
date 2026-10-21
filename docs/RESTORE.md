@@ -12,6 +12,7 @@ A set is one folder in R2, `sets/<YYYY-MM-DD>/` in the bucket `ranklens-backups`
 | File | What it is | Goes back to |
 |---|---|---|
 | `gsc.sqlite.gz` | Search Console history (the only copy of days Google deleted) | `<STATE_DIR>/gsc/gsc.sqlite` |
+| `ga4.sqlite.gz` | Google Analytics history: visits, key events and cities per day, per client (daily copy kept 7 days on the server too, in `ga4/backups`) | `<STATE_DIR>/ga4/ga4.sqlite` |
 | `market.sqlite.gz` | Rank checks, map pack, map grid scans, GBP profiles, reviews, competitor links, volumes, SERP changes | `<STATE_DIR>/market/market.sqlite` |
 | `ai.sqlite.gz` | AI Visibility runs and answers | `<STATE_DIR>/ai/ai.sqlite` |
 | `reports.sqlite.gz` | Stored client reports | `<STATE_DIR>/reports/reports.sqlite` |
@@ -89,8 +90,9 @@ With the app stopped, on the host (SSH or the file manager), replacing any file 
 
 ```bash
 S=~/ranklens-data     # your RANKLENS_STATE_DIR
-mkdir -p $S/gsc $S/market $S/ai $S/reports $S/costs $S/watch $S/vault $S/companion
+mkdir -p $S/gsc $S/ga4 $S/market $S/ai $S/reports $S/costs $S/watch $S/vault $S/companion
 cp out/gsc.sqlite     $S/gsc/gsc.sqlite
+cp out/ga4.sqlite     $S/ga4/ga4.sqlite
 cp out/market.sqlite  $S/market/market.sqlite
 cp out/ai.sqlite      $S/ai/ai.sqlite
 cp out/reports.sqlite $S/reports/reports.sqlite
