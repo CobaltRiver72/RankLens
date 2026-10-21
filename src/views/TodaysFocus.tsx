@@ -33,6 +33,7 @@ import { PlacementAlertsCard } from "@/components/PlacementAlertsCard";
 import { AiAlertsCard } from "@/components/AiAlertsCard";
 import { SpendAlertsCard } from "@/components/SpendAlertsCard";
 import { fmtInt, fmtPos, fmtPct } from "@/lib/utils";
+import { Ga4AlertsCard, Ga4Focus } from "@/views/ga4/FocusLeads";
 
 // Search Console names a country by its three-letter code ("usa"); a file export may give two letters or the name. A name is shown
 // as it is; a code becomes the country's name, and one this list does not know stays as the code.
@@ -145,6 +146,7 @@ export function TodaysFocus() {
         {/* A client with no Search Console data yet can still have AI answers that changed. */}
         {projectId && <AiAlertsCard projectId={projectId} />}
         {projectId && <SpendAlertsCard projectId={projectId} />}
+        {projectId && <Ga4AlertsCard projectId={projectId} />}
         {/* A read that failed is not "no data yet": say so, with a Retry, instead of asking for an import. */}
         <GscReadError projectId={projectId} ids={[activeSnapshotId, compareId]} />
         {reading ? (
@@ -198,6 +200,9 @@ export function TodaysFocus() {
       {/* What DataForSEO charged over what RankLens expected (Costs → DataForSEO spend). Nothing when there is nothing. */}
       {projectId && <SpendAlertsCard projectId={projectId} />}
 
+      {/* Google Analytics: tracking or leads that stopped, sync trouble. Nothing for a client without Analytics or with nothing to say. */}
+      {projectId && <Ga4AlertsCard projectId={projectId} />}
+
       {/* KPI cards */}
       {/* CTR is a KPI like the other three, with its own trend and change —
           it used to be a line of loose text under the cards. */}
@@ -224,6 +229,9 @@ export function TodaysFocus() {
       </StatGrid>
 
       {dates && dates.length > 1 && <PerformanceChart projectId={projectId} dates={dates} />}
+
+      {/* What happened after the click (Google Analytics): leads from Google, the pages that bring them, clicks but no leads. Absent without Analytics. */}
+      {projectId && <Ga4Focus projectId={projectId} />}
 
       {/* Action cards */}
       <div className="grid items-stretch gap-3 lg:grid-cols-3">

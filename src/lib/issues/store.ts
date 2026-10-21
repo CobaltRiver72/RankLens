@@ -6,6 +6,7 @@ import { db } from "@/lib/db";
 import { buildIssue, statusDates, type Issue, type IssueCategory, type IssueSeverity, type IssueStatus } from "./model";
 import type { IssueEvent } from "./history";
 import { todayIso } from "@/lib/work/store";
+import { noLeadsIssue, type NoLeadsPage, type NoLeadsPeriod } from "./noLeads";
 
 // The local day, as work items use (src/lib/work/store.ts): 6 pm Pacific on Sept 30 is Sept 30 here too, not Oct 1.
 const today = todayIso;
@@ -56,4 +57,22 @@ export async function fetchIssueEvents(projectId: string, issueId?: string): Pro
   } catch {
     return [];
   }
+}
+
+/**
+ * Add the "Clicks but no leads" issues for these pages (src/lib/issues/noLeads.ts). A page already recorded (even if fixed or set aside) is left
+ * alone: the result says how many were new and how many were already there.
+ */
+export async function addNoLeadsIssues(projectId: string, pages: readonly NoLeadsPage[], o: { period: NoLeadsPeriod; leadEvents: string[] }): Promise<{ added: number; already: number }> {
+  let added = 0;
+  let already = 0;
+  for (const p of pages) {
+    const row = noLeadsIssue(projectId, p, { ...o, now: Date.now(), today: today(), random: () => crypto.randomUUID() });
+    if (await db.issue.get(row.id)) already++;
+    else {
+      await db.issue.add(row);
+      added++;
+    }
+  }
+  return { added, already };
 }

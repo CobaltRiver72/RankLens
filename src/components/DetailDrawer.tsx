@@ -51,6 +51,7 @@ import { numText, posText } from "@/lib/charts/chartMath";
 import { noteMarkerElements, useChartNotes, valueOnLine } from "@/components/charts/NoteMarkers";
 import { fmtDate } from "@/lib/ui/format";
 import { Segmented } from "@/components/ui/segmented";
+import { AfterTheClick } from "@/views/ga4/AfterTheClick";
 
 type MetricKey = "clicks" | "impressions" | "position";
 const METRICS: { key: MetricKey; label: string; color: string }[] = [
@@ -262,6 +263,11 @@ export function DetailDrawer() {
                   </span>
                   <ArrowRight />
                 </Button>
+              )}
+
+              {/* After the click: visits and leads from Google Analytics, only for a client that has it */}
+              {value && activeRow && (isKeyword ? relation.real : true) && (
+                <AfterTheClick projectId={projectId} kind={isKeyword ? "keyword" : "page"} impressions={activeRow.impressions} clicks={activeRow.clicks} pages={isKeyword ? relation.items.map((it) => it.value) : [value]} />
               )}
 
               {/* Trend chart */}

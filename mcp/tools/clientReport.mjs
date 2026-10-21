@@ -130,7 +130,28 @@ export async function reportFor(p, { month, today, preparedBy, tables, withResul
       }
     }
   }
-  const input = await gatherReport({ client: { id: p.id, name: p.name, domain: p.domain || undefined }, month, today, preparedBy, readers, gscNote, tables: { ...tables, issueEvents }, workNotes, range, ai, local, rankings, market: marketChanges, issueAfter });
+  // Visits and leads from Google (Google Analytics): the month and the month before, only for a client that has it connected.
+  let analytics;
+  let analyticsNote;
+  if (p.ga4?.propertyId) {
+    const read = async (m) => {
+      const res = await authedFetch(`/api/ga4/screens/snapshot?client=${encodeURIComponent(p.id)}&kind=month&month=${encodeURIComponent(m)}`);
+      const body = await res.json().catch(() => null);
+      if (!res.ok || !body?.ok) throw new Error(body?.message || `HTTP ${res.status}`);
+      return body;
+    };
+    try {
+      const cur = await read(month);
+      if (cur.connected && cur.ga4) {
+        // The month before: when Analytics does not cover it the report simply has nothing to compare with.
+        const prev = await read(prevMonth(month)).catch(() => null);
+        analytics = { month: cur.ga4, previous: prev?.connected && prev.ga4 ? prev.ga4 : null };
+      } else if (cur.connected) analyticsNote = (cur.gaps ?? [])[0] ?? "Google Analytics has no visits stored for the month.";
+    } catch (e) {
+      analyticsNote = `Google Analytics could not be read (${String(e?.message || e).slice(0, 120)}).`;
+    }
+  }
+  const input = await gatherReport({ client: { id: p.id, name: p.name, domain: p.domain || undefined }, month, today, preparedBy, readers, gscNote, tables: { ...tables, issueEvents }, workNotes, range, ai, local, rankings, market: marketChanges, issueAfter, analytics, analyticsNote });
   return buildReport(input);
 }
 

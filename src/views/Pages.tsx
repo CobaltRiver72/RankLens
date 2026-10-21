@@ -30,12 +30,17 @@ import { TABLE_MEDIA } from "@/lib/ui/sizes";
 import { pageSearchText, pageSearchQuery, fmtInt } from "@/lib/utils";
 import { pageColumns, metricStats, ShowMore, CARD_STEP } from "./columns";
 import { useDetail } from "@/store/detail";
+import { useGa4 } from "@/lib/ga4/client";
+import { useGa4Period } from "@/views/ga4/usePeriod";
+import { usePageNumbers, withGa4Columns, ga4PageStats } from "@/views/ga4/pageNumbers";
+import { Ga4Fine } from "@/views/ga4/bits";
 
 // Module-level so they keep their identity: DataTable's search memo keys on them.
 const pageText = (r: ScoredPage) => pageSearchText(r.page);
 // A regex is written against the URL, not the fuzzy-search text (see regexText).
 const pageUrl = (r: ScoredPage) => r.page;
 const rowId = (r: ScoredPage) => r.id;
+const urlOfRow = (r: ScoredPage) => r.page;
 const pathOf = (url: string) => url.replace(/^https?:\/\/[^/]+/, "") || "/";
 
 /** Opportunity first, then a total order — see the same comparator in Keywords. */
@@ -91,6 +96,16 @@ export function Pages() {
   const scored = React.useMemo(() => rawScored.filter((p) => !isExcluded(p.page)), [rawScored, isExcluded]);
   const hidden = rawScored.length - scored.length;
   const inSnapshot = React.useMemo(() => scored.reduce((n, r) => (r.lost ? n : n + 1), 0), [scored]);
+  // Analytics beside Search Console (docs/GA4-PLAN.md F6): the same days as the rows, one request, absent for a client without Analytics.
+  const ga = useGa4(projectId);
+  const activePeriod = useGa4Period();
+  const gaPeriod = React.useMemo(() => {
+    if (scope !== "all") return activePeriod;
+    return liveAll && ga.range?.from && ga.range?.through ? { start: ga.range.from, end: ga.range.through } : null;
+  }, [scope, activePeriod, liveAll, ga.range?.from, ga.range?.through]);
+  const nums = usePageNumbers(ga.connected ? projectId : null, gaPeriod);
+  const columns = React.useMemo(() => withGa4Columns(pageColumns, urlOfRow, nums), [nums]);
+  const cardStats = React.useMemo(() => (nums.ready ? (r: ScoredPage) => [...metricStats(r), ...ga4PageStats(nums, r.page)] : metricStats), [nums]);
   const merged = React.useMemo(() => unionSnapshots(snapshots, activeSnapshotId).length, [snapshots, activeSnapshotId]);
   // Built once per row set, not on every render: the dialog scans it per keystroke.
   const allPageUrls = React.useMemo(() => rawScored.filter((p) => !p.lost).map((p) => p.page), [rawScored]);
@@ -188,7 +203,7 @@ export function Pages() {
         <TableFrame rows={data.length} loading={allLoading} empty={emptyState}>
           <DataTable<ScoredPage>
             data={data}
-            columns={pageColumns}
+            columns={columns}
             getRowId={rowId}
             searchText={pageText}
             regexText={pageUrl}
@@ -217,13 +232,14 @@ export function Pages() {
                 <AddToPlanButton kind="page" value={r.page} targetPage={r.page} targetPosition={r.targetPos} />
               </div>
             )}
-            stats={metricStats}
+            stats={cardStats}
             onOpen={(r) => open({ kind: "page", value: r.page })}
             empty={needle ? `No page matches “${search.trim()}”.` : "No pages match this filter."}
           />
           <ShowMore shown={Math.min(cardLimit, cardRows.length)} total={cardRows.length} onMore={() => setCardLimit((n) => n + CARD_STEP)} />
         </div>
       )}
+      {!stateOnly && nums.ready && <Ga4Fine range={nums.range} approx={nums.approx} />}
       {!stateOnly && (
         <p className="text-xs text-muted-foreground">
           {wide ? "Click a row to open it." : "Press Open on a page to see it in full."}

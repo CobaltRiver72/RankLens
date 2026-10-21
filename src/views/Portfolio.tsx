@@ -16,6 +16,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { Briefcase, Loader2 } from "lucide-react";
 import { db, type Project } from "@/lib/db";
 import { aiPortfolio, type AiPortfolioLine } from "@/lib/ai/client";
+import { ga4, type Ga4Alert } from "@/lib/ga4/client";
 import { useAppState } from "@/store/appState";
 import { DataTable, type ColumnMetaRL } from "@/components/DataTable";
 import { PageHeader } from "@/components/PageHeader";
@@ -80,6 +81,9 @@ interface Row {
   position: number | null;
   /** The AI tracker's line for the client (named in how many of the newest cycle's answers), or null when the tracker isn't there. */
   ai: AiPortfolioLine | null;
+  /** Leads from Google (Google Analytics, the same 28 days) and the 28 before; null for a client with no Analytics, or nothing stored yet. */
+  leads: number | null;
+  prevLeads: number | null;
 }
 
 const DAY = 86_400_000;
@@ -178,6 +182,16 @@ function AiCell({ line }: { line: AiPortfolioLine | null }) {
     </div>
   );
 }
+
+/** Present only when some client has Analytics (docs/GA4-PLAN.md F9): a portfolio with none reads exactly as before. */
+const LEADS_COLUMN: ColumnDef<Row, unknown> = {
+  id: "leads",
+  header: () => <span title="Calls, forms and bookings from Google search visits (Google Analytics key events chosen as leads), last 28 days">Leads</span>,
+  size: COL_W.number,
+  accessorFn: (r) => r.leads ?? -1,
+  cell: ({ row }) => (row.original.leads === null ? <span className="text-muted-foreground">—</span> : <ValueWithDelta value={row.original.leads} prev={row.original.prevLeads} />),
+  meta: { label: "Leads from Google, 28 days", align: "right", exportValue: ((r: Row) => r.leads ?? undefined) as never } satisfies ColumnMetaRL,
+};
 
 const COLUMNS: ColumnDef<Row, unknown>[] = [
   {
@@ -444,6 +458,26 @@ export function Portfolio() {
     };
   }, [status?.available, complete]);
 
+  // Google Analytics, one read for the whole portfolio (leads from Google, the same 28 days against the 28 before) and its alerts. Nothing at all when
+  // no client has Analytics, or the server cannot answer: the screen then reads as before.
+  const [analytics, setAnalytics] = React.useState<{ leads: Map<string, { leads: number; prev: number | null }>; alerts: Ga4Alert[] } | null>(null);
+  React.useEffect(() => {
+    let live = true;
+    const { cur } = ranges();
+    Promise.all([ga4.fleet({ start: cur.start, end: cur.end, channel: "google", compare: true }), ga4.alerts()]).then(
+      ([f, al]) => {
+        if (!live) return;
+        const leads = new Map<string, { leads: number; prev: number | null }>();
+        for (const r of f.rows) if (r.totals) leads.set(r.client, { leads: r.totals.leads, prev: r.previous && !r.previous.startsLater ? r.previous.totals.leads : null });
+        setAnalytics(f.rows.length ? { leads, alerts: al.alerts } : null);
+      },
+      () => live && setAnalytics(null),
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+
   // The AI tracker's line per client; nothing (the column shows a dash) when the tracker isn't on this server.
   const [aiLines, setAiLines] = React.useState<Record<string, AiPortfolioLine> | null>(null);
   React.useEffect(() => {
@@ -498,10 +532,20 @@ export function Portfolio() {
           prevImpressions: p ? p.impressions : null,
           position: s?.position || null,
           ai: aiLines?.[project.id] ?? null,
+          leads: analytics?.leads.get(project.id)?.leads ?? null,
+          prevLeads: analytics?.leads.get(project.id)?.prev ?? null,
         };
       })
       .sort((a, b) => (b.clicks ?? -1) - (a.clicks ?? -1) || a.project.name.localeCompare(b.project.name));
-  }, [projects, fleet, status, aiLines]);
+  }, [projects, fleet, status, aiLines, analytics]);
+  const hasLeads = rows.some((r) => r.leads !== null);
+  const columns = React.useMemo(() => (hasLeads ? [...COLUMNS.slice(0, 4), LEADS_COLUMN, ...COLUMNS.slice(4)] : COLUMNS), [hasLeads]);
+  // The Search Console alerts and the Analytics ones in one list, worst first (the sort is stable: each source keeps its own order).
+  const allAlerts = React.useMemo<Alert[]>(() => {
+    const ga: Alert[] = (analytics?.alerts ?? []).map((a) => ({ clientId: a.client, projectId: a.client, name: a.clientName, kind: `ga4-${a.kind}`, severity: a.severity, title: a.title, detail: a.detail }));
+    const rank = { high: 0, medium: 1, low: 2, good: 3 } as const;
+    return [...(alerts?.alerts ?? []), ...ga].sort((x, y) => rank[x.severity] - rank[y.severity]);
+  }, [alerts, analytics]);
 
   const totals = React.useMemo(() => {
     const t = { clicks: 0, prevClicks: 0, impressions: 0, prevImpressions: 0 };
@@ -544,10 +588,10 @@ export function Portfolio() {
         />
       )}
       {status?.available && <OrphanGscData />}
-      {alerts && (
+      {(alerts || allAlerts.length > 0) && (
         <AlertsPanel
-          alerts={alerts.alerts}
-          windows={alerts.windows}
+          alerts={allAlerts}
+          windows={alerts?.windows ?? null}
           onOpen={(id) => {
             setProjectId(id);
             setView("today");
@@ -579,6 +623,7 @@ export function Portfolio() {
               { label: "Impressions, 28 days", value: <ValueWithDelta value={r.impressions} prev={r.prevImpressions} /> },
               { label: "Position", value: <span className="tabular-nums">{fmtPos(r.position)}</span> },
               { label: "AI Visibility", value: <AiCell line={r.ai} /> },
+              ...(r.leads !== null ? [{ label: "Leads from Google, 28 days", value: <ValueWithDelta value={r.leads} prev={r.prevLeads} /> }] : []),
               { label: "GSC history", value: <HistoryCell row={r} /> },
             ]}
             onOpen={openClient}
@@ -595,7 +640,7 @@ export function Portfolio() {
         >
           <DataTable<Row>
             data={rows}
-            columns={COLUMNS}
+            columns={columns}
             density="twoLine"
             getRowId={(r) => r.project.id}
             searchText={(r) => `${r.project.name} ${r.property ?? ""}`}

@@ -10,6 +10,10 @@ import { pageKey, targetPageGroups, type TargetGroup } from "@/lib/linkplan/targ
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { pageJoinKey } from "@/lib/ga4/pageKey";
+import { ga4Screens } from "@/views/ga4/api";
+import { connectedOnly, useGa4Read } from "@/views/ga4/useGa4Read";
+import { useGa4Period } from "@/views/ga4/usePeriod";
 
 /** Pages listed before "Show all": the dialog stays short; search finds the rest. */
 const SHOWN = 8;
@@ -19,6 +23,11 @@ export function TargetPagePicker({ projectId, value, onChange, autoFocus }: { pr
   const services = useLiveQuery(() => db.servicePage.where("projectId").equals(projectId).toArray(), [projectId]);
   const keywords = useLiveQuery(() => db.trackedKeyword.where("projectId").equals(projectId).toArray(), [projectId]);
   const groups = React.useMemo(() => targetPageGroups({ sitePages: sitePages ?? [], services: services ?? [], keywords: keywords ?? [] }), [sitePages, services, keywords]);
+  // Which pages bring leads (docs/GA4-PLAN.md F14): leads from Google per page over the screen's period, one request, only for a client with Analytics.
+  const period = useGa4Period();
+  const lr = useGa4Read(projectId, period ? `leads|${period.start}|${period.end}` : null, () => ga4Screens.leadsByPage({ client: projectId, start: period!.start, end: period!.end }), !!period);
+  const leadsAnswer = connectedOnly(lr.data);
+  const leadsByKey = React.useMemo(() => (leadsAnswer ? new Map(leadsAnswer.rows.map((r) => [r.page, r])) : null), [leadsAnswer]);
   const [group, setGroup] = React.useState<TargetGroup | null>(null);
   const [q, setQ] = React.useState("");
   const [all, setAll] = React.useState(false);
@@ -69,6 +78,7 @@ export function TargetPagePicker({ projectId, value, onChange, autoFocus }: { pr
                     {p.path}
                   </span>
                   {p.note && <span className="min-w-0 max-w-[50%] truncate text-xs text-muted-foreground">{p.note}</span>}
+                  {leadsByKey && <LeadsHint row={leadsByKey.get(pageJoinKey(p.url))} />}
                   {p.guessed && <span className="shrink-0 text-xs text-muted-foreground">kind guessed</span>}
                 </button>
               </li>
@@ -85,5 +95,19 @@ export function TargetPagePicker({ projectId, value, onChange, autoFocus }: { pr
       <Input value={value} onChange={(e) => onChange(e.target.value)} placeholder={groups.length ? "Pick a page above, or type its URL" : "https://client.com/service/"} autoFocus={autoFocus} aria-label="Target page URL" />
       {!loading && !groups.length && <p className="text-xs text-muted-foreground">No pages read for this client yet. Schema reads the site's sitemap (free); after that its pages show here by kind.</p>}
     </div>
+  );
+}
+
+/** "4 leads" beside a page that brings them; "no leads" when it has visits and none; nothing when Analytics saw no visits to it. */
+function LeadsHint({ row }: { row: { sessions: number; leads: number } | undefined }) {
+  if (!row || row.sessions <= 0) return null;
+  return row.leads > 0 ? (
+    <span className="shrink-0 text-xs font-medium text-good tabular-nums" title="Leads from Google visits to this page in the report period (calls, forms, bookings).">
+      {row.leads} {row.leads === 1 ? "lead" : "leads"}
+    </span>
+  ) : (
+    <span className="shrink-0 text-xs text-muted-foreground" title="Visits from Google in the report period, none of them became a lead.">
+      no leads
+    </span>
   );
 }

@@ -96,6 +96,30 @@ export interface SnapSearch extends Sourced {
   position: number | null;
 }
 
+// --- Google Analytics (visits and leads from Google search) -------------------------------------------------------------------
+
+/** The numbers of one group of visits: visits (sessions), the share that stayed, leads, leads per visit. All from src/lib/ga4/numbers.ts, on the server. */
+export interface SnapGa4Numbers {
+  visits: number;
+  stayed: number;
+  leads: number;
+  leadRate: number;
+}
+/** Visits and leads from Google Analytics for the snapshot's window. Absent when the client has no Analytics, or Analytics does not cover the whole window (the snapshot's gaps say which). */
+export interface SnapGa4 extends Sourced {
+  period: { start: string; end: string };
+  timeZone: string | null;
+  /** The events that counted as leads when the snapshot was taken. Empty: leads were not counted. */
+  leadEvents: string[];
+  /** Visits from Google search. */
+  google: SnapGa4Numbers;
+  /** Visits from everywhere. */
+  all: SnapGa4Numbers;
+  topPages: { page: string; visits: number; leads: number }[];
+  /** Days in the window Google flagged as approximate. */
+  approxDays?: number;
+}
+
 // --- keyword positions --------------------------------------------------------------------------------------------------------
 
 export interface SnapKeyword {
@@ -346,6 +370,8 @@ export interface Snapshot {
   work: SnapWork | null;
   /** The issue register on that day (found, fixed, open, set aside; the month's list for a month). Absent in snapshots written before issues were kept. */
   issues?: SnapIssues | null;
+  /** Visits and leads from Google Analytics, when the client has it and it covers the window. Absent in snapshots written before Analytics, and for a client without it. */
+  ga4?: SnapGa4 | null;
   /** A monthly summary written after its month, from what was stored then (the server wasn't writing summaries yet). */
   backfilled?: boolean;
   /** Plain reasons a part is missing ("Search Console isn't connected"), so a gap is explained, never silent. */
@@ -353,7 +379,7 @@ export interface Snapshot {
 }
 
 /** The pieces a snapshot is made of, as the gatherer read them; `assemble` puts the header on. */
-export function assemble(spec: SnapshotSpec, client: Snapshot["client"], parts: Partial<Pick<Snapshot, "search" | "rankings" | "mapGrid" | "ai" | "gbp" | "links" | "work" | "issues">> & { gaps?: string[] }, takenAt: number): Snapshot {
+export function assemble(spec: SnapshotSpec, client: Snapshot["client"], parts: Partial<Pick<Snapshot, "search" | "rankings" | "mapGrid" | "ai" | "gbp" | "links" | "work" | "issues" | "ga4">> & { gaps?: string[] }, takenAt: number): Snapshot {
   return {
     version: SNAPSHOT_VERSION,
     kind: spec.kind,
@@ -369,6 +395,8 @@ export function assemble(spec: SnapshotSpec, client: Snapshot["client"], parts: 
     links: parts.links ?? null,
     work: parts.work ?? null,
     issues: parts.issues ?? null,
+    // Only when the client has Analytics: a snapshot of a client without it is exactly what it was before.
+    ...(parts.ga4 ? { ga4: parts.ga4 } : {}),
     gaps: parts.gaps ?? [],
   };
 }

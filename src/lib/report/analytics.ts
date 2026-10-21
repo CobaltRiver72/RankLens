@@ -1,0 +1,99 @@
+// Visits and leads from Google (Google Analytics) in the monthly client report (docs/GA4-PLAN.md F10): the month against the month before,
+// and the pages that brought the leads. Pure. The numbers are read, never worked out here: visits, the share that stayed, leads and leads per
+// visit come from the server's one set of formulas (src/lib/ga4/numbers.ts) inside each SnapGa4; the only arithmetic is the change against
+// the month before, through `changeRatio`.
+//
+// Written for a shop owner: "visits from Google", "stayed", "leads" — never "sessions" or "key events". A client without Analytics has no
+// part at all (the report is exactly what it was before).
+
+import { changeRatio } from "../ga4/numbers.ts";
+import type { SnapGa4 } from "./snapshot.ts";
+
+export interface AnalyticsInput {
+  /** The report's month. */
+  month: SnapGa4;
+  /** The month before, when Analytics covers it too. */
+  previous: SnapGa4 | null;
+}
+
+/** One figure this month, last month's, and the change (percent, one decimal; null with nothing to compare with). */
+export interface AnalyticsFigure {
+  now: number;
+  prev: number | null;
+  changePct: number | null;
+}
+export interface AnalyticsPart {
+  period: { start: string; end: string };
+  previousPeriod: { start: string; end: string } | null;
+  visits: AnalyticsFigure;
+  /** 0–1: the share of visits that stayed and looked around. */
+  stayed: AnalyticsFigure;
+  /** Absent when no events count as leads for this client: leads are then not counted, and the report does not say 0. */
+  leads: AnalyticsFigure | null;
+  /** 0–1: leads per visit. */
+  leadRate: AnalyticsFigure | null;
+  topPages: { page: string; visits: number; leads: number }[];
+  /** Some days of the month are approximate (Google folded, sampled or withheld some rows). */
+  approx: boolean;
+}
+
+const days = (p: { start: string; end: string }) => Math.round((Date.parse(`${p.end}T00:00:00Z`) - Date.parse(`${p.start}T00:00:00Z`)) / 86_400_000) + 1;
+const pct1 = (frac: number | null) => (frac == null ? null : Math.round(frac * 1000) / 10);
+
+/** The part of the report, or null when the month has no visits to talk about. */
+export function buildAnalytics(a: AnalyticsInput | null | undefined): AnalyticsPart | null {
+  if (!a?.month || !(a.month.google.visits > 0)) return null;
+  const m = a.month;
+  const p = a.previous && a.previous.google.visits > 0 ? a.previous : null;
+  // Last month's figure scaled to this month's days (31 days against 30 is not a rise), as the Search Console part does.
+  const k = p ? days(m.period) / days(p.period) : 1;
+  const fig = (now: number, prev: number | null, scale: boolean): AnalyticsFigure => ({ now, prev, changePct: prev == null ? null : pct1(changeRatio(scale ? prev * k : prev, now)) });
+  const counted = m.leadEvents.length > 0;
+  return {
+    period: m.period,
+    previousPeriod: p ? p.period : null,
+    visits: fig(m.google.visits, p?.google.visits ?? null, true),
+    stayed: fig(m.google.stayed, p?.google.stayed ?? null, false),
+    leads: counted ? fig(m.google.leads, p && p.leadEvents.length ? p.google.leads : null, true) : null,
+    leadRate: counted ? fig(m.google.leadRate, p && p.leadEvents.length ? p.google.leadRate : null, false) : null,
+    topPages: counted ? m.topPages.filter((x) => x.leads > 0).slice(0, 5) : [],
+    approx: (m.approxDays ?? 0) > 0,
+  };
+}
+
+/** The lines this part offers the report's opening, with a weight like the others (monthly.ts). */
+export function analyticsHeadline(a: AnalyticsPart, monthLabel: string): { s: number; t: string }[] {
+  const out: { s: number; t: string }[] = [];
+  const fmt = (n: number) => n.toLocaleString("en-US");
+  if (a.leads && a.leads.now > 0) {
+    out.push({ s: 70, t: `${fmt(a.leads.now)} lead${a.leads.now === 1 ? "" : "s"} from Google in ${monthLabel}${a.leads.prev != null ? ` (${fmt(a.leads.prev)} the month before)` : ""}.` });
+  } else if (a.visits.changePct != null && a.visits.changePct >= 10) {
+    out.push({ s: 50, t: `Visits from Google rose ${a.visits.changePct}% to ${fmt(a.visits.now)}.` });
+  }
+  return out;
+}
+
+const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] as string);
+const fmt = (n: number) => n.toLocaleString("en-US");
+const rate = (r: number) => `${Math.round(r * (r >= 0.1 ? 100 : 1000)) / (r >= 0.1 ? 1 : 10)}%`;
+const sgn = (n: number | null) => (n === null ? "" : `${n > 0 ? "+" : ""}${n}% vs last month`);
+const tone = (n: number | null) => (n === null || n === 0 ? "" : n > 0 ? "good" : "bad");
+const pathOf = (key: string) => {
+  const i = key.indexOf("/");
+  return i === -1 ? "/" : key.slice(i);
+};
+
+/** The report's section. */
+export function renderAnalyticsHtml(a: AnalyticsPart): string {
+  const kpi = (label: string, value: string, change = "", cls = "") => `<div class="kpi"><div class="kl">${esc(label)}</div><div class="kv">${esc(value)}</div>${change ? `<div class="kc ${cls}">${esc(change)}</div>` : ""}</div>`;
+  const kp = [
+    kpi("Visits from Google", fmt(a.visits.now), sgn(a.visits.changePct), tone(a.visits.changePct)),
+    kpi("Stayed and looked around", rate(a.stayed.now), a.stayed.prev != null ? `${rate(a.stayed.prev)} last month` : ""),
+    ...(a.leads ? [kpi("Leads", fmt(a.leads.now), sgn(a.leads.changePct), tone(a.leads.changePct))] : []),
+    ...(a.leadRate ? [kpi("Leads per visit", rate(a.leadRate.now), a.leadRate.prev != null ? `${rate(a.leadRate.prev)} last month` : "")] : []),
+  ];
+  return `<section><h2>Visits and leads from Google</h2><p class="sub">People who came to the site from a Google search, and what they did next: ${esc(a.period.start)} to ${esc(a.period.end)}.${a.leads ? " A lead is a phone call, a form or a booking made from a visit." : ""}</p>
+<div class="kpis">${kp.join("")}</div>
+${a.topPages.length ? `<h3>Pages that brought the leads</h3><div class="table-wrap"><table><thead><tr><th>Page</th><th class="n">Visits</th><th class="n">Leads</th></tr></thead><tbody>${a.topPages.map((p) => `<tr><td>${esc(pathOf(p.page))}</td><td class="n">${fmt(p.visits)}</td><td class="n good">${fmt(p.leads)}</td></tr>`).join("")}</tbody></table></div>` : ""}
+${a.approx ? `<p class="sub">Some days this month are approximate (Google did not give every detail), so read these numbers as close, not exact.</p>` : ""}</section>`;
+}
