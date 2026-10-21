@@ -5,14 +5,22 @@
 //   - an "after" that is younger than its window is "so far" (read as far as it has got); under 7 days it is "too soon", never a number;
 //   - a side with too few readings is "too few to tell", never a number (the same minimums as lib/work/outcomes.ts);
 //   - clicks need enough of them (results.ts MIN_CLICKS_FOR_VERDICT) or the answer is "too few clicks to tell";
+//   - Search Console reports with a lag: its windows are read to the last SETTLED day (today − SETTLED_LAG_DAYS), passed in place of "today",
+//     so a day Google has not finished reporting is never counted as a quiet one; and days before the store's first day are never counted
+//     as zero: a before side with fewer than MIN_BEFORE_DAYS stored days is "not enough history before", never a number;
 //   - positions are judged beyond the CONTROL (tracked keywords with no change of their own near the day), as outcomeOf does.
 // Correlation, never proof. Pure and erasable TypeScript: the app, the server and the MCP load it.
 // ---------------------------------------------------------------------------
 
 import { RULES, addDays, sideOf, type Pt, type Side } from "./outcomes.ts";
 import { FLAT_BELOW_PCT, MIN_CLICKS_FOR_VERDICT } from "./results.ts";
+import { SETTLED_LAG_DAYS } from "../gsc/coverage.ts";
 
 export const BEFORE_DAYS = 28;
+/** Search Console's last days are not settled (src/lib/gsc/coverage.ts): its windows end this many days before today. */
+export { SETTLED_LAG_DAYS };
+/** A before side needs at least this many STORED days (Search Console counts); fewer is "not enough history before". */
+export const MIN_BEFORE_DAYS = 7;
 export const AFTER_WINDOWS = [28, 56, 90] as const;
 export type AfterWindow = (typeof AFTER_WINDOWS)[number];
 /** Under this many days since the day there is nothing to say yet. */
@@ -114,6 +122,8 @@ export interface CountSide {
   days: number;
 }
 export interface CountWin {
+  /** True when the store starts too late for a before side (under MIN_BEFORE_DAYS stored days): no number is given. */
+  historyShort?: boolean;
   days: number;
   elapsed: number;
   state: WinState;
@@ -131,12 +141,18 @@ const sumSide = (pts: readonly CountPoint[], from: string, to: string, key: "cli
   return { total, perDay: days ? r1((total / days) * 100) / 100 : 0, days };
 };
 
-/** One count window (clicks or impressions): the daily average before against the daily average after. */
-export function countWindow(series: readonly CountPoint[], key: "clicks" | "impressions", day: string, today: string, days: number): CountWin {
-  const sp = spanOf(day, today, days);
-  const before = sumSide(series, sp.before.from, sp.before.to, key);
+/**
+ * One count window (clicks or impressions): the daily average before against the daily average after. `settledTo` is the last day Search
+ * Console has settled (today − SETTLED_LAG_DAYS): the "after" never reads past it. `firstDay` is the store's first day: the before side
+ * starts there at the earliest, and is "not enough history" when that leaves under MIN_BEFORE_DAYS.
+ */
+export function countWindow(series: readonly CountPoint[], key: "clicks" | "impressions", day: string, settledTo: string, days: number, firstDay?: string | null): CountWin {
+  const sp = spanOf(day, settledTo, days);
+  const beforeFrom = firstDay && firstDay > sp.before.from ? firstDay : sp.before.from;
+  const before = sumSide(series, beforeFrom, sp.before.to, key);
   const base = { days, elapsed: sp.elapsed, state: sp.state, before };
   if (sp.state === "too-soon") return { ...base, after: null, changePct: null, verdict: "too-soon" };
+  if (before.days < MIN_BEFORE_DAYS) return { ...base, after: sumSide(series, sp.after.from, sp.after.to, key), changePct: null, verdict: "too-few", historyShort: true };
   const after = sumSide(series, sp.after.from, sp.after.to, key);
   const changePct = before.perDay > 0 ? Math.round(((after.perDay - before.perDay) / before.perDay) * 1000) / 10 : null;
   if (key !== "clicks") return { ...base, after, changePct, verdict: "flat" };
@@ -222,12 +238,13 @@ export function posMoveText(w: PosWin): string {
 }
 export function countChangeText(w: CountWin): string {
   if (w.state === "too-soon") return "Too soon";
+  if (w.historyShort) return "Not enough history before";
   const b = Math.round(w.before.total);
   const a = w.after ? Math.round(w.after.total) : 0;
   return `${b} → ${a}`;
 }
 export function countMoveText(w: CountWin): string {
-  if (w.state === "too-soon" || !w.after) return "";
+  if (w.state === "too-soon" || !w.after || w.historyShort) return "";
   if (w.changePct == null) return w.after.total > 0 ? "from none" : "";
   return `${w.changePct > 0 ? "+" : ""}${w.changePct}% a day`;
 }
@@ -237,4 +254,4 @@ export function stateText(days: number, elapsed: number, state: WinState): strin
   if (state === "so-far") return `so far: ${elapsed} of ${days} days`;
   return `${days} days`;
 }
-export const WINDOW_NOTE = `${BEFORE_DAYS} days before the day against the first 28, 56 or 90 days after it (the day itself in neither). A window not over yet reads as far as it got ("so far"); under 7 days is too soon. A position is the middle of the days' checks. Correlation, not proof: other changes in the window are listed.`;
+export const WINDOW_NOTE = `${BEFORE_DAYS} days before the day against the first 28, 56 or 90 days after it (the day itself in neither). A window not over yet reads as far as it got ("so far"); under 7 days is too soon. A position is the middle of the days' checks. Search Console is read to its last settled day (${SETTLED_LAG_DAYS} days back) and only from the first day stored, so its windows can read "so far" while Google's are complete, and a client whose history starts late says "not enough history before". Correlation, not proof: other changes in the window are listed.`;

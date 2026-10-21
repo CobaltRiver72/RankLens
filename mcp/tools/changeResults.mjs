@@ -13,7 +13,18 @@ async function learn(pathAndQuery) {
 }
 
 const pos = (w, maps = false) => (w ? { change: posChangeText(w, maps), ...(posMoveText(w) ? { move: posMoveText(w) } : {}), verdict: w.verdict, readings: { before: w.before.n, after: w.after?.n ?? 0 }, ...(w.controlChange != null ? { untouchedKeywordsMoved: w.controlChange } : {}) } : null);
-const cnt = (w, clicks) => (w ? { change: countChangeText(w), ...(countMoveText(w) ? { move: countMoveText(w) } : {}), ...(clicks ? { verdict: w.verdict } : {}) } : null);
+// Search Console counts: read to the last settled day, so a window can be "so far" while Google's own are complete; the days counted are said.
+const cnt = (w, clicks) =>
+  w
+    ? {
+        change: countChangeText(w),
+        ...(countMoveText(w) ? { move: countMoveText(w) } : {}),
+        ...(clicks ? { verdict: w.verdict } : {}),
+        ...(w.state === "complete" ? {} : { state: stateText(w.days, w.elapsed, w.state) }),
+        days: { before: w.before.days, after: w.after?.days ?? 0 },
+        ...(w.historyShort ? { note: "Search Console history is stored from too late to cover the 28 days before: not enough history before." } : {}),
+      }
+    : null;
 
 /** One keyword table (server/learnData.mjs outcomeByKeyword) as change_results shows it. */
 export const keywordResultsView = (o, windows = AFTER_WINDOWS) => ({
@@ -53,6 +64,7 @@ export const keywordResultsView = (o, windows = AFTER_WINDOWS) => ({
   label: o.label,
   ...(o.truncated ? { moreKeywordsNotShown: o.truncated } : {}),
   notes: o.notes,
+  ...(o.settledTo ? { searchConsoleReadTo: o.settledTo } : {}),
   howToRead: WINDOW_NOTE,
 });
 

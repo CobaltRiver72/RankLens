@@ -1345,7 +1345,7 @@ async function buildLearnApi() {
     get patches() {
       return wsStoreRef;
     },
-    gsc: { read: async (fn, ...args) => (gscAccess ? gscAccess.read(fn, ...args) : []), tracked: (site) => !!gscAccess && !!gscAccess.info(site).tracked },
+    gsc: { read: async (fn, ...args) => (gscAccess ? gscAccess.read(fn, ...args) : []), tracked: (site) => !!gscAccess && !!gscAccess.info(site).tracked, firstDay: (site) => (gscAccess ? (gscAccess.info(site).history?.from ?? null) : null) },
   });
   learnDataRef = learn;
   // The change Log (changeLog.mjs): the stores above plus the vault's activity log and the spend ledger, read as they are up.

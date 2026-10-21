@@ -60,8 +60,8 @@ function countCell(w: CountWin | undefined, clicks: boolean): Cell | null {
   if (!w) return null;
   const move = countMoveText(w);
   const verdict = clicks ? w.verdict : w.state === "too-soon" ? "too-soon" : "flat";
-  const sub = w.state === "too-soon" ? "" : clicks && w.verdict === "too-few" ? "too few clicks" : w.state === "so-far" ? `${move ? `${move}, ` : ""}so far` : move;
-  return { top: countChangeText(w), sub, verdict, title: `${clicks ? CLICKS_VERDICT_TEXT[w.verdict] : "Impressions"}. ${stateText(w.days, w.elapsed, w.state)}; ${w.before.total} before, ${w.after?.total ?? 0} after (the daily average is compared). Not adjusted for the rest of the site.` };
+  const sub = w.state === "too-soon" ? "" : w.historyShort ? "not enough history before" : clicks && w.verdict === "too-few" ? "too few clicks" : w.state === "so-far" ? `${move ? `${move}, ` : ""}so far` : move;
+  return { top: countChangeText(w), sub, verdict, title: `${clicks ? CLICKS_VERDICT_TEXT[w.verdict] : "Impressions"}. ${stateText(w.days, w.elapsed, w.state)}; ${w.before.total} before (${w.before.days} days), ${w.after?.total ?? 0} after (${w.after?.days ?? 0} days): the daily average is compared, Search Console read to its last settled day. Not adjusted for the rest of the site.` };
 }
 
 function CellView({ c }: { c: Cell | null }) {
