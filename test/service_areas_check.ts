@@ -55,6 +55,17 @@ assert(slugLabel("sandy-springs") === "Sandy Springs" && slugLabel("ceramic-coat
 assert(slugLabel("jacksonville-nc") === "Jacksonville, NC" && slugLabel("new-york") === "New York" && slugLabel("ga") === "Ga", "a state code at the end reads \"City, ST\"");
 assert(serviceAreas({ sitePages: [], roster: [], services: [] }).cities.length === 0, "nothing stored: nothing shown");
 
+// A target page typed as a path, or with another case, finds its city card (add_tracked_keyword takes free text).
+const typed = serviceAreas({
+  sitePages,
+  roster: [kw("r1", "ceramic coating buford", "retired", "/service-areas/buford/"), kw("r2", "window tint milton ga", "retired", `${H}/Service-Areas/Milton/`), kw("r3", "ppf near me", "active", "/paint-protection-film"), kw("r4", "sandy springs ppf", "retired", "service-areas/sandy-springs")],
+  services,
+});
+assert(typed.cities.find((c) => c.label === "Buford")?.keywords[0]?.query === "ceramic coating buford", "a relative path is the client's own page: it lands on its city card");
+assert(typed.cities.find((c) => c.label === "Milton")?.keywords[0]?.query === "window tint milton ga", "a path in another case is the same page");
+assert(!JSON.stringify(typed).includes("ppf near me"), "a relative service page's keyword is still the Services tab's");
+assert(typed.other.some((o) => o.keywords[0]?.query === "sandy springs ppf") && !typed.cities.find((c) => c.label === "Sandy Springs")?.keywords.length, "a bare 'service-areas/…' (no leading slash) is not guessed at: it shows under Other pages, not in the sitemap");
+
 // --- setKeywordPage
 await db.open();
 const now = Date.now();

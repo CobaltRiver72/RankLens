@@ -472,8 +472,10 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       restoring.current = to;
       const show = () => {
         navRef.current = to.payload;
-        if (to.view === "pagekeywords" && to.focusedPage) setFocusedPage(to.focusedPage);
-        if (to.view === "keyword" && to.focusedKeyword) setFocusedKeyword(to.focusedKeyword);
+        // A step with no page or keyword (the picker) puts that back too: left alone, the one from the step we came from would stay, and
+        // the screen would never equal the step restoring waits for.
+        if (to.view === "pagekeywords") setFocusedPage(to.focusedPage);
+        if (to.view === "keyword") setFocusedKeyword(to.focusedKeyword ?? null);
         setScreenTabState(to.tab);
         setViewState(to.view);
         forceNav((n) => n + 1);

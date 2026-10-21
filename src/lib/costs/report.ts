@@ -104,7 +104,7 @@ export interface CostReport {
     /** Days of the month the daily spend log has a row for. */
     logDays: number;
   };
-  daily: { days: number; firstDay: string | null; dataforseoUsd: number; aiUsd: number; ahrefsUnits: number; semrushUnits: number };
+  daily: { days: number; firstDay: string | null; dataforseoUsd: number; aiUsd: number; ahrefsUnits: number; semrushUnits: number; mangoolsRows: number };
   perClient: ClientCostRow[];
   activeClients: number;
   /** Shared costs nobody carries because there is no active client that month. */
@@ -223,6 +223,7 @@ export function buildCostReport(input: CostReportInput): CostReport {
       aiUsd: round4(dayRows.reduce((n, d) => n + d.aiUsd, 0)),
       ahrefsUnits: dayRows.reduce((n, d) => n + d.ahrefsUnits, 0),
       semrushUnits: dayRows.reduce((n, d) => n + d.semrushUnits, 0),
+      mangoolsRows: dayRows.reduce((n, d) => n + (d.mangoolsRows ?? 0), 0),
     },
     perClient: rows,
     activeClients: active.length,

@@ -12,7 +12,7 @@
 
 import { normalizeDomain } from "../projectDomain.ts";
 
-export type PullSourceId = "dataforseo" | "ahrefs" | "semrush";
+export type PullSourceId = "dataforseo" | "ahrefs" | "semrush" | "mangools";
 
 export interface CompetitorPullSchedule {
   cadence: "off" | "monthly";
@@ -46,7 +46,7 @@ export function competitorsToPull(projectId: string, keywords: readonly { projec
 }
 
 /** The most a month of pulls can cost: every competitor, every row. */
-export function monthlyPullCost(s: CompetitorPullSchedule, competitors: number): { label: string; dataforseoUsd?: number; ahrefsUnits?: number; semrushUnits?: number } {
+export function monthlyPullCost(s: CompetitorPullSchedule, competitors: number): { label: string; dataforseoUsd?: number; ahrefsUnits?: number; semrushUnits?: number; mangoolsRows?: number } {
   const n = Math.max(1, Math.min(20000, Math.floor(s.limit)));
   if (s.cadence === "off" || !competitors) return { label: "nothing" };
   if (s.source === "dataforseo") {
@@ -57,6 +57,11 @@ export function monthlyPullCost(s: CompetitorPullSchedule, competitors: number):
     const units = competitors * Math.max(50, n * 6);
     return { label: `up to about ${units.toLocaleString("en-US")} Ahrefs units a month`, ahrefsUnits: units };
   }
+  if (s.source === "mangools") {
+    // Pages of 500, the last one whole; rows from the plan's monthly Backlink rows, not dollars.
+    const rows = competitors * Math.ceil(n / 500) * 500;
+    return { label: `up to ${rows.toLocaleString("en-US")} Mangools backlink rows a month (no dollars)`, mangoolsRows: rows };
+  }
   const units = competitors * n * 40;
   return { label: `up to ${units.toLocaleString("en-US")} Semrush units a month`, semrushUnits: units };
 }
@@ -65,8 +70,8 @@ export function monthlyPullCost(s: CompetitorPullSchedule, competitors: number):
 export function normalizePullSchedule(s: Partial<CompetitorPullSchedule> | null | undefined): CompetitorPullSchedule {
   const cadence = s?.cadence === "monthly" ? "monthly" : s?.cadence === "off" || s?.cadence === undefined ? "off" : null;
   if (!cadence) throw new Error('cadence must be "off" or "monthly"');
-  const source = (["dataforseo", "ahrefs", "semrush"] as const).find((x) => x === (s?.source ?? "dataforseo"));
-  if (!source) throw new Error('source must be "dataforseo", "ahrefs" or "semrush"');
+  const source = (["dataforseo", "ahrefs", "semrush", "mangools"] as const).find((x) => x === (s?.source ?? "dataforseo"));
+  if (!source) throw new Error('source must be "dataforseo", "ahrefs", "semrush" or "mangools"');
   const limit = Math.round(Number(s?.limit ?? 1000));
   if (!Number.isFinite(limit) || limit < 1 || limit > 20000) throw new Error("limit must be 1–20,000 rows");
   return { cadence, source, limit, perDomain: !!s?.perDomain };

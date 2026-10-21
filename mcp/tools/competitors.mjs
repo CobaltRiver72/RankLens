@@ -408,11 +408,11 @@ export function registerCompetitorTools(server) {
     {
       title: "Keep a client's competitors fresh (monthly backlink pulls)",
       description:
-        'Switch a client\'s monthly re-pull of competitor backlinks on or off: once a month the server pulls every competitor chosen on the client\'s active tracked keywords from the chosen API (dataforseo / ahrefs / semrush), up to `limit` rows each, inside the daily spend limit. Switching on SPENDS: without confirm: true it only returns the competitors and the most a month can cost. Off needs no confirm but stops the pulls at once: preview it with dryRun: true. Agree either with the user first.',
+        'Switch a client\'s monthly re-pull of competitor backlinks on or off: once a month the server pulls every competitor chosen on the client\'s active tracked keywords from the chosen API (dataforseo / ahrefs / semrush / mangools), up to `limit` rows each, inside the daily spend limit. Mangools has no dollars: it draws on the plan\'s monthly Backlink rows (500 a request) and the cost shown is those rows. Switching on SPENDS: without confirm: true it only returns the competitors and the most a month can cost. Off needs no confirm but stops the pulls at once: preview it with dryRun: true. Agree either with the user first.',
       inputSchema: {
         project: PROJECT,
         cadence: z.enum(["off", "monthly"]),
-        source: z.enum(["dataforseo", "ahrefs", "semrush"]).optional().describe("Default dataforseo."),
+        source: z.enum(["dataforseo", "ahrefs", "semrush", "mangools"]).optional().describe("Default dataforseo. mangools draws on the plan's monthly Backlink rows (no dollar cost)."),
         limit: z.number().int().min(1).max(20000).optional().describe("Rows per competitor per pull (default 1000)."),
         perDomain: z.boolean().optional(),
         confirm: z.boolean().optional(),

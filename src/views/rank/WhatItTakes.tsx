@@ -62,7 +62,7 @@ function rankingUrl(check: MarketCheck, domain: string): string | null {
   return hit?.url ?? null;
 }
 
-const SOURCE_LABEL: Record<PullSource, string> = { dataforseo: "DataForSEO", ahrefs: "Ahrefs", semrush: "Semrush" };
+const SOURCE_LABEL: Record<PullSource, string> = { dataforseo: "DataForSEO", ahrefs: "Ahrefs", semrush: "Semrush", mangools: "Mangools" };
 
 /**
  * The competitors above the client that have no link data yet, pulled from here in one go: the estimate for
@@ -81,7 +81,7 @@ function PullMissing({ projectId, domains, onPulled }: { projectId: string; doma
       (s) => {
         if (!live) return;
         setSources(s);
-        setSource((["dataforseo", "ahrefs", "semrush"] as const).find((x) => s[x]) ?? null);
+        setSource((["dataforseo", "ahrefs", "semrush", "mangools"] as const).find((x) => s[x]) ?? null);
       },
       () => live && setSources(null),
     );
@@ -102,7 +102,8 @@ function PullMissing({ projectId, domains, onPulled }: { projectId: string; doma
       const all = await Promise.all(domains.map((d) => pullEstimate(projectId, d, source, false, 1000)));
       const usd = all.reduce((n, e) => n + (e.dataforseoUsd ?? 0), 0);
       const units = all.reduce((n, e) => n + (e.ahrefsUnits ?? e.semrushUnits ?? 0), 0);
-      setEstimate(source === "dataforseo" ? `up to ${fmtMoney(usd)}` : `up to ${fmtInt(units)} ${SOURCE_LABEL[source]} units`);
+      const rows = all.reduce((n, e) => n + (e.mangoolsRows ?? 0), 0);
+      setEstimate(source === "dataforseo" ? `up to ${fmtMoney(usd)}` : source === "mangools" ? `up to ${fmtInt(rows)} Mangools backlink rows (no dollars)` : `up to ${fmtInt(units)} ${SOURCE_LABEL[source]} units`);
     } catch {
       setNote({ ok: false, text: "Couldn't get the price. Try again in a minute." });
     } finally {

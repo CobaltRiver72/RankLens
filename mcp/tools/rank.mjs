@@ -532,21 +532,48 @@ export function registerRankTools(server) {
     return out;
   };
 
+  /**
+   * What a device choice would add to the schedule's monthly cost: the keyword as it would be saved (active), with its old device against
+   * the new one, everything else equal. Only a keyword that is (or becomes) active spends; a filed one costs nothing until the owner tracks
+   * it, so there is nothing to confirm. `raises` is true when the new device checks it on more devices than before ("both" over one).
+   */
+  async function deviceCost(project, keyword, patch, { willBeActive }) {
+    if (patch.device === undefined) return null;
+    const p0 = await resolveProject(project);
+    const { tables } = await readTables(["project", "trackedKeyword"]);
+    const p = (tables.project || []).find((x) => x.id === p0.id) ?? p0;
+    const cur = (tables.trackedKeyword || []).find((k) => k.projectId === p.id && rosterKey(k.query) === rosterKey(keyword));
+    if (!willBeActive(cur)) return null;
+    const location = patch.location ?? cur?.location ?? clientKeywordLocation(p)?.location;
+    const next = { ...(cur ?? {}), ...patch, status: "active", ...(location ? { location } : {}) };
+    const before = monthlyCost(p, [{ ...next, device: cur?.device }]);
+    const after = monthlyCost(p, [next]);
+    return { before: before.usd, after: after.usd, checksBefore: before.checks, checksAfter: after.checks, raises: after.usd > before.usd + 1e-9 };
+  }
+  const costNote = (c) => (c ? ` About $${c.after} over 30 days (now $${c.before}).` : "");
+
   server.registerTool(
     "add_tracked_keyword",
     {
       title: "Track a keyword",
-      description: "Add a keyword to a client's SERP Tracker roster (idempotent: an active one is returned as is; a retired one is reactivated). Without a location it is given the client's keyword location (Client → Location; the business address's city until one is saved), as the app does, so it is checked locally rather than skipped. track: false puts it on the roster WITHOUT tracking it (its tier, target page, priority, location, tags saved; status stays not tracked): use it when filing keywords on services or marking money keywords. Tracking is the owner's switch (Client → Services → Track), unless he asks you to track; a keyword he already tracks stays tracked.",
+      description: "Add a keyword to a client's SERP Tracker roster (idempotent: an active one is returned as is; a retired one is reactivated). A device choice that makes a tracked keyword cost more (device \"both\": a check on each, twice the cost) answers the cost before → after and is saved only with confirm: true; one device, or a keyword filed with track: false, saves at once. Without a location it is given the client's keyword location (Client → Location; the business address's city until one is saved), as the app does, so it is checked locally rather than skipped. track: false puts it on the roster WITHOUT tracking it (its tier, target page, priority, location, tags saved; status stays not tracked): use it when filing keywords on services or marking money keywords. Tracking is the owner's switch (Client → Services → Track), unless he asks you to track; a keyword he already tracks stays tracked.",
       inputSchema: {
         project: PROJECT,
         keyword: z.string().min(1).max(300),
         ...TRACK_FIELDS,
         track: z.boolean().optional().describe("Default true. false: on the roster, not tracked (the owner switches tracking on)."),
+        confirm: z.boolean().optional().describe('Must be true to save a device choice that makes a tracked keyword cost more (device "both"). Without it you get the cost before → after.'),
         dryRun: DRY_RUN,
       },
     },
-    guarded(async ({ project, keyword, dryRun, track = true, ...rest }) => {
+    guarded(async ({ project, keyword, dryRun, track = true, confirm, ...rest }) => {
       const p = await resolveProject(project);
+      // A device that makes a tracked keyword cost more is a switch that spends on a schedule: its cost first, saved only with confirm: true.
+      // (An already tracked keyword with track: true comes back as it is: nothing is changed, so nothing is gated.)
+      const cost = await deviceCost(project, keyword, rest, { willBeActive: (cur) => (track || cur?.status === "active") && !(cur?.status === "active" && track) });
+      if (cost?.raises && !confirm && !dryRun) {
+        return json({ project: projectRef(p), dryRun: true, wrote: false, summary: `"${rosterKey(keyword)}" on ${rest.device === "both" ? "a computer AND a phone" : rest.device} checks it on more devices, so it costs more.${costNote(cost)} Pass confirm: true to save it.`, costOver30Days: { before: cost.before, after: cost.after } });
+      }
       const out = await writeTables(
         ["trackedKeyword", "project"],
         (t) => {
@@ -577,6 +604,7 @@ export function registerRankTools(server) {
         track,
         tracking,
         trackingBefore,
+        ...(cost ? { costOver30Days: { before: cost.before, after: cost.after } } : {}),
         ...(tracking ? {} : { trackingNote: "Filed, not tracked: status \"retired\" here means on the roster without tracking. The owner switches tracking on." }),
       });
     }),
@@ -600,12 +628,17 @@ export function registerRankTools(server) {
     "update_tracked_keyword",
     {
       title: "Update a tracked keyword",
-      description: "Change a tracked keyword's target page, location, device (desktop, mobile or both: both is a check on each, so the keyword costs twice), priority, tags or tier; status retired stops tracking it (history is kept).",
-      inputSchema: { project: PROJECT, keyword: z.string(), status: z.enum(["active", "retired"]).optional(), ...TRACK_FIELDS, dryRun: DRY_RUN },
+      description: "Change a tracked keyword's target page, location, device (desktop, mobile or both: both is a check on each, so the keyword costs twice), priority, tags or tier; status retired stops tracking it (history is kept). A device that makes a tracked keyword cost more (both) answers the cost before → after and is saved only with confirm: true; going back to one device, or any change that does not raise the cost, saves at once.",
+      inputSchema: { project: PROJECT, keyword: z.string(), status: z.enum(["active", "retired"]).optional(), ...TRACK_FIELDS, confirm: z.boolean().optional().describe("Must be true to save a device choice that costs more."), dryRun: DRY_RUN },
     },
-    guarded(async ({ project, keyword, status, dryRun, ...rest }) => {
+    guarded(async ({ project, keyword, status, dryRun, confirm, ...rest }) => {
+      const cost = await deviceCost(project, keyword, rest, { willBeActive: (cur) => (status ? status === "active" : cur?.status === "active") });
+      if (cost?.raises && !confirm && !dryRun) {
+        const p = await resolveProject(project);
+        return json({ project: projectRef(p), dryRun: true, wrote: false, summary: `"${rosterKey(keyword)}" on ${rest.device === "both" ? "a computer AND a phone" : rest.device} checks it on more devices, so it costs more.${costNote(cost)} Pass confirm: true to save it.`, costOver30Days: { before: cost.before, after: cost.after } });
+      }
       const { p, out, row } = await patchTracked(project, keyword, { ...trackedPatch(rest), ...(status ? { status } : {}) }, dryRun);
-      return json({ project: projectRef(p), ...writeReport(`${dryRun ? "Would set the keyword to" : "Keyword is now"} ${row.status}.`, out), keyword: showTracked(row, false) });
+      return json({ project: projectRef(p), ...writeReport(`${dryRun ? "Would set the keyword to" : "Keyword is now"} ${row.status}.`, out), keyword: showTracked(row, false), ...(cost ? { costOver30Days: { before: cost.before, after: cost.after } } : {}) });
     }),
   );
 

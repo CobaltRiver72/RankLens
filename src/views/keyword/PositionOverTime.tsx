@@ -9,6 +9,7 @@ import { projectDomain } from "@/lib/projectDomain";
 import { rosterKey } from "@/lib/rank/types";
 import { mapsIdentity, mapsPositionRead } from "@/lib/rank/mapsPosition";
 import { PositionChart, type ChartPoint, type ScDay } from "@/views/rank/PositionChart";
+import { InfoTip } from "@/components/ui/setting-row";
 import { useAppState } from "@/store/appState";
 import { Part } from "./Part";
 import type { KeywordReads } from "./useKeywordReads";
@@ -48,11 +49,22 @@ export function PositionOverTime({ project, query, reads, sc, period }: { projec
   }, [reads.mapsHistory.data, project, own, from]);
   const scDays = (sc.data ?? []).filter((d) => d.position > 0);
   return (
-    <Part id="chart" title="Position over time" description={period ? `Search Console over the report period (${period.start} to ${period.end}); Google and Maps checks from its start to the newest.` : "Every stored day."} what="the positions over time" reads={[sc, reads.points, reads.mapsHistory]}>
+    <Part
+      id="chart"
+      title="Position over time"
+      description={
+        <>
+          Search Console over the report period, Google and Maps checks to the newest.{" "}
+          <InfoTip>
+            Search Console's number is an average over every search that showed this keyword's page. A Google check is where the client stood in one search, at one place, on one device (a computer and a phone are two lines). Maps is the client's place on Google Maps, 1 to 100.
+            {period ? ` Search Console: ${period.start} to ${period.end}.` : ""}
+          </InfoTip>
+        </>
+      }
+      what="the positions over time"
+      reads={[sc, reads.points, reads.mapsHistory]}
+    >
       <PositionChart searchConsole={scDays} google={google} maps={maps} onGoogleClick={() => setView("serp", { search: query })} chartId="keyword-page-position" keyword={query} />
-      <p className="mt-1.5 text-xs text-muted-foreground">
-        Search Console's number is an average over every search that showed this keyword's page. A Google check is where the client stood in one search, at one place, on one device (a computer and a phone are two lines). Maps is the client's place on Google Maps, 1 to 100.
-      </p>
     </Part>
   );
 }

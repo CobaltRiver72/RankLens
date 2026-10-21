@@ -29,6 +29,21 @@ async function market(pathAndQuery) {
   return body;
 }
 
+/** How long a pull_competitor_backlinks call waits for a background (Mangools) pull before answering "running". */
+const MANGOOLS_WAIT_MS = 50_000;
+const POLL_MS = 3000;
+
+/** A background pull's state, waiting up to `waitMs` for it to finish: the finished result in the same shape as the other sources', or `running` with progress. */
+async function mangoolsJobState(jobId, waitMs = 0) {
+  const started = Date.now();
+  for (;;) {
+    const { job, result } = await market(`pull-status?job=${encodeURIComponent(jobId)}`);
+    if (job.state !== "running") return { jobId, state: job.state, ...(result ?? {}), ...(result?.ok ? { next: "See competitor_backlinks, link_gap and anchor_compare." } : {}) };
+    if (Date.now() - started >= waitMs) return { jobId, running: true, state: "running", progress: `page ${Math.min(job.pages + 1, job.expectedPages)} of up to ${job.expectedPages}, ${job.rows} links so far`, next: "Call pull_competitor_backlinks again with this jobId to read the result. Nothing more is spent by asking." };
+    await new Promise((r) => setTimeout(r, Math.min(POLL_MS, Math.max(0, waitMs - (Date.now() - started)))));
+  }
+}
+
 const NO_DATA = "No competitor links imported for this client yet. In RankLens → Backlinks → Import backlinks, drop a competitor's Ahrefs / Semrush / Mangools export and choose \"Whose links are these?\" → the competitor.";
 
 /** "naplesautoarmour.com": its own name in an anchor ("Naples Auto Armour", the domain) counts as branded for it. */
@@ -263,23 +278,30 @@ export function registerCompetitorBacklinkTools(server, h) {
     {
       title: "Pull a competitor's backlinks from an API",
       description:
-        "Fetch one competitor's backlinks into RankLens from DataForSEO, Ahrefs or Semrush (up to 20,000 rows, paged), stored apart from the client's own links and used by competitor_backlinks, link_gap and anchor_compare. SPENDS: without confirm: true it returns only the estimate (DataForSEO about $0.024 + $0.000036 a row; Ahrefs units per row, at least 50; Semrush 40 units a line) and which APIs this server has keys for. perDomain: one link per referring domain (DataForSEO/Ahrefs) or Semrush's referring-domains report — a wider, cheaper view. Every pull goes through the server's daily spend ceiling. Agree the pull with the user first.",
+        "Fetch one competitor's backlinks into RankLens from DataForSEO, Ahrefs, Semrush or Mangools (up to 20,000 rows, paged), stored apart from the client's own links and used by competitor_backlinks, link_gap and anchor_compare. SPENDS: without confirm: true it returns only the estimate (DataForSEO about $0.024 + $0.000036 a row; Ahrefs units per row, at least 50; Semrush 40 units a line; Mangools no dollars: rows from the plan's monthly Backlink rows, 500 a request, with how many are left this month) and which APIs this server has keys for. perDomain: one link per referring domain (DataForSEO/Ahrefs/Mangools) or Semrush's referring-domains report — a wider, cheaper view. Every pull goes through the server's daily spend ceiling. Agree the pull with the user first. Mangools is slow by design (one request every 11 seconds, about 15 seconds for 1,000 rows) so it runs in the background on the server: this call waits up to about 50 seconds and returns the finished result, or `running: true` with a `jobId` — call again with `jobId` (no confirm needed) to read its progress and result.",
       inputSchema: {
         project: z.string(),
         competitor: z.string().describe("The competitor's domain, e.g. naplesautoarmour.com"),
-        source: z.enum(["dataforseo", "ahrefs", "semrush"]),
+        source: z.enum(["dataforseo", "ahrefs", "semrush", "mangools"]),
         perDomain: z.boolean().optional(),
-        limit: z.number().int().min(1).max(20000).optional().describe("Rows to fetch (default 1000, up to 20,000: DataForSEO pages 1,000 a request, Ahrefs pages past its per-request plan cap by date; Semrush is 40 units a row, so fewer is cheaper)."),
+        limit: z.number().int().min(1).max(20000).optional().describe("Rows to fetch (default 1000, up to 20,000: DataForSEO pages 1,000 a request, Ahrefs pages past its per-request plan cap by date; Semrush is 40 units a row, so fewer is cheaper; Mangools pages 500 a request and draws those rows from the plan's monthly Backlink rows)."),
         confirm: z.boolean().optional().describe("Must be true to actually pull (it spends)."),
+        jobId: z.string().optional().describe("A Mangools pull's jobId from an earlier call that said `running`: reads its progress and, when finished, its result. Spends nothing."),
       },
     },
-    async ({ project, competitor, source, perDomain = false, limit = 1000, confirm }) => {
+    async ({ project, competitor, source, perDomain = false, limit = 1000, confirm, jobId }) => {
       const p = await h.resolveExp(project);
+      if (jobId) return json({ project: p.project.name, ...(await mangoolsJobState(jobId)) });
       const qs = new URLSearchParams({ client: p.project.id, competitor, source, limit: String(limit), ...(perDomain ? { perDomain: "1" } : {}), ...(confirm ? { confirm: "1" } : {}) });
       const res = await authedFetch(`/api/market/backlinks/pull?${qs}`, { method: "POST" });
       const body = await res.json().catch(() => null);
       if (!body) throw new Error(`Pull: HTTP ${res.status}`);
       if (!confirm) return json({ project: p.project.name, dryRun: true, summary: `Would pull up to ${body.estimate?.rows} rows of ${competitor}'s backlinks from ${source}: ${body.estimate?.label}. Nothing was called — pass confirm: true to pull.`, estimate: body.estimate, keysOnServer: body.sources });
+      if (body.jobId) {
+        // Mangools: a background job. Wait for it a while, so a normal 1,000-row pull answers in one call.
+        const state = await mangoolsJobState(body.jobId, MANGOOLS_WAIT_MS);
+        return json({ project: p.project.name, ...state, ...(body.alreadyRunning ? { note: "A pull of this competitor from Mangools was already running; this is that one." } : {}) });
+      }
       if (!res.ok && !body.stopped) throw new Error(body.message || `Pull: HTTP ${res.status}`);
       return json({ project: p.project.name, ...body, ...(body.ok ? { next: "See competitor_backlinks, link_gap and anchor_compare." } : {}) });
     },

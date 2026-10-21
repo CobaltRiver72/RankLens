@@ -1,9 +1,9 @@
 // ---------------------------------------------------------------------------
 // Imports → API connections: save, replace, test or remove the DataForSEO,
-// Ahrefs and Semrush keys the server uses (server/apiKeys.mjs). Keys are typed
+// Ahrefs, Semrush and Mangools keys the server uses (server/apiKeys.mjs). Keys are typed
 // here by the user, kept on the server only, and never shown again: the card
 // shows where a key comes from and its last four characters. "Test" makes a
-// free call (balance / plan / units left) and spends nothing.
+// free call (balance / plan / units left / backlink rows left) and spends nothing.
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
@@ -17,7 +17,7 @@ import { Input } from "@/components/ui/input";
 import { Note } from "@/components/ui/note";
 import { ICON } from "@/lib/ui/sizes";
 
-type ProviderId = "dataforseo" | "ahrefs" | "semrush";
+type ProviderId = "dataforseo" | "ahrefs" | "semrush" | "mangools";
 interface ProviderStatus {
   label: string;
   configured: boolean;
@@ -34,11 +34,13 @@ const FIELDS: Record<ProviderId, { name: string; label: string; secret: boolean;
   ],
   ahrefs: [{ name: "key", label: "API key", secret: true, placeholder: "from Ahrefs → Account → API keys" }],
   semrush: [{ name: "key", label: "API key", secret: true, placeholder: "from Semrush → Subscription info → API units" }],
+  mangools: [{ name: "key", label: "API token", secret: true, placeholder: "from Mangools → Account → API tokens" }],
 };
 const USE: Record<ProviderId, string> = {
   dataforseo: "Google rank checks, index checks, backlinks",
   ahrefs: "DR / traffic checks, backlinks",
   semrush: "backlinks",
+  mangools: "competitor backlinks (the plan's monthly Backlink rows, no dollars)",
 };
 
 async function api(method: string, query = "", body?: unknown) {

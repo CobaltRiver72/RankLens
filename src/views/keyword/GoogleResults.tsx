@@ -29,13 +29,13 @@ export function ResultRow({ t, mine }: { t: { domain: string; position: number; 
 }
 
 /** `heading`: a function of what is shown, so the sheet and the page can word their own titles ("Google's top 10 now"). */
-export function GoogleResults({ check, own, heading }: { check: MarketCheck; own: string | null | undefined; heading?: (shown: number, all: number, showingAll: boolean) => React.ReactNode }) {
+export function GoogleResults({ check, own, heading, initial = TOP_SHOWN }: { check: MarketCheck; own: string | null | undefined; initial?: number; heading?: (shown: number, all: number, showingAll: boolean) => React.ReactNode }) {
   const [showAll, setShowAll] = React.useState(false);
   React.useEffect(() => setShowAll(false), [check.id]);
   const all = React.useMemo(() => topDomains(check.items, 100), [check]);
-  const shown = showAll ? all : all.slice(0, TOP_SHOWN);
+  const shown = showAll ? all : all.slice(0, initial);
   const ownDomain = own ? normalizeDomain(own) : null;
-  const ownBelow = !showAll && ownDomain ? all.slice(TOP_SHOWN).find((t) => t.domain === ownDomain) ?? null : null;
+  const ownBelow = !showAll && ownDomain ? all.slice(initial).find((t) => t.domain === ownDomain) ?? null : null;
   return (
     <div>
       {heading && <h3 className="mb-1.5 text-sm font-semibold">{heading(shown.length, all.length, showAll)}</h3>}
@@ -55,9 +55,9 @@ export function GoogleResults({ check, own, heading }: { check: MarketCheck; own
       </ol>
       <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
         <span>You: {posText(own ? positionOf(check.items, own) : null, check.depth)}</span>
-        {all.length > TOP_SHOWN && (
+        {all.length > initial && (
           <Button type="button" variant="link" size="sm" className="h-auto p-0 text-xs" onClick={() => setShowAll((v) => !v)}>
-            {showAll ? `Show the top ${TOP_SHOWN}` : `Show all ${all.length} results`}
+            {showAll ? `Show the top ${initial}` : `Show all ${all.length} results`}
           </Button>
         )}
       </div>
