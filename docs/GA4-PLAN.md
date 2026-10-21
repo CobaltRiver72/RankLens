@@ -372,3 +372,35 @@ Show nothing Analytics-related while `!connected`. Shared rules: `src/lib/ga4/ch
 lead-like events by page/source), `d_city`, `d_host` (every host Google saw; `hosts_seen` is a view over it), `fetched` (a day is final after 4
 days; flags per day), `quota`, `pass_state` (the last pass per client), `client` (property, time zone, hosts, key events). Backed up daily
 (`ga4/backups`, 7 kept) and in the offsite set (`ga4.sqlite.gz`). Nothing in it is ever trimmed.
+
+### A.6 GA-3's routes (written by GA-3, 2026-10-21): channels and tracking health
+All `GET`, signed in, read-only, free (no Google call: they read the store). Each takes `client`, `start`, `end` like every read and answers the
+envelope of A.1 (`{ ok, connected: false }` for a client with no GA4). Code: `server/ga4ApiChannels.mjs`; typed fetchers `ga4Channels.*` and
+`useChannelRead`/`usePeriod` in `src/lib/ga4/channelsClient.ts`; host rules and assistant names in `src/lib/ga4/referrers.ts`.
+
+| Route | Answer |
+|---|---|
+| `channels/profile` | envelope + `{ channel: "profile", totals, previous: { range, startsLater, totals }, change: { sessions, leads }, taggedVisitsSeen, suggestedLink, pages: [Ga4PageRow] (top 10 landing pages), sources: [ { source, medium, ...Ga4Totals } ] }`. `taggedVisitsSeen` false = no tagged visit in this or the previous period: the profile's website link is probably untagged. `suggestedLink` = `https://<client host>/?utm_source=GBP&utm_medium=organic`. |
+| `channels/ai` | envelope + `{ channel: "ai", totals, previous, change, rows: [ { assistant, sources: [..], ...Ga4Totals } ] (ChatGPT, Perplexity, Gemini, Copilot, Claude… most visits first), pages: [Ga4PageRow] (`pages=` count, default 10) }`. |
+| `channels/referrals` | envelope + `{ rows: [ { host, sources: [..], channel, firstDay, lastDay, daily: [[day, visits]] (`daily=0` leaves it out), ...Ga4Totals } ] }`: every visit source that is a website (channels other websites, social, other), one row per host with `www.`, `m.`, `l.` folded (`referrerHost`). Match a backlink with `sourceMatchesDomain(host, linkDomain)`: same host or a subdomain of it. |
+| `channels/devices` | envelope + `{ channel, leadsMeans: "keyEvents", rows: [ { device: mobile\|desktop\|tablet, share, ...Ga4Totals } ], mostLeadsFrom, mobileShareOfLeads }`. Leads by device are GA4 key events (lead events are not stored by device), as for cities. `channel=` filters. |
+| `health` | `?client=` → envelope + `{ window, fixes, checks: [ { id: tag\|keyEvents\|leads\|hosts\|selfReferrals\|profileLink\|sync, title, status: ok\|fix, detail, todo? } ] }` over the last 28 stored days. No `client` → `{ rows: [ { client, name, ok, fixes: [ { id, title, todo } ] } ] }` for every connected client. |
+
+Two reads were added to `server/ga4Store.mjs` (append-only, in `GA4_READS`): `devices(client, start, end, { channel })` and `sourceDays(client, start, end, { channels })`.
+`ctx.profileWebsite(project)` is an OPTIONAL hook: when `server/index.mjs` supplies a function that returns the client's own Business Profile website link
+(from the market store's newest profile snapshot), `health` checks the link itself; without it `health` says the link is probably untagged when no tagged visit
+was stored in 28 days. The app card reads the link from `gbpHistory` when GBP tracking is on.
+
+**Where the screens are** (components in `src/views/ga4channels/`, all absent for a client without Analytics):
+`ProfileVisits` (a card for Local → Business Profile and Maps), `CityVisits` (Search Console keywords → By city), `DeviceSplit` (a card; `DeviceHint` is
+the one-line hint inside Tracking setup), `AiVisits` (AI Visibility → Overview), the "Sent visitors" column (Backlinks → Domains and Links to a page, and
+Link Plan: since the link went live), `src/components/Ga4Health.tsx` (Imports → Analytics card).
+
+### GA-3 notes for §15 (2026-10-21)
+- Leads by city and by device are GA4 key events, not the owner's chosen lead events (the store keeps lead events by page and source only). The screens say so.
+- "Sent visitors" counts visits to any page of the client from the linking site (site level), over every stored day; Link Plan counts since the live day and
+  adds "+" when Analytics starts after the live day. Landing-page level per link would need `d_traffic` joined by source and page: a new read, not built.
+- Untagged Business Profile links cannot be seen from Analytics itself (they arrive as google / organic). The health check infers "probably untagged" from
+  the absence of tagged visits; the exact link is shown either way. The free map checks keep the profile's domain only, not the full link, so the link
+  itself is read only from the paid profile snapshot (GBP tracking).
+- Found, not in my files: none yet.

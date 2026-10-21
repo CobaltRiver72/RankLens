@@ -37,6 +37,7 @@ import { VerdictButton } from "@/components/VerdictButton";
 import { ClassificationBadge, ToolChips } from "./badges";
 import { buildDomainColumns } from "./columns";
 import { useFilledDomains } from "./useFilledDomains";
+import { sentVisitorsColumn, sentVisitorsStat, useLinkVisitors } from "@/views/ga4channels/linkVisitors";
 import { DetailSheet } from "./DetailSheet";
 import { VerifySettings } from "./VerifySettings";
 import {
@@ -556,7 +557,12 @@ export function Domains({ projectId, mode = "clean" }: { projectId: string; mode
   // Filters run over the MERGED rows, so a live-checked DR — and the operator's
   // own verdict — are filterable the moment they land, using the same values the
   // table shows.
-  const columns = React.useMemo(() => buildDomainColumns(mode), [mode]);
+  // Analytics: how many visits each linking site sent. Absent (no column, no card line) for a client with no Analytics.
+  const linkVisitors = useLinkVisitors(projectId);
+  const columns = React.useMemo(() => {
+    const base = buildDomainColumns(mode);
+    return linkVisitors ? [...base, sentVisitorsColumn<DomainEntity>((d) => d.displayHost || d.domainKey, linkVisitors)] : base;
+  }, [mode, linkVisitors]);
 
   const tf = useTableFilters(DOMAIN_FILTERS, filterKey, visibleDomains, [], { search });
 
@@ -653,6 +659,7 @@ export function Domains({ projectId, mode = "clean" }: { projectId: string; mode
               { label: "Domain rating", value: d.bestDomainRating != null ? <span className="tabular-nums">{fmtInt(d.bestDomainRating)}</span> : "—" },
               { label: "Authority score", value: d.bestAscore != null ? <span className="tabular-nums">{fmtInt(d.bestAscore)}</span> : "—" },
               { label: "Traffic", value: d.domainTraffic != null ? <span className="tabular-nums">{fmtInt(d.domainTraffic)}</span> : "—" },
+              ...(linkVisitors ? [sentVisitorsStat(d.displayHost || d.domainKey, linkVisitors)] : []),
               { label: "Status", value: <ClassificationBadge bucket={d.bucket} gsc={d.inGsc ? "domain" : "none"} /> },
               { label: "Your verdict", value: <VerdictButton subjectKind="domain" subjectKey={d.domainKey} /> },
               { label: "Source library", value: <AddToSourcesButton domainKey={d.domainKey} host={d.displayHost || d.domainKey} exampleUrl={d.bestLinkUrl} /> },

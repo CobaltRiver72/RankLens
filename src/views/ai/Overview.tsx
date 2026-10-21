@@ -30,6 +30,7 @@ import { RangeButtons, shownRange, useChartRange } from "@/components/charts/Ran
 import { ChartLegend } from "@/components/charts/ChartLegend";
 import { noteMarkerElements, useChartNotes, valueOnLine } from "@/components/charts/NoteMarkers";
 import { dateWords, filterByRange, rangeOptions, spanDays, toggleSeries } from "@/lib/charts/chartMath";
+import { AiVisits } from "@/views/ga4channels/AiVisits";
 import { ReadError, Reading, namedVariant } from "./parts";
 
 const pct = (x: number | null) => (x == null ? "—" : `${Math.round(x * 100)}%`);
@@ -243,6 +244,7 @@ export function Overview({ project, goSettings }: { project: Project; goSettings
           </p>
         )}
       </Section>
+      <AiVisits key={project.id} project={project} />
       {data.brand.prompts.length > 0 && (
         <Card className="space-y-3 p-4">
           <h3 className="text-sm font-semibold">Brand checks (not counted)</h3>

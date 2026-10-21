@@ -525,6 +525,50 @@ function createStore(db, file, DatabaseSync) {
     return out;
   }
 
+  /**
+   * GA-3: visits, stayed and GA4 key events by device (desktop, mobile, tablet), optionally one channel. Leads are GA4's key events here
+   * (lead events are not stored by device), as for cities.
+   */
+  function devices(client, start, end, o = {}) {
+    const c = clientId(client);
+    if (c === null) return [];
+    const rows = prep("SELECT device, source, medium, SUM(sessions) sessions, SUM(engaged) engaged, SUM(eng_sec) eng_sec, SUM(key_events) key_events FROM d_traffic WHERE c = ? AND day BETWEEN ? AND ? GROUP BY device, source, medium").all(c, toDay(start), toDay(end));
+    const names = textOf(rows.flatMap((r) => [r.source, r.medium]));
+    const chan = classifier();
+    const out = new Map();
+    for (const r of rows) {
+      if (o.channel && o.channel !== "all" && chan(r.source, r.medium, names) !== o.channel) continue;
+      const k = r.device || "(not set)";
+      let s = out.get(k);
+      if (!s) out.set(k, (s = { device: k, sessions: 0, engaged: 0, engSeconds: 0, keyEvents: 0 }));
+      s.sessions += r.sessions;
+      s.engaged += r.engaged;
+      s.engSeconds += r.eng_sec;
+      s.keyEvents += r.key_events;
+    }
+    return [...out.values()].sort((a, b) => b.sessions - a.sessions);
+  }
+
+  /**
+   * GA-3: visits per source, medium and day for the given channels (default: other websites, social, other), with the channel. For "has this
+   * linking site sent anyone since the link went live".
+   */
+  function sourceDays(client, start, end, o = {}) {
+    const c = clientId(client);
+    if (c === null) return [];
+    const want = new Set(o.channels ?? ["referral", "social", "other"]);
+    const rows = prep("SELECT source, medium, day, SUM(sessions) sessions, SUM(key_events) key_events FROM d_traffic WHERE c = ? AND day BETWEEN ? AND ? GROUP BY source, medium, day").all(c, toDay(start), toDay(end));
+    const names = textOf(rows.flatMap((r) => [r.source, r.medium]));
+    const chan = classifier();
+    const out = [];
+    for (const r of rows) {
+      const channel = chan(r.source, r.medium, names);
+      if (!want.has(channel) || r.sessions <= 0) continue;
+      out.push({ source: names.get(r.source), medium: names.get(r.medium), channel, day: fromDay(r.day), sessions: r.sessions, keyEvents: r.key_events });
+    }
+    return out;
+  }
+
   /** What each client's last quota was, for the status. */
   const passStates = () =>
     prep("SELECT cl.client, p.at, p.ok, p.error, p.code, p.days_written, p.quota_stop FROM pass_state p JOIN client cl ON cl.id = p.c").all();
@@ -591,6 +635,8 @@ function createStore(db, file, DatabaseSync) {
     hosts,
     eventNames,
     dailyForAlerts,
+    devices,
+    sourceDays,
     passStates,
     deletedClients,
     close: () => db.close(),
@@ -598,6 +644,6 @@ function createStore(db, file, DatabaseSync) {
 }
 
 /** The store's read functions (what the read worker may call). */
-export const GA4_READS = ["info", "clients", "coverage", "approx", "summary", "pages", "page", "channels", "sources", "events", "pageEvents", "cities", "series", "hosts", "eventNames", "dailyForAlerts", "passStates", "daysToFetch", "deletedClients"];
+export const GA4_READS = ["info", "clients", "coverage", "approx", "summary", "pages", "page", "channels", "sources", "events", "pageEvents", "cities", "series", "hosts", "eventNames", "dailyForAlerts", "devices", "sourceDays", "passStates", "daysToFetch", "deletedClients"];
 /** The store's write functions (what the write worker may call). */
 export const GA4_WRITES = ["upsertClient", "replaceDays", "recordQuota", "setPassState", "setDeleted"];

@@ -41,6 +41,7 @@ import { cn, fmtInt, fmtPct } from "@/lib/utils";
 import { ClassificationBadge, DomainRatingCell, RelBadge, ToolChips } from "./badges";
 import { LiveMark, liveMetricTitle } from "./columns";
 import { useFilledDomains } from "./useFilledDomains";
+import { sentVisitorsColumn, sentVisitorsStat, useLinkVisitors, type LinkVisitors } from "@/views/ga4channels/linkVisitors";
 import { verdictMap } from "@/lib/backlinks/verdict";
 import { BUCKET_LABEL } from "@/lib/backlinks/copy";
 import type { DomainEntity } from "@/lib/backlinks/types";
@@ -58,6 +59,8 @@ const pathOf = (url: string) => url.replace(/^(https?:\/\/)?[^/]+/i, "") || "/";
 const hrefOf = (keyOrUrl: string) => (/^https?:\/\//i.test(keyOrUrl) ? keyOrUrl : `https://${keyOrUrl}`);
 
 export function PageLinks({ projectId }: { projectId: string }) {
+  // Analytics: how many visits each linking site sent (to any page of the client). Absent for a client with no Analytics.
+  const linkVisitors = useLinkVisitors(projectId);
   const { filters, setFilter } = useAppState();
   const saved = (filters[FILTER_KEY] as { page?: string; view?: "domains" | "links"; includeSpam?: boolean } | undefined) ?? {};
   const [text, setText] = React.useState(saved.page ?? "");
@@ -181,7 +184,7 @@ export function PageLinks({ projectId }: { projectId: string }) {
           {page.startsWith("/") && !site ? "A path needs the client's domain, and this client has none set. Paste the full URL instead." : `"${page}" is not a web address RankLens can read.`}
         </Note>
       ) : result ? (
-        <PageResult result={result} view={view} onView={(v) => save({ view: v })} gscAsOf={gscTargets?.asOf} onOpen={go} wide={wide} facts={facts} />
+        <PageResult result={result} view={view} onView={(v) => save({ view: v })} gscAsOf={gscTargets?.asOf} onOpen={go} wide={wide} facts={facts} linkVisitors={linkVisitors} />
       ) : (
         <div className="h-24 animate-pulse rounded-xl bg-muted" role="status" aria-label="Loading" />
       )}
@@ -265,6 +268,7 @@ function PageResult({
   onOpen,
   wide,
   facts,
+  linkVisitors,
 }: {
   result: ReturnType<typeof linksToPage<ReportLink>>;
   view: "domains" | "links";
@@ -273,9 +277,14 @@ function PageResult({
   onOpen: (page: string) => void;
   wide: boolean;
   facts: Facts;
+  /** Visits each linking site sent (Google Analytics); null for a client with no Analytics. */
+  linkVisitors: LinkVisitors | null;
 }) {
   const s = result.summary;
-  const domainColumns = React.useMemo(() => buildDomainColumns(facts), [facts]);
+  const domainColumns = React.useMemo(() => {
+    const base = buildDomainColumns(facts);
+    return linkVisitors ? [...base, sentVisitorsColumn<PageDomain>((d) => d.domain, linkVisitors)] : base;
+  }, [facts, linkVisitors]);
   const linkColumns = React.useMemo(() => buildLinkColumns(facts), [facts]);
   const url = hrefOf(result.pageKey);
   const [cardSearch, setCardSearch] = React.useState("");
@@ -404,6 +413,7 @@ function PageResult({
                   { label: "Traffic", value: <TrafficCell f={facts.get(d.domain)} /> },
                   { label: "AS", value: facts.get(d.domain)?.bestAscore ?? "—" },
                   { label: "Links", value: <span className="tabular-nums">{fmtInt(d.links)}</span> },
+                  ...(linkVisitors ? [sentVisitorsStat(d.domain, linkVisitors)] : []),
                   { label: "Followed", value: <span className="tabular-nums">{fmtInt(d.dofollow)}</span> },
                   { label: "First seen", value: fmtDate(d.firstSeen) },
                   { label: "Status", value: <DomainStatus d={d} /> },
