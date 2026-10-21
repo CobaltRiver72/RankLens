@@ -236,6 +236,21 @@ New file per session, names fixed now so they don't clash:
 Each session lists here what it found outside its own work (screen, steps, what's wrong), fixes those in its own files, and reports
 the rest to the PM.
 
+**GA-1 (2026-10-21):**
+- **Plan changes made while building** (the plan text above was not rewritten; these are the differences):
+  - `/api/gsc/status` is unchanged (§7 Status). The token's scopes ride on the companion's `/v1/gsc/status` (`scopes`) and on `/api/ga4/status` (`google.analytics.granted`).
+    This keeps Search Console's own routes byte-identical.
+  - Connect (§7.1): `POST /api/ga4/connect` and `POST /api/ga4/lead-events` check and answer; the CALLER writes the project (the app with `setGa4Property`,
+    Claude with a vault patch, as `connect_gsc_property` does), because a server write beside the browser's own push would race it. The fetcher finds `project.ga4` in the vault within two minutes.
+  - Store (§5.2): `client` has an integer id (every day-table is keyed by it), plus `key_events_json`; `hosts_seen` is a VIEW over a per-day `d_host` table (so a re-fetched day is
+    replaced, never double counted); a `pass_state` table keeps each client's last pass across restarts. A landing page's stored key is the join key with the host in it (`host/path`).
+  - Flags (§4): GA4 returns them per request, not per day, so every day of a 30-day chunk carries the chunk's flags.
+  - Alerts, the 28-day median and "complete" check: a client whose last 35 days are not all stored yet gets no data alerts (a backfill reads as a stop otherwise).
+  - `/api/ga4/health` (F20) and `/api/ga4/channels/*` belong to GA-3; GA-2's routes live under `/api/ga4/screens/*` (Appendix A.3).
+- **Not done, needs the PM:** the existing client purge (`src/lib/projectPurge.ts`, `server/clientArchive.mjs`) does not yet remove or archive a client's GA4 rows (§5.2 says it does;
+  it is a delete path, outside GA-1's files). Until then a deleted client's Analytics history stays on disk (never trimmed), and `deleted_client` / `setDeleted` is there for the purge to use.
+- **Found, outside GA-1's files:** `src/lib/gsc/auth.ts` `GscStatus` has no `scopes` field (the companion now sends it): add `scopes?: string[]` when GSC's types are next touched.
+
 ## Appendix: the API contract (written by GA-1, 2026-10-21; GA-2 and GA-3 build on it)
 
 Code is the contract's other half: `server/ga4Api.mjs` (routes), `src/lib/ga4/client.ts` (the same routes as typed fetchers and the `useGa4`
