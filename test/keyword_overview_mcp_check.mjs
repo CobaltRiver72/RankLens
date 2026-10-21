@@ -10,7 +10,12 @@ import { openGscStore, fromDay } from "../server/gscStore.mjs";
 import { openMarketStore } from "../server/marketStore.mjs";
 import { earliestAvailableDay, FINAL_AFTER_DAYS } from "../server/gscIngest.mjs";
 
+import { defaultEnd } from "../mcp/tools/keywordOverview.mjs";
+
 const log = (...a) => console.log(...a);
+assert.equal(defaultEnd("2026-10-20", "2026-10-21"), "2026-10-18", "unsettled stored days are not read: today − 3, like the page");
+assert.equal(defaultEnd("2026-10-10", "2026-10-21"), "2026-10-10", "an older last day stays");
+assert.equal(defaultEnd(null, "2026-10-21"), "2026-10-18", "nothing stored: today − 3");
 const DAY = 86_400_000;
 const PW = "keyword overview check";
 const HISTORY_FROM = earliestAvailableDay();

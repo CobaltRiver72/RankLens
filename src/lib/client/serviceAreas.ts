@@ -61,9 +61,16 @@ export function slugLabel(slug: string, titleCase = true): string {
 }
 
 export function serviceAreas(input: { sitePages: AreaPageIn[]; roster: TrackedKeyword[]; services: { url?: string; keywords?: string[] }[] }): ServiceAreas {
-  const servicePages = new Set(input.services.map((s) => pageKey(s.url)).filter(Boolean));
+  // A target page typed as a path ("/service-areas/buford/", add_tracked_keyword takes free text) is the client's own page: resolved against
+  // the site's host, and compared without case, so it finds its city card like a full address does.
+  const host = input.sitePages.map((p) => /^(?:[a-z]+:)?\/\/([^/?#]+)/i.exec(p.url)?.[1]).find(Boolean) ?? null;
+  const pk = (url: string | null | undefined): string => {
+    const u = (url ?? "").trim();
+    return pageKey(host && u.startsWith("/") && !u.startsWith("//") ? `https://${host}${u}` : u).toLowerCase();
+  };
+  const servicePages = new Set(input.services.map((s) => pk(s.url)).filter(Boolean));
   const serviceKeywords = new Set(input.services.flatMap((s) => s.keywords ?? []).map((k) => rosterKey(k)));
-  const kindOf = new Map(input.sitePages.map((p) => [pageKey(p.url), p.kind ?? null]));
+  const kindOf = new Map(input.sitePages.map((p) => [pk(p.url), p.kind ?? null]));
   // One row per keyword (the roster can hold a keyword more than once: per location or device); the active one wins.
   const byQuery = new Map<string, TrackedKeyword>();
   for (const k of input.roster) {
@@ -76,7 +83,7 @@ export function serviceAreas(input: { sitePages: AreaPageIn[]; roster: TrackedKe
   // City pages: each location page under the longest other location page its path starts with.
   const locations = input.sitePages
     .filter((p) => p.kind === "location")
-    .map((p) => ({ url: p.url, key: pageKey(p.url), segs: segments(p.url) }))
+    .map((p) => ({ url: p.url, key: pk(p.url), segs: segments(p.url) }))
     .sort((a, b) => a.segs.length - b.segs.length || a.key.localeCompare(b.key));
   const nodes = new Map<string, AreaPage>();
   const roots: AreaPage[] = [];
@@ -96,7 +103,7 @@ export function serviceAreas(input: { sitePages: AreaPageIn[]; roster: TrackedKe
   const otherMap = new Map<string, OtherPage>();
   const noPage: TrackedKeyword[] = [];
   for (const k of keywords) {
-    const key = pageKey(k.pageUrl);
+    const key = pk(k.pageUrl);
     if (!key) {
       if (!serviceKeywords.has(rosterKey(k.query))) noPage.push(k);
       continue;
