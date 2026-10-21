@@ -1,3 +1,4 @@
+import * as React from "react";
 // "Did it bring customers?" for one change (docs/GA4-PLAN.md F11): visits from Google and leads on the changed page (or the whole site) in the
 // 28, 56 and 90 days before the change against the same number of days after it, beside the rankings and clicks the screen already shows.
 // A window not over yet is compared per day and says "so far"; a window that starts before Analytics does says "Analytics from <date>", never
@@ -57,40 +58,32 @@ export function ChangeLeads({ projectId, day, pageUrl, className }: { projectId:
   return (
     <section className={cn("space-y-1.5", className)} aria-label="Visits and leads from Google, before and after">
       <h3 className="text-sm font-semibold">Visits and leads from Google{a.page ? "" : ", the whole site"}</h3>
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[20rem] text-sm">
-          <thead>
-            <tr className="text-left text-[11px] text-muted-foreground">
-              <th className="py-1 pr-2 font-medium">Window</th>
-              <th className="px-2 py-1 font-medium" title={GA4_WORDS.visits.tip}>Visits</th>
-              <th className="px-2 py-1 font-medium" title={GA4_WORDS.leads.tip}>Leads</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map(({ w, x }) => (
-              <tr key={w.days} className="border-t align-top">
-                <td className="py-1.5 pr-2">
-                  <div className="font-medium">{w.days} days</div>
-                  <div className="text-[11px] text-muted-foreground">{x.noAfter ? "not started" : w.complete ? "complete" : `so far, ${w.afterDays} of ${w.days} days`}</div>
-                </td>
-                {([["vBefore", "vAfter", "visitsChange"], ["lBefore", "lAfter", "leadsChange"]] as const).map(([b, af, ch]) => (
-                  <td key={ch} className="px-2 py-1.5 tabular-nums">
-                    {x.noBefore ? (
-                      <span className="text-muted-foreground" title="Analytics starts after this window began">no Analytics before</span>
-                    ) : x.noAfter ? (
-                      <span className="text-muted-foreground">{cellText(x[b], false)} → nothing yet</span>
-                    ) : (
-                      <>
-                        {cellText(x[b], x.perDay)} → {cellText(x[af], x.perDay)}
-                        {x[ch] !== null && <span className="ml-1 text-xs text-muted-foreground">{pct(x[ch])}</span>}
-                      </>
-                    )}
-                  </td>
-                ))}
-              </tr>
+      <div className="grid min-w-0 grid-cols-[minmax(5.5rem,auto)_1fr_1fr] gap-x-2 text-sm">
+        <div className="py-1 pr-2 text-[11px] font-medium text-muted-foreground">Window</div>
+        <div className="px-2 py-1 text-[11px] font-medium text-muted-foreground" title={GA4_WORDS.visits.tip}>Visits</div>
+        <div className="px-2 py-1 text-[11px] font-medium text-muted-foreground" title={GA4_WORDS.leads.tip}>Leads</div>
+        {rows.map(({ w, x }) => (
+          <React.Fragment key={w.days}>
+            <div className="border-t py-1.5 pr-2">
+              <div className="font-medium">{w.days} days</div>
+              <div className="text-[11px] text-muted-foreground">{x.noAfter ? "not started" : w.complete ? "complete" : `so far, ${w.afterDays} of ${w.days} days`}</div>
+            </div>
+            {([["vBefore", "vAfter", "visitsChange"], ["lBefore", "lAfter", "leadsChange"]] as const).map(([b, af, ch]) => (
+              <div key={ch} className="min-w-0 border-t px-2 py-1.5 tabular-nums">
+                {x.noBefore ? (
+                  <span className="text-muted-foreground" title="Analytics starts after this window began">no Analytics before</span>
+                ) : x.noAfter ? (
+                  <span className="text-muted-foreground">{cellText(x[b], false)} → nothing yet</span>
+                ) : (
+                  <>
+                    {cellText(x[b], x.perDay)} → {cellText(x[af], x.perDay)}
+                    {x[ch] !== null && <span className="ml-1 text-xs text-muted-foreground">{pct(x[ch])}</span>}
+                  </>
+                )}
+              </div>
             ))}
-          </tbody>
-        </table>
+          </React.Fragment>
+        ))}
       </div>
       <p className="text-xs text-muted-foreground">
         The days before the change against the same number after it, visits from Google search. A window not over yet is compared per day. {late ? `Analytics from ${fmtDate(late)}: nothing earlier is counted as zero. ` : ""}Beside it, not proof: other changes and the season move visits and leads too.

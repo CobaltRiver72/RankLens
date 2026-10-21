@@ -21,6 +21,11 @@ import { makeExcluder } from "@/lib/exclude";
 import { isRangeId, keywordHistory, rangeLabel, resolveRange, useLiveGsc, useRows } from "@/lib/gsc/live";
 import { cannibalIssueKey, findCannibalisation, type CannibalKeyword, type CannibalSeverity, type PagePair } from "@/lib/rank/cannibalisation";
 import { pageKey, summarizeTracked } from "@/lib/rank/trackedPositions";
+import { useGa4Period } from "@/views/ga4/usePeriod";
+import { ga4Screens } from "@/views/ga4/api";
+import { connectedOnly, useGa4Read } from "@/views/ga4/useGa4Read";
+import { Ga4Fine, GA4_WORDS, fmtCount } from "@/views/ga4/bits";
+import { pageJoinKey } from "@/lib/ga4/pageKey";
 import { buildIssue, issueId, STATUS_LABEL } from "@/lib/issues/model";
 import { useAppState } from "@/store/appState";
 import { useDetail } from "@/store/detail";
@@ -342,6 +347,15 @@ function KeywordSheet({
   const existing = useLiveQuery(() => (issueKey ? db.issue.get(issueKey) : undefined), [issueKey]);
   const [recording, setRecording] = React.useState(false);
   const [recordError, setRecordError] = React.useState<string | null>(null);
+  // Which competing page brings the leads (docs/GA4-PLAN.md F13): the visits and leads from Google of every page in the sheet, one request,
+  // for a client with Analytics only.
+  const gaPeriod = useGa4Period();
+  const gaPages = row?.pages.map((p) => p.page) ?? [];
+  const ga = useGa4Read(row ? projectId : null, row && gaPeriod ? `cannibal|${gaPeriod.start}|${gaPeriod.end}|${gaPages.join("|")}` : null, () => ga4Screens.funnel({ client: projectId, start: gaPeriod!.start, end: gaPeriod!.end, pages: gaPages }), !!row && !!gaPeriod && gaPages.length > 0);
+  const gaAnswer = connectedOnly(ga.data);
+  const gaByKey = React.useMemo(() => new Map((gaAnswer?.pages ?? []).map((x) => [x.page, x])), [gaAnswer]);
+  const topLeads = gaAnswer ? Math.max(0, ...gaAnswer.pages.map((x) => x.leads)) : 0;
+  const leadWinners = gaAnswer ? gaAnswer.pages.filter((x) => x.leads === topLeads).length : 0;
 
   // How often the top page changed day to day: the clearest sign two pages trade places.
   React.useEffect(() => {
@@ -415,7 +429,10 @@ function KeywordSheet({
                         <a href={p.page} target="_blank" rel="noreferrer" className="min-w-0 text-sm font-medium [overflow-wrap:anywhere] hover:underline">
                           {pathOf(p.page)} <ExternalLink className={`inline ${ICON.inline}`} aria-hidden />
                         </a>
-                        {p.isTarget && <Chip variant="good">Target</Chip>}
+                        <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
+                          {gaAnswer && topLeads > 0 && leadWinners === 1 && (gaByKey.get(pageJoinKey(p.page))?.leads ?? 0) === topLeads && <Chip variant="info">Most leads</Chip>}
+                          {p.isTarget && <Chip variant="good">Target</Chip>}
+                        </div>
                       </div>
                       <Tip
                         className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted"
@@ -435,6 +452,13 @@ function KeywordSheet({
                       <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
                         <span className="tabular-nums">
                           {fmtPct(p.share, 0)} of impressions · #{fmtPos(p.position)} · {fmtInt(p.clicks)} clicks
+                          {gaAnswer && (
+                            <>
+                              {" "}
+                              · <span title={GA4_WORDS.visits.tip}>{fmtCount(gaByKey.get(pageJoinKey(p.page))?.sessions ?? 0)} visits</span> ·{" "}
+                              <span title={GA4_WORDS.leads.tip}>{fmtCount(gaByKey.get(pageJoinKey(p.page))?.leads ?? 0)} leads</span>
+                            </>
+                          )}
                         </span>
                         <Button type="button" variant="link" size="sm" className="h-auto p-0 text-xs" onClick={() => openLinksToPage(p.page)}>
                           <Link2 className={ICON.inline} aria-hidden /> Backlinks
@@ -443,6 +467,7 @@ function KeywordSheet({
                     </li>
                   ))}
                 </ul>
+                {gaAnswer && <Ga4Fine range={gaAnswer.range} approx={gaAnswer.approx} />}
                 {row.mapPackShare ? (
                   <p className="text-xs text-muted-foreground">
                     The Business Profile link also showed for this keyword ({fmtPct(row.mapPackShare, 0)} of impressions): the map pack, not counted as competing.

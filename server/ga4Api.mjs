@@ -38,6 +38,8 @@ import { projectDomain, normalizeDomain } from "../src/lib/projectDomain.ts";
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const isDate = (s) => ISO.test(s) && new Date(`${s}T00:00:00Z`).toISOString().startsWith(s);
 const bad = (status, code, message) => Object.assign(new Error(message), { status, code });
+/** How long the vault's project list is reused: a lead-event or property change written to the vault shows within this. */
+const PROJECTS_TTL_MS = 1_500;
 const CHANNEL_SET = new Set([...CHANNELS, "all"]);
 
 /**
@@ -61,7 +63,7 @@ export function createGa4Api({ store, read = null, ingest = null, google = null,
   // --- projects (the vault, read by the server: Analytics must sync with no browser tab open) ---------------------------------
   let cache = { at: 0, rows: [] };
   async function projects() {
-    if (now() - cache.at < 4_000) return cache.rows;
+    if (now() - cache.at < PROJECTS_TTL_MS) return cache.rows;
     const rows = ((await readProjects()) ?? []).filter((p) => p && !p.trashedAt && !p.deletedAt);
     cache = { at: now(), rows };
     return rows;
