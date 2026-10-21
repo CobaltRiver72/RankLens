@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// Keyword difficulty (2026-10-21): the stored numbers (market.sqlite, table kw_difficulty: one row per client and keyword, with the source
+// Keyword difficulty (2026-10-21): the stored numbers (market.sqlite, table kw_difficulty_read: every read, per client, keyword and source
 // and the day it was read) and the paid read. The rules and the prices are in src/lib/difficulty/difficulty.ts.
 //
 // PAID, never scheduled: a person (the app's "Get difficulty") or Claude (MCP keyword_difficulty with confirm: true) starts it after the
@@ -37,18 +37,34 @@ CREATE TABLE IF NOT EXISTS kw_difficulty (
   read_at INTEGER NOT NULL,
   PRIMARY KEY (client, keyword)
 );
+-- Every read kept (2026-10-21): one row per client, keyword, source and read. DataForSEO and Ahrefs are kept side by side (a read from one never
+-- replaces the other), and an older read of the same source stays as history. kw_difficulty above is the first version (one number per
+-- keyword): its rows are copied in once and it is no longer written.
+CREATE TABLE IF NOT EXISTS kw_difficulty_read (
+  client TEXT NOT NULL,
+  keyword TEXT NOT NULL,
+  source TEXT NOT NULL,
+  difficulty INTEGER,
+  location TEXT NOT NULL DEFAULT '',
+  read_at INTEGER NOT NULL,
+  PRIMARY KEY (client, keyword, source, read_at)
+);
+CREATE INDEX IF NOT EXISTS kw_difficulty_read_client ON kw_difficulty_read (client, keyword, source);
+INSERT OR IGNORE INTO kw_difficulty_read (client, keyword, source, difficulty, location, read_at)
+  SELECT client, keyword, source, difficulty, location, read_at FROM kw_difficulty;
 `;
 
 /** The difficulty table of the market store's database (made on first use). */
 export function createDifficultyStore(db) {
   db.exec(SCHEMA);
-  const up = db.prepare("INSERT OR REPLACE INTO kw_difficulty (client, keyword, source, difficulty, location, read_at) VALUES (?, ?, ?, ?, ?, ?)");
+  const up = db.prepare("INSERT OR REPLACE INTO kw_difficulty_read (client, keyword, source, difficulty, location, read_at) VALUES (?, ?, ?, ?, ?, ?)");
   return {
-    /** Every stored number of a client. */
+    /** A client's newest number per keyword AND source (so a keyword read by both has two rows). */
     rowsOf(client) {
-      return db.prepare("SELECT keyword, source, difficulty, location, read_at FROM kw_difficulty WHERE client = ?").all(String(client)).map((r) => ({ keyword: r.keyword, source: r.source, difficulty: r.difficulty, location: r.location, readAt: r.read_at }));
+      // SQLite: with MAX() the bare columns come from the row that has the max, i.e. the newest read of each keyword and source.
+      return db.prepare("SELECT keyword, source, difficulty, location, MAX(read_at) AS read_at FROM kw_difficulty_read WHERE client = ? GROUP BY keyword, source").all(String(client)).map((r) => ({ keyword: r.keyword, source: r.source, difficulty: r.difficulty, location: r.location, readAt: r.read_at }));
     },
-    /** Store numbers (a keyword read again is replaced). */
+    /** Store numbers: a new read is a new row (history kept); the same source read again shows its newest. */
     put(client, rows, { source, location = "", at }) {
       db.exec("BEGIN");
       try {

@@ -207,4 +207,25 @@ const kws = ["Ceramic Coating Naples", "ceramic coating   naples", "window tint 
   assert.equal(calls.length, 0);
   ok("routes: GET lists the stored numbers; POST without confirm=1 is a plan only; with confirm and no key saved it refuses");
 }
+// 2026-10-21: DataForSEO and Ahrefs are kept side by side (an Ahrefs read once replaced the DataForSEO number of the same keyword).
+{
+  const db = (await openMarketStore(path.join(fs.mkdtempSync(path.join(os.tmpdir(), "kd-both-")), "m.sqlite"))).store.db;
+  // A store from before: one number per keyword in kw_difficulty. Opening the new store copies it into the history table.
+  db.exec("CREATE TABLE IF NOT EXISTS kw_difficulty (client TEXT NOT NULL, keyword TEXT NOT NULL, source TEXT NOT NULL, difficulty INTEGER, location TEXT NOT NULL DEFAULT '', read_at INTEGER NOT NULL, PRIMARY KEY (client, keyword))");
+  db.prepare("INSERT INTO kw_difficulty VALUES (?, ?, ?, ?, ?, ?)").run("pb", "ppf near me", "dataforseo", 41, "", 1000);
+  const d = createDifficultyStore(db);
+  assert.deepEqual(d.rowsOf("pb").map((r) => [r.keyword, r.source, r.difficulty]), [["ppf near me", "dataforseo", 41]], "the old table's rows are carried over");
+  d.put("pb", [{ keyword: "ppf near me", difficulty: 55 }, { keyword: "tint near me", difficulty: 12 }], { source: "ahrefs", at: 2000 });
+  const rows = d.rowsOf("pb").sort((a, b) => a.keyword.localeCompare(b.keyword) || a.source.localeCompare(b.source));
+  assert.deepEqual(rows.map((r) => [r.keyword, r.source, r.difficulty]), [["ppf near me", "ahrefs", 55], ["ppf near me", "dataforseo", 41], ["tint near me", "ahrefs", 12]], "an Ahrefs read sits beside the DataForSEO number, never over it");
+  d.put("pb", [{ keyword: "ppf near me", difficulty: 44 }], { source: "dataforseo", at: 3000 });
+  const dfs = d.rowsOf("pb").filter((r) => r.source === "dataforseo");
+  assert.deepEqual(dfs.map((r) => [r.keyword, r.difficulty, r.readAt]), [["ppf near me", 44, 3000]], "the same source read again shows its newest number");
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM kw_difficulty_read WHERE client = 'pb'").get().n, 4, "every read is kept as history");
+  // Reuse is per source: a fresh Ahrefs number never stands in for DataForSEO, and the other way round.
+  const stored = d.rowsOf("pb");
+  assert.deepEqual(splitDue(["ppf near me", "tint near me"], stored, { source: "dataforseo", now: 3000 }), { due: ["tint near me"], reused: ["ppf near me"] });
+  assert.deepEqual(splitDue(["ppf near me", "tint near me"], stored, { source: "ahrefs", now: 3000 }), { due: [], reused: ["ppf near me", "tint near me"] });
+  ok("DataForSEO and Ahrefs kept side by side: the old table carried over, history kept, the newest per source shown, reuse per source");
+}
 console.log("keyword_difficulty_check: all passed");

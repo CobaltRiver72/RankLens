@@ -10,13 +10,14 @@ import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { useAppState } from "@/store/appState";
-import { DifficultyCell } from "@/components/DifficultyControl";
+import { DifficultyBoth } from "@/components/DifficultyControl";
 import { keyOf, useDifficulty } from "@/lib/difficulty/client";
 
 export function Header({ project, query, tracked, service, summary, volume }: { project: Project; query: string; tracked: TrackedKeyword | null; service: { service: string; main: boolean } | null; summary: string[]; volume?: string | null }) {
   const { setView } = useAppState();
   // Keyword difficulty (0–100), only when it has been read (Search Console keywords or the Game Plan buys it; this page never does).
-  const stored = useDifficulty(project.id).map.get(keyOf(query));
+  const difficulty = useDifficulty(project.id);
+  const stored = difficulty.map.get(keyOf(query));
   const isTracked = tracked?.status === "active";
   const isMoney = tracked?.tier === "money";
   const from = tracked ? resolveCheckPoint(project, tracked) : null;
@@ -68,7 +69,7 @@ export function Header({ project, query, tracked, service, summary, volume }: { 
         )}
         {stored && stored.difficulty != null && (
           <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-            · Difficulty <DifficultyCell stored={stored} />
+            · Difficulty <DifficultyBoth keyword={query} bySource={difficulty.bySource} />
           </span>
         )}
       </div>

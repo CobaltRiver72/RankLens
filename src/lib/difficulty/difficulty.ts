@@ -64,7 +64,8 @@ export const isFresh = (s: Pick<StoredDifficulty, "source" | "readAt"> | undefin
  * Keywords are deduplicated by their roster key; empty ones are dropped. `due` keeps the asked order.
  */
 export function splitDue(keywords: readonly string[], stored: ReadonlyMap<string, StoredDifficulty> | readonly StoredDifficulty[], o: { source: DifficultySource; force?: boolean; now: number }): { due: string[]; reused: string[] } {
-  const map = stored instanceof Map ? stored : new Map((stored as readonly StoredDifficulty[]).map((s) => [keyOf(s.keyword), s]));
+  // A list holds every source: only this source's numbers decide what is fresh (an Ahrefs read never stands in for a DataForSEO one).
+  const map = stored instanceof Map ? stored : byKeyword((stored as readonly StoredDifficulty[]).filter((x) => x.source === o.source));
   const seen = new Set<string>();
   const due: string[] = [];
   const reused: string[] = [];
@@ -115,5 +116,17 @@ export function estimateDifficulty(source: DifficultySource, count: number): Dif
 /** A source this server has the keys for (what the app and the MCP offer). */
 export const sourceAvailable = (env: Record<string, string | undefined>, s: DifficultySource): boolean => (s === "dataforseo" ? !!(env.DATAFORSEO_LOGIN && env.DATAFORSEO_PASSWORD) : !!env.AHREFS_API_KEY);
 
-/** The newest stored number of each keyword, by roster key. */
-export const byKeyword = (rows: readonly StoredDifficulty[]): Map<string, StoredDifficulty> => new Map(rows.map((r) => [keyOf(r.keyword), r]));
+/** The newest stored number of each keyword (whichever source read it last), by roster key. */
+export const byKeyword = (rows: readonly StoredDifficulty[]): Map<string, StoredDifficulty> => {
+  const out = new Map<string, StoredDifficulty>();
+  for (const r of rows) {
+    const k = keyOf(r.keyword);
+    const had = out.get(k);
+    if (!had || r.readAt > had.readAt) out.set(k, r);
+  }
+  return out;
+};
+
+/** Each source kept apart (DataForSEO and Ahrefs measure differently, so both are shown side by side): the newest number per keyword. */
+export const bySource = (rows: readonly StoredDifficulty[]): Record<DifficultySource, Map<string, StoredDifficulty>> =>
+  Object.fromEntries(DIFFICULTY_SOURCES.map((src) => [src, byKeyword(rows.filter((r) => r.source === src))])) as Record<DifficultySource, Map<string, StoredDifficulty>>;

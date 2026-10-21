@@ -13,8 +13,8 @@ import {
 } from "@/lib/useData";
 import { useAppState, useScreenTab } from "@/store/appState";
 import { ByCity } from "@/views/keywords/ByCity";
-import { DifficultyCell, DifficultyControl, difficultyColumn } from "@/components/DifficultyControl";
-import { useDifficulty, keyOf } from "@/lib/difficulty/client";
+import { DifficultyBoth, DifficultyControl, difficultyColumns } from "@/components/DifficultyControl";
+import { useDifficulty } from "@/lib/difficulty/client";
 import { Tabs } from "@/components/ui/tabs";
 import { isRangeId, rangeId, useLiveGsc } from "@/lib/gsc/live";
 import { GscReadError } from "@/components/GscReadError";
@@ -96,7 +96,7 @@ function KeywordList({ tabs }: { tabs: React.ReactNode }) {
     useAppState();
   const { open } = useDetail();
   const difficulty = useDifficulty(projectId);
-  const columns = React.useMemo(() => [...keywordColumns, difficultyColumn<ScoredQuery>((r) => r.query, difficulty.map)], [difficulty.map]);
+  const columns = React.useMemo(() => [...keywordColumns, ...difficultyColumns<ScoredQuery>((r) => r.query, difficulty.bySource)], [difficulty.bySource]);
   const [saved] = React.useState(() => readCursor(filters.keywords));
   const [search, setSearch] = React.useState(saved.search);
   const [preset, setPreset] = React.useState<string | null>(saved.preset);
@@ -259,7 +259,7 @@ function KeywordList({ tabs }: { tabs: React.ReactNode }) {
                 <AddToPlanButton kind="keyword" value={r.query} targetPosition={r.targetPos} />
               </div>
             )}
-            stats={(r) => [...metricStats(r), { label: "Difficulty", value: <DifficultyCell stored={difficulty.map.get(keyOf(r.query))} /> }]}
+            stats={(r) => [...metricStats(r), { label: "Difficulty", value: <DifficultyBoth keyword={r.query} bySource={difficulty.bySource} /> }]}
             onOpen={(r) => open({ kind: "keyword", value: r.query })}
             empty={needle ? `No keyword matches “${search.trim()}”.` : "No keywords match this filter."}
           />

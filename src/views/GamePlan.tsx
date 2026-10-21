@@ -16,8 +16,8 @@ import { useDetail } from "@/store/detail";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
 import { DataTable, type ColumnMetaRL } from "@/components/DataTable";
-import { DifficultyCell, DifficultyControl, difficultyColumn } from "@/components/DifficultyControl";
-import { useDifficulty, keyOf } from "@/lib/difficulty/client";
+import { DifficultyBoth, DifficultyControl, difficultyColumns } from "@/components/DifficultyControl";
+import { useDifficulty } from "@/lib/difficulty/client";
 import { ScrollView } from "@/components/ViewContainer";
 import { Button } from "@/components/ui/button";
 import { Field, Select } from "@/components/ui/field";
@@ -278,9 +278,9 @@ export function GamePlan() {
         cell: ({ row }) => <TargetCell item={row.original} />,
         meta: { label: "Target (position and page)" } satisfies ColumnMetaRL,
       },
-      difficultyColumn<GamePlanItem>((i) => (i.kind === "keyword" ? i.value : ""), difficulty.map),
+      ...difficultyColumns<GamePlanItem>((i) => (i.kind === "keyword" ? i.value : ""), difficulty.bySource),
     ],
-    [noteOf, difficulty.map],
+    [noteOf, difficulty.bySource],
   );
 
   const editing = editId ? allItems.find((i) => i.id === editId) ?? null : null;
@@ -385,7 +385,7 @@ export function GamePlan() {
                     { label: "Priority", value: <PriorityMenu item={i} /> },
                     { label: "Status", value: <StatusSwitch item={i} /> },
                     { label: "Target", value: <TargetCell item={i} /> },
-                    ...(i.kind === "keyword" ? [{ label: "Difficulty", value: <DifficultyCell stored={difficulty.map.get(keyOf(i.value))} /> }] : []),
+                    ...(i.kind === "keyword" ? [{ label: "Difficulty", value: <DifficultyBoth keyword={i.value} bySource={difficulty.bySource} /> }] : []),
                   ]}
                   onOpen={(i) => setEditId(i.id)}
                   openLabel="Edit target and notes"

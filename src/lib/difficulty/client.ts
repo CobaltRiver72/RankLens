@@ -1,7 +1,7 @@
 // The app's reads and the one paid action of keyword difficulty (server/marketApi.mjs, /api/market/difficulty*; rules in ./difficulty.ts).
 
 import * as React from "react";
-import { byKeyword, keyOf, type DifficultyEstimate, type DifficultySource, type StoredDifficulty } from "./difficulty";
+import { byKeyword, bySource, keyOf, type DifficultyEstimate, type DifficultySource, type StoredDifficulty } from "./difficulty";
 
 export interface DifficultyRow extends StoredDifficulty {
   word: "easy" | "medium" | "hard" | null;
@@ -65,7 +65,9 @@ export function useDifficulty(projectId: string | null) {
     };
   }, [projectId, tick]);
   const map = React.useMemo(() => byKeyword(reads?.rows ?? []), [reads]);
-  return { map, available: reads?.available ?? null, reuseDays: reads?.reuseDays ?? 30, error, loaded: !!reads, reload: () => setTick((n) => n + 1) };
+  // DataForSEO and Ahrefs side by side: each source's own newest number per keyword.
+  const sources = React.useMemo(() => bySource(reads?.rows ?? []), [reads]);
+  return { map, bySource: sources, available: reads?.available ?? null, reuseDays: reads?.reuseDays ?? 30, error, loaded: !!reads, reload: () => setTick((n) => n + 1) };
 }
 
 export { keyOf };

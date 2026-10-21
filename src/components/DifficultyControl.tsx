@@ -23,6 +23,23 @@ export const DIFFICULTY_MAX_ASK = 1000;
 const WRAP = "h-auto min-h-9 max-w-full whitespace-normal py-1.5 text-left";
 const TONE = { easy: "good", medium: "warning", hard: "bad" } as const;
 
+/** Each source's numbers for one keyword, side by side ("DataForSEO 34 medium · Ahrefs 41 medium"); "—" when neither has read it. */
+export function DifficultyBoth({ keyword, bySource }: { keyword: string; bySource: Record<DifficultySource, ReadonlyMap<string, StoredDifficulty>> }) {
+  const k = keyOf(keyword);
+  const got = DIFFICULTY_SOURCES.map((s) => [s, bySource[s].get(k)] as const).filter(([, v]) => !!v);
+  if (!got.length) return <DifficultyCell stored={undefined} />;
+  return (
+    <span className="inline-flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
+      {got.map(([s, v]) => (
+        <span key={s} className="inline-flex items-center gap-1.5">
+          <span className="text-xs text-muted-foreground">{SOURCE_NAME[s]}</span>
+          <DifficultyCell stored={v} />
+        </span>
+      ))}
+    </span>
+  );
+}
+
 /** "34" with its word ("medium") beside it; the source and the day it was read are in the title. */
 export function DifficultyCell({ stored }: { stored: StoredDifficulty | undefined }) {
   if (!stored || stored.difficulty == null) return <span className="text-muted-foreground" title={stored ? `${SOURCE_NAME[stored.source]} has no number for this keyword (${fmtDate(stored.readAt)})` : "Not read yet"}>—</span>;
@@ -127,6 +144,22 @@ export function DifficultyControl({ projectId, keywords, available, onDone, clas
 }
 
 /** The Difficulty column of a keyword table: a number 0–100 with its word, sortable (no number sorts last), empty until it is read. */
+/**
+ * The Difficulty columns: one per source that has read any keyword (DataForSEO and Ahrefs measure differently, so they are never merged), or a
+ * single empty "Difficulty" column before anything is read.
+ */
+export function difficultyColumns<T>(keywordOf: (row: T) => string, bySource: Record<DifficultySource, ReadonlyMap<string, StoredDifficulty>>): ColumnDef<T, unknown>[] {
+  const used = DIFFICULTY_SOURCES.filter((s) => bySource[s].size > 0);
+  if (!used.length) return [difficultyColumn(keywordOf, bySource.dataforseo)];
+  return used.map((s) => ({
+    ...difficultyColumn(keywordOf, bySource[s]),
+    // The first DataForSEO column keeps the old id, so a saved sort or hidden column still applies.
+    id: s === "dataforseo" ? "difficulty" : `difficulty-${s}`,
+    header: `KD · ${SOURCE_NAME[s]}`,
+    meta: { label: `Difficulty (0–100) · ${SOURCE_NAME[s]}`, align: "right", exportValue: (r: T) => bySource[s].get(keyOf(keywordOf(r)))?.difficulty ?? undefined } satisfies ColumnMetaRL,
+  }));
+}
+
 export function difficultyColumn<T>(keywordOf: (row: T) => string, stored: ReadonlyMap<string, StoredDifficulty>): ColumnDef<T, unknown> {
   const of = (r: T) => stored.get(keyOf(keywordOf(r)));
   return {

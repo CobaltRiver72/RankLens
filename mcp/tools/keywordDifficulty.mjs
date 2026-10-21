@@ -18,7 +18,7 @@ export function registerKeywordDifficultyTools(server) {
     {
       title: "Keyword difficulty (0–100)",
       description:
-        "Keyword difficulty, 0–100 (0–29 easy, 30–59 medium, 60–100 hard): how hard it is to reach Google's top 10 for the keyword. READS what RankLens has stored per keyword: the number, its word, the source (DataForSEO Labs or Ahrefs) and the day it was read. A stored number is reused for 30 days. Pass `keywords` to read some; by default it reads the client's Game Plan keywords and tracked keywords. With `pull: true` it is a DRY RUN: it says how many keywords are due (none stored, older than 30 days, another source, or all with `force`), the price (DataForSEO: $0.012 a request of up to 1,000 keywords + $0.00012 a keyword; Ahrefs: about 11 API units a keyword, at least 50 a request) and what would be reused, and writes nothing. It reads and SPENDS only with `pull: true` AND `confirm: true`, through the server's daily spend ceiling and the spend ledger; say the price to the user first. The owner picks the source (`source`, default dataforseo). Nothing runs on a schedule. The same numbers are the Difficulty column on Search Console keywords and the Game Plan.",
+        "Keyword difficulty, 0–100 (0–29 easy, 30–59 medium, 60–100 hard): how hard it is to reach Google's top 10 for the keyword. READS what RankLens has stored per keyword: the newest number, its word, the source (DataForSEO Labs or Ahrefs) and the day it was read, and bySource with each source's own number when both have read it (they are kept side by side, never one replacing the other). A stored number is reused for 30 days. Pass `keywords` to read some; by default it reads the client's Game Plan keywords and tracked keywords. With `pull: true` it is a DRY RUN: it says how many keywords are due (none stored, older than 30 days, another source, or all with `force`), the price (DataForSEO: $0.012 a request of up to 1,000 keywords + $0.00012 a keyword; Ahrefs: about 11 API units a keyword, at least 50 a request) and what would be reused, and writes nothing. It reads and SPENDS only with `pull: true` AND `confirm: true`, through the server's daily spend ceiling and the spend ledger; say the price to the user first. The owner picks the source (`source`, default dataforseo). Nothing runs on a schedule. The same numbers are the Difficulty column on Search Console keywords and the Game Plan.",
       inputSchema: {
         project: PROJECT,
         keywords: z.array(z.string()).max(5000).optional().describe("The keywords to read or price. Default: the client's Game Plan keywords and active tracked keywords."),
@@ -59,7 +59,15 @@ export function registerKeywordDifficultyTools(server) {
         pulled = await market(`${base}&confirm=1`, init);
       }
       const r = await market(`difficulty?client=${q(p)}`);
-      const have = new Map(r.rows.map((x) => [keyOf(x.keyword), x]));
+      // A keyword read by both sources has two rows: the newest is the headline number, and bySource keeps each (they measure differently).
+      const have = new Map();
+      const perSource = new Map();
+      for (const x of r.rows) {
+        const k = keyOf(x.keyword);
+        const prev = have.get(k);
+        if (!prev || (x.readAt ?? 0) > (prev.readAt ?? 0)) have.set(k, x);
+        perSource.set(k, { ...(perSource.get(k) ?? {}), [x.source]: { difficulty: x.difficulty, word: x.word ?? difficultyWord(x.difficulty), readAt: iso(x.readAt) } });
+      }
       const rows = wanted.map((k) => have.get(k) ?? { keyword: k, difficulty: null, word: null, source: null, readAt: null, notRead: true });
       rows.sort((a, b) => (b.difficulty ?? -1) - (a.difficulty ?? -1) || a.keyword.localeCompare(b.keyword));
       return json({
@@ -72,7 +80,7 @@ export function registerKeywordDifficultyTools(server) {
         count: rows.length,
         read: rows.filter((x) => x.difficulty != null).length,
         notRead: rows.filter((x) => x.notRead).length,
-        keywords: rows.map((x) => ({ keyword: x.keyword, difficulty: x.difficulty, word: x.word ?? difficultyWord(x.difficulty), source: x.source, readAt: iso(x.readAt), ...(x.notRead ? { notRead: true } : {}) })),
+        keywords: rows.map((x) => ({ keyword: x.keyword, difficulty: x.difficulty, word: x.word ?? difficultyWord(x.difficulty), source: x.source, readAt: iso(x.readAt), ...(perSource.get(keyOf(x.keyword)) ? { bySource: perSource.get(keyOf(x.keyword)) } : {}), ...(x.notRead ? { notRead: true } : {}) })),
         ...(rows.some((x) => x.notRead) ? { next: "Some keywords have no number yet: keyword_difficulty with pull: true shows the price (a dry run); confirm: true reads them." } : {}),
       });
     }),
