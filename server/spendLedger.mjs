@@ -531,6 +531,13 @@ export function openSpendLedger(db, { now = Date.now, readBalance = async () => 
       if (f.flaggedOnly) runs = runs.filter((r) => r.flags.overExpected || r.flags.dropOverCharged);
       return runs;
     },
+    /** What open runs have bought so far (dfs_run keeps calls and charged only once a run ends): per run id, its calls, what they charged, and the last call's time. */
+    openProgress(ids) {
+      const out = new Map();
+      const q = prep("SELECT COUNT(*) AS calls, COALESCE(SUM(charged), 0) AS charged, MAX(at) AS lastAt FROM dfs_call WHERE run_id = ?");
+      for (const id of ids) out.set(id, q.get(id));
+      return out;
+    },
     /** The balance readings between two moments, and the one before. */
     balances(fromMs, toMs) {
       const before = prep("SELECT at, balance FROM dfs_balance WHERE at < ? ORDER BY at DESC, id DESC LIMIT 1").get(fromMs);

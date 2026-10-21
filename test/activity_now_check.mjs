@@ -10,16 +10,21 @@ const ok = (m) => console.log(`  ✓ ${m}`);
 const NOW = Date.UTC(2026, 9, 19, 20, 0, 0);
 const MIN = 60_000;
 
-// --- open runs
+// --- open runs: an open run's calls are counted from the ledger's calls so far (the run row keeps its own only when it ends)
 const runs = [
-  { id: "a", startedAt: NOW - 5 * MIN, endedAt: null, calls: 0 }, // just started
-  { id: "b", startedAt: NOW - 20 * MIN, endedAt: null, calls: 0 }, // left open by a restart, nothing done
-  { id: "c", startedAt: NOW - 60 * MIN, endedAt: null, calls: 35 }, // a long run still collecting
-  { id: "d", startedAt: NOW - 4 * 60 * MIN, endedAt: null, calls: 50 }, // open for hours: left over
-  { id: "e", startedAt: NOW - 2 * MIN, endedAt: NOW - MIN, calls: 3 }, // finished
+  { id: "a", startedAt: NOW - 5 * MIN, endedAt: null }, // just started, no call yet
+  { id: "b", startedAt: NOW - 20 * MIN, endedAt: null }, // left open by a restart, nothing done
+  { id: "c", startedAt: NOW - 60 * MIN, endedAt: null }, // a long run still collecting: its last call was 2 minutes ago
+  { id: "d", startedAt: NOW - 4 * 60 * MIN, endedAt: null }, // open for hours: left over
+  { id: "e", startedAt: NOW - 2 * MIN, endedAt: NOW - MIN }, // finished
+  { id: "f", startedAt: NOW - 90 * MIN, endedAt: null }, // calls, but none for 40 minutes: a restart cut it off
 ];
-assert.deepEqual(openRuns(runs, NOW).map((r) => r.id), ["a", "c"]);
-ok("running: open runs only; an empty one after 10 minutes or any after 3 hours is a leftover, not running");
+const progress = new Map([["c", { calls: 35, charged: 0.05, lastAt: NOW - 2 * MIN }], ["d", { calls: 50, charged: 0.1, lastAt: NOW - MIN }], ["f", { calls: 12, charged: 0.02, lastAt: NOW - 40 * MIN }]]);
+const open = openRuns(runs, NOW, progress);
+assert.deepEqual(open.map((r) => r.id), ["a", "c"]);
+assert.equal(open[1].calls, 35, "a long run past 10 minutes stays, with the checks made so far");
+assert.equal(open[1].charged, 0.05);
+ok("running: open runs only; one quiet for 15 minutes or open for 3 hours is a leftover, not running; a long run keeps its count");
 
 // --- Claude's last 30 minutes
 const entries = [
@@ -39,17 +44,24 @@ const api = createActivityApi({
   scheduler: () => ({ progressAll: () => [{ client: "p1", total: 71, posted: 71, answered: 30, failed: 1, startedAt: NOW - 3 * MIN, done: false }, { client: "p2", total: 5, answered: 5, done: true }] }),
   ledger: () => ({
     runs: () => [
-      { startedAt: NOW - 3 * MIN, endedAt: null, calls: 71, client: "p1", feature: "google-check", label: "Rank checks for one client", source: "person", charged: 0.08 },
-      { startedAt: NOW - MIN, endedAt: null, calls: 49, client: "p2", feature: "grid", label: "Map grid: ppf installers", source: "person", charged: 0.0294 },
+      // As the ledger writes them: no feature on a rank pass, "agency" for a run for every client, calls only once a run ends.
+      { id: "r1", startedAt: NOW - 3 * MIN, endedAt: null, calls: 0, client: "p1", feature: "", label: "Rank checks for one client", source: "person", charged: 0 },
+      { id: "r2", startedAt: NOW - MIN, endedAt: null, calls: 0, client: "p2", feature: "grid", label: "Map grid: ppf installers", source: "person", charged: 0 },
+      { id: "r3", startedAt: NOW - 2 * MIN, endedAt: null, calls: 0, client: "agency", feature: "", label: "Scheduled rank checks", source: "schedule", charged: 0 },
     ],
+    openProgress: () => new Map([["r1", { calls: 31, charged: 0.08, lastAt: NOW - 5_000 }], ["r2", { calls: 49, charged: 0.0294, lastAt: NOW - 20_000 }], ["r3", { calls: 3, charged: 0.01, lastAt: NOW - 20_000 }]]),
   }),
   changeLog: async () => ({ read: async () => ({ entries }) }),
   sendJson: () => {},
 });
 const r = await api.read("p1");
-assert.equal(r.running.length, 2, "the rank pass once (its ledger run is not listed twice) and the grid scan");
-assert.deepEqual(r.running[0].progress, { done: 31, total: 71 }, "this client's first, with N of M");
+assert.equal(r.running.length, 2, "the rank pass once (its ledger run, which has no feature, and the all-clients pass are not listed twice) and the grid scan");
+assert.deepEqual(r.running[0].progress, { done: 30, total: 71 }, "this client's first, N of M: a failed answer is already one of the answered");
 assert.equal(r.running[1].clientName, "NVS Customs", "another client's run is named");
+assert.equal(r.running[1].checks, 49, "an open run's checks are the calls written down so far");
+const apiAll = createActivityApi({ now: () => NOW, names: async () => new Map(), scheduler: () => ({ progressAll: () => [] }), ledger: () => ({ runs: () => [{ id: "r3", startedAt: NOW - 2 * MIN, endedAt: null, client: "agency", feature: "", label: "Scheduled rank checks", source: "schedule" }], openProgress: () => new Map([["r3", { calls: 3, charged: 0.01, lastAt: NOW - 20_000 }]]) }), changeLog: async () => null, sendJson: () => {} });
+const all = await apiAll.read("p1");
+assert.equal(all.running[0].client, null, "a run for every client has no client (not the ledger's 'agency')");
 assert.equal(r.claude.count, 13, "12 filed at once + 1");
 assert.equal(r.claude.lastAt, NOW - 2 * MIN);
 ok("the read: this client's checks first with progress, other clients' runs named, no double counting, Claude's count");

@@ -251,6 +251,19 @@ assert.equal(runs[0].flags.overExpected, true, "the run charged 0.002 against 0.
 assert.equal(reads.length, 2, "one balance read before, one after");
 ok("the wrapper writes one row per task (client, feature, source, expected, charged) and the run's balance before and after");
 
+// an open run keeps calls 0 / charged 0 on its row until it ends: openProgress counts what it has bought so far (the top bar's circle)
+await runScope({ client: "c1", label: "Map grid: open run" }, async () => {
+  await post(dfs(), ["x", "y", "z"]);
+  const open = ledger.runs({}).filter((r) => r.endedAt == null);
+  assert.equal(open.length, 1);
+  assert.equal(open[0].calls, 0, "the row itself knows nothing yet");
+  const p = ledger.openProgress([open[0].id]).get(open[0].id);
+  assert.equal(p.calls, 3);
+  near(p.charged, 0.0018);
+  assert.ok(p.lastAt > 0);
+});
+ok("openProgress: an open run's calls, charge and last call, counted from the calls written down");
+
 // the call itself is untouched: the same Response comes back and can be read
 const res = await runScope({ client: "c1" }, () => post(dfs(), ["a"]));
 assert.equal((await res.json()).tasks[0].id, "task-0");
