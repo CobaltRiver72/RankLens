@@ -43,9 +43,17 @@ const pathOf = (url: string) => {
   return i < 0 ? "/" : k.slice(i);
 };
 const segments = (url: string) => pathOf(url).split("/").filter(Boolean);
+/** A slug with a stray % (a malformed sitemap address) stays as written. */
+const decoded = (slug: string) => {
+  try {
+    return decodeURIComponent(slug);
+  } catch {
+    return slug;
+  }
+};
 /** "sandy-springs" → "Sandy Springs"; "jacksonville-nc" → "Jacksonville, NC"; "ceramic-coatings" → "Ceramic coatings". */
 export function slugLabel(slug: string, titleCase = true): string {
-  const words = decodeURIComponent(slug).replace(/[-_]+/g, " ").trim().split(/\s+/);
+  const words = decoded(slug).replace(/[-_]+/g, " ").trim().split(/\s+/);
   const last = words[words.length - 1]?.toLowerCase() ?? "";
   const state = titleCase && words.length > 1 && last.length === 2 && STATE_ABBR[last] ? last.toUpperCase() : null;
   const name = (state ? words.slice(0, -1) : words).map((w, i) => (titleCase || i === 0 ? w.charAt(0).toUpperCase() + w.slice(1) : w)).join(" ");
