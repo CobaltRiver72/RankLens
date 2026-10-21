@@ -13,10 +13,12 @@ import { sourceName } from "../grid/import.ts";
 import { esc, REPORT_CSS, monthLabel } from "./monthly.ts";
 import { LOCAL_CSS } from "./local.ts";
 import { buildWorkGroups, SIDE_LABEL, type GroupWork, type WorkGroup } from "./workGroups.ts";
+import { changeRatio } from "../ga4/numbers.ts";
 import { matchedRanks, sameScanGrid, type Snapshot, type SnapGridScan } from "./snapshot.ts";
 
 const fmt = (n: number) => n.toLocaleString("en-US");
 const r1 = (n: number) => Math.round(n * 10) / 10;
+const pct1 = (frac: number | null) => (frac == null ? null : Math.round(frac * 100));
 const pctChange = (a: number, b: number) => (b ? Math.round(((a - b) / b) * 100) : null);
 const sgn = (n: number | null, suffix = "%") => (n === null ? "—" : `${n > 0 ? "+" : ""}${n}${suffix}`);
 const tone = (n: number | null, invert = false) => (n === null || n === 0 ? "" : (n > 0) !== invert ? "good" : "bad");
@@ -53,6 +55,11 @@ export interface SinceFigures {
   issuesFound?: Pair;
   issuesFixed?: Pair;
   issuesOpen?: Pair;
+  /** Visits and leads from Google (Google Analytics), present only when either snapshot has them. A side Analytics does not cover stays null: never zero. */
+  ga4Visits?: Pair;
+  ga4Leads?: Pair;
+  ga4LeadRate?: Pair;
+  ga4Stayed?: Pair;
 }
 
 type IssueTotals = NonNullable<Snapshot["issues"]>["totals"];
@@ -102,6 +109,15 @@ export function sinceFigures(base: Snapshot, now: Snapshot): SinceFigures {
     issuesFound: { base: issueFigure(base, (t) => t.found), now: issueFigure(now, (t) => t.found) },
     issuesFixed: { base: issueFigure(base, (t) => t.fixed), now: issueFigure(now, (t) => t.fixed) },
     issuesOpen: { base: issueFigure(base, (t) => t.open), now: issueFigure(now, (t) => t.open) },
+    ...(base.ga4 || now.ga4
+      ? {
+          ga4Visits: pair((s) => s.ga4?.google.visits),
+          ga4Stayed: pair((s) => s.ga4?.google.stayed),
+          // Leads are only a number when the snapshot counted lead events: without any, it is "not counted", not 0.
+          ga4Leads: pair((s) => (s.ga4?.leadEvents.length ? s.ga4.google.leads : null)),
+          ga4LeadRate: pair((s) => (s.ga4?.leadEvents.length ? s.ga4.google.leadRate : null)),
+        }
+      : {}),
   };
 }
 
@@ -113,6 +129,11 @@ export function sinceHeadline(f: SinceFigures, name: string): string[] {
     const c = pctChange(f.clicks.now!, f.clicks.base!);
     out.push(`Clicks from Google: ${fmt(f.clicks.base!)} in the 28 days before we started, ${fmt(f.clicks.now!)} in the latest 28 days${c !== null ? ` (${sgn(c)})` : ""}.`);
   }
+  if (f.ga4Visits && both(f.ga4Visits)) {
+    const c = pct1(changeRatio(f.ga4Visits.base!, f.ga4Visits.now!));
+    out.push(`Visits from Google: ${fmt(f.ga4Visits.base!)} in the 28 days before we started, ${fmt(f.ga4Visits.now!)} in the latest 28 days${c !== null ? ` (${sgn(c)})` : ""}.`);
+  }
+  if (f.ga4Leads && both(f.ga4Leads)) out.push(`Leads from Google: ${fmt(f.ga4Leads.base!)} at the start, ${fmt(f.ga4Leads.now!)} now.`);
   if (both(f.googlePage1) && f.rankCompared) out.push(`Keywords on page 1 of Google: ${f.googlePage1.base} of ${f.rankCompared} at the start, ${f.googlePage1.now} of the same ${f.rankCompared} now.`);
   if (both(f.googleTop3) && (f.googleTop3.now! > f.googleTop3.base! || f.googleTop3.now! > 0)) out.push(`Keywords in Google's top 3: ${f.googleTop3.base} at the start, ${f.googleTop3.now} now.`);
   if (f.gridTop3.base != null && f.gridTop3.now != null) out.push(`On the map, the shop is in the top 3 at ${f.gridTop3.base}% of the spots scanned around it at the start, ${f.gridTop3.now}% now (${f.gridTop3.keywords} keyword${f.gridTop3.keywords === 1 ? "" : "s"}).`);
@@ -217,6 +238,19 @@ export function renderSinceHtml(r: SinceReport): string {
 <div class="cmp">${kpi("Clicks", fmt(n.search.clicks), `was ${fmt(b.search.clicks)}`, `${sgn(pct(n.search.clicks, b.search.clicks))} since the start`, tone(pct(n.search.clicks, b.search.clicks)))}${kpi("Impressions", fmt(n.search.impressions), `was ${fmt(b.search.impressions)}`, `${sgn(pct(n.search.impressions, b.search.impressions))} since the start`, tone(pct(n.search.impressions, b.search.impressions)))}${kpi("Click-through rate", `${r1(n.search.ctr * 100)}%`, `was ${r1(b.search.ctr * 100)}%`)}${kpi("Average position", n.search.position == null ? "—" : String(n.search.position), b.search.position == null ? "" : `was ${b.search.position}`, n.search.position != null && b.search.position != null && n.search.position !== b.search.position ? `${n.search.position < b.search.position ? "up" : "down"} ${r1(Math.abs(b.search.position - n.search.position))} places` : "", n.search.position != null && b.search.position != null ? tone(b.search.position - n.search.position) : "")}</div></section>`);
   }
 
+  // --- Visits and leads from Google (Google Analytics) ---
+  if (n.ga4) {
+    const g = n.ga4;
+    const bg = b.ga4;
+    const rate = (x: number) => `${r1(x * 100)}%`;
+    const why = bg ? "" : (b.gaps.find((x) => /Analytics/.test(x)) ?? "Google Analytics has no numbers for the starting point.");
+    const change = (now: number, then: number | undefined) => (then == null ? null : pct1(changeRatio(then, now)));
+    const cmp = (label: string, now: string, then: string | null, ch: number | null) => kpi(label, now, then ?? "", ch === null ? "" : `${sgn(ch)} since the start`, tone(ch));
+    const counted = g.leadEvents.length > 0 && (!bg || bg.leadEvents.length > 0);
+    sections.push(`<section><h2>Visits and leads from Google</h2><p class="src">Source: ${esc(g.source)}. ${bg ? `The 28 days before we started (${esc(span(bg.period.start, bg.period.end))}) against the latest 28 settled days (${esc(span(g.period.start, g.period.end))}).` : `The latest 28 settled days (${esc(span(g.period.start, g.period.end))}).`} Visits are people who came from a Google search; a lead is a phone call, a form or a booking made during a visit.</p>
+<div class="cmp">${cmp("Visits from Google", fmt(g.google.visits), bg ? `was ${fmt(bg.google.visits)}` : null, change(g.google.visits, bg?.google.visits))}${cmp("Stayed and looked around", rate(g.google.stayed), bg ? `was ${rate(bg.google.stayed)}` : null, null)}${g.leadEvents.length ? cmp("Leads", fmt(g.google.leads), bg && bg.leadEvents.length ? `was ${fmt(bg.google.leads)}` : null, counted ? change(g.google.leads, bg?.google.leads) : null) : ""}${g.leadEvents.length ? cmp("Leads per visit", rate(g.google.leadRate), bg && bg.leadEvents.length ? `was ${rate(bg.google.leadRate)}` : null, null) : ""}</div>${bg ? "" : `<p class="sub">At the starting point: not available. ${esc(why)}</p>`}${g.approxDays ? `<p class="sub">Some days in the period are approximate (Google did not give every detail), so read these numbers as close, not exact.</p>` : ""}</section>`);
+  }
+
   // --- Keywords ---
   if (b.rankings && n.rankings) {
     const nk = new Map(n.rankings.keywords.map((k) => [`${k.keyword}|${k.location ?? ""}`, k]));
@@ -299,5 +333,5 @@ ${m && m.compared ? `<div class="cmp">${kpi("On page 1 of Google", `${m.now.page
   const title = `${r.client.name} — since ${longDay(r.startedOn)}`;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><style>
 ${REPORT_CSS}${LOCAL_CSS}${SINCE_CSS}
-</style></head><body><main><header><h1>${esc(r.client.name)}</h1><div class="sub">Since we started — ${esc(longDay(r.startedOn))} to ${esc(longDay(r.asOf))}${r.client.domain ? ` · ${esc(r.client.domain)}` : ""}${r.preparedBy ? ` · prepared by ${esc(r.preparedBy)}` : ""}</div></header>${sections.join("")}<footer>${esc(r.client.name)} · since ${esc(monthLabel(r.startedOn.slice(0, 7)))}. Figures come from Google Search Console, the ranking checks, Google Maps scans and the work records, where this site has them. Where a number is not available, the report says so.</footer></main></body></html>`;
+</style></head><body><main><header><h1>${esc(r.client.name)}</h1><div class="sub">Since we started — ${esc(longDay(r.startedOn))} to ${esc(longDay(r.asOf))}${r.client.domain ? ` · ${esc(r.client.domain)}` : ""}${r.preparedBy ? ` · prepared by ${esc(r.preparedBy)}` : ""}</div></header>${sections.join("")}<footer>${esc(r.client.name)} · since ${esc(monthLabel(r.startedOn.slice(0, 7)))}. Figures come from Google Search Console, ${n.ga4 ? "Google Analytics, " : ""}the ranking checks, Google Maps scans and the work records, where this site has them. Where a number is not available, the report says so.</footer></main></body></html>`;
 }

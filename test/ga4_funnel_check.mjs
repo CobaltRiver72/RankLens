@@ -97,6 +97,22 @@ const RANGE = "start=2026-03-18&end=2026-04-14";
   assert.deepEqual((await get(`/api/ga4/screens/no-leads?client=p-none&${RANGE}`)).body, { ok: true, client: "p-none", connected: false });
 }
 
+// --- focus: Today's Focus in one read ------------------------------------------------------------------------------------------------
+{
+  const f = (await get(`/api/ga4/screens/focus?client=p-precision&${RANGE}`)).body;
+  const sum = (await get(`/api/ga4/summary?client=p-precision&${RANGE}&channel=google&compare=1`)).body;
+  assert.equal(f.channel, "google");
+  assert.equal(f.totals.sessions, sum.totals.sessions, "the same number as /summary");
+  assert.equal(f.totals.leads, sum.totals.leads);
+  assert.equal(f.previous.totals.sessions, sum.previous.totals.sessions);
+  assert.deepEqual(f.previous.range, sum.previous.range);
+  assert.ok(f.topPages.length > 0 && f.topPages.every((r) => r.leads > 0));
+  assert.ok(f.topPages.length <= 5);
+  assert.equal(f.noLeads.leadsTracked, true);
+  assert.equal((await get(`/api/ga4/screens/focus?client=p-nokeys&${RANGE}`)).body.noLeads.leadsTracked, false);
+  assert.deepEqual((await get(`/api/ga4/screens/focus?client=p-none&${RANGE}`)).body, { ok: true, client: "p-none", connected: false });
+}
+
 // --- change-leads: before / after a change ----------------------------------------------------------------------------------------
 {
   const r = (await get("/api/ga4/screens/change-leads?client=p-precision&day=2026-02-20&page=precisionx.com/ppf&days=28,56")).body;

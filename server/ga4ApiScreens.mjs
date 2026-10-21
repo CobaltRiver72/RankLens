@@ -6,6 +6,7 @@
 //
 //   GET screens/funnel?client&start&end&pages=k1|k2|..&channel=   visits and leads of one or more pages (a keyword's ranking pages)
 //   GET screens/no-leads?client&start&end&min=&limit=&channel=      pages with visits from Google and no leads ("Clicks but no leads")
+//   GET screens/focus?client&start&end                              Today's Focus in one read: totals vs before, top pages for leads, pages with no leads
 //   GET screens/change-leads?client&day=&page=&days=28,56,90        before / after visits and leads around a change (a page, or the site)
 //   GET screens/snapshot?client&kind=start|month|now&day=|month=   the numbers a frozen baseline / monthly summary carries
 //   GET screens/leads-by-page?client&start&end                      leads per page (one read for a picker): rows { page, leads, sessions }
@@ -57,20 +58,49 @@ export function createGa4ApiScreens(ctx) {
     return ctx.sendJson(res, 200, { ...c.envelope, channel: channel ?? "all", pages: out.sort((a, b) => b.sessions - a.sessions || b.leads - a.leads), totals }), true;
   }
 
+  /** Pages with visits (from `channel`) and no leads. Without any lead event there is nothing to be missing: leadsTracked false, no rows. */
+  async function noLeadsOf(c, channel, min, limit) {
+    const leadsTracked = c.leadEvents.length > 0;
+    if (!leadsTracked) return { leadsTracked, min, total: 0, rows: [] };
+    const all = await ctx.read("pages", c.project.id, c.start, c.end, { leadEvents: c.leadEvents, channel, order: "sessions", limit: 5000, offset: 0 });
+    const list = all.rows.filter((r) => r.sessions >= min && r.leads === 0);
+    // Only worth flagging when the site as a whole does get leads: a client whose forms are not tracked yet is not a page problem.
+    const site = await ctx.read("summary", c.project.id, c.start, c.end, { leadEvents: c.leadEvents, channel });
+    return { leadsTracked, siteLeads: site.leads, min, total: list.length, rows: list.slice(0, limit).map((r) => ({ ...r, ...ctx.rowOf(r) })) };
+  }
+
   async function noLeads(url, res) {
     const c = await ctx.context(url);
     if (!c.connected) return ctx.sendJson(res, 200, ctx.notConnected(c.project)), true;
     const channel = channelOf(url);
     const min = Math.max(1, Math.min(100000, Number(url.searchParams.get("min")) || NO_LEADS_MIN_VISITS));
     const limit = Math.max(1, Math.min(500, Number(url.searchParams.get("limit")) || 50));
-    // Without any lead event there is nothing to be missing: say so instead of listing every page.
-    const leadsTracked = c.leadEvents.length > 0;
-    if (!leadsTracked) return ctx.sendJson(res, 200, { ...c.envelope, channel: channel ?? "all", leadsTracked, min, total: 0, rows: [] }), true;
-    const all = await ctx.read("pages", c.project.id, c.start, c.end, { leadEvents: c.leadEvents, channel, order: "sessions", limit: 5000, offset: 0 });
-    const list = all.rows.filter((r) => r.sessions >= min && r.leads === 0);
-    // Only worth flagging when the site as a whole does get leads: a client whose forms are not tracked yet is not a page problem.
-    const site = await ctx.read("summary", c.project.id, c.start, c.end, { leadEvents: c.leadEvents, channel });
-    return ctx.sendJson(res, 200, { ...c.envelope, channel: channel ?? "all", leadsTracked, siteLeads: site.leads, min, total: list.length, rows: list.slice(0, limit).map((r) => ({ ...r, ...ctx.rowOf(r) })) }), true;
+    return ctx.sendJson(res, 200, { ...c.envelope, channel: channel ?? "all", ...(await noLeadsOf(c, channel, min, limit)) }), true;
+  }
+
+  /** Today's Focus in one read: this period vs the one before (visits from Google), the pages that bring leads, and the pages with visits and no leads. */
+  async function focus(url, res) {
+    const c = await ctx.context(url);
+    if (!c.connected) return ctx.sendJson(res, 200, ctx.notConnected(c.project)), true;
+    const channel = channelOf(url);
+    const prev = ctx.previousOf(c.start, c.end);
+    const [now, before, top] = await Promise.all([
+      ctx.read("summary", c.project.id, c.start, c.end, { leadEvents: c.leadEvents, channel }),
+      ctx.read("summary", c.project.id, prev.start, prev.end, { leadEvents: c.leadEvents, channel }),
+      ctx.read("pages", c.project.id, c.start, c.end, { leadEvents: c.leadEvents, channel, order: "leads", limit: 5, offset: 0 }),
+    ]);
+    const days = toDay(c.end) - toDay(c.start) + 1;
+    // Visits needed before a page with no leads is worth a look: 30 in 28 days, in proportion for other periods, never under 10.
+    const min = Math.max(10, Math.round((NO_LEADS_MIN_VISITS * days) / 28));
+    const out = {
+      ...c.envelope,
+      channel: channel ?? "all",
+      totals: ctx.rowOf(now),
+      previous: { range: prev, startsLater: c.cov.firstDay && c.cov.firstDay > prev.start ? c.cov.firstDay : null, totals: ctx.rowOf(before) },
+      topPages: top.rows.filter((r) => r.leads > 0).map((r) => ({ ...r, ...ctx.rowOf(r) })),
+      noLeads: await noLeadsOf(c, channel, min, 10),
+    };
+    return ctx.sendJson(res, 200, out), true;
   }
 
   async function leadsByPage(url, res) {
@@ -175,6 +205,7 @@ export function createGa4ApiScreens(ctx) {
     const route = p.slice("/api/ga4/screens/".length).replace(/\/+$/, "");
     if (route === "funnel") return funnel(url, res);
     if (route === "no-leads") return noLeads(url, res);
+    if (route === "focus") return focus(url, res);
     if (route === "change-leads") return changeLeads(url, res);
     if (route === "snapshot") return snapshot(url, res);
     if (route === "leads-by-page") return leadsByPage(url, res);

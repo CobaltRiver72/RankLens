@@ -24,6 +24,13 @@ import { fmtDate, fmtRange } from "@/lib/ui/format";
 import { WindowsTable, pageVariants, series } from "@/views/linkplan/LinkResults";
 import { learnOutcome, type OutcomeOut } from "@/lib/timeline/client";
 import { VERDICT_TEXT as OUTCOME_TEXT, type Outcome } from "@/lib/work/outcomes";
+import { ChangeLeads } from "@/views/ga4/ChangeLeads";
+
+/** Visits and leads from Google on the changed page or site, for a client with Analytics; a keyword subject has no page of its own to read. */
+function GoogleLeads({ item }: { item: WorkItem }) {
+  if (!item.doneOn || item.subjectKind === "keyword" || (item.subjectKind === "page" && !item.subjectValue)) return null;
+  return <ChangeLeads projectId={item.projectId} day={item.doneOn} pageUrl={item.subjectKind === "page" ? item.subjectValue : undefined} />;
+}
 
 /** The verdict's chip: up is good, down is bad, mixed needs a look; anything else is plain. */
 const verdictVariant = (v: string): "good" | "bad" | "warning" | "neutral" => (v === "improved" ? "good" : v === "declined" ? "bad" : v === "mixed" ? "warning" : "neutral");
@@ -106,7 +113,7 @@ export function DidItWork({ item }: { item: WorkItem }) {
       </div>
     );
   }
-  if (!result) return <OutcomeCard outcome={outcome as OutcomeOut} gscNote={error} onClose={() => setOutcome(null)} />;
+  if (!result) return <OutcomeCard outcome={outcome as OutcomeOut} item={item} gscNote={error} onClose={() => setOutcome(null)} />;
   const at = result.windows.findIndex((w) => w.days === result.basis);
   const vs = at >= 0 ? result.versusSite[at] : null;
   const o = result.overlaps;
@@ -121,6 +128,7 @@ export function DidItWork({ item }: { item: WorkItem }) {
       </div>
       <p className="text-sm text-muted-foreground">{result.note}</p>
       {result.windows.length > 0 && <WindowsTable windows={result.windows} />}
+      <GoogleLeads item={item} />
       {vs && vs.site !== null && (
         <p className="text-sm">
           The rest of the site in the same {result.basis} days: <span className="tabular-nums">{vs.site > 0 ? "+" : ""}{vs.site}%</span> clicks. This {result.subject === "site" ? "site" : result.subject}: <span className="tabular-nums">{vs.own !== null && vs.own > 0 ? "+" : ""}{vs.own}%</span>, judged against the site: <span className="tabular-nums">{vs.adjusted !== null && vs.adjusted > 0 ? "+" : ""}{vs.adjusted}%</span>.
@@ -218,7 +226,7 @@ function OutcomeSections({ outcome, divider = false }: { outcome: OutcomeOut; di
   );
 }
 
-function OutcomeCard({ outcome, gscNote, onClose }: { outcome: OutcomeOut; gscNote: string | null; onClose: () => void }) {
+function OutcomeCard({ outcome, item, gscNote, onClose }: { outcome: OutcomeOut; item: WorkItem; gscNote: string | null; onClose: () => void }) {
   return (
     <div className="mt-3 space-y-3 border-t pt-3">
       <div className="flex items-start justify-between gap-2">
@@ -228,6 +236,7 @@ function OutcomeCard({ outcome, gscNote, onClose }: { outcome: OutcomeOut; gscNo
         </Button>
       </div>
       <OutcomeSections outcome={outcome} />
+      <GoogleLeads item={item} />
       {outcome.overlaps.length > 0 && (
         <ul className="space-y-1 text-xs text-muted-foreground">
           <li className="font-medium text-foreground">Also near this day</li>

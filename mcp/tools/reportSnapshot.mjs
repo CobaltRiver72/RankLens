@@ -101,6 +101,20 @@ export async function snapshotFor(p, spec, { tables, today, takenAt = Date.now()
     gaps.push(`The AI answers could not be read: ${String(e?.message || e).slice(0, 160)}`);
   }
 
+  // --- Google Analytics: visits and leads from Google, only for a client that has it connected (a client without it adds nothing) ---
+  if (p.ga4?.propertyId) {
+    try {
+      const res = await authedFetch(`/api/ga4/screens/snapshot?client=${q(p.id)}&${specQuery(spec)}`);
+      const body = await res.json().catch(() => null);
+      if (res.ok && body?.ok && body.connected) {
+        if (body.ga4) parts.ga4 = body.ga4;
+        for (const g of body.gaps ?? []) gaps.push(g);
+      } else gaps.push(`Google Analytics could not be read: ${String(body?.message || body?.code || `HTTP ${res.status}`).slice(0, 160)}`);
+    } catch (e) {
+      gaps.push(`Google Analytics could not be read: ${String(e?.message || e).slice(0, 160)}`);
+    }
+  }
+
   // --- links and work ---
   try {
     const domains = await referringDomains(p, asOf);

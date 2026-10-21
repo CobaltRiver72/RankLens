@@ -28,6 +28,7 @@ import { useMediaQuery } from "@/lib/useMediaQuery";
 import { TABLE_MEDIA } from "@/lib/ui/sizes";
 import { fmtDate } from "@/lib/ui/format";
 import { cn } from "@/lib/utils";
+import { ChangeLeads } from "@/views/ga4/ChangeLeads";
 
 const TONE: Record<Verdict, string> = { improved: "text-good", declined: "text-bad", flat: "text-muted-foreground", "too-soon": "text-muted-foreground", "too-few": "text-muted-foreground", "no-readings": "text-muted-foreground" };
 /** The verdict in a table cell: short (the full words are in the cell's tooltip and the cards). */
@@ -279,6 +280,8 @@ function Body({ projectId, choices }: { projectId: string; choices: Choice[] }) 
                 {n}
               </Note>
             ))}
+            {/* Visits and leads from Google on the changed page or the whole site; a keyword note has no page of its own to read. */}
+            {(data.scope.kind === "site" || data.scope.kind === "page") && <ChangeLeads projectId={projectId} day={data.day} pageUrl={data.scope.kind === "page" ? data.scope.value : undefined} />}
             {wide ? (
               <TableFrame rows={lines.length} density="twoLine" empty={{ title: "Nothing to compare", description: "No keywords are in this note's scope yet.", icon: ListChecks }}>
                 <DataTable data={lines} columns={columns} density="twoLine" getRowId={(l) => l.r.keyword} searchText={(l) => l.r.keyword} searchPlaceholder="Search the keywords…" search={search} onSearchChange={setSearch} />

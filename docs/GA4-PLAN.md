@@ -236,6 +236,15 @@ New file per session, names fixed now so they don't clash:
 Each session lists here what it found outside its own work (screen, steps, what's wrong), fixes those in its own files, and reports
 the rest to the PM.
 
+**GA-2 (2026-10-21)**
+- `Portfolio` `AlertsPanel` only appeared when Search Console's alerts had loaded: a portfolio whose Search Console store is down would have hidden the
+  Analytics alerts too. Fixed in `Portfolio.tsx` (the panel shows when either source has something). The panel's "Last week …" heading still only
+  describes the Search Console window.
+- The Pages column picker's quiet "connect Analytics" hint (plan §9) needs `src/components/DataTable.tsx`, which is shared and not on GA-2's list: not built.
+  Reported to the PM.
+- Analytics days are the property's own days, Search Console's are Pacific: a client in another time zone sees up to one day of offset at the
+  edges of a period. The screens say "Analytics from <date>" only for the start; the time zone is shown in Imports (GA-1).
+
 ## Appendix: the API contract (written by GA-1, 2026-10-21; GA-2 and GA-3 build on it)
 
 Code is the contract's other half: `server/ga4Api.mjs` (routes), `src/lib/ga4/client.ts` (the same routes as typed fetchers and the `useGa4`
@@ -308,7 +317,16 @@ Example (`GET /api/ga4/pages?client=p_1&start=2026-03-18&end=2026-04-14&channel=
 Example (`GET /api/ga4/channels?...`) rows: `{ "channel": "profile", "label": "Business Profile", "share": 0.18, "sessions": 210, "leads": 31, ... }`.
 
 ### A.3 Routes GA-2 and GA-3 add (their own prefixes, so nothing clashes)
-- **GA-2** fills `server/ga4ApiScreens.mjs`: every route under `/api/ga4/screens/` (funnel, pages without leads, change leads, report numbers…).
+- **GA-2** fills `server/ga4ApiScreens.mjs`: every route under `/api/ga4/screens/` (below). All are `GET`, all answer `{ ok, client, connected: false }` for a client
+  with no GA4, and all use the same envelope and the same lead events as A.2's reads (the numbers are `rowOf`'d: one formula).
+  | Route | Query | Answer |
+  |---|---|---|
+  | `screens/funnel` | period, `pages=k1\|k2\|…` (URLs or keys, at most 60), `channel` (default `google`) | envelope + `{ channel, pages: [ { page, ...Ga4Totals } ], totals }` — the visits and leads of a page, or of a keyword's ranking pages (the Search Console drawer's "After the click") |
+  | `screens/focus` | period | envelope + `{ channel: "google", totals, previous: { range, startsLater, totals }, topPages (leads > 0, 5), noLeads: { leadsTracked, siteLeads, min, total, rows } }` — Today's Focus in one read |
+  | `screens/no-leads` | period, `min` (30), `limit` (50), `channel` (default `google`) | envelope + `{ leadsTracked, siteLeads, min, total, rows: [ page rows with leads = 0 and visits ≥ min ] }`; `leadsTracked: false` (no lead events) means no list |
+  | `screens/leads-by-page` | period, `channel` (default `google`) | envelope + `{ total, rows: [ { page, sessions, leads } ] }` — one read for a picker |
+  | `screens/change-leads` | `day` (the change), `page` (optional join key or URL), `days=28,56,90`, `channel` | `{ day, page, windows: [ { days, before: { start, end, startsLater, ...Ga4Totals }, after: { ... } \| null, afterDays, complete, perDay } ] }` — before (the N days before `day`) and after (the N days after, up to the last stored day); `complete: false` = fewer days after than before, compare per day |
+  | `screens/snapshot` | `kind=start\|month\|now`, `day=` or `month=YYYY-MM` | `{ ga4: SnapGa4 \| null, gaps }` — what a frozen baseline or monthly summary carries, over the same window as its Search Console numbers (`gscWindow`); `null` with a reason when Analytics does not cover the whole window |
 - **GA-3** fills `server/ga4ApiChannels.mjs`: `GET /api/ga4/health` (F20, plan §7.1) and every route under `/api/ga4/channels/`
   (profile visits, AI visits, link visitors, cities for Local…).
 - Both are mounted by `ga4Api.mjs` after its own routes; a route a module does not answer falls through to a `404`. Each file exports

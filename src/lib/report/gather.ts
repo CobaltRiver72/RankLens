@@ -47,6 +47,9 @@ export async function gatherReport(o: {
   /** Rankings (start of the month against the end) and notable changes in Google's results, from the market store (server/reportData.mjs). */
   rankings?: ReportInput["rankings"];
   market?: ReportInput["market"];
+  /** Visits and leads from Google for the month and the month before (server: /api/ga4/screens/snapshot). Left out for a client without Analytics. */
+  analytics?: ReportInput["analytics"];
+  analyticsNote?: string;
   /** The days the stored, synced history covers (lib/gsc/coverage.ts). Without it, no traffic numbers. */
   range?: UsableRange;
   /** The map grid, Business Profile, AI answers and Google pictures (lib/report/local.ts readLocalInput). Left out: no local sections. */
@@ -126,6 +129,8 @@ export async function gatherReport(o: {
     issues,
     ...(issuesMonth ? { issuesMonth } : {}),
     ...(o.local ? { local: o.local } : {}),
+    ...(o.analytics ? { analytics: o.analytics } : {}),
+    ...(o.analyticsNote ? { analyticsNote: o.analyticsNote } : {}),
   };
 }
 

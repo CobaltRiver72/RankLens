@@ -28,6 +28,10 @@ import type { GroupRow } from "@/lib/links/dose";
 import { HORIZONS, MIN_PAGES } from "@/lib/links/dose";
 import { MIN_MEASURED } from "@/lib/work/playbookTable";
 import { cn } from "@/lib/utils";
+import { ga4, useGa4 } from "@/lib/ga4/client";
+import { pageJoinKey } from "@/lib/ga4/pageKey";
+import { Ga4Fine, GA4_WORDS, fmtCount } from "@/views/ga4/bits";
+import { connectedOnly, useGa4Read } from "@/views/ga4/useGa4Read";
 
 type Tab = "works" | "links";
 // The first tab keeps its stored id "works" (a saved tab); it says what it lists.
@@ -392,9 +396,45 @@ const PAGE_COLUMNS: ColumnDef<PageMonth, unknown>[] = [
   ),
 ];
 
+/** The last day of a "yyyy-mm" month. */
+const monthEnd = (m: string) => new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0)).toISOString().slice(0, 10);
+
+/**
+ * Visits and leads from Google on the page in each of its months (docs/GA4-PLAN.md F11), for a client with Analytics: one request for the page.
+ * Not ready (so no columns) for a client without it. A month before Analytics starts is "—", never a zero.
+ */
+function useMonthNumbers(client: string, pageUrl: string, months: readonly PageMonth[]) {
+  const ga = useGa4(client === "all" ? null : client);
+  const sorted = months.map((m) => m.month).sort();
+  const start = sorted.length ? `${sorted[0]}-01` : null;
+  const end = sorted.length ? monthEnd(sorted[sorted.length - 1]) : null;
+  const r = useGa4Read(client === "all" ? null : client, pageUrl && start && end ? `months|${pageUrl}|${start}|${end}` : null, () => ga4.series({ client, start: start!, end: end!, channel: "google" }, { by: "month", page: pageJoinKey(pageUrl) }), ga.connected && !!pageUrl && !!start && !!end);
+  const a = connectedOnly(r.data);
+  return React.useMemo(() => {
+    if (!a) return null;
+    const by = new Map<string, { sessions: number; leads: number }>(a.rows.map((x) => [x.period, x]));
+    const from = a.range.storedFrom;
+    const of = (month: string, pick: (x: { sessions: number; leads: number }) => number) => (from && monthEnd(month) < from ? null : pick(by.get(month) ?? { sessions: 0, leads: 0 }));
+    return { visits: (m: string) => of(m, (x) => x.sessions), leads: (m: string) => of(m, (x) => x.leads), range: a.range, approx: a.approx };
+  }, [a]);
+}
+
 function Links({ client }: { client: string }) {
   const [page, setPage] = React.useState("");
   const { data, error, loading } = useStudy<LinksOut>(() => learnLinks(client, client !== "all" ? page || undefined : undefined), [client, page]);
+  const gaMonths = useMonthNumbers(client, page, data?.page ?? []);
+  const pageColumns = React.useMemo<ColumnDef<PageMonth, unknown>[]>(() => {
+    if (!gaMonths) return PAGE_COLUMNS;
+    const col = (id: string, w: { label: string; tip: string }, pick: (m: string) => number | null): ColumnDef<PageMonth, unknown> => ({
+      id,
+      header: () => <span title={w.tip}>{w.label}</span>,
+      size: COL_W.number,
+      accessorFn: (m) => pick(m.month),
+      cell: ({ getValue }) => (getValue() === null ? <span className="text-muted-foreground" title="Before Analytics starts">—</span> : <span className="tabular-nums">{fmtCount(getValue() as number)}</span>),
+      meta: { label: w.label, align: "right", exportValue: (m: PageMonth) => pick(m.month) ?? undefined } satisfies ColumnMetaRL,
+    });
+    return [...PAGE_COLUMNS, col("ga4Visits", GA4_WORDS.visits, gaMonths.visits), col("ga4Leads", GA4_WORDS.leads, gaMonths.leads)];
+  }, [gaMonths]);
   const pages = useLiveQuery(async () => (client === "all" ? [] : [...new Set((await db.trackedKeyword.where("projectId").equals(client).toArray()).filter((k) => k.status !== "retired" && k.pageUrl).map((k) => k.pageUrl as string))]), [client]) ?? [];
   return (
     <div className="space-y-6">
@@ -431,7 +471,7 @@ function Links({ client }: { client: string }) {
           {page && data?.page && (
             <StudyTable<PageMonth>
               rows={data.page}
-              columns={PAGE_COLUMNS}
+              columns={pageColumns}
               getId={(m) => m.month}
               searchText={(m) => m.month}
               placeholder="Search the months"
@@ -442,9 +482,16 @@ function Links({ client }: { client: string }) {
                 { label: "Links live", value: <span className="tabular-nums">{m.links}</span> },
                 { label: "Position before", value: <span className="tabular-nums">{m.before ?? "—"}</span> },
                 ...HORIZONS.map((h) => ({ label: `${h} days later`, value: <Moved after={reading(m, h)[0]} change={reading(m, h)[1]} /> })),
+                ...(gaMonths
+                  ? [
+                      { label: GA4_WORDS.visits.label, value: <span className="tabular-nums" title={GA4_WORDS.visits.tip}>{gaMonths.visits(m.month) === null ? "—" : fmtCount(gaMonths.visits(m.month) as number)}</span> },
+                      { label: GA4_WORDS.leads.label, value: <span className="tabular-nums" title={GA4_WORDS.leads.tip}>{gaMonths.leads(m.month) === null ? "—" : fmtCount(gaMonths.leads(m.month) as number)}</span> },
+                    ]
+                  : []),
               ]}
             />
           )}
+          {page && data?.page && gaMonths && <Ga4Fine range={gaMonths.range} approx={gaMonths.approx} />}
         </Section>
       )}
     </div>

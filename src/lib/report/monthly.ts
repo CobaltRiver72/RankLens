@@ -28,6 +28,7 @@ import type { RankingsPart } from "./rankings.ts";
 import { SIDE_LABEL, buildDidItWork, buildWorkGroups, defaultLine, type DidItWork, type WorkGroup } from "./workGroups.ts";
 import { safeLine } from "./evidence.ts";
 import { ruleBrokenBy } from "../placement/guards.ts";
+import { analyticsHeadline, buildAnalytics, renderAnalyticsHtml, type AnalyticsInput, type AnalyticsPart } from "./analytics.ts";
 
 export interface Totals {
   clicks: number;
@@ -112,6 +113,10 @@ export interface ReportInput {
   rankings?: RankingsPart | null;
   /** Notable changes in Google's results for the client's keywords this month. */
   market?: readonly { keyword: string; day: string; text: string }[];
+  /** Visits and leads from Google (Google Analytics): the month and the month before, read by the server. Absent for a client without Analytics: the report is then what it always was. */
+  analytics?: AnalyticsInput | null;
+  /** Why the visits-and-leads part is missing for a client that has Analytics ("Analytics starts on …"). Said under "About these numbers". */
+  analyticsNote?: string;
 }
 
 const pct = (a: number, b: number) => (b ? Math.round(((a - b) / b) * 1000) / 10 : null);
@@ -231,6 +236,8 @@ export interface ClientReport {
   local?: LocalSections;
   ai: AiReportPart | null;
   rankings: RankingsPart | null;
+  /** Visits and leads from Google for the month against the month before. Absent for a client without Analytics. */
+  analytics?: AnalyticsPart;
   /** The month's finished work in a shop owner's groups, as the plain lines a client reads. */
   workGroups: WorkGroup[];
   didItWork: DidItWork[];
@@ -406,6 +413,15 @@ export function buildReport(i: ReportInput): ClientReport {
   }
   const market = (i.market ?? []).map((m) => ({ keyword: m.keyword, day: m.day, text: safeLine(m.text, `Google's results for "${m.keyword}" changed.`) }));
 
+  // --- visits and leads from Google (only a client with Analytics has this part) ---
+  const analytics = buildAnalytics(i.analytics);
+  if (analytics) {
+    for (const c of analyticsHeadline(analytics, monthLabel(i.month))) head(c.s, c.t);
+    notes.push("Visits and leads from Google come from Google Analytics: a visit is one person's trip to the site, and a lead is a phone call, a form or a booking made during one. Analytics and Search Console count in different ways, so the two sets of numbers are close, not identical.");
+  } else if (i.analyticsNote) {
+    notes.push(`Visits and leads from Google are not in this report: ${i.analyticsNote}`);
+  }
+
   // --- issues ---
   const open = i.issues.filter((x) => (OPEN_ISSUE_STATUSES as readonly string[]).includes(x.status));
   const issues = { open: open.length, openHighOrCritical: open.filter((x) => x.severity === "high" || x.severity === "critical").length };
@@ -429,7 +445,7 @@ export function buildReport(i: ReportInput): ClientReport {
   // The biggest first (ties keep the order they were found in), at most five.
   const headline = cand.map((c, n) => ({ ...c, n })).sort((a, b) => b.s - a.s || a.n - b.n).slice(0, 5).map((c) => c.t);
   if (!headline.length) headline.push(`No traffic numbers, finished work or placements are on record for ${monthLabel(i.month)}.`);
-  return { client: i.client, month: i.month, monthLabel: monthLabel(i.month), ...(i.preparedBy ? { preparedBy: i.preparedBy } : {}), headline, search, work: { total: done.length, byArea }, links, pr, issues, ...(issuesMonth ? { issuesMonth } : {}), ai, rankings, workGroups, didItWork, market, ...(local ? { local } : {}), next: nextPlan, notes };
+  return { client: i.client, month: i.month, monthLabel: monthLabel(i.month), ...(i.preparedBy ? { preparedBy: i.preparedBy } : {}), headline, search, work: { total: done.length, byArea }, links, pr, issues, ...(issuesMonth ? { issuesMonth } : {}), ai, rankings, ...(analytics ? { analytics } : {}), workGroups, didItWork, market, ...(local ? { local } : {}), next: nextPlan, notes };
 }
 
 // --- HTML ----------------------------------------------------------------------------------
@@ -531,6 +547,7 @@ ${s.wins.reachedPageOne.length ? `<h3>Keywords that reached page 1</h3><div clas
 ${s.topQueries.length ? `<h3>Top searches</h3><div class="table-wrap"><table><thead><tr><th>Search</th><th class="n">Clicks</th><th class="n">Impressions</th><th class="n">Position</th></tr></thead><tbody>${s.topQueries.map((q) => `<tr><td>${esc(q.query)}${q.branded ? ' <span class="tag">brand</span>' : ""}</td><td class="n">${fmt(q.clicks)}</td><td class="n">${fmt(q.impressions)}</td><td class="n">${q.position}</td></tr>`).join("")}</tbody></table></div>` : ""}
 ${s.watch.pages.length ? `<h3>Watching</h3><p class="sub">Pages that lost clicks this month.</p><div class="table-wrap"><table><thead><tr><th>Page</th><th class="n">Clicks</th><th class="n">Last month</th><th class="n">Change</th></tr></thead><tbody>${s.watch.pages.map((p) => `<tr><td>${esc(pathOf(p.page))}${p.onNextPlan ? ` <span class="sub">(on next month's plan)</span>` : ""}</td><td class="n">${fmt(p.clicks)}</td><td class="n">${fmt(p.before)}</td><td class="n bad">${esc(sgn(p.changePct))}</td></tr>`).join("")}</tbody></table></div>` : ""}</section>`);
   }
+  if (r.analytics) sections.push(renderAnalyticsHtml(r.analytics));
   if (r.rankings) {
     const k = r.rankings;
     const pos = (n: number | null) => (n == null ? "not found" : `#${n}`);
@@ -582,5 +599,5 @@ ${s.watch.pages.length ? `<h3>Watching</h3><p class="sub">Pages that lost clicks
   }
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(r.client.name)} — ${esc(r.monthLabel)}</title><style>
 ${REPORT_CSS}${LOCAL_CSS}
-</style></head><body><main><header><h1>${esc(r.client.name)}</h1><div class="sub">Monthly SEO report — ${esc(r.monthLabel)}${r.client.domain ? ` · ${esc(r.client.domain)}` : ""}${r.preparedBy ? ` · prepared by ${esc(r.preparedBy)}` : ""}</div></header>${sections.join("")}<footer>${esc(r.client.name)} · ${esc(r.monthLabel)}. Figures come from Google Search Console, the ranking checks and the work records, where this site has them. Where a number is not available, the report says so.</footer></main></body></html>`;
+</style></head><body><main><header><h1>${esc(r.client.name)}</h1><div class="sub">Monthly SEO report — ${esc(r.monthLabel)}${r.client.domain ? ` · ${esc(r.client.domain)}` : ""}${r.preparedBy ? ` · prepared by ${esc(r.preparedBy)}` : ""}</div></header>${sections.join("")}<footer>${esc(r.client.name)} · ${esc(r.monthLabel)}. Figures come from Google Search Console, ${r.analytics ? "Google Analytics, " : ""}the ranking checks and the work records, where this site has them. Where a number is not available, the report says so.</footer></main></body></html>`;
 }

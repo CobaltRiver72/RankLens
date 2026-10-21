@@ -38,7 +38,17 @@ export interface SnapGa4Part {
   note?: string;
 }
 
+export interface FocusRead {
+  channel: string;
+  totals: Ga4Totals;
+  previous: { range: Period; startsLater: string | null; totals: Ga4Totals };
+  topPages: Ga4PageRow[];
+  noLeads: { leadsTracked: boolean; siteLeads?: number; min: number; total: number; rows: NoLeadsRow[] };
+}
+
 export const ga4Screens = {
+  /** Today's Focus in one read: totals vs the period before, the pages that bring leads, the pages with visits and no leads. */
+  focus: (p: Period & { client: string }) => ga4Call<Read<FocusRead>>("screens/focus", q(p)),
   /** Visits and leads of one or more pages (page URLs or keys) over a period: the "After the click" funnel. Visits from Google unless channel says otherwise. */
   funnel: (p: Period & { client: string; pages: string[]; channel?: string }) => ga4Call<Read<{ channel: string; pages: FunnelPage[]; totals: Ga4Totals }>>("screens/funnel", { ...q(p), pages: p.pages.join("|") }),
   /** Pages with visits from Google and no leads. */

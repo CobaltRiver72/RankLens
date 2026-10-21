@@ -29,6 +29,7 @@ import { fetchChangeLog, type ChangeLogOut } from "@/lib/changelog/client";
 import { entryText } from "@/lib/changelog/filters";
 import { KIND_LABEL, LOG_KINDS, WHO_LABEL, WHO_LIST, type ChangeEntry, type ChartLink, type LogKind, type Who } from "@/lib/changelog/types";
 import { measuresFor } from "@/lib/changelog/result";
+import { ChangeLeads } from "@/views/ga4/ChangeLeads";
 import { WhatChangedAfterSheet, type Choice } from "@/views/timeline/WhatChangedAfter";
 import { cn } from "@/lib/utils";
 
@@ -347,6 +348,7 @@ export function ChangeLog({ projectId, onOpenChart }: { projectId: string; onOpe
       )}
       {list.length > 0 && <p className="text-xs text-muted-foreground">Click a row for the details. Times are in your time zone ({zoneAbbr()}); a result is what the numbers did since, not proof the change caused it.</p>}
       <DetailSheet
+        projectId={projectId}
         row={detail}
         onClose={() => setDetail(null)}
         onChart={(c) => {
@@ -365,7 +367,7 @@ export function ChangeLog({ projectId, onOpenChart }: { projectId: string; onOpe
 }
 
 /** Everything one entry says, in a drawer (a row never expands in place). */
-function DetailSheet({ row, onClose, onChart, onOpenRecord, onWhatChanged }: { row: Row | null; onClose: () => void; onChart: (c: ChartLink) => void; onOpenRecord: (e: ChangeEntry) => void; onWhatChanged: (e: ChangeEntry) => void }) {
+function DetailSheet({ projectId, row, onClose, onChart, onOpenRecord, onWhatChanged }: { projectId: string; row: Row | null; onClose: () => void; onChart: (c: ChartLink) => void; onOpenRecord: (e: ChangeEntry) => void; onWhatChanged: (e: ChangeEntry) => void }) {
   const e = row?.e;
   const canOpen = !!e?.ref && !!VIEW_FOR_TABLE[e.ref.table];
   return (
@@ -431,6 +433,10 @@ function DetailSheet({ row, onClose, onChart, onOpenRecord, onWhatChanged }: { r
                 )}
                 <p className="mt-1 text-xs text-muted-foreground">The 28 days before against the days since, as far as the 28, 56 or 90-day window has got: the same reading as "What changed after", which gives it keyword by keyword and against keywords nobody touched.</p>
               </div>
+              {/* Visits and leads from Google, for a change on a page or the whole client (not a keyword), when the client has Analytics. */}
+              {measuresFor(e).length > 0 && e.subject?.kind !== "keyword" && !e.resultScope && (
+                <ChangeLeads projectId={projectId} day={e.chart?.day ?? new Date(e.at).toISOString().slice(0, 10)} pageUrl={e.subject?.kind === "page" ? e.subject.value : undefined} />
+              )}
             </div>
             <div className="flex flex-wrap gap-2 border-t p-3">
               {measuresFor(e).length > 0 && (
