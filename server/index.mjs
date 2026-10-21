@@ -1862,7 +1862,7 @@ async function openGa4() {
       backingUp = false;
     }
   };
-  setTimeout(dailyGa4Backup, 12 * 60 * 1000).unref();
+  setTimeout(dailyGa4Backup, Number(process.env.RANKLENS_GA4_BACKUP_DELAY_MS) || 12 * 60 * 1000).unref();
   setInterval(dailyGa4Backup, 60 * 60 * 1000).unref();
 }
 
