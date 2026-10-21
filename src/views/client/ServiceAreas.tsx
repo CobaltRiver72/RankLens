@@ -73,9 +73,9 @@ export function ServiceAreas({ projectId }: { projectId: string }) {
       {areas.noPage.length > 0 && (
         <Section
           title="No page yet"
-          description="Keywords no page and no service holds: often a city the website has no page for. Put one on a page, or see the city's searches in Local → Possible new targets."
+          description="Keywords no page and no service holds: often a city the website has no page for. Put one on a page, or see the city's searches in Search Console keywords → By city."
           actions={
-            <Button size="sm" variant="link" onClick={() => setView("local", { tab: "demand" })}>
+            <Button size="sm" variant="link" onClick={() => setView("keywords", { tab: "bycity" })}>
               Possible new targets
             </Button>
           }

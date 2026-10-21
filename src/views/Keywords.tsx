@@ -11,7 +11,11 @@ import {
   useExclusion,
   unionSnapshots,
 } from "@/lib/useData";
-import { useAppState } from "@/store/appState";
+import { useAppState, useScreenTab } from "@/store/appState";
+import { ByCity } from "@/views/keywords/ByCity";
+import { DifficultyCell, DifficultyControl, difficultyColumn } from "@/components/DifficultyControl";
+import { useDifficulty, keyOf } from "@/lib/difficulty/client";
+import { Tabs } from "@/components/ui/tabs";
 import { isRangeId, rangeId, useLiveGsc } from "@/lib/gsc/live";
 import { GscReadError } from "@/components/GscReadError";
 import { PageHeader } from "@/components/PageHeader";
@@ -65,10 +69,34 @@ function readCursor(raw: unknown): { preset: string | null; search: string; scop
 // One empty list while "all" is still being read, so the memos below keep their identity.
 const NO_ROWS: never[] = [];
 
+type Tab = "keywords" | "bycity";
+const TABS: { id: Tab; label: string }[] = [
+  { id: "keywords", label: "Keywords" },
+  { id: "bycity", label: "By city" },
+];
+
+/** Search Console keywords: the list of every keyword, and By city (which cities search for which services; it was Local's Demand tab). */
 export function Keywords() {
+  const [tab, setTab] = useScreenTab<Tab>("keywords", TABS.map((t) => t.id));
+  const tabs = <Tabs label="Search Console keywords" tabs={TABS} value={tab} onChange={setTab} />;
+  if (tab === "bycity") {
+    return (
+      <ScrollView>
+        <PageHeader title="Search Console keywords" subtitle="Which cities search for which of your services, from Search Console." />
+        {tabs}
+        <ByCity />
+      </ScrollView>
+    );
+  }
+  return <KeywordList tabs={tabs} />;
+}
+
+function KeywordList({ tabs }: { tabs: React.ReactNode }) {
   const { projectId, activeSnapshotId, compareSnapshotId, setView, consumeNavPayload, filters, setFilter } =
     useAppState();
   const { open } = useDetail();
+  const difficulty = useDifficulty(projectId);
+  const columns = React.useMemo(() => [...keywordColumns, difficultyColumn<ScoredQuery>((r) => r.query, difficulty.map)], [difficulty.map]);
   const [saved] = React.useState(() => readCursor(filters.keywords));
   const [search, setSearch] = React.useState(saved.search);
   const [preset, setPreset] = React.useState<string | null>(saved.preset);
@@ -131,12 +159,14 @@ export function Keywords() {
   const [cardLimit, setCardLimit] = React.useState(CARD_STEP);
   const needle = search.trim().toLowerCase();
   React.useEffect(() => setCardLimit(CARD_STEP), [needle, preset, scope]);
+  const askList = React.useMemo(() => data.map((r) => r.query), [data]);
   const cardRows = React.useMemo(() => (needle ? data.filter((r) => r.query.toLowerCase().includes(needle)) : data), [data, needle]);
 
   if (!activeSnapshotId) {
     return (
       <ScrollView>
         <PageHeader title="Search Console keywords" subtitle="Every keyword in the active snapshot." />
+        {tabs}
         <EmptyState
           icon={Search}
           title="No keywords yet"
@@ -182,6 +212,7 @@ export function Keywords() {
         }
         actions={<ScopeToggle value={scope} onChange={setScope} disabled={!canAll} />}
       />
+      {tabs}
       {scope === "active" && activeSnap?.queriesCapped && (
         <Note tone="warning">
           Showing the top 1,000 keywords of this snapshot, because Search Console caps file exports at 1,000 rows. Import more snapshots and
@@ -189,12 +220,13 @@ export function Keywords() {
         </Note>
       )}
       <GscReadError projectId={projectId} ids={[activeSnapshotId, compareId]} />
+      {!stateOnly && <DifficultyControl projectId={projectId} keywords={askList} available={difficulty.available} onDone={difficulty.reload} />}
       {wide || stateOnly ? (
         // As tall as its rows (up to 12), so a short list does not sit in a tall empty box.
         <TableFrame rows={data.length} loading={allLoading} empty={emptyState}>
           <DataTable<ScoredQuery>
             data={data}
-            columns={keywordColumns}
+            columns={columns}
             getRowId={rowId}
             searchText={queryText}
             search={search}
@@ -227,7 +259,7 @@ export function Keywords() {
                 <AddToPlanButton kind="keyword" value={r.query} targetPosition={r.targetPos} />
               </div>
             )}
-            stats={metricStats}
+            stats={(r) => [...metricStats(r), { label: "Difficulty", value: <DifficultyCell stored={difficulty.map.get(keyOf(r.query))} /> }]}
             onOpen={(r) => open({ kind: "keyword", value: r.query })}
             empty={needle ? `No keyword matches “${search.trim()}”.` : "No keywords match this filter."}
           />

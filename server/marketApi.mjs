@@ -65,12 +65,17 @@
 //      { started, jobId } at once and runs in the background; the other sources answer when they are done.
 // GET  /api/market/backlinks/pull-status?job=  (or ?client=&competitor= for that competitor's newest) a background pull:
 //      { job: { state: running | done | stopped | failed, pages, expectedPages, rows, total, ... }, result }
+// GET  /api/market/difficulty?client=            keyword difficulty (0-100) stored per keyword: the number, its source and the day it was read
+// POST /api/market/difficulty/pull?client=&source=dataforseo|ahrefs[&force=1][&confirm=1]   body { keywords }. Without confirm=1 only the plan and the price;
+//      with it, reads what is due (none stored, older than 30 days, or another source) through the daily spend ceiling. SPENDS. Never scheduled.
 // POST /api/market/backlinks/fetch?target=&source=[&perDomain=1&limit=][&confirm=1]
 //      the CLIENT's own links from an API, returned to the app, which imports them like an export
 //      (Backlinks tables + reconcile). Nothing is stored here. Without confirm=1 only the estimate. SPENDS.
 // ---------------------------------------------------------------------------
 
 import { estimatePull, estimatePullWithQuota, fetchBacklinks, pullCompetitorBacklinks, pullSources } from "./backlinkPull.mjs";
+import { createDifficultyStore, planDifficulty, pullDifficulty, rowOut as difficultyOut } from "./keywordDifficulty.mjs";
+import { REUSE_DAYS as DIFFICULTY_REUSE_DAYS } from "../src/lib/difficulty/difficulty.ts";
 import { groupByDay } from "../src/lib/serp/changes.ts";
 import { mapsCheckCost } from "../src/lib/serp/depth.ts";
 import { createGeocoder } from "./geocode.mjs";
@@ -134,6 +139,7 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, now 
     );
     return { job, already: false };
   }
+  const difficulty = store?.db ? createDifficultyStore(store.db) : null;
   const recommender = createRecommend({ store, overview: async () => (overview ? overview() : null), readTables: async (names) => (readTables ? readTables(names) : {}), now });
 
   return async function handle(req, res, url) {
@@ -320,6 +326,24 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, now 
           const out = { costUsd: 0 };
           await shots.run({ ...tables, project: [project] }, out, { projectId: client, force: true });
           return sendJson(res, out.stopped ? 429 : 200, { ok: !out.stopped, taken: out.shotsTaken ?? 0, costUsd: out.shotsCostUsd ?? 0, message: out.stopped ?? out.shotsNote }), true;
+        }
+        return sendJson(res, 404, { ok: false, code: "not-found" }), true;
+      }
+      // Keyword difficulty (2026-10-21; PAID, never scheduled, source DataForSEO Labs or Ahrefs, a number is reused for 30 days):
+      // GET  /api/market/difficulty?client=            the stored numbers (0-100, the source, the day) and which sources have keys
+      // POST /api/market/difficulty/pull?client=&source=[&force=1][&confirm=1]   body { keywords: [...] }. Without confirm=1 only the plan and the price. SPENDS.
+      if (p.startsWith("/api/market/difficulty")) {
+        if (!needClient()) return true;
+        if (!difficulty) return sendJson(res, 503, { ok: false, code: "difficulty-off", message: "Keyword difficulty isn't set up on this server." }), true;
+        if (req.method === "GET" && p === "/api/market/difficulty") {
+          const plan = planDifficulty({ difficulty, now }, { client, keywords: [] });
+          return sendJson(res, 200, { ok: true, reuseDays: DIFFICULTY_REUSE_DAYS, available: plan.available, rows: difficulty.rowsOf(client).map(difficultyOut) }), true;
+        }
+        if (req.method === "POST" && p === "/api/market/difficulty/pull") {
+          const body = await readBody(req);
+          const o = { client, keywords: Array.isArray(body.keywords) ? body.keywords.map(String) : [], source: url.searchParams.get("source") || undefined, force: url.searchParams.get("force") === "1", confirm: url.searchParams.get("confirm") === "1", projectName: (readProject ? await readProject(client).catch(() => null) : null)?.name };
+          const r = await pullDifficulty({ difficulty, spend, now }, o);
+          return sendJson(res, r.ok ? 200 : 429, r), true;
         }
         return sendJson(res, 404, { ok: false, code: "not-found" }), true;
       }

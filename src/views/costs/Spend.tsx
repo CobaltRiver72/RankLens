@@ -398,7 +398,7 @@ function MonthDetail({ d, onShow }: { d: SpendMonth; onShow: (f: SpendCallFilter
   );
 }
 
-const FEATURES = Object.keys({ "google-check": 1, "map-pack": 1, "local-finder": 1, "map-grid": 1, "ai-questions": 1, "ai-keyword": 1, "ai-overview": 1, "ai-mentions": 1, "ai-sentiment": 1, volumes: 1, screenshots: 1, "gbp-read": 1, "backlinks-pull": 1, "shops-nearby": 1, "index-check": 1, other: 1 });
+const FEATURES = Object.keys({ "google-check": 1, "map-pack": 1, "local-finder": 1, "map-grid": 1, "ai-questions": 1, "ai-keyword": 1, "ai-overview": 1, "ai-mentions": 1, "ai-sentiment": 1, volumes: 1, screenshots: 1, "gbp-read": 1, "backlinks-pull": 1, "keyword-difficulty": 1, "shops-nearby": 1, "index-check": 1, other: 1 });
 
 function Calls({ clients, month, filter, setFilter, refreshKey }: { clients: CostClient[]; month: string; filter: SpendCallFilter; setFilter: (f: SpendCallFilter) => void; refreshKey: number }) {
   const f = React.useMemo(() => ({ ...filter, month }), [month, filter]);

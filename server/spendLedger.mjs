@@ -17,6 +17,7 @@
 import crypto from "node:crypto";
 import * as P from "../src/lib/dataforseo/prices.ts";
 import { platformOf } from "../src/lib/ai/platforms.ts";
+import { DFS_KEYWORD_USD, DFS_TASK_USD } from "../src/lib/difficulty/difficulty.ts";
 import { setSpendHooks } from "./dfsClient.mjs";
 import { AGENCY, FEATURE_NAME, PLAN_FEATURES, balanceIntervals, callStatus, isShared, monthOf, overExpected, round6, runFlags } from "../src/lib/spend/ledger.ts";
 
@@ -98,6 +99,7 @@ export function featureOfCall(p, rt) {
   if (/\/business_data\/business_listings\//.test(p)) return "shops-nearby";
   if (/\/keywords_data\//.test(p)) return "volumes";
   if (/\/backlinks\//.test(p)) return "backlinks-pull";
+  if (/\/dataforseo_labs\/google\/bulk_keyword_difficulty\//.test(p)) return "keyword-difficulty";
   return "other";
 }
 
@@ -133,6 +135,7 @@ export function expectedFor(p, rt, queue) {
   if (/\/business_data\/google\/my_business_updates\//.test(p)) return { usd: P.postsCost(depth ?? 10), estimate: false };
   if (/\/business_data\/business_listings\/search\//.test(p)) return { usd: P.listingsSearchCost(num(rt?.limit) ?? 100), estimate: false };
   if (/\/keywords_data\/google_ads\/search_volume\//.test(p)) return { usd: P.KEYWORDS_DATA.perTask, estimate: false };
+  if (/\/dataforseo_labs\/google\/bulk_keyword_difficulty\//.test(p)) return { usd: P.usd(DFS_TASK_USD + (Array.isArray(rt?.keywords) ? rt.keywords.length : 0) * DFS_KEYWORD_USD), estimate: false };
   return null;
 }
 
