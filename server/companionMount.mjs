@@ -48,6 +48,9 @@ export function createSpendGuard(stateDir) {
   const maxUsd = envCeiling("MAX_DATAFORSEO_USD_PER_DAY", 25);
   // Semrush bills 40 units per line of a backlinks report: 20,000 a day is 500 lines.
   const maxSemrush = envCeiling("MAX_SEMRUSH_UNITS_PER_DAY", 20000);
+  // Mangools has no dollars: every link its API returns draws on the plan's monthly Backlink rows (1.2M on the owner's plan). 50,000 a
+  // day is 100 pages of 500 and keeps one runaway day from using the month.
+  const maxMangools = envCeiling("MAX_MANGOOLS_ROWS_PER_DAY", 50000);
   // AI visibility runs (server/aiScheduler.mjs) count against the DataForSEO total AND against their own daily ceiling, so a big
   // AI cycle can never use up the day's rank checks.
   const maxAi = envCeiling("MAX_AI_USD_PER_DAY", 5);
@@ -65,7 +68,7 @@ export function createSpendGuard(stateDir) {
     try {
       raw = await fs.readFile(file(), "utf8");
     } catch (e) {
-      if (e?.code === "ENOENT") return { ahrefsUnits: 0, dataforseoUsd: 0, semrushUnits: 0, aiUsd: 0 };
+      if (e?.code === "ENOENT") return { ahrefsUnits: 0, dataforseoUsd: 0, semrushUnits: 0, mangoolsRows: 0, aiUsd: 0 };
       throw new Error(`today's spend file cannot be read (${e?.code || e?.message || e})`);
     }
     let rec;
@@ -76,7 +79,7 @@ export function createSpendGuard(stateDir) {
     }
     // Coerced: a record missing a field read as undefined + n = NaN, and a
     // NaN total never exceeds anything.
-    return { ahrefsUnits: num(rec?.ahrefsUnits), dataforseoUsd: num(rec?.dataforseoUsd), semrushUnits: num(rec?.semrushUnits), aiUsd: num(rec?.aiUsd) };
+    return { ahrefsUnits: num(rec?.ahrefsUnits), dataforseoUsd: num(rec?.dataforseoUsd), semrushUnits: num(rec?.semrushUnits), mangoolsRows: num(rec?.mangoolsRows), aiUsd: num(rec?.aiUsd) };
   }
 
   /** What a refused call says when the count cannot be trusted: nothing is spent until it can. */
@@ -113,12 +116,15 @@ export function createSpendGuard(stateDir) {
     return run;
   };
 
-  function verdictFor(rec, ahrefsUnits, dataforseoUsd, semrushUnits = 0, aiUsd = 0) {
+  function verdictFor(rec, ahrefsUnits, dataforseoUsd, semrushUnits = 0, aiUsd = 0, mangoolsRows = 0) {
     if (rec.aiUsd + aiUsd > maxAi) {
       return { ok: false, reason: `daily AI visibility ceiling reached ($${rec.aiUsd.toFixed(2)}/$${maxAi} used; this request needs $${aiUsd.toFixed(2)})` };
     }
     if (rec.semrushUnits + semrushUnits > maxSemrush) {
       return { ok: false, reason: `daily Semrush ceiling reached (${rec.semrushUnits}/${maxSemrush} units used; this request needs ${semrushUnits})` };
+    }
+    if (rec.mangoolsRows + mangoolsRows > maxMangools) {
+      return { ok: false, reason: `daily Mangools ceiling reached (${rec.mangoolsRows}/${maxMangools} backlink rows used; this request needs ${mangoolsRows})` };
     }
     if (rec.ahrefsUnits + ahrefsUnits > maxUnits) {
       return {
@@ -137,16 +143,16 @@ export function createSpendGuard(stateDir) {
 
   return {
     /** @returns {Promise<{ok:true}|{ok:false,reason:string}>} */
-    async check({ ahrefsUnits = 0, dataforseoUsd = 0, semrushUnits = 0, aiUsd = 0 }) {
+    async check({ ahrefsUnits = 0, dataforseoUsd = 0, semrushUnits = 0, aiUsd = 0, mangoolsRows = 0 }) {
       return serial(async () => {
         try {
-          return verdictFor(await read(), num(ahrefsUnits), num(dataforseoUsd), num(semrushUnits), num(aiUsd));
+          return verdictFor(await read(), num(ahrefsUnits), num(dataforseoUsd), num(semrushUnits), num(aiUsd), num(mangoolsRows));
         } catch (e) {
           return cannotCount(e);
         }
       });
     },
-    async record({ ahrefsUnits = 0, dataforseoUsd = 0, semrushUnits = 0, aiUsd = 0 }) {
+    async record({ ahrefsUnits = 0, dataforseoUsd = 0, semrushUnits = 0, aiUsd = 0, mangoolsRows = 0 }) {
       return serial(async () => {
         // Already spent, so there is nothing to refuse: but a count that could not be kept is said out loud.
         try {
@@ -154,6 +160,7 @@ export function createSpendGuard(stateDir) {
           rec.ahrefsUnits += num(ahrefsUnits);
           rec.dataforseoUsd += num(dataforseoUsd);
           rec.semrushUnits += num(semrushUnits);
+          rec.mangoolsRows += num(mangoolsRows);
           rec.aiUsd += num(aiUsd);
           await write(rec);
         } catch (e) {
@@ -162,15 +169,16 @@ export function createSpendGuard(stateDir) {
       });
     },
     /** Check and, when allowed, record — atomically. What the mount uses. */
-    async reserve({ ahrefsUnits = 0, dataforseoUsd = 0, semrushUnits = 0, aiUsd = 0 }) {
+    async reserve({ ahrefsUnits = 0, dataforseoUsd = 0, semrushUnits = 0, aiUsd = 0, mangoolsRows = 0 }) {
       return serial(async () => {
         try {
           const rec = await read();
-          const verdict = verdictFor(rec, num(ahrefsUnits), num(dataforseoUsd), num(semrushUnits), num(aiUsd));
+          const verdict = verdictFor(rec, num(ahrefsUnits), num(dataforseoUsd), num(semrushUnits), num(aiUsd), num(mangoolsRows));
           if (!verdict.ok) return verdict;
           rec.ahrefsUnits += num(ahrefsUnits);
           rec.dataforseoUsd += num(dataforseoUsd);
           rec.semrushUnits += num(semrushUnits);
+          rec.mangoolsRows += num(mangoolsRows);
           rec.aiUsd += num(aiUsd);
           // Not saved means not reserved: approving a call whose cost was never written down is how a full disk turned the
           // ceiling off.
@@ -188,10 +196,10 @@ export function createSpendGuard(stateDir) {
       try {
         rec = await read();
       } catch (e) {
-        rec = { ahrefsUnits: 0, dataforseoUsd: 0, semrushUnits: 0, aiUsd: 0 };
+        rec = { ahrefsUnits: 0, dataforseoUsd: 0, semrushUnits: 0, mangoolsRows: 0, aiUsd: 0 };
         error = String(e?.message || e);
       }
-      return { ...rec, maxUnits, maxUsd, maxSemrush, maxAi, day: today(), ...(error ? { error } : {}) };
+      return { ...rec, maxUnits, maxUsd, maxSemrush, maxMangools, maxAi, day: today(), ...(error ? { error } : {}) };
     },
     /** Send every day's totals to `fn(day, record)` from now on, starting with today's as they stand. Used by the cost log. */
     attachLog(fn) {

@@ -247,7 +247,7 @@ export function Overview({
         />
         {r.daily.days > 0 && (
           <p className="text-xs text-muted-foreground">
-            Daily spend log for the month: DataForSEO {formatMoney({ USD: r.daily.dataforseoUsd })} (of which AI visibility {formatMoney({ USD: r.daily.aiUsd })}), Ahrefs {fmtInt(r.daily.ahrefsUnits)} units, Semrush {fmtInt(r.daily.semrushUnits)} units. Units are not dollars: the Ahrefs and Semrush plans are entered on the Ledger.
+            Daily spend log for the month: DataForSEO {formatMoney({ USD: r.daily.dataforseoUsd })} (of which AI visibility {formatMoney({ USD: r.daily.aiUsd })}), Ahrefs {fmtInt(r.daily.ahrefsUnits)} units, Semrush {fmtInt(r.daily.semrushUnits)} units{r.daily.mangoolsRows > 0 ? `, Mangools ${fmtInt(r.daily.mangoolsRows)} backlink rows` : ""}. Units and rows are not dollars: the Ahrefs, Semrush and Mangools plans are entered on the Ledger.
           </p>
         )}
       </Section>

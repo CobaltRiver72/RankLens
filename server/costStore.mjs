@@ -4,7 +4,7 @@
 //   cost_line            one cost: vendor, category, amount, month or a recurring run, who it is for. Never deleted: a recurring line is STOPPED, any line VOIDED.
 //   cost_month_override  one month's own amount for a line (a correction); the other months keep the line's amount.
 //   cost_event           every change to a line, before and after, so nothing is ever overwritten without a trace.
-//   daily_spend          each day's DataForSEO / AI / Ahrefs-unit / Semrush-unit totals from the spend guard, kept forever (the guard itself starts a new file each day).
+//   daily_spend          each day's DataForSEO / AI / Ahrefs-unit / Semrush-unit / Mangools-row totals from the spend guard, kept forever (the guard itself starts a new file each day).
 //   comparison           the tools RankLens and CloudPush stand in for, with a price, its source and the day it was checked; comparison_edit keeps every edit.
 //   cost_setting         small settings (which clients are left out of the shares).
 //
@@ -166,6 +166,12 @@ export async function openCostStore(file, { now = Date.now } = {}) {
     const db = new DatabaseSync(file);
     db.exec("PRAGMA busy_timeout = 5000");
     db.exec(SCHEMA);
+    // Added after the first deploy: the Mangools Backlink rows a day used (no dollars). A database that has it already says so.
+    try {
+      db.exec("ALTER TABLE daily_spend ADD COLUMN mangools_rows REAL NOT NULL DEFAULT 0");
+    } catch {
+      /* already there */
+    }
     const store = create(db, now);
     store.seedComparison();
     store.seedPlatforms();
@@ -408,19 +414,20 @@ function create(db, now) {
       if (!DAY_RE.test(day)) return;
       const n = (v) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0);
       prep(
-        `INSERT INTO daily_spend (day, dataforseo_usd, ai_usd, ahrefs_units, semrush_units, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+        `INSERT INTO daily_spend (day, dataforseo_usd, ai_usd, ahrefs_units, semrush_units, mangools_rows, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(day) DO UPDATE SET
            dataforseo_usd = MAX(dataforseo_usd, excluded.dataforseo_usd),
            ai_usd = MAX(ai_usd, excluded.ai_usd),
            ahrefs_units = MAX(ahrefs_units, excluded.ahrefs_units),
            semrush_units = MAX(semrush_units, excluded.semrush_units),
+           mangools_rows = MAX(mangools_rows, excluded.mangools_rows),
            updated_at = excluded.updated_at`,
-      ).run(day, n(rec?.dataforseoUsd), n(rec?.aiUsd), n(rec?.ahrefsUnits), n(rec?.semrushUnits), now());
+      ).run(day, n(rec?.dataforseoUsd), n(rec?.aiUsd), n(rec?.ahrefsUnits), n(rec?.semrushUnits), n(rec?.mangoolsRows), now());
     },
     daily(from = "0000-00-00", to = "9999-99-99") {
       return prep("SELECT * FROM daily_spend WHERE day >= ? AND day <= ? ORDER BY day")
         .all(from, to)
-        .map((r) => ({ day: r.day, dataforseoUsd: r.dataforseo_usd, aiUsd: r.ai_usd, ahrefsUnits: r.ahrefs_units, semrushUnits: r.semrush_units }));
+        .map((r) => ({ day: r.day, dataforseoUsd: r.dataforseo_usd, aiUsd: r.ai_usd, ahrefsUnits: r.ahrefs_units, semrushUnits: r.semrush_units, mangoolsRows: r.mangools_rows ?? 0 }));
     },
 
     // --- the comparison ---------------------------------------------------------------------------------------------------------------------
