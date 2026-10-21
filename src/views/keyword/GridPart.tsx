@@ -2,9 +2,7 @@
 // older scans to pick. Reads stored scans only: a new scan is bought on Local → Map grid, which shows the price and asks twice.
 
 import * as React from "react";
-import { MapPin } from "lucide-react";
 import type { Project } from "@/lib/db";
-import { EmptyState } from "@/components/EmptyState";
 import { PinMap } from "@/components/PinMap";
 import { Button } from "@/components/ui/button";
 import { Field, Select } from "@/components/ui/field";
@@ -41,13 +39,19 @@ export function GridPart({ project, query, reads }: { project: Project; query: s
       Open Map grid
     </Button>
   );
+  const pin = (
+    <Button size="sm" variant="outline" onClick={() => setView("client")}>
+      Client → Location
+    </Button>
+  );
+  const emptyLine = !home
+    ? { text: "Confirm the shop's pin first: the grid is centered on it.", action: pin }
+    : !finished.length
+      ? { text: running ? "A scan of this keyword is running." : "Not scanned yet: a scan costs a few cents and is started on Local → Map grid.", action: open }
+      : null;
   return (
-    <Part id="grid" title="Map grid" description="Where the shop ranks on Google Maps from points around it, for this keyword." what="the stored map grid scans" reads={[reads.grid]} actions={open}>
-      {!home ? (
-        <EmptyState compact icon={MapPin} title="Confirm your shop's pin first" description="The grid is centered on the shop. Confirm the pin on Client → Location, then scan on Local → Map grid." />
-      ) : !finished.length ? (
-        <EmptyState compact icon={MapPin} title="Not scanned yet" description={running ? "A scan of this keyword is running. Open Map grid to follow it." : "A scan asks Google Maps for this keyword from points around the shop. It costs a few cents and is started on Local → Map grid."} />
-      ) : (
+    <Part id="grid" title="Map grid" description="Where the shop ranks on Google Maps from points around it, for this keyword." what="the stored map grid scans" reads={[reads.grid]} actions={open} empty={emptyLine}>
+      {home && finished.length > 0 && (
         <>
           <div className="flex flex-wrap items-end gap-3">
             <Field label="Scan">

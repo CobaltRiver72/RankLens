@@ -100,7 +100,7 @@ Content is centred and never wider than **1280 px** (`max-w-7xl`), from the view
 - A page is a column of **sections**, `space-y-6` apart (the containers do this). Header and tab bar are `gap-4` from the first section.
 - A `<Section title description actions>` is a titled part; its parts are `space-y-3` apart.
 - Cards in a row: `gap-3`, one height per row (`StatGrid`; otherwise `items-stretch` and `h-full` cards).
-- **Sticky:** a table's header row and a form's Save bar may stick; nothing else does. A sticky bar sits at the bottom of its form,
+- **Sticky:** a table's header row and a form's Save bar may stick, and the Keyword page's section bar (jump links under its header); nothing else does. A sticky bar sits at the bottom of its form,
   `border-t bg-card p-3`, with Save on the right and the "unsaved changes" note on the left.
 - **Toolbars:** `<Toolbar left right>` (§3.4) above a table or list, `gap-2`, wraps as a whole.
 
@@ -255,6 +255,10 @@ One component: **`Chip`** (`src/components/ui/chip.tsx`), quiet by design: a sof
   signal.
 - **Errors say what to do:** "Pick a date in the past" not "Invalid date".
 - **Destructive or paid buttons** use §7.3, not a plain Save.
+- **A list of settings** (a keyword's location, device, depth, schedule) is `SettingRow`s (`src/components/ui/setting-row.tsx`), the one place a label sits to
+  the LEFT of its control (above it on a phone): label, control, a short help line in grey under the control, and a long explanation behind an `InfoTip`
+  (the "i" hover), never as a paragraph. Rows are grouped under a `text-sm font-semibold` heading, two groups side by side from 1100 px. A setting that
+  moves where a paid check runs has one Save after its fields, disabled until something changes; the rest save when changed and say so.
 
 ---
 

@@ -2949,7 +2949,7 @@ that is not tracked still opens: Search Console, AI and the grid show what exist
 (Search Console keywords), the stored Google checks per device (SERP Tracker), the map checks and the Local Finder, the Map grid scans, AI Visibility's keyword
 board, the competitor lists and the note layer. One read per part; the parts load in parallel and each has its own loading, empty and error state.
 
-**On the page, top to bottom.**
+**On the page, top to bottom.** Under the header a sticky **section bar** jumps to each part (Overview · Search Console · Google · Maps · Map grid · AI · Competitors · Notes · Settings; it scrolls sideways inside itself on a phone). Every part is one card; a part with nothing to show is one line with its link; long lists (Google's top 5, the pages that show, notes) start short with **Show all**; from 1280 px Google and Maps sit side by side.
 - **Header.** The keyword, its service, where it is checked from, the **Money** and **Tracked** buttons (the same as Client → Services), the target page, and a
   one-line summary: "Google #4 on computer, #11 on phone · Maps #3 · Search Console 34.7 · 120 impressions in the last 28 days · named by 2 of 4 AI tools". A part
   with nothing stored says so in its own words ("not checked on phone"), never a number.
@@ -2963,7 +2963,7 @@ board, the competitor lists and the note layer. One read per part; the parts loa
 - **AI Visibility.** Named in X of Y AI tools, cited or not, the competitors they named, Google's AI Overview; a click on a tool opens its answer. A keyword the AI tools are not asked says how it gets measured.
 - **Competitors.** The chosen competitors' positions in the latest checks and check by check, the picker, **What it takes** and the **Backlink gap**.
 - **Notes and changes.** The notes for the keyword, its page and the site, newest first, each with **What changed after →**, and **Log what we did**.
-- **Settings.** Location and device, checked from, how many results are read, how often, and the note (the same note as on the Game Plan).
+- **Settings.** One card, two groups: **Where it's checked** (location with its one Save, checked from) and **How it's checked** (device, results read with its cost, how often, priority), then the note (the same note as on the Game Plan). Long explanations sit behind the "i".
 
 **For Claude (MCP).**
 | Task | Tool(s) | Read/Write |

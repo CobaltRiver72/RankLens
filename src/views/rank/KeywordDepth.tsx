@@ -42,7 +42,7 @@ export function KeywordDepth({ project, keyword, rows }: { project: Project; key
   const fits = foundAt != null && foundAt > tracked ? KEYWORD_DEPTHS.find((d) => d >= foundAt) ?? 100 : null;
   return (
     <div className="space-y-2">
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="space-y-1">
         <Select size="sm" value={now ?? ""} onChange={(e) => choose(e.target.value)} aria-label="How many Google results this keyword's checks read">
           <option value="">Same as the client (top {clientDepth})</option>
           {KEYWORD_DEPTHS.map((d) => (
@@ -51,7 +51,7 @@ export function KeywordDepth({ project, keyword, rows }: { project: Project; key
             </option>
           ))}
         </Select>
-        <span className="text-xs text-muted-foreground">{scheduled ? `about ${fmtMoney(costAt(now))} a month for this keyword` : "not checked on a schedule now"}</span>
+        <p className="text-xs text-muted-foreground">{scheduled ? `about ${fmtMoney(costAt(now))} a month for this keyword` : "not checked on a schedule now"}</p>
       </div>
       {ask != null && (
         <Note
