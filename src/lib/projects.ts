@@ -1,4 +1,5 @@
-import { db, type Ga4Link } from "@/lib/db";
+import { db } from "@/lib/db";
+import type { Ga4Link } from "@/lib/db";
 import { projectChildTables } from "@/lib/vault";
 
 /** How long a trashed project's data (server and local) is kept before the real purge runs. */
