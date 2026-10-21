@@ -5,6 +5,7 @@
 //
 // One "set" per day, under sets/<YYYY-MM-DD>/:
 //   gsc.sqlite.gz      the day's verified local backup of the GSC store
+//   ga4.sqlite.gz      Google Analytics (GA4) history: visits, events and cities per day (docs/GA4-PLAN.md §5)
 //   reports.sqlite.gz  the stored client reports
 //   market.sqlite.gz   rank checks, map grids, GBP, competitor links (docs/DATA-PLAN.md §3.1)
 //   ai.sqlite.gz       AI Visibility runs and answers

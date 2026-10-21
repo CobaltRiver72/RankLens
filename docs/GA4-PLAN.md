@@ -236,4 +236,106 @@ New file per session, names fixed now so they don't clash:
 Each session lists here what it found outside its own work (screen, steps, what's wrong), fixes those in its own files, and reports
 the rest to the PM.
 
-## Appendix: the API contract (GA-1 fills this in before GA-2 and GA-3 start)
+## Appendix: the API contract (written by GA-1, 2026-10-21; GA-2 and GA-3 build on it)
+
+Code is the contract's other half: `server/ga4Api.mjs` (routes), `src/lib/ga4/client.ts` (the same routes as typed fetchers and the `useGa4`
+hook), `src/lib/ga4/*.ts` (the shared rules). If a route must change, change this appendix, tell the PM, and change the code in the same commit.
+
+### A.1 Conventions
+- Base `/api/ga4/`, signed in (the app's cookie), JSON. `client` is the project id (`p_…`); the name or the domain also resolve it.
+  Every row is keyed by that client: nothing is ever read across clients except `fleet`.
+- **Period:** `start`, `end` = `YYYY-MM-DD`, inclusive, the property's own days (its time zone, not Pacific). Defaults: the 28 days ending at
+  the last stored day. Max about ten years. Use the same period the screen already uses for Search Console.
+- **`channel`** (optional on every read except `channels`, which always lists all): `google | profile | otherSearch | ai | paid | social | email |
+  referral | direct | other | all` (default all). Channels are decided on read from GA4's source/medium (`src/lib/ga4/channels.ts`):
+  *Google search* (google/organic), *Business Profile* (a source, medium or campaign that names GBP/GMB/maps), *Other search*, *AI assistants*,
+  *Ads*, *Social*, *Email*, *Other websites*, *Direct*, *Other*.
+- **Absent, not empty:** a client with no GA4 answers every read `{ "ok": true, "client": "p_1", "connected": false }` and nothing else.
+  Render exactly what you rendered before Analytics existed.
+- **Envelope** of every read for a connected client:
+  ```json
+  { "ok": true, "client": "p_1", "connected": true,
+    "range": { "start": "2026-03-18", "end": "2026-04-14", "storedFrom": "2026-01-01", "storedThrough": "2026-04-14",
+               "startsLater": null, "endsEarlier": null },
+    "timeZone": "America/New_York",
+    "approx": [ { "day": "2026-04-14", "reasons": ["other-row"] } ],
+    "leadEvents": ["click_call", "generate_lead"], "leadSource": "key-events" }
+  ```
+  `startsLater` = the date Analytics starts when it starts AFTER `start` (show "Analytics from 3 Mar 2026", never a fake zero).
+  `endsEarlier` likewise at the end. `approx` = days in the period whose numbers are approximate; `reasons` are `other-row` (Google folded
+  rare rows into "(other)"), `sampled`, `thresholded` (small counts withheld): mark the number "approx." with the reason on hover.
+  `leadEvents` = the GA4 events that count as leads for this client now (`leadSource` `"owner"` = the owner's ticks, `"key-events"` = the
+  property's key events). Leads are recomputed from these on every read, so changing them changes every past number.
+- **Number block** (`Ga4Totals`), in every row: `sessions` (**Visits**), `engaged`, `engSeconds`, `keyEvents` (GA4's own key-event count),
+  `leads` (events in `leadEvents`; not people: a visit that calls and sends a form is two), and the shared rates from `src/lib/ga4/numbers.ts`:
+  `stayed = engaged / sessions` (**Stayed**), `leadRate = leads / sessions` (**Lead rate**), `avgSeconds`. Users are never summed.
+- **Errors:** `{ "ok": false, "code": "...", "message": "plain words" }` with 400 (bad query), 404 (no such client), 409 (not connected, in
+  use, refused), 503 (`ga4-store-unavailable`, `ga4-busy`: say so and retry), 500.
+- **Page key:** `page` in every row is `pageJoinKey` (`src/lib/ga4/pageKey.ts`): `host/path`, lowercase, no `www.`, no trailing slash, query/hash
+  dropped, `index.html` dropped (`x.com/ppf`, `x.com/` for the home page). Join to Search Console pages with `pageJoinKey(gscUrl)`.
+  A booking subdomain is a different host, so a different key.
+- **Cities** carry GA4 key events as their "leads" (lead events are not stored by city); the answer says `"leadsMeans": "keyEvents"`.
+
+### A.2 Routes GA-1 built
+| Route | Query / body | Answer |
+|---|---|---|
+| `GET status` | `client?` | `{ available, google: { connected, needsReconnect?, scopes, analytics: { granted }, reason }, ingest: { running, blocked }, clients: [ { client, name, domain, ga4 (project.ga4 or null), connected, tracked, timeZone, hosts, keyEvents, leadEvents, leadSource, stored: { firstDay, lastDay, fetchedFrom, fetchedThrough, daysFetched, daysWithData, finalThrough, daysFlagged }, daysMissing, lastPass: { at, ok, error, code, daysWritten, quotaStop, lastOkAt }, quota: { day, tokensUsed, tokensLeft }, syncing } ] }`. A client with no GA4 has only `client, name, domain, ga4: null, connected: false`. |
+| `GET properties` | `fresh=1`? | `{ google, properties: [ { propertyId, name, account, accountName, hosts: ["precisionx.com"], matchedClient: { client, name } \| null, matchedBy: "domain" \| null, usedBy: { client, name } \| null } ] }`. Empty with a `problem` when Google is not connected or Analytics is not granted. Cached 10 minutes. |
+| `GET connect` | `client, property` | The **preview**, changes nothing: `{ ok, client, clientName, domain, current, property: { propertyId, name, timeZone, currency, createdAt }, hosts, hostsMatchDomain, keyEvents, willFetch, warnings: [..], changed: false }` or `{ ok: false, problem: { code, message } }` with `code` one of `google-not-connected, analytics-not-granted, bad-property, not-visible, in-use, property-changed, no-permission, not-found`. |
+| `POST connect` | `{ client, property, confirm: true, by?: "operator"\|"claude-after-yes", hosts? }` | Checks again; `409` with the same `problem` if refused; `400 confirm-required` without `confirm: true`. Success: `{ ok, connected: true, client, ga4: { propertyId, name, timeZone, currency, hosts, leadEvents: null, connectedAt, connectedBy }, preview }`. **The server does not write the project.** The caller does: the app with `setGa4Property(id, ga4)` (`src/lib/projects.ts`), Claude with a vault patch. The fetcher finds `project.ga4` in the vault within two minutes and fetches all history. Only after the owner's yes. |
+| `GET key-events` | `client` | `{ live, propertyKeyEvents: [ { eventName, custom } ], candidates: [ { event, count, isKeyEvent, looksLikeLead } ] (last 90 days stored), leadEvents: [..] \| null, resolved: [..], from: "owner"\|"key-events" }` |
+| `POST lead-events` | `{ client, leadEvents: [..] \| null }` | The effect, nothing saved: `{ leadEvents, resolved, changed, effect: { range, leadsBefore, leadsAfter, visits }, warnings }`. The caller saves with `setGa4LeadEvents(id, leadEvents)` (app) or a vault patch (Claude, after the owner's yes). |
+| `GET summary` | period, `channel?`, `compare=1`? | envelope + `{ channel, totals: Ga4Totals + days }`; with `compare=1` also `previous: { range, startsLater, totals }` (the period of equal length before) and `change: { sessions, leads }` (fractions, null with no before). |
+| `GET pages` | period, `channel?`, `order=sessions\|leads`, `limit` (500, max 5000), `offset`, `search`, `page=<key>` | envelope + `{ channel, total, rows: [ { page, host, path, ...Ga4Totals } ] }`. With `page=<key>`: one row (zeros when it has no stored visits) and `events: [ { event, count } ]`. Use `channel=google` for "visits from Google". |
+| `GET channels` | period, `detail=1`?, `compare=1`? | envelope + `{ rows: [ { channel, label, share, ...Ga4Totals } ] (only channels with visits or leads, in a fixed order), labels, sources?: [ { source, medium, channel, ...Ga4Totals } ] (with `detail=1`), previous?: { range, rows } }` |
+| `GET events` | period, `channel?`, `page=<key>`? | envelope + `{ channel, rows: [ { event, count, isLead, isKeyEvent } ] }`. Only key events and lead-like names are stored (calls, forms, quotes, bookings), not every event. |
+| `GET cities` | period, `channel?`, `limit` (200), `offset` | envelope + `{ channel, leadsMeans: "keyEvents", total, rows: [ { city, region, country, ...Ga4Totals } ] }`; `(not set)` is left out. |
+| `GET series` | period, `by=day\|week\|month`, `channel?`, `page=<key>`? | envelope + `{ channel, by, rows: [ { period: "2026-04-06" \| "2026-04" , ...Ga4Totals } ] }` (week = its Monday; periods with no visits are left out). |
+| `GET fleet` | `start?`, `end?`, `channel?`, `compare=1`? | `{ rows: [ { client, name, propertyId, timeZone, range, stored: { firstDay, lastDay }, totals: Ga4Totals, leadEvents, lastPassOk, previous?, change? } ] }`: connected clients only, one read for the whole portfolio. A client with nothing stored yet has `totals: null`. |
+| `GET alerts` | `client?`, `fresh=1`? | `{ at, alerts: [ { client, clientName, propertyId, kind, severity: "high"\|"medium", title, detail (what to check, plain words), since, data } ] }`, kinds `tracking-stopped, leads-stopped, new-host, permission-lost, sync-failing` (§7.2). Cached 30 minutes. |
+| `POST refresh` | `{ client }` | `{ started: true }`: fetches that client now (`409` when not connected, `503 ga4-ingest-off` when the fetcher is switched off). Rate-limited. |
+
+Example (`GET /api/ga4/pages?client=p_1&start=2026-03-18&end=2026-04-14&channel=google&order=leads&limit=2`):
+```json
+{ "ok": true, "client": "p_1", "connected": true, "range": { "start": "2026-03-18", "end": "2026-04-14", "storedFrom": "2026-01-01", "storedThrough": "2026-04-14", "startsLater": null, "endsEarlier": null },
+  "timeZone": "America/New_York", "approx": [], "leadEvents": ["click_call", "generate_lead"], "leadSource": "key-events",
+  "channel": "google", "total": 2,
+  "rows": [ { "page": "precisionx.com/ppf", "host": "precisionx.com", "path": "/ppf", "sessions": 612, "engaged": 330, "engSeconds": 18360, "keyEvents": 41,
+              "leads": 38, "stayed": 0.539, "leadRate": 0.062, "avgSeconds": 30 },
+            { "page": "precisionx.com/", "host": "precisionx.com", "path": "/", "sessions": 905, "engaged": 410, "engSeconds": 27150, "keyEvents": 22,
+              "leads": 20, "stayed": 0.453, "leadRate": 0.022, "avgSeconds": 30 } ] }
+```
+Example (`GET /api/ga4/channels?...`) rows: `{ "channel": "profile", "label": "Business Profile", "share": 0.18, "sessions": 210, "leads": 31, ... }`.
+
+### A.3 Routes GA-2 and GA-3 add (their own prefixes, so nothing clashes)
+- **GA-2** fills `server/ga4ApiScreens.mjs`: every route under `/api/ga4/screens/` (funnel, pages without leads, change leads, report numbers…).
+- **GA-3** fills `server/ga4ApiChannels.mjs`: `GET /api/ga4/health` (F20, plan §7.1) and every route under `/api/ga4/channels/`
+  (profile visits, AI visits, link visitors, cities for Local…).
+- Both are mounted by `ga4Api.mjs` after its own routes; a route a module does not answer falls through to a `404`. Each file exports
+  `createGa4ApiScreens(ctx)` / `createGa4ApiChannels(ctx)` returning `{ handle(req, res, url) }` (`true` when it answered).
+
+### A.4 Building on the API
+**In a server route module** `ctx` has:
+`ctx.read(fn, ...args)` (the store, on its read worker; `fn` is one of `info, clients, coverage, approx, summary, pages, page, channels, sources, events,
+pageEvents, cities, series, hosts, eventNames, dailyForAlerts, passStates` in `server/ga4Store.mjs`: add a read there only with GA-1's say, or
+compose from these), `ctx.context(url)` (resolves `client`, `start`, `end` into `{ project, connected, cov, info, start, end, leadEvents, envelope }`;
+spread `envelope` first in your answer; check `connected` and answer `ctx.notConnected(project)`), `ctx.rowOf(totals)` (adds `stayed`,
+`leadRate`, `avgSeconds`), `ctx.previousOf(start, end)`, `ctx.channelParam(url)`, `ctx.google` (the Admin/Data API client of
+`server/ga4Google.mjs`: `report`, `property`, `keyEvents`, `dataStreams`, `accountSummaries`), `ctx.projects()`, `ctx.connectedProjects()`,
+`ctx.resolveProject(needle)`, `ctx.readJsonBody(req)`, `ctx.sendJson(res, code, body)`, `ctx.ingest`.
+Data that needs another store column (for example a new dimension) is fetched by a new request in `ga4Ingest.mjs`: ask the PM, GA-1 owns it.
+
+**In the app:** `import { ga4, useGa4 } from "@/lib/ga4/client"`. `useGa4(projectId)` → `{ loading, connected, range: { from, through }, approxDays,
+timeZone, leadEvents, status, refresh }`: one request per client per minute, shared. `ga4.<route>(query)` returns the answers above, typed.
+Show nothing Analytics-related while `!connected`. Shared rules: `src/lib/ga4/channels.ts` (`channelOf`, `CHANNEL_LABELS`), `pageKey.ts`
+(`pageJoinKey`), `leads.ts` (`leadEventsOf`, `leadsFrom`, `isLeadCandidate`), `numbers.ts` (`stayedRate`, `leadRate`, `avgSeconds`, `changeRatio`,
+`withRates`). **One formula per number:** never recompute `stayed` or `lead rate` in a screen.
+
+**In Claude's tools:** `mcp/tools/ga4.mjs` calls these routes with the same shared rules; GA-2's and GA-3's tool files do the same
+(`ga4_*` tools there return the same numbers as the screens).
+
+### A.5 Where the data lives (for the curious)
+`$RANKLENS_STATE_DIR/ga4/ga4.sqlite`, one row per client per property day: `d_traffic` (page, source, medium, device), `d_event` (key events and
+lead-like events by page/source), `d_city`, `d_host` (every host Google saw; `hosts_seen` is a view over it), `fetched` (a day is final after 4
+days; flags per day), `quota`, `pass_state` (the last pass per client), `client` (property, time zone, hosts, key events). Backed up daily
+(`ga4/backups`, 7 kept) and in the offsite set (`ga4.sqlite.gz`). Nothing in it is ever trimmed.
