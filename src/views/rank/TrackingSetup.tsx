@@ -40,6 +40,7 @@ import { MAX_SHOTS, monthlyShotsCost, normalizeReportShots } from "@/lib/shots/s
 import { scheduleStatus, type ScheduleStatus } from "@/lib/market/client";
 import { VolumesControl } from "@/views/rank/VolumesControl";
 import { ShotsControl } from "@/views/rank/ShotsControl";
+import { DeviceHint } from "@/views/ga4channels/DeviceSplit";
 
 const GOOGLE_CADENCES: RankCadence[] = ["off", "daily", "weekly", "biweekly", "monthly", "custom"];
 const DEPTHS = [10, 20, ...SERP_DEPTHS.filter((d) => d > 20)];
@@ -316,6 +317,7 @@ export function TrackingSetup({ projectId, onChanged }: { projectId: string; onC
             <InfoNote id="info-google">A real Google search for each keyword from its city (or the shop's pin), reading the top {d.depth} results: where the client stood at that moment. {money(serpCheckCost(d.depth))} a keyword a check{devicesOf(d.device).length > 1 ? ", on each device: Computer and phone is two checks a time, so twice the price. Google Maps rank and More businesses rank follow it" : ""}. A keyword can have its own device (open it → Location).</InfoNote>
           </div>
         </div>
+        {googleOn && <DeviceHint projectId={projectId} device={d.device} />}
         <KeywordTicks
           keywords={keywords}
           off={off}

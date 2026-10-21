@@ -43,6 +43,7 @@ import { CheckRow, Field, Select } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Note } from "@/components/ui/note";
 import { PhoneCards } from "@/components/ui/phone-cards";
+import { sinceLive, sinceLiveColumn, useLinkVisitors } from "@/views/ga4channels/linkVisitors";
 import { TableFrame } from "@/components/ui/table-frame";
 import { Tabs, type TabItem } from "@/components/ui/tabs";
 import { SearchInput, Toolbar } from "@/components/ui/toolbar";
@@ -268,6 +269,8 @@ export function LinkPlan() {
   }, []);
 
   const scores = useItemScores(projectId ?? "");
+  // Analytics: has a live link sent anyone since it went live. Absent (no column) for a client with no Analytics.
+  const linkVisitors = useLinkVisitors(projectId);
   const columns = React.useMemo<ColumnDef<LinkPlanItem, unknown>[]>(
     () => [
       {
@@ -363,6 +366,7 @@ export function LinkPlan() {
     ],
     [openRecord, openLinksToPage, scores, changeStatus],
   );
+  const allColumns = React.useMemo(() => (linkVisitors ? [...columns, sinceLiveColumn<LinkPlanItem>(linkVisitors)] : columns), [columns, linkVisitors]);
 
   if (!projectId) {
     return (
@@ -465,7 +469,7 @@ export function LinkPlan() {
               <TableFrame rows={rows.length} density="twoLine">
                 <DataTable<LinkPlanItem>
                   data={rows}
-                  columns={columns}
+                  columns={allColumns}
                   getRowId={(r) => r.id}
                   searchText={searchTextOf}
                   searchPlaceholder="Search planned links…"
@@ -494,6 +498,7 @@ export function LinkPlan() {
                   { label: "Status", value: <StatusSelect item={r} onChange={(it, next) => void changeStatus(it, next)} /> },
                   { label: "Live URL", value: <LiveUrlCell item={r} /> },
                   { label: "Last check", value: <LastCheck item={r} /> },
+                  ...(linkVisitors && sinceLive(r, linkVisitors).text ? [{ label: "Sent visitors", value: <span title={sinceLive(r, linkVisitors).title}>{sinceLive(r, linkVisitors).text}</span> }] : []),
                   { label: "LinkMap", value: <ScoreCell p={scores.scores.get(r.id)} scoring={scores.scoring.has(r.id)} stale={scores.stale.get(r.id)} /> },
                   {
                     label: "Work item",
