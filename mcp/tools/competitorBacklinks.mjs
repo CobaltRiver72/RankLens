@@ -21,6 +21,7 @@ import { guardPayload } from "../../server/lmGuard.mjs";
 import { backlinkGap } from "../../src/lib/market/backlinkGap.ts";
 import { internalSide } from "../../src/lib/market/internalLinks.ts";
 import { lenientUrlKey } from "../../src/lib/backlinks/urlKey.ts";
+import { buildClientIndex, gapRowPages, homeUrlOf, pathOfUrl } from "../../src/lib/backlinks/matchPage.ts";
 
 async function market(pathAndQuery) {
   const res = await authedFetch(`/api/market/backlinks/${pathAndQuery}`);
@@ -355,25 +356,46 @@ export function registerCompetitorBacklinkTools(server, h) {
     {
       title: "Link gap vs competitors",
       description:
-        "Read-only. Sites that link to at least `min` (default 2) of a client's competitors and NOT to the client — the outreach and paid-PR shortlist. Most competitors first, then DR. Each with which competitors it links to, how many links, the anchors used and the pages it links to. The client's referring domains are its reconciled backlinks (spam-quarantined ones count as linking, so they are not suggested). To act on one: create_link_plan_item with the site as the vendor.",
+        "Read-only. Sites that link to at least `min` (default 2) of a client's competitors and NOT to the client — the outreach and paid-PR shortlist. Most competitors first, then DR. Each with which competitors it links to, how many links, the anchors used and the pages it links to. Per site: `competitorPages` (each page of a competitor's site it links to, with its links and anchors and `clientMatch`: the client's own page that matches it by service and city, or the home page with home: true when none does), `competitorPagesUnknown` (a competitor whose links are a referring-domains report: no page is known, none is guessed) and `clientMatch` (the page a Plan a link aims at). The client's referring domains are its reconciled backlinks (spam-quarantined ones count as linking, so they are not suggested). To act on one: create_link_plan_item with the site as the vendor.",
       inputSchema: { project: z.string(), min: z.number().int().min(1).max(10).optional(), limit: z.number().int().min(1).max(1000).optional(), includeSpam: INCLUDE_SPAM },
     },
     async ({ project, min = 2, limit = 100, includeSpam = false }) => {
       const p = await h.resolveExp(project);
       const id = p.project.id;
-      const [{ domains }, { competitors }, mine] = await Promise.all([market(`domains?client=${encodeURIComponent(id)}&limit=20000`), market(`summary?client=${encodeURIComponent(id)}`), h.quarantinedLinks(p)]);
+      const [{ domains }, { competitors }, mine, { tables }] = await Promise.all([market(`domains?client=${encodeURIComponent(id)}&limit=20000`), market(`summary?client=${encodeURIComponent(id)}`), h.quarantinedLinks(p), readTables(["servicePage", "sitePage", "trackedKeyword"])]);
       if (!competitors.length) return json({ project: p.project.name, gap: [], note: NO_DATA });
       const ours = clientDomainSet(mine.domains);
       const reasons = await spamReasons(p, mine, domains);
       const all = linkGap(domains, ours, { min });
       const gap = includeSpam ? all : all.filter((d) => !reasons.has(d.domain));
+      // The client's own pages (Services, the site inventory, the tracked keywords' target pages) to match each competitor page to one of them.
+      const mine_ = (t) => (tables[t] || []).filter((x) => x.projectId === id);
+      const pageIndex = buildClientIndex({ home: homeUrlOf(p.project.client, projectDomain(p.project) ?? undefined), sitePages: mine_("sitePage"), services: mine_("servicePage"), keywords: mine_("trackedKeyword") });
+      const matchOf = (m) => ({ url: m.url, path: m.path, home: m.home, by: m.by, ...(m.service ? { service: m.service } : {}), ...(m.city ? { city: m.city } : {}), reason: m.reason });
       return json({
         project: p.project.name,
         competitorsImported: competitors.map((c) => c.competitor),
         min,
         total: gap.length,
         spam: includeSpam ? { included: true } : spamSummary(new Map([...reasons].filter(([d]) => all.some((x) => x.domain === d)))),
-        gap: gap.slice(0, limit).map((d) => ({ domain: d.domain, dr: d.dr, ...(d.rank != null ? { dataforseoRank: d.rank } : {}), firstSeen: d.firstSeen, linksTo: d.competitors, ...(reasons.has(d.domain) ? { spam: SPAM_REASON_LABEL[reasons.get(d.domain)] } : {}) })),
+        gap: gap.slice(0, limit).map((d) => {
+          const rp = gapRowPages(d.competitors, pageIndex);
+          return {
+            domain: d.domain,
+            dr: d.dr,
+            ...(d.rank != null ? { dataforseoRank: d.rank } : {}),
+            firstSeen: d.firstSeen,
+            linksTo: d.competitors.map(({ pages, ...c }) => c),
+            // Where on each competitor's site this site links (most links first, at most 5 a competitor) and the client's page that matches each; a
+            // referring-domains report has no target page, so its competitor is listed in competitorPagesUnknown, never guessed.
+            competitorPages: rp.pages.map((x) => ({ competitor: x.competitor, url: x.url, path: pathOfUrl(x.url), links: x.links, anchors: x.anchors, clientMatch: matchOf(x.match) })),
+            ...(rp.more ? { competitorPagesMore: rp.more } : {}),
+            ...(rp.unknown.length ? { competitorPagesUnknown: rp.unknown } : {}),
+            // The page Plan a link aims at: the first competitor page that matched one of the client's pages, else the home page (home: true).
+            clientMatch: matchOf(rp.plan.match),
+            ...(reasons.has(d.domain) ? { spam: SPAM_REASON_LABEL[reasons.get(d.domain)] } : {}),
+          };
+        }),
         ...(min > competitors.length ? { note: `Only ${competitors.length} competitor(s) imported: lower min or import more.` } : gap.length === 0 && min > 1 ? { note: `No site links to ${min} of the ${competitors.length} competitors and not to the client. Try min: 1 for sites that link to any one of them.` } : {}),
       });
     },

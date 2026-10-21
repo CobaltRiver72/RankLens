@@ -26,6 +26,7 @@ import { ga4Screens } from "@/views/ga4/api";
 import { connectedOnly, useGa4Read } from "@/views/ga4/useGa4Read";
 import { Ga4Fine, GA4_WORDS, fmtCount } from "@/views/ga4/bits";
 import { pageJoinKey } from "@/lib/ga4/pageKey";
+import { SAME_PAGE_TIP, pageNumberOwners, sameAsOf, samePageText } from "@/lib/ga4/pageOwner";
 import { buildIssue, issueId, STATUS_LABEL } from "@/lib/issues/model";
 import { useAppState } from "@/store/appState";
 import { useDetail } from "@/store/detail";
@@ -354,6 +355,8 @@ function KeywordSheet({
   const ga = useGa4Read(row ? projectId : null, row && gaPeriod ? `cannibal|${gaPeriod.start}|${gaPeriod.end}|${gaPages.join("|")}` : null, () => ga4Screens.funnel({ client: projectId, start: gaPeriod!.start, end: gaPeriod!.end, pages: gaPages }), !!row && !!gaPeriod && gaPages.length > 0);
   const gaAnswer = connectedOnly(ga.data);
   const gaByKey = React.useMemo(() => new Map((gaAnswer?.pages ?? []).map((x) => [x.page, x])), [gaAnswer]);
+  // Analytics counts a page once: if two competing pages are the same page (a ?query or a different spelling), one row carries the numbers.
+  const owners = React.useMemo(() => pageNumberOwners((row?.pages ?? []).map((p) => ({ url: p.page, impressions: p.impressions }))), [row]);
   const topLeads = gaAnswer ? Math.max(0, ...gaAnswer.pages.map((x) => x.leads)) : 0;
   const leadWinners = gaAnswer ? gaAnswer.pages.filter((x) => x.leads === topLeads).length : 0;
 
@@ -430,7 +433,7 @@ function KeywordSheet({
                           {pathOf(p.page)} <ExternalLink className={`inline ${ICON.inline}`} aria-hidden />
                         </a>
                         <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
-                          {gaAnswer && topLeads > 0 && leadWinners === 1 && (gaByKey.get(pageJoinKey(p.page))?.leads ?? 0) === topLeads && <Chip variant="info">Most leads</Chip>}
+                          {gaAnswer && topLeads > 0 && leadWinners === 1 && !sameAsOf(owners, p.page) && (gaByKey.get(pageJoinKey(p.page))?.leads ?? 0) === topLeads && <Chip variant="info">Most leads</Chip>}
                           {p.isTarget && <Chip variant="good">Target</Chip>}
                         </div>
                       </div>
@@ -452,13 +455,19 @@ function KeywordSheet({
                       <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
                         <span className="tabular-nums">
                           {fmtPct(p.share, 0)} of impressions · #{fmtPos(p.position)} · {fmtInt(p.clicks)} clicks
-                          {gaAnswer && (
-                            <>
-                              {" "}
-                              · <span title={GA4_WORDS.visits.tip}>{fmtCount(gaByKey.get(pageJoinKey(p.page))?.sessions ?? 0)} visits</span> ·{" "}
-                              <span title={GA4_WORDS.leads.tip}>{fmtCount(gaByKey.get(pageJoinKey(p.page))?.leads ?? 0)} leads</span>
-                            </>
-                          )}
+                          {gaAnswer &&
+                            (sameAsOf(owners, p.page) ? (
+                              <>
+                                {" "}
+                                · <span title={SAME_PAGE_TIP}>{samePageText(sameAsOf(owners, p.page)!)}</span>
+                              </>
+                            ) : (
+                              <>
+                                {" "}
+                                · <span title={GA4_WORDS.visits.tip}>{fmtCount(gaByKey.get(pageJoinKey(p.page))?.sessions ?? 0)} visits</span> ·{" "}
+                                <span title={GA4_WORDS.leads.tip}>{fmtCount(gaByKey.get(pageJoinKey(p.page))?.leads ?? 0)} leads</span>
+                              </>
+                            ))}
                         </span>
                         <Button type="button" variant="link" size="sm" className="h-auto p-0 text-xs" onClick={() => openLinksToPage(p.page)}>
                           <Link2 className={ICON.inline} aria-hidden /> Backlinks

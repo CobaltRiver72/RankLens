@@ -1446,13 +1446,21 @@ function createMarketStore(db, file) {
         const e = out.get(r.source_domain) ?? { domain: r.source_domain, competitors: new Map(), dr: null, rank: null, spam: null, firstSeen: null };
         if (r.spam != null && (e.spam == null || r.spam > e.spam)) e.spam = r.spam;
         if (r.rank != null && (e.rank == null || r.rank > e.rank)) e.rank = r.rank;
-        const c = e.competitors.get(imp.competitor) ?? { links: 0, refLinks: 0, dofollow: 0, anchors: new Map(), targets: new Set() };
+        const c = e.competitors.get(imp.competitor) ?? { links: 0, refLinks: 0, dofollow: 0, anchors: new Map(), targets: new Set(), pages: new Map(), fromBacklinks: false };
         // Links counted from a backlinks export; a referring-domains export only says how many it has.
         if (imp.report === "backlinks") c.links++;
         else c.refLinks = Math.max(c.refLinks, r.links ?? 0);
         if (imp.report === "backlinks" && r.nofollow === 0) c.dofollow++;
         if (r.anchor) c.anchors.set(r.anchor, (c.anchors.get(r.anchor) ?? 0) + 1);
         if (r.target_url) c.targets.add(r.target_url);
+        // The competitor pages this site links to, one entry each with its links and anchors (a referring-domains report has no target: none).
+        if (imp.report === "backlinks") c.fromBacklinks = true;
+        if (imp.report === "backlinks" && r.target_url) {
+          const pg = c.pages.get(r.target_url) ?? { links: 0, anchors: new Map() };
+          pg.links++;
+          if (r.anchor) pg.anchors.set(r.anchor, (pg.anchors.get(r.anchor) ?? 0) + 1);
+          c.pages.set(r.target_url, pg);
+        }
         e.competitors.set(imp.competitor, c);
         if (r.dr != null && (e.dr == null || r.dr > e.dr)) e.dr = r.dr;
         if (r.first_seen && (!e.firstSeen || r.first_seen < e.firstSeen)) e.firstSeen = r.first_seen;
@@ -1472,6 +1480,15 @@ function createMarketStore(db, file) {
           dofollow: c.dofollow,
           anchors: [...c.anchors.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([a, n]) => ({ anchor: a, links: n })),
           targets: [...c.targets].slice(0, 3),
+          // Additive (2026-10-21): where on the competitor's site this site links: the pages with most links first, with their anchors.
+          // `pageCount` is how many different pages; `pagesKnown` is false for a referring-domains report (no target) or links without one.
+          pages: [...c.pages.entries()]
+            .sort((a, b) => b[1].links - a[1].links || a[0].localeCompare(b[0]))
+            .slice(0, 5)
+            .map(([url, pg]) => ({ url, links: pg.links, anchors: [...pg.anchors.entries()].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([anchor, links]) => ({ anchor, links })) })),
+          pageCount: c.pages.size,
+          pagesKnown: c.pages.size > 0,
+          refdomainsOnly: !c.fromBacklinks,
         })),
       }))
       .sort((a, b) => b.competitors.length - a.competitors.length || (b.dr ?? -1) - (a.dr ?? -1) || (b.rank ?? -1) - (a.rank ?? -1) || a.domain.localeCompare(b.domain))

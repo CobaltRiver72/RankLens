@@ -1402,6 +1402,10 @@ URLs are hidden from every Search Console number in the app.
 
 *Table*
 - Columns: Page, Clicks, Impressions, CTR, Position, Opportunity, CTR gap (Δ columns optional). **Add to Game Plan** on each row.
+- With Google Analytics connected: Visits, Leads (and Stayed, Lead rate behind Columns). Analytics counts a page once, so when
+  Search Console lists the same page twice (`/` and `/?utm_source=GBP`) the row without a query string carries the numbers (else the
+  one with most impressions) and the other says "same page as /". Sorting, Export and totals count the page once (also in
+  Cannibalisation's sheet and the Plan a link picker); `src/lib/ga4/pageOwner.ts`.
 - Click a row for the **page detail** drawer.
 
 *Page detail drawer*
@@ -1728,8 +1732,14 @@ follow-up work.
   **Hide spam** checkbox and **Refresh**.
 - Injected-spam warning: sites sending links to pages the client doesn't have, with **Mark all N as spam** (asks; applies to
   every client) and **Show them**.
-- **Link gap**: sites linking to at least 1–4 competitors and not to the client. Per row **Spam** / **Not spam**, and **Plan a
-  link** (adds a planned link to the home page, branded anchor, this month).
+- **Link gap**: sites linking to at least 1–4 competitors and not to the client. Per row: **Where they link** (the page on the
+  competitor's site, e.g. `ap3-ppf.com/ceramic-coating/`, with its anchor and link count, "+N more" for the rest; a
+  referring-domains report has no target page and says "Page not known", never a guess) and **Your page** (the client's page
+  that matches it: a city in the slug → that city's location page, else the service's page from Client → Services, the page its
+  keywords aim at, or a site page; a blog post, the competitor's home page or no match → the home page, marked "home (no
+  matching page)"; rules in `src/lib/backlinks/matchPage.ts`). Click a row for every page with its match. **Spam** / **Not spam**,
+  and **Plan a link**: adds a planned link to the matching page (branded anchor, this month); the competitor's page and anchor go in
+  the item's notes as a model, and the button's hover says where it will point. Change the page in Link Plan.
 
 *Links to a page tab*
 - Paste a URL or path and **Show links** (or pick from **Most-linked pages**). Shows referring domains, links, dofollow domains,

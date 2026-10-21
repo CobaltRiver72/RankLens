@@ -32,7 +32,7 @@ import { pageColumns, metricStats, ShowMore, CARD_STEP } from "./columns";
 import { useDetail } from "@/store/detail";
 import { useGa4 } from "@/lib/ga4/client";
 import { useGa4Period } from "@/views/ga4/usePeriod";
-import { usePageNumbers, withGa4Columns, ga4PageStats } from "@/views/ga4/pageNumbers";
+import { usePageNumbers, withGa4Columns, withPageOwners, ga4PageStats } from "@/views/ga4/pageNumbers";
 import { Ga4Fine } from "@/views/ga4/bits";
 
 // Module-level so they keep their identity: DataTable's search memo keys on them.
@@ -103,7 +103,9 @@ export function Pages() {
     if (scope !== "all") return activePeriod;
     return liveAll && ga.range?.from && ga.range?.through ? { start: ga.range.from, end: ga.range.through } : null;
   }, [scope, activePeriod, liveAll, ga.range?.from, ga.range?.through]);
-  const nums = usePageNumbers(ga.connected ? projectId : null, gaPeriod);
+  const read = usePageNumbers(ga.connected ? projectId : null, gaPeriod);
+  // Analytics counts a page once: of the rows that are the same page (`/` and `/?utm_source=GBP`) one carries the numbers, the others say so.
+  const nums = React.useMemo(() => withPageOwners(read, scored.map((r) => ({ url: r.page, impressions: r.impressions }))), [read, scored]);
   const columns = React.useMemo(() => withGa4Columns(pageColumns, urlOfRow, nums), [nums]);
   const cardStats = React.useMemo(() => (nums.ready ? (r: ScoredPage) => [...metricStats(r), ...ga4PageStats(nums, r.page)] : metricStats), [nums]);
   const merged = React.useMemo(() => unionSnapshots(snapshots, activeSnapshotId).length, [snapshots, activeSnapshotId]);

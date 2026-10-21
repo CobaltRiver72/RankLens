@@ -50,7 +50,7 @@ const NOT_READY = { ready: false, byKey: new Map(), range: null, approx: [], err
   const leadRate = cols.find((c) => c.id === "ga4LeadRate");
   assert.equal(visits.accessorFn({ url: "https://www.x.com/ppf/" }), 612, "sortable by the number itself");
   assert.equal(leadRate.accessorFn({ url: "https://www.x.com/ppf/" }), 38 / 612, "the rate is the screen's one formula, not recomputed here");
-  assert.match(html(visits.cell({ getValue: () => 612 })), /612/);
+  assert.match(html(visits.cell({ getValue: () => 612, row: { original: { url: "https://x.com/ppf" } } })), /612/);
   assert.equal(visits.meta.exportValue({ url: "https://x.com/ppf" }), 612);
   const stats = ga4PageStats(n, "https://x.com/ppf");
   assert.deepEqual(stats.map((s) => s.label), ["Visits", "Leads", "Stayed", "Lead rate"]);
