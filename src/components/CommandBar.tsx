@@ -39,11 +39,13 @@ import { PositionBadge } from "@/components/PositionBadge";
 // Every view the sidebar has, in its order — five of them (Client, Local, Rank
 // Tracker, Work Plan, Campaigns) used to be missing, so "jump to a view"
 // silently could not reach them.
-const VIEWS: { key: ViewKey; label: string; icon: typeof LayoutDashboard }[] = [
+const VIEWS: { key: ViewKey; label: string; icon: typeof LayoutDashboard; tab?: string; also?: string }[] = [
   { key: "today", label: "Today's Focus", icon: LayoutDashboard },
   { key: "client", label: "Client", icon: Building2 },
   { key: "schema", label: "Schema", icon: Braces },
   { key: "keywords", label: "Search Console keywords", icon: Search },
+  // Local's Demand tab (cities that search for the client's services) lives here since 2026-10-21; "demand" still finds it.
+  { key: "keywords", tab: "bycity", label: "Search Console keywords → By city", icon: MapPin, also: "demand cities local target" },
   { key: "pages", label: "Pages", icon: FileText },
   { key: "local", label: "Local", icon: MapPin },
   { key: "backlinks", label: "Backlinks", icon: Link2 },
@@ -103,7 +105,7 @@ export function CommandBar({ open, onOpenChange }: { open: boolean; onOpenChange
   }, [q, pages]);
 
   const viewMatches = q
-    ? VIEWS.filter((v) => v.label.toLowerCase().includes(q.toLowerCase()))
+    ? VIEWS.filter((v) => `${v.label} ${v.also ?? ""}`.toLowerCase().includes(q.toLowerCase()))
     : VIEWS;
 
   function go(fn: () => void) {
@@ -120,7 +122,7 @@ export function CommandBar({ open, onOpenChange }: { open: boolean; onOpenChange
         {viewMatches.length > 0 && (
           <Command.Group heading="Go to">
             {viewMatches.map((v) => (
-              <Command.Item key={v.key} value={`view:${v.key}`} onSelect={() => go(() => setView(v.key))}>
+              <Command.Item key={`${v.key}|${v.tab ?? ""}`} value={`view:${v.key}${v.tab ? `:${v.tab}` : ""}`} onSelect={() => go(() => setView(v.key, v.tab ? { tab: v.tab } : undefined))}>
                 <v.icon className="h-4 w-4 text-muted-foreground" />
                 {v.label}
               </Command.Item>

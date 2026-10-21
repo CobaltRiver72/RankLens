@@ -1,7 +1,7 @@
 // Back and forward inside the app (src/lib/navHistory.ts): every move to another screen or client is one history step, coming back
 // to a step pushes nothing, a "go to this row" drawer is not replayed. Run: TSX_TSCONFIG_PATH=./tsconfig.app.json node_modules/.bin/tsx test/nav_history_check.ts
 import assert from "node:assert/strict";
-import { afterChange, entryFromUrl, entryKey, entryOf, plainClick, replayable, stepOnLoad, urlFor, type NavEntry } from "../src/lib/navHistory";
+import { movedTab, afterChange, entryFromUrl, entryKey, entryOf, plainClick, replayable, stepOnLoad, urlFor, type NavEntry } from "../src/lib/navHistory";
 
 const ok = (m: string) => console.log(`  ✓ ${m}`);
 const e = (view: NavEntry["view"], projectId = "p1", focusedPage: string | null = null, tab: string | null = null): NavEntry => ({ projectId, view, tab, focusedPage, payload: null });
@@ -76,4 +76,15 @@ assert.equal(plainClick(click), true, "a plain click moves this tab");
 for (const k of ["metaKey", "ctrlKey", "shiftKey", "altKey"] as const) assert.equal(plainClick({ ...click, [k]: true }), false, `${k}: the browser opens it its way`);
 assert.equal(plainClick({ ...click, button: 1 }), false, "a middle click too");
 ok("every step has an address; a new tab opened from a link starts there; Cmd/Ctrl/Shift/middle click is left to the browser");
+// Local's Demand tab moved to Search Console keywords → By city (2026-10-21): every old way of naming it opens the new place.
+assert.deepEqual(movedTab("local", "demand"), { view: "keywords", tab: "bycity" });
+assert.deepEqual(movedTab("local", "grid"), { view: "local", tab: "grid" }, "the Map grid did not move");
+assert.deepEqual(movedTab("local", null), { view: "local", tab: null }, "Local with no tab opens on its own first tab");
+assert.deepEqual(movedTab("keywords", "demand"), { view: "keywords", tab: "demand" }, "only Local's old tab is redirected");
+assert.deepEqual(entryFromUrl("?client=p1&screen=local&tab=demand"), { projectId: "p1", view: "keywords", tab: "bycity", focusedPage: null, payload: null }, "an old address (a bookmark, a link in a note)");
+assert.equal(urlFor(entryFromUrl("?client=p1&screen=local&tab=demand")!), "?client=p1&screen=keywords&tab=bycity", "and the address is rewritten to the new place");
+assert.equal(entryOf({ rl: { view: "local", projectId: "p1", tab: "demand", focusedPage: null, payload: null } })?.view, "keywords", "a history step saved before the move (a reload, Back)");
+assert.equal(entryOf({ rl: { view: "local", projectId: "p1", tab: "demand" } })?.tab, "bycity");
+assert.deepEqual(stepOnLoad(null, here, "?client=p1&screen=local&tab=demand"), e("keywords", "p1", null, "bycity"), "a new tab opened from an old link");
+ok("Local's Demand tab: an old address, a saved step and a link all open Search Console keywords → By city; the Map grid stays on Local");
 console.log("nav history checks passed");

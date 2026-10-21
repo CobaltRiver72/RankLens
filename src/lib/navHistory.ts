@@ -31,15 +31,28 @@ const VIEWS: Record<ViewKey, true> = {
 };
 export const isView = (v: unknown): v is ViewKey => typeof v === "string" && Object.prototype.hasOwnProperty.call(VIEWS, v);
 
+/**
+ * Screens whose tab moved to another screen: an old address, a saved step or a link still naming the old place opens the new one.
+ * 2026-10-21: Local's Demand tab became Search Console keywords → By city.
+ */
+const MOVED_TABS: Record<string, { view: ViewKey; tab: string }> = { "local|demand": { view: "keywords", tab: "bycity" } };
+
+/** Where a screen and tab really are now (the same pair when nothing moved). */
+export function movedTab(view: ViewKey, tab: string | null | undefined): { view: ViewKey; tab: string | null } {
+  const to = tab ? MOVED_TABS[`${view}|${tab}`] : undefined;
+  return to ? { view: to.view, tab: to.tab } : { view, tab: tab ?? null };
+}
+
 /** The address's own keys; anything else in the address is someone else's and is kept. */
 const KEYS = { projectId: "client", view: "screen", tab: "tab", focusedPage: "page", focusedKeyword: "kw" } as const;
 
 /** The step an address names ("?client=…&screen=…"), or null: a new tab opened from a link starts here. */
 export function entryFromUrl(search: string): NavEntry | null {
   const q = new URLSearchParams(search);
-  const view = q.get(KEYS.view);
-  if (!isView(view)) return null;
-  return { projectId: q.get(KEYS.projectId) || null, view, tab: q.get(KEYS.tab) || null, focusedPage: view === "pagekeywords" ? q.get(KEYS.focusedPage) || null : null, ...(view === "keyword" ? { focusedKeyword: q.get(KEYS.focusedKeyword) || null } : {}), payload: null };
+  const named = q.get(KEYS.view);
+  if (!isView(named)) return null;
+  const { view, tab } = movedTab(named, q.get(KEYS.tab) || null);
+  return { projectId: q.get(KEYS.projectId) || null, view, tab, focusedPage: view === "pagekeywords" ? q.get(KEYS.focusedPage) || null : null, ...(view === "keyword" ? { focusedKeyword: q.get(KEYS.focusedKeyword) || null } : {}), payload: null };
 }
 
 /** The address for a step: `search` is the current one (its other keys are kept), "" for a clean link. Starts with "?". */
@@ -62,7 +75,8 @@ export const plainClick = (e: { button: number; metaKey: boolean; ctrlKey: boole
 export function entryOf(state: unknown): NavEntry | null {
   const rl = (state as { rl?: unknown } | null)?.rl as Partial<NavEntry> | undefined;
   if (!rl || typeof rl !== "object" || !isView(rl.view)) return null;
-  return { projectId: typeof rl.projectId === "string" ? rl.projectId : null, view: rl.view as ViewKey, tab: typeof rl.tab === "string" ? rl.tab : null, focusedPage: typeof rl.focusedPage === "string" ? rl.focusedPage : null, ...(rl.view === "keyword" ? { focusedKeyword: typeof rl.focusedKeyword === "string" ? rl.focusedKeyword : null } : {}), payload: rl.payload && typeof rl.payload === "object" ? (rl.payload as NavPayload) : null };
+  const at = movedTab(rl.view as ViewKey, typeof rl.tab === "string" ? rl.tab : null);
+  return { projectId: typeof rl.projectId === "string" ? rl.projectId : null, view: at.view, tab: at.tab, focusedPage: typeof rl.focusedPage === "string" ? rl.focusedPage : null, ...(at.view === "keyword" ? { focusedKeyword: typeof rl.focusedKeyword === "string" ? rl.focusedKeyword : null } : {}), payload: rl.payload && typeof rl.payload === "object" ? (rl.payload as NavPayload) : null };
 }
 
 /**

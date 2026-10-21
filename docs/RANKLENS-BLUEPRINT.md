@@ -860,33 +860,38 @@ each check cost. It is also where you run a one-off check of any keyword.
 
 ## Local (`local`)
 
-**What it's for.** Two views of local search: **Demand** (which cities want which services, and how well the client ranks there,
-from Search Console) and **Map grid** (where the shop shows on Google Maps, point by point around it).
+**What it's for.** The client's Google Business Profile and Maps on one screen (2026-10-21; it was "demand and map"): **Profile**
+(its own profile, where it ranks on Google Maps, the category Google shows it under, its profile changes and reviews) and **Map
+grid** (where the shop shows on Google Maps, point by point around it). The page title stays **Local**, the subtitle is "Your Google
+Business Profile and Maps". The old **Demand** tab (which cities search for which services) moved to Search Console keywords →
+**By city**; an old address `?screen=local&tab=demand`, a saved step and every link to it open the new tab
+(`src/lib/navHistory.ts` `movedTab`, and `setView`).
 
 **Where the data comes from.**
-- Demand: Search Console searches that name a place or say "near me", matched to the client's places and services. **Free.**
+- Profile: reads only, nothing is bought from this tab. The profile numbers are the newest Google Maps check (free), or the daily
+  profile snapshot when GBP tracking is on; categories and hours are the ones saved on the Client page; the Maps ranks are the stored
+  map checks (and the "More businesses" checks when that switch is on); the category Google shows is read from those same checks;
+  changes and reviews come from GBP tracking (paid, per client, off until it is switched on on Competitors → Business profiles).
 - Map grid: one Google Maps check from every point of a grid around the confirmed shop pin, DataForSEO. **Paid** per scan.
 
 **On the page.**
 
-*Tabs: **Demand** and **Map grid**.*
+*Tabs: **Profile** and **Map grid**.*
 
-*Demand tab*
-- No data yet: **Import data** (goes to Imports).
-- **Retry** if the list of places couldn't load.
-- Two lists (2026-10-19), each its own table sorted by what to do next:
-  - **Your target cities**: the client's place list (Client → Local places, else its city list) and every city the website has its
-    own page for (a globe chip), plus "Implicit local" ("near me"). Chips of the target cities, **Edit the list**, and the target
-    cities with no searches yet. LinkMap plans pages and links for these only (MCP `local_grid` / `keywords_by_city`: `target` on
-    every row, `targetCities`, `targetOnly: true`).
-  - **Possible new targets**: cities people search for the client's services that are not on the list and have no page: candidates
-    for a new location page or a new website. **Add to your targets** buttons ("+ Marietta, GA · 62 impressions") move a city up.
-- Each table: **Place**, **Service**, **Impr.** (with up/down arrow), **Position**,
-  **Queries**, **Page** ("our page ranks", "wrong page ranks", "no page yet"), **Flags** (Demand no page, Page no demand, Wrong
-  page, Cannibalised, Close to page 1), **Score**.
-- Click a row for the cell's detail: its flags, the page that should win against the page Google shows, sample searches with
-  **Open in Keywords**, how the score is worked out, and **Record as an issue** and **Add to Work Plan** (both free; each shows
-  "already recorded" once done).
+*Profile tab*
+- **Your profile**: Rating, Reviews, Photos, Claimed (with the source and day under the first: "Google Maps check of …" or "Daily
+  profile snapshot of …"), then **Categories** (the primary one marked, then the additional ones; the saved ones from the Client page,
+  else what Google showed) and **Hours** (saved on the Client page, as runs of days: "Mon–Fri 8:00 AM–5:00 PM"). **Edit on Client**
+  opens the Client page. RankLens never changes a profile.
+- **Where you rank on Google Maps**: one row per tracked keyword with its **Google Maps** rank on a computer and on a phone (read 100
+  deep, with the move since the check before) and its **More businesses** rank when that check is on; click a keyword for its page.
+  **Tracking setup** opens SERP Tracker → Tracking setup (where map checks are switched on and priced).
+- **What Google shows** and **Shown as, by search**: the category Google shows the client under on each search, with the categories
+  rivals show that the client doesn't list (the same read as Competitors → Business profiles → Shown as).
+- **Profile changes** and **Reviews** (GBP tracking on): the dated changes found between daily snapshots (a category added, hours,
+  rating drop, a burst of reviews), and the review pace (30 and 90 days), reply rate, reviews waiting for a reply and the newest
+  ones without a reply. With tracking off, one note says so and **Open Business profiles** goes to the switch and its monthly cost.
+- Competitors' Business profiles and how the client compares stay on **Competitors → Business profiles** (a link under the tab).
 
 *Map grid tab*
 - Needs the shop's pin confirmed (**Open Client → Location**) and at least one tracked keyword.
@@ -935,22 +940,22 @@ from Search Console) and **Map grid** (where the shop shows on Google Maps, poin
   the schedule, "last scanned" or the baseline. The same client + keyword + date + source replaces itself; nothing is deleted.
 
 **How to use it.**
-1. On **Demand**, start at the top of the table: high score means real searches and a gap you can close.
-2. Open a cell; if the flag is real, **Record as an issue** or **Add to Work Plan**.
-3. Add any good place from **Outside your curated service area** to the list.
-4. On **Map grid**, confirm the shop pin first, pick a money keyword, run **Scan now** at 7 × 7 and agree the price.
-5. Put the 2–3 most important keywords on a schedule (every 2 weeks or monthly is often enough), and use **Compare with** to show
+1. On **Profile**, check the numbers, the categories and the hours against the Client page; look at where the shop ranks on Google
+   Maps and which category Google shows it under for each search.
+2. Switch GBP tracking on (Competitors → Business profiles, cost shown first) to see profile changes and reviews here.
+3. On **Map grid**, confirm the shop pin first, pick a money keyword, run **Scan now** at 7 × 7 and agree the price.
+4. Put the 2–3 most important keywords on a schedule (every 2 weeks or monthly is often enough), and use **Compare with** to show
    movement.
 
 **For Claude (MCP).**
 
 | Task | Tool(s) | Read/Write |
 |---|---|---|
-| Demand table (place × service cells, flags, score) | `local_grid`, `keywords_by_city` | Read |
-| Add a place to the client's place list | `update_project` (`localPlaces`, replaces the list) | Write |
-| Record a cell as an issue | `create_issue` | Write |
-| Add a cell to the Work Plan | `create_work_item` | Write |
-| Open the cell's searches | `search_keywords`, `opportunities` | Read |
+| The profile next to its competitors', and what to fix | `gbp_compare` | Read |
+| Profile changes, reviews | `gbp_changes`, `gbp_reviews` | Read |
+| Where the shop ranks on Google Maps / in "More businesses" per keyword | `list_tracked_keywords` (`mapsPosition`), `local_finder_ranks` | Read |
+| The category Google shows per search | `category_by_search` | Read |
+| Demand by city (now Search Console keywords → By city) | `local_grid`, `keywords_by_city` | Read |
 | Confirm or see the shop pin | `set_home_point` | Write |
 | Scan now | `grid_scan` | Write (paid, confirm) |
 | Bring in a scan made in another tool (BrightLocal): dry run, then `confirm: true` | `import_grid_scan` | Write (free) |
@@ -962,7 +967,7 @@ from Search Console) and **Map grid** (where the shop shows on Google Maps, poin
 **Not in the MCP yet.** None found.
 
 **Related pages.** SERP Tracker (tracked keywords, map pack checks), Competitors (business profiles), Client → Location (shop
-pin), Search Console keywords.
+pin, categories and hours), Search Console keywords → By city (the old Demand tab).
 
 ## Competitors (`competitors`)
 
@@ -1220,9 +1225,37 @@ is where you find quick wins, weak click rates and keywords that are slipping.
 
 **On the page.**
 
-*Header*
+*Tabs: **Keywords** (the list below) and **By city** (2026-10-21; it was Local's Demand tab).*
+
+*By city tab*
+- Which cities search for which of the client's services, from Search Console: a place × service table, **free**. The data is the one
+  read (`useLocalGrid`) that Local's Demand tab used; nothing about it changed, only where it lives.
+- No data yet: **Import data**. **Retry** if the list of places couldn't load.
+- **Your target cities**: the client's place list (Client → Local grid places, else its city list) and every city the website has its
+  own page for (a globe chip), plus "Implicit local" ("near me"). Chips of the target cities, **Edit the list**, and the target
+  cities with no searches yet. LinkMap plans pages and links for these only (MCP `local_grid` / `keywords_by_city`: `target` on
+  every row, `targetCities`, `targetOnly: true`).
+- **Possible new targets**: cities people search for the client's services that are not on the list and have no page.
+  **Add to your targets** buttons ("+ Marietta, GA · 62 impressions") move a city up.
+- Each table: **Place**, **Service**, **Impressions** (with an up/down arrow), **Position**, **Queries** (hidden by default),
+  **Page** ("our page ranks", "wrong page ranks", "no page yet"), **Flags** (Demand no page, Page no demand, Wrong page,
+  Cannibalised, Close to page 1), **Score**. Click a row for the cell's detail: its flags, the page that should win against the page
+  Google shows, sample searches with **Open in Keywords** (opens the Keywords tab searching those), how the score is worked out, and
+  **Record as an issue** and **Add to Work Plan**.
+
+*Header (Keywords tab)*
 - **This snapshot / All snapshots** switch. All snapshots joins every stored day (connected client) or every imported
   snapshot into one list with the newest numbers. It is greyed out for an unconnected client with fewer than two snapshots.
+
+*Difficulty* (2026-10-21)
+- A **Difficulty** column: the keyword's difficulty 0–100 with its word (0–29 **easy**, 30–59 **medium**, 60–100 **hard**); the
+  source and the day it was read are in its title. Empty ("—") until read. Sortable and exported.
+- **Get difficulty** (above the table): reads difficulty for the keywords in the list (the first 1,000 of it). The owner picks the
+  source: **DataForSEO** (Labs `bulk_keyword_difficulty`, the default) or **Ahrefs** (`keywords-explorer/overview`). **Paid:** the price
+  is on the button ("about $0.132 on DataForSEO (1 request)" for 1,000 keywords: $0.012 a request + $0.00012 a keyword; Ahrefs about 11
+  API units a keyword, at least 50 a request), a second click confirms, and it goes through the server's daily spend ceiling and the
+  spend ledger (feature "Keyword difficulty"). A number read in the last 30 days is reused: only keywords with none, a stale one or one
+  from the other source are bought; if all are fresh the button reads **Read again** (priced). Nothing runs on a schedule.
 
 *Table toolbar*
 - **Preset chips**: **Quick wins** (position about 4–15 with the most upside), **Low CTR** (page 1, clicking well below the
@@ -1234,7 +1267,7 @@ is where you find quick wins, weak click rates and keywords that are slipping.
 - **Export**: downloads the rows on screen as CSV.
 
 *Table*
-- Columns: Query, Clicks, Impressions, CTR, Position, Opportunity (extra clicks a month), CTR gap, and the optional ones above.
+- Columns: Query, Clicks, Impressions, CTR, Position, Opportunity (extra clicks a month), CTR gap, Difficulty, and the optional ones above.
 - **Add to Game Plan** button on each row (shows "In Game Plan" once added): puts the keyword on the Game Plan with its target
   position.
 - Click a row to open the **keyword detail** drawer (**Open the keyword page** inside it, and **Keyword page** beside each keyword, show everything about it on one screen).
@@ -1274,6 +1307,8 @@ is where you find quick wins, weak click rates and keywords that are slipping.
 | Which data is stored | `list_snapshots`, `gsc_status` | Read |
 | Add to Game Plan | `create_game_plan_item` (kind: keyword) | Write |
 | Log a change | `add_annotation` | Write |
+| Difficulty per keyword (what is stored; `pull: true` is a dry run with the price, `confirm: true` reads and spends) | `keyword_difficulty` | Read; Write (paid, confirm) |
+| By city: demand per place and service | `local_grid`, `keywords_by_city` | Read |
 
 **Not in the MCP yet.**
 - Tags on a keyword (add or remove).
@@ -1908,6 +1943,9 @@ from Backlinks → Sources. Set a target, track the status, export it.
   - **Trash icon** (Remove from plan) takes the source off the plan. Nothing is deleted; queueing it again brings it back.
   - **Export for VA** downloads the link-building list as a CSV named after the client (source, domain, category, status, "tool
     sees a link", go-here URL, notes).
+- **Difficulty** (2026-10-21): the keyword items have a **Difficulty** column (0–100 with easy / medium / hard) and the same **Get
+  difficulty** button as Search Console keywords (DataForSEO or Ahrefs, the price on the button, a second click, the daily spend
+  ceiling, 30-day reuse, never scheduled). Page items have none.
 - Keyword and page items (sorted: open first, then priority)
   - Badges for type and priority, and a violet badge when Claude made or last changed it. Click the keyword or page to open its
     detail drawer.
@@ -1929,6 +1967,7 @@ from Backlinks → Sources. Set a target, track the status, export it.
 | Task | Tool(s) | Read/Write |
 |---|---|---|
 | See the Game Plan items | `game_plan` (archived ones with `includeArchived`) | Read |
+| Difficulty of the plan's keywords (read, or price and read) | `keyword_difficulty` | Read; Write (paid, confirm) |
 | Add a keyword or page | `create_game_plan_item` | Write |
 | Change status, priority, target page/position, notes | `update_game_plan_item` | Write |
 | Remove an item (or bring it back) | `update_game_plan_item` with `archive: true` / `false` | Write |
@@ -2952,7 +2991,7 @@ board, the competitor lists and the note layer. One read per part; the parts loa
 **On the page, top to bottom.**
 - **Header.** The keyword, its service, where it is checked from, the **Money** and **Tracked** buttons (the same as Client → Services), the target page, and a
   one-line summary: "Google #4 on computer, #11 on phone · Maps #3 · Search Console 34.7 · 120 impressions in the last 28 days · named by 2 of 4 AI tools". A part
-  with nothing stored says so in its own words ("not checked on phone"), never a number.
+  with nothing stored says so in its own words ("not checked on phone"), never a number. When its difficulty has been read, **Difficulty 52 · medium** (0–100) shows beside the target page; this page never buys it (Search Console keywords or the Game Plan does).
 - **Position over time.** One chart: Search Console's daily average, Google on a computer and on a phone, the Google Maps position (squares; hide it to read the
   others closer, it counts to 100) and the notes (a dashed line and a dot per note day; click one for What changed after). It follows the report period picker.
 - **Search Console.** Clicks, impressions, CTR and average position for the period and the period before, and the pages that show for it (a click opens the page).
@@ -3021,7 +3060,7 @@ out, Save refused, Backup unavailable, or New version.
 ### Command bar (Cmd-K or Ctrl-K, or the search box in the top bar)
 **What it's for.** Jump to any screen, keyword or page.
 
-**On the page.** One search box with four groups: **Go to** (every screen), **Keywords** (Search Console's), **Tracked keywords** (tracked ones Search Console has no row for yet) and **Pages**. A keyword opens the Keyword page; a page opens its drawer.
+**On the page.** One search box with four groups: **Go to** (every screen, and **Search Console keywords → By city**, the old Local → Demand), **Keywords** (Search Console's), **Tracked keywords** (tracked ones Search Console has no row for yet) and **Pages**. A keyword opens the Keyword page; a page opens its drawer.
 
 **For Claude (MCP).**
 | Task | Tool(s) | Read/Write |

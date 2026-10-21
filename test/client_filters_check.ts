@@ -15,7 +15,7 @@ ok("a client's page address, domain and link searches are kept per client; tabs 
 
 // The guard: every saved filter key a screen writes is either per client, or on the list of preferences below. A new key that holds
 // a client's own text must be added to PER_CLIENT_FILTERS, or here once it is checked to hold preferences only.
-const PREFERENCES = new Set(["backlinks", "backlinksAnchors", "cannibalisation", "marketplace"]);
+const PREFERENCES = new Set(["backlinks", "backlinksAnchors", "cannibalisation", "marketplace", "difficulty"]); // difficulty: the owner's pick of source (DataForSEO or Ahrefs), no client text
 const files = fs.readdirSync("src", { recursive: true }).map(String).filter((f) => /\.(tsx?|mjs)$/.test(f)).map((f) => `src/${f}`);
 const keys = new Set<string>();
 for (const f of files) {

@@ -16,6 +16,8 @@ import { useDetail } from "@/store/detail";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
 import { DataTable, type ColumnMetaRL } from "@/components/DataTable";
+import { DifficultyCell, DifficultyControl, difficultyColumn } from "@/components/DifficultyControl";
+import { useDifficulty, keyOf } from "@/lib/difficulty/client";
 import { ScrollView } from "@/components/ViewContainer";
 import { Button } from "@/components/ui/button";
 import { Field, Select } from "@/components/ui/field";
@@ -240,6 +242,8 @@ export function GamePlan() {
     );
   }
 
+  const difficulty = useDifficulty(projectId);
+  const keywordItems = React.useMemo(() => allItems.filter((i) => i.kind === "keyword").map((i) => i.value), [allItems]);
   const columns = React.useMemo<ColumnDef<GamePlanItem, unknown>[]>(
     () => [
       {
@@ -274,8 +278,9 @@ export function GamePlan() {
         cell: ({ row }) => <TargetCell item={row.original} />,
         meta: { label: "Target (position and page)" } satisfies ColumnMetaRL,
       },
+      difficultyColumn<GamePlanItem>((i) => (i.kind === "keyword" ? i.value : ""), difficulty.map),
     ],
-    [noteOf],
+    [noteOf, difficulty.map],
   );
 
   const editing = editId ? allItems.find((i) => i.id === editId) ?? null : null;
@@ -353,6 +358,7 @@ export function GamePlan() {
 
           {allItems.length > 0 && (
             <Section title="Keywords and pages">
+              {keywordItems.length > 0 && <DifficultyControl projectId={projectId} keywords={keywordItems} available={difficulty.available} onDone={difficulty.reload} />}
               {wide ? (
                 <div className="space-y-2">
                   <TableFrame rows={sorted.length} density="twoLine">
@@ -379,6 +385,7 @@ export function GamePlan() {
                     { label: "Priority", value: <PriorityMenu item={i} /> },
                     { label: "Status", value: <StatusSwitch item={i} /> },
                     { label: "Target", value: <TargetCell item={i} /> },
+                    ...(i.kind === "keyword" ? [{ label: "Difficulty", value: <DifficultyCell stored={difficulty.map.get(keyOf(i.value))} /> }] : []),
                   ]}
                   onOpen={(i) => setEditId(i.id)}
                   openLabel="Edit target and notes"

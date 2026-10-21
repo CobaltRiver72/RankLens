@@ -17,6 +17,7 @@ their first real request runs the first time you switch them on, and costs cents
 | Business profiles (GBP) tracking | Competitors → Business profiles → GBP tracking | ~$0.40 for 6 businesses; up to 25 businesses (~$1.5) once map competitors are chosen: the switch shows the count and cost, and a second click agrees it | No |
 | All shops nearby (monthly) | Competitors → All shops nearby | ~$0.05 | No |
 | Keyword volumes + $ worth (monthly) | Rank Tracker → volumes | ~$0.06 per city | No |
+| Keyword difficulty (a button, never scheduled) | Search Console keywords or Game Plan → "Get difficulty" (DataForSEO or Ahrefs; the price is on the button) | DataForSEO $0.012 a request of up to 1,000 keywords + $0.00012 a keyword (about $0.13 for 1,000); Ahrefs about 11 API units a keyword, at least 50 a request. A number is reused for 30 days. | No |
 | More businesses rank | Rank Tracker → Local Finder | ~$0.30–0.60 | No |
 | SERP screenshots | SERP detail (one) or the monthly set | $0.004 each | No |
 | AI visibility "Core" (ChatGPT, Gemini, AI Overviews, AI Mode, Copilot; weekly) | AI Visibility → Settings | ~$1.30 | No |

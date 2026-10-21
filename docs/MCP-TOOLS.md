@@ -561,6 +561,20 @@ The per-client "Keyword volumes" switch (OFF for every client until the user tur
 | `confirm` | boolean |  | Must be true to switch on. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
+### `keyword_difficulty`
+
+Keyword difficulty, 0–100 (0–29 easy, 30–59 medium, 60–100 hard): how hard it is to reach Google's top 10 for the keyword. READS what RankLens has stored per keyword: the number, its word, the source (DataForSEO Labs or Ahrefs) and the day it was read. A stored number is reused for 30 days. Pass `keywords` to read some; by default it reads the client's Game Plan keywords and tracked keywords. With `pull: true` it is a DRY RUN: it says how many keywords are due (none stored, older than 30 days, another source, or all with `force`), the price (DataForSEO: $0.012 a request of up to 1,000 keywords + $0.00012 a keyword; Ahrefs: about 11 API units a keyword, at least 50 a request) and what would be reused, and writes nothing. It reads and SPENDS only with `pull: true` AND `confirm: true`, through the server's daily spend ceiling and the spend ledger; say the price to the user first. The owner picks the source (`source`, default dataforseo). Nothing runs on a schedule. The same numbers are the Difficulty column on Search Console keywords and the Game Plan.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `keywords` | string[] |  | The keywords to read or price. Default: the client's Game Plan keywords and active tracked keywords. |
+| `source` | `dataforseo` \| `ahrefs` |  | Where a pull reads from: dataforseo (default, DataForSEO Labs bulk_keyword_difficulty) or ahrefs (keywords-explorer/overview). |
+| `pull` | boolean |  | Read new numbers. A dry run (the plan and the price) unless confirm is true. |
+| `force` | boolean |  | With pull: read again even the numbers read in the last 30 days. |
+| `confirm` | boolean |  | Must be true, with pull, to spend. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
 ### `set_local_finder`
 
 The per-client "Local Finder rank" switch (OFF for every client until the user turns it on): where the shop stands in Google's "More places" list, per keyword. By default (cadence "same") on the same schedule as the client's Google checks, so that must be on; with a cadence of its own (daily / weekly / biweekly / monthly) it runs that often whether the Google checks are on or not. $0.0006 per 10 results on the standard queue: 20 results = $0.0012 a check. Switching on, or a change that costs more, SPENDS: without confirm: true it only returns the cost over 30 days. Off, or a change that costs less, needs no confirm. Agree it with the user first.

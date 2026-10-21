@@ -7,7 +7,7 @@ import { purgeServerData, type PurgeReport } from "@/lib/projectPurge";
 import { deleteProjectData, trashProject as trashProjectData, restoreProject as restoreProjectData } from "@/lib/projects";
 import { PER_CLIENT_FILTERS, clientFilterKey } from "./clientFilters";
 import { isRangeId, resolveRange } from "@/lib/gsc/live";
-import { afterChange, entryKey, entryOf, replayable, stepOnLoad, urlFor, type NavEntry } from "@/lib/navHistory";
+import { afterChange, entryKey, entryOf, movedTab, replayable, stepOnLoad, urlFor, type NavEntry } from "@/lib/navHistory";
 
 export type ViewKey =
   | "today"
@@ -399,7 +399,11 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       .catch(() => {});
   }, []);
 
-  const setView = React.useCallback((next: ViewKey, payload?: NavPayload): boolean => {
+  const setView = React.useCallback((asked: ViewKey, askedPayload?: NavPayload): boolean => {
+    // A link to a tab that moved to another screen (Local's Demand → Search Console keywords' By city) lands on its new place.
+    const moved = movedTab(asked, askedPayload?.tab);
+    const next = moved.view;
+    const payload = moved.view === asked ? askedPayload : { ...askedPayload, tab: moved.tab ?? undefined };
     if (navGuardRef.current && navGuardRef.current() === false) return false;
     navRef.current = payload ?? null;
     stepPayload.current = replayable(payload);

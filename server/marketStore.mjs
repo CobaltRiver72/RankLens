@@ -262,6 +262,16 @@ CREATE TABLE IF NOT EXISTS kw_volume (
   fetched_at INTEGER NOT NULL,
   PRIMARY KEY (client, keyword)
 );
+-- Keyword difficulty (server/keywordDifficulty.mjs): the newest number per client and keyword, with its source and the day it was read.
+CREATE TABLE IF NOT EXISTS kw_difficulty (
+  client TEXT NOT NULL,
+  keyword TEXT NOT NULL,
+  source TEXT NOT NULL,
+  difficulty INTEGER,
+  location TEXT NOT NULL DEFAULT '',
+  read_at INTEGER NOT NULL,
+  PRIMARY KEY (client, keyword)
+);
 -- Screenshots of a Google results page (phase R, $0.004 each): the image itself is in the file store (R2, by sha256);
 -- this row says whose search it shows. One per check.
 CREATE TABLE IF NOT EXISTS serp_shot (
