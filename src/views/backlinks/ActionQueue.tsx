@@ -113,7 +113,13 @@ function LinkCell({ item }: { item: QueueItem }) {
       )}
       {target && (
         <div className="truncate text-xs text-muted-foreground" title={target}>
-          → {target}
+          {action.kind === "reclaim" ? "Dead page: " : "→ "}
+          {target}
+        </div>
+      )}
+      {action.kind === "reclaim" && (
+        <div className="truncate text-xs text-muted-foreground" title={action.redirectTo ?? "No close live page found: pick one to redirect it to"}>
+          {action.redirectTo ? `Redirect it to ${action.redirectTo}` : "No close live page found: pick one to redirect it to"}
         </div>
       )}
     </div>
@@ -178,6 +184,14 @@ function StatusCell({ action }: { action: LinkAction }) {
  * because disavowing is a judgement about ONE link.
  */
 function KindCell({ action }: { action: LinkAction }) {
+  // A broken link to reclaim is not a force-index or a disavow candidate, and this select could only turn it into one: it is shown as a label.
+  if (action.kind === "reclaim") {
+    return (
+      <Chip variant="info" title="A link to a page that now answers 404 or 410. Redirect the dead page to a live one to win the link back.">
+        Reclaim
+      </Chip>
+    );
+  }
   return (
     <Select
       size="sm"
@@ -433,7 +447,7 @@ export function ActionQueue({ projectId: projectIdProp }: { projectId?: string }
       },
       {
         id: "kind",
-        accessorFn: (i) => (i.action.kind === "disavow-review" ? "Disavow review" : "Force index"),
+        accessorFn: (i) => (i.action.kind === "reclaim" ? "Reclaim" : i.action.kind === "disavow-review" ? "Disavow review" : "Force index"),
         header: "What to do",
         size: COL_W.status,
         meta: { label: "What to do" } satisfies ColumnMetaRL,
@@ -573,7 +587,9 @@ export function ActionQueue({ projectId: projectIdProp }: { projectId?: string }
               size="sm"
               title="Mark every selected link for disavow review: only marked links go into disavow.txt"
               onClick={() => {
-                void bulkSetKind(selectedIds, "disavow-review");
+                // A broken link to reclaim is never marked for disavow: it is a link to win back.
+                const reclaim = new Set(items.filter((it) => it.action.kind === "reclaim").map((it) => it.action.id));
+                void bulkSetKind(selectedIds.filter((id) => !reclaim.has(id)), "disavow-review");
                 setSelected(new Set());
               }}
             >

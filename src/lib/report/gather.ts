@@ -46,6 +46,8 @@ export async function gatherReport(o: {
   ai?: ReportInput["ai"];
   /** Rankings (start of the month against the end) and notable changes in Google's results, from the market store (server/reportData.mjs). */
   rankings?: ReportInput["rankings"];
+  /** The client's Domain Rating and traffic against its competitors (src/lib/report/authority.ts buildAuthorityPart), from the research store. Left out: no section. */
+  authority?: ReportInput["authority"];
   market?: ReportInput["market"];
   /** Visits and leads from Google for the month and the month before (server: /api/ga4/screens/snapshot). Left out for a client without Analytics. */
   analytics?: ReportInput["analytics"];
@@ -122,6 +124,7 @@ export async function gatherReport(o: {
     ...(o.workNotes ? { workNotes: o.workNotes } : {}),
     ...(o.ai ? { ai: o.ai } : {}),
     ...(o.rankings ? { rankings: o.rankings } : {}),
+    ...(o.authority ? { authority: o.authority } : {}),
     ...(o.market?.length ? { market: o.market } : {}),
     links: mine(tables.linkPlanItem),
     prReleases: mine(tables.prRelease),

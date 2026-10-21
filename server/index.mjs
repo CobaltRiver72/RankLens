@@ -216,6 +216,9 @@ const filesApi = createFilesApi({ files, sendJson: json });
 let placementApi = null;
 // The market store and the rank schedule (marketStore.mjs, rankScheduler.mjs): set up after listen().
 let marketApi = null;
+// Competitor research (researchApi.mjs): keyword gap, top pages, authority over time, broken backlinks. Up with the market store (its tables live in that database).
+let researchApi = null;
+let researchScheduler = null;
 /** "starting" until the market store and its API are up; "on" once they are; "unavailable" if they failed (the host's start-up broke it once, 2026-10-06). Shown on /healthz. */
 let marketState = "starting";
 // The LinkMap job queue's app routes (lmApi.mjs), set up with the market store.
@@ -890,6 +893,16 @@ async function handleRequestInner(req, res) {
       if (await integrationTokensApi(req, res, url)) return;
     }
 
+    // Competitor research: every read is paid, shown with its price first and confirmed (researchApi.mjs).
+    if (pathname.startsWith("/api/research/")) {
+      if (!researchApi) return json(res, 503, { ok: false, code: "research-starting" });
+      if (req.method === "POST" && pathname === "/api/research/pull") {
+        const retryS = overLimit(`${ip}:research`, 10, 60 * 1000);
+        if (retryS) return rateLimited(res, retryS);
+      }
+      if (await researchApi(req, res, url)) return;
+    }
+
     // SERP check history, competitors' positions and the rank schedule (marketApi.mjs).
     if (pathname.startsWith("/api/market/")) {
       if (!marketApi) return json(res, 503, { ok: false, code: "market-starting" });
@@ -1175,7 +1188,7 @@ async function optionalStart(name, fn) {
   }
 }
 /** What came up, for /healthz. */
-const marketUp = { linkmapRead: false, linkmapQueue: false, ai: false, evidence: false, reports: false, costs: false };
+const marketUp = { linkmapRead: false, linkmapQueue: false, ai: false, evidence: false, reports: false, costs: false, research: false };
 
 /**
  * The AI visibility tracker (aiStore.mjs, aiScheduler.mjs, aiApi.mjs): its own SQLite file, a scheduler that posts and reads runs for
@@ -1456,6 +1469,22 @@ async function startMarket() {
       const svc = createReportService({ store: opened2.store, vault: M2.createInProcessVault(vault.handle, "reports"), evidence, costs: async () => (costApi ? await costApi.portfolioSection() : null), patterns: async () => (await (await getLearnData()).playbook({ client: "all" })).patterns, /* the playbook table (docs/DATA-PLAN.md §5.5): Year in review and the CEO portfolio */ sendJson: json });
       reportsApi = svc;
       if (!/^(0|false|off|no)$/i.test((process.env.RANKLENS_REPORTS ?? "").trim())) svc.start();
+    });
+    marketUp.research = await optionalStart("competitor research", async () => {
+      const { createResearchStore } = await import("./researchStore.mjs");
+      const { createResearch } = await import("./research.mjs");
+      const { createResearchApi } = await import("./researchApi.mjs");
+      const { createResearchScheduler } = await import("./researchScheduler.mjs");
+      const M3 = await import("./placementMonitor.mjs");
+      const rv = M3.createInProcessVault(vault.handle, "research");
+      const readProject = async (id) => (((await rv.read(["project"]))?.tables.project) || []).find((p) => p.id === id && !p.trashedAt) ?? null;
+      const readTables = async (names) => (await rv.read(names))?.tables ?? {};
+      const rstore = createResearchStore(opened.store.db);
+      const research = createResearch({ store: rstore, spend: companion.spend, readProject, readTables });
+      researchScheduler = createResearchScheduler({ research, store: rstore, readProject });
+      researchApi = createResearchApi({ research, store: rstore, scheduler: researchScheduler, sendJson: json, latestChecks: async (client) => opened.store.latest(client, { items: 100 }) });
+      // The monthly authority read: only for clients whose switch is on (none until the owner turns one on).
+      if (!/^(0|false|off|no)$/i.test((process.env.RANKLENS_RESEARCH ?? "").trim())) researchScheduler.start();
     });
     void startAi(opened.store);
     let scheduler = null;

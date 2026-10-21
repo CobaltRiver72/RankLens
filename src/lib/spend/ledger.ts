@@ -64,6 +64,7 @@ export const FEATURE_NAME: Record<string, string> = {
   "gbp-read": "Business Profile read",
   "backlinks-pull": "Backlinks pull",
   "keyword-difficulty": "Keyword difficulty",
+  "competitor-research": "Competitor research",
   "shops-nearby": "Shops nearby",
   "index-check": "Index check",
   other: "Other",

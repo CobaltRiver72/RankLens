@@ -30,8 +30,9 @@ import { Redirects } from "@/views/backlinks/Redirects";
 import { PageLinks } from "@/views/backlinks/PageLinks";
 import { Sources } from "@/views/backlinks/Sources";
 import { ActionQueue } from "@/views/backlinks/ActionQueue";
+import { BrokenLinks } from "@/views/backlinks/BrokenLinks";
 
-type BacklinkTab = "overview" | "all" | "domains" | "spam" | "anchors" | "compare" | "page" | "redirects" | "sources" | "queue";
+type BacklinkTab = "overview" | "all" | "domains" | "spam" | "anchors" | "compare" | "page" | "redirects" | "sources" | "broken" | "queue";
 
 const TABS: { id: BacklinkTab; label: string }[] = [
   { id: "overview", label: "Overview" },
@@ -48,6 +49,8 @@ const TABS: { id: BacklinkTab; label: string }[] = [
   { id: "page", label: "Links to a page" },
   { id: "redirects", label: "Redirects" },
   { id: "sources", label: "Sources" },
+  // Links to pages that now answer 404 or 410, and the live page to redirect each one to (a paid read).
+  { id: "broken", label: "Broken links" },
   { id: "queue", label: "Action queue" },
 ];
 
@@ -181,6 +184,7 @@ export function Backlinks() {
               {tab === "page" && <PageLinks projectId={projectId} />}
               {tab === "redirects" && <Redirects />}
               {tab === "sources" && <Sources projectId={projectId} />}
+              {tab === "broken" && <BrokenLinks projectId={projectId} />}
               {tab === "queue" && <ActionQueue />}
             </div>
           )}
