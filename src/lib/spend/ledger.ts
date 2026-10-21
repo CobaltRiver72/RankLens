@@ -63,6 +63,7 @@ export const FEATURE_NAME: Record<string, string> = {
   screenshots: "Screenshots",
   "gbp-read": "Business Profile read",
   "backlinks-pull": "Backlinks pull",
+  "competitor-research": "Competitor research",
   "shops-nearby": "Shops nearby",
   "index-check": "Index check",
   other: "Other",
