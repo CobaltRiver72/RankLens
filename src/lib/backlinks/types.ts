@@ -67,7 +67,7 @@ export type LiveStatus = "live" | "lost" | "unknown";
 
 export type VerificationKind = "page-indexed" | "page-fetch";
 
-export type LinkActionKind = "force-index" | "outreach" | "disavow-review" | "ignore" | "citation";
+export type LinkActionKind = "force-index" | "outreach" | "disavow-review" | "ignore" | "citation" | "reclaim";
 export type LinkActionStatus = "todo" | "submitted" | "indexed" | "gave-up" | "dismissed";
 
 /** Confidence in the auto-detection of a file's format. */
@@ -489,6 +489,8 @@ export interface LinkAction {
    */
   subjectUrl?: string;
   targetUrlKey?: string;
+  /** kind "reclaim" (a link to a page that now answers 404 or 410): the live page to redirect that dead URL to (Backlinks → Broken links). Only ever a suggestion for a person. */
+  redirectTo?: string;
   bucketAtQueueTime?: LinkBucket;
   status: LinkActionStatus;
   submittedAt?: number;

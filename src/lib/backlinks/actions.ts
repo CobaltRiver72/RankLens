@@ -9,6 +9,8 @@
 // ---------------------------------------------------------------------------
 
 import { db, uid } from "@/lib/db";
+import { canonicalUrlKey, lenientUrlKey } from "@/lib/backlinks/urlKey";
+import { reclaimNote, type ReclaimRow } from "@/lib/research/broken";
 import type {
   LinkAction,
   LinkActionKind,
@@ -48,6 +50,52 @@ export async function queueLink(
     updatedAt: now,
   };
   await db.linkAction.add(action);
+}
+
+/**
+ * Queue a broken backlink as a "reclaim" item (Backlinks → Broken links): a link from another site to a page of the client that now answers 404 or 410.
+ * The item says which page links (subjectUrl), which dead URL it points at (targetUrlKey) and the live page to redirect it to (redirectTo, only a
+ * suggestion: RankLens redirects and deletes nothing, a person does that). Idempotent per linking page, like every queue item: a link already queued
+ * (for any reason) is left as it is, and one that was dismissed comes back as to do. Returns what happened.
+ */
+export async function queueReclaim(projectId: string, row: ReclaimRow): Promise<"queued" | "already" | "restored" | "skipped"> {
+  const key = canonicalUrlKey(row.urlFrom) ?? lenientUrlKey(row.urlFrom);
+  if (!key) return "skipped";
+  const existing = await db.linkAction.where("[projectId+subjectKind+subjectKey]").equals([projectId, "link", key]).first();
+  if (existing) {
+    if (existing.status !== "dismissed") return "already";
+    await db.linkAction.update(existing.id, { status: "todo", updatedAt: Date.now() });
+    return "restored";
+  }
+  const now = Date.now();
+  const action: LinkAction = {
+    id: uid(),
+    projectId,
+    kind: "reclaim",
+    subjectKind: "link",
+    subjectKey: key,
+    subjectUrl: row.urlFrom,
+    targetUrlKey: canonicalUrlKey(row.urlTo) ?? row.urlTo,
+    ...(row.suggestion ? { redirectTo: row.suggestion.url } : {}),
+    status: "todo",
+    notes: reclaimNote(row),
+    createdAt: now,
+    updatedAt: now,
+  };
+  await db.linkAction.add(action);
+  return "queued";
+}
+
+/** The same for a selection: how many were queued, restored, already there or not usable. */
+export async function queueReclaimMany(projectId: string, rows: readonly ReclaimRow[]): Promise<{ queued: number; already: number; skipped: number }> {
+  const out = { queued: 0, already: 0, skipped: 0 };
+  for (const r of rows) {
+    const res = await queueReclaim(projectId, r);
+    if (res === "queued" || res === "restored") out.queued++;
+    else if (res === "already") out.already++;
+    else out.skipped++;
+  }
+  return out;
 }
 
 /**

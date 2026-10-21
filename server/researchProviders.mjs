@@ -30,6 +30,8 @@ export const host = (raw) =>
     .replace(/^www\./, "")
     .replace(/[/?#:].*$/, "") || null;
 const today = () => new Date().toISOString().slice(0, 10);
+/** The day for a request: the caller's clock (tests, and the server's), else the real one. */
+const dayOf = (ctx) => (ctx.today ? ctx.today() : today());
 const monthOfDate = (d) => (/^\d{4}-\d{2}/.test(String(d ?? "")) ? String(d).slice(0, 7) : null);
 const isoDay = (v) => (/^\d{4}-\d{2}-\d{2}/.test(String(v ?? "")) ? String(v).slice(0, 10) : null);
 const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
@@ -125,7 +127,7 @@ export async function authorityDataforseo(ctx, { domain, from }) {
   const at = (m) => months.get(m) ?? months.set(m, { month: m }).get(m);
   let spent = 0;
   let requests = 0;
-  const nMonths = Math.max(1, Math.round((Date.now() - Date.parse(`${from}T00:00:00Z`)) / (30.4 * 86_400_000)) + 1);
+  const nMonths = Math.max(1, Math.round((Date.parse(`${dayOf(ctx)}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / (30.4 * 86_400_000)) + 1);
   const hist = await dfsPost(ctx, "/v3/dataforseo_labs/google/historical_rank_overview/live", { target: domain, location_code: US, language_code: LANG, date_from: from }, +(DFS.historicalRequest + nMonths * DFS.historicalRow).toFixed(4));
   if (hist.stopped) return { points: [], requests, stopped: hist.stopped, spent: { dataforseoUsd: 0 } };
   requests++;
@@ -138,7 +140,7 @@ export async function authorityDataforseo(ctx, { domain, from }) {
     p.orgKeywords = num(i.metrics?.organic?.count);
   }
   let stopped = null;
-  const back = await dfsPost(ctx, "/v3/backlinks/history/live", { target: domain, date_from: from, date_to: today(), rank_scale: "one_hundred" }, +(DFS.backlinksRequest + nMonths * DFS.backlinksRow).toFixed(4)).catch((e) => ({ error: e }));
+  const back = await dfsPost(ctx, "/v3/backlinks/history/live", { target: domain, date_from: from, date_to: dayOf(ctx), rank_scale: "one_hundred" }, +(DFS.backlinksRequest + nMonths * DFS.backlinksRow).toFixed(4)).catch((e) => ({ error: e }));
   if (back.error) stopped = String(back.error?.message || back.error);
   else if (back.stopped) stopped = back.stopped;
   else {
@@ -203,7 +205,7 @@ export async function gapAhrefs(ctx, { domain, rows, country = "us" }) {
   const got = await ahrefsGet(
     ctx,
     "organic-keywords",
-    { target: domain, mode: "subdomains", protocol: "both", country, date: today(), select: "keyword,best_position,best_position_url,volume,sum_traffic,cpc", where: JSON.stringify({ field: "best_position", is: ["lte", 20] }), order_by: "volume:desc", limit: rows },
+    { target: domain, mode: "subdomains", protocol: "both", country, date: dayOf(ctx), select: "keyword,best_position,best_position_url,volume,sum_traffic,cpc", where: JSON.stringify({ field: "best_position", is: ["lte", 20] }), order_by: "volume:desc", limit: rows },
     est(rows, "organic-keywords", ctx.env),
   );
   if (got.stopped) return { rows: [], total: null, requests: 0, stopped: got.stopped, spent: {} };
@@ -216,7 +218,7 @@ export async function pagesAhrefs(ctx, { domain, rows, country = "us" }) {
   const got = await ahrefsGet(
     ctx,
     "top-pages",
-    { target: domain, mode: "subdomains", protocol: "both", country, date: today(), select: "url,sum_traffic,keywords,top_keyword,top_keyword_best_position,top_keyword_volume,value", order_by: "sum_traffic:desc", limit: rows },
+    { target: domain, mode: "subdomains", protocol: "both", country, date: dayOf(ctx), select: "url,sum_traffic,keywords,top_keyword,top_keyword_best_position,top_keyword_volume,value", order_by: "sum_traffic:desc", limit: rows },
     est(rows, "top-pages", ctx.env),
   );
   if (got.stopped) return { rows: [], total: null, requests: 0, stopped: got.stopped, spent: {} };
@@ -228,7 +230,7 @@ export async function pagesAhrefs(ctx, { domain, rows, country = "us" }) {
 export async function authorityAhrefs(ctx, { domain, from }) {
   const months = new Map();
   const at = (m) => months.get(m) ?? months.set(m, { month: m }).get(m);
-  const base = { target: domain, date_from: from, date_to: today(), history_grouping: "monthly" };
+  const base = { target: domain, date_from: from, date_to: dayOf(ctx), history_grouping: "monthly" };
   const minimum = est(1, "history", ctx.env);
   let requests = 0;
   const dr = await ahrefsGet(ctx, "domain-rating-history", base, minimum);

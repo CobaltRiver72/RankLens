@@ -783,7 +783,7 @@ Star links into the client's Action Queue (what backlink_gaps lists as force-ind
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `urls` | string[] | yes | Linking pages (sourceUrl from list_backlinks). |
-| `kind` | `force-index` \| `outreach` \| `ignore` |  | Default force-index. |
+| `kind` | `force-index` \| `outreach` \| `ignore` \| `reclaim` |  | Default force-index. |
 | `notes` | string |  |  |
 | `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
@@ -796,7 +796,7 @@ Change queued links: status (todo, submitted, indexed, gave-up, or dismissed to 
 |---|---|---|---|
 | `ids` | string[] | yes | Queue item ids (from action_queue). |
 | `status` | `todo` \| `submitted` \| `indexed` \| `gave-up` \| `dismissed` |  |  |
-| `kind` | `force-index` \| `outreach` \| `ignore` |  |  |
+| `kind` | `force-index` \| `outreach` \| `ignore` \| `reclaim` |  |  |
 | `notes` | string |  |  |
 | `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
@@ -2459,7 +2459,7 @@ The Backlinks → Action Queue: links queued for force-indexing or outreach, new
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `status` | `todo` \| `submitted` \| `indexed` \| `gave-up` \| `dismissed` \| `open` |  | open = to do + submitted. Default: everything but dismissed. |
-| `kind` | `force-index` \| `outreach` \| `ignore` |  |  |
+| `kind` | `force-index` \| `outreach` \| `ignore` \| `reclaim` |  |  |
 | `cursor` | string |  | Opaque cursor from a previous page's nextCursor. |
 | `pageSize` | integer |  | Rows per page (default 100, max 500). |
 
@@ -2829,6 +2829,63 @@ _No input._
 Read-only. The off-server copy of RankLens's data (the daily set in its own storage bucket): whether it is set up, the bucket and its cap, whether a run is going now, the last run and what it holds. Starting a run, verifying or restoring stay in the app.
 
 _No input._
+
+<!-- Competitor research (2026-10-21; docs/COMPETITOR-RESEARCH.md): these four are added to this generated reference by hand; `node mcp/list-tools.mjs` regenerates the whole file. -->
+
+### `keyword_gap`
+
+The keywords the client's CHOSEN competitors rank for in Google (top 20) and the client does not, or ranks 10+ places below the best of them. The competitors' keywords are the newest stored read per competitor (Ahrefs organic-keywords or DataForSEO Labs ranked_keywords / domain_intersection: US-wide, never local rank truth) and say when each was read. The client's own position is read for free: Search Console's average position over everything stored, else the latest SERP check, else what Labs said. Each keyword: volume, who ranks and where (with the page and the read's source and date), the client's position and where it came from, the service it fits, `local` ('city' naming one of the client's cities, or 'near me'), and kind (missing | far-below). Local keywords come first, then the ones most competitors share, then volume: pick keywords the way the owner does (docs/memory competitor-picking: a site that ranks for one keyword and not the others is noise). Filters: competitor, service, localOnly, minVolume, all (also the keywords the client already ranks level on). Paged. Read-only. To act: the app's Plan button or create_game_plan_item adds a keyword to the Game Plan; that never tracks it (tracking is the owner's switch). `pull: { source, method?, rows?, competitors? }` reads the competitors' keywords now: it SPENDS (DataForSEO about $0.012 + $0.00012 a row per competitor; Ahrefs about 21 units a row, at least 50 a competitor) and without `confirm: true` it only returns the price and what would be read, calling and writing nothing. Say the price to the owner; Ahrefs or DataForSEO is his pick.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `competitor` | string |  | Only this competitor's keywords (a domain). |
+| `service` | string |  | Only this service, as the client names it ("Ceramic Coating"); "Other" for none. |
+| `localOnly` | boolean |  | Only keywords naming a client city or 'near me'. |
+| `minVolume` | integer |  | Only keywords searched at least this much a month. |
+| `all` | boolean |  | Include keywords the client already ranks near the competitors on. |
+| `cursor` | string |  | Opaque cursor from a previous page's nextCursor. |
+| `pageSize` | integer |  | Rows per page (default 100, max 500). |
+| `pull` | { source: `dataforseo` \| `ahrefs`, method?: `ranked` \| `intersection`, rows?: integer, competitors?: string[] } |  | Read this from the API now. Without confirm: true it only returns the price and what would be read. |
+| `confirm` | boolean |  | Must be true, together with pull, to spend. Without it a pull is only the price. |
+
+### `competitor_top_pages`
+
+Each chosen competitor's pages that bring it organic traffic, from the newest stored read (Ahrefs top-pages or DataForSEO Labs relevant_pages): the page, its estimated traffic a month, how many keywords it ranks for, its top keyword and that keyword's position and volume, and `keywordsInGap`: the stored keyword_gap keywords that rank on that very page (read keyword_gap with that competitor for the numbers). Read-only over what is stored: it says when each competitor was read and from which API, and that nothing is stored yet when it has not been. `pull: { source }` reads them now: it SPENDS (DataForSEO about $0.012 + $0.00012 a page; Ahrefs about 21 units a page, at least 50 a site) and without `confirm: true` it only returns the price, writing and calling nothing; say the price to the owner first. Traffic is an estimate, US-wide, not what the competitor's analytics would show.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `competitor` | string |  | Only this competitor (a domain). |
+| `limitPerCompetitor` | integer |  | Pages per competitor (default 20, most traffic first). |
+| `pull` | { source: `dataforseo` \| `ahrefs`, method?: `ranked` \| `intersection`, rows?: integer, competitors?: string[] } |  | Read this from the API now. Without confirm: true it only returns the price and what would be read. |
+| `confirm` | boolean |  | Must be true, together with pull, to spend. Without it a pull is only the price. |
+
+### `authority_history`
+
+The client against its chosen competitors, month by month, from what is stored: Domain Rating (Ahrefs) or DataForSEO's own rank (0-100, a different scale: the two are never mixed in one series), estimated organic traffic a month, referring domains and keywords in Google, with the change over the last 12 months for each site and the date and source of its last read. Every read is stored dated and kept, so the history grows; a site's month is read ONCE and never bought again (a second read in the same month is refused by the server and says so). Read-only over what is stored. `pull: { source }` reads this month now: it SPENDS (Ahrefs about 150 units a site: three requests of at least 50; DataForSEO about $0.15 a site for a 24-month first read, less after) and without `confirm: true` it only returns the price and which sites would be read or skipped. `switchMonthly: { on, source }` is the client's standing monthly read (OFF for every client until the owner switches it on): it reads each site once a month; turning it on SPENDS every month, so without `confirm: true` it only returns the monthly cost. Turning it off needs no confirm. Agree both with the owner first.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `months` | integer |  | Months of history to list per site (default 24, newest last). |
+| `pull` | { source: `dataforseo` \| `ahrefs` } |  | Read this month now from this API (the owner's pick). Without confirm: true: only the price. |
+| `switchMonthly` | { on: boolean, source?: `dataforseo` \| `ahrefs` } |  | Switch the monthly read on or off. On needs confirm: true (it spends every month). |
+| `confirm` | boolean |  | Must be true, together with pull, to spend. Without it a pull is only the price. |
+
+### `broken_backlinks`
+
+Links from other sites to the client's pages that now answer 404 or 410, from the newest stored read (Ahrefs broken-backlinks or DataForSEO Backlinks, filtered to broken targets): the linking page, the dead URL, its anchor, the linking site's strength (Ahrefs DR; none on DataForSEO), when it was first seen, and `suggestion`: the live page to redirect it to, chosen from the site inventory (list_site_pages) by the words in the dead URL's slug (`weak: true` means no page shares a word and the home page is offered). Read-only over what is stored. `pull: { source }` reads now: it SPENDS (DataForSEO about $0.024 + $0.000036 a row; Ahrefs about 6 units a row, at least 50) and without `confirm: true` it only returns the price. `queue: true` files the rows in Backlinks → Action queue as 'reclaim' items (to do), with the redirect page and a note; a link already queued is left alone; dryRun first. Nothing is redirected, changed or deleted: a person makes the redirect.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `minDr` | number |  | Only links from sites at least this strong (Ahrefs DR). |
+| `limit` | integer |  | Rows to list or queue (default 100, strongest first). |
+| `pull` | { source: `dataforseo` \| `ahrefs`, method?: `ranked` \| `intersection`, rows?: integer, competitors?: string[] } |  | Read this from the API now. Without confirm: true it only returns the price and what would be read. |
+| `confirm` | boolean |  | Must be true, together with pull, to spend. Without it a pull is only the price. |
+| `queue` | boolean |  | File the listed rows in the Action queue as reclaim items. Use dryRun: true first. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ## Read tools (existing, some extended)
 

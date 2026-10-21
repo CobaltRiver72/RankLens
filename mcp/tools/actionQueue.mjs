@@ -14,9 +14,9 @@ import { CLAUDE, clock, readTables, writeTables } from "../vaultWrite.mjs";
 import { CURSOR, DRY_RUN, EVIDENCE, PAGE_SIZE, PROJECT, guarded, json, paginate, projectRef, writeReport } from "../toolkit.mjs";
 
 const STATUS = z.enum(["todo", "submitted", "indexed", "gave-up", "dismissed"]);
-const KIND = z.enum(["force-index", "outreach", "ignore"]);
+const KIND = z.enum(["force-index", "outreach", "ignore", "reclaim"]);
 /** Queue kinds this MCP manages. "citation" is the citation tools'; the remaining kind is left alone entirely. */
-const MANAGED = new Set(["force-index", "outreach", "ignore"]);
+const MANAGED = new Set(["force-index", "outreach", "ignore", "reclaim"]);
 const LABEL = { todo: "to do", submitted: "submitted", indexed: "indexed", "gave-up": "gave up", dismissed: "dismissed (hidden)" };
 const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
 
@@ -29,6 +29,7 @@ const show = (a, entity) => {
     kind: a.kind,
     link: a.subjectUrl ?? entity?.displayUrl ?? a.subjectKey,
     target: a.targetUrlKey ?? entity?.targetUrlKey ?? null,
+    ...(a.redirectTo ? { redirectTo: a.redirectTo } : {}),
     domain: entity?.sourceDomainKey ?? null,
     queuedAs: a.bucketAtQueueTime ? (BUCKET_LABEL[a.bucketAtQueueTime] ?? a.bucketAtQueueTime) : null,
     now: entity ? (BUCKET_LABEL[entity.bucket] ?? entity.bucket) : "no longer in the imported data",

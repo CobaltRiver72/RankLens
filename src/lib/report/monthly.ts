@@ -25,6 +25,7 @@ import type { WorkVerdict } from "../work/results.ts";
 import { LOCAL_CSS, buildLocalSections, localHeadline, renderLocalHtml, type LocalSections, type ReportLocalInput } from "./local.ts";
 import type { AiReportPart } from "../ai/report.ts";
 import type { RankingsPart } from "./rankings.ts";
+import { renderAuthorityHtml, type AuthorityReportPart } from "./authority.ts";
 import { SIDE_LABEL, buildDidItWork, buildWorkGroups, defaultLine, type DidItWork, type WorkGroup } from "./workGroups.ts";
 import { safeLine } from "./evidence.ts";
 import { ruleBrokenBy } from "../placement/guards.ts";
@@ -110,6 +111,8 @@ export interface ReportInput {
   ai?: AiReportPart | null;
   /** Tracked keywords at the start of the month against the end, Google and the map pack (src/lib/report/rankings.ts, built by the server). */
   rankings?: RankingsPart | null;
+  /** The client's Domain Rating and estimated traffic against its competitors', from the research store (src/lib/report/authority.ts). Absent: no section. */
+  authority?: AuthorityReportPart | null;
   /** Notable changes in Google's results for the client's keywords this month. */
   market?: readonly { keyword: string; day: string; text: string }[];
 }
@@ -231,6 +234,8 @@ export interface ClientReport {
   local?: LocalSections;
   ai: AiReportPart | null;
   rankings: RankingsPart | null;
+  /** Domain Rating and estimated traffic, the client against its competitors. Absent in reports stored before it existed, and when nothing is stored. */
+  authority?: AuthorityReportPart;
   /** The month's finished work in a shop owner's groups, as the plain lines a client reads. */
   workGroups: WorkGroup[];
   didItWork: DidItWork[];
@@ -404,6 +409,8 @@ export function buildReport(i: ReportInput): ClientReport {
     if (r.googlePage1Now) head(r.reachedPage1.length ? 45 : 60, `${r.googlePage1Now} of ${r.tracked} tracked keywords are on page 1 of Google${r.comparable ? ` (${r.googlePage1Start} of ${r.comparable} at the start of the month)` : ""}.`);
     notes.push("Rankings come from the checks RankLens stored in the month: the first near the start and the last near the end. 'Not found' means not in the results read, not necessarily nowhere.");
   }
+  // --- authority: Domain Rating and estimated traffic against the competitors (only what the research store holds) ---
+  const authority = i.authority && i.authority.sites.length ? i.authority : null;
   const market = (i.market ?? []).map((m) => ({ keyword: m.keyword, day: m.day, text: safeLine(m.text, `Google's results for "${m.keyword}" changed.`) }));
 
   // --- issues ---
@@ -429,7 +436,7 @@ export function buildReport(i: ReportInput): ClientReport {
   // The biggest first (ties keep the order they were found in), at most five.
   const headline = cand.map((c, n) => ({ ...c, n })).sort((a, b) => b.s - a.s || a.n - b.n).slice(0, 5).map((c) => c.t);
   if (!headline.length) headline.push(`No traffic numbers, finished work or placements are on record for ${monthLabel(i.month)}.`);
-  return { client: i.client, month: i.month, monthLabel: monthLabel(i.month), ...(i.preparedBy ? { preparedBy: i.preparedBy } : {}), headline, search, work: { total: done.length, byArea }, links, pr, issues, ...(issuesMonth ? { issuesMonth } : {}), ai, rankings, workGroups, didItWork, market, ...(local ? { local } : {}), next: nextPlan, notes };
+  return { client: i.client, month: i.month, monthLabel: monthLabel(i.month), ...(i.preparedBy ? { preparedBy: i.preparedBy } : {}), headline, search, work: { total: done.length, byArea }, links, pr, issues, ...(issuesMonth ? { issuesMonth } : {}), ai, rankings, ...(authority ? { authority } : {}), workGroups, didItWork, market, ...(local ? { local } : {}), next: nextPlan, notes };
 }
 
 // --- HTML ----------------------------------------------------------------------------------
@@ -540,6 +547,7 @@ ${s.watch.pages.length ? `<h3>Watching</h3><p class="sub">Pages that lost clicks
 <div class="kpis">${kpi("On page 1 of Google", `${k.summary.googlePage1Now} of ${k.summary.tracked}`, k.summary.comparable ? `${k.summary.googlePage1Start} of ${k.summary.comparable} at the start` : "")}${kpi("In Google's top 3", String(k.summary.googleTop3Now), k.summary.reachedTop3.length ? `${k.summary.reachedTop3.length} newly` : "", k.summary.reachedTop3.length ? "good" : "")}${kpi("In the map pack's top 3", String(k.summary.mapTop3Now), k.summary.mapReachedTop3.length ? `${k.summary.mapReachedTop3.length} newly` : "", k.summary.mapReachedTop3.length ? "good" : "")}</div>
 <div class="table-wrap"><table><thead><tr><th>Keyword</th><th>Google, start → end</th><th>Map pack, start → end</th></tr></thead><tbody>${k.keywords.map((w) => `<tr><td>${esc(w.keyword)}${w.location ? ` <span class="sub">${esc(prettyLocation(w.location))}</span>` : ""}</td><td>${w.comparable ? `${esc(pos(w.google.start))} → ` : ""}<strong>${esc(pos(w.google.end))}</strong> ${move(w.google.start, w.google.end) ? `<span class="${moveCls(w.google.start, w.google.end)}">${esc(move(w.google.start, w.google.end))}</span>` : ""}</td><td>${w.comparable ? `${esc(pos(w.map.start))} → ` : ""}<strong>${esc(pos(w.map.end))}</strong> ${move(w.map.start, w.map.end) ? `<span class="${moveCls(w.map.start, w.map.end)}">${esc(move(w.map.start, w.map.end))}</span>` : ""}</td></tr>`).join("")}</tbody></table></div></section>`);
   }
+  if (r.authority) sections.push(renderAuthorityHtml(r.authority));
   if (r.local) sections.push(renderLocalHtml(r.local));
   if (r.workGroups.length) {
     const side = (k: WorkGroup["side"]) => {

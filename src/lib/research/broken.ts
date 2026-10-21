@@ -46,21 +46,23 @@ const STOP = new Set(["the", "and", "of", "in", "for", "to", "a", "an", "near", 
 
 const pathOf = (u: string): string => {
   try {
-    return new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(u) ? u : `https://${u.replace(/^\/+/, "")}`).pathname;
+    if (u.startsWith("/")) return new URL(u, "https://x.invalid").pathname;
+    return new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(u) ? u : `https://${u}`).pathname;
   } catch {
     return String(u).split(/[?#]/)[0];
   }
 };
 const normPath = (u: string) => pathOf(u).toLowerCase().replace(/\/+$/, "") || "/";
 
-/** The words in a URL's path: lower case, no stop words or numbers, a plural trimmed so "coatings" meets "coating". */
+/** The words in a URL's path: lower case, no stop words, no numbers. */
 export function slugWords(url: string): string[] {
   const words = normPath(url)
     .split(/[^a-z0-9]+/)
-    .filter((w) => w.length >= 2 && !/^\d+$/.test(w) && !STOP.has(w))
-    .map((w) => (w.length > 3 && w.endsWith("s") && !w.endsWith("ss") ? w.slice(0, -1) : w));
+    .filter((w) => w.length >= 2 && !/^\d+$/.test(w) && !STOP.has(w));
   return [...new Set(words)];
 }
+/** What two words are compared as: a plural is trimmed, so "coatings" meets "coating". */
+export const foldWord = (w: string) => (w.length > 3 && w.endsWith("s") && !w.endsWith("ss") ? w.slice(0, -1) : w);
 
 const KIND_BONUS: Record<string, number> = { service: 0.06, location: 0.04, home: 0, blogpost: 0, blog: 0 };
 
@@ -74,10 +76,10 @@ export function suggestRedirect(deadUrl: string, pages: readonly SitePageLite[])
     const path = normPath(p.url);
     if (path === dead) continue;
     if (path === "/" || p.kind === "home") home ??= p;
-    const words = slugWords(p.url);
-    const shared = deadWords.filter((w) => words.includes(w));
+    const words = slugWords(p.url).map(foldWord);
+    const shared = deadWords.filter((w) => words.includes(foldWord(w)));
     if (!shared.length) continue;
-    const union = new Set([...deadWords, ...words]).size;
+    const union = new Set([...deadWords.map(foldWord), ...words]).size;
     const score = shared.length / union;
     const rank = score + (p.kind ? (KIND_BONUS[p.kind] ?? 0) : 0) - path.length / 10_000;
     if (!best || rank > best.rank) best = { page: p, shared, score, rank };

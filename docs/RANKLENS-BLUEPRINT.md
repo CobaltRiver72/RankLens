@@ -408,8 +408,8 @@ as a draft on the 4th; you read it, edit the headline or lines, approve it, then
 sends a report.
 
 **Where the data comes from.**
-- Monthly report: built on the server from the Search Console store, the rank checks, the Work Log, links and press, AI visibility and
-  changes in Google's results (free to build).
+- Monthly report: built on the server from the Search Console store, the rank checks, the Work Log, links and press, AI visibility,
+  changes in Google's results and the authority history (free to build; nothing is bought for a report).
 - Since we started: the client's locked starting point (written from the start date in Client → Business) against today's numbers (free).
 - Year in review: the frozen monthly summaries (one per finished month since the start) (free).
 - All clients: every client's starting point against its newest monthly summary, built on demand and never stored (free).
@@ -430,6 +430,13 @@ sends a report.
   - Approved: **Private link** box. **Make a private link**, then **Copy**, **New link** (the old one stops working), **Turn the link
     off**. Anyone with the link can read the report without signing in.
   - The report itself shows below in a frame.
+  - **Authority and traffic** (a section of the report, after Rankings): the client's Domain Rating (Ahrefs) or DataForSEO's own rank, and
+    its estimated visits a month from Google search, now against an earlier month (a year before when stored, else the first month
+    stored, and the table says which month), with the change, and the same for each chosen competitor that has stored months. It says
+    which API the figures come from and the date of the newest read, and that they are estimates from a third-party tool, not the
+    site's own analytics. A site on another source keeps its own scale (a "DataForSEO rank" tag), never mixed into one line. It is left
+    out when nothing is stored for the client (or only for competitors), and it only shows what Competitors → Authority history has
+    stored: a report never buys a read. A site with a single stored month shows its figures and no comparison.
 - *Since we started* and *Year in review* (same layout)
   - **Prepared by (optional)**.
   - **Client list** with a chip: None (no start date, or no starting point yet), Locked (starting point written), Draft, Approved.
@@ -458,6 +465,7 @@ sends a report.
 |---|---|---|
 | Month list with each client's status and headline (and save the pages as HTML files) | `client_reports` (outDir) | Read |
 | Read one monthly report (data and printable page) | `client_report` | Read |
+| The figures behind the report's Authority and traffic section (and to read or switch on the monthly read) | `authority_history` | Read (pull and switch spend, with confirm) |
 | Build or rebuild a draft | `build_client_report` (refused once approved) | Write |
 | Build every missing draft (the 4th's pass) | `build_all_reports` | Write |
 | Edit the headline | `set_report_headline`; back to the built one: `revert_report_headline` | Write |
@@ -975,12 +983,32 @@ which date, how the client's Google Business Profile compares, and every shop ne
 - Business profiles comparison: built from the stored map checks. **Free.** Daily profile reads, reviews and posts need **GBP
   tracking** (**paid**).
 - All shops nearby: a monthly Business Listings search around the shop, DataForSEO. **Paid.**
+- Keyword gap, Top pages and Authority over time (docs/COMPETITOR-RESEARCH.md): reads of the chosen competitors from **Ahrefs** or
+  **DataForSEO** (you pick). Each read is **paid**, shows its price beside the button and asks a second click; what it finds is stored
+  on the server with its date and kept (the history grows). Reading what is stored is **free**. Your own positions in the gap come from
+  Search Console and your latest SERP checks, also free.
 
 **On the page.**
 
-*Tabs: **Competitors**, **What changed**, **Who moved when**, **Business profiles**, **All shops nearby**.*
+*Tabs: **Competitors**, **Keyword gap**, **Top pages**, **What changed**, **Who moved when**, **Business profiles**, **All shops nearby**.*
 
-*Competitors tab*
+*Competitors tab, on top: **Authority over time***
+- A chart of the client against its chosen competitors, month by month: **Rating** (Ahrefs' Domain Rating, or DataForSEO's own rank on
+  the same 0-100 scale: a site's line is drawn from one source, never a mix), **Traffic** (estimated visits a month from Google) and
+  **Linking sites** (referring domains). The client is the primary colour, the competitors grey in steps (each with its own dash and its
+  own legend entry; click a legend entry to hide a line). Hover, tap or the arrow keys read a month.
+- A table under it: each site's latest value, its change over 12 months (or since its first stored month), where it came from and the
+  newest month stored.
+- **Read these sites**: pick **Ahrefs** or **DataForSEO**; the price shows beside the button (Ahrefs: units; DataForSEO: dollars), then
+  **Yes, read these sites**. The first read goes back 24 months; later reads add only what is new. **A site's month is bought once**: a
+  site already read this month is listed as "Already read in Oct 2026, so not bought again" and the button stays off until next month
+  (a competitor shared by two clients is bought once too).
+- **Read these sites every month** (Off by default): once a month the server reads each site that has no read for the month. It shows
+  "about N units a month" or "about $X a month" first and needs **Switch on** then **Yes, switch on**; **Switch off** is immediate.
+  Nothing is read on its own before you switch it on. Reads stop at the daily spend limit.
+- Empty state until something is stored ("Nothing read yet").
+
+*Competitors tab, below it*
 - **Recommended competitors** (on top; read-only, free; MCP `recommend_competitors`):
   - A **service** switch (All services, then the client's services). For the service: the businesses that **keep showing up
     across its tracked keywords**, wherever a customer looks: Google's top 10 (latest SERP check), the 3-pack, Google Maps' top 10,
@@ -1006,6 +1034,30 @@ which date, how the client's Google Business Profile compares, and every shop ne
   positions, service chips (red where it beats the client) and **Choose** (adds it to the client's list and to every keyword it
   ranks on). "no website" rows can't be chosen. Free.
 - **Named by AI only**: businesses the AI answers name that aren't in the Google lists.
+
+*Keyword gap tab*
+- **Read keywords** (paid, price first): source **Ahrefs** or **DataForSEO**; for DataForSEO a **How** switch: **Their top keywords**
+  (one read of each competitor's keywords on Google's first two pages) or **Only what you lack** (they rank, you don't, or you are
+  beyond page 1: two smaller reads). Under the button: the price in words and each competitor with its last read date. Needs the
+  competitors to be chosen first; a note says so when none are. Volumes are for the whole country: for choosing, never local rank.
+- The result (free, from what is stored): keywords the competitors rank for that the client doesn't rank for, or ranks 10 or more
+  places below. Local ones first (the keyword names one of the client's cities, or says "near me"), then the keywords the most
+  competitors share, then searches a month. A table of **Keyword** (with its service and a city or "near me" chip), **Searches a
+  month**, **Who ranks** (the best competitor and its position, "+N more"), **You** (the position and where it came from: Search Console,
+  Latest check, or DataForSEO) and **Plan**. Cards below 1100 px. The **Best** column is in the Columns menu.
+- Filters: **All competitors**, **All services**, **Local only**, **Also keywords I rank near them on** (shows the ones you already
+  rank near them on, too).
+- **Plan** adds the keyword to the Game Plan (the same add as Search Console keywords → Plan; "Planned" once it is there). It never
+  starts tracking: you do that in Client → Services.
+- When opened from Top pages: **Keywords of /page/ on rival.com** with **Show the whole gap**.
+
+*Top pages tab*
+- **Read pages** (paid, price first): the same source picker. Each chosen competitor's pages that bring it traffic. Ahrefs gives each
+  page's top keyword directly; DataForSEO gives traffic and keyword counts, and a page's top keyword is then taken from the keywords
+  you have read for that competitor.
+- The table (free): **Page** (opens it) with the competitor under it, **Traffic a month**, **Keywords**, **Top keyword** (position and
+  searches), **In the gap** (a button with how many of that page's keywords are in the stored gap: it opens the **Keyword gap** tab on
+  just those keywords; "—" when none are stored). Filter by competitor. Cards below 1100 px.
 
 *What changed tab*
 - **Project started** date (changing or clearing it asks first: every report counts from it), **Keyword** (or all), **Show** (All
@@ -1063,11 +1115,17 @@ which date, how the client's Google Business Profile compares, and every shop ne
 3. Use **Who moved when** to show a client which day a rival jumped.
 4. On **Business profiles**, work through **What to fix**; for money keywords use **Gap by keyword**.
 5. Switch on GBP tracking or All shops nearby only when you need review pace or new shops, and agree the price.
+6. To find what rivals rank for that the client doesn't: **Keyword gap** → **Read keywords** (check the price), then **Plan** the
+  ones that fit; **Top pages** shows which of their pages bring the traffic. Read **Authority over time** once a month, or switch the
+  monthly read on, to show a client how its Domain Rating and traffic move against the rivals'.
 
 **For Claude (MCP).**
 
 | Task | Tool(s) | Read/Write |
 |---|---|---|
+| The keyword gap (stored); read the competitors' keywords (dry run, then confirm) | `keyword_gap` (`pull`, `confirm`) | Read (pull spends, with confirm) |
+| Competitors' top pages, with their keywords in the gap | `competitor_top_pages` (`pull`, `confirm`) | Read (pull spends, with confirm) |
+| Domain Rating and traffic over time; the monthly read and its switch | `authority_history` (`pull`, `switchMonthly`, `confirm`) | Read (pull and switch spend, with confirm) |
 | Organic, map and "in both" lists, your own positions | `market_competitors` | Read |
 | Service chips, filter by service, named by AI only | `competitor_map` | Read |
 | Recommended competitors per service (the ones that keep showing up), with the reasons | `recommend_competitors` | Read |
@@ -1554,6 +1612,7 @@ follow-up work.
 - Index checks (is the linking page in Google): DataForSEO or Serper, through the local companion app on this Mac. **Paid.**
 - Domain Rating: Ahrefs' free endpoint. **Free.** Site traffic: Ahrefs API. **Paid** (Ahrefs units).
 - Redirect traces: plain HTTP from the server. **Free.**
+- Broken links (links to pages that now answer 404 or 410): Ahrefs or DataForSEO. **Paid**, price first, stored and dated.
 
 **On the page.**
 
@@ -1642,6 +1701,18 @@ follow-up work.
   www hop) and **Export**.
 - **Links by property** (when the client has several domains) and **Trace other URLs** (paste URLs, **Trace these**).
 
+*Broken links tab* (docs/COMPETITOR-RESEARCH.md)
+- **Find broken links** (paid, price first): pick **Ahrefs** or **DataForSEO**; the price shows beside the button (units or dollars), then
+  **Yes, find broken links**. It reads up to 200 links from other sites to pages of this client that now answer 404 or 410, strongest
+  sites first, and stores them with the date. RankLens deletes and redirects nothing.
+- The table (free, from what is stored): **Linking page** (opens it; under it the site, its Domain Rating and the anchor), **Dead page**
+  (with a 404 or 410 chip and "N links to it"), **Redirect it to** and **Add to queue**. The redirect page is the closest live page
+  of the client's own site pages (Schema → find pages) by the words in the dead URL ("/ceramic-coating-naples-fl/" → "/ceramic-coating/",
+  "shares “ceramic”, “coating”"); when no page shares a word it offers the home page and says "Home page: no closer page". Anchor and
+  DR are also in the Columns menu. Cards below 1100 px.
+- **Add to queue** (per row) and **Add all N to Action queue** put the links in the **Action queue** as reclaim items (once each: a
+  link already queued stays as it is; the row then says "In the queue"). A note says how many were added, with **Open the Action queue**.
+
 *Sources tab*
 - Coverage line (N of M sources present, missing, must-have missing).
 - **Client industries** chips (add or remove; universal sources always apply).
@@ -1656,6 +1727,9 @@ follow-up work.
 - Status chips (All, To do, Submitted, Indexed, Gave up, Dismissed) and **Export**.
 - Each queued link: what it was when queued and what it is now ("now Confirmed!"), "Detected in GSC, mark Indexed?", a status
   dropdown, an **Index / Disavow** toggle, a note, and a remove button.
+- **Reclaim** items (from Broken links): the linking page, **Dead page: …** and **Redirect it to …** under it, a **Reclaim** label in
+  place of the Index / Disavow toggle (it can't be turned into a force-index or a disavow item), and a note saying what to redirect where.
+  **Mark for disavow** skips them. Status works as for any item: To do, Submitted (the redirect is made), Indexed, Gave up.
 - Select rows for a bulk status, **Mark for disavow** or **Remove**.
 - **Export disavow.txt**: only links marked for disavow review, never the client's own domains; it warns that this can hurt
   rankings and asks before **Download disavow.txt**.
@@ -1686,6 +1760,7 @@ own tables. "Not in the GSC export" is never written as "Google ignores it".
 | Injected spam sites | `injected_domains` (then `set_domain_flag`) | Read |
 | Domain Rating, read only (not saved) | `check_domain_dr` | Read |
 | Queue links, change status, kind or note | `queue_link_action`, `update_queue_item`, `action_queue` | Write / Read |
+| Broken links to the client's pages, with the page to redirect to; read them from an API (dry run, then confirm); queue them as reclaim items | `broken_backlinks` (`pull`, `queue`, `confirm`) | Read (pull spends, queue writes, with confirm) |
 | Import a competitor's export file | `import_competitor_backlinks` | Write |
 | Pull a competitor's links from an API | `pull_competitor_backlinks` (estimate first, then confirm) | Write (paid) |
 | Monthly competitor re-pulls | `set_competitor_pulls` | Write (paid) |

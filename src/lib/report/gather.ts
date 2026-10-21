@@ -46,6 +46,8 @@ export async function gatherReport(o: {
   ai?: ReportInput["ai"];
   /** Rankings (start of the month against the end) and notable changes in Google's results, from the market store (server/reportData.mjs). */
   rankings?: ReportInput["rankings"];
+  /** The client's Domain Rating and traffic against its competitors (src/lib/report/authority.ts buildAuthorityPart), from the research store. Left out: no section. */
+  authority?: ReportInput["authority"];
   market?: ReportInput["market"];
   /** The days the stored, synced history covers (lib/gsc/coverage.ts). Without it, no traffic numbers. */
   range?: UsableRange;
@@ -119,6 +121,7 @@ export async function gatherReport(o: {
     ...(o.workNotes ? { workNotes: o.workNotes } : {}),
     ...(o.ai ? { ai: o.ai } : {}),
     ...(o.rankings ? { rankings: o.rankings } : {}),
+    ...(o.authority ? { authority: o.authority } : {}),
     ...(o.market?.length ? { market: o.market } : {}),
     links: mine(tables.linkPlanItem),
     prReleases: mine(tables.prRelease),

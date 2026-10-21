@@ -42,6 +42,8 @@ export function createResearch(deps) {
   const envOf = () => deps.env ?? process.env;
   const today = () => new Date(now()).toISOString().slice(0, 10);
   const thisMonth = () => today().slice(0, 7);
+  /** Authority reads in flight (feature|domain|source|month): two clients sharing a competitor, or a person and the monthly pass, never both buy it. */
+  const inflight = new Set();
 
   const competitorsOf = (project) => {
     const own = projectDomain(project);
@@ -128,52 +130,66 @@ export function createResearch(deps) {
     const rows = o.rows;
     await runScope(dfsLedgerOpts(project, o), async () => {
       for (const t of readable) {
-        // The ceiling counts the estimate reserved for each request; `extra` is what Ahrefs charged beyond it.
-        let reserved = 0;
-        const ctx = {
-          fetchImpl,
-          env,
-          reserve: async (c) => {
-            const v = await spend.reserve(c);
-            if (v.ok) reserved += c.ahrefsUnits ?? 0;
-            return v;
-          },
-        };
-        const before = o.source === "ahrefs" ? await ahrefsUsage({ fetchImpl, env }) : null;
-        let got;
-        try {
-          got = await readOne(ctx, o, t, p);
-        } catch (e) {
-          const why = String(e?.message || e);
-          store.addRead({ feature: o.feature, client: project.id, domain: t.domain, source: o.source, status: "failed", note: why.slice(0, 300), trigger, period: o.feature === "authority" ? thisMonth() : null, at: now() });
-          reads.push({ domain: t.domain, ok: false, error: why });
-          stopped = why;
-          break;
-        }
-        let units = null;
-        if (o.source === "ahrefs") {
-          const after = await ahrefsUsage({ fetchImpl, env });
-          units = before != null && after != null ? Math.max(0, after - before) : null;
-          // Book what Ahrefs really charged beyond what was reserved, so the daily ceiling stays true.
-          if (units != null && units > reserved) await spend.record?.({ ahrefsUnits: units - reserved });
-          if (units != null) {
-            spentUnits += units;
-            anyUnits = true;
+        const flightKey = o.feature === "authority" ? `${t.domain}|${o.source}|${thisMonth()}` : null;
+        if (flightKey) {
+          // Checked again here: another read may have stored or started this site's month since the plan was made.
+          if (inflight.has(flightKey) || store.authorityReadFor(t.domain, o.source, thisMonth())) {
+            reads.push({ domain: t.domain, ok: false, rows: 0, skipped: "already read or being read this month" });
+            continue;
           }
+          inflight.add(flightKey);
         }
-        const usd = o.source === "dataforseo" ? got.spent?.dataforseoUsd ?? 0 : null;
-        if (usd) spentUsd += usd;
-        const stoppedHere = got.stopped ?? null;
-        const empty = got.requests === 0;
-        if (!empty) {
-          const read = store.addRead({ feature: o.feature, client: project.id, domain: t.domain, source: o.source, usd, units, request: { method: p.method, rows: rows ?? null, from: t.from ?? null }, status: "ok", note: stoppedHere, trigger, period: o.feature === "authority" ? thisMonth() : null, at: now() });
-          const full = { ...read, client: project.id, domain: t.domain, source: o.source };
-          const stored = storeRows(o.feature, full, got);
-          reads.push({ domain: t.domain, ok: true, rows: stored, readId: read.id, costUsd: usd, units, ...(stoppedHere ? { stopped: stoppedHere } : {}) });
-        } else reads.push({ domain: t.domain, ok: false, rows: 0, stopped: stoppedHere });
-        if (stoppedHere) {
-          stopped = stoppedHere;
-          break;
+        try {
+          // The ceiling counts the estimate reserved for each request; `extra` is what Ahrefs charged beyond it.
+          let reserved = 0;
+          const ctx = {
+            fetchImpl,
+            env,
+            today,
+            reserve: async (c) => {
+              const v = await spend.reserve(c);
+              if (v.ok) reserved += c.ahrefsUnits ?? 0;
+              return v;
+            },
+          };
+          const before = o.source === "ahrefs" ? await ahrefsUsage({ fetchImpl, env }) : null;
+          let got;
+          try {
+            got = await readOne(ctx, o, t, p);
+          } catch (e) {
+            const why = String(e?.message || e);
+            store.addRead({ feature: o.feature, client: project.id, domain: t.domain, source: o.source, status: "failed", note: why.slice(0, 300), trigger, period: o.feature === "authority" ? thisMonth() : null, at: now() });
+            reads.push({ domain: t.domain, ok: false, error: why });
+            stopped = why;
+            break;
+          }
+          let units = null;
+          if (o.source === "ahrefs") {
+            const after = await ahrefsUsage({ fetchImpl, env });
+            units = before != null && after != null ? Math.max(0, after - before) : null;
+            // Book what Ahrefs really charged beyond what was reserved, so the daily ceiling stays true.
+            if (units != null && units > reserved) await spend.record?.({ ahrefsUnits: units - reserved });
+            if (units != null) {
+              spentUnits += units;
+              anyUnits = true;
+            }
+          }
+          const usd = o.source === "dataforseo" ? got.spent?.dataforseoUsd ?? 0 : null;
+          if (usd) spentUsd += usd;
+          const stoppedHere = got.stopped ?? null;
+          const empty = got.requests === 0;
+          if (!empty) {
+            const read = store.addRead({ feature: o.feature, client: project.id, domain: t.domain, source: o.source, usd, units, request: { method: p.method, rows: rows ?? null, from: t.from ?? null }, status: "ok", note: stoppedHere, trigger, period: o.feature === "authority" ? thisMonth() : null, at: now() });
+            const full = { ...read, client: project.id, domain: t.domain, source: o.source };
+            const stored = storeRows(o.feature, full, got);
+            reads.push({ domain: t.domain, ok: true, rows: stored, readId: read.id, costUsd: usd, units, ...(stoppedHere ? { stopped: stoppedHere } : {}) });
+          } else reads.push({ domain: t.domain, ok: false, rows: 0, stopped: stoppedHere });
+          if (stoppedHere) {
+            stopped = stoppedHere;
+            break;
+          }
+        } finally {
+          if (flightKey) inflight.delete(flightKey);
         }
       }
     });

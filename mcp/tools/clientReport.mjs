@@ -14,6 +14,7 @@ import { authedFetch } from "../vaultSource.mjs";
 import { isoDay } from "../../src/lib/placement/results.ts";
 import { measurable } from "../../src/lib/work/results.ts";
 import { gatherReport } from "../../src/lib/report/gather.ts";
+import { buildAuthorityPart } from "../../src/lib/report/authority.ts";
 import { pickForResults } from "../../src/lib/report/workGroups.ts";
 import { readLocalInput } from "../../src/lib/report/local.ts";
 import { fileLink } from "../filesSource.mjs";
@@ -116,6 +117,15 @@ export async function reportFor(p, { month, today, preparedBy, tables, withResul
   } catch {
     /* the tracker isn't there: no AI section */
   }
+  // Domain Rating and traffic against the competitors, from the research store (what the owner's paid reads stored; nothing is bought here). No section when it holds nothing.
+  let authority = null;
+  try {
+    const res = await authedFetch(`/api/research/authority?client=${encodeURIComponent(p.id)}`);
+    const body = await res.json().catch(() => null);
+    if (res.ok && body?.ok) authority = buildAuthorityPart(body, month);
+  } catch {
+    /* no research store: no authority section */
+  }
   // The month's issues: the register's history (found, fixed, still open, set aside) and what Google did after earlier fixes (src/lib/issues/month.ts).
   const issueRows = (tables.issue || []).filter((i) => i.projectId === p.id);
   let issueEvents = [];
@@ -130,7 +140,7 @@ export async function reportFor(p, { month, today, preparedBy, tables, withResul
       }
     }
   }
-  const input = await gatherReport({ client: { id: p.id, name: p.name, domain: p.domain || undefined }, month, today, preparedBy, readers, gscNote, tables: { ...tables, issueEvents }, workNotes, range, ai, local, rankings, market: marketChanges, issueAfter });
+  const input = await gatherReport({ client: { id: p.id, name: p.name, domain: p.domain || undefined }, month, today, preparedBy, readers, gscNote, tables: { ...tables, issueEvents }, workNotes, range, ai, local, rankings, authority, market: marketChanges, issueAfter });
   return buildReport(input);
 }
 
