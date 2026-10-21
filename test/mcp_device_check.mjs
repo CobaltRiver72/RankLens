@@ -118,11 +118,26 @@ try {
   const u = await call("update_tracked_keyword", { project: P.id, keyword: "ppf naples", device: "mobile", dryRun: true });
   assert.equal(u.keyword.device, "mobile");
   await call("update_tracked_keyword", { project: P.id, keyword: "ppf naples", device: "tablet" }, { expectError: true });
-  const u2 = await call("update_tracked_keyword", { project: P.id, keyword: "tint naples", device: "both" });
+  // Both makes the keyword cost twice: a switch that spends on a schedule shows its cost first and saves only with confirm.
+  const gated = await call("update_tracked_keyword", { project: P.id, keyword: "tint naples", device: "both" });
+  assert.equal(gated.wrote, false, "both raises the cost: not without confirm");
+  assert.match(gated.summary, /confirm: true/);
+  assert.ok(gated.costOver30Days.after > gated.costOver30Days.before, "the cost before → after");
+  assert.equal((await table("trackedKeyword")).find((k) => k.query === "tint naples").device, "mobile", "nothing saved yet");
+  const dryBoth = await call("update_tracked_keyword", { project: P.id, keyword: "tint naples", device: "both", dryRun: true });
+  assert.equal(dryBoth.keyword.deviceChoice, "both", "a dry run shows the result");
+  assert.ok(dryBoth.costOver30Days.after > dryBoth.costOver30Days.before, "and its cost");
+  assert.equal((await table("trackedKeyword")).find((k) => k.query === "tint naples").device, "mobile");
+  const u2 = await call("update_tracked_keyword", { project: P.id, keyword: "tint naples", device: "both", confirm: true });
   assert.equal(u2.keyword.deviceChoice, "both");
   assert.equal(u2.keyword.device, "desktop");
   assert.equal((await table("trackedKeyword")).find((k) => k.query === "tint naples").device, "both");
-  log("  ok: desktop / mobile / both accepted, anything else refused");
+  // Back to one device, or a change that costs no more: saved at once.
+  const back = await call("update_tracked_keyword", { project: P.id, keyword: "tint naples", device: "mobile" });
+  assert.equal(back.keyword.deviceChoice, "mobile");
+  assert.ok(back.costOver30Days.after < back.costOver30Days.before, "cheaper: no confirm needed");
+  await call("update_tracked_keyword", { project: P.id, keyword: "tint naples", priority: "high" });
+  log("  ok: desktop / mobile / both accepted, anything else refused; both shows its cost first and saves only with confirm, one device saves at once");
 
   // 4. run_serp_check: a check on each device (a dry run: nothing bought), and the client's device.
   log("\n4. run_serp_check plans a check per device");
@@ -143,6 +158,20 @@ try {
   const phoneClient = (await call("run_serp_check", { project: P.id, keywords: ["ppf naples"], recheck: true, dryRun: true })).plan;
   assert.deepEqual(phoneClient.groups.map((g) => g.device), ["mobile"], "a phone client's keyword with no device of its own: a phone check (it was a computer one)");
   log("  ok: both = two checks and twice the cost, the override keeps its meaning and takes both, the client's device is used");
+  log("\n5. add_tracked_keyword both");
+  // 5. A new keyword. The client is on a phone now, so "both" is two checks where it follows one. Filed, not tracked: nothing spends.
+  const filed = await call("add_tracked_keyword", { project: P.id, keyword: "wrap naples", device: "both", track: false });
+  assert.equal(filed.keyword.deviceChoice, "both", "filed, not tracked: nothing spends");
+  const askAdd = await call("add_tracked_keyword", { project: P.id, keyword: "wrap naples 2", location: "Naples, FL", device: "both" });
+  assert.equal(askAdd.wrote, false, "tracking it on both spends twice: confirm first");
+  assert.ok(askAdd.costOver30Days.after > askAdd.costOver30Days.before);
+  assert.equal((await table("trackedKeyword")).some((k) => k.query === "wrap naples 2"), false, "nothing saved");
+  const addOne = await call("add_tracked_keyword", { project: P.id, keyword: "wrap naples 3", device: "mobile" });
+  assert.equal(addOne.tracking, true, "one device: tracked at once");
+  const addBoth = await call("add_tracked_keyword", { project: P.id, keyword: "wrap naples 2", location: "Naples, FL", device: "both", confirm: true });
+  assert.equal(addBoth.keyword.deviceChoice, "both");
+  assert.equal(addBoth.tracking, true);
+  log("  ok: a new keyword on both shows its cost and saves only with confirm; filed, or on one device, saves at once");
   log("\nMCP device checks passed.");
 } finally {
   await srv.stop();
