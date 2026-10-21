@@ -22,6 +22,8 @@ import { TableFrame } from "@/components/ui/table-frame";
 import { EmptyState } from "@/components/EmptyState";
 import { fmtDateTime } from "@/lib/ui/format";
 import { fmtInt } from "@/lib/utils";
+import { DeviceSplit } from "@/views/ga4channels/DeviceSplit";
+import { ProfileVisits } from "@/views/ga4channels/ProfileVisits";
 
 function Facts({ project, read, onClient }: { project: Project; read: Read<GbpCompareResponse & { ok: true }>; onClient: () => void }) {
   const you = read.data?.table.you ?? null;
@@ -105,6 +107,9 @@ export function Profile() {
   return (
     <div className="space-y-6">
       <Facts project={project} read={read} onClient={() => void setView("client")} />
+      {/* Google Analytics: visits and leads from the profile link, and phone vs computer (GA-3); nothing for a client without Analytics. */}
+      <ProfileVisits project={project} />
+      <DeviceSplit project={project} />
       <MapsRanks project={project} />
       <CategoryBySearch project={project} />
       <ProfileActivity project={project} you={read.data?.table.you ?? null} tracking={read.data?.tracking.on ?? false} loading={read.loading} onCompetitors={() => void setView("competitors", { tab: "profiles" })} />

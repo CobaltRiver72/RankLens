@@ -27,6 +27,7 @@ import { SearchInput } from "@/components/ui/toolbar";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { COL_W, TABLE_MEDIA } from "@/lib/ui/sizes";
 import { fmtInt } from "@/lib/utils";
+import { CityVisits } from "@/views/ga4channels/CityVisits";
 
 /** The impressions, with a small arrow when they moved since the period before (the words are in the title). */
 function Impressions({ cell }: { cell: LocalCell }) {
@@ -209,6 +210,7 @@ function TargetCities({ projectId, places, quiet }: { projectId: string | null; 
 export function ByCity() {
   const { projectId, activeSnapshotId, compareSnapshotId, setView } = useAppState();
   const report = useLocalGrid(projectId, activeSnapshotId, compareSnapshotId);
+  const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
   const [selected, setSelected] = React.useState<LocalCell | null>(null);
 
   if (!activeSnapshotId) {
@@ -294,6 +296,9 @@ export function ByCity() {
           )}
         </>
       )}
+
+      {/* Google Analytics visits by city (GA-3): nothing for a client without Analytics. */}
+      {project && <CityVisits project={project} />}
 
       <LocalCellDrawer projectId={projectId} cell={selected} onClose={() => setSelected(null)} onOpenKeywords={(search) => setView("keywords", { search, tab: "keywords" })} />
     </div>
