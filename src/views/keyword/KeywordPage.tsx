@@ -57,6 +57,9 @@ function PickKeyword({ projectId }: { projectId: string }) {
   );
 }
 
+/** A read that has not answered (or failed) is not "nothing stored": the summary says which. */
+const waiting = (r: { data: unknown; loading: boolean; error: string | null }): "loading" | "failed" | undefined => (r.data != null ? undefined : r.error ? "failed" : r.loading ? "loading" : undefined);
+
 function Page({ project, query, tracked }: { project: Project; query: string; tracked: TrackedKeyword | null }) {
   const { activeSnapshotId } = useAppState();
   const snapshots = useProjectSnapshots(project.id);
@@ -78,9 +81,10 @@ function Page({ project, query, tracked }: { project: Project; query: string; tr
       maps: m?.read ? { position: m.read.position, depth: m.read.depth } : null,
       searchConsole: sc.cur ? { position: sc.cur.position, impressions: sc.cur.impressions, periodLabel: period?.label ?? "in this period" } : null,
       ai: row && !row.brand && row.named.of ? { named: row.named.hits, of: row.named.of } : null,
+      pending: { google: waiting(reads.checks), maps: waiting(reads.maps), ai: waiting(reads.ai) },
     };
     return summaryParts(input);
-  }, [project, query, tracked, reads.checks.data, reads.maps.data, reads.ai.data, sc.cur, period]);
+  }, [project, query, tracked, reads.checks.data, reads.maps.data, reads.ai.data, reads.checks.loading, reads.maps.loading, reads.ai.loading, reads.checks.error, reads.maps.error, reads.ai.error, sc.cur, period]);
 
   return (
     <ScrollView>
