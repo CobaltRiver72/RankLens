@@ -1,6 +1,6 @@
 // The screens' Analytics logic, without a browser: the Pages columns (joined to Search Console pages by the shared key, absent for a client
 // without Analytics), the period a screen asks for, the words and notes, and the "Clicks but no leads" issue (one per page, never twice).
-// Run: TSX_TSCONFIG_PATH=./tsconfig.app.json node_modules/.bin/tsx test/ga4_screens_check.mjs
+// Run: TSX_TSCONFIG_PATH=./tsconfig.app.json node_modules/.bin/tsx test/ga4_screens_check.ts
 import assert from "node:assert/strict";
 import { renderToStaticMarkup } from "react-dom/server";
 import React from "react";

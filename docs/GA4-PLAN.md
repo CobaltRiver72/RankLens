@@ -219,7 +219,7 @@ New file per session, names fixed now so they don't clash:
   server), `mcp_ga4_check.mjs` (tools, dry runs, refusals: connect without yes is a dry run only), `ga4_alerts_check.mjs`,
   `ga4_backup_check.mjs` (in the local and offsite sets).
 - GA-2: `ga4_funnel_check.mjs`, `ga4_report_check.mjs` (baseline and monthly summary carry GA4 when connected, unchanged when not;
-  an old frozen baseline still reads), `ga4_screens_check.mjs` (headless: Pages, Today, drawer with and without GA4; no sideways
+  an old frozen baseline still reads), `ga4_screens_check.ts` (headless: Pages, Today, drawer with and without GA4; no sideways
   scroll at 1280/800/390), `mcp_ga4_funnel_check.mjs`.
 - GA-3: `ga4_profile_check.mjs` (UTM detection incl. untagged links), `ga4_ai_visits_check.mjs`, `ga4_link_visitors_check.mjs`
   (referral host ↔ backlink domain key match), `ga4_health_check.mjs`, `mcp_ga4_channels_check.mjs`.
