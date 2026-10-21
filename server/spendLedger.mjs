@@ -154,6 +154,9 @@ const makeId = () => `dc_${crypto.randomBytes(8).toString("hex")}`;
  */
 export function openSpendLedger(db, { now = Date.now, readBalance = async () => null, log = console } = {}) {
   db.exec(SCHEMA);
+  // The device a task was posted for ("desktop" / "mobile"; null when the call has none): a check bought and never stored is filed on the
+  // device it was bought for (rankScheduler recoverPaid). Rows from before this column have none.
+  if (!db.prepare("PRAGMA table_info(dfs_call)").all().some((c) => c.name === "device")) db.exec("ALTER TABLE dfs_call ADD COLUMN device TEXT");
   const prepared = new Map();
   const prep = (sql) => {
     let s = prepared.get(sql);
@@ -206,12 +209,12 @@ export function openSpendLedger(db, { now = Date.now, readBalance = async () => 
   // --- recording a call --------------------------------------------------------------------------------------------------------
   const insertRow = () =>
     prep(
-      "INSERT OR IGNORE INTO dfs_call (id, at, month, client, feature, action, endpoint, queue, task_id, what, depth, source, source_detail, expected, estimate, charged, status, run_id, over) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT OR IGNORE INTO dfs_call (id, at, month, client, feature, action, endpoint, queue, task_id, what, depth, source, source_detail, expected, estimate, charged, status, run_id, over, device) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     );
 
   function writeRow(r) {
     const over = overExpected(r.charged, r.expected, r.estimate) ? 1 : 0;
-    insertRow().run(r.id ?? makeId(), r.at, monthOf(r.at), r.client, r.feature, r.action ?? null, r.endpoint, r.queue ?? "", r.taskId ?? null, r.what ?? "", r.depth ?? null, r.source, r.sourceDetail ?? null, r.expected ?? null, r.estimate ? 1 : 0, r.charged, r.status, r.runId ?? null, over);
+    insertRow().run(r.id ?? makeId(), r.at, monthOf(r.at), r.client, r.feature, r.action ?? null, r.endpoint, r.queue ?? "", r.taskId ?? null, r.what ?? "", r.depth ?? null, r.source, r.sourceDetail ?? null, r.expected ?? null, r.estimate ? 1 : 0, r.charged, r.status, r.runId ?? null, over, r.device ?? null);
     if (r.charged > 0) lastChargeAt = Math.max(lastChargeAt, r.at);
   }
 
@@ -257,6 +260,7 @@ export function openSpendLedger(db, { now = Date.now, readBalance = async () => 
           taskId: t?.id != null ? String(t.id) : null,
           what,
           depth: num(rt?.depth) ?? num(rt?.limit) ?? num(rt?.items_list_limit),
+          device: rt?.device === "mobile" || rt?.device === "desktop" ? rt.device : null,
           expected: computed ? computed.usd : null,
           estimate: !!computed?.estimate,
           charged: round6(charged),
@@ -379,6 +383,7 @@ export function openSpendLedger(db, { now = Date.now, readBalance = async () => 
     charged: r.charged,
     status: r.status,
     runId: r.run_id ?? null,
+    device: r.device ?? null,
   });
   const runOut = (r) => {
     const run = {
@@ -530,6 +535,13 @@ export function openSpendLedger(db, { now = Date.now, readBalance = async () => 
       let runs = db.prepare(`SELECT * FROM dfs_run ${w.length ? `WHERE ${w.join(" AND ")}` : ""} ORDER BY started_at DESC LIMIT ?`).all(...a, limit).map(runOut);
       if (f.flaggedOnly) runs = runs.filter((r) => r.flags.overExpected || r.flags.dropOverCharged);
       return runs;
+    },
+    /** What open runs have bought so far (dfs_run keeps calls and charged only once a run ends): per run id, its calls, what they charged, and the last call's time. */
+    openProgress(ids) {
+      const out = new Map();
+      const q = prep("SELECT COUNT(*) AS calls, COALESCE(SUM(charged), 0) AS charged, MAX(at) AS lastAt FROM dfs_call WHERE run_id = ?");
+      for (const id of ids) out.set(id, q.get(id));
+      return out;
     },
     /** The balance readings between two moments, and the one before. */
     balances(fromMs, toMs) {

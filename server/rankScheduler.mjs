@@ -733,7 +733,7 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
    * Google checks paid for but never stored (the spend ledger has their task ids): the run was cut off while it waited (2026-10-16: a
    * restart three minutes after 71 checks were posted). Each is written down to be read, free, by the collect below, filed the way its
    * tracked keyword is checked (place, device, point). Only the last COLLECT_FOR_MS (DataForSEO keeps answers 30 days; reading is free).
-   * `paidChecks(sinceMs)` → [{ taskId, client, what, depth, at }].
+   * `paidChecks(sinceMs)` → [{ taskId, client, what, depth, at, device }].
    */
   function recoverPaid(tables) {
     if (typeof paidChecks !== "function" || typeof store.taskKnown !== "function") return 0;
@@ -753,8 +753,8 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
       if (!p || !k) continue;
       const loc = toSerpLocation(k.location);
       if (!loc) continue;
-      // The ledger row does not say which device was bought: a keyword on both is filed as the computer's (its first device).
-      const device = keywordDevices(p, k)[0];
+      // Filed on the device it was bought for (the ledger row has it); a row from before that was recorded has none: the keyword's first device.
+      const device = r.device === "mobile" || r.device === "desktop" ? r.device : keywordDevices(p, k)[0];
       const depth = Number(r.depth) || p.rankSchedule?.depth || 20;
       const c = { project: p, keyword: k.query, tracked: k, ...originOf(p, k, loc) };
       const g = { loc, device, depth };

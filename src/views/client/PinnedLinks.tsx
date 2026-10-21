@@ -32,6 +32,7 @@ import { Field, Select } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { fmtDateTime } from "@/lib/ui/format";
+import { safeHref } from "@/lib/safeHref";
 
 const ICON: Record<PinnedLinkKind, typeof Folder> = { folder: Folder, photos: Image, doc: FileText, sheet: FileSpreadsheet, video: Video, site: Globe, other: Link2 };
 const hostOf = (url: string) => {
@@ -94,7 +95,7 @@ export function PinnedLinks({ project }: { project: Project }) {
         <ul className="mt-3 divide-y rounded-lg border text-sm">
           {unpinned.map((l) => (
             <li key={l.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
-              <a href={l.url} target="_blank" rel="noreferrer" className="min-w-0 truncate hover:underline" title={l.url}>
+              <a href={safeHref(l.url)} target="_blank" rel="noreferrer" className="min-w-0 truncate hover:underline" title={l.url}>
                 {l.name}
               </a>
               <span className="text-xs text-muted-foreground">unpinned {fmtDateTime(l.archivedAt!)}</span>
@@ -128,7 +129,7 @@ function LinkPill({ link, onEdit, onUnpin }: { link: PinnedLink; onEdit: () => v
   return (
     <span className="inline-flex max-w-full items-center rounded-lg border bg-card text-sm shadow-sm">
       <a
-        href={link.url}
+        href={safeHref(link.url)}
         target="_blank"
         rel="noreferrer"
         className="inline-flex min-w-0 items-center gap-1.5 rounded-l-lg py-1.5 pl-2.5 pr-2 hover:bg-accent"

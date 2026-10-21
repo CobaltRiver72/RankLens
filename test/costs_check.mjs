@@ -254,8 +254,9 @@ assert.equal(store.getLine(once.id).voidedAt, null, "a dry run changes nothing")
 ok("corrections, stop, edit and void keep everything: the line, its history, and what each change replaced");
 
 store.recordDay("2026-10-03", { dataforseoUsd: 2, aiUsd: 0.5, ahrefsUnits: 100, semrushUnits: 0 });
-store.recordDay("2026-10-03", { dataforseoUsd: 1, aiUsd: 0.1, ahrefsUnits: 40, semrushUnits: 5 });
-assert.deepEqual(store.daily("2026-10-01", "2026-10-31"), [{ day: "2026-10-03", dataforseoUsd: 2, aiUsd: 0.5, ahrefsUnits: 100, semrushUnits: 5 }], "a day's totals only grow");
+store.recordDay("2026-10-03", { dataforseoUsd: 1, aiUsd: 0.1, ahrefsUnits: 40, semrushUnits: 5, mangoolsRows: 1500 });
+store.recordDay("2026-10-03", { dataforseoUsd: 1, aiUsd: 0.1, ahrefsUnits: 40, semrushUnits: 5, mangoolsRows: 500 });
+assert.deepEqual(store.daily("2026-10-01", "2026-10-31"), [{ day: "2026-10-03", dataforseoUsd: 2, aiUsd: 0.5, ahrefsUnits: 100, semrushUnits: 5, mangoolsRows: 1500 }], "a day's totals only grow (Mangools backlink rows included)");
 store.recordDay("2026-10-03", { dataforseoUsd: 3 });
 store.recordDay("not-a-day", { dataforseoUsd: 9 });
 assert.equal(store.daily()[0].dataforseoUsd, 3);

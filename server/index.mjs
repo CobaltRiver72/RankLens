@@ -1359,7 +1359,7 @@ async function buildLearnApi() {
     get patches() {
       return wsStoreRef;
     },
-    gsc: { read: async (fn, ...args) => (gscAccess ? gscAccess.read(fn, ...args) : []), tracked: (site) => !!gscAccess && !!gscAccess.info(site).tracked },
+    gsc: { read: async (fn, ...args) => (gscAccess ? gscAccess.read(fn, ...args) : []), tracked: (site) => !!gscAccess && !!gscAccess.info(site).tracked, firstDay: (site) => (gscAccess ? (gscAccess.info(site).history?.from ?? null) : null) },
   });
   learnDataRef = learn;
   // The change Log (changeLog.mjs): the stores above plus the vault's activity log and the spend ledger, read as they are up.
@@ -1532,7 +1532,7 @@ async function startMarket() {
         // Monthly competitor backlink pulls (lib/market/pullSchedule.ts): off per client until switched on.
         pullCompetitor: async (o) => (await import("./backlinkPull.mjs")).pullCompetitorBacklinks({ store: opened.store, spend: companion.spend }, o),
         // Google checks paid for (the spend ledger's task ids), so a run cut off before storing them is read later, free.
-        paidChecks: (since) => (spendLedger ? spendLedger.rows({ from: since, feature: "google-check", status: "ok", limit: 5000 }).rows.map((r) => ({ taskId: r.taskId, client: r.client, what: r.what, depth: r.depth, at: r.at, source: r.source })) : []),
+        paidChecks: (since) => (spendLedger ? spendLedger.rows({ from: since, feature: "google-check", status: "ok", limit: 5000 }).rows.map((r) => ({ taskId: r.taskId, client: r.client, what: r.what, depth: r.depth, at: r.at, source: r.source, device: r.device })) : []),
         stateFile: path.join(STATE_DIR, "market", "schedule.json"),
       });
       scheduler.start();

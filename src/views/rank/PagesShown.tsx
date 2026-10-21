@@ -11,7 +11,7 @@ import { Chip } from "@/components/ui/chip";
 import { Button } from "@/components/ui/button";
 import { fmtInt, fmtPos } from "@/lib/utils";
 import { fmtDate } from "@/lib/ui/format";
-import type { TrackedSummary } from "@/lib/rank/trackedPositions";
+import { pageKey, type TrackedSummary } from "@/lib/rank/trackedPositions";
 
 const pathOf = (url: string) => url.replace(/^https?:\/\/[^/]+/i, "") || "/";
 const SWAPS_SHOWN = 8;
@@ -19,6 +19,8 @@ const SWAPS_SHOWN = 8;
 export function PagesShown({ s, target, range }: { s: TrackedSummary | null; target?: string | null; range: { start: string; end: string } }) {
   const [allSwaps, setAllSwaps] = React.useState(false);
   if (!s || !s.days) return <p className="text-xs text-muted-foreground">No Search Console data for this keyword from {fmtDate(range.start)} to {fmtDate(range.end)}.</p>;
+  // Days with numbers but no page rows (the page read failed, or this client has no per-page data): nothing to say about which page led.
+  if (!s.byUrl.length) return <p className="text-xs text-muted-foreground">Search Console has no page-by-page detail for this keyword from {fmtDate(range.start)} to {fmtDate(range.end)}, so which page Google shows can't be told.</p>;
   const swaps = [...s.urlSwaps].reverse();
   const shown = allSwaps ? swaps : swaps.slice(0, SWAPS_SHOWN);
   return (
@@ -73,7 +75,7 @@ export function PagesShown({ s, target, range }: { s: TrackedSummary | null; tar
                 <span className="min-w-0 truncate font-medium" title={w.to}>
                   {pathOf(w.to)}
                 </span>
-                {target && pathOf(w.to) === pathOf(target) && <Chip variant="good">target</Chip>}
+                {target && pageKey(w.to) === pageKey(target) && <Chip variant="good">target</Chip>}
               </li>
             ))}
           </ul>

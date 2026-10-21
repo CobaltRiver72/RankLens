@@ -2,10 +2,11 @@
 // that show for it (impressions, clicks, position each: the keyword drawer's list). Read from the stored days / the selected snapshot, the same
 // rows the Search Console keywords screen and its drawer read, so the numbers match them.
 
-import { Search } from "lucide-react";
-import { EmptyState } from "@/components/EmptyState";
 import { PositionBadge } from "@/components/PositionBadge";
+import { Card } from "@/components/ui/card";
 import { Section } from "@/components/ui/section";
+import { Button } from "@/components/ui/button";
+import * as React from "react";
 import { StatCard, StatGrid } from "@/components/ui/stat-card";
 import { Chip } from "@/components/ui/chip";
 import { Reading } from "@/views/ai/parts";
@@ -47,54 +48,72 @@ export type KeywordSc = ReturnType<typeof useKeywordSc>;
 export function SearchConsolePart({ sc, period }: { sc: KeywordSc; period: Period | null }) {
   const { open } = useDetail();
   const { activeSnapshotId, compareId, cur, prev, related, labelOf } = sc;
+  const [allPages, setAllPages] = React.useState(false);
+  const pages = allPages ? related.items : related.items.slice(0, 5);
+  const description = activeSnapshotId && period ? `${labelOf(activeSnapshotId) || period.label}${compareId ? `, against ${labelOf(compareId)}` : ""}` : "The selected period";
+  const empty = !activeSnapshotId
+    ? { text: "No period selected: pick one in the top bar, or connect Search Console on Imports." }
+    : cur === null
+      ? { text: "Nothing in this period: Google did not show the client for it, or it is spelled differently there. Try a longer period in the top bar." }
+      : null;
   return (
-    <div id="kw-gsc" className="scroll-mt-4">
-      <Section title="Search Console" description={period ? `${labelOf(activeSnapshotId) || period.label}${compareId ? `, against ${labelOf(compareId)}` : ""}` : "The selected period"}>
-        {!activeSnapshotId ? (
-          <EmptyState compact icon={Search} title="No Search Console period selected" description="Pick a period in the top bar, or connect Search Console on Imports." />
-        ) : cur === undefined ? (
-          <Reading what="Search Console" />
-        ) : cur === null ? (
-          <EmptyState compact icon={Search} title="No Search Console data for this keyword in this period" description="Google did not show this client for it in these days, or the keyword is spelled differently there. Pick a longer period in the top bar." />
-        ) : (
-          <>
+    <div id="kw-gsc" className="scroll-mt-16">
+      {cur === undefined && activeSnapshotId ? (
+        <Card className="p-4">
+          <Section title="Search Console" description={description}>
+            <Reading what="Search Console" />
+          </Section>
+        </Card>
+      ) : empty ? (
+        <Card className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3">
+          <h2 className="text-base font-semibold tracking-tight">Search Console</h2>
+          <span className="min-w-0 flex-1 text-sm text-muted-foreground">{empty.text}</span>
+        </Card>
+      ) : (
+        <Card className="min-w-0 p-4">
+          <Section title="Search Console" description={description}>
             <StatGrid cols={4}>
-              <StatCard label="Clicks" value={fmtInt(cur.clicks)} meta={vs(cur.clicks, prev?.clicks)} />
-              <StatCard label="Impressions" value={fmtInt(cur.impressions)} meta={vs(cur.impressions, prev?.impressions)} />
-              <StatCard label="CTR" value={fmtPct(cur.ctr)} meta={prev ? `${fmtPct(prev.ctr)} in the period before` : "no period before to compare"} />
-              <StatCard label="Average position" value={<PositionBadge position={cur.position} />} meta={prev ? `${prev.position.toFixed(1)} in the period before (lower is higher on Google)` : "no period before to compare"} />
+              <StatCard label="Clicks" value={fmtInt(cur!.clicks)} meta={vs(cur!.clicks, prev?.clicks)} />
+              <StatCard label="Impressions" value={fmtInt(cur!.impressions)} meta={vs(cur!.impressions, prev?.impressions)} />
+              <StatCard label="CTR" value={fmtPct(cur!.ctr)} meta={prev ? `${fmtPct(prev.ctr)} in the period before` : "no period before to compare"} />
+              <StatCard label="Average position" value={<PositionBadge position={cur!.position} />} meta={prev ? `${prev.position.toFixed(1)} in the period before (lower is higher on Google)` : "no period before to compare"} />
             </StatGrid>
             {compareId && prev === null && <p className="text-xs text-muted-foreground">Search Console showed nothing for this keyword in the period before.</p>}
-          </>
-        )}
-        <div className="space-y-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-sm font-semibold">Pages that show for it</h3>
-            <Chip variant="neutral">{related.real ? "From Search Console" : "Guessed"}</Chip>
-          </div>
-          {related.items.length === 0 ? (
-            <p className="text-xs text-muted-foreground">No page found for this keyword in the period. A Search Console file export does not link keywords to pages; sync Search Console on Imports to get exact matches.</p>
-          ) : (
-            <ul className="divide-y rounded-lg border">
-              {related.items.map((it) => (
-                <li key={it.value}>
-                  <button type="button" onClick={() => open({ kind: "page", value: it.value })} className="flex min-h-11 w-full items-center gap-3 px-3 text-left text-sm transition-colors hover:bg-accent">
-                    <span className="min-w-0 flex-1 truncate" title={it.value}>
-                      {it.value.replace(/^https?:\/\/[^/]+/, "") || "/"}
-                    </span>
-                    <span className="shrink-0 text-right text-xs tabular-nums text-muted-foreground">
-                      {fmtInt(it.impressions)} impr. · {fmtInt(it.clicks)} {it.clicks === 1 ? "click" : "clicks"}
-                    </span>
-                    <PositionBadge position={it.position} className="shrink-0" />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-          {!related.real && related.items.length > 0 && <p className="text-xs text-muted-foreground">Guessed from how alike the words are, not read from Search Console.</p>}
-        </div>
-        <p className="text-xs text-muted-foreground">Search Console keeps devices and countries for the whole site, not per keyword, so they are not split out here.</p>
-      </Section>
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-sm font-semibold">Pages that show for it</h3>
+                <Chip variant="neutral">{related.real ? "From Search Console" : "Guessed"}</Chip>
+              </div>
+              {related.items.length === 0 ? (
+                <p className="text-xs text-muted-foreground">No page found for this keyword in the period. A Search Console file export does not link keywords to pages; sync Search Console on Imports to get exact matches.</p>
+              ) : (
+                <ul className="divide-y rounded-lg border">
+                  {pages.map((it) => (
+                    <li key={it.value}>
+                      <button type="button" onClick={() => open({ kind: "page", value: it.value })} className="flex min-h-11 w-full items-center gap-3 px-3 text-left text-sm transition-colors hover:bg-accent">
+                        <span className="min-w-0 flex-1 truncate" title={it.value}>
+                          {it.value.replace(/^https?:\/\/[^/]+/, "") || "/"}
+                        </span>
+                        <span className="shrink-0 text-right text-xs tabular-nums text-muted-foreground">
+                          {fmtInt(it.impressions)} impr. · {fmtInt(it.clicks)} {it.clicks === 1 ? "click" : "clicks"}
+                        </span>
+                        <PositionBadge position={it.position} className="shrink-0" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {related.items.length > 5 && (
+                <Button type="button" variant="link" size="sm" className="h-auto p-0 text-xs" onClick={() => setAllPages((v) => !v)}>
+                  {allPages ? "Show the top 5 pages" : `Show all ${related.items.length} pages`}
+                </Button>
+              )}
+              {!related.real && related.items.length > 0 && <p className="text-xs text-muted-foreground">Guessed from how alike the words are, not read from Search Console.</p>}
+            </div>
+            <p className="text-xs text-muted-foreground">Search Console keeps devices and countries for the whole site, not per keyword, so they are not split out here.</p>
+          </Section>
+        </Card>
+      )}
     </div>
   );
 }

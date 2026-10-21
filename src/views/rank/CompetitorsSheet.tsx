@@ -26,7 +26,7 @@ import { fmtAgo, fmtMoney } from "@/lib/ui/format";
 import { WhatItTakesPanel } from "@/views/rank/WhatItTakes";
 import { BacklinkGapPanel } from "@/views/rank/BacklinkGap";
 import { PageChangesCard } from "@/components/LinkmapScore";
-import { CheckedFromEditor } from "@/views/rank/CheckedFrom";
+import { CHECKED_FROM_NOTE, CheckedFromEditor } from "@/views/rank/CheckedFrom";
 import { KeywordLocationEditor } from "@/views/rank/KeywordLocation";
 import { MapCompetitorsSection } from "@/views/rank/MapCompetitors";
 import { PositionChart, type ChartPoint, type ScDay } from "@/views/rank/PositionChart";
@@ -194,6 +194,7 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, 
               </SheetPart>
               <SheetPart title="Checked from">
                 <CheckedFromEditor project={project} keyword={keyword} />
+                <p className="mt-2 text-xs text-muted-foreground">{CHECKED_FROM_NOTE}</p>
               </SheetPart>
               {check && (
                 <SheetPart title="Google's results now">

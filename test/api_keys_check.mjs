@@ -20,6 +20,12 @@ const fetchImpl = async (url, init = {}) => {
   }
   if (u.hostname === "api.ahrefs.com") return json({ limits_and_usage: { subscription: "Advanced", units_limit_api_key: 150000, units_usage_api_key: 2500, usage_reset_date: "2026-11-01T00:00:00Z" } });
   if (u.hostname === "www.semrush.com") return { ok: true, status: 200, text: async () => (u.searchParams.get("key") === "bad" ? "ERROR 120 :: WRONG KEY - ID PAIR" : "19960") };
+  if (u.hostname === "api.mangools.com") {
+    // /kwfinder/limits answers 200 with nothing left for ANY key; only /kwfinder/requests rejects a bad one.
+    const good = init.headers?.["x-access-token"] === "mangools-good-key";
+    if (u.pathname === "/v3/kwfinder/requests") return good ? json([]) : json({ error: { type: "AuthError", message: "Invalid API Key" } }, 401);
+    if (u.pathname === "/v3/kwfinder/limits") return json({ resources: { links: { limit: 1200000, remaining: good ? 1199500 : 0, reset: 10 * 86400 + 3600 } } });
+  }
   throw new Error(url);
 };
 const keys = createApiKeys({ dir, env, fetchImpl, now: () => Date.parse("2026-10-05T12:00:00Z") });
@@ -64,7 +70,19 @@ await keys.load();
   assert.match(s.message, /WRONG KEY/);
   await keys.save("semrush", { key: "goodkey" });
   assert.match((await keys.test("semrush")).message, /19,960 API units left/);
-  ok("Test connection: DataForSEO balance and Backlinks subscription, Ahrefs plan and units, Semrush units — or the provider's error");
+  await keys.save("mangools", { key: "mangools-bad-key" });
+  const mb = await keys.test("mangools");
+  assert.equal(mb.ok, false);
+  assert.match(mb.message, /doesn't accept this key \(Invalid API Key\)/, "a bad key is told by /kwfinder/requests, not by limits (which answers 200 for any key)");
+  await keys.save("mangools", { key: "mangools-good-key" });
+  const mg = await keys.test("mangools");
+  assert.equal(mg.ok, true);
+  assert.match(mg.message, /Connected\. 1,199,500 backlink rows left this month \(of 1,200,000\), resets in 11 days\./);
+  assert.equal(mg.details.backlinkRowsLeft, 1199500);
+  assert.equal(env.MANGOOLS_API_KEY, "mangools-good-key", "applied to the environment at once (env MANGOOLS_API_KEY)");
+  assert.equal(keys.status().mangools.hint, "…-key");
+  assert.ok(!JSON.stringify(keys.status()).includes("mangools-good-key"), "status never contains the key");
+  ok("Test connection: DataForSEO balance and Backlinks subscription, Ahrefs plan and units, Semrush units, Mangools backlink rows left — or the provider's error");
 }
 {
   const sendJson = (res, code, body) => Object.assign(res, { code, body });
