@@ -865,6 +865,8 @@ export async function runDomainTraffic(
       kind: "domain-traffic",
       items: items.map(({ id, domain }): DomainJobItem => ({ id, domain })),
       provider: { name: "ahrefs", apiKey },
+      // Whose it is, for Costs → API usage (the job's units are logged against this client).
+      meta: { client: projectId, action: "Domains traffic", label: `Domains traffic: ${items.length} domain${items.length === 1 ? "" : "s"}` },
     });
     // Recorded the moment the companion has the job: from here on it is billing,
     // and this record is the only way back to its results if this tab goes away.

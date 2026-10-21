@@ -193,3 +193,13 @@ through one wrapper (`server/dfsClient.mjs`) into a ledger (`server/spendLedger.
 before and after each run. From the day the ledger began a month's DataForSEO cost is the charged figure; earlier months stay "expected only". The routes are
 `/api/costs/spend/*` (`server/spendApi.mjs`), the screen is Costs → DataForSEO spend, the MCP tools `dataforseo_spend` and `dataforseo_runs`. See the Blueprint's
 Costs section for the flags and `docs/LINKMAP-API-CONTRACT.md` §17 (proposed) for LinkMap's own calls.
+
+## 13. API usage per client: Ahrefs units, Mangools rows, Semrush units (2026-10-21)
+The owner asked how much of each plan a client uses ("Precision used 3,000 Ahrefs units this month"). Until now only DataForSEO was per client (§12); the other three
+were counted per DAY in `daily_spend` for the spend ceiling and nothing named a client. From 2026-10-21 every place that spends one of them also writes a row to
+`api_use` (`server/apiUse.mjs`, in the cost store's own file; the sink every spender calls is `server/apiUseSink.mjs`): client (or "agency"), API, feature, units or
+rows, how the figure was got (read back from Ahrefs' usage counter / counted from the rows that came back / the price list's estimate), who asked, run. `daily_spend`
+and the spend guard are untouched. Units stay units: there is no price per unit in Costs, so none is shown and nothing is converted to dollars. The pure sums are
+`src/lib/costs/apiUse.ts` (`monthUse`); routes `/api/costs/usage/month|months|uses`; the screen is Costs → API usage (`src/views/costs/ApiUse.tsx`); the MCP is
+`api_usage` and `cost_report`'s additive `apiUsage`. Tests: `test/api_usage_check.mjs`, `test/api_usage_mcp_check.mjs`. Not counted: use before 2026-10-21 (nothing named a
+client then), and the free Domain Rating check (0 units).

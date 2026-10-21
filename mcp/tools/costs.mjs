@@ -4,7 +4,8 @@
 //   add_cost               one cost, or a recurring one (monthly, or yearly shown as 1/12 a month); createdBy "claude", dryRun, evidence, dedupeKey
 //   update_cost            correct one month, stop a recurring line, void a line with a reason, or fix its description
 //   list_costs             what cost something in a month or a range, by category / vendor / client, measured and entered; or the ledger lines
-//   cost_report            one month: totals, by category / vendor / client, against last month, the 12-month trend, money saved
+//   cost_report            one month: totals, by category / vendor / client, against last month, the 12-month trend, money saved; apiUsage: Ahrefs units, Mangools rows and Semrush units per client
+//   api_usage              Ahrefs units, Mangools backlink rows and Semrush units per client and feature, with the logged uses behind them
 //   dataforseo_spend       what DataForSEO CHARGED (not the list price), by client, feature and who asked, the red flags and the calls behind them
 //   dataforseo_runs        each run (a scheduler pass, a button, an MCP tool, an AI pass) with the account balance before and after it
 //   cost_comparison        the tools RankLens and CloudPush stand in for, with price, source and date checked, and the month's saving as a range
@@ -23,10 +24,24 @@ import { CATEGORY_KEYS } from "../../src/lib/costs/model.ts";
 import { PAYMENT_REFUSAL, paymentDetailsIn } from "../../src/lib/costs/guard.ts";
 import { DAY, DEDUPE, DRY_RUN, EVIDENCE, MONTH, PROJECT, guarded, json, resolveProject, writeReport } from "../toolkit.mjs";
 import { SPEND_SOURCES, STATUS_LABEL, featureName, sourceText } from "../../src/lib/spend/ledger.ts";
+import { API_AGENCY, API_SOURCE_NAME, API_UNIT_NAME, API_USE_SOURCES, apiAskedText, apiFeatureName, useText } from "../../src/lib/costs/apiUse.ts";
 
 const q = encodeURIComponent;
 const INVOICE_TYPES = { ".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp" };
 const CATEGORY = z.enum(CATEGORY_KEYS).describe("data-apis (DataForSEO, Serper…), seo-tools (Ahrefs, Semrush, Mangools…), hosting (Hostinger, Cloudflare…), ai (Claude / Anthropic…), publishing (CloudPush platforms…), links (bought links), other (people and the rest).");
+
+/** One client's line of a month's API usage, as the tools answer it: the figures in their own units, never dollars. */
+const usageClientView = (c) => ({
+  client: c.name,
+  ahrefsUnits: c.totals.ahrefs,
+  mangoolsBacklinkRows: c.totals.mangools,
+  semrushUnits: c.totals.semrush,
+  dataforseoChargedUsd: c.dataforseoUsd,
+  ...(c.estimated.ahrefs || c.estimated.mangools || c.estimated.semrush ? { estimatedPart: { ahrefsUnits: c.estimated.ahrefs, mangoolsBacklinkRows: c.estimated.mangools, semrushUnits: c.estimated.semrush } } : {}),
+  features: c.features.map((f) => ({ feature: f.name, api: API_SOURCE_NAME[f.source], used: f.units, unit: API_UNIT_NAME[f.source].short, uses: f.uses })),
+});
+const usageTotalsView = (r) => ({ ahrefsUnits: r.total.ahrefs, mangoolsBacklinkRows: r.total.mangools, semrushUnits: r.total.semrush, dataforseoChargedUsd: r.dataforseoUsd });
+const USAGE_NOTE = "Units stay units: Ahrefs and Semrush count API units, Mangools counts backlink rows, none is converted to dollars (the plans are paid by the month). Counting began on the day the log's first use was written (startedOn); earlier use is not in it. estimatedPart is the share that is the price list's figure (nothing was read back).";
 
 async function api(method, pathAndQuery, body) {
   const res = await authedFetch(`/api/costs${pathAndQuery}`, { method, headers: body ? { "content-type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
@@ -207,7 +222,7 @@ export function registerCostTools(server) {
       title: "The month's cost report",
       description:
         "One month's costs: the total, measured against entered, by category, vendor and client (each client's own costs plus its share of the shared ones, split evenly across the clients active that month), DataForSEO split by feature (rank checks, map pack, grids, AI…), against last month, the 12-month trend, and money saved against the comparison tools as a RANGE (never an exact figure). " +
-        "The same numbers as the Costs screen and the CEO report's 'Costs and savings' section. Internal: never put it in a client's report. A month in progress says so.",
+        "The same numbers as the Costs screen and the CEO report's 'Costs and savings' section. Also `apiUsage`: each client's Ahrefs units, Mangools backlink rows and Semrush units for the month (units, never dollars; see api_usage for the uses behind them). Internal: never put it in a client's report. A month in progress says so.",
       inputSchema: { month: MONTH.optional().describe("Default: this month."), includeItems: z.boolean().optional().describe("Include every item of the month (default false).") },
     },
     guarded(async ({ month, includeItems = false }) => {
@@ -218,7 +233,63 @@ export function registerCostTools(server) {
       const charged = spend
         ? { month: spend.summary.month, calls: spend.summary.calls, expected: spend.summary.expected, charged: spend.summary.charged, overExpected: spend.summary.overExpected, flaggedCalls: spend.summary.flaggedCalls, balanceDrop: spend.summary.drop, unexplained: spend.summary.unexplained, topUps: spend.summary.topUps, flags: spend.summary.flags.map((f) => f.text), note: "DataForSEO's own charge against RankLens's list price. See dataforseo_spend for the calls." }
         : undefined;
-      return json({ report: includeItems ? r.report : rep, ...(charged ? { dataforseoChargedVsExpected: charged } : {}), ...(r.problems?.length ? { couldNotRead: r.problems } : {}), note: "Internal. Money per currency, never converted. Measured = counted by RankLens (DataForSEO: what it charged, from the day the spend ledger began); entered = typed from a document." });
+      // Ahrefs units, Mangools backlink rows and Semrush units per client (the API usage log). Absent when the log is not up yet.
+      const use = await api("GET", `/usage/month?month=${q(r.report.month)}`).then((x) => x, () => null);
+      const apiUsage = use ? { month: use.month, startedOn: use.startedOn, thisMonthAcrossClients: usageTotalsView(use), byClient: use.clients.map(usageClientView), note: USAGE_NOTE } : undefined;
+      return json({ report: includeItems ? r.report : rep, ...(charged ? { dataforseoChargedVsExpected: charged } : {}), ...(apiUsage ? { apiUsage } : {}), ...(r.problems?.length ? { couldNotRead: r.problems } : {}), note: "Internal. Money per currency, never converted. Measured = counted by RankLens (DataForSEO: what it charged, from the day the spend ledger began); entered = typed from a document." });
+    }),
+  );
+
+  server.registerTool(
+    "api_usage",
+    {
+      title: "Ahrefs, Mangools and Semrush use, per client",
+      description:
+        "How much of the Ahrefs, Mangools and Semrush plans each client used in a month: Ahrefs API units, Mangools backlink rows and Semrush API units (never converted to dollars), by client and by feature (backlinks pull, Domains traffic, keyword difficulty, keyword gap, top pages, authority history, broken backlinks, the monthly re-pulls), with what DataForSEO charged the client beside them, and this month across all clients. " +
+        "Ask 'how many Ahrefs units did <client> use this month' here. Give `project`, `source` or `feature` to also list the logged uses behind the numbers (newest first). A figure marked estimated is the price list's, with nothing read back. Nothing here spends anything.",
+      inputSchema: {
+        month: MONTH.optional().describe("Default: this month."),
+        project: PROJECT.optional().describe("One client; omit for all clients and the across-clients total. 'agency' is the uses that belong to no client."),
+        source: z.enum(API_USE_SOURCES).optional().describe("One API: ahrefs, mangools or semrush."),
+        feature: z.string().max(40).optional().describe("One feature: backlinks-pull, backlinks-monthly, domain-traffic, keyword-difficulty, keyword-gap, top-pages, authority, authority-monthly, broken-backlinks."),
+        uses: z.boolean().optional().describe("List the logged uses behind the numbers (implied by any filter). Default false."),
+        limit: z.number().int().min(1).max(500).optional().describe("Uses to list (default 100)."),
+      },
+    },
+    guarded(async ({ month, project, source, feature, uses, limit }) => {
+      const m = month ?? new Date().toISOString().slice(0, 7);
+      const id = project ? (/^agency$/i.test(project.trim()) ? API_AGENCY : (await resolveProject(project)).id) : null;
+      const r = await api("GET", `/usage/month?month=${q(m)}`);
+      let clients = id ? r.clients.filter((c) => c.client === id) : r.clients;
+      // A filter narrows the features, and the client's figures follow it (the across-clients total stays the whole month).
+      if (source || feature) {
+        clients = clients
+          .map((c) => {
+            const features = c.features.filter((f) => (!source || f.source === source) && (!feature || f.feature === feature));
+            const totals = { ahrefs: 0, mangools: 0, semrush: 0 };
+            const estimated = { ahrefs: 0, mangools: 0, semrush: 0 };
+            for (const f of features) (totals[f.source] += f.units), (estimated[f.source] += f.estimatedUnits);
+            return { ...c, features, totals, estimated };
+          })
+          .filter((c) => c.features.length);
+      }
+      const wantUses = uses || !!(project || source || feature);
+      let list = null;
+      if (wantUses) {
+        const qs = [`month=${q(m)}`, id ? `client=${q(id)}` : "", source ? `source=${q(source)}` : "", feature ? `feature=${q(feature)}` : "", `limit=${limit ?? 100}`].filter(Boolean).join("&");
+        const c = await api("GET", `/usage/uses?${qs}`);
+        list = { total: c.total, shown: c.rows.length, rows: c.rows.map((x) => ({ at: new Date(x.at).toISOString(), client: x.clientName, api: API_SOURCE_NAME[x.source], feature: apiFeatureName(x.feature), used: x.units, unit: API_UNIT_NAME[x.source].short, how: x.basis === "read" ? "read back from the account" : x.basis === "counted" ? "counted from the rows returned" : "estimated (price list)", what: x.what, askedBy: apiAskedText(x.askedBy, x.askedDetail), run: x.runId })) };
+      }
+      const t = r.total;
+      return json({
+        month: m,
+        startedOn: r.startedOn,
+        summary: `${m}, across clients: ${useText("ahrefs", t.ahrefs)}, ${useText("mangools", t.mangools)}, ${useText("semrush", t.semrush)}; DataForSEO charged $${r.dataforseoUsd.toFixed(4)}.${r.startedOn ? ` Counting began ${r.startedOn}.` : " Nothing is logged yet."}`,
+        thisMonthAcrossClients: usageTotalsView(r),
+        byClient: clients.map(usageClientView),
+        ...(list ? { uses: list } : {}),
+        note: USAGE_NOTE,
+      });
     }),
   );
 

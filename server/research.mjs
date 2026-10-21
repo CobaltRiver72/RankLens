@@ -14,6 +14,7 @@
 // ---------------------------------------------------------------------------
 
 import { runScope } from "./dfsClient.mjs";
+import { logApiUse } from "./apiUseSink.mjs";
 import { host as hostOf, gapAhrefs, gapDataforseo, pagesAhrefs, pagesDataforseo, authorityAhrefs, authorityDataforseo, brokenAhrefs, brokenDataforseo, ahrefsUsage } from "./researchProviders.mjs";
 import { AUTHORITY_BACKFILL_MONTHS, BROKEN_DEFAULT_ROWS, GAP_DEFAULT_ROWS, PAGES_DEFAULT_ROWS, RESEARCH_FEATURES, RESEARCH_SOURCES, estimateAuthority, estimateAuthorityMonthly, estimateBroken, estimateGap, estimatePages } from "../src/lib/research/prices.ts";
 import { monthsBetween, readFrom } from "../src/lib/research/authority.ts";
@@ -22,6 +23,8 @@ import { projectDomain } from "../src/lib/projectDomain.ts";
 
 const DAY = 86_400_000;
 const FEATURE_LABEL = { gap: "Keyword gap", pages: "Top pages", authority: "Authority history", broken: "Broken backlinks" };
+/** The name each read goes by in the usage log (src/lib/costs/apiUse.ts). */
+const USE_FEATURE = { gap: "keyword-gap", pages: "top-pages", authority: "authority", broken: "broken-backlinks" };
 
 export const sourcesOf = (env = process.env) => ({ dataforseo: !!(env.DATAFORSEO_LOGIN && env.DATAFORSEO_PASSWORD), ahrefs: !!env.AHREFS_API_KEY });
 
@@ -172,6 +175,12 @@ export function createResearch(deps) {
             if (units != null) {
               spentUnits += units;
               anyUnits = true;
+            }
+            // The usage log (server/apiUse.mjs): the client's own read, in Ahrefs units (read back, or the reserved estimate when the counter could not be read).
+            if (got.requests !== 0) {
+              const feature = USE_FEATURE[o.feature] + (o.feature === "authority" && trigger === "schedule" ? "-monthly" : "");
+              if (units != null) logApiUse({ source: "ahrefs", feature, units, basis: "read", client: project.id, what: t.domain });
+              else if (reserved) logApiUse({ source: "ahrefs", feature, units: reserved, basis: "estimated", client: project.id, what: t.domain });
             }
           }
           const usd = o.source === "dataforseo" ? got.spent?.dataforseoUsd ?? 0 : null;

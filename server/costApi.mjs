@@ -12,6 +12,9 @@
 //   GET  /api/costs/platforms/grid?month=       one month's client × platform grid, its totals and how many cells are entered
 //   POST /api/costs/platforms/cell              set or clear one cell {month, platform, client|"shared", amount|null, currency?}
 //   POST /api/costs/platforms/costs             set many cells of one month {month, rows:[{platform, client, amount, currency?}], evidence, dryRun}
+//   GET  /api/costs/usage/month?month=          Ahrefs units, Mangools backlink rows and Semrush units per client and feature (with DataForSEO's dollars beside them)
+//   GET  /api/costs/usage/months?months=        each month's totals per API
+//   GET  /api/costs/usage/uses?month&client&source&feature&limit&offset   the logged uses behind the numbers, newest first
 //   GET  /api/costs/daily?from&to               the daily spend log
 //   GET  /api/costs/settings   POST /api/costs/settings   {excludedClients: [project ids]}
 //
@@ -23,6 +26,7 @@ import { readJsonBody } from "./v1Api.mjs";
 import { normalizeDomain, projectDomain } from "../src/lib/projectDomain.ts";
 import { buildPlatformGrid } from "../src/lib/costs/platforms.ts";
 import { buildCostReport, costsSection, itemsForMonth } from "../src/lib/costs/report.ts";
+import { monthUse, API_AGENCY, isApiUseSource } from "../src/lib/costs/apiUse.ts";
 import { CATEGORY_KEYS, MONTH_RE, DAY_RE, addMonths, isCategory, sumItems, categoryLabel } from "../src/lib/costs/model.ts";
 
 const bad = (status, code, message) => Object.assign(new Error(message), { status, code });
@@ -39,7 +43,7 @@ const NOT_A_CLIENT = /^my first project$|\bsample\b/i;
  *   sendJson: Function, now?: () => number,
  * }} o
  */
-export function createCostApi({ store, measurer, vault, sendJson, spend = () => null, now = Date.now }) {
+export function createCostApi({ store, measurer, vault, sendJson, spend = () => null, usage = () => null, now = Date.now }) {
   const today = () => new Date(now()).toISOString().slice(0, 10);
 
   async function projects() {
@@ -254,6 +258,30 @@ export function createCostApi({ store, measurer, vault, sendJson, spend = () => 
     return n;
   }
 
+  /** Every project's name, trashed or deleted ones too (a past month's use is still that client's). */
+  async function namesOf() {
+    const snap = await vault.read(["project"]).catch(() => null);
+    return new Map((snap?.tables.project ?? []).filter((p) => p && p.id).map((p) => [p.id, p.name || p.id]));
+  }
+
+  /**
+   * One month's Ahrefs units, Mangools backlink rows and Semrush units per client (the API usage log, server/apiUse.mjs), with what DataForSEO charged each client
+   * beside them. Units stay units: nothing here turns them into dollars.
+   */
+  async function usageMonth(month) {
+    const log = usage();
+    if (!log) throw bad(503, "usage-starting", "The API usage log isn't up yet.");
+    const names = await namesOf();
+    const dfs = {};
+    try {
+      for (const c of (await spend()?.month(month))?.clients ?? []) dfs[c.client] = c.charged;
+    } catch {
+      /* no DataForSEO ledger: the dollars column is simply empty */
+    }
+    const nameOf = (c) => (c === API_AGENCY ? "Agency (no client)" : (names.get(c) ?? c));
+    return { month, startedOn: log.startedOn(), ...monthUse(month, log.groups(month), nameOf, dfs) };
+  }
+
   async function handle(req, res, url) {
     const p = url.pathname;
     if (!p.startsWith("/api/costs")) return false;
@@ -265,6 +293,27 @@ export function createCostApi({ store, measurer, vault, sendJson, spend = () => 
     }
     try {
       const q = (k) => url.searchParams.get(k) || undefined;
+      // API usage: Ahrefs units, Mangools backlink rows and Semrush units per client (server/apiUse.mjs).
+      if (req.method === "GET" && p === "/api/costs/usage/month") {
+        const m = q("month") ?? ym(now());
+        if (!MONTH_RE.test(m)) throw bad(400, "bad-request", "month must be yyyy-mm");
+        return sendJson(res, 200, { ok: true, ...(await usageMonth(m)) }), true;
+      }
+      if (req.method === "GET" && p === "/api/costs/usage/months") {
+        const log = usage();
+        if (!log) throw bad(503, "usage-starting", "The API usage log isn't up yet.");
+        return sendJson(res, 200, { ok: true, startedOn: log.startedOn(), months: log.months(Math.min(24, Number(q("months")) || 12)) }), true;
+      }
+      if (req.method === "GET" && p === "/api/costs/usage/uses") {
+        const log = usage();
+        if (!log) throw bad(503, "usage-starting", "The API usage log isn't up yet.");
+        const m = q("month");
+        if (m && !MONTH_RE.test(m)) throw bad(400, "bad-request", "month must be yyyy-mm");
+        if (q("source") && !isApiUseSource(q("source"))) throw bad(400, "bad-request", "source must be ahrefs, mangools or semrush");
+        const names = await namesOf();
+        const r = log.rows({ month: m, client: q("client"), source: q("source"), feature: q("feature"), limit: Number(q("limit")) || 100, offset: Number(q("offset")) || 0 });
+        return sendJson(res, 200, { ok: true, ...r, rows: r.rows.map((x) => ({ ...x, clientName: x.client === API_AGENCY ? "Agency (no client)" : (names.get(x.client) ?? x.client) })) }), true;
+      }
       if (req.method === "GET" && p === "/api/costs/report") {
         const r = await report(q("month"));
         return sendJson(res, 200, { ok: true, ...r }), true;
@@ -350,5 +399,5 @@ export function createCostApi({ store, measurer, vault, sendJson, spend = () => 
     }
   }
 
-  return { handle, report, portfolioSection, items, importSpendFiles, platformGrid, setPlatformCosts };
+  return { handle, report, portfolioSection, items, importSpendFiles, platformGrid, setPlatformCosts, usageMonth };
 }

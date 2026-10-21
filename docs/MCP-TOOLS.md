@@ -2506,12 +2506,25 @@ What cost something in a month or a range of months, typed (entered) and counted
 
 ### `cost_report`
 
-One month's costs: the total, measured against entered, by category, vendor and client (each client's own costs plus its share of the shared ones, split evenly across the clients active that month), DataForSEO split by feature (rank checks, map pack, grids, AI…), against last month, the 12-month trend, and money saved against the comparison tools as a RANGE (never an exact figure). The same numbers as the Costs screen and the CEO report's 'Costs and savings' section. Internal: never put it in a client's report. A month in progress says so.
+One month's costs: the total, measured against entered, by category, vendor and client (each client's own costs plus its share of the shared ones, split evenly across the clients active that month), DataForSEO split by feature (rank checks, map pack, grids, AI…), against last month, the 12-month trend, and money saved against the comparison tools as a RANGE (never an exact figure). The same numbers as the Costs screen and the CEO report's 'Costs and savings' section. Also `apiUsage`: each client's Ahrefs units, Mangools backlink rows and Semrush units for the month (units, never dollars; see api_usage for the uses behind them). Internal: never put it in a client's report. A month in progress says so.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `month` | string |  | Default: this month. |
 | `includeItems` | boolean |  | Include every item of the month (default false). |
+
+### `api_usage`
+
+How much of the Ahrefs, Mangools and Semrush plans each client used in a month: Ahrefs API units, Mangools backlink rows and Semrush API units (never converted to dollars), by client and by feature (backlinks pull, Domains traffic, keyword difficulty, keyword gap, top pages, authority history, broken backlinks, the monthly re-pulls), with what DataForSEO charged the client beside them, and this month across all clients. Ask 'how many Ahrefs units did <client> use this month' here. Give `project`, `source` or `feature` to also list the logged uses behind the numbers (newest first). A figure marked estimated is the price list's, with nothing read back. Nothing here spends anything.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `month` | string |  | Default: this month. |
+| `project` | string |  | One client; omit for all clients and the across-clients total. 'agency' is the uses that belong to no client. |
+| `source` | `ahrefs` \| `mangools` \| `semrush` |  | One API: ahrefs, mangools or semrush. |
+| `feature` | string |  | One feature: backlinks-pull, backlinks-monthly, domain-traffic, keyword-difficulty, keyword-gap, top-pages, authority, authority-monthly, broken-backlinks. |
+| `uses` | boolean |  | List the logged uses behind the numbers (implied by any filter). Default false. |
+| `limit` | integer |  | Uses to list (default 100). |
 
 ### `dataforseo_spend`
 

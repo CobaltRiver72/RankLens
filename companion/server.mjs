@@ -29,6 +29,7 @@ import * as gsc from "./gsc.mjs";
 import * as registry from "./registry.mjs";
 import { lockedGscPropertyIn } from "./gscPropertyLocks.mjs";
 import { runScope } from "../server/dfsClient.mjs";
+import { logApiUse } from "../server/apiUseSink.mjs";
 
 const VERSION = "0.7.0";
 const CAPABILITIES = [
@@ -564,7 +565,12 @@ async function processJobInner(job) {
       const apiKey = job.provider?.apiKey;
       if (!apiKey) throw new Error(`${job.kind} requires provider {apiKey}`);
       if (job.kind === "domain-dr-free") await ahrefs.domainRatingFree(job.items, apiKey, onResult, signal);
-      else await ahrefs.domainTraffic(job.items, apiKey, onResult, signal);
+      else {
+        await ahrefs.domainTraffic(job.items, apiKey, onResult, signal);
+        // The usage log (server/apiUse.mjs): the units of the domains that were read (10 each), for the client the job is for (the marketplace's vendor checks have none).
+        const read = job.results.filter((r) => !r.error);
+        logApiUse({ source: "ahrefs", feature: "domain-traffic", units: read.reduce((n, r) => n + (r.unitsUsed || 0), 0), basis: "counted", what: `${read.length} domain${read.length === 1 ? "" : "s"}${read.length === 1 && read[0].domain ? `: ${read[0].domain}` : ""}` });
+      }
     } else {
       throw new Error(`Unknown job kind: ${job.kind}`);
     }

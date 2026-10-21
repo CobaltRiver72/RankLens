@@ -2766,7 +2766,7 @@ the same tools. Internal: it never goes in a client's report.
 - Every figure carries a **Measured** or **Entered** chip. Shared costs are split evenly across the clients active that month.
 
 **On the page.**
-- Tabs: **Overview**, **Ledger**, **Platforms**, **Comparison**.
+- Tabs: **Overview**, **DataForSEO spend**, **API usage**, **Ledger**, **Platforms**, **Comparison**.
 - **Overview**
   - **Month** picker (last 24 months; this month says "so far").
   - Four figures: the month's total, **Against last month** (says "so far" while the month runs), **Measured by RankLens** (with what
@@ -2812,6 +2812,7 @@ the same tools. Internal: it never goes in a client's report.
 4. Keep the **Comparison** prices current so the saving range stays honest.
 5. When a price changes, **Stop** the old line and add a new one.
 6. Open **DataForSEO spend** to check what DataForSEO really charged (below).
+7. Open **API usage** to see how much of the Ahrefs, Mangools and Semrush plans each client used (below).
 
 **DataForSEO spend (a tab on Costs).** What DataForSEO really **charged**, set against what RankLens **expected** from the list price,
 and what the account balance did. Nothing here makes a paid call.
@@ -2837,6 +2838,27 @@ and what the account balance did. Nothing here makes a paid call.
 - **The Costs report.** From the day the ledger began, DataForSEO items in the Overview are the charged figures; the older counted ones become the
   "expected" column here.
 
+**API usage (a tab on Costs).** How much of the three plan-based data APIs each client used: **Ahrefs API units**, **Mangools backlink rows** and
+**Semrush API units**. They stay in those units: nothing turns them into dollars (the plans are paid by the month; Costs has no per-unit price, so none is
+shown). Nothing here makes a paid call.
+- **How it is kept.** Every place that spends one of the three writes one row to the usage log (`server/apiUse.mjs`, table `api_use` in the cost store's SQLite
+  file: kept for good and in the daily off-server backup): when, month, **client** (or "agency" when the use belongs to none), the API, the **feature**, the
+  units or rows, **how the figure was got**, what it was for, **who asked** (the same answers as DataForSEO's) and the run. The client and who asked come
+  from the run the work belongs to (`server/dfsClient.mjs` context), so a spender names only the API, the feature and the amount. The spend guard's day
+  totals (`daily_spend`, which stop a runaway day) are unchanged and still count every unit.
+- **Where it is written.** Backlinks pull (`server/backlinkPull.mjs`: Ahrefs, Semrush and Mangools, including the Mangools background job and the monthly
+  competitor re-pull, logged as "Backlinks pull (monthly)"); Domains traffic (`companion/server.mjs`, the job the Backlinks and Link Marketplace checks
+  start: a vendor check names no client, so it is the agency's); Keyword difficulty (`server/keywordDifficulty.mjs`); Competitor research
+  (`server/research.mjs`: Keyword gap, Top pages, Authority history and its monthly re-pull, Broken backlinks). The free Domain Rating check uses no units and
+  writes nothing.
+- **How the figure was got.** **Read back**: Ahrefs' own usage counter (`limits-and-usage`) read before and after, the real number. **Counted**: worked out
+  from what came back (Mangools: one row a link returned; Semrush: 40 units a line; Domains traffic: 10 units a domain that was read). **Estimated**: the
+  price list's figure when the counter could not be read; it shows a "~" and the tab says so. Mangools serves a repeat of the same request within 24 hours
+  from its cache for no rows, so a repeated pull is counted at what came back.
+- **On the tab.** A **Month** picker; four figures for the month across all clients (Ahrefs units, Mangools backlink rows, Semrush units, and DataForSEO's
+  dollars); **By client** (the three units and DataForSEO's charge side by side; click a client for its features, biggest first); **Month by month** (each
+  month across every client; click one to open it). Counting began on the day of the first row; earlier use is not in it.
+
 **For Claude (MCP).**
 | Task | Tool(s) | Read/Write |
 |---|---|---|
@@ -2854,6 +2876,7 @@ and what the account balance did. Nothing here makes a paid call.
 | What DataForSEO charged for a month, by client, feature and who asked, the red flags, and the calls behind them | `dataforseo_spend` | Read |
 | Each run with the account balance before and after it, its drop, what it charged and its flag | `dataforseo_runs` | Read |
 | Charged against expected for DataForSEO, inside the month's report | `cost_report` (`dataforseoChargedVsExpected`) | Read |
+| Ahrefs units, Mangools backlink rows and Semrush units per client and feature for a month, the uses behind them, and this month across clients | `api_usage`; also `cost_report` (`apiUsage`) | Read |
 
 **Not in the MCP yet.**
 - **Which clients share the shared costs** (the ticks that leave a client out of the split).

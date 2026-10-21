@@ -248,6 +248,7 @@ let learnDataRef = null;
 let costStore = null;
 let costApi = null;
 let spendLedger = null;
+let apiUseLog = null;
 // For the top bar's activity circle (server/activityApi.mjs): the rank scheduler and the change Log, once they are up.
 let rankSchedulerRef = null;
 let changeLogRef = null;
@@ -1337,10 +1338,15 @@ async function startCosts() {
     });
     spendLedger.install();
     spendLedger.startSnapshots();
+    // What Ahrefs, Mangools and Semrush were used for, per client (apiUse.mjs): the same file; every spender writes to it through apiUseSink.mjs.
+    const { openApiUse } = await import("./apiUse.mjs");
+    const { setApiUse } = await import("./apiUseSink.mjs");
+    apiUseLog = openApiUse(costStore.db);
+    setApiUse(apiUseLog);
     const measurer = createCostMeasurer({ market: () => marketStoreRef, ai: () => aiStoreRef, vault: reader, spend: spendLedger });
     spendApi = createSpendApi({ ledger: spendLedger, vault: reader, balance: () => dfsBalanceNow(false), measurer, sendJson: json });
     v1Api.add(...spendApi.v1Routes);
-    costApi = createCostApi({ store: costStore, measurer, vault: reader, sendJson: json, spend: () => spendApi });
+    costApi = createCostApi({ store: costStore, measurer, vault: reader, sendJson: json, spend: () => spendApi, usage: () => apiUseLog });
     const earlier = await costApi.importSpendFiles(companion.spend.dir);
     await companion.spend.attachLog((day, rec) => costStore.recordDay(day, rec));
     console.log(`[ranklens] costs      ledger on; daily spend log on (${earlier} earlier days brought in)`);

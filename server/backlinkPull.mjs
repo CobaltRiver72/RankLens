@@ -29,7 +29,8 @@
 // (server/apiKeys.mjs) or Hostinger's environment fill.
 // ---------------------------------------------------------------------------
 
-import { dfsFetch, runScope } from "./dfsClient.mjs";
+import { dfsFetch, dfsContext, runScope } from "./dfsClient.mjs";
+import { logApiUse } from "./apiUseSink.mjs";
 import { LINKS_GAP_MS, LINKS_PAGE, MangoolsError, mangoolsGet, mangoolsRowsLeft, sharedGate } from "./mangoolsClient.mjs";
 
 export const PULL_SOURCES = ["dataforseo", "ahrefs", "semrush", "mangools"];
@@ -236,7 +237,7 @@ async function ahrefs({ target, perDomain, limit, fetchImpl, env, reserve, spend
   const used = before != null && after != null ? Math.max(0, after - before) : null;
   // Book what Ahrefs really charged beyond what was reserved, so the daily ceiling stays true.
   if (used != null && used > reserved) await spend.record?.({ ahrefsUnits: used - reserved });
-  return { rows, total: null, pages, pageCap, stopped, report: "backlinks", spent: { ahrefsUnits: used } };
+  return { rows, total: null, pages, pageCap, stopped, report: "backlinks", spent: { ahrefsUnits: used }, reservedUnits: reserved };
 }
 
 // --- Semrush ----------------------------------------------------------------------------------
@@ -343,6 +344,24 @@ async function mangools({ target, perDomain, limit, fetchImpl, env, reserve, gat
   return { rows, total: perDomain ? null : total, pages: done, stopped, report: "backlinks", spent: { mangoolsRows: got } };
 }
 
+// --- the usage log --------------------------------------------------------------------------------
+
+/**
+ * What a pull used, per client, in the API's own units (server/apiUse.mjs). Ahrefs: the units its account counter rose by (read back), or, when that could not be
+ * read, what was reserved (an estimate). Semrush: 40 units a line that came back (counted). Mangools: one backlink row a link that came back (counted).
+ * DataForSEO is dollars and has its own ledger (server/spendLedger.mjs). Runs inside the pull's run scope, so the client and who asked are in the context.
+ */
+function logPullUse(source, target, r) {
+  const monthly = dfsContext().source === "schedule";
+  const feature = monthly ? "backlinks-monthly" : "backlinks-pull";
+  const what = `${target}${r.report === "refdomains" ? " · one link per site" : ""}`;
+  if (source === "ahrefs") {
+    if (r.spent?.ahrefsUnits != null) logApiUse({ source, feature, units: r.spent.ahrefsUnits, basis: "read", what });
+    else if (r.pages && r.reservedUnits) logApiUse({ source, feature, units: r.reservedUnits, basis: "estimated", what });
+  } else if (source === "semrush") logApiUse({ source, feature, units: r.spent?.semrushUnits, basis: "counted", what });
+  else if (source === "mangools") logApiUse({ source, feature, units: r.spent?.mangoolsRows, basis: "counted", what });
+}
+
 // --- entry points -------------------------------------------------------------------------------
 
 /**
@@ -361,7 +380,13 @@ export async function fetchBacklinks(deps, o) {
   const estimate = estimatePull({ source: o.source, perDomain: !!o.perDomain, limit });
   const impl = { dataforseo, ahrefs, semrush, mangools }[o.source];
   // One run for the spend ledger: the balance is read before and after the pull (a Semrush or Ahrefs pull makes no DataForSEO call, so it records nothing).
-  const got = await runScope({ client: o.project || undefined, feature: o.source === "dataforseo" ? "backlinks-pull" : undefined, action: "Backlinks pull", label: `Backlinks pull: ${target}`, source: "person" }, () => impl({ target, perDomain: !!o.perDomain, limit, fetchImpl, env, reserve: (c) => spend.reserve(c), spend, gate, onProgress }));
+  const got = await runScope({ client: o.project || undefined, feature: o.source === "dataforseo" ? "backlinks-pull" : undefined, action: "Backlinks pull", label: `Backlinks pull: ${target}`, source: "person" }, async () => {
+    const r = await impl({ target, perDomain: !!o.perDomain, limit, fetchImpl, env, reserve: (c) => spend.reserve(c), spend, gate, onProgress });
+    logPullUse(o.source, target, r);
+    const { reservedUnits, ...answer } = r;
+    void reservedUnits;
+    return answer;
+  });
   return { ...got, estimate, target };
 }
 

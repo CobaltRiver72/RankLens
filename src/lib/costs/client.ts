@@ -1,6 +1,7 @@
 // The app's calls to the Costs routes (server/costApi.mjs). docs/COSTS-PLAN.md §5, §7.
 
 import type { CostReport } from "./report.ts";
+import type { MonthUse } from "./apiUse.ts";
 import type { CostLine, InvoiceFile, MonthOverride } from "./model.ts";
 import type { ComparisonRow } from "./savings.ts";
 import type { PlatformGrid, PlatformInfo } from "./platforms.ts";
@@ -77,3 +78,14 @@ export const costPlatformsEdit = (ops: { add?: string[]; rename?: { platform: st
 export const costPlatformGrid = (month: string) => call<{ grid: PlatformGrid }>("GET", `/platforms/grid?month=${q(month)}`);
 /** Set one cell (amount) or clear it (null). `client` is a project id, or null for the shared row. */
 export const costPlatformCell = (body: { month: string; platform: string; client: string | null; amount: number | null; currency?: string }) => call<{ result: CellResult }>("POST", "/platforms/cell", { ...body, createdBy: "owner" });
+
+// --- API usage: Ahrefs units, Mangools backlink rows and Semrush units per client (docs/COSTS-PLAN.md, "API usage") ---
+export type ApiUseMonth = MonthUse & { startedOn: string | null };
+export interface ApiUseMonthTotal {
+  month: string;
+  total: Record<"ahrefs" | "mangools" | "semrush", number>;
+  estimated: Record<"ahrefs" | "mangools" | "semrush", number>;
+  uses: number;
+}
+export const costUsageMonth = (month: string) => call<ApiUseMonth>("GET", `/usage/month?month=${q(month)}`);
+export const costUsageMonths = (months = 12) => call<{ startedOn: string | null; months: ApiUseMonthTotal[] }>("GET", `/usage/months?months=${months}`);

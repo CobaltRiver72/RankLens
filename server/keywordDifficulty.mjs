@@ -9,6 +9,7 @@
 // ---------------------------------------------------------------------------
 
 import { dfsFetch, runScope } from "./dfsClient.mjs";
+import { logApiUse } from "./apiUseSink.mjs";
 import {
   AHREFS_PER_REQUEST,
   DEFAULT_SOURCE,
@@ -155,6 +156,10 @@ async function viaAhrefs({ keywords, fetchImpl, env, reserve, spend, location })
   const used = before != null && after != null ? Math.max(0, after - before) : null;
   // Book what Ahrefs really charged beyond what was reserved, so the daily ceiling stays true.
   if (used != null && used > reserved) await spend.record?.({ ahrefsUnits: used - reserved });
+  // The usage log (server/apiUse.mjs): the units Ahrefs counted, or the reserved estimate when its counter could not be read.
+  const what = `${out.length} keyword${out.length === 1 ? "" : "s"}`;
+  if (used != null) logApiUse({ source: "ahrefs", feature: "keyword-difficulty", units: used, basis: "read", what });
+  else if (requests) logApiUse({ source: "ahrefs", feature: "keyword-difficulty", units: reserved, basis: "estimated", what });
   return { rows: out, requests, stopped, spent: { ahrefsUnits: used } };
 }
 
