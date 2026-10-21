@@ -44,6 +44,10 @@ const TOKEN_PATH = path.join(DATA_DIR, "gsc-token.json");
 const AUTH_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token";
 const SCOPE = "https://www.googleapis.com/auth/webmasters.readonly";
+// Google Analytics (GA4), read only: added to the one Google connection so the owner logs in once. Google's granular consent lets the
+// owner untick it; the scopes the token really holds are read from the token response and stored beside the refresh token (hasScope()).
+export const SCOPE_ANALYTICS = "https://www.googleapis.com/auth/analytics.readonly";
+export const SCOPE_SEARCH_CONSOLE = SCOPE;
 const GSC_BASE = "https://www.googleapis.com/webmasters/v3";
 
 function readJson(p) {
@@ -85,8 +89,14 @@ function getStoredToken() {
   return readJson(TOKEN_PATH); // {refreshToken, obtainedAt} | null
 }
 
-function saveRefreshToken(refreshToken) {
-  writeJsonAtomic(TOKEN_PATH, { refreshToken, obtainedAt: Date.now() });
+/** "a b c" (Google's token-response scope string) → ["a","b","c"]; null when Google sent none. */
+function parseScopes(scope) {
+  if (typeof scope !== "string" || !scope.trim()) return null;
+  return [...new Set(scope.trim().split(/\s+/))];
+}
+
+function saveRefreshToken(refreshToken, scopes) {
+  writeJsonAtomic(TOKEN_PATH, { refreshToken, obtainedAt: Date.now(), ...(scopes ? { scopes } : {}) });
   // A new consent may be a different Google account: the access token minted
   // from the old refresh token must not go on answering for up to an hour.
   cached = null;
@@ -116,6 +126,8 @@ export function status() {
   const configured = !!(cfg?.clientId && cfg?.clientSecret);
   const needsReconnect = !!(tok?.refreshToken && tok.invalidAt);
   const out = { configured, connected: !!tok?.refreshToken && !needsReconnect };
+  // What this login may read, so the app can say "Analytics permission not granted: Reconnect Google" without guessing.
+  if (tok?.refreshToken) out.scopes = scopesOf(tok);
   // When the current token was issued — what lets "Switch account" wait for a
   // NEW consent without disconnecting the old one first.
   if (tok?.refreshToken && typeof tok.obtainedAt === "number") out.obtainedAt = tok.obtainedAt;
@@ -124,6 +136,21 @@ export function status() {
     if (tok.invalidReason) out.lastError = String(tok.invalidReason);
   }
   return out;
+}
+
+/**
+ * The scopes a stored token holds. A token from before Analytics was added has none recorded and is a Search Console-only token, which
+ * is exactly what it is: it keeps working for Search Console and simply does not have Analytics.
+ */
+function scopesOf(tok) {
+  return Array.isArray(tok?.scopes) && tok.scopes.length ? tok.scopes : [SCOPE];
+}
+
+/** True when the connected login granted `scope` (a full scope URL, e.g. SCOPE_ANALYTICS). False when not connected. */
+export function hasScope(scope) {
+  const tok = getStoredToken();
+  if (!tok?.refreshToken || tok.invalidAt) return false;
+  return scopesOf(tok).includes(scope);
 }
 
 function markTokenRejected(reason) {
@@ -201,7 +228,10 @@ export function buildAuthUrl(redirectUri) {
     client_id: cfg.clientId,
     redirect_uri: redirectUri,
     response_type: "code",
-    scope: SCOPE,
+    // Both permissions in one consent. include_granted_scopes keeps whatever this account already granted RankLens, so asking again
+    // never narrows it; the owner may still untick one (granular consent) and Search Console keeps working without Analytics.
+    scope: `${SCOPE} ${SCOPE_ANALYTICS}`,
+    include_granted_scopes: "true",
     access_type: "offline",
     // Forces Google to reissue a refresh_token even if this Google account
     // already granted RankLens access before (otherwise a repeat consent can
@@ -242,7 +272,7 @@ export async function handleCallback(code, state, redirectUri) {
         "https://myaccount.google.com/permissions and connect again.",
     );
   }
-  saveRefreshToken(json.refresh_token);
+  saveRefreshToken(json.refresh_token, parseScopes(json.scope));
 }
 
 // --- access token cache (in-memory; minted on demand from the stored refresh_token) ---
@@ -277,6 +307,15 @@ export async function getAccessToken() {
     );
   }
   cached = { accessToken: json.access_token, expiresAt: Date.now() + (json.expires_in ?? 3600) * 1000 };
+  // A refresh answers with the scopes the token holds today: keep the stored list true (an older token had none recorded).
+  const granted = parseScopes(json.scope);
+  if (granted && granted.slice().sort().join(" ") !== (Array.isArray(tok.scopes) ? tok.scopes.slice().sort().join(" ") : "")) {
+    try {
+      writeJsonAtomic(TOKEN_PATH, { ...tok, scopes: granted });
+    } catch {
+      /* the next refresh records it */
+    }
+  }
   return cached.accessToken;
 }
 

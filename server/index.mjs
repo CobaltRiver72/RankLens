@@ -69,6 +69,10 @@ import { createSizeWatch } from "./sizeWatch.mjs";
 import { createClientArchiver } from "./clientArchive.mjs";
 import { retireTrackAll } from "./gscTrackAllRetire.mjs";
 import { createAutoSync } from "./gscAutoSync.mjs";
+import { openGa4Store } from "./ga4Store.mjs";
+import { createGa4Ingest } from "./ga4Ingest.mjs";
+import { createGa4Api } from "./ga4Api.mjs";
+import { createGa4Reader, createGa4Writer } from "./ga4Workers.mjs";
 import { createFilesStore } from "./filesStore.mjs";
 import { createFilesApi } from "./filesApi.mjs";
 import {
@@ -198,6 +202,9 @@ const GSC_DIR = path.join(STATE_DIR, "gsc");
 let gscApi = null;
 let placesApi = null;
 let gscStoreOpen = false;
+// Google Analytics (GA4): its own lifetime store, ga4/ga4.sqlite (ga4Store.mjs). Same rule as GSC: until it is open /api/ga4 answers 503.
+const GA4_DIR = path.join(STATE_DIR, "ga4");
+let ga4Api = null;
 
 // The file store: its own R2 bucket, ranklens-files, capped at 4 GB.
 const files = createFilesStore();
@@ -258,6 +265,7 @@ const WATCH_FILE = path.join(STATE_DIR, "watch", "watch.sqlite");
 const COSTS_FILE = path.join(STATE_DIR, "costs", "costs.sqlite");
 const HISTORY_FILE = path.join(STATE_DIR, "history", "history.sqlite");
 const GSC_FILE = path.join(GSC_DIR, "gsc.sqlite");
+const GA4_FILE = path.join(GA4_DIR, "ga4.sqlite");
 const offsite = createOffsiteBackup({
   config: r2ConfigFromEnv(),
   stateFile: path.join(OFFSITE_DIR, "state.json"),
@@ -324,7 +332,7 @@ const offsite = createOffsiteBackup({
     const stage = path.join(OFFSITE_DIR, "stage");
     await fs.mkdir(stage, { recursive: true });
     const staged = [];
-    for (const [name, file] of [["market.sqlite", MARKET_FILE], ["ai.sqlite", AI_FILE], ["places.sqlite", PLACES_FILE], ["watch.sqlite", WATCH_FILE]]) {
+    for (const [name, file] of [["market.sqlite", MARKET_FILE], ["ai.sqlite", AI_FILE], ["places.sqlite", PLACES_FILE], ["watch.sqlite", WATCH_FILE], ["ga4.sqlite", GA4_FILE]]) {
       if (!(await fs.stat(file).then(() => true, () => false))) continue;
       try {
         const dest = path.join(stage, name);
@@ -366,7 +374,7 @@ const offsite = createOffsiteBackup({
   },
 });
 // The monthly restore test (restoreDrill.mjs), the monthly size check (sizeWatch.mjs) and the archive made before a client is deleted for good (clientArchive.mjs).
-const liveStoreFiles = () => ({ "gsc.sqlite": GSC_FILE, "reports.sqlite": REPORTS_FILE, "costs.sqlite": COSTS_FILE, "history.sqlite": HISTORY_FILE, "market.sqlite": MARKET_FILE, "ai.sqlite": AI_FILE, "places.sqlite": PLACES_FILE, "watch.sqlite": WATCH_FILE });
+const liveStoreFiles = () => ({ "gsc.sqlite": GSC_FILE, "ga4.sqlite": GA4_FILE, "reports.sqlite": REPORTS_FILE, "costs.sqlite": COSTS_FILE, "history.sqlite": HISTORY_FILE, "market.sqlite": MARKET_FILE, "ai.sqlite": AI_FILE, "places.sqlite": PLACES_FILE, "watch.sqlite": WATCH_FILE });
 const restoreDrill = createRestoreDrill({ offsite, scratchRoot: path.join(OFFSITE_DIR, "scratch"), live: liveStoreFiles, busy: () => offsite.status().running });
 const sizeWatch = createSizeWatch({ offsite, dirs: [STATE_DIR, VAULT_DIR], stores: liveStoreFiles });
 const clientArchiver = createClientArchiver({
@@ -751,6 +759,12 @@ async function handleRequestInner(req, res) {
       if (retryS) return rateLimited(res, retryS);
       if (await companion.handle(req, res, pathname, url.search)) return;
       return json(res, 404, { ok: false, code: "not-found" });
+    }
+
+    if (pathname.startsWith("/api/ga4/")) {
+      if (req.method === "POST" && overLimit(`${ip}:ga4post`, 10, 60 * 1000)) return rateLimited(res, 60);
+      if (ga4Api && (await ga4Api.handle(req, res, url))) return;
+      return json(res, 503, { ok: false, code: "ga4-store-starting" });
     }
 
     if (pathname.startsWith("/api/gsc/")) {
@@ -1584,6 +1598,12 @@ async function main() {
     gscApi = createGscApi({ store: null, unavailableReason: reason, ingest: null, getClients, sendJson: json });
   });
 
+  // Google Analytics: its own store, API and fetcher. A failure here never touches Search Console or anything else.
+  await openGa4().catch((e) => {
+    console.error("[ranklens] GA4 store failed to start:", e);
+    ga4Api = createGa4Api({ store: null, unavailableReason: `failed to start: ${e?.message || e}`, readProjects: async () => [], sendJson: json });
+  });
+
   // A checked-in build artifact (scripts/build-places-db.mjs), not runtime
   // state — read-only, so its own failure never affects the GSC store above.
   await openPlaces().catch((e) => {
@@ -1771,6 +1791,87 @@ async function openGsc() {
   };
   setTimeout(dailyGscBackup, 10 * 60 * 1000).unref();
   setInterval(dailyGscBackup, 60 * 60 * 1000).unref();
+}
+
+/**
+ * Open the lifetime GA4 store, serve it at /api/ga4, and start the fetcher (server/ga4Ingest.mjs). Same rules as Search Console: the
+ * owner connects a client's property (Imports, or Claude after their yes); nothing is fetched while Google is not connected with the
+ * Analytics permission; RANKLENS_GA4_INGEST=0 stops the fetching. The client's property is read from the vault (project.ga4), so it syncs
+ * with no browser tab open.
+ */
+async function openGa4() {
+  const readProjects = async () => {
+    const M = await import("./placementMonitor.mjs");
+    return (await M.createInProcessVault(vault.handle, "ga4").read(["project"]))?.tables.project ?? [];
+  };
+  const opened = await openGa4Store(GA4_FILE);
+  if (!opened.ok) {
+    console.warn(`[ranklens] GA4 store unavailable: ${opened.reason}`);
+    ga4Api = createGa4Api({ store: null, unavailableReason: opened.reason, readProjects, sendJson: json });
+    return;
+  }
+  const store = opened.store;
+  const writer = process.env.RANKLENS_GA4_WRITE_WORKER === "0" ? null : await createGa4Writer(store);
+  const reader = process.env.RANKLENS_GA4_READ_WORKER === "0" ? null : await createGa4Reader(store);
+  const gscCompanion = await import("../companion/gsc.mjs");
+  const { createGa4Google } = await import("./ga4Google.mjs");
+  const google = createGa4Google({ getToken: () => gscCompanion.getAccessToken(), hasAnalytics: () => gscCompanion.hasScope(gscCompanion.SCOPE_ANALYTICS) });
+  // The Google login as the app shows it: connected, and whether the Analytics permission was granted.
+  const googleStatus = () => {
+    const st = gscCompanion.status();
+    const granted = !!st.connected && gscCompanion.hasScope(gscCompanion.SCOPE_ANALYTICS);
+    return { connected: !!st.connected, needsReconnect: !!st.needsReconnect, scopes: st.scopes ?? [], analytics: { granted }, reason: st.connected ? (granted ? null : "Analytics permission not granted: Reconnect Google") : st.needsReconnect ? "Google needs reconnecting" : "Google is not connected" };
+  };
+  // HARD RULE: no Google connection with the Analytics permission, no fetch: for the timer, a refresh and the routes alike.
+  const canSync = async () => {
+    const g = googleStatus();
+    return g.analytics.granted ? { ok: true } : { ok: false, reason: g.reason };
+  };
+  const ingest = createGa4Ingest({
+    store,
+    google,
+    write: writer ? (fn, ...a) => writer.call(fn, ...a) : null,
+    listClients: async () =>
+      (await readProjects())
+        .filter((p) => p && !p.trashedAt && !p.deletedAt && p.ga4?.propertyId)
+        .map((p) => ({ client: p.id, name: p.name, propertyId: String(p.ga4.propertyId), hosts: p.ga4.hosts ?? [], leadEvents: Array.isArray(p.ga4.leadEvents) ? p.ga4.leadEvents : null })),
+    canSync,
+  });
+  // The client's own Business Profile website link, from the newest stored profile snapshot in the market store (null while it is starting or has none).
+  const profileWebsite = async (project) => {
+    if (!marketStoreRef) return null;
+    const { projectDomain, normalizeDomain } = await import("../src/lib/projectDomain.ts");
+    const profiles = marketStoreRef.latestProfiles(project.id);
+    const own = (project.homePoint?.cid && profiles[project.homePoint.cid]) || Object.values(profiles).find((x) => x.profile?.website && normalizeDomain(x.profile.website) === projectDomain(project));
+    return own?.profile?.website ?? null;
+  };
+  ga4Api = createGa4Api({ store, read: reader ? reader.read : null, ingest, google, googleStatus, readProjects, sendJson: json, writer, reader, profileWebsite });
+  console.log(`[ranklens] GA4 store  ${store.file} (${Math.round(store.sizeBytes() / 1e6)} MB, reads ${reader?.status().running ? "on a worker thread" : "on the main thread"}, writes ${writer?.status().running ? "on a worker thread" : "on the main thread"})`);
+  if (process.env.RANKLENS_GA4_INGEST !== "0") ingest.start();
+
+  // A daily copy, seven kept (the offsite set takes its own verified copy as well). Checked hourly, written when today's does not exist.
+  const dir = path.join(GA4_DIR, "backups");
+  let backingUp = false;
+  const dailyGa4Backup = async () => {
+    if (backingUp) return;
+    backingUp = true;
+    try {
+      const today = path.join(dir, `ga4-${new Date().toISOString().slice(0, 10)}.sqlite`);
+      const exists = (f) => fs.stat(f).then(() => true, () => false);
+      await fs.mkdir(dir, { recursive: true });
+      if (await exists(today)) return;
+      const b = await backupPaced(store.file, today, { targetMBps: Number(process.env.RANKLENS_GSC_BACKUP_MBPS) || 5, check: "integrity" });
+      console.log(`[ranklens] GA4 backup ${path.basename(today)}: ${Math.round(b.bytes / 1e6)} MB in ${Math.round(b.ms / 1000)} s (${b.method})`);
+      const names = (await fs.readdir(dir)).filter((n) => /^ga4-\d{4}-\d{2}-\d{2}\.sqlite$/.test(n)).sort();
+      await Promise.all(names.slice(0, -7).map((n) => fs.unlink(path.join(dir, n)).catch(() => {})));
+    } catch (e) {
+      console.warn("[ranklens] GA4 backup failed:", e?.message || e);
+    } finally {
+      backingUp = false;
+    }
+  };
+  setTimeout(dailyGa4Backup, Number(process.env.RANKLENS_GA4_BACKUP_DELAY_MS) || 12 * 60 * 1000).unref();
+  setInterval(dailyGa4Backup, 60 * 60 * 1000).unref();
 }
 
 async function openPlaces() {

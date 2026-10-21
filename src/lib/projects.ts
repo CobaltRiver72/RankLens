@@ -1,4 +1,4 @@
-import { db } from "@/lib/db";
+import { db, type Ga4Link } from "@/lib/db";
 import { projectChildTables } from "@/lib/vault";
 
 /** How long a trashed project's data (server and local) is kept before the real purge runs. */
@@ -115,4 +115,19 @@ export async function renameProject(id: string, name: string, client?: string): 
 
 export async function setGscProperty(id: string, gscProperty: string): Promise<void> {
   await db.project.update(id, { gscProperty, updatedAt: Date.now() });
+}
+
+/**
+ * Save a client's Google Analytics (GA4) property: the object the server's connect check answered, written only after the owner said yes.
+ * The server reads it from the vault (project.ga4) and starts fetching within two minutes. Disconnecting keeps every stored day.
+ */
+export async function setGa4Property(id: string, ga4: Ga4Link | undefined): Promise<void> {
+  await db.project.update(id, { ga4, updatedAt: Date.now() });
+}
+
+/** Which GA4 events count as leads for a client: a list of event names, or null for "the property's key events". */
+export async function setGa4LeadEvents(id: string, leadEvents: string[] | null): Promise<void> {
+  const p = await db.project.get(id);
+  if (!p?.ga4) return;
+  await db.project.update(id, { ga4: { ...p.ga4, leadEvents }, updatedAt: Date.now() });
 }

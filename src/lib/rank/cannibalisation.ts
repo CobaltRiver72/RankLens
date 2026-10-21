@@ -31,6 +31,7 @@
 // ---------------------------------------------------------------------------
 
 import { pageKey } from "./trackedPositions.ts";
+import { isBusinessProfileUrl } from "../ga4/channels.ts";
 
 export interface QueryPageInput {
   query: string;
@@ -61,26 +62,9 @@ export interface CannibalOptions {
   includeBusinessProfile?: boolean;
 }
 
-/** utm values a Business Profile's website link is tagged with: GBP, GMB, google business (profile), google my business, maps. */
-const PROFILE_TAG = /(?:^|[^a-z])(gbp|gmb|google[-_ +]?my[-_ +]?business|google[-_ +]?business(?:[-_ +]?profile)?|business[-_ +]?profile|google[-_ +]?maps|maps)(?:[^a-z]|$)/i;
-
-/** A Google Business Profile website link: a utm_source/medium/campaign naming the profile. */
-export function isBusinessProfileUrl(url: string): boolean {
-  const q = url.indexOf("?");
-  if (q === -1) return false;
-  for (const part of url.slice(q + 1).split("#")[0].split("&")) {
-    const [k, v = ""] = part.split("=");
-    if (!/^utm_(source|medium|campaign)$/i.test(k)) continue;
-    let val = v;
-    try {
-      val = decodeURIComponent(v.replace(/\+/g, " "));
-    } catch {
-      /* keep the raw value */
-    }
-    if (PROFILE_TAG.test(val)) return true;
-  }
-  return false;
-}
+// The Business Profile word list and isBusinessProfileUrl live with the rest of the channel rules (src/lib/ga4/channels.ts); re-exported so
+// nothing else changes.
+export { isBusinessProfileUrl };
 
 export type CannibalSeverity = "high" | "medium" | "low";
 

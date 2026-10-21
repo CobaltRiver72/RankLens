@@ -14,6 +14,7 @@ import { ScrollView } from "@/components/ViewContainer";
 import { DataTable, type ColumnMetaRL } from "@/components/DataTable";
 import { GscConnect } from "@/components/GscConnect";
 import { GscStorageCard } from "@/components/GscStorageCard";
+import { Ga4Connect } from "@/components/Ga4Connect";
 import { BacklinkImports } from "@/components/BacklinkImports";
 import { ApiConnections } from "@/components/ApiConnections";
 import { IntegrationTokens } from "@/components/IntegrationTokens";
@@ -294,6 +295,7 @@ export function Imports() {
         <>
           <GscConnect />
           <GscStorageCard />
+          <Ga4Connect />
         </>
       )}
 

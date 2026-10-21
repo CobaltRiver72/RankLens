@@ -86,6 +86,22 @@ export interface LocalPlace {
   addedAt: number;
 }
 
+/**
+ * A client's Google Analytics (GA4) property, written only by the owner's connect (Imports) or by Claude after their yes
+ * (connect_ga4_property). `leadEvents: null` means "the property's own key events". See docs/GA4-PLAN.md §5.1.
+ */
+export interface Ga4Link {
+  propertyId: string;
+  name?: string;
+  timeZone?: string;
+  currency?: string;
+  /** The client's own hostnames in the property ("precisiontintga.com"); anything else is reported as a foreign host. */
+  hosts?: string[];
+  leadEvents?: string[] | null;
+  connectedAt?: number;
+  connectedBy?: "operator" | "claude-after-yes";
+}
+
 export interface Project {
   id: string;
   name: string;
@@ -95,6 +111,8 @@ export interface Project {
   updatedAt: number;
   /** Selected GSC property (siteUrl) for the API source. */
   gscProperty?: string;
+  /** Connected Google Analytics (GA4) property (see Ga4Link). Absent until the owner connects it. */
+  ga4?: Ga4Link;
   /**
    * The client's website as a bare host ("acme.com": no scheme, no www, no
    * path). What the MCP resolves a project by, alongside name and id. Optional:
