@@ -500,7 +500,8 @@ export function AiSettingsTab({ project, onDirty }: { project: Project; onDirty?
         </Card>
 
         {/* The Save bar: the foot of the form, stuck to the bottom of the screen while the form is on screen. */}
-        <div className="sticky bottom-0 z-10 -mx-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t bg-card p-3 px-4 sm:-mx-6 sm:px-6">
+        {/* -bottom-4 / sm:-bottom-6: the scroll area's own padding, so the bar sits on the bottom edge with nothing showing under it. */}
+        <div className="sticky -bottom-4 z-10 -mx-4 flex sm:-bottom-6 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t bg-card p-3 px-4 sm:-mx-6 sm:px-6">
           <div className="min-w-0 flex-1 text-sm">
             {problems.length > 0 ? (
               <Note tone="bad">{String(problems[0])}</Note>

@@ -526,8 +526,10 @@ export function TrackingSetup({ projectId, onChanged }: { projectId: string; onC
       </Block>
 
       {/* ---- Footer: unsaved, the monthly total before → after, save ---- */}
-      {/* On a phone the bar stays put only while there is something to save: otherwise it would cover a quarter of the screen. */}
-      <div className={cn("bottom-0 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-b-xl border-t bg-card/95 px-4 py-3 backdrop-blur sm:sticky sm:px-5", dirty && "sticky")}>
+      {/* On a phone the bar stays put only while there is something to save: otherwise it would cover a quarter of the screen.
+          The screen's scroll area has its own padding (p-4 / sm:p-6), and a sticky bar stops that far above the bottom edge: the negative
+          bottom puts it on the edge, so no keyword row shows underneath it. Solid card colour: rows scrolling behind never show through. */}
+      <div className={cn("-bottom-4 z-10 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-b-xl border-t bg-card px-4 py-3 shadow-[0_-4px_12px_-6px_rgb(0_0_0/0.12)] sm:sticky sm:-bottom-6 sm:px-5", dirty && "sticky")}>
         {dirty ? <Chip variant="warning">Unsaved changes</Chip> : <span className="text-xs text-muted-foreground">No unsaved changes.</span>}
         <span className="text-sm">
           Monthly total for this client:{" "}
