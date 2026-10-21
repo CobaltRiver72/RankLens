@@ -54,7 +54,7 @@ export function Header({ project, query, tracked, service, summary, volume }: { 
         }
       />
       <div className="flex flex-wrap items-center gap-2 text-sm">
-        {tracked?.status === "retired" && <Chip variant="neutral">Stopped tracking</Chip>}
+        {tracked?.status === "retired" && <Chip variant="neutral" title="On the client's list but not tracked: filed, or tracking was stopped. Its history is kept.">Filed, not tracked</Chip>}
         {page ? (
           <a href={page} target="_blank" rel="noreferrer" className="min-w-0 truncate text-primary hover:underline [overflow-wrap:anywhere]" title={page}>
             Target page: {page.replace(/^https?:\/\/[^/]+/, "") || "/"}
