@@ -334,7 +334,7 @@ export function ImportBacklinksDialog({
         <DialogHeader>
           <DialogTitle>Import backlinks</DialogTitle>
           <DialogDescription>
-            Drop your Search Console, Ahrefs and Semrush link exports. We spot each report and combine them across tools.
+            Drop your Search Console, Ahrefs, Semrush or Mangools link exports. We spot each report and combine them across tools. DataForSEO links come in by API (Imports → Backlinks).
           </DialogDescription>
         </DialogHeader>
 
@@ -443,7 +443,7 @@ export function ImportBacklinksDialog({
             </div>
             <h3 className="mt-4 text-base font-semibold">Drop backlink exports here</h3>
             <p className="mt-1 max-w-md text-sm text-muted-foreground">
-              CSV, Excel or ZIP from Google Search Console, Ahrefs or Semrush. You can import several at once.
+              CSV, Excel or ZIP from Search Console, Ahrefs, Semrush or Mangools (DataForSEO comes by API). You can import several at once.
             </p>
             <div className="mt-4 flex items-center gap-4 text-xs text-muted-foreground">
               <span className="flex items-center gap-1"><FileText className="h-3.5 w-3.5" aria-hidden /> .csv</span>

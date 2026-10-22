@@ -199,7 +199,7 @@ function PullPanel({ projectId, competitors, onPulled }: { projectId: string; co
             {(Object.keys(SOURCE_LABEL) as PullSource[]).map((s) => (
               <option key={s} value={s} disabled={sources ? !sources[s] : false}>
                 {SOURCE_LABEL[s]} ({SOURCE_PRICE[s]})
-                {sources && !sources[s] ? " (no key yet: Imports → API connections)" : ""}
+                {sources && !sources[s] ? " (no key yet: Imports → Keys and tokens → API connections)" : ""}
               </option>
             ))}
           </Select>
@@ -224,7 +224,7 @@ function PullPanel({ projectId, competitors, onPulled }: { projectId: string; co
             See the price
           </Button>
         )}
-        {unavailable && <span className="text-xs text-muted-foreground">There is no key for {SOURCE_LABEL[source]} yet. Add it in Imports → API connections.</span>}
+        {unavailable && <span className="text-xs text-muted-foreground">There is no key for {SOURCE_LABEL[source]} yet. Add it in Imports → Keys and tokens → API connections.</span>}
       </div>
       {busy && progress && <p className="text-xs text-muted-foreground">{progress}</p>}
       {note && (

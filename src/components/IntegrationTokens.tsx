@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// Imports → API connections → Integration tokens: the tokens another app (LinkMap, on the
+// Imports → Keys and tokens → API connections → Integration tokens: the tokens another app (LinkMap, on the
 // Mac) uses to reach RankLens's /api/v1 (docs/LINKMAP-API-CONTRACT.md §2). Name it, tick what it
 // may do (read, jobs, results), copy it ONCE, revoke it when done. Only the first four
 // characters of its id are shown afterwards; the server keeps a hash, never the token.

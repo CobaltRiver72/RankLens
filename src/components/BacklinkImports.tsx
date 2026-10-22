@@ -176,7 +176,7 @@ export function BacklinkImports({ projectId }: { projectId: string }) {
               {busy ? "Working out the price…" : `See the price for ${target ?? "…"}`}
             </Button>
           )}
-          {keyMissing && <span className="text-xs text-muted-foreground">Add a {SOURCE_LABEL[source]} key under Keys and tokens first.</span>}
+          {keyMissing && <span className="text-xs text-muted-foreground">Add a {SOURCE_LABEL[source]} key first: Imports → Keys and tokens → API connections.</span>}
         </div>
       </div>
       {busy && progress && <p className="text-xs text-muted-foreground">{progress}</p>}

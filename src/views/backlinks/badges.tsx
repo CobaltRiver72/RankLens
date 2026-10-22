@@ -6,27 +6,49 @@
 // exception is the Phase 3 verification wording below (VERIFY_COPY), which is
 // local until the Verify step lands and promotes it into copy.ts.
 //
-// Hover text is the browser's own `title` (a table of a thousand rows used to mount a Radix tooltip provider per cell).
+// Hover text is the browser's own `title` (a table of a thousand rows used to mount a Radix tooltip provider per cell; the chips'
+// `aria-label` carries the same words for a screen reader and a phone).
 // Labels are the quiet shared `Chip` (docs/DESIGN-SYSTEM.md §5), one per cell at most.
 // ---------------------------------------------------------------------------
 
-import type { BacklinkTool, GscPresence, LinkBucket } from "@/lib/backlinks/types";
+import * as React from "react";
+import type { GscPresence, LinkBucket } from "@/lib/backlinks/types";
+import type { ToolDays } from "@/lib/backlinks/toolDates";
 import {
   BUCKET_LABEL,
   BUCKET_VARIANT,
   REL_TOOLTIP,
-  TOOL_SHORT,
+  TOOL_CHIP,
+  TOOL_PLAIN,
   bucketTooltip,
-  toolPresentTooltip,
+  toolChipLabel,
 } from "@/lib/backlinks/copy";
+import { cn } from "@/lib/utils";
 import { Chip, type ChipProps } from "@/components/ui/chip";
 import { fmtDate } from "@/lib/ui/format";
 import { Tip as BarTip } from "@/components/charts/BarTip";
 
+/** The newest import day of each tool, for the chips' hover. Provided once by the Backlinks page; a chip outside it just omits the date. */
+export const ToolDaysContext = React.createContext<ToolDays>({});
+
+/** The five tools, in the fixed order G·A·S·M·D, and the one tint each (design-system tokens `tool-*`, src/index.css). */
+const CHIP_TOOLS = ["gsc", "ahrefs", "semrush", "mangools", "dataforseo"] as const;
+type ChipTool = (typeof CHIP_TOOLS)[number];
+
+const TOOL_PRESENT_CLASS: Record<ChipTool, string> = {
+  gsc: "border-transparent bg-tool-gsc-soft text-tool-gsc",
+  ahrefs: "border-transparent bg-tool-ahrefs-soft text-tool-ahrefs",
+  semrush: "border-transparent bg-tool-semrush-soft text-tool-semrush",
+  mangools: "border-transparent bg-tool-mangools-soft text-tool-mangools",
+  dataforseo: "border-transparent bg-tool-dataforseo-soft text-tool-dataforseo",
+};
+
 /**
- * Which tools found it, said in words ("Ahrefs, Semrush"): only the tools that did, not five letters on every row. Hovering
- * says where each one read it and as of when. Fixed order: GSC, Ahrefs, Semrush, Mangools, DataForSEO.
- * inMangools/inDataforseo are optional so older callers (e.g. domain-only surfaces) still compile.
+ * Which tools found it: five round letters in a fixed order, G (Search Console) A (Ahrefs) S (Semrush) M (Mangools) D (DataForSEO).
+ * A tool that found it is tinted; one that did not is a faint dashed circle, so the five positions always line up down a column.
+ * Hover (and the screen-reader label) says "Found by Ahrefs on 3 Oct 2026" or "Not in Ahrefs".
+ * inMangools/inDataforseo are optional so older callers (e.g. domain-only surfaces) still compile. The *AsOf props override the
+ * day that ToolDaysContext gives.
  */
 export function ToolChips({
   gsc,
@@ -51,25 +73,42 @@ export function ToolChips({
   mangoolsAsOf?: string;
   dataforseoAsOf?: string;
 }) {
-  const found: { tool: BacklinkTool; asOf?: string }[] = [
-    { tool: "gsc" as const, present: gsc !== "none", asOf: gscAsOf },
-    { tool: "ahrefs" as const, present: inAhrefs, asOf: ahrefsAsOf },
-    { tool: "semrush" as const, present: inSemrush, asOf: semrushAsOf },
-    { tool: "mangools" as const, present: inMangools, asOf: mangoolsAsOf },
-    { tool: "dataforseo" as const, present: inDataforseo, asOf: dataforseoAsOf },
-  ]
-    .filter((t) => t.present)
-    .map(({ tool, asOf }) => ({ tool, asOf }));
-  if (found.length === 0) {
-    return (
-      <span className="text-muted-foreground" title="No tool has this one yet.">
-        —
-      </span>
-    );
-  }
+  const days = React.useContext(ToolDaysContext);
+  const rows: { tool: ChipTool; present: boolean; asOf?: string }[] = [
+    { tool: "gsc", present: gsc !== "none", asOf: gscAsOf },
+    { tool: "ahrefs", present: inAhrefs, asOf: ahrefsAsOf },
+    { tool: "semrush", present: inSemrush, asOf: semrushAsOf },
+    { tool: "mangools", present: inMangools, asOf: mangoolsAsOf },
+    { tool: "dataforseo", present: inDataforseo, asOf: dataforseoAsOf },
+  ];
+  const found = rows.filter((r) => r.present).map((r) => TOOL_PLAIN[r.tool]);
   return (
-    <span className="block min-w-0 truncate text-sm" title={found.map((f) => toolPresentTooltip(f.tool, f.asOf)).join("\n")}>
-      {found.map((f) => TOOL_SHORT[f.tool]).join(", ")}
+    <span
+      role="group"
+      aria-label={found.length ? `Found by ${found.join(", ")}` : "No tool has this one yet"}
+      className="inline-flex items-center gap-1"
+    >
+      {rows.map(({ tool, present, asOf }) => {
+        const day = asOf ?? days[tool];
+        const when = present && day ? fmtDate(day) : undefined;
+        const label = toolChipLabel(tool, present, when && when !== "—" ? when : undefined);
+        return (
+          <span
+            key={tool}
+            role="img"
+            aria-label={label}
+            title={label}
+            data-tool={tool}
+            data-present={present ? "true" : "false"}
+            className={cn(
+              "inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-[11px] font-semibold leading-none",
+              present ? TOOL_PRESENT_CLASS[tool] : "border-dashed border-border bg-transparent text-muted-foreground/60",
+            )}
+          >
+            {TOOL_CHIP[tool]}
+          </span>
+        );
+      })}
     </span>
   );
 }

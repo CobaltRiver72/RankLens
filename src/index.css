@@ -47,6 +47,18 @@
     /* The ✦ Claude mark and the ★ main-keyword star. */
     --claude: 258 90% 66%;
     --main: 38 92% 50%;
+    /* The five backlink tools (the G·A·S·M·D chips): one tint each, text + soft background. They name a tool, not a status, so
+       none of them is a meaning colour. Light values: the app has no dark theme yet. */
+    --tool-gsc: 243 70% 48%;
+    --tool-gsc-soft: 243 100% 97%;
+    --tool-ahrefs: 207 90% 38%;
+    --tool-ahrefs-soft: 205 100% 94%;
+    --tool-semrush: 24 90% 40%;
+    --tool-semrush-soft: 30 100% 94%;
+    --tool-mangools: 300 55% 38%;
+    --tool-mangools-soft: 300 70% 96%;
+    --tool-dataforseo: 172 80% 27%;
+    --tool-dataforseo-soft: 168 65% 91%;
   }
 }
 
