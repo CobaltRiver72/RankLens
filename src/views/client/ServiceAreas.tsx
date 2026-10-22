@@ -26,11 +26,15 @@ import { Input } from "@/components/ui/input";
 import { Section } from "@/components/ui/section";
 import { EmptyState } from "@/components/EmptyState";
 import { KeywordLink } from "@/views/keyword/KeywordLink";
+import { KeywordStateChip, ScheduledKeysContext, useScheduledKeys } from "@/components/KeywordStateChip";
+import { keywordState } from "@/lib/rank/keywordState";
+import { rosterKey } from "@/lib/rank/types";
 
 const pathOf = (url: string) => url.replace(/^https?:\/\/[^/]+/i, "") || "/";
 
 export function ServiceAreas({ projectId }: { projectId: string }) {
   const { setView } = useAppState();
+  const scheduled = useScheduledKeys(projectId);
   const sitePages = useLiveQuery(() => db.sitePage.where("projectId").equals(projectId).toArray(), [projectId]);
   const roster = useLiveQuery(() => db.trackedKeyword.where("projectId").equals(projectId).toArray(), [projectId]);
   const services = useLiveQuery(() => db.servicePage.where("projectId").equals(projectId).toArray(), [projectId]);
@@ -42,6 +46,7 @@ export function ServiceAreas({ projectId }: { projectId: string }) {
   const locationPages = (sitePages ?? []).filter((p) => p.kind === "location").sort((a, b) => a.url.localeCompare(b.url));
 
   return (
+    <ScheduledKeysContext.Provider value={scheduled}>
     <div className="space-y-6">
       <p className="text-sm text-muted-foreground">
         Keywords for the client&rsquo;s other cities and pages. The main service pages (also the home city&rsquo;s) are on Services. Track
@@ -107,6 +112,7 @@ export function ServiceAreas({ projectId }: { projectId: string }) {
         </Section>
       )}
     </div>
+    </ScheduledKeysContext.Provider>
   );
 }
 
@@ -180,6 +186,7 @@ function PageKeywords({ projectId, page }: { projectId: string; page: AreaPage }
 function KeywordRow({ projectId, k, pageUrl, pages }: { projectId: string; k: TrackedKeyword; pageUrl: string | undefined; pages?: { url: string }[] }) {
   const isMoney = k.tier === "money";
   const isTracked = k.status === "active";
+  const scheduled = React.useContext(ScheduledKeysContext);
   return (
     <li className="flex flex-wrap items-center gap-2 py-1.5">
       <span className="min-w-0 flex-1 basis-40 truncate text-sm" title={k.location ? `${k.query} · checked from ${k.location}` : k.query}>
@@ -187,6 +194,8 @@ function KeywordRow({ projectId, k, pageUrl, pages }: { projectId: string; k: Tr
           {k.query}
         </KeywordLink>
       </span>
+      {/* The Track button says "tracking"; filed is the plain case. Only a retired keyword (tracking stopped) is named. */}
+      {keywordState(k, scheduled.has(rosterKey(k.query))) === "retired" && <KeywordStateChip state="retired" />}
       {pages && pages.length > 0 && (
         <Select size="sm" className="w-44" value="" aria-label={`Put ${k.query} on a page`} onChange={(e) => e.target.value && void setKeywordPage(projectId, k.query, e.target.value)}>
           <option value="">Put on a page…</option>

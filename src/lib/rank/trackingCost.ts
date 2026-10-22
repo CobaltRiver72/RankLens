@@ -31,6 +31,8 @@ export interface TrackingKeyword {
   location?: string;
   device?: DeviceChoice;
   schedule?: KeywordSchedule | null;
+  /** The keyword's own depth over the client's (monthlyCost reads it). */
+  depth?: number | null;
 }
 
 export type TrackingLine = "google" | "maps" | "finder" | "grid" | "volumes" | "shots";

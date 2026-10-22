@@ -69,11 +69,15 @@ export async function trackKeyword(
   });
 }
 
-/** Retire, never delete — a dropped keyword keeps its history so a past claim stays defensible. */
+/**
+ * Retire, never delete — a dropped keyword keeps its history so a past claim stays defensible. `stoppedAt` marks that it WAS tracked, so
+ * it reads "Retired", not "Filed" (lib/rank/keywordState.ts). A row that was already not tracked is left as it is.
+ */
 export async function untrackKeyword(projectId: string, query: string): Promise<void> {
   await db.transaction("rw", db.trackedKeyword, async () => {
     const rows = await rowsFor(projectId, rosterKey(query));
-    if (rows.length > 0) await db.trackedKeyword.bulkPut(rows.map((r) => ({ ...r, status: "retired" as const })));
+    const now = Date.now();
+    if (rows.length > 0) await db.trackedKeyword.bulkPut(rows.map((r) => (r.status === "active" ? { ...r, status: "retired" as const, stoppedAt: now } : r)));
   });
 }
 

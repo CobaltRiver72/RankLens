@@ -275,7 +275,7 @@ export function registerCompetitorTools(server) {
     {
       title: "Set a client's rank-check schedule",
       description:
-        'Switch a client\'s scheduled Google checks on or off and set the cadence (daily / weekly / biweekly = every 2 weeks / monthly / custom every N days) and depth (results read, 10–100; default 20). Or, with `keyword`, set one keyword\'s own cadence over the client\'s, or cadence: "inherit" to reset it to "same as client" (the keyword\'s own cadence is removed). The server then checks due keywords on its own, inside the daily DataForSEO spend ceiling. Switching on or checking more often SPENDS money: without confirm: true it returns only the plan and the cost over 30 days. Switching off needs no confirm. Keywords without a location are listed and not checked.',
+        'Switch a client\'s scheduled Google checks on or off and set the cadence (daily / weekly / biweekly = every 2 weeks / monthly / custom every N days) and depth (results read, 10–100; default 20). Or, with `keyword`, set one keyword\'s own cadence over the client\'s (a FILED keyword too: it waits there until tracking is switched on), or cadence: "inherit" to reset it to "same as client" (the keyword\'s own cadence is removed). The server then checks due keywords on its own, inside the daily DataForSEO spend ceiling. Switching on or checking more often SPENDS money: without confirm: true it returns only the plan and the cost over 30 days. Switching off needs no confirm. Keywords without a location are listed and not checked.',
       inputSchema: {
         project: PROJECT,
         cadence: CADENCE_OR_SAME.describe('"inherit" (with keyword only): reset the keyword to the client\'s own cadence.'),
@@ -302,9 +302,11 @@ export function registerCompetitorTools(server) {
       let afterRoster = roster;
       if (keyword) {
         const k = roster.find((x) => rosterKey(x.query) === rosterKey(keyword));
-        if (!k) throw new Error(`"${keyword}" is not an active tracked keyword for ${p0.name}.`);
+        // A FILED (or retired) keyword takes its own cadence too: it waits on the row and costs nothing until tracking is switched on.
+        const filed = k ? null : (tables.trackedKeyword || []).find((x) => x.projectId === p0.id && rosterKey(x.query) === rosterKey(keyword));
+        if (!k && !filed) throw new Error(`"${keyword}" is not on ${p0.name}'s list of keywords: add_tracked_keyword (track: false) files it first.`);
         const own = { cadence: sched.cadence, ...(sched.everyDays ? { everyDays: sched.everyDays } : {}) };
-        afterRoster = roster.map((x) => (x === k ? (inherit ? (({ schedule: _drop, ...rest }) => rest)(x) : { ...x, schedule: own }) : x));
+        afterRoster = k ? roster.map((x) => (x === k ? (inherit ? (({ schedule: _drop, ...rest }) => rest)(x) : { ...x, schedule: own }) : x)) : roster;
         after = monthlyCost(p0, afterRoster);
       } else {
         afterProject = { ...p0, rankSchedule: sched };
