@@ -388,6 +388,9 @@ Owned by the design-system session. Fix sessions use them and never change them;
 **Tokens added:** `--good`, `--good-soft`, `--warning`, `--warning-soft`, `--bad`, `--bad-soft`, `--info`, `--info-soft`, `--claude`,
 `--main` in `src/index.css`, mapped in `tailwind.config.js` as `good`, `warning`, `bad`, `info` (each with `.soft`), `claude`, `main`.
 No existing token value was changed.
+**Tool tokens (2026-10-22):** `--tool-gsc`, `--tool-ahrefs`, `--tool-semrush`, `--tool-mangools`, `--tool-dataforseo`, each with a `-soft` tint, mapped as
+`tool.gsc` … `tool.dataforseo`. They tint the five round G·A·S·M·D letters (`ToolChips`, `src/views/backlinks/badges.tsx`): a tool, not a status, so never use them for
+good or bad news.
 
 ## 12. The guard
 

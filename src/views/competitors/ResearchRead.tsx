@@ -76,7 +76,7 @@ export function ResearchRead({
   const readable = plan?.targets.filter((t) => t.action === "read") ?? [];
   const skipped = plan?.targets.filter((t) => t.action === "skip") ?? [];
   const noKey = plan ? !plan.keyOnServer : false;
-  const why = noKey ? `No ${SOURCE_LABEL[source]} key is saved on the server: add it in Imports → API connections.` : plan && !readable.length ? plan.note ?? "Nothing to read." : "";
+  const why = noKey ? `No ${SOURCE_LABEL[source]} key is saved on the server: add it in Imports → Keys and tokens → API connections.` : plan && !readable.length ? plan.note ?? "Nothing to read." : "";
 
   async function run() {
     setBusy(true);

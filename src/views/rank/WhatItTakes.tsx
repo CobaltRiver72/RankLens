@@ -91,7 +91,7 @@ function PullMissing({ projectId, domains, onPulled }: { projectId: string; doma
   }, []);
   React.useEffect(() => setEstimate(null), [source, domains.join(",")]);
   if (!sources) return null;
-  if (!source) return <p className="text-muted-foreground">No backlink API key saved yet (Imports → API connections), so their links can only be imported from an export.</p>;
+  if (!source) return <p className="text-muted-foreground">No backlink API key saved yet (Imports → Keys and tokens → API connections), so their links can only be imported from an export.</p>;
 
   // Free: the price of pulling all of them. Nothing is spent until the confirm after it.
   async function getPrice() {

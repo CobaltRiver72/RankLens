@@ -691,14 +691,14 @@ export function buildDomainColumns(mode: "clean" | "spam" = "clean"): ColumnDef<
      * one. The button that moves a domain across the Spam divide is in the Review column, beside the verdict.
      */
     id: "spam",
-    header: "Spam",
+    header: "Flagged by the API",
     accessorFn: (e) => e.spamLinks ?? 0,
-    size: COL_W.number,
+    size: COL_W.status,
     sortDescFirst: true,
-    meta: { label: "Ahrefs spam flag", align: "right" } satisfies ColumnMetaRL,
+    meta: { label: "Flagged by the API", align: "right" } satisfies ColumnMetaRL,
     cell: ({ row }) =>
       (row.original.spamLinks ?? 0) > 0 ? (
-        <Chip variant="bad" title={`Ahrefs flagged ${row.original.spamLinks} link(s) from this domain as spam`}>
+        <Chip variant="bad" title={`The API flagged ${row.original.spamLinks} link(s) from this domain as spam`}>
           Spam{(row.original.spamLinks ?? 0) > 1 ? ` ${row.original.spamLinks}` : ""}
         </Chip>
       ) : (

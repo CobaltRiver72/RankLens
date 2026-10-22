@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// Imports → API connections → Sign-ins: every time someone signed in to RankLens or
+// Imports → Keys and tokens → API connections → Sign-ins: every time someone signed in to RankLens or
 // tried to (time, result, where from, which browser), and "Sign out every device".
 // The server keeps the last 300 (server/signins.mjs). A new password in hPanel also
 // signs every device out.

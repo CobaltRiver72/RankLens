@@ -22,7 +22,7 @@
 //                is a max() across tools, so the per-tool detail is genuinely
 //                lost — but because the question is a COMPARISON ("Ahrefs says
 //                40, GSC says 1"), which a range control cannot express. The
-//                Overlap tab owns tool disagreement.
+//                Overlap card (on the Overview tab) owns tool disagreement.
 //   Everything Ahrefs offers that we hold no data for: IP address, Language,
 //                Author, Keywords in top 100, Page category, Content type,
 //                No. of redirects, Backlink type, Homepage links, External
@@ -275,7 +275,7 @@ export const LINK_FILTERS: FieldRegistry<LinkEntity> = {
       // Three states, not a yes/no: `isSpam` is stored as an explicit false for
       // 368 links and left undefined for 833. "Spam: no" over the undefined ones
       // would claim Ahrefs cleared links it never looked at.
-      hint: "Ahrefs' spam flag. 833 links were never assessed — those are not the same as 'not spam'.",
+      hint: "The spam flag the API gave (Ahrefs' \"Is spam\", DataForSEO's spam score). 833 links were never assessed — those are not the same as 'not spam'.",
       tokens: (l) => [l.isSpam === true ? "flagged" : l.isSpam === false ? "not-flagged" : "not-assessed"],
       options: [
         { value: "flagged", label: "Flagged as spam" },
@@ -302,10 +302,10 @@ export const DOMAIN_FILTERS: FieldRegistry<DomainEntity> = {
   fields: [
     {
       id: "spamFlag",
-      label: "Ahrefs spam flag",
+      label: "Flagged by the API",
       group: "Reviewed",
       kind: "enum",
-      hint: "Ahrefs' own \"Is spam\" flag on any link from this source. Their judgement, not yours — pair it with your verdict.",
+      hint: "The spam flag the API gave on any link from this source (Ahrefs' \"Is spam\", DataForSEO's spam score). Their judgement, not yours — pair it with your verdict.",
       tokens: (r) => [(r as { spamLinks?: number }).spamLinks ? "spam" : "clean"],
       options: [
         { value: "spam", label: "Flagged as spam" },

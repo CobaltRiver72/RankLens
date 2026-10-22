@@ -58,7 +58,7 @@ export function ReadControl({ client, feature, label, hint, version = 0, onDone 
   const p = plan.data;
   const reading = p?.items.filter((i) => i.action === "read") ?? [];
   const skipped = p?.items.filter((i) => i.action === "skip") ?? [];
-  const why = p && !p.keyOnServer ? "No DataForSEO key is saved on the server: add it in Imports → API connections." : (p?.blocked ?? (p && !reading.length ? "Everything was read in the last 25 days: nothing to buy yet." : ""));
+  const why = p && !p.keyOnServer ? "No DataForSEO key is saved on the server: add it in Imports → Keys and tokens → API connections." : (p?.blocked ?? (p && !reading.length ? "Everything was read in the last 25 days: nothing to buy yet." : ""));
 
   async function run() {
     setBusy(true);

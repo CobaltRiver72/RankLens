@@ -9,7 +9,7 @@ import type {
   BacklinkTool,
 } from "@/lib/backlinks/types";
 import * as React from "react";
-import { domainFlagMap, isQuarantined } from "@/lib/backlinks/quarantine";
+import { domainFlagMap, quarantineTest } from "@/lib/backlinks/quarantine";
 import { verdictMap } from "@/lib/backlinks/verdict";
 
 /** A project's backlink imports, newest first. */
@@ -103,9 +103,7 @@ export function useBacklinkStats(projectId: string | null): BacklinkStats {
 
   return React.useMemo(() => {
     // Quarantined spam domains (the Spam tab's rule, quarantine.ts) are left out of the tiles and the report, as the Domains tab leaves them out.
-    const spamByDomain = new Map<string, number>();
-    for (const l of allLinks) if (l.isSpam) spamByDomain.set(l.sourceDomainKey, (spamByDomain.get(l.sourceDomainKey) ?? 0) + 1);
-    const quarantined = (dk: string) => isQuarantined({ spamLinks: spamByDomain.get(dk), verdict: domainVerdicts?.get(dk)?.verdict, flag: flags?.get(dk)?.flag });
+    const quarantined = quarantineTest(allLinks, domainVerdicts, flags);
     const links = allLinks.filter((l) => !quarantined(l.sourceDomainKey));
     const domains = allDomains.filter((d) => !quarantined(d.domainKey));
     const toolCounts: Record<BacklinkTool, number> = { gsc: 0, ahrefs: 0, semrush: 0, mangools: 0, dataforseo: 0, manual: 0 };

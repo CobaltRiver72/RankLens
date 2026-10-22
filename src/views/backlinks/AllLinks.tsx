@@ -40,7 +40,7 @@ import { assertViewParity } from "@/lib/filters/parity";
 import { BACKLINK_PRESETS } from "./presets";
 import { useTableFilters } from "@/lib/filters/useTableFilters";
 import { FilterChipRow, FilterControls, type FilterUi } from "@/components/filters/FilterBar";
-import { ClassificationBadge } from "./badges";
+import { ClassificationBadge, ToolChips } from "./badges";
 import { DetailSheet } from "./DetailSheet";
 import { QueueButton } from "./QueueButton";
 import { VerifySettings } from "./VerifySettings";
@@ -743,6 +743,7 @@ export function AllLinks({ projectId }: { projectId: string }) {
             getId={linkRowId}
             title={(e) => <LinkCardTitle link={e} />}
             stats={(e) => [
+              { label: "Found by", value: <ToolChips gsc={e.gsc} inAhrefs={e.inAhrefs} inSemrush={e.inSemrush} inMangools={e.inMangools} inDataforseo={e.inDataforseo} /> },
               { label: "Classification", value: <ClassificationBadge bucket={e.bucket} gsc={e.gsc} /> },
               { label: "DR", value: e.domainRating != null ? fmtInt(e.domainRating) : null },
               { label: "Traffic", value: e.domainTraffic != null ? fmtInt(e.domainTraffic) : null },

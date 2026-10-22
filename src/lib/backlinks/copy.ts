@@ -32,6 +32,29 @@ export const TOOL_SHORT: Record<BacklinkTool, string> = {
   manual: "Manual",
 };
 
+/** The tool's plain name in a hover or a screen-reader label ("Search Console", not "Google Search Console"). */
+export const TOOL_PLAIN: Record<BacklinkTool, string> = {
+  gsc: "Search Console",
+  ahrefs: "Ahrefs",
+  semrush: "Semrush",
+  mangools: "Mangools",
+  dataforseo: "DataForSEO",
+  manual: "Added by hand",
+};
+
+/**
+ * The hover and the screen-reader label of one G·A·S·M·D chip: "Found by Ahrefs on 3 Oct 2026" or "Not in Ahrefs".
+ * `when` is the tool's data day already formatted ("3 Oct 2026"), or empty when it is not known.
+ * Search Console's "not in" carries the sampling note (rule 1 at the top of this file): its link reports are samples, so
+ * absence there says nothing about Google.
+ */
+export function toolChipLabel(tool: BacklinkTool, present: boolean, when?: string): string {
+  const name = TOOL_PLAIN[tool];
+  if (present) return when ? `Found by ${name} on ${when}` : `Found by ${name}`;
+  if (tool === "gsc") return "Not in Search Console (it samples its link reports, so this does not mean Google ignores the link)";
+  return `Not in ${name}`;
+}
+
 /** Single-letter chip in the Tools column. */
 export const TOOL_CHIP: Record<BacklinkTool, string> = {
   gsc: "G",
