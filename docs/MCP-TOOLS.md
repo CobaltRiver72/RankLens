@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 250 tools: 231 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 293 tools: 274 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -239,7 +239,7 @@ Log a dated event on a client's timeline: a launch, redirect, title/meta/content
 
 ### `add_tracked_keyword`
 
-Add a keyword to a client's SERP Tracker roster (idempotent: an active one is returned as is; a retired one is reactivated). Without a location it is given the client's keyword location (Client → Location; the business address's city until one is saved), as the app does, so it is checked locally rather than skipped.
+Add a keyword to a client's SERP Tracker roster (idempotent: an active one is returned as is; a retired one is reactivated). A device choice that makes a tracked keyword cost more (device "both": a check on each, twice the cost) answers the cost before → after and is saved only with confirm: true; one device, or a keyword filed with track: false, saves at once. Without a location it is given the client's keyword location (Client → Location; the business address's city until one is saved), as the app does, so it is checked locally rather than skipped. track: false puts it on the roster WITHOUT tracking it (its tier, target page, priority, location, tags saved; status stays not tracked): use it when filing keywords on services or marking money keywords. Tracking is the owner's switch (Client → Services → Track), unless he asks you to track; a keyword he already tracks stays tracked.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -247,16 +247,18 @@ Add a keyword to a client's SERP Tracker roster (idempotent: an active one is re
 | `keyword` | string | yes |  |
 | `targetPage` | string |  | The page this keyword should rank with. |
 | `location` | string |  | City, zip, or "lat,long". |
-| `device` | `desktop` \| `mobile` |  |  |
+| `device` | `desktop` \| `mobile` \| `both` |  | "desktop" (a computer), "mobile" (a phone) or "both": checked on each, twice the checks and the cost (Maps and More businesses follow). Omit to follow the client's device. |
 | `priority` | `low` \| `medium` \| `high` |  |  |
 | `tags` | string[] |  |  |
 | `tier` | `money` \| `supporting` |  |  |
 | `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `track` | boolean |  | Default true. false: on the roster, not tracked (the owner switches tracking on). |
+| `confirm` | boolean |  | Must be true to save a device choice that makes a tracked keyword cost more (device "both"). Without it you get the cost before → after. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `update_tracked_keyword`
 
-Change a tracked keyword's target page, location, device, priority, tags or tier; status retired stops tracking it (history is kept).
+Change a tracked keyword's target page, location, device (desktop, mobile or both: both is a check on each, so the keyword costs twice), priority, tags or tier; status retired stops tracking it (history is kept). A device that makes a tracked keyword cost more (both) answers the cost before → after and is saved only with confirm: true; going back to one device, or any change that does not raise the cost, saves at once.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -265,11 +267,12 @@ Change a tracked keyword's target page, location, device, priority, tags or tier
 | `status` | `active` \| `retired` |  |  |
 | `targetPage` | string |  | The page this keyword should rank with. |
 | `location` | string |  | City, zip, or "lat,long". |
-| `device` | `desktop` \| `mobile` |  |  |
+| `device` | `desktop` \| `mobile` \| `both` |  | "desktop" (a computer), "mobile" (a phone) or "both": checked on each, twice the checks and the cost (Maps and More businesses follow). Omit to follow the client's device. |
 | `priority` | `low` \| `medium` \| `high` |  |  |
 | `tags` | string[] |  |  |
 | `tier` | `money` \| `supporting` |  |  |
 | `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `confirm` | boolean |  | Must be true to save a device choice that costs more. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `set_target_page`
@@ -292,7 +295,7 @@ Check real Google results (DataForSEO) for a client's keywords — by default it
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `keywords` | `tracked` \| string[] |  | "tracked" (default) or a list of keywords. |
 | `location` | string |  | Override every keyword's location: "Naples, FL", "Florida", or DataForSEO's "Naples,Florida,United States". |
-| `device` | `desktop` \| `mobile` |  | Override every keyword's device. Default: the keyword's saved device, else desktop. |
+| `device` | `desktop` \| `mobile` \| `both` |  | Override every keyword's device: "desktop", "mobile", or "both" (each keyword checked on a computer AND a phone: twice the checks and the cost). Default: the keyword's saved device, else the client's (set_rank_schedule), else desktop; a keyword saved as both is checked on both. |
 | `depth` | integer |  | How many Google results to read, 10–100 in steps of 10. Default 100. DataForSEO bills per 10 results: 100 costs $0.006 a keyword, 10 costs $0.0006. |
 | `recheck` | boolean |  | Also re-buy keywords checked in the last 12 hours. |
 | `dryRun` | boolean |  | true: return the plan and estimated cost only. Same as leaving confirm off. |
@@ -511,30 +514,50 @@ The per-client "GBP tracking" switch (OFF for every client until the user turns 
 
 ### `grid_scan`
 
-Scan keywords over a grid of points around the shop (default 7×7, a mile apart): one Google Maps check from each point, on DataForSEO's standard queue ($0.0006 each, so about $0.029 a keyword for 7×7). It needs the shop's pin CONFIRMED by the user (Client → Location). SPENDS: without confirm: true it returns only the plan and the cost. With it, the scans start at once and finish in a few minutes: read them with grid_results. Agree it with the user first. Never loops: one scan per keyword, and a keyword already being scanned is skipped.
+Scan keywords over a grid of points around the shop (3×3 up to 15×15, default 7×7, 0.1 to 10 miles apart): one Google Maps check from each point, on DataForSEO's standard queue ($0.0006 each, so about $0.029 a keyword for 7×7). It needs the shop's pin CONFIRMED by the user (Client → Location). SPENDS: without confirm: true it returns only the plan and the cost. With it, the scans start at once and finish in a few minutes: read them with grid_results. Agree it with the user first. Never loops: one scan per keyword, and a keyword already being scanned is skipped. A point where Google lists fewer than 5 businesses (a thin answer: too zoomed in for the area) is asked again a step wider, at most twice and never wider than zoom 10, $0.0006 a point each time (through the spend guard, added to the scan's cost); grid_results lists those points. The client's saved zoom (set_grid_schedule, or Map grid → Scan settings) is used unless zoom is passed.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `keywords` | string[] | yes |  |
-| `size` | `5` \| `7` \| `9` |  | Points per side (5, 7 or 9). Default: the client's grid, else 7. |
-| `spacing` | number |  | Miles between neighbouring points. Default: the client's grid, else 1. |
-| `zoom` | integer |  | Maps zoom per point. Default 14. |
+| `size` | `3` \| `5` \| `7` \| `9` \| `11` \| `13` \| `15` |  | Points per side: 3, 5, 7, 9, 11, 13 or 15. Default: the client's grid, else 7. A 15×15 is 225 checks, about $0.135 a keyword. |
+| `spacing` | number |  | Miles between neighbouring points: 0.1, 0.25, 0.5, then 1 to 10. Default: the client's grid, else 1. |
+| `zoom` | integer |  | Maps zoom per point. Default 12 (at 14 Google lists only the few businesses in a small window, so ranks read wrong). |
 | `confirm` | boolean |  | Must be true to start the scans: they cost money. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `import_grid_scan`
+
+Bring ONE keyword's map grid scan from another tool (source: brightlocal, from a BrightLocal Local Search Grid PDF) into RankLens, so the client's old history sits beside RankLens's own scans. FREE: it never spends and is never posted to DataForSEO. ALWAYS call it twice: first WITHOUT confirm (a dry run: it checks everything and returns what it would write, writes nothing), read the summary and the warnings, then again with confirm: true and the SAME arguments. Never confirm if the dry run refused or warned about the average: re-read the grid instead; never guess a number. Arguments: project (the client); source: "brightlocal"; scannedOn: the day the scan was made, yyyy-mm-dd; keyword: the search as the tool printed it; size: points per side (3, 5, 7, 9, 11, 13 or 15); spacingMiles (or spacingMeters): the distance between neighbouring points (BrightLocal: 0.1, 0.25, 0.5, then 1 to 10 miles; ask the owner if you do not know it); center: { lat, lng } only if the PDF states the grid's centre, else the client's confirmed pin is used; points: an array of `size` rows, NORTH row first, each an array of `size` numbers, WEST first: the client's rank at that point, 1 to 20, 21 when the tool shows it as not found ("20+" or a grey dot), null for a point you could not read (it is left out of every number). The row count and each row's length must equal size or it is refused. averageRank: the average map rank the tool printed for that keyword (BrightLocal counts a point shown as "-", not found, as 21), or null if it printed a dash; competitors: the tool's competitor table, each { name, averageRank, reviews, rating, primaryCategory, categories: [extra categories], links, authority } (every field but name may be null). Refused: a size not on the list, rows that do not match the size, a rank outside 1–21, a date that is not a real day, in the future or before 2012, no keyword or spacing, no pin and no centre. The same client + keyword + day + source is the same scan: importing it again REPLACES it (its points and competitors), nothing else is touched and nothing is ever deleted. Imported scans show on Local → Map grid labelled "BrightLocal · 9×9 · 2 mi", and in Market and the reports; they never join a RankLens average or a change since the last scan, because the grid differs. Needs the vault's confirmed pin (Client → Location) unless center is given.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `source` | `brightlocal` | yes | The tool the scan came from: brightlocal. |
+| `scannedOn` | string | yes | The day the tool made the scan, yyyy-mm-dd (BrightLocal: the selected timeline date, also "Generated:" on page 1). |
+| `keyword` | string | yes | The search term as the tool printed it ("Results for '…'"). |
+| `size` | `3` \| `5` \| `7` \| `9` \| `11` \| `13` \| `15` | yes | Points per side: 3, 5, 7, 9, 11, 13 or 15. |
+| `spacingMiles` | number |  | Miles between neighbouring points. |
+| `spacingMeters` | number |  | The same in meters, if the tool gave meters. Give miles or meters, not both. |
+| `center` | { lat: number, lng: number } |  | The grid's centre if the PDF states it; leave out to use the client's confirmed pin. |
+| `points` | integer \| null[][] | yes | size rows, north first, each size entries, west first: rank 1-20, 21 = not found, null = could not be read. |
+| `averageRank` | number \| null |  | The average map rank the tool printed for this keyword (not found counted as 21); null when it printed a dash. |
+| `competitors` | { name: string, averageRank?: number \| null, reviews?: number \| null, rating?: number \| null, primaryCategory?: string,null, categories?: string[], links?: number \| null, authority?: number \| null }[] |  | The tool's top competitors for this keyword. |
+| `confirm` | boolean |  | Must be true to write. Without it: a dry run that writes nothing. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `set_grid_schedule`
 
-Set a client's map grid (size 5/7/9, miles between points, zoom) and which keywords are scanned on their own, each weekly, biweekly (every 2 weeks) or monthly (OFF for every keyword until set). `schedule` changes the keywords it names and leaves the others (cadence "off" takes one off); `weekly` (the old way) replaces the whole schedule with those keywords, weekly ([] switches every scan off). Each scan spends (about $0.029 a keyword for 7×7: about $0.13 a month weekly, $0.06 every 2 weeks, $0.03 monthly); anything that costs more, or a keyword new to the schedule, needs confirm: true (without it, only the cost). Needs the shop's pin confirmed by the user. Less, or off, needs no confirm. A one-time scan is grid_scan. Agree it with the user first.
+Set a client's map grid (size 3 to 15, miles between points, zoom) and which keywords are scanned on their own, each weekly, biweekly (every 2 weeks) or monthly (OFF for every keyword until set). `schedule` changes the keywords it names and leaves the others (cadence "off" takes one off); `weekly` (the old way) replaces the whole schedule with those keywords, weekly ([] switches every scan off). Each scan spends (about $0.029 a keyword for 7×7: about $0.13 a month weekly, $0.06 every 2 weeks, $0.03 monthly); anything that costs more, or a keyword new to the schedule, needs confirm: true (without it, only the cost). Needs the shop's pin confirmed by the user. Less, or off, needs no confirm. A one-time scan is grid_scan. Agree it with the user first.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `schedule` | { keyword: string, cadence: `weekly` \| `biweekly` \| `monthly` \| `off` }[] |  | Keywords and how often each is scanned; "off" takes a keyword off. Keywords not named keep their cadence. |
 | `weekly` | string[] |  | The old way: the keywords to scan every week, replacing the whole schedule; [] switches every scan off. Omit to leave as is. |
-| `size` | `5` \| `7` \| `9` |  |  |
+| `size` | `3` \| `5` \| `7` \| `9` \| `11` \| `13` \| `15` |  |  |
 | `spacing` | number |  |  |
-| `zoom` | integer |  |  |
+| `zoom` | integer |  | Maps zoom per point, as on Map grid → Scan settings: 13 neighbourhood, 12 town (default), 11 wide area, 10 rural. Free; scans at different zooms are not compared. |
 | `confirm` | boolean |  | Must be true to save a schedule that costs more, or puts a new keyword on it. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
@@ -563,7 +586,7 @@ The per-client "Keyword volumes" switch (OFF for every client until the user tur
 
 ### `keyword_difficulty`
 
-Keyword difficulty, 0–100 (0–29 easy, 30–59 medium, 60–100 hard): how hard it is to reach Google's top 10 for the keyword. READS what RankLens has stored per keyword: the number, its word, the source (DataForSEO Labs or Ahrefs) and the day it was read. A stored number is reused for 30 days. Pass `keywords` to read some; by default it reads the client's Game Plan keywords and tracked keywords. With `pull: true` it is a DRY RUN: it says how many keywords are due (none stored, older than 30 days, another source, or all with `force`), the price (DataForSEO: $0.012 a request of up to 1,000 keywords + $0.00012 a keyword; Ahrefs: about 11 API units a keyword, at least 50 a request) and what would be reused, and writes nothing. It reads and SPENDS only with `pull: true` AND `confirm: true`, through the server's daily spend ceiling and the spend ledger; say the price to the user first. The owner picks the source (`source`, default dataforseo). Nothing runs on a schedule. The same numbers are the Difficulty column on Search Console keywords and the Game Plan.
+Keyword difficulty, 0–100 (0–29 easy, 30–59 medium, 60–100 hard): how hard it is to reach Google's top 10 for the keyword. READS what RankLens has stored per keyword: the newest number, its word, the source (DataForSEO Labs or Ahrefs) and the day it was read, and bySource with each source's own number when both have read it (they are kept side by side, never one replacing the other). A stored number is reused for 30 days. Pass `keywords` to read some; by default it reads the client's Game Plan keywords and tracked keywords. With `pull: true` it is a DRY RUN: it says how many keywords are due (none stored, older than 30 days, another source, or all with `force`), the price (DataForSEO: $0.012 a request of up to 1,000 keywords + $0.00012 a keyword; Ahrefs: about 11 API units a keyword, at least 50 a request) and what would be reused, and writes nothing. It reads and SPENDS only with `pull: true` AND `confirm: true`, through the server's daily spend ceiling and the spend ledger; say the price to the user first. The owner picks the source (`source`, default dataforseo). Nothing runs on a schedule. The same numbers are the Difficulty column on Search Console keywords and the Game Plan.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1018,7 +1041,7 @@ Write (dryRun: true first, show the user, run it only on their yes). Creates a c
 | `notes` | string \| null |  | Free notes about the client. null clears. |
 | `industry` | string[] |  | Industry tags, e.g. ["window-tint"]. Replaces the list. |
 | `startedAt` | string \| null |  | The day the SEO project started (yyyy-mm-dd): the change log counts from here. null clears. |
-| `business` | { legalName?: string \| null, gmbName?: string \| null, alternateNames?: string[] \| null, businessKind?: `auto-detailing` \| `window-tint` \| `ppf` \| `auto-body` \| `car-wash` \| `auto-repair` \| `other` \| null, description?: string \| null, disambiguatingDescription?: string \| null, website?: string \| null, streetAddress?: string \| null, addressLine2?: string \| null, addressLocality?: string \| null, addressRegion?: string \| null, postalCode?: string \| null, addressCountry?: string \| null, latitude?: number \| null, longitude?: number \| null, hasMap?: string \| null, telephone?: string \| null, email?: string \| null, priceRange?: string \| null, foundingDate?: string \| null, employeesMin?: integer \| null, employeesMax?: integer \| null, serviceRadiusM?: number \| null, hours?: { day: `Monday` \| `Tuesday` \| `Wednesday` \| `Thursday` \| `Friday` \| `Saturday` \| `Sunday`, opens?: string, closes?: string, closed?: boolean }[] \| null, logoUrl?: string \| null, imageUrls?: string[] \| null } |  | Business facts; merged field by field into what is there. null clears a field. |
+| `business` | { legalName?: string \| null, gmbName?: string \| null, alternateNames?: string[] \| null, businessKind?: `auto-detailing` \| `window-tint` \| `ppf` \| `auto-body` \| `car-wash` \| `auto-repair` \| `other` \| null, description?: string \| null, disambiguatingDescription?: string \| null, website?: string \| null, streetAddress?: string \| null, addressLine2?: string \| null, addressLocality?: string \| null, addressRegion?: string \| null, postalCode?: string \| null, addressCountry?: string \| null, latitude?: number \| null, longitude?: number \| null, hasMap?: string \| null, telephone?: string \| null, email?: string \| null, priceRange?: string \| null, foundingDate?: string \| null, employeesMin?: integer \| null, employeesMax?: integer \| null, serviceRadiusM?: number \| null, hours?: { day: `Monday` \| `Tuesday` \| `Wednesday` \| `Thursday` \| `Friday` \| `Saturday` \| `Sunday`, opens?: string, closes?: string, closed?: boolean }[] \| null, logoUrl?: string \| null, imageUrls?: string[] \| null, gbpPrimaryCategory?: string \| null, gbpAdditionalCategories?: string[] \| null } |  | Business facts; merged field by field into what is there. null clears a field. |
 | `owner` | { firstName?: string \| null, lastName?: string \| null, displayName?: string \| null, role?: `owner` \| `founder` \| `ceo` \| `other` \| null, roleLabel?: string \| null, telephone?: string \| null, email?: string \| null, imageUrl?: string \| null, bio?: string \| null, disambiguatingDescription?: string \| null, occupation?: string \| null, education?: string \| null } |  | The person behind the business; merged field by field. null clears a field. Date of birth and gender are app-only. |
 | `brandTerms` | string[] |  | Words that make a Search Console query 'branded'. Replaces the list. |
 | `serviceTerms` | string[] |  | Service words used to classify keywords. Replaces the list. |
@@ -1043,7 +1066,7 @@ Write (dryRun: true first, show the user, run it only on their yes). Changes onl
 | `notes` | string \| null |  | Free notes about the client. null clears. |
 | `industry` | string[] |  | Industry tags, e.g. ["window-tint"]. Replaces the list. |
 | `startedAt` | string \| null |  | The day the SEO project started (yyyy-mm-dd): the change log counts from here. null clears. |
-| `business` | { legalName?: string \| null, gmbName?: string \| null, alternateNames?: string[] \| null, businessKind?: `auto-detailing` \| `window-tint` \| `ppf` \| `auto-body` \| `car-wash` \| `auto-repair` \| `other` \| null, description?: string \| null, disambiguatingDescription?: string \| null, website?: string \| null, streetAddress?: string \| null, addressLine2?: string \| null, addressLocality?: string \| null, addressRegion?: string \| null, postalCode?: string \| null, addressCountry?: string \| null, latitude?: number \| null, longitude?: number \| null, hasMap?: string \| null, telephone?: string \| null, email?: string \| null, priceRange?: string \| null, foundingDate?: string \| null, employeesMin?: integer \| null, employeesMax?: integer \| null, serviceRadiusM?: number \| null, hours?: { day: `Monday` \| `Tuesday` \| `Wednesday` \| `Thursday` \| `Friday` \| `Saturday` \| `Sunday`, opens?: string, closes?: string, closed?: boolean }[] \| null, logoUrl?: string \| null, imageUrls?: string[] \| null } |  | Business facts; merged field by field into what is there. null clears a field. |
+| `business` | { legalName?: string \| null, gmbName?: string \| null, alternateNames?: string[] \| null, businessKind?: `auto-detailing` \| `window-tint` \| `ppf` \| `auto-body` \| `car-wash` \| `auto-repair` \| `other` \| null, description?: string \| null, disambiguatingDescription?: string \| null, website?: string \| null, streetAddress?: string \| null, addressLine2?: string \| null, addressLocality?: string \| null, addressRegion?: string \| null, postalCode?: string \| null, addressCountry?: string \| null, latitude?: number \| null, longitude?: number \| null, hasMap?: string \| null, telephone?: string \| null, email?: string \| null, priceRange?: string \| null, foundingDate?: string \| null, employeesMin?: integer \| null, employeesMax?: integer \| null, serviceRadiusM?: number \| null, hours?: { day: `Monday` \| `Tuesday` \| `Wednesday` \| `Thursday` \| `Friday` \| `Saturday` \| `Sunday`, opens?: string, closes?: string, closed?: boolean }[] \| null, logoUrl?: string \| null, imageUrls?: string[] \| null, gbpPrimaryCategory?: string \| null, gbpAdditionalCategories?: string[] \| null } |  | Business facts; merged field by field into what is there. null clears a field. |
 | `owner` | { firstName?: string \| null, lastName?: string \| null, displayName?: string \| null, role?: `owner` \| `founder` \| `ceo` \| `other` \| null, roleLabel?: string \| null, telephone?: string \| null, email?: string \| null, imageUrl?: string \| null, bio?: string \| null, disambiguatingDescription?: string \| null, occupation?: string \| null, education?: string \| null } |  | The person behind the business; merged field by field. null clears a field. Date of birth and gender are app-only. |
 | `brandTerms` | string[] |  | Words that make a Search Console query 'branded'. Replaces the list. |
 | `serviceTerms` | string[] |  | Service words used to classify keywords. Replaces the list. |
@@ -1182,7 +1205,7 @@ Write (dryRun: true first). A free plain-HTTP trace of every approved, done or v
 
 ### `upsert_service`
 
-Write (dryRun: true first). With serviceId it changes that service; without, it adds one by name (or finds the one that already has that name and changes it). Only the fields passed change; the lists (keywords, brands, tiers, synonyms) REPLACE the whole list, so read list_services first. name on an existing service renames it (the id stays). A name typed here counts as confirmed, as in the app; pass nameConfirmed: false to leave it unconfirmed. page must be a page of the client's own site. Tiers, prices and warranties are the client's words: never invent them. No delete here: removing a service is done in the app.
+Write (dryRun: true first). With serviceId it changes that service; without, it adds one by name (or finds the one that already has that name and changes it). Only the fields passed change; the lists (keywords, brands, tiers, synonyms) REPLACE the whole list, so read list_services first. KEYWORDS ON A SERVICE: the service page is also the shop's HOME-CITY page, so its keywords are the service plain ('ceramic coating'), near me, and the service + the home city or its ZIP ('ceramic coating alpharetta', 'ceramic coating 30004'). A keyword naming ANOTHER city ('ceramic coating buford', '… suwanee ga', '… atlanta') does NOT go here: it belongs on that city's location page (add_tracked_keyword with track: false and targetPage: the location page; if the site has none, say so). The answer's otherCity list flags any such keyword passed here. Filing keywords never starts tracking. name on an existing service renames it (the id stays). A name typed here counts as confirmed, as in the app; pass nameConfirmed: false to leave it unconfirmed. page must be a page of the client's own site. Tiers, prices and warranties are the client's words: never invent them. No delete here: removing a service is done in the app.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1306,7 +1329,7 @@ Write (dryRun: true first). Edit an annotation on a client's timeline: move its 
 | `label` | string |  |  |
 | `kind` | `launch` \| `redirect` \| `title` \| `content` \| `schema` \| `links` \| `gbp` \| `algorithm-update` \| `note` \| `meta` \| `internal-links` \| `technical` \| `other` |  |  |
 | `url` | string \| null |  | null clears. |
-| `keywords` | string[] or null |  | The keywords the change was meant to move (replaces the list); null clears. |
+| `keywords` | string[] \| null |  | The keywords the change was meant to move (replaces the list); null clears. |
 | `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
@@ -1474,17 +1497,6 @@ A client's tracked-keyword roster in ONE call: target page, location, device, pr
 | `status` | `active` \| `retired` \| `all` |  | Default active. |
 | `positions` | boolean |  | Include the rank table fields (default true). false: the roster alone, no Search Console reads. |
 
-### `keyword_overview`
-
-Read-only. The app's Keyword page as JSON: for ONE keyword, the one-line summary ('Google #4 on computer, #11 on phone · Maps #3 · Search Console 34.7 · … · named by 2 of 4 AI tools') and then each part: its facts (service, tier, target page, location, devices), Search Console for the period and the period before (clicks, impressions, CTR, average position, the pages that show), Google now on a computer and on a phone apart (position and move, the URL that ranks, the top 10, the 3-pack, ads), Google Maps and the Local Finder, the latest Map grid scan, AI Visibility (named in X of Y AI tools, cited, which competitors they named, Google's AI Overview), the chosen competitors' positions, and the notes for the keyword, its page and the site with 'What changed after' (28 days) for the newest ones. Use it for 'tell me everything about this keyword'. A keyword that is not tracked still answers (Search Console, AI and grid parts show what exists). Nothing is checked, scanned or bought; a part that could not be read says so in `errors` and the rest still comes back. Longer reads: rank_history, gsc_history, grid_results, ai_keyword_visibility, change_results (the note ids are in `notes`), what_it_takes, backlink_gap.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
-| `keyword` | string | yes | The keyword, as tracked or as Search Console has it (case and spacing do not matter). |
-| `start` | string |  | Search Console period start (default: the 28 days ending at the last stored day). Use the client's firstDay (gsc_status) for everything stored. |
-| `end` | string |  | Search Console period end (default: the last stored day). |
-
 ### `rank_history`
 
 Day-by-day position for one keyword (or one page) over a range, every point with its source (gsc / dataforseo), fetchedAt and location. For a keyword it also says which URL ranked each day and flags URL swaps and days the ranking URL was not the target page, and gives mapsPosition: the client's own Google Maps position (1–100) in the latest map check with its move, and each map check in the range. Annotations inside the range are included.
@@ -1498,6 +1510,8 @@ Day-by-day position for one keyword (or one page) over a range, every point with
 | `end` | string |  | Default yesterday. |
 | `location` | string |  | Only SERP checks for this location (substring). |
 | `device` | `desktop` \| `mobile` |  | Only SERP checks for this device. |
+| `summary` | boolean \| `week` \| `month` |  | Instead of every day: one row per week or month (true picks week for ranges up to 180 days, else month): best, average (impression-weighted) and last position from Search Console, best and last SERP check, clicks, impressions, the URL that ranked most, and the moves. Use it for long ranges (a whole stored range can be 180,000 characters day by day). |
+| `limit` | integer |  | Day by day: only the newest N points (the answer says how many there were). |
 
 ### `rank_movers`
 
@@ -1530,6 +1544,18 @@ The results page from a SERP check (DataForSEO) for a keyword: top organic resul
 | `device` | `desktop` \| `mobile` |  |  |
 | `top` | integer |  | Organic results to return (default 20). |
 
+### `set_keyword_depth`
+
+Set how deep ONE tracked keyword's scheduled SERP checks read (10–100 in tens), over the client's depth (set_rank_schedule), or null to follow the client again. For a keyword the client is not found for at the client's depth: check it once deeper first (run_serp_check with depth 30/50/100 and recheck: true), and if it shows up at #34, track it at 40 or 50; the other keywords stay as they are. DataForSEO bills per 10 results, so a deeper keyword costs more every check: anything that raises the monthly cost needs confirm: true (without it, only the cost before → after). Less, or null, saves at once. Agree it with the user first.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `keyword` | string | yes |  |
+| `depth` | integer \| null | yes | 10–100 (rounded up to tens), or null for the client's depth. |
+| `confirm` | boolean |  | Must be true to save a change that costs more. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
 ### `cannibalisation_report`
 
 Keywords where two or more of a client's pages compete for the same search, from Search Console's keyword × page rows in the lifetime store (a standard export has no keyword ↔ page link). A page competes when it takes at least 10% of the keyword's impressions (and 5+) at an average position in the top 30; spellings of one URL are one page; branded keywords and the Business Profile's website link (?utm_source=GBP etc., the map-pack listing, not an organic page) are left out by default. Per keyword: the competing pages with their share and position, the severity and why, the page meant to win (a tracked keyword's or Game Plan target) and whether it leads. Also the page PAIRS that compete on the most keywords (merge or differentiate candidates). Pass keyword for one keyword in detail, including how often the daily top page changed. Same rules as RankLens → Cannibalisation. To record findings, use create_issue with dedupeKey "cannibal:<keyword in lower case>" (what the app's "Record as an issue" uses).
@@ -1558,6 +1584,7 @@ Every place×service cell for a client: demand (impressions/clicks, current vs p
 | `service` | string |  | Filter to one service (by name). |
 | `place` | string |  | Filter to one place (or "Implicit local"). |
 | `limit` | integer |  | Cells to return (default 100), sorted by score desc. |
+| `targetOnly` | boolean |  | Only the client's target cities (its place list, Client → Local places) and "Implicit local": the cells LinkMap should plan pages and links for. The others are possible new targets. |
 
 ### `list_vendors`
 
@@ -1687,6 +1714,16 @@ Read-only. For one dated change (a page, a keyword, or the whole client) the out
 | `value` | string |  | The page address or the keyword. |
 | `event` | string |  | The change's id from client_timeline: it is then not listed as 'also near this day' (which would make every result 'indicative, not proof'). |
 
+### `what_works`
+
+Read-only. What changes rankings and what doesn't, as patterns from the stored daily rank checks: (1) the playbook table — each kind of change (title rewrites, content changes, internal links, schema, Google Business Profile changes, links going live …), how many were measured, how many were followed by a gain beyond keywords nobody touched, and the typical size; (2) the link dose table — pages grouped by links gained in a month (0, 1–2, 3–5, 6+) with the median change in position 30/60/90 days later beside pages that gained none, split by kind of link and anchor type. Fewer than 5 measured (or 5 pages) is 'too few to say', never a number. Patterns, not proof. With a project it reads that client only (and, with `page`, that page's months).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string |  | Omit for every client. |
+| `part` | `playbook` \| `links` \| `both` |  |  |
+| `page` | string |  | One of the client's pages, for its links month by month. |
+
 ### `change_results`
 
 Read-only. Did it work? For one note or change (give its id: from list_annotations, client_timeline or change_log) the table of every keyword in its scope: where Google had it before → after (computer and phone apart), Maps, Search Console position, clicks and impressions, the 28 days before against the first 28, 56 and 90 days after. A page note: the keywords the page ranks for (tracked ones and Search Console's); a site note: the tracked keywords; a note naming keywords: those keywords. Google ranks are judged beyond tracked keywords nobody changed near the day; a window not over is 'so far', under 7 days is 'too soon', and a keyword with too few readings or clicks is 'too few to tell', never a number. The other changes near the day are listed beside it: indicative, not proof. Without an id, give a day and a scope (site, page, keyword or keywords). Same table as the app's 'What changed after'. After logging a note, read this when asked 'did it work'.
@@ -1699,17 +1736,42 @@ Read-only. Did it work? For one note or change (give its id: from list_annotatio
 | `scope` | `site` \| `page` \| `keyword` \| `keywords` |  | With no id: what the change was about (default the whole client). |
 | `value` | string |  | The page address, or the keyword, for scope page or keyword. |
 | `keywords` | string[] |  | The keywords, for scope keywords (or extra keywords of a page change). |
-| `windowDays` | 28 \| 56 \| 90 |  | One window only; default all three. |
+| `windowDays` | `28` \| `56` \| `90` |  | One window only; default all three. |
 
-### `what_works`
+### `search_funnel`
 
-Read-only. What changes rankings and what doesn't, as patterns from the stored daily rank checks: (1) the playbook table — each kind of change (title rewrites, content changes, internal links, schema, Google Business Profile changes, links going live …), how many were measured, how many were followed by a gain beyond keywords nobody touched, and the typical size; (2) the link dose table — pages grouped by links gained in a month (0, 1–2, 3–5, 6+) with the median change in position 30/60/90 days later beside pages that gained none, split by kind of link and anchor type. Fewer than 5 measured (or 5 pages) is 'too few to say', never a number. Patterns, not proof. With a project it reads that client only (and, with `page`, that page's months).
+Read-only. The search funnel for ONE keyword or ONE page over a period: impressions and clicks from Search Console, then visits from Google and leads from Google Analytics. Same numbers as the 'After the click' card in the Search Console drawer. A keyword has no visits of its own in Analytics (it records the landing page, not the search), so a keyword's visits and leads are those of the pages it ranks on (the top 20 by clicks): say so when you quote them. Visits = Google-search sessions; leads = the client's chosen lead events (a visit that calls and sends a form is two). Quote 'approx.' when the answer says days are approximate, and say 'Analytics from <date>' when it starts later than the period. A client without Analytics is not connected: say so; only the owner connects it. Give keyword OR page; start and end default to the last 28 stored days.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `project` | string |  | Omit for every client. |
-| `part` | `playbook` \| `links` \| `both` |  |  |
-| `page` | string |  | One of the client's pages, for its links month by month. |
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `keyword` | string |  | The keyword. |
+| `page` | string |  | The page address (as Search Console writes it, or host/path). |
+| `start` | string |  | yyyy-mm-dd |
+| `end` | string |  | yyyy-mm-dd |
+
+### `pages_without_leads`
+
+Read-only. Pages that got at least `min` visits from Google in the period and not one lead, most visits first: the 'Clicks but no leads' list on Today's Focus. A candidate for a fix (the phone number hard to find, the form broken, the wrong offer): check the page before blaming anything. Only meaningful when the client has lead events set (a client with none says so and lists nothing). Same numbers as the app. A client without Analytics is not connected: say so.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `start` | string |  | yyyy-mm-dd |
+| `end` | string |  | yyyy-mm-dd |
+| `min` | integer |  | Fewest visits a page needs to be listed (default 30). |
+| `limit` | integer |  | Default 50. |
+
+### `change_leads`
+
+Read-only. Visits from Google and leads on a changed page (or the whole site) in the 28, 56 and 90 days before the day against the first 28, 56 and 90 days after it: the Analytics half of 'Did it work' (change_results has the rankings and clicks). A window not over yet is 'so far' and compared per day, never as a raw total. Indicative, not proof: other changes, Google updates and the season move leads too. Say 'Analytics from <date>' when it starts after the 'before' window began. A client without Analytics is not connected: say so.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `day` | string | yes | The day of the change. |
+| `page` | string |  | The changed page; omit for the whole site. |
+| `windowDays` | `28` \| `56` \| `90` |  | One window only; default all three. |
 
 ### `change_log`
 
@@ -1916,7 +1978,7 @@ Switch a client's scheduled Google checks on or off and set the cadence (daily /
 | `cadence` | `off` \| `daily` \| `weekly` \| `biweekly` \| `monthly` \| `custom` \| `inherit` | yes | "inherit" (with keyword only): reset the keyword to the client's own cadence. |
 | `everyDays` | integer |  | For "custom". |
 | `depth` | integer |  | Results read per check (client schedule only). Default 20. |
-| `device` | `desktop` \| `mobile` |  | For keywords with no device of their own (client schedule only). |
+| `device` | `desktop` \| `mobile` \| `both` |  | For keywords with no device of their own (client schedule only): a computer, a phone, or "both" (a check on each: twice the checks and twice the cost, Maps and More businesses checks follow). |
 | `keyword` | string |  | Set this keyword's own cadence instead of the client's. |
 | `confirm` | boolean |  | Must be true to save a schedule that spends. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
@@ -2014,15 +2076,6 @@ Read-only. For a main (money) keyword, the client's Google Business Profile agai
 | `keyword` | string |  | One tracked keyword (default: every main keyword with map competitors chosen). |
 | `full` | boolean |  | Also return each business's numbers and every category (default: the lines and the counts). |
 
-### `category_by_search`
-
-Read-only, free. Google Maps shows a business under the category that fits the search, chosen from its primary and additional categories (NVS Customs: 'Window tinting service' on tint searches, 'Car detailing service' on PPF ones). For each tracked keyword, from its newest good Google Maps check: the category Google showed for the client (and its rank), whether that category fits the keyword's service, the categories the top 3 and top 10 businesses showed (counted), and the gap: a category most of the top 5 rivals show on that search that the client does not list at all (not on any check's listing row, not saved on its Business Profile), with the count ('4 of the top 5') and the rivals' names. Grouped by service, with plain-words `findings`, each carrying its evidence. EVIDENCE, never a decision: the owner changes the profile and RankLens never does. A keyword with no Google Maps check says so (set_maps_schedule, the user agrees the cost); one the client is not in claims nothing.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
-| `service` | string |  | Only this service's keywords: the client's service name or Market's label ('PPF', 'Window tinting'), any case. |
-
 ### `gbp_reviews`
 
 Read-only. The stored reviews of one business (default: the client's own), newest first, each with its rating, text, date and the owner's reply if any, plus the numbers: reviews in the last 30 and 90 days, reply rate, median hours to reply, unanswered count. `unansweredOnly: true` lists the reviews to reply to. Reviews exist only once GBP tracking (set_gbp_tracking) has read them: the first read is the newest 20 (or 200 with the one-off backfill), then weekly, so older reviews are not in the numbers (the result says how far back they go).
@@ -2046,13 +2099,14 @@ Read-only. Dated changes found by GBP tracking in the client's and its competito
 
 ### `grid_results`
 
-Read-only. A keyword's map grid scan (the newest finished one, or the nearest on or before `date`): the client's four numbers (average rank over the points where it was found; average total rank with not-found counting as 21; the share of points in the top 3; the share of points where it is found at all), the change since the scan before, the ranks as a text map (north at the top, "." not found), and who owns the map (the businesses with the best share of top 3). Without a scan it says how to start one (grid_scan).
+Read-only. A keyword's map grid scan (the newest finished one, or the nearest on or before `date`): the client's four numbers (average rank over the points where it was found; average total rank with not-found counting as 21; the share of points in the top 3; the share of points where it is found at all), the change since the scan before, the ranks as a text map (north at the top, "." not found), and who owns the map (the businesses with the best share of top 3). Includes scans imported from another tool (`source` brightlocal: that tool's own grid, labelled, free): they are never comparable with a RankLens scan; ask for only RankLens's own with source: "ranklens". Without a scan it says how to start one (grid_scan).
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `keyword` | string | yes |  |
 | `date` | string |  | yyyy-mm-dd: the scan on or before this day. |
+| `source` | `any` \| `ranklens` \| `brightlocal` |  | Which scans to read: any (default), only RankLens's own, or only one import tool's (brightlocal). An imported scan is a different grid: never compare its numbers with a RankLens scan's. |
 
 ### `grid_competitors`
 
@@ -2063,6 +2117,7 @@ Read-only. For a keyword's newest map grid scan: every competitor's four numbers
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `keyword` | string | yes |  |
 | `limit` | integer |  |  |
+| `source` | `any` \| `ranklens` \| `brightlocal` |  | any (default), only RankLens's own scans, or only one import tool's (brightlocal). |
 
 ### `area_businesses`
 
@@ -2073,6 +2128,111 @@ Read-only. The businesses in the client's categories (car detailing, window tint
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `newOnly` | boolean |  | Only the shops that are new since the first pull. |
 | `limit` | integer |  |  |
+
+### `gbp_spam`
+
+Read-only and free. Businesses in the client's Google Maps results (the stored Maps checks, map grid scans and the area businesses) that look fake: (1) a keyword-stuffed name: a service, city or sales word in the name that is not the brand, compared with the business's website domain and page title and with the city of its address; (2) a duplicate listing: the same phone, website or address on two listings (a chain's branches are told apart); (3) an address that looks virtual: a mailbox or PMB, a virtual-office or co-working address, one suite used by three unrelated businesses, an apartment or a residential street for a category that needs a shop. A listing with few photos only supports another sign (RankLens cannot see whether a photo shows the outside). Each finding has a level (likely / possible), the evidence in plain sentences, the places it holds on the client's keywords, its Google Maps link and Google's Business Redressal form. This is EVIDENCE for the owner: NEVER report, flag or contact Google about a listing yourself; give the owner the finding and the links and let them decide. A listing the owner marked "Not spam" stays in the list, marked (set_listing_not_spam).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `includeMarked` | boolean |  | Also list the listings the owner marked "Not spam" (default true: they are shown, marked). |
+| `limit` | integer |  |  |
+
+### `set_listing_not_spam`
+
+The owner's decision that a listing gbp_spam showed is fine. Use only on the owner's say-so, with confirm: true (without it, or with dryRun, nothing is written). Free. The mark is kept in a log and never deleted: taking it off adds a new row. The listing stays in gbp_spam, marked, and leaves its counts.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `cid` | string | yes | The listing's Google cid (gbp_spam lists it). |
+| `notSpam` | boolean | yes | true = mark "Not spam"; false = take the mark off. |
+| `name` | string |  |  |
+| `note` | string |  | Why (the owner's words). |
+| `confirm` | boolean |  |  |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `gbp_review_race`
+
+Read-only and free (it reads what is stored). The client against the 3 businesses that hold the top of its Google Maps results on its main keywords (named, with how many main keywords each is in the top 3 of): new reviews a month over 12 months, the rating trend (the last 3 full months against the 3 before), the services and cities customers name in their reviews matched against the client's services and target cities (and which ones rivals' customers name that the client's never do), the reply rate and median time to reply, and the client's reviews waiting for a reply with any draft kept. The stored reviews only reach back as far as they were read: `reachesBack12Months` false means earlier months are undercounted, not zero. Nothing stored for a business means the review race has not been read: gbp_extras_read feature "reviews" (shows its price first) or the monthly switch set_gbp_extras_switch buys it. To answer a review, write a reply in the owner's voice and keep it with save_review_reply_draft; the owner copies it. Never post or send a reply.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `cids` | string[] |  | Compare with these businesses instead of the automatic top 3 (their Google cids). |
+
+### `save_review_reply_draft`
+
+Keeps the text of a reply YOU drafted to one of the client's reviews (gbp_review_race lists those waiting, with the owner's "Draft a reply" requests marked draft state "wanted"), for the owner to copy onto Google. Write it in the owner's voice: short, specific to what the customer said, thank by name when given, no promises of discounts, no invented facts, no keyword stuffing. NOTHING is posted or sent anywhere: this only stores the text. dryRun shows what would be stored. Free.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `reviewId` | string | yes | The review's id (gbp_review_race → waitingForAReply). |
+| `text` | string | yes | The reply, ready to paste. |
+| `cid` | string |  | The client's own listing cid (default: found for you). |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `gbp_posts_photos`
+
+Read-only and free (it reads what is stored). Posts a month over 12 months and photos added, the client against the 3 businesses that hold the top of its Maps results on its main keywords, with plain headlines ("Rival posted 12 times in October, you 0"). Photos "added" is the change between two readings of the profile's photo count (daily snapshots from GBP tracking, this feature's monthly read, the Maps checks): with one reading it is only a count, and a span shorter than 30 days is said so. A business whose posts were never read is NOT "0 posts". Nothing stored means it has not been read: gbp_extras_read feature "posts" (price first) or set_gbp_extras_switch buys it.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+
+### `gbp_profile_checklist`
+
+Read-only and free (it reads what is stored). What the 3 businesses holding the top of the client's Maps results on its main keywords have on their Google Business Profile that the client's lacks, as a checklist: main and extra categories, services, attributes, photo count, opening hours filled in, description length, products. Each line has the evidence (who has it, read on which day), what the data says of the client (have / lacks / unknown) and the owner's tick (the owner ticks a line "done on Google"; kept per client). Products are NOT in DataForSEO's profile read: that line is always "look on Google". Services, attributes and descriptions need profiles that were read (GBP tracking, or gbp_extras_read feature "posts"); a line that can't be known is `unknown`, never "lacks". RankLens and Claude never change a profile. Use this to tell the owner what to change, in their words.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `openOnly` | boolean |  | Only the lines still open (default: all). |
+
+### `set_profile_checklist_item`
+
+The owner's tick: "done on Google". Use only on the owner's say-so, with confirm: true (without it, or with dryRun, nothing is written). Free. Kept in a log per client and never deleted: unticking adds a new row. The next profile read confirms it; until then the line shows "ticked, not seen yet".
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `key` | string | yes | The line's key (gbp_profile_checklist → lines[].key). |
+| `done` | boolean | yes |  |
+| `confirm` | boolean |  |  |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `gbp_other_sites`
+
+Read-only and free (it reads what is stored). The reviews Google shows on a business's profile that were written on other sites (Yelp, Facebook, Tripadvisor, Trustpilot…), counted by site with the average rating and the newest date, for the client and the 3 businesses holding the top of its Maps results; Google's own reviews are counted apart. It comes from DataForSEO extended_reviews: one paid read, about $0.003 a business (gbp_extras_read feature "other-sites" shows the price first). Nothing stored means it has not been read.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+
+### `gbp_extras_read`
+
+SPENDS DataForSEO money, only on the owner's yes. Without confirm: true it is only the PRICE: nothing is called, stored or reserved; say the cost to the owner first. feature "reviews": the reviews of the client and the top 3 (the 12-month history once per business, about $0.02 each, then 60 a month); "posts": each one's profile (photo count, services, attributes, description) and posts; "other-sites": the reviews Google shows from other sites. A business read in the last 25 days (by GBP tracking or anything) is skipped, so nothing is bought twice. Every read goes through the daily spend ceiling and the spend ledger; at the ceiling it stops and keeps what it has. Standard queue: it can take several minutes; a read still going is followed for a while, then say so (do not start it twice).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `feature` | `reviews` \| `posts` \| `other-sites` | yes | "reviews" = the review race (reviews of the client and the top 3), "posts" = posts and photos, "other-sites" = the reviews Google shows from other sites. |
+| `confirm` | boolean |  | Must be true, on the owner's yes, to spend. Without it this is only the price. |
+| `cids` | string[] |  | Read these businesses instead of the automatic top 3. |
+
+### `set_gbp_extras_switch`
+
+The per-client monthly switch (OFF for every client until the owner turns it on) of the review race ("reviews") or of the posts and photos ("posts"): once a month the server reads the client and the 3 businesses holding the top of its Maps results (reviews: the 12-month history once per business, then 60 a month, about $0.004 a business; posts and photos: the profile and 30 posts, about $0.005 a business). A business read lately by GBP tracking is skipped. SPENDS: without confirm: true (or with dryRun) it only shows the monthly price and writes nothing; say it to the owner and switch on only on their yes. Off is immediate. Each pass goes through the daily spend ceiling.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `feature` | `reviews` \| `posts` | yes | "reviews" = the review race, "posts" = posts and photos. |
+| `on` | boolean | yes |  |
+| `confirm` | boolean |  | Must be true, on the owner's yes, to switch on. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `keyword_volumes`
 
@@ -2370,6 +2530,61 @@ Read-only. The client's anchor mix (share of links that are branded / naked URL 
 | `top` | integer |  |  |
 | `includeSpam` | boolean |  | Include referring domains judged spam (default false: hidden, as in the app's Compare tab). Marking spam / not spam is the app's (Spam tab, or Compare's link gap). |
 
+### `keyword_gap`
+
+The keywords the client's CHOSEN competitors rank for in Google (top 20) and the client does not, or ranks 10+ places below the best of them. The competitors' keywords are the newest stored read per competitor (Ahrefs organic-keywords or DataForSEO Labs ranked_keywords / domain_intersection: US-wide, never local rank truth) and say when each was read. The client's own position is read for free: Search Console's average position over everything stored, else the latest SERP check, else what Labs said. Each keyword: volume, who ranks and where (with the page and the read's source and date), the client's position and where it came from, the service it fits, `local` ('city' naming one of the client's cities, or 'near me'), and kind (missing | far-below). Local keywords come first, then the ones most competitors share, then volume: pick keywords the way the owner does (docs/memory competitor-picking: a site that ranks for one keyword and not the others is noise). Filters: competitor, service, localOnly, minVolume, all (also the keywords the client already ranks level on). Paged. Read-only. To act: the app's Plan button or create_game_plan_item adds a keyword to the Game Plan; that never tracks it (tracking is the owner's switch). `pull: { source, method?, rows?, competitors? }` reads the competitors' keywords now: it SPENDS (DataForSEO about $0.012 + $0.00012 a row per competitor; Ahrefs about 21 units a row, at least 50 a competitor) and without `confirm: true` it only returns the price and what would be read, calling and writing nothing. Say the price to the owner; Ahrefs or DataForSEO is his pick.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `competitor` | string |  | Only this competitor's keywords (a domain). |
+| `service` | string |  | Only this service, as the client names it ("Ceramic Coating"); "Other" for none. |
+| `localOnly` | boolean |  | Only keywords naming a client city or 'near me'. |
+| `minVolume` | integer |  | Only keywords searched at least this much a month. |
+| `all` | boolean |  | Include keywords the client already ranks near the competitors on. |
+| `cursor` | string |  | Opaque cursor from a previous page's nextCursor. |
+| `pageSize` | integer |  | Rows per page (default 100, max 500). |
+| `pull` | { source: `dataforseo` \| `ahrefs`, method?: `ranked` \| `intersection`, rows?: integer, competitors?: string[] } |  | Read this from the API now. Without confirm: true it only returns the price and what would be read. |
+| `confirm` | boolean |  | Must be true, together with pull, to spend. Without it a pull is only the price. |
+
+### `competitor_top_pages`
+
+Each chosen competitor's pages that bring it organic traffic, from the newest stored read (Ahrefs top-pages or DataForSEO Labs relevant_pages): the page, its estimated traffic a month, how many keywords it ranks for, its top keyword and that keyword's position and volume, and `keywordsInGap`: the stored keyword_gap keywords that rank on that very page (read keyword_gap with that competitor for the numbers). Read-only over what is stored: it says when each competitor was read and from which API, and that nothing is stored yet when it has not been. `pull: { source }` reads them now: it SPENDS (DataForSEO about $0.012 + $0.00012 a page; Ahrefs about 21 units a page, at least 50 a site) and without `confirm: true` it only returns the price, writing and calling nothing; say the price to the owner first. Traffic is an estimate, US-wide, not what the competitor's analytics would show.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `competitor` | string |  | Only this competitor (a domain). |
+| `limitPerCompetitor` | integer |  | Pages per competitor (default 20, most traffic first). |
+| `pull` | { source: `dataforseo` \| `ahrefs`, method?: `ranked` \| `intersection`, rows?: integer, competitors?: string[] } |  | Read this from the API now. Without confirm: true it only returns the price and what would be read. |
+| `confirm` | boolean |  | Must be true, together with pull, to spend. Without it a pull is only the price. |
+
+### `authority_history`
+
+The client against its chosen competitors, month by month, from what is stored: Domain Rating (Ahrefs) or DataForSEO's own rank (0-100, a different scale: the two are never mixed in one series), estimated organic traffic a month, referring domains and keywords in Google, with the change over the last 12 months for each site and the date and source of its last read. Every read is stored dated and kept, so the history grows; a site's month is read ONCE and never bought again (a second read in the same month is refused by the server and says so). Read-only over what is stored. `pull: { source }` reads this month now: it SPENDS (Ahrefs about 150 units a site: three requests of at least 50; DataForSEO about $0.15 a site for a 24-month first read, less after) and without `confirm: true` it only returns the price and which sites would be read or skipped. `switchMonthly: { on, source }` is the client's standing monthly read (OFF for every client until the owner switches it on): it reads each site once a month; turning it on SPENDS every month, so without `confirm: true` it only returns the monthly cost. Turning it off needs no confirm. Agree both with the owner first.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `months` | integer |  | Months of history to list per site (default 24, newest last). |
+| `pull` | { source: `dataforseo` \| `ahrefs` } |  | Read this month now from this API (the owner's pick). Without confirm: true: only the price. |
+| `switchMonthly` | { on: boolean, source?: `dataforseo` \| `ahrefs` } |  | Switch the monthly read on or off. On needs confirm: true (it spends every month). |
+| `confirm` | boolean |  | Must be true, together with pull, to spend. Without it a pull is only the price. |
+
+### `broken_backlinks`
+
+Links from other sites to the client's pages that now answer 404 or 410, from the newest stored read (Ahrefs broken-backlinks or DataForSEO Backlinks, filtered to broken targets): the linking page, the dead URL, its anchor, the linking site's strength (Ahrefs DR; none on DataForSEO), when it was first seen, and `suggestion`: the live page to redirect it to, chosen from the site inventory (list_site_pages) by the words in the dead URL's slug (`weak: true` means no page shares a word and the home page is offered). Read-only over what is stored. `pull: { source }` reads now: it SPENDS (DataForSEO about $0.024 + $0.000036 a row; Ahrefs about 6 units a row, at least 50) and without `confirm: true` it only returns the price. `queue: true` files the rows in Backlinks → Action queue as 'reclaim' items (to do), with the redirect page and a note; a link already queued is left alone; dryRun first. Nothing is redirected, changed or deleted: a person makes the redirect.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `minDr` | number |  | Only links from sites at least this strong (Ahrefs DR). |
+| `limit` | integer |  | Rows to list or queue (default 100, strongest first). |
+| `pull` | { source: `dataforseo` \| `ahrefs`, method?: `ranked` \| `intersection`, rows?: integer, competitors?: string[] } |  | Read this from the API now. Without confirm: true it only returns the price and what would be read. |
+| `confirm` | boolean |  | Must be true, together with pull, to spend. Without it a pull is only the price. |
+| `queue` | boolean |  | File the listed rows in the Action queue as reclaim items. Use dryRun: true first. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
 ### `fleet_keywords`
 
 Read-only. What people search for across EVERY client with Search Console connected, from the lifetime store (default range: all stored history, about 16 months, to 3 days ago). Every client's keywords are added up across clients three ways — exact keyword, pattern (the city becomes {city}, a ZIP {zip}: "ceramic coating {city}"; "near me" kept) and service ("ceramic coating": places, near-me and modifiers stripped) — with impressions, clicks, CTR, impression-weighted average position, how many clients share it and which clients have the most. Also: each client's top keywords by clicks and by impressions (perClient, default 20) with its category split, and per service category (Window Tint, PPF / Clear Bra, Ceramic Coating, Paint Correction, Vinyl Wrap, Detailing, Boat & RV, Auto Glass…) the totals and top keywords across clients. Branded searches (each client's own name) are left out unless includeBranded. URL exclusions apply as in the app. With outDir, the full lists are also written as CSV files there (an absolute path in your home or a temp folder).
@@ -2434,6 +2649,17 @@ One planned link's placement kit, read in full: the article (HTML and text), the
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `id` | string | yes | The kit id (kit\|<linkPlanItemId>) or the planned link's id (from link_plan). |
+
+### `keyword_overview`
+
+Read-only. The app's Keyword page as JSON: for ONE keyword, the one-line summary ('Google #4 on computer, #11 on phone · Maps #3 · Search Console 34.7 · … · named by 2 of 4 AI tools') and then each part: its facts (service, tier, target page, location, devices), Search Console for the period and the period before (clicks, impressions, CTR, average position, the pages that show), Google now on a computer and on a phone apart (position and move, the URL that ranks, the top 10, the 3-pack, ads), Google Maps and the Local Finder, the latest Map grid scan, AI Visibility (named in X of Y AI tools, cited, which competitors they named, Google's AI Overview), the chosen competitors' positions, and the notes for the keyword, its page and the site with 'What changed after' (28 days) for the newest ones. Use it for 'tell me everything about this keyword'. A keyword that is not tracked still answers (Search Console, AI and grid parts show what exists). Nothing is checked, scanned or bought; a part that could not be read says so in `errors` and the rest still comes back. Longer reads: rank_history, gsc_history, grid_results, ai_keyword_visibility, change_results (the note ids are in `notes`), what_it_takes, backlink_gap.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `keyword` | string | yes | The keyword, as tracked or as Search Console has it (case and spacing do not matter). |
+| `start` | string |  | Search Console period start (default: the 28 days ending at the last stored day). Use the client's firstDay (gsc_status) for everything stored. |
+| `end` | string |  | Search Console period end (default: the last stored day). |
 
 ### `check_domain_dr`
 
@@ -2613,6 +2839,46 @@ Read-only. One row per client that has tracked keywords: how many markets it has
 
 _No input._
 
+### `profile_visits`
+
+Read-only. Visits and leads that came from the client's Google Business Profile website link, this period against the one before (the change as a percentage), and the pages those visits land on. It works only when the profile's website link is tagged (?utm_source=GBP&utm_medium=organic); an untagged link makes its visits look like ordinary Google search. When no tagged visit has ever been seen, the answer says so and gives the exact link to put on the profile. Business Profile calls and direction requests are not here (a different Google API). Uses the same numbers as the Business Profile screen.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `start` | string |  | First day, yyyy-mm-dd (the property's own days). Default: 28 days ending at the last stored day. |
+| `end` | string |  | Last day, yyyy-mm-dd. |
+
+### `ai_visits`
+
+Read-only. Real visits and leads from each AI assistant (ChatGPT, Perplexity, Gemini, Copilot, Claude, Meta AI, DeepSeek, Grok...) as Google Analytics saw them, this period against the one before, and the pages they land on. These are people who clicked a link in an answer: the AI answer checks (ai_visibility) say whether the client is mentioned, this says whether anyone came. Small numbers are normal; say so plainly rather than inflating them.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `start` | string |  | First day, yyyy-mm-dd (the property's own days). Default: 28 days ending at the last stored day. |
+| `end` | string |  | Last day, yyyy-mm-dd. |
+
+### `link_visitors`
+
+Read-only. The websites that sent visitors to the client in the period (referral visits grouped by the linking site, www. and m. folded together), each with visits, leads, the first and last day a visit came. Pass `links` (a linking domain and, for a bought or placed link, the day it went live) to get, per link, whether it sent anyone since it went live and how many visits: a link that sent nobody is not proof it is worthless (most links are for ranking, not traffic), only that no one clicked it. Pass `start` at or before the earliest go-live day. The visits are Google Analytics' referral source host matched to the linking domain; a subdomain of the linking site counts, a different site never does.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `start` | string |  | First day, yyyy-mm-dd (the property's own days). Default: 28 days ending at the last stored day. |
+| `end` | string |  | Last day, yyyy-mm-dd. |
+| `links` | { domain: string, since?: string }[] |  |  |
+| `top` | integer |  | How many sending sites to list (default 30). |
+
+### `tracking_health`
+
+Read-only. Is Analytics tracking this client properly: the tag seen in the last 2 days, key events set in Google Analytics, lead events firing, hosts seen that are not the client's (booking pages, staging, spam), self-referrals, the Business Profile link tagged, and the last read. Each check says OK, or what to do in plain words (the exact link for the profile). Leave `project` out for one line per connected client with its open fixes. Changing GA4 settings is for the owner's team: these checks only tell them what to change.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string |  | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+
 ### `list_site_pages`
 
 A client's pages: the sitemap inventory (with page kind: home, service, location, blog, blogpost …, and whether the kind was confirmed) and the Services mapping (service → page URL, target keywords). Filter by kind.
@@ -2729,6 +2995,60 @@ Read-only. The client's record: name, domain, notes, industry, project start dat
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 
+### `pinned_links`
+
+Read-only. The links pinned at the top of the client's page (Client → Pinned links): Google Drive folders of GBP photos, docs, sheets, videos, any page the owner keeps going back to. Each: name, url, kind (folder, photos, doc, sheet, video, site, other), note, when and by whom it was added. Look here first when the owner asks for a client's photos, files or folders ("the coating photos"). includeUnpinned adds the ones taken off the row (kept, never deleted).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `includeUnpinned` | boolean |  |  |
+
+### `pin_link`
+
+Write (dryRun: true first, show the owner, run it only on their yes). action add: pins a link (name and url; kind is guessed from the address when left out: a Drive folder is a folder, a Google Doc a document…). action edit: changes a link's name, url, kind or note (id from pinned_links). action unpin: takes it off the row; it is kept and can be pinned again (action repin). Nothing is deleted. A url already pinned is refused, and so is a 31st pinned link.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `action` | `add` \| `edit` \| `unpin` \| `repin` | yes |  |
+| `id` | string |  | The link's id (edit, unpin, repin). |
+| `name` | string |  |  |
+| `url` | string |  |  |
+| `kind` | `folder` \| `photos` \| `doc` \| `sheet` \| `video` \| `site` \| `other` |  |  |
+| `note` | string |  |  |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+
+### `listing_vs_saved`
+
+Read-only, free. The opening hours and primary category Google shows on the client's own listing (found in the newest Google Maps checks by its confirmed listing id, website or profile name) next to what the client's record saves: hours day by day ('09:00–17:00', 'Closed', '—' for nothing), which days differ, and whether the category differs. Also the additional categories saved and the categories nearby businesses use (suggestions). When something differs, show the user both and ask which is right before fill_from_listing: Google's listing can be wrong too. Empty when the client has no Google Maps checks (set_maps_schedule) or its listing is in none of them.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+
+### `category_by_search`
+
+Read-only, free. Google Maps shows a business under the category that fits the search, chosen from its primary and additional categories (NVS Customs: 'Window tinting service' on tint searches, 'Car detailing service' on PPF ones). For each tracked keyword, from its newest good Google Maps check: the category Google showed for the client (and its rank), whether that category fits the keyword's service, the categories the top 3 and top 10 businesses showed (counted), and the gap: a category most of the top 5 rivals show on that search that the client does not list at all (not on any check's listing row, not saved on its Business Profile), with the count ('4 of the top 5') and the rivals' names. Grouped by service, with plain-words `findings`, each carrying its evidence. EVIDENCE, never a decision: the owner changes the profile and RankLens never does. A keyword with no Google Maps check says so (set_maps_schedule, the user agrees the cost); one the client is not in claims nothing. Pass `service` (the client's service name or 'PPF', 'Window tinting', any case) to narrow.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `service` | string |  | Only this service's keywords: the client's service name or Market's label ('PPF', 'Window tinting'), any case. |
+
+### `fill_from_listing`
+
+Write (dryRun: true first, show the user, run it only on their yes). Copies what the client's own Google listing shows (read free from the newest Google Maps checks) into its record: `hours` (the whole week) and/or `primaryCategory`. Nothing saved yet: filled. Already the same: nothing to do. Saved and DIFFERENT: refused, with the day-by-day comparison, unless replaceDifferent: true, which is only for after the user has seen that comparison and said Google's is right. The result shows before → after.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `fields` | `hours` \| `primaryCategory`[] |  | What to fill (default both): "hours", "primaryCategory". |
+| `replaceDifferent` | boolean |  | Replace saved values that differ from Google's. Only after the user saw listing_vs_saved and chose Google's. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+
 ### `gsc_status`
 
 Read-only. For each client: is Search Console connected (a property set by the user), is it being synced, the last sync time, how far the stored data goes, how many days of history are still missing, the last error and whether a sync is running now. state is worked out here: error, behind (stored data more than 5 days old), waiting for first sync, syncing, stopped (connected but sync switched off, data kept), ok, not connected. Also says whether Google itself is connected (nothing syncs without it) and lists clients the store does not know yet. Source: the server's Search Console store and fetcher, read just now. Worst first. Pass project for one client.
@@ -2756,6 +3076,112 @@ Read-only. Clicks, impressions, CTR and average position by country for one clie
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `start` | string |  | YYYY-MM-DD. Default: 28 days before end. |
 | `end` | string |  | YYYY-MM-DD. Default: the last day with data. |
+
+### `ga4_status`
+
+Read-only. Whether Google is connected WITH the Analytics permission, and per client: connected to a GA4 property or not (only the owner connects one), the property and its time zone, the first and last stored day (storedFrom is the start to pass for 'read all stored days'), how many days are still to fetch, when the server last fetched, the last error in plain words, the quota left, and which events count as leads. state: not connected, waiting for first fetch, fetching, error, behind, ok. Worst first. Pass project for one client.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string |  | One client; omit for all. |
+
+### `ga4_properties`
+
+Read-only. The GA4 properties the connected Google login can see, each with its website address(es) and, where the address matches a client's domain, that client; and which clients already use it. Use it before connect_ga4_property to suggest a property to the owner. A property missing here means the login has no Viewer access to it: the team adds the connected Google account as Viewer on the client's Google Analytics.
+
+_No input._
+
+### `connect_ga4_property`
+
+ONLY when the owner has asked for it, and ONLY with their explicit permission. Without confirm (the default) it changes nothing: it shows the client, its current property, the proposed one (name, time zone, key events, the site on it, how far back its history goes) and any warning, and — with no property given — the properties that match the client's domain. Show that to the owner and ask. Only after they say yes, call again with confirm: true: it connects the client, and the server then fetches ALL the property's history in the background, then daily. Refused while Google is not connected or Analytics is not granted, for a property the login cannot see (it needs Viewer access), one another client uses, or one that would mix a stored history with another property.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `property` | string |  | The GA4 property number (digits), as ga4_properties lists it. Omit to see the candidates. |
+| `confirm` | boolean |  | true only after the owner said yes to this exact client and property. Default false: preview only. |
+
+### `set_lead_events`
+
+ONLY when the owner has asked for it, and ONLY with their explicit permission. A lead is a GA4 event the owner counts as one (click_call, form_submit, generate_lead, a booking). leadEvents: a list of event names, or null for 'the property's key events' (the default). Without confirm (the default) it changes nothing: it shows the effect over the last 90 days (leads now vs after) and any warning. Only after the owner's yes, call again with confirm: true. Every past number follows the change, because leads are worked out when read. Only key events and call/form/quote/booking-like events are stored, so an event the property has not marked as a key event and that does not look like a lead counts 0 (the warning says so).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `leadEvents` | string[] \| null | yes | GA4 event names, or null for the property's key events. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+| `confirm` | boolean |  | true only after the owner said yes. Default false: preview only. |
+
+### `ga4_summary`
+
+Read-only. For one client and period: visits (GA4 sessions), stayed (share that engaged), leads (the client's lead events), lead rate, and the same for the period of equal length before it (compare, default on), with the change. Optional channel (google = visits from Google search, profile = Business Profile, ai, ...). Says when Analytics starts after the period starts, and which days are approximate. A client with no Analytics says so: never a zero.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `start` | string |  | YYYY-MM-DD, the property's own day. Default: 28 days before end. For first picks or setup pass the first stored day (ga4_status storedFrom) to read ALL stored days. |
+| `end` | string |  | YYYY-MM-DD. Default: the last stored day. |
+| `channel` | `google` \| `profile` \| `otherSearch` \| `ai` \| `paid` \| `social` \| `email` \| `referral` \| `direct` \| `other` \| `all` |  | google (Google search), profile (Business Profile), otherSearch, ai (AI assistants), paid, social, email, referral, direct, other, all (default). |
+| `compare` | boolean |  | Also the period before (default true). |
+
+### `ga4_pages`
+
+Read-only. A client's landing pages for a period with visits, stayed, leads and lead rate, most visits first (order: leads for most leads). channel: google gives 'visits from Google'. page: one page's row and its events (use the page as 'host/path', e.g. precisiontintga.com/ppf). Pages join Search Console pages by the same key (host/path, no www, no trailing slash, query dropped).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `start` | string |  | YYYY-MM-DD, the property's own day. Default: 28 days before end. For first picks or setup pass the first stored day (ga4_status storedFrom) to read ALL stored days. |
+| `end` | string |  | YYYY-MM-DD. Default: the last stored day. |
+| `channel` | `google` \| `profile` \| `otherSearch` \| `ai` \| `paid` \| `social` \| `email` \| `referral` \| `direct` \| `other` \| `all` |  | google (Google search), profile (Business Profile), otherSearch, ai (AI assistants), paid, social, email, referral, direct, other, all (default). |
+| `order` | `sessions` \| `leads` |  |  |
+| `limit` | integer |  | Default 50. |
+| `search` | string |  | Only pages whose address contains this. |
+| `page` | string |  | One page as host/path. |
+
+### `ga4_channels`
+
+Read-only. Where a client's visits come from, for a period: Google search, Business Profile (a link tagged GBP/GMB), Other search, AI assistants (ChatGPT, Perplexity, Gemini, Copilot, Claude), Ads, Social, Email, Other websites, Direct, Other. Each with visits, share, stayed, leads and lead rate, and the period before (compare). detail: true adds the raw sources behind them (source / medium). Channels are decided from GA4's source and medium by RankLens's own rules.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `start` | string |  | YYYY-MM-DD, the property's own day. Default: 28 days before end. For first picks or setup pass the first stored day (ga4_status storedFrom) to read ALL stored days. |
+| `end` | string |  | YYYY-MM-DD. Default: the last stored day. |
+| `detail` | boolean |  | Add the raw source / medium rows. |
+| `compare` | boolean |  | Also the period before. |
+
+### `ga4_leads`
+
+Read-only. For one client and period: the leads (the client's lead events) in total and vs the period before, by channel, by landing page (the 10 with most), and by event. 'Leads' are events, not people. If the property has no key events and the owner chose none, leads read 0 and the answer says why.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `start` | string |  | YYYY-MM-DD, the property's own day. Default: 28 days before end. For first picks or setup pass the first stored day (ga4_status storedFrom) to read ALL stored days. |
+| `end` | string |  | YYYY-MM-DD. Default: the last stored day. |
+| `channel` | `google` \| `profile` \| `otherSearch` \| `ai` \| `paid` \| `social` \| `email` \| `referral` \| `direct` \| `other` \| `all` |  | google (Google search), profile (Business Profile), otherSearch, ai (AI assistants), paid, social, email, referral, direct, other, all (default). |
+
+### `ga4_cities`
+
+Read-only. A client's visits by city (and region, country) for a period: visits, stayed and GA4 key events (lead events are not stored by city, so this is key events, not the client's chosen leads). Optional channel (google for 'visits from Google by city'). '(not set)' is left out.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `start` | string |  | YYYY-MM-DD, the property's own day. Default: 28 days before end. For first picks or setup pass the first stored day (ga4_status storedFrom) to read ALL stored days. |
+| `end` | string |  | YYYY-MM-DD. Default: the last stored day. |
+| `channel` | `google` \| `profile` \| `otherSearch` \| `ai` \| `paid` \| `social` \| `email` \| `referral` \| `direct` \| `other` \| `all` |  | google (Google search), profile (Business Profile), otherSearch, ai (AI assistants), paid, social, email, referral, direct, other, all (default). |
+| `limit` | integer |  | Default 30. |
+
+### `ga4_sync_now`
+
+Write (dryRun: true shows what would happen). Starts a fetch for one client that is ALREADY connected (the owner connected its property); the server fetches in the background, so ask ga4_status a minute later. Costs nothing (Google's Analytics API is free; each property has a daily limit the server watches). Refused for a client with no property (only the owner connects it) and when Google is not connected with the Analytics permission.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `site_integrity`
 
@@ -2858,63 +3284,6 @@ Read-only. The off-server copy of RankLens's data (the daily set in its own stor
 
 _No input._
 
-<!-- Competitor research (2026-10-21; docs/COMPETITOR-RESEARCH.md): these four are added to this generated reference by hand; `node mcp/list-tools.mjs` regenerates the whole file. -->
-
-### `keyword_gap`
-
-The keywords the client's CHOSEN competitors rank for in Google (top 20) and the client does not, or ranks 10+ places below the best of them. The competitors' keywords are the newest stored read per competitor (Ahrefs organic-keywords or DataForSEO Labs ranked_keywords / domain_intersection: US-wide, never local rank truth) and say when each was read. The client's own position is read for free: Search Console's average position over everything stored, else the latest SERP check, else what Labs said. Each keyword: volume, who ranks and where (with the page and the read's source and date), the client's position and where it came from, the service it fits, `local` ('city' naming one of the client's cities, or 'near me'), and kind (missing | far-below). Local keywords come first, then the ones most competitors share, then volume: pick keywords the way the owner does (docs/memory competitor-picking: a site that ranks for one keyword and not the others is noise). Filters: competitor, service, localOnly, minVolume, all (also the keywords the client already ranks level on). Paged. Read-only. To act: the app's Plan button or create_game_plan_item adds a keyword to the Game Plan; that never tracks it (tracking is the owner's switch). `pull: { source, method?, rows?, competitors? }` reads the competitors' keywords now: it SPENDS (DataForSEO about $0.012 + $0.00012 a row per competitor; Ahrefs about 21 units a row, at least 50 a competitor) and without `confirm: true` it only returns the price and what would be read, calling and writing nothing. Say the price to the owner; Ahrefs or DataForSEO is his pick.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
-| `competitor` | string |  | Only this competitor's keywords (a domain). |
-| `service` | string |  | Only this service, as the client names it ("Ceramic Coating"); "Other" for none. |
-| `localOnly` | boolean |  | Only keywords naming a client city or 'near me'. |
-| `minVolume` | integer |  | Only keywords searched at least this much a month. |
-| `all` | boolean |  | Include keywords the client already ranks near the competitors on. |
-| `cursor` | string |  | Opaque cursor from a previous page's nextCursor. |
-| `pageSize` | integer |  | Rows per page (default 100, max 500). |
-| `pull` | { source: `dataforseo` \| `ahrefs`, method?: `ranked` \| `intersection`, rows?: integer, competitors?: string[] } |  | Read this from the API now. Without confirm: true it only returns the price and what would be read. |
-| `confirm` | boolean |  | Must be true, together with pull, to spend. Without it a pull is only the price. |
-
-### `competitor_top_pages`
-
-Each chosen competitor's pages that bring it organic traffic, from the newest stored read (Ahrefs top-pages or DataForSEO Labs relevant_pages): the page, its estimated traffic a month, how many keywords it ranks for, its top keyword and that keyword's position and volume, and `keywordsInGap`: the stored keyword_gap keywords that rank on that very page (read keyword_gap with that competitor for the numbers). Read-only over what is stored: it says when each competitor was read and from which API, and that nothing is stored yet when it has not been. `pull: { source }` reads them now: it SPENDS (DataForSEO about $0.012 + $0.00012 a page; Ahrefs about 21 units a page, at least 50 a site) and without `confirm: true` it only returns the price, writing and calling nothing; say the price to the owner first. Traffic is an estimate, US-wide, not what the competitor's analytics would show.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
-| `competitor` | string |  | Only this competitor (a domain). |
-| `limitPerCompetitor` | integer |  | Pages per competitor (default 20, most traffic first). |
-| `pull` | { source: `dataforseo` \| `ahrefs`, method?: `ranked` \| `intersection`, rows?: integer, competitors?: string[] } |  | Read this from the API now. Without confirm: true it only returns the price and what would be read. |
-| `confirm` | boolean |  | Must be true, together with pull, to spend. Without it a pull is only the price. |
-
-### `authority_history`
-
-The client against its chosen competitors, month by month, from what is stored: Domain Rating (Ahrefs) or DataForSEO's own rank (0-100, a different scale: the two are never mixed in one series), estimated organic traffic a month, referring domains and keywords in Google, with the change over the last 12 months for each site and the date and source of its last read. Every read is stored dated and kept, so the history grows; a site's month is read ONCE and never bought again (a second read in the same month is refused by the server and says so). Read-only over what is stored. `pull: { source }` reads this month now: it SPENDS (Ahrefs about 150 units a site: three requests of at least 50; DataForSEO about $0.15 a site for a 24-month first read, less after) and without `confirm: true` it only returns the price and which sites would be read or skipped. `switchMonthly: { on, source }` is the client's standing monthly read (OFF for every client until the owner switches it on): it reads each site once a month; turning it on SPENDS every month, so without `confirm: true` it only returns the monthly cost. Turning it off needs no confirm. Agree both with the owner first.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
-| `months` | integer |  | Months of history to list per site (default 24, newest last). |
-| `pull` | { source: `dataforseo` \| `ahrefs` } |  | Read this month now from this API (the owner's pick). Without confirm: true: only the price. |
-| `switchMonthly` | { on: boolean, source?: `dataforseo` \| `ahrefs` } |  | Switch the monthly read on or off. On needs confirm: true (it spends every month). |
-| `confirm` | boolean |  | Must be true, together with pull, to spend. Without it a pull is only the price. |
-
-### `broken_backlinks`
-
-Links from other sites to the client's pages that now answer 404 or 410, from the newest stored read (Ahrefs broken-backlinks or DataForSEO Backlinks, filtered to broken targets): the linking page, the dead URL, its anchor, the linking site's strength (Ahrefs DR; none on DataForSEO), when it was first seen, and `suggestion`: the live page to redirect it to, chosen from the site inventory (list_site_pages) by the words in the dead URL's slug (`weak: true` means no page shares a word and the home page is offered). Read-only over what is stored. `pull: { source }` reads now: it SPENDS (DataForSEO about $0.024 + $0.000036 a row; Ahrefs about 6 units a row, at least 50) and without `confirm: true` it only returns the price. `queue: true` files the rows in Backlinks → Action queue as 'reclaim' items (to do), with the redirect page and a note; a link already queued is left alone; dryRun first. Nothing is redirected, changed or deleted: a person makes the redirect.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
-| `minDr` | number |  | Only links from sites at least this strong (Ahrefs DR). |
-| `limit` | integer |  | Rows to list or queue (default 100, strongest first). |
-| `pull` | { source: `dataforseo` \| `ahrefs`, method?: `ranked` \| `intersection`, rows?: integer, competitors?: string[] } |  | Read this from the API now. Without confirm: true it only returns the price and what would be read. |
-| `confirm` | boolean |  | Must be true, together with pull, to spend. Without it a pull is only the price. |
-| `queue` | boolean |  | File the listed rows in the Action queue as reclaim items. Use dryRun: true first. |
-| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
-
 ## Read tools (existing, some extended)
 
 ### `list_projects`
@@ -2933,7 +3302,7 @@ What Search Console data is stored for a project. With the lifetime store: the f
 
 ### `search_keywords`
 
-Find keywords matching a query in the latest snapshot, ranked by closeness (typo-tolerant).
+Find keywords matching a query in the latest snapshot, ranked by closeness (typo-tolerant). all: true lists every keyword instead (most clicks, then impressions, first; query is ignored). offset pages through (with limit up to 5000): the answer then says total and nextOffset. countOnly: true answers only how many match.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2942,6 +3311,9 @@ Find keywords matching a query in the latest snapshot, ranked by closeness (typo
 | `limit` | integer |  |  |
 | `start` | string |  | YYYY-MM-DD. Default: 28 days before end. |
 | `end` | string |  | YYYY-MM-DD. Default: the last day with data. |
+| `all` | boolean |  | Every keyword (query ignored), most clicks first. |
+| `offset` | integer |  | Skip this many (paging). |
+| `countOnly` | boolean |  | Only the count of matching keywords. |
 
 ### `top_opportunities`
 
@@ -3153,3 +3525,4 @@ Local keywords grouped by place, on local_grid's own engine (round-6 rebuild —
 | `city` | string |  | Filter to one place (substring match on its name). |
 | `start` | string |  | yyyy-mm-dd |
 | `end` | string |  | Default: the last 28 days to yesterday. |
+| `targetOnly` | boolean |  | Only the client's target cities (its place list), "near me" and ZIP codes: leave out the possible new targets. |

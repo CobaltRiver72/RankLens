@@ -1007,8 +1007,8 @@ export function makeLocationBook({ login, password, cacheFile }) {
 
 // --- Business Data API: Google Business Profile (phase L1, PAID, per client switch "GBP tracking") -----------------
 //
-// Three task families, each `task_post` then `task_get/<id>` (no "/advanced"): my_business_info (a profile snapshot),
-// reviews (newest first, with the owner's reply) and my_business_updates (posts). A business is addressed by its Google
+// Four task families, each `task_post` then `task_get/<id>` (no "/advanced"): my_business_info (a profile snapshot),
+// reviews (newest first, with the owner's reply), my_business_updates (posts) and extended_reviews (the reviews Google shows from other sites). A business is addressed by its Google
 // cid ("cid:<id>"), which the Maps checks give us. Prices: src/lib/dataforseo/prices.ts (BUSINESS_DATA).
 
 /** "2026-10-01 12:00:00 +00:00" → ms, or null. */
@@ -1088,7 +1088,35 @@ export function parsePosts(items) {
   return out;
 }
 
-const BIZ_PARSE = { my_business_info: (items) => parseBusinessInfo(items?.[0]), reviews: parseReviews, my_business_updates: parsePosts };
+/**
+ * `google_extended_reviews_search` items (the reviews Google shows on a profile, from Google and from other sites: Yelp, Facebook, Tripadvisor…)
+ * → [{ reviewId, site, domain, rating, text, at, reviewer, hasReply }]. `site` is the source's title as Google shows it ("Google" for its own).
+ */
+export function parseExtendedReviews(items) {
+  const out = [];
+  for (const it of Array.isArray(items) ? items : []) {
+    if (!it || typeof it !== "object") continue;
+    const src = it.source && typeof it.source === "object" ? it.source : {};
+    const site = typeof src.title === "string" && src.title ? src.title : typeof src.domain === "string" && src.domain ? src.domain.replace(/^www\./, "").split(".")[0] : "";
+    const at = parseDfsTime(it.timestamp);
+    const text = typeof (it.review_text ?? it.original_review_text) === "string" ? String(it.review_text ?? it.original_review_text).slice(0, 600) : null;
+    const reviewer = typeof it.profile_name === "string" ? it.profile_name.slice(0, 120) : null;
+    const id = it.review_id ?? it.review_url ?? `${site}|${at ?? ""}|${reviewer ?? ""}|${(text ?? "").slice(0, 40)}`;
+    out.push({
+      reviewId: String(id).slice(0, 300),
+      site: site || "Unknown site",
+      domain: typeof src.domain === "string" && src.domain ? src.domain.replace(/^www\./, "").toLowerCase() : null,
+      rating: typeof it.rating?.value === "number" ? it.rating.value : null,
+      text,
+      at,
+      reviewer,
+      hasReply: typeof it.owner_answer === "string" && !!it.owner_answer,
+    });
+  }
+  return out;
+}
+
+const BIZ_PARSE = { my_business_info: (items) => parseBusinessInfo(items?.[0]), reviews: parseReviews, my_business_updates: parsePosts, extended_reviews: parseExtendedReviews };
 
 async function pollBusinessTask(family, id, auth, deadline, { initialDelay, signal }) {
   if (initialDelay) await sleep(POLL_DELAY_MS);
@@ -1114,7 +1142,7 @@ async function pollBusinessTask(family, id, auth, deadline, { initialDelay, sign
 
 /**
  * One Business Data family for many businesses, 100 tasks to a POST, the standard queue.
- * @param {"my_business_info"|"reviews"|"my_business_updates"} family
+ * @param {"my_business_info"|"reviews"|"my_business_updates"|"extended_reviews"} family
  * @param {{id:string,cid:string,depth?:number,locationCode?:number}[]} items
  * @returns {Promise<{id:string,cid:string,ok:boolean,error?:string,data?:any,taskId?:string,proof?:object}[]>}
  */
@@ -1128,11 +1156,13 @@ async function businessCheck(family, items, opts = {}) {
     if (signal?.aborted) break;
     const batch = items.slice(i, i + 100);
     const body = batch.map((it) => ({
-      keyword: `cid:${it.cid}`,
+      // extended_reviews takes the business by `cid` (twice the keyword price, DataForSEO's own rule); the others by "cid:<id>".
+      ...(family === "extended_reviews" ? { cid: String(it.cid) } : { keyword: `cid:${it.cid}` }),
       location_code: it.locationCode ?? 2840,
       language_code: language,
       ...(family === "reviews" ? { depth: Math.min(4490, Math.max(10, Math.ceil((it.depth ?? 20) / 10) * 10)), sort_by: "newest" } : {}),
       ...(family === "my_business_updates" ? { depth: Math.min(200, Math.max(10, Math.ceil((it.depth ?? 10) / 10) * 10)) } : {}),
+      ...(family === "extended_reviews" ? { depth: Math.min(1000, Math.max(20, Math.ceil((it.depth ?? 20) / 20) * 20)) } : {}),
     }));
     let tasks;
     try {
@@ -1153,7 +1183,8 @@ async function businessCheck(family, items, opts = {}) {
       }
       try {
         const got = await pollBusinessTask(family, tid, auth, deadline, { initialDelay: !waited, signal });
-        results.push({ id: it.id, cid: it.cid, ok: true, data: parse(got.items), taskId: tid, proof: got.proof });
+        // `costUsd`: what DataForSEO says the task_post charged (the task_get answer is free), so a caller can total each response's own cost.
+        results.push({ id: it.id, cid: it.cid, ok: true, data: parse(got.items), taskId: tid, proof: got.proof, ...(typeof tasks[k]?.cost === "number" ? { costUsd: tasks[k].cost } : {}) });
       } catch (e) {
         results.push({ id: it.id, cid: it.cid, ok: false, error: String(e?.message || e), taskId: tid });
       }
@@ -1166,6 +1197,7 @@ async function businessCheck(family, items, opts = {}) {
 export const businessInfo = (items, opts) => businessCheck("my_business_info", items, opts);
 export const businessReviews = (items, opts) => businessCheck("reviews", items, opts);
 export const businessUpdates = (items, opts) => businessCheck("my_business_updates", items, opts);
+export const businessExtendedReviews = (items, opts) => businessCheck("extended_reviews", items, opts);
 
 // --- Business Listings: every shop in an area (phase L3, PAID, per client switch "All shops nearby") -------------------
 //

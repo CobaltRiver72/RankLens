@@ -95,7 +95,7 @@ export function featureOfCall(p, rt) {
   if (/\/ai_optimization\/(chat_gpt|gemini)\/llm_scraper\//.test(p) || /\/llm_responses\//.test(p)) return "ai-questions";
   if (/\/llm_mentions\//.test(p)) return "ai-mentions";
   if (/\/serp\/screenshot/.test(p)) return "screenshots";
-  if (/\/business_data\/google\/(my_business_info|reviews|my_business_updates)\//.test(p)) return "gbp-read";
+  if (/\/business_data\/google\/(my_business_info|reviews|my_business_updates|extended_reviews)\//.test(p)) return "gbp-read";
   if (/\/business_data\/business_listings\//.test(p)) return "shops-nearby";
   if (/\/keywords_data\//.test(p)) return "volumes";
   if (/\/backlinks\//.test(p)) return "backlinks-pull";
@@ -133,6 +133,7 @@ export function expectedFor(p, rt, queue) {
   if (/\/business_data\/google\/my_business_info\//.test(p)) return { usd: P.BUSINESS_DATA.myBusinessInfo[q === "live" ? "live" : "standard"], estimate: false };
   if (/\/business_data\/google\/reviews\//.test(p)) return { usd: P.reviewsCost(depth ?? 20), estimate: false };
   if (/\/business_data\/google\/my_business_updates\//.test(p)) return { usd: P.postsCost(depth ?? 10), estimate: false };
+  if (/\/business_data\/google\/extended_reviews\//.test(p)) return { usd: P.usd(Math.ceil((depth ?? 20) / 20) * P.BUSINESS_DATA.extendedReviewsPer20), estimate: false };
   if (/\/business_data\/business_listings\/search\//.test(p)) return { usd: P.listingsSearchCost(num(rt?.limit) ?? 100), estimate: false };
   if (/\/keywords_data\/google_ads\/search_volume\//.test(p)) return { usd: P.KEYWORDS_DATA.perTask, estimate: false };
   if (/\/dataforseo_labs\/google\/bulk_keyword_difficulty\//.test(p)) return { usd: P.usd(DFS_TASK_USD + (Array.isArray(rt?.keywords) ? rt.keywords.length : 0) * DFS_KEYWORD_USD), estimate: false };
