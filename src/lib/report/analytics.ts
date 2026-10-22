@@ -9,6 +9,7 @@
 import { changeRatio } from "../ga4/numbers.ts";
 import type { SnapGa4 } from "./snapshot.ts";
 import { esc, kpi } from "./brand/parts.ts";
+import { pageName } from "./brand/plain.ts";
 
 export interface AnalyticsInput {
   /** The report's month. */
@@ -78,10 +79,6 @@ const fmt = (n: number) => n.toLocaleString("en-US");
 const rate = (r: number) => `${Math.round(r * (r >= 0.1 ? 100 : 1000)) / (r >= 0.1 ? 1 : 10)}%`;
 const sgn = (n: number | null) => (n === null ? "" : `${n > 0 ? "+" : ""}${n}% vs last month`);
 const tone = (n: number | null) => (n === null || n === 0 ? "" : n > 0 ? "good" : "bad");
-const pathOf = (key: string) => {
-  const i = key.indexOf("/");
-  return i === -1 ? "/" : key.slice(i);
-};
 
 /** The report's section. */
 export function renderAnalyticsHtml(a: AnalyticsPart): string {
@@ -93,6 +90,6 @@ export function renderAnalyticsHtml(a: AnalyticsPart): string {
   ];
   return `<section><h2>Visits and leads from Google</h2><p class="sub">People who came to the site from a Google search, and what they did next: ${esc(a.period.start)} to ${esc(a.period.end)}.${a.leads ? " A lead is a phone call, a form or a booking made from a visit." : ""}</p>
 <div class="kpis">${kp.join("")}</div>
-${a.topPages.length ? `<h3>Pages that brought the leads</h3><div class="table-wrap"><table><thead><tr><th>Page</th><th class="n">Visits</th><th class="n">Leads</th></tr></thead><tbody>${a.topPages.map((p) => `<tr><td>${esc(pathOf(p.page))}</td><td class="n">${fmt(p.visits)}</td><td class="n good">${fmt(p.leads)}</td></tr>`).join("")}</tbody></table></div>` : ""}
+${a.topPages.length ? `<h3>Pages that brought the leads</h3><div class="table-wrap"><table><thead><tr><th>Page</th><th class="n">Visits</th><th class="n">Leads</th></tr></thead><tbody>${a.topPages.map((p) => `<tr><td>${esc(pageName(p.page, { cap: true }))}</td><td class="n">${fmt(p.visits)}</td><td class="n good">${fmt(p.leads)}</td></tr>`).join("")}</tbody></table></div>` : ""}
 ${a.approx ? `<p class="sub">Some days this month are approximate (Google did not give every detail), so read these numbers as close, not exact.</p>` : ""}</section>`;
 }

@@ -88,8 +88,8 @@ const input = {
   assert.match(page, /<h2>Visits and leads from Google<\/h2>/);
   assert.match(page, /Visits from Google/);
   assert.match(page, /Pages that brought the leads/);
-  assert.match(page, /<td>\/ppf<\/td>/);
-  assert.match(page, /Google Analytics, our ranking checks/, "the notes name the source");
+  assert.match(page, /<td>Ppf page<\/td>/, "a page is shown by its name, never its address");
+  assert.match(page, /your website visits data, our ranking checks/, "the notes name the source, in plain words");
   assert.ok(r.headline.some((h) => /45 leads from Google in September 2026 \(30 the month before\)/.test(h)));
   assert.equal(htmlRuleProblem(page), null, "the page breaks no hard rule");
   assert.ok(!/session|key event|engaged/i.test(page.replace(/<style[\s\S]*?<\/style>/g, "")), "plain words: no GA4 jargon on the page");
@@ -138,7 +138,7 @@ const input = {
   const rep2 = buildSinceReport({ client, startedOn: "2026-02-01", baselineId: 1, baseline: baseNo, now: nowWith, work: [] });
   assert.ok(!rep2.headline.some((h) => /Visits from Google/.test(h)), "nothing is claimed about a side that has no number");
   const page2 = renderSinceHtml(rep2);
-  assert.match(page2, /At the starting point: TO CONFIRM\. Google Analytics starts on 2026-03-01/);
+  assert.match(page2, /At the starting point: TO CONFIRM\. Your website visits data starts on 2026-03-01/);
   assert.ok(!/was 0/.test(page2));
   assert.ok(rep2.notes.some((n) => /Google Analytics starts on 2026-03-01/.test(n)), "the gap is also in 'About these numbers'");
 

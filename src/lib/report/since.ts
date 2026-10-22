@@ -9,6 +9,7 @@
 // Pure: the server builds the two snapshots and the work list and passes them in; the app and the MCP show what is stored.
 // ---------------------------------------------------------------------------
 
+import { SP_BRAND, type BrandSpec } from "./brand/brands.ts";
 import { sourceName } from "../grid/import.ts";
 import { esc } from "./monthly.ts";
 import { COVER_EYEBROW, renderBrandDoc, type BrandSection } from "./brand/skin.ts";
@@ -189,8 +190,8 @@ export function buildSinceReport(o: {
     for (const g of s.gaps) notes.push(`${label}: ${g}`);
     for (const part of [s.rankings, s.mapGrid, s.gbp, s.search]) if (part?.note) notes.push(`${label}: ${part.note}`);
   }
-  if (o.baseline.ai?.platforms.some((p) => p.apiAnswer) || o.now.ai?.platforms.some((p) => p.apiAnswer)) notes.push("Claude and Perplexity answers come from the providers' APIs: they may differ from what the apps show a person.");
-  if (o.baseline.ai) notes.push("AI answers change from one run to the next, so each AI number says how many answers it is made of.");
+  if (o.baseline.ai?.platforms.some((p) => p.apiAnswer) || o.now.ai?.platforms.some((p) => p.apiAnswer)) notes.push("Some of our AI checks read the answer straight from the AI provider, so they can differ a little from what a person sees in the app.");
+  if (o.baseline.ai) notes.push("AI answers change from one check to the next, so each AI number says how many answers it is made of.");
   if (o.baseline.takenAt - Date.parse(`${o.startedOn}T00:00:00Z`) > 3 * 86_400_000) notes.push(`The starting point was written on ${longDay(new Date(o.baseline.takenAt).toISOString().slice(0, 10))} from what was stored for ${longDay(o.startedOn)}; each figure says which day it really comes from.`);
   return {
     version: 1,
@@ -242,7 +243,7 @@ function sinceDeclines(r: SinceReport): string[] {
   return out;
 }
 
-export function renderSinceHtml(r: SinceReport): string {
+export function renderSinceHtml(r: SinceReport, brand: BrandSpec = SP_BRAND): string {
   const b = r.baseline;
   const n = r.now;
   const sec: BrandSection[] = [];
@@ -264,7 +265,7 @@ export function renderSinceHtml(r: SinceReport): string {
     const g = n.ga4;
     const bg = b.ga4;
     const rate = (x: number) => `${r1(x * 100)}%`;
-    const why = bg ? "" : P(b.gaps.find((x) => /Analytics/.test(x)) ?? "Google Analytics has no numbers for the starting point.");
+    const why = bg ? "" : P(b.gaps.find((x) => /Analytics/.test(x)) ?? "Your website visits data has no numbers for the starting point.");
     const change = (now: number, then: number | undefined) => (then == null ? null : pct1(changeRatio(then, now)));
     const cmp = (label: string, now: string, then: string | null, chg: number | null) => kpiThen(label, now, then ?? "", chg === null ? "" : `${sgn(chg)} since the start`, tone(chg));
     const counted = g.leadEvents.length > 0 && (!bg || bg.leadEvents.length > 0);
@@ -296,7 +297,7 @@ ${table('<th>Search</th><th class="n">Google at the start</th><th class="n">Goog
   const declines = sinceDeclines(r);
   const hasData = !!(b.search || b.rankings || b.mapGrid || b.gbp || b.ai || b.links || r.workGroups.length);
   const rows = startRows(r.figures);
-  const notes = [...r.notes, `Figures come from Google's search data, ${n.ga4 ? "Google Analytics, " : ""}our ranking checks, Google Maps scans and our work records, where this site has them. A number we do not have says ${TO_CONFIRM}.`];
+  const notes = [...r.notes, `Figures come from Google's search data, ${n.ga4 ? "your website visits data, " : ""}our ranking checks, Google Maps scans and our work records, where this site has them. A number we do not have says ${TO_CONFIRM}.`];
   add("honest", honestBlock({ band: declines[0] ?? (hasData ? "Nothing we can compare with the starting point went backwards." : null), bandIsDecline: declines.length > 0, chart: rows.length >= 2 ? indexedBars(rows, "The starting point set to 100", ["At the start", "Now"]) : "", pairs: declines.slice(1).map((what) => ({ what })), notes }));
 
   // --- what was done, on the site ---
@@ -353,6 +354,6 @@ ${table(`<th>Where</th><th class="n">${esc(r.client.name)} named in, first round
     cover: { eyebrow: COVER_EYEBROW, lines: [r.client.name, "Since we started"], red: "SEO Report", sub: subBits.join(" &nbsp;&middot;&nbsp; ") },
     short: { title: "Where you started and where you are now", bullets: heads.map(bullet), empty: "There is not yet enough stored on both sides to compare.", stats: statRow(stats.slice(0, 4)) },
     sections: sec,
-    closing: { eyebrow: `Shop Positioner &nbsp;&middot;&nbsp; ${esc(r.client.name)}`, line1: "Where you started.", line2: "Where you are now.", note: "Questions on anything in this report go to your Shop Positioner contact and get answered there." },
-  });
+    closing: { eyebrow: `{brand} &nbsp;&middot;&nbsp; ${esc(r.client.name)}`, line1: "Where you started.", line2: "Where you are now." },
+  }, brand);
 }

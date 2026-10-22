@@ -53,6 +53,7 @@ export const KEY_PATH = {
   prRelease: "id",
   syndication: "id",
   googleUpdate: "id",
+  reportAgency: "id",
   lmDecision: "id",
   domainFlag: "id",
   linkVerdict: "id",

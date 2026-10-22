@@ -31,6 +31,7 @@ import { fmtDate, fmtDateTime } from "@/lib/ui/format";
 import { useAppState, useScreenTab } from "@/store/appState";
 import { SinceReports } from "@/views/reports/Since";
 import { PortfolioReport } from "@/views/reports/PortfolioReport";
+import { BrandPicker } from "@/views/reports/BrandPicker";
 import { ClientList, ErrorNote, PreparedByField, PrivateLink, ReportFrame, Reading, fail, usePreparedBy, type Failure, type StatusSpec } from "@/views/reports/parts";
 
 function lastMonths(n: number): string[] {
@@ -262,6 +263,7 @@ function ReportPanel({ row, month, preparedBy, onChanged, onDirty }: { row: Repo
         />
       )}
       {!approved && rep.report && <Editor rep={rep} locked={!!busy} onUnsaved={setUnsaved} onSaved={(r) => (setRep(r), void onChanged())} onRebuild={build} />}
+      <BrandPicker clientId={row.client} shown={rep.brand} onChanged={async () => setRep((await reportOne(row.client, month)).report)} />
       <ReportFrame ref={frame} title={`${row.name} — ${monthLabel(month)}`} html={rep.html} />
     </Section>
   );

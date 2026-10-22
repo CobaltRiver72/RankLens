@@ -31,6 +31,7 @@ import { Button } from "@/components/ui/button";
 import { Note } from "@/components/ui/note";
 import { fmtDate } from "@/lib/ui/format";
 import { CLIENT_BUCKET_LABEL, renderBacklinkReportHtml } from "@/lib/backlinks/clientReportHtml";
+import { choiceOf, resolveBrand } from "@/lib/report/brand/brands";
 
 /** yyyy-mm-dd for filenames and the printable header. */
 function today(): string {
@@ -114,6 +115,8 @@ export function ReportModal({
   projectId: string;
 }) {
   const project = useLiveQuery(() => db.project.get(projectId), [projectId]);
+  // Drawn in the brand this client's reports carry (Reports → Report brand).
+  const agencies = useLiveQuery(() => db.reportAgency.toArray(), []);
   // Read directly rather than through useLinkEntities so "still loading" stays
   // distinguishable from "no links": this modal is mounted only while open (see
   // Backlinks.tsx), so its first render IS the load, and on a big project the
@@ -171,7 +174,7 @@ export function ReportModal({
       notListed: stats.bucketCounts["crawler-not-indexed"] ?? 0,
       unchecked: stats.bucketCounts["crawler-unverified"] ?? 0,
       onlyInGoogle: stats.bucketCounts["gsc-only"] ?? 0,
-    });
+    }, resolveBrand(choiceOf(project), agencies));
 
     w.document.open();
     w.document.write(html);

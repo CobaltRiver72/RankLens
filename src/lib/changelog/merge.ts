@@ -163,6 +163,7 @@ const NOUN: Record<string, [string, string]> = {
   competitorImport: ["competitor backlink import", "competitor backlink imports"],
   lmDecision: ["LinkMap decision", "LinkMap decisions"],
   googleUpdate: ["Google update", "Google updates"],
+  reportAgency: ["report agency", "report agencies"],
   ownerSetting: ["setting", "settings"],
   sitePage: ["page", "pages"],
 };

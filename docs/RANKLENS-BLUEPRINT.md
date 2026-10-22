@@ -431,6 +431,9 @@ sends a report.
     the work item itself, then rebuilds the draft. The agency's name and the word "disavow" are refused.
   - Approved: **Private link** box. **Make a private link**, then **Copy**, **New link** (the old one stops working), **Turn the link
     off**. Anyone with the link can read the report without signing in.
+  - **Report brand** (above the frame, also on Since we started and Year in review): whose name this client's reports carry. **Shop Positioner** (built in, the default) or one of
+    your agencies; **Add an agency…** opens a form (name, website, accent colour, logo upload) and uses it at once; **Manage agencies** edits, hides or shows one (hidden, never
+    deleted). A draft is redrawn in the brand chosen now; an approved report stays as approved. See `docs/REPORT-BRAND.md`.
   - The report itself shows below in a frame.
   - **Authority and traffic** (a section of the report, after Rankings): the client's Domain Rating (Ahrefs) or DataForSEO's own rank, and
     its estimated visits a month from Google search, now against an earlier month (a year before when stored, else the first month
@@ -467,6 +470,7 @@ sends a report.
 |---|---|---|
 | Month list with each client's status and headline (and save the pages as HTML files) | `client_reports` (outDir) | Read |
 | Read one monthly report (data and printable page) | `client_report` | Read |
+| See the agencies a report can carry; choose a client's report brand (dry run, then `confirm: true`) | `list_agencies`, `set_report_brand` | Read, Write |
 | The figures behind the report's Authority and traffic section (and to read or switch on the monthly read) | `authority_history` | Read (pull and switch spend, with confirm) |
 | Build or rebuild a draft | `build_client_report` (refused once approved) | Write |
 | Build every missing draft (the 4th's pass) | `build_all_reports` | Write |

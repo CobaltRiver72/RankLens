@@ -337,7 +337,7 @@ const mkPrompts = (n: number, o: Partial<AiPrompt> = {}): AiPrompt[] =>
   assert.deepEqual(part.platforms.map((p) => [p.platform, p.named.hits, p.named.of, p.apiAnswer]), [["chatgpt", 2, 3, false], ["claude", 1, 2, true]]);
   assert.equal(part.platforms[0].changePoints, Math.round((2 / 3 - 1) * 100), "against the cycle before (2 of 2)");
   assert.deepEqual(part.topSources, [{ domain: "yelp.com", citations: 5 }]);
-  assert.ok(part.notes.some((n) => /API/.test(n)), "API answers are labelled");
+  assert.ok(part.notes.some((n) => /read the answer straight from the AI provider/.test(n)), "provider answers are labelled, with no provider or tool name");
   assert.equal(aiReportPart(rows, [], { month: "2026-11" }), null, "no cycle was read in November: no section");
   assert.equal(aiReportPart(rows, [], { month: "2026-09" })?.runs, 2, "September: the earlier cycle");
   // the report: the section appears only with answers, in plain words

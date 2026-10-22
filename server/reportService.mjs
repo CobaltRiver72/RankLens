@@ -11,6 +11,7 @@ import { buildSinceReport, renderSinceHtml } from "../src/lib/report/since.ts";
 import { buildYearReport, renderYearHtml } from "../src/lib/report/year.ts";
 import { buildPortfolio, portfolioRow, renderPortfolioHtml } from "../src/lib/report/portfolio.ts";
 import { projectDomain } from "../src/lib/projectDomain.ts";
+import { SP_BRAND, brandKey, brandLabel, choiceOf, resolveBrand } from "../src/lib/report/brand/brands.ts";
 import { readJsonBody } from "./v1Api.mjs";
 import { MONTH_RE, Locked } from "./reportStore.mjs";
 
@@ -19,8 +20,8 @@ const TABLES = ["project", "workItem", "linkPlanItem", "prRelease", "syndication
 const bad = (status, code, message) => Object.assign(new Error(message), { status, code });
 const ym = (ms) => new Date(ms).toISOString().slice(0, 7);
 /** The page a report is saved as. It must pass the hard rules (the agency's name, "disavow") whatever text built it; otherwise nothing is saved. */
-function guardedHtml(report, preparedBy) {
-  const html = renderReportHtml(report);
+function guardedHtml(report, preparedBy, brand = SP_BRAND) {
+  const html = renderReportHtml(report, brand);
   const broken = htmlRuleProblem(html, preparedBy);
   if (broken) throw bad(422, "rule-broken", `This report was not saved: a line in it ${broken === "disavow" ? 'mentions "disavow"' : "names the agency"}, which never goes in a client's report. Fix the text in the Work Log (a work item's client line, a link's vendor or anchor, a press headline), then rebuild.`);
   return html;
@@ -44,6 +45,39 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
   let summaryTimer = null;
   const state = { lastRunAt: null, last: null, lastError: null };
   const building = new Map();
+
+  /**
+   * Whose name this client's reports carry (docs/REPORT-BRAND.md): Shop Positioner unless the client record picked one of the agencies (vault table
+   * reportAgency). A missing, hidden-and-gone or invalid choice is Shop Positioner.
+   */
+  async function brandOf(clientId) {
+    const snap = await vault.read(["project", "reportAgency"]);
+    const p = snap?.tables.project?.find((x) => x && x.id === clientId);
+    return resolveBrand(choiceOf(p), snap?.tables.reportAgency ?? []);
+  }
+  const DRAW = { monthly: renderReportHtml, since: renderSinceHtml, year: renderYearHtml };
+  const markOf = (html) => ({ key: /<meta name="report-brand" content="([^"]*)"/.exec(html ?? "")?.[1] ?? null, name: /<meta name="report-brand-name" content="([^"]*)"/.exec(html ?? "")?.[1] ?? null });
+  /**
+   * A stored report as it is shown now. A page stored before the brands existed has no brand mark: it is drawn again, from the report as stored, in the client's
+   * CURRENT brand. A draft drawn in another brand than the client's current one is drawn again too. An approved report that has a brand mark stays exactly as it
+   * was (approving locks it). Nothing is written: the stored row is untouched. `brand` says whose name the page carries.
+   */
+  async function present(kind, r) {
+    if (!r) return r;
+    const cur = await brandOf(r.client);
+    if (!r.html) return { ...r, brand: brandLabel(cur) };
+    const mark = markOf(r.html);
+    if (r.report && (!mark.key || (mark.key !== brandKey(cur) && r.status !== "approved"))) {
+      try {
+        const html = DRAW[kind](r.report, cur);
+        if (!htmlRuleProblem(html, r.preparedBy)) return { ...r, html, brand: brandLabel(cur) };
+      } catch (e) {
+        log.warn?.(`[reports] could not draw a stored ${kind} report again: ${e?.message || e}`);
+      }
+    }
+    if (mark.key && mark.key !== brandKey(cur)) return { ...r, brand: mark.key.startsWith("agency:") ? { kind: "agency", agencyId: mark.key.split(":")[1], name: mark.name ?? "an agency" } : { kind: "sp", name: SP_BRAND.name } };
+    return { ...r, brand: brandLabel(cur) };
+  }
 
   async function project(id) {
     const snap = await vault.read(["project"]);
@@ -164,8 +198,8 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
   const summaryTick = (o) => (summaryRun ??= summaryTickOnce(o).finally(() => (summaryRun = null)));
 
   /** The page a "Since we started" report is saved as: it must pass the same hard rules as every report. */
-  function guardedSinceHtml(report) {
-    const html = renderSinceHtml(report);
+  function guardedSinceHtml(report, brand = SP_BRAND) {
+    const html = renderSinceHtml(report, brand);
     const broken = htmlRuleProblem(html, report.preparedBy);
     if (broken) throw bad(422, "rule-broken", `This report was not saved: a line in it ${broken === "disavow" ? 'mentions "disavow"' : "names the agency"}, which never goes in a client's report. Fix the text it came from (a Work Log line, a link's vendor or anchor), then rebuild.`);
     return html;
@@ -197,7 +231,7 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
         work: (tables.workItem || []).filter((w) => w.projectId === p.id),
         ...(prepared ? { preparedBy: prepared } : {}),
       });
-      return store.since.saveDraft({ client: clientId, baselineId: base.id, asOf: report.asOf, report, html: guardedSinceHtml(report), preparedBy: prepared, now: now() });
+      return store.since.saveDraft({ client: clientId, baselineId: base.id, asOf: report.asOf, report, html: guardedSinceHtml(report, await brandOf(clientId)), preparedBy: prepared, now: now() });
     });
   }
 
@@ -237,7 +271,7 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
         patterns: null,
         ...(prepared ? { preparedBy: prepared } : {}),
       });
-      const html = guardedPage(renderYearHtml(report), prepared);
+      const html = guardedPage(renderYearHtml(report, await brandOf(clientId)), prepared);
       return store.year.saveDraft({ client: clientId, baselineId: base.id, asOf: report.through ?? today().slice(0, 7), report, html, preparedBy: prepared, now: now() });
     });
   }
@@ -295,7 +329,7 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
       // The owner's headline as it is NOW, not as it was before the build: one saved while this build ran would otherwise be written over.
       const edit = store.get(clientId, month, { body: true })?.headlineEdit ?? null;
       const report = withEdit(built, edit);
-      return store.saveDraft({ client: clientId, month, report, html: guardedHtml(report, prepared), preparedBy: prepared, headlineEdit: edit, now: now() });
+      return store.saveDraft({ client: clientId, month, report, html: guardedHtml(report, prepared, await brandOf(clientId)), preparedBy: prepared, headlineEdit: edit, now: now() });
     })().finally(() => building.delete(key));
     building.set(key, run);
     return run;
@@ -318,7 +352,7 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
     // The built headline is whatever the first build gave; keep it in `builtHeadline` so "back to the built one" works after an edit.
     const base = cur.report.builtHeadline ? { ...cur.report, headline: cur.report.builtHeadline } : cur.report;
     const report = edit ? { ...base, builtHeadline: base.headline, headline: edit } : (({ builtHeadline: _b, ...r }) => r)(base);
-    return store.editHeadline({ client: clientId, month, headlineEdit: edit, report, html: guardedHtml(report, cur.preparedBy) });
+    return store.editHeadline({ client: clientId, month, headlineEdit: edit, report, html: guardedHtml(report, cur.preparedBy, await brandOf(clientId)) });
   }
 
   /** What a month looks like across the clients: each active client with its report's state (or none). */
@@ -379,7 +413,9 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
     const hit = store.byToken(token);
     if (!hit) return null;
     const snap = await vault.read(["project"]);
-    return (snap?.tables.project ?? []).some((p) => p && p.id === hit.client && !p.trashedAt && !p.deletedAt) ? hit : null;
+    if (!(snap?.tables.project ?? []).some((p) => p && p.id === hit.client && !p.trashedAt && !p.deletedAt)) return null;
+    // A page stored before the brands existed is drawn in the client's current brand; an approved page with a brand mark is served as stored.
+    return hit.kind ? { ...hit, ...(await present(hit.kind, { ...hit, status: "approved" })) } : hit;
   }
 
   const shareOf = (r) => (r?.shareToken ? { token: r.shareToken, path: `/r/${r.shareToken}` } : null);
@@ -395,17 +431,17 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
       if (req.method === "GET" && p === "/api/reports/one") {
         if (!client) throw bad(400, "client-required", "?client=<project id> is required");
         const r = store.get(client, month, { body: true });
-        return sendJson(res, 200, { ok: true, report: one(r) ?? null }), true;
+        return sendJson(res, 200, { ok: true, report: one(await present("monthly", r)) ?? null }), true;
       }
       if (req.method === "POST" && p === "/api/reports/build") {
         if (!client) throw bad(400, "client-required", "?client=<project id> is required");
         const b = await readJsonBody(req, 10_000);
-        return sendJson(res, 200, { ok: true, report: one(await build({ clientId: client, month, preparedBy: b.preparedBy })) }), true;
+        return sendJson(res, 200, { ok: true, report: one(await present("monthly", await build({ clientId: client, month, preparedBy: b.preparedBy }))) }), true;
       }
       if (req.method === "POST" && p === "/api/reports/headline") {
         if (!client) throw bad(400, "client-required", "?client=<project id> is required");
         const b = await readJsonBody(req, 20_000);
-        return sendJson(res, 200, { ok: true, report: one(await editHeadline({ clientId: client, month, lines: b.lines })) }), true;
+        return sendJson(res, 200, { ok: true, report: one(await present("monthly", await editHeadline({ clientId: client, month, lines: b.lines }))) }), true;
       }
       if (req.method === "POST" && p === "/api/reports/approve") {
         if (!client) throw bad(400, "client-required", "?client=<project id> is required");
@@ -414,14 +450,14 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
         if (b.confirm !== true) throw bad(409, "confirm-required", "Approving locks this report for good. Send confirm: true to approve it.");
         const r = store.approve({ client, month, by: "owner", now: now() });
         if (!r) throw bad(404, "not-found", "That report hasn't been built yet.");
-        return sendJson(res, 200, { ok: true, report: one(r) }), true;
+        return sendJson(res, 200, { ok: true, report: one(await present("monthly", r)) }), true;
       }
       if (req.method === "POST" && p === "/api/reports/share") {
         if (!client) throw bad(400, "client-required", "?client=<project id> is required");
         const b = await readJsonBody(req, 10_000);
         const r = store.setShare({ client, month, on: b.action !== "revoke" });
         if (!r) throw bad(409, "not-approved", "Only an approved report has a private link.");
-        return sendJson(res, 200, { ok: true, report: one(r) }), true;
+        return sendJson(res, 200, { ok: true, report: one(await present("monthly", r)) }), true;
       }
       // --- the baseline, the monthly summaries and "Since we started" ---
       if (req.method === "POST" && p === "/api/reports/summaries/run") return sendJson(res, 200, { ok: true, run: await summaryTick({ force: true }) }), true;
@@ -450,11 +486,11 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
           if (req.method === "GET" && p === `/api/reports/${kindOf}`) {
             const id = url.searchParams.get("id");
             const r = id ? pages.get(id, { body: true }) : pages.latest(client);
-            return sendJson(res, 200, { ok: true, report: r && r.client === client ? one(r) : null, history: pages.list(client) }), true;
+            return sendJson(res, 200, { ok: true, report: r && r.client === client ? one(await present(kindOf, r)) : null, history: pages.list(client) }), true;
           }
           if (req.method === "POST" && p === `/api/reports/${kindOf}/build`) {
             const b = await readJsonBody(req, 10_000);
-            return sendJson(res, 200, { ok: true, report: one(await builder({ clientId: client, preparedBy: b.preparedBy })) }), true;
+            return sendJson(res, 200, { ok: true, report: one(await present(kindOf, await builder({ clientId: client, preparedBy: b.preparedBy }))) }), true;
           }
           if (req.method === "POST" && (p === `/api/reports/${kindOf}/approve` || p === `/api/reports/${kindOf}/share`)) {
             const id = Number(url.searchParams.get("id"));
@@ -463,11 +499,11 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
             const b = await readJsonBody(req, 10_000);
             if (p.endsWith("/approve")) {
               if (b.confirm !== true) throw bad(409, "confirm-required", "Approving locks this report for good. Send confirm: true to approve it.");
-              return sendJson(res, 200, { ok: true, report: one(pages.approve({ id, by: "owner", now: now() })) }), true;
+              return sendJson(res, 200, { ok: true, report: one(await present(kindOf, pages.approve({ id, by: "owner", now: now() }))) }), true;
             }
             const r = pages.setShare({ id, on: b.action !== "revoke" });
             if (!r) throw bad(409, "not-approved", "Only an approved report has a private link.");
-            return sendJson(res, 200, { ok: true, report: one(r) }), true;
+            return sendJson(res, 200, { ok: true, report: one(await present(kindOf, r)) }), true;
           }
         }
         return sendJson(res, 404, { ok: false, code: "not-found" }), true;

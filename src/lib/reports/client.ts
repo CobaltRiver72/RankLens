@@ -29,6 +29,8 @@ export interface StoredReport {
   report: (ClientReport & { builtHeadline?: string[] }) | null;
   html: string;
   share: { token: string; path: string } | null;
+  /** Whose name the page on screen carries (an approved report keeps the brand it was approved with). */
+  brand?: { kind: "sp" | "agency"; agencyId?: string; name: string } | null;
 }
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {

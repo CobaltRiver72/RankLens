@@ -16,6 +16,7 @@
 // and `preparedBy` is whatever the caller passes (never added here).
 // ---------------------------------------------------------------------------
 
+import { SP_BRAND, type BrandSpec } from "./brand/brands.ts";
 import { formatMoney, prSpend, spendSummary } from "../placement/costs.ts";
 import { addDays } from "../placement/results.ts";
 import { monthSyndicationReport, type SyndicationRecord } from "../pr/syndicationRows.ts";
@@ -31,7 +32,7 @@ import type { RankingsPart } from "./rankings.ts";
 import { renderAuthorityHtml, type AuthorityReportPart } from "./authority.ts";
 import { BRAND_CSS, COVER_EYEBROW, renderBrandDoc, withoutBrandFurniture, type BrandSection } from "./brand/skin.ts";
 import { bullet, esc as brandEsc, honestBlock, indexedBars, kpi, statRow } from "./brand/parts.ts";
-import { TO_CONFIRM, figure, plainText as P } from "./brand/plain.ts";
+import { TO_CONFIRM, figure, pageName, plainText as P } from "./brand/plain.ts";
 import { buildDidItWork, buildWorkGroups, defaultLine, type DidItWork, type WorkGroup } from "./workGroups.ts";
 import { safeLine } from "./evidence.ts";
 import { ruleBrokenBy } from "../placement/guards.ts";
@@ -385,7 +386,7 @@ export function buildReport(i: ReportInput): ClientReport {
       costPerVerified: formatMoney(s.costPerVerifiedAllIn),
       items: monthLinks
         .filter((l) => LIVEISH.has(l.status))
-        .map((l) => ({ vendor: l.vendorDomain ?? "—", status: l.status, target: pathOf(l.targetPage), anchor: l.anchorText ?? "", ...(l.liveUrl ? { liveUrl: l.liveUrl } : {}), cost: formatMoney({ [(l.currency || "USD").toUpperCase()]: (l.price ?? 0) + (l.fees ?? 0) }), ...(l.liveAt ? { liveAt: l.liveAt } : {}) })),
+        .map((l) => ({ vendor: l.vendorDomain ?? "another site", status: l.status, target: pathOf(l.targetPage), anchor: l.anchorText ?? "", ...(l.liveUrl ? { liveUrl: l.liveUrl } : {}), cost: formatMoney({ [(l.currency || "USD").toUpperCase()]: (l.price ?? 0) + (l.fees ?? 0) }), ...(l.liveAt ? { liveAt: l.liveAt } : {}) })),
     };
     if (s.verifiedLinks) head(60, `${s.verifiedLinks} new link${s.verifiedLinks === 1 ? " was" : "s were"} checked and confirmed live.`);
   }
@@ -435,7 +436,7 @@ export function buildReport(i: ReportInput): ClientReport {
   const analytics = buildAnalytics(i.analytics);
   if (analytics) {
     for (const c of analyticsHeadline(analytics, monthLabel(i.month))) head(c.s, c.t);
-    notes.push("Visits and leads from Google come from Google Analytics: a visit is one person's trip to the site, and a lead is a phone call, a form or a booking made during one. Analytics and Search Console count in different ways, so the two sets of numbers are close, not identical.");
+    notes.push("Visits and leads from Google come from your website visits data: a visit is one person's trip to the site, and a lead is a phone call, a form or a booking made during one. That count and Google's search data are made in different ways, so the two sets of numbers are close, not identical.");
   } else if (i.analyticsNote) {
     notes.push(`Visits and leads from Google are not in this report: ${i.analyticsNote}`);
   }
@@ -485,6 +486,7 @@ const longDate = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("e
 const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
 /** A change in clicks smaller than this (in percent) is "about the same", not a dip: a month of 31 days against 30 moves the per-day figure by itself. */
 const DIP = 2;
+const sentence = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const COUNT_WORD = ["No", "One", "Two", "Three", "Four", "Five"];
 
 /**
@@ -557,7 +559,7 @@ export function honestPairs(r: ClientReport): { band: string | null; bandDoing?:
     band ??= gap;
     pairs.push({ what: "Seen more, clicked the same." });
   }
-  for (const p of s?.watch.pages ?? []) pairs.push({ what: `${pathOnly(p.page)} lost ${Math.abs(p.changePct ?? 0)}% of its clicks (${fmt(p.before)} down to ${fmt(p.clicks)}).`, ...(p.onNextPlan ? { doing: "It is on next month's plan." } : {}) });
+  for (const p of s?.watch.pages ?? []) pairs.push({ what: `${sentence(pageName(p.page))} lost ${Math.abs(p.changePct ?? 0)}% of its clicks (${fmt(p.before)} down to ${fmt(p.clicks)}).`, ...(p.onNextPlan ? { doing: "It is on next month's plan." } : {}) });
   const slipped = r.rankings?.summary.leftPage1 ?? [];
   if (slipped.length) pairs.push({ what: `${slipped.length} search${slipped.length === 1 ? " slipped" : "es slipped"} off page 1 this month: ${slipped.slice(0, 5).join(", ")}${slipped.length > 5 ? " and more" : ""}.` });
   if (r.links?.lostOrWrong) pairs.push({ what: `${r.links.lostOrWrong} link${r.links.lostOrWrong === 1 ? " is" : "s are"} lost or ${r.links.lostOrWrong === 1 ? "points" : "point"} to the wrong page.`, doing: "We are chasing " + (r.links.lostOrWrong === 1 ? "it." : "them.") });
@@ -588,20 +590,12 @@ export function honestPairs(r: ClientReport): { band: string | null; bandDoing?:
   if (lc != null) rows.push({ label: "Leads", before: 100, now: Math.round(100 + lc) });
   return { band, ...(bandDoing ? { bandDoing } : {}), bandIsDecline, pairs, chart: rows.length >= 2 ? indexedBars(rows) : "" };
 }
-const pathOnly = (u: string) => {
-  try {
-    const x = new URL(u);
-    return `${x.pathname}${x.search}` || "/";
-  } catch {
-    return u;
-  }
-};
 
 /** The report's CSS (the agency's own report skin; src/lib/report/brand/skin.ts). Kept under its old name for the other report pages. */
 export const REPORT_CSS = BRAND_CSS;
 
 /** One self-contained page: the Shop Positioner report, inline CSS, fonts and logos embedded, no scripts, no external files. */
-export function renderReportHtml(r: ClientReport): string {
+export function renderReportHtml(r: ClientReport, brand: BrandSpec = SP_BRAND): string {
   const s = r.search;
   const sec: BrandSection[] = [];
   const add = (group: string, html: string) => void (html && sec.push({ group, html }));
@@ -625,7 +619,7 @@ ${table('<th>Search</th><th class="n">Google before</th><th class="n">Google now
     add("rank", `<section><h2>What Google sent you</h2><p class="sub">${esc(shortDay(s.period.start))} to ${esc(shortDay(s.period.end))}${s.partial ? " (the last days aren't settled yet)" : ""}. Clicks are people who clicked through to your site; appearances are the times your site was shown in Google.</p>
 <div class="kpis">${kpi("Clicks from Google", figure(s.totals.clicks), vs(v?.clicks ?? null), tone(v?.clicks ?? null))}${kpi("Times you appeared in Google", figure(s.totals.impressions), vs(v?.impressions ?? null), tone(v?.impressions ?? null))}${kpi("Share of appearances that got a click", figure(Math.round(s.totals.ctr * 1000) / 10, "%", 1), vs(v?.ctr ?? null), tone(v?.ctr ?? null))}${kpi("Average place on Google", pos === null ? TO_CONFIRM : String(pos), v?.position != null ? placesText(v.position) : "", tone(v?.position ?? null, true))}</div>
 ${y ? `<p class="sub">Against ${esc(monthLabel(yearAgo(r.month)))}: clicks ${esc(sgn(y.clicks) || TO_CONFIRM)}, appearances ${esc(sgn(y.impressions) || TO_CONFIRM)}.</p>` : ""}
-${s.wins.pages.length ? `<h3>Pages that gained</h3>${table('<th>Page</th><th class="n">Clicks</th><th class="n">Last month</th><th class="n">Change</th>', s.wins.pages.map((p) => `<tr><td>${esc(pathOf(p.page))}</td><td class="n">${fmt(p.clicks)}</td><td class="was n">${fmt(p.before)}</td><td class="n good">${p.changePct === null ? "new" : esc(sgn(p.changePct))}</td></tr>`).join(""))}` : ""}
+${s.wins.pages.length ? `<h3>Pages that gained</h3>${table('<th>Page</th><th class="n">Clicks</th><th class="n">Last month</th><th class="n">Change</th>', s.wins.pages.map((p) => `<tr><td>${esc(pageName(p.page, { cap: true }))}</td><td class="n">${fmt(p.clicks)}</td><td class="was n">${fmt(p.before)}</td><td class="n good">${p.changePct === null ? "new" : esc(sgn(p.changePct))}</td></tr>`).join(""))}` : ""}
 ${s.wins.reachedPageOne.length ? `<h3>Searches that reached page 1</h3>${table('<th>Search</th><th class="n">Place now</th><th class="n">Before</th><th class="n">Times shown</th>', s.wins.reachedPageOne.map((q) => `<tr><td>${esc(q.query)}</td><td class="now n">${q.position}</td><td class="was n">${q.before ?? "Not showing"}</td><td class="n">${fmt(q.impressions)}</td></tr>`).join(""))}` : ""}
 ${s.topQueries.length ? `<h3>Top searches</h3>${table('<th>Search</th><th class="n">Clicks</th><th class="n">Times shown</th><th class="n">Place</th>', s.topQueries.map((q) => `<tr><td>${esc(q.query)}${q.branded ? ' <span class="tag">your name</span>' : ""}</td><td class="n">${fmt(q.clicks)}</td><td class="n">${fmt(q.impressions)}</td><td class="n">${q.position}</td></tr>`).join(""))}` : ""}</section>`);
   }
@@ -635,7 +629,7 @@ ${s.topQueries.length ? `<h3>Top searches</h3>${table('<th>Search</th><th class=
   // --- the honest part ---
   const honest = honestPart(r);
   const hp = honestPairs(r);
-  add("honest", honestBlock({ band: hp.band, bandDoing: hp.bandDoing, bandIsDecline: hp.bandIsDecline, chart: hp.chart, pairs: hp.pairs, notes: [...honest.notes, `Figures come from Google's search data, ${r.analytics ? "Google Analytics, " : ""}our ranking checks and our work records, where this site has them. A number we do not have says ${TO_CONFIRM}.`] }));
+  add("honest", honestBlock({ band: hp.band, bandDoing: hp.bandDoing, bandIsDecline: hp.bandIsDecline, chart: hp.chart, pairs: hp.pairs, notes: [...honest.notes, `Figures come from Google's search data, ${r.analytics ? "your website visits data, " : ""}our ranking checks and our work records, where this site has them. A number we do not have says ${TO_CONFIRM}.`] }));
   if (r.didItWork?.length) {
     add("honest", `<section><h2>Did it work?</h2><p class="sub">Work finished about 4, 8 and 13 weeks ago, read against Google's numbers. Indicative: a few weeks of data is a hint, not a promise.</p>${table('<th>Work</th><th>Done</th><th class="n">Read after</th><th>What the numbers say</th>', r.didItWork.map((d) => `<tr><td>${esc(P(d.line))}</td><td class="was">${esc(shortDay(d.doneOn))}</td><td class="n">${d.after} days</td><td><strong>${esc(P(d.verdictText))}</strong><div class="sub">${esc(P(d.note))}</div></td></tr>`).join(""))}</section>`);
   }
@@ -655,7 +649,7 @@ ${s.topQueries.length ? `<h3>Top searches</h3>${table('<th>Search</th><th class=
   const otherWork = side("other");
   if (offWork || otherWork) add("offpage", `<section><h2>The off-page work</h2><p class="sub">Links, articles, listings and press: work done away from your website, on other sites and on your Google profile.</p>${offWork}${otherWork ? `<h3>Other work</h3>${otherWork}` : ""}</section>`);
   if (r.links) {
-    add("offpage", `<section><h2>Links to your website</h2><div class="kpis">${kpi("Planned", String(r.links.planned))}${kpi("Live", String(r.links.live))}${kpi("Checked and confirmed", String(r.links.verified))}${kpi("Spent", r.links.committed, r.links.costPerVerified !== "\u2014" ? `${r.links.costPerVerified} per confirmed link` : "")}</div>${r.links.lostOrWrong ? `<p class="sub">${r.links.lostOrWrong} link${r.links.lostOrWrong === 1 ? " is" : "s are"} lost or ${r.links.lostOrWrong === 1 ? "points" : "point"} to the wrong page and ${r.links.lostOrWrong === 1 ? "is" : "are"} being chased.</p>` : ""}${r.links.items.length ? table('<th>Site</th><th>Page linked</th><th>Link wording</th><th>Status</th><th class="n">Cost</th>', r.links.items.map((l) => `<tr><td>${esc(l.vendor)}</td><td>${esc(l.target)}</td><td>${esc(l.anchor)}</td><td>${esc(l.status.charAt(0).toUpperCase() + l.status.slice(1))}</td><td class="n">${esc(l.cost)}</td></tr>`).join("")) : ""}</section>`);
+    add("offpage", `<section><h2>Links to your website</h2><div class="kpis">${kpi("Planned", String(r.links.planned))}${kpi("Live", String(r.links.live))}${kpi("Checked and confirmed", String(r.links.verified))}${kpi("Spent", r.links.committed, r.links.costPerVerified !== "\u2014" ? `${r.links.costPerVerified} per confirmed link` : "")}</div>${r.links.lostOrWrong ? `<p class="sub">${r.links.lostOrWrong} link${r.links.lostOrWrong === 1 ? " is" : "s are"} lost or ${r.links.lostOrWrong === 1 ? "points" : "point"} to the wrong page and ${r.links.lostOrWrong === 1 ? "is" : "are"} being chased.</p>` : ""}${r.links.items.length ? table('<th>Site</th><th>Page linked</th><th>Link wording</th><th>Status</th><th class="n">Cost</th>', r.links.items.map((l) => `<tr><td>${esc(l.vendor)}</td><td>${esc(pageName(l.target, { cap: true }))}</td><td>${esc(l.anchor)}</td><td>${esc(l.status.charAt(0).toUpperCase() + l.status.slice(1))}</td><td class="n">${esc(l.cost)}</td></tr>`).join("")) : ""}</section>`);
   }
   if (r.pr) {
     add("offpage", `<section><h2>Press release</h2><p class="sub">${esc(r.pr.summary)}${r.pr.spend !== "\u2014" ? `. Distribution cost ${esc(r.pr.spend)}` : ""}.</p>${table('<th>Release</th><th>Status</th><th class="n">Places</th><th class="n">Live</th><th class="n">Different websites</th>', r.pr.releases.map((p) => `<tr><td>${esc(p.headline)}</td><td>${esc(p.status.charAt(0).toUpperCase() + p.status.slice(1))}</td><td class="n">${p.placements}</td><td class="n">${p.live}</td><td class="n">${p.independentSources}</td></tr>`).join(""))}</section>`);
@@ -692,6 +686,6 @@ ${s.topQueries.length ? `<h3>Top searches</h3>${table('<th>Search</th><th class=
     cover: { eyebrow: COVER_EYEBROW, lines: [r.client.name, r.monthLabel], red: "SEO Report", sub: subBits.join(" &nbsp;&middot;&nbsp; ") },
     short: { title: `${COUNT_WORD[n] ?? String(n)} ${n === 1 ? "thing" : "things"} to know this month`, bullets: r.headline.map(bullet), stats: statRow(stats.slice(0, 4)) },
     sections: sec,
-    closing: { eyebrow: `Shop Positioner &nbsp;&middot;&nbsp; ${esc(r.client.name)}`, line1: `${r.monthLabel} in review.`, line2: "Here is where you stand.", note: "Questions on anything in this report go to your Shop Positioner contact and get answered there." },
-  });
+    closing: { eyebrow: `{brand} &nbsp;&middot;&nbsp; ${esc(r.client.name)}`, line1: `${r.monthLabel} in review.`, line2: "Here is where you stand." },
+  }, brand);
 }

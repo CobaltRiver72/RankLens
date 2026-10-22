@@ -251,11 +251,11 @@ function create(db) {
     /** The page behind a share link: only an approved report with that exact token. */
     byToken(token) {
       if (typeof token !== "string" || token.length < 20 || token.length > 80) return null;
-      const r = prep("SELECT client, month, html FROM client_report WHERE share_token = ? AND status = 'approved'").get(token);
-      if (r) return { client: r.client, month: r.month, html: r.html };
-      for (const table of ["since_report", "year_report"]) {
-        const x = prep(`SELECT client, as_of, html FROM ${table} WHERE share_token = ? AND status = 'approved'`).get(token);
-        if (x) return { client: x.client, month: x.as_of, html: x.html };
+      const r = prep("SELECT client, month, html, report, prepared_by FROM client_report WHERE share_token = ? AND status = 'approved'").get(token);
+      if (r) return { client: r.client, month: r.month, html: r.html, kind: "monthly", report: parse(r.report, null), preparedBy: r.prepared_by ?? null };
+      for (const [table, kind] of [["since_report", "since"], ["year_report", "year"]]) {
+        const x = prep(`SELECT client, as_of, html, report, prepared_by FROM ${table} WHERE share_token = ? AND status = 'approved'`).get(token);
+        if (x) return { client: x.client, month: x.as_of, html: x.html, kind, report: parse(x.report, null), preparedBy: x.prepared_by ?? null };
       }
       return null;
     },

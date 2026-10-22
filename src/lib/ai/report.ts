@@ -40,8 +40,8 @@ export function aiReportPart(rows: readonly RunRow[], prompts: readonly { id: st
   const text = (id: string) => prompts.find((p) => p.id === id)?.text ?? id;
   const ch = changes(inMonth).map((c) => ({ prompt: text(c.promptId), platform: platformOf(c.platform)?.label ?? c.platform, before: c.before, now: c.now, kind: c.kind }));
   const notes: string[] = [];
-  if (platforms.some((p) => p.apiAnswer)) notes.push("Claude and Perplexity answers come from the providers' APIs: they may differ from what the apps show a person.");
-  notes.push("AI answers change from one run to the next, so each number says how many answers it is made of.");
+  if (platforms.some((p) => p.apiAnswer)) notes.push("Some of our AI checks read the answer straight from the AI provider, so they can differ a little from what a person sees in the app.");
+  notes.push("AI answers change from one check to the next, so each number says how many answers it is made of.");
   return {
     month: o.month,
     cycleAt: now.cycleAt,

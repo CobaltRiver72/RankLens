@@ -83,6 +83,7 @@ const KEEP = {
   prRelease: "prReleases",
   syndication: "syndications",
   googleUpdate: "googleUpdates",
+  reportAgency: "reportAgencies",
   lmDecision: "lmDecisions",
 };
 

@@ -71,7 +71,7 @@ const ID = { domain: "shop.example", cids: ["c-you"], names: ["The Shop"] };
   ]);
   assert.deepEqual(g.map((x) => x.label), ["Pages cleaned up", "Page improvements", "Internal links", "Google Business Profile", "Other"], "in the shop owner's order; empty groups left out");
   assert.equal(g[0].items[0].proven, true);
-  assert.equal(g[0].items[0].beforeAfter, "301 to the target");
+  assert.equal(g[0].items[0].beforeAfter, undefined, "a redirect keeps page addresses in its proof: the client line says it in words, so the addresses stay off the page");
   assert.equal(g[1].items[0].line, "Page wording on your ceramic coating page.", "no client line: the kind of work and the page, never the internal title");
   assert.equal(g[1].items[0].proven, false, "a tick is not 'seen by RankLens'");
   assert.equal(g[3].items[0].beforeAfter, "12 → 31");

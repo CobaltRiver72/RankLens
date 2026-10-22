@@ -44,6 +44,7 @@ import type { LinkBudget, LinkPlanItem } from "@/lib/linkplan/model";
 import type { AuthorProfile, GoogleUpdate, PlacementKit, PlacementVersion, PrRelease, Syndication } from "@/lib/placement/types";
 import type { Provenance } from "@/lib/provenance";
 import type { PinnedLink } from "@/lib/client/pinnedLinks";
+import type { ReportAgency, ReportBrandChoice } from "@/lib/report/brand/brands";
 
 // Re-export the backlink record types so consumers can import them from either
 // module. Their definitions + rationale live in src/lib/backlinks/types.ts.
@@ -156,6 +157,8 @@ export interface Project {
   startedAt?: number;
   /** Pinned links at the top of the Client page (Drive folders of GBP photos, docs…), and the unpinned ones kept (lib/client/pinnedLinks.ts). */
   pinnedLinks?: PinnedLink[];
+  /** Whose name this client's reports carry: Shop Positioner (absent) or one of the agencies in `reportAgency` (src/lib/report/brand/brands.ts). */
+  reportBrand?: ReportBrandChoice;
   /** The day the SEO work began (yyyy-mm-dd), set in Client → Business. The server writes the client's baseline from it (lib/report/startDate.ts). `startedAt` is the same day in ms. */
   startedOn?: string;
   /** AI visibility tracking (lib/ai): OFF until switched on; nothing is sent to an AI platform before. */
@@ -444,6 +447,8 @@ export class RankLensDB extends Dexie {
   prRelease!: EntityTable<PrRelease, "id">;
   syndication!: EntityTable<Syndication, "id">;
   googleUpdate!: EntityTable<GoogleUpdate, "id">;
+  /** The agencies a client report can carry instead of Shop Positioner (GLOBAL, no projectId; hidden, never deleted). */
+  reportAgency!: EntityTable<ReportAgency, "id">;
   // v26 — what the operator did with a LinkMap suggestion (lib/linkmap/decisions.ts).
   lmDecision!: EntityTable<DecisionRow, "id">;
 
@@ -769,6 +774,10 @@ export class RankLensDB extends Dexie {
     // same transaction as the edit, until src/lib/personLog.ts has sent them to the server's activity log (POST /__vault/activity). One new store.
     this.version(27).stores({
       activityOutbox: "id, at",
+    });
+    // v28 — reportAgency: the custom agencies a client report can be drawn for (name, logo, website, accent). Global; hidden, never deleted.
+    this.version(28).stores({
+      reportAgency: "id",
     });
   }
 }

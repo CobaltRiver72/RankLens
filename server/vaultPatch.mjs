@@ -64,6 +64,8 @@ export const PRIMARY_KEY = new Map([
   ["prRelease", "id"],
   ["syndication", "id"],
   ["googleUpdate", "id"],
+  // the agencies a client report can carry (src/lib/report/brand/brands.ts): global, hidden never deleted
+  ["reportAgency", "id"],
   // LinkMap decisions: what the operator did with a suggestion (src/lib/linkmap/decisions.ts)
   ["lmDecision", "id"],
   // MCP session B (backlink triage): the operator's global spam/clean marks on a domain (id = the domain key) and a client's own

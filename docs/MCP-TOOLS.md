@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 293 tools: 274 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 295 tools: 276 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -467,6 +467,17 @@ Price, fees, currency, paid date and the vendor's invoice/receipt reference on a
 | `invoiceRef` | string |  |  |
 | `invoicePath` | string |  | A local file: .pdf, .png, .jpg, .webp (10 MB max). |
 | `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `set_report_brand`
+
+Sets a client's report brand: "Shop Positioner" (the default) or one of the custom agencies from list_agencies (by name or id). Every report for that client (monthly, Since we started, Year in review) is then drawn with that brand: a draft is redrawn when it is next opened, an approved report stays as it was. Dry run first: without confirm: true it only says what would change. Nothing is sent to anyone.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `brand` | string | yes | "Shop Positioner", or an agency's name or id from list_agencies. |
+| `confirm` | boolean |  | Must be true to write it. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `set_home_point`
@@ -1915,6 +1926,12 @@ Builds (or rebuilds) a client's "Year in review" as a DRAFT from the stored base
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `preparedBy` | string |  | Printed as 'prepared by …' (the user's agency name: never added on its own). |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `list_agencies`
+
+Read-only. Shop Positioner (built in, the default for every client, cannot be edited) and the custom agencies added in the app (Reports → Report brand): each with its name, website, accent colour, whether it has a logo, whether it is hidden from the picker, and how many clients use it. A report is drawn in its client's brand: the agency's own name, logo, website and accent colour on the cover, the logo row and the footer, with no Shop Positioner name, logo or font. Choose a client's with set_report_brand.
+
+_No input._
 
 ### `suggest_competitors`
 

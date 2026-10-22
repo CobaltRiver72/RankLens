@@ -1,4 +1,4 @@
-# Report brand: every client report in the Shop Positioner skin (2026-10-22)
+# Report brand: every client report in the Shop Positioner skin, or a custom agency's (2026-10-22)
 
 The agency's own reporting kit lives OUTSIDE this repo, in `SEO-Main/_Reporting/_Brand/` (README, `seo-report-deck_SKILL.md`,
 `SEO-Reports-Project-Instructions.md`, `sp-brand.css`, `build-pdf.py`, logos, Orbitron). RankLens reports now follow it. The app's own screens
@@ -43,3 +43,25 @@ copy is not 100 KB heavier in a model's context. Stored pages and files written 
 
 ## Changing the brand
 Replace files in `public/brand/`, run `python3 scripts/build_brand_assets.py`, run `test/report_brand_check.ts`.
+
+## Two brands, chosen per client (round 2)
+- **A. Shop Positioner**: the skin above, the default for every client.
+- **B. A custom agency**: the same words, section order, print rules and hard rules, in the clean RankLens look (system sans type, soft panels, one accent colour),
+  with the agency's own name, logo and website on the cover, the logo row and the footer. Nothing of Shop Positioner is in the page: no name, logo, mark, watermark,
+  Orbitron or red (tested). A logo-less agency prints its name in the logo row; no colour chosen means the RankLens accent (`#5048e5`).
+- **Agencies** are a vault table (`reportAgency`: name, website, accent, logo, hidden). Added in Reports → a client's report → Report brand → "Add an agency…"
+  (managed under "Manage agencies": edit, hide, show). An agency is hidden, never deleted; a client already using a hidden one keeps it. Shop Positioner is built in.
+  The logo is made small in the browser (a png of at most about 110 KB) and kept INSIDE the agency's vault row as a data URI: reports are drawn on the server
+  and must stay self-contained, and the file store (R2) hands out signed links, not bytes. `src/lib/report/brand/logoFile.ts` does the resizing; svg is refused.
+- **The choice** is `project.reportBrand = { kind: "sp" } | { kind: "agency", agencyId }` (absent = Shop Positioner).
+- **Which page you see.** Every page carries `<meta name="report-brand">`. A draft is drawn in the client's CURRENT brand each time it is read (nothing is written;
+  a rebuild stores it). An approved report keeps the brand it was approved with. A page stored before the brands existed (no mark) is drawn again, from the report
+  as stored, in the client's current brand, including through its private link. The stored row is never rewritten (`server/reportService.mjs` `present`).
+- **MCP**: `client_report`, `client_since_report`, `client_year_review` (and the build tools) answer with `brand`; `list_agencies` (read) and `set_report_brand`
+  (dry run, then `confirm: true`). Adding or editing an agency stays in the app.
+- The Portfolio report is internal and is always Shop Positioner's.
+
+## Wording rules added in round 2
+- A page is named, never addressed: `pageName("/window-tint/")` is "the window tint page" ("Window tint page" in a table cell); an unreadable address is "a page on your site".
+- "About these numbers": no tool or provider name (Claude, Perplexity, Google Analytics become "our AI checks", "your website visits data"), also for reports stored with
+  the old notes.

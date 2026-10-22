@@ -15,6 +15,7 @@ import { monthLabel } from "@/lib/report/monthly";
 import { fmtDate, fmtRange, fmtDateTime } from "@/lib/ui/format";
 import { fmtInt } from "@/lib/utils";
 import { baselineOf, baselineWrite, pageApprove, pageBuild, pageOne, pageShare, sinceOverview, type BaselineMeta, type PageKind, type SinceOverviewRow, type SinceRow, type StoredBaseline, type StoredPage } from "@/lib/reports/client";
+import { BrandPicker } from "@/views/reports/BrandPicker";
 import { ClientList, ErrorNote, PreparedByField, PrivateLink, ReportFrame, Reading, fail, usePreparedBy, type Failure, type StatusSpec } from "@/views/reports/parts";
 
 type State = "no-date" | "no-baseline" | "ready" | "draft" | "approved";
@@ -275,6 +276,7 @@ function SincePanel({ kind, row, preparedBy, onChanged }: { kind: PageKind; row:
               </ul>
             </Card>
           )}
+          <BrandPicker clientId={row.client} shown={(rep as { brand?: { kind: string; name: string } | null }).brand} onChanged={load} />
           <ReportFrame ref={frame} title={`${row.name}: ${kind === "year" ? "year in review" : "since we started"}`} html={rep.html} />
         </Section>
       )}

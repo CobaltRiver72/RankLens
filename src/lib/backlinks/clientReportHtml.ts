@@ -6,9 +6,10 @@
 // Pure: the screen reads the reconciled links and the counts and passes them in already worked out; this only draws the page.
 // ---------------------------------------------------------------------------
 
+import { SP_BRAND, type BrandSpec } from "../report/brand/brands.ts";
 import { COVER_EYEBROW, renderBrandDoc, type BrandSection } from "../report/brand/skin.ts";
 import { bullet, esc, honestBlock, statRow } from "../report/brand/parts.ts";
-import { TO_CONFIRM, plainText } from "../report/brand/plain.ts";
+import { TO_CONFIRM, pageName, plainText } from "../report/brand/plain.ts";
 
 export interface BacklinkReportInput {
   /** "Client · Project" as the screen names it. */
@@ -45,7 +46,7 @@ export const CLIENT_BUCKET_LABEL: Record<string, string> = {
   "crawler-not-indexed": "The linking page is not listed in Google",
 };
 
-export function renderBacklinkReportHtml(i: BacklinkReportInput): string {
+export function renderBacklinkReportHtml(i: BacklinkReportInput, brand: BrandSpec = SP_BRAND): string {
   const sec: BrandSection[] = [];
   const add = (group: string, html: string) => void (html && sec.push({ group, html }));
   const table = (head: string, rows: string) => `<div class="table-wrap"><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
@@ -56,7 +57,7 @@ export function renderBacklinkReportHtml(i: BacklinkReportInput): string {
     `<section><h2>The 20 strongest confirmed links</h2><p class="sub">The strength score runs from 0 to 100, higher is stronger. It comes from an outside tool and is an estimate.</p>${table(
       '<th>Website</th><th>Page linked</th><th class="n">Strength score</th>',
       i.top.length
-        ? i.top.map((t) => `<tr><td>${esc(t.domain)}</td><td>${t.target ? esc(t.target) : `<span class="tc">${TO_CONFIRM}</span>`}</td>${t.strength == null ? `<td class="n tc">${TO_CONFIRM}</td>` : `<td class="n">${esc(String(t.strength))}</td>`}</tr>`).join("")
+        ? i.top.map((t) => `<tr><td>${esc(t.domain)}</td><td>${t.target ? esc(pageName(t.target, { cap: true })) : `<span class="tc">${TO_CONFIRM}</span>`}</td>${t.strength == null ? `<td class="n tc">${TO_CONFIRM}</td>` : `<td class="n">${esc(String(t.strength))}</td>`}</tr>`).join("")
         : `<tr><td colspan="3" class="was">No confirmed links yet. A link is confirmed once it shows in Google's own data and in another source.</td></tr>`,
     )}</section>`,
   );
@@ -89,6 +90,6 @@ export function renderBacklinkReportHtml(i: BacklinkReportInput): string {
     cover: { eyebrow: COVER_EYEBROW, lines: [i.reportName, "Links to your website"], red: "SEO Report", sub: esc(i.dateText) },
     short: { title: "The links pointing at your site", bullets, stats: statRow(stats) },
     sections: sec,
-    closing: { eyebrow: `Shop Positioner &nbsp;&middot;&nbsp; ${esc(i.reportName)}`, line1: "Every link counted.", line2: "Every gap named.", note: "Questions on anything in this report go to your Shop Positioner contact and get answered there." },
-  });
+    closing: { eyebrow: `{brand} &nbsp;&middot;&nbsp; ${esc(i.reportName)}`, line1: "Every link counted.", line2: "Every gap named." },
+  }, brand);
 }

@@ -27,6 +27,10 @@ const keepCase = (to: string) => (m: string) => cap(m, to);
 
 // Order matters: longer phrases before the words inside them.
 const TERMS: [RegExp, (m: string) => string][] = [
+  [/Claude and Perplexity answers come from the providers' APIs: they may differ from what the apps show a person\./g, () => "Some of our AI checks read the answer straight from the AI provider, so they can differ a little from what a person sees in the app."],
+  [/AI answers change from one run to the next/g, () => "AI answers change from one check to the next"],
+  [/\bGoogle Analytics\b/g, () => "your website visits data"],
+  [/\bAnalytics\b/g, () => "your website visits data"],
   [/\bclick[- ]through rate\b/gi, keepCase("share of appearances that got a click")],
   [/\baverage position\b/gi, keepCase("average place")],
   [/\bimpressions\b/gi, keepCase("appearances")],
@@ -86,7 +90,7 @@ export function plainText(s: string): string {
   let t = noEmDash(s);
   for (const [re, to] of TERMS) t = t.replace(re, to);
   // "we" where a sentence began with the product's name ("RankLens saw it" → "We saw it").
-  return t.replace(/(^|[.!?]\s+)we\b/g, (_m, p: string) => `${p}We`);
+  return t.replace(/(^|[.!?]\s+)(we|your website visits data)\b/g, (_m, p: string, w: string) => `${p}${w.charAt(0).toUpperCase()}${w.slice(1)}`);
 }
 
 /** A figure for a table cell or a stat: the number with its unit, or TO CONFIRM when there is none (never a zero). */
@@ -158,3 +162,23 @@ export const ALGORITHM_PARAGRAPH =
 
 /** What every decline is paired with when nothing more specific is on record: we saw it, and what happens next. */
 export const SHARED_DOING = "We saw each of these. We are watching them and checking what changed on Google and on the page before we touch anything.";
+
+/**
+ * A page as a client reads it: its name, never its address. "/window-tint/" is "the window tint page"; the home page is "the home page". With `cap`, for the start of a
+ * table cell: "Window tint page". An address that has no readable name ("/p/48213") is "a page on your site".
+ */
+export function pageName(address: string | null | undefined, o: { cap?: boolean; your?: boolean } = {}): string {
+  const raw = String(address ?? "").trim();
+  let path = raw;
+  try {
+    path = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : raw.startsWith("/") ? `https://x.invalid${raw}` : `https://${raw}`).pathname;
+  } catch {
+    /* keep it as typed */
+  }
+  const seg = path.split("/").filter(Boolean).pop();
+  const words = seg ? decodeURIComponent(seg.replace(/%(?![0-9a-f]{2})/gi, "")).replace(/\.[a-z0-9]+$/i, "").replace(/[-_+]+/g, " ").replace(/\s+/g, " ").trim().toLowerCase() : "";
+  const unreadable = !!seg && (!words || /^\d+$/.test(words) || words.length > 48 || /^[0-9a-f]{12,}$/.test(words));
+  const t = !raw || (!seg && !raw) ? "page" : !seg ? "home page" : unreadable ? "page on your site" : `${words} page`;
+  const lead = t === "page on your site" ? "a " : o.your ? "your " : "the ";
+  return o.cap ? t.charAt(0).toUpperCase() + t.slice(1) : lead + t;
+}

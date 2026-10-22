@@ -20,7 +20,7 @@ const out = async (res) => {
 };
 const api = async (method, pathAndQuery, body) => out(await authedFetch(`/api/reports${pathAndQuery}`, { method, headers: body ? { "content-type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined }));
 const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
-const stateOf = (r) => ({ id: r.id, status: r.status, asOf: r.asOf, builtAt: iso(r.builtAt), builds: r.builds, approvedAt: iso(r.approvedAt), hasPrivateLink: !!r.hasShare || !!r.share });
+const stateOf = (r) => ({ brand: r.brand ?? null, id: r.id, status: r.status, asOf: r.asOf, builtAt: iso(r.builtAt), builds: r.builds, approvedAt: iso(r.approvedAt), hasPrivateLink: !!r.hasShare || !!r.share });
 const DRAFT_NOTE = "A DRAFT: the owner reviews and approves it in the Reports screen. It has not been sent to anyone and never is automatically.";
 
 export function registerReportSnapshotTools(server) {

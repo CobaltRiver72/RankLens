@@ -9,6 +9,7 @@
 // Pure. The agency's name is never in it unless the caller passes `preparedBy`; "disavow" never is.
 // ---------------------------------------------------------------------------
 
+import { SP_BRAND, type BrandSpec } from "./brand/brands.ts";
 import { esc, monthLabel } from "./monthly.ts";
 import { COVER_EYEBROW, renderBrandDoc, type BrandSection } from "./brand/skin.ts";
 import { bullet, honestBlock, indexedBars } from "./brand/parts.ts";
@@ -179,9 +180,9 @@ export function buildYearReport(o: {
   const notes: string[] = [];
   if (!complete) notes.push(`This review covers ${months.length} month${months.length === 1 ? "" : "s"}${months.length ? ` (${monthLabel(months[0].month as string)} to ${monthLabel(newest!.month as string)})` : ""}. A full year in review needs 12 months of stored summaries.`);
   if (months.some((m) => m.backfilled)) notes.push("Some monthly figures were written after their month, from what was stored then (the monthly summaries began after the work did).");
-  notes.push("Each month's figures are frozen when they are written, so they do not move when a matching rule later changes.");
-  if (ref) notes.push(`Keywords on page 1 and in the top 3 count the keywords checked ${ref === o.baseline ? "at the start" : "in the first month"} and again that month, so keywords added later don't read as a rise.`);
-  if (months.some((m) => m.ai?.platforms.some((p) => p.apiAnswer))) notes.push("Claude and Perplexity answers come from the providers' APIs: they may differ from what the apps show a person.");
+  notes.push("Each month's figures are written once, at the end of the month, and never changed, so they do not move later.");
+  if (ref) notes.push(`Keywords on page 1 and in the top 3 count the keywords checked ${ref === o.baseline ? "at the start" : "in the first month"} and again that month, so searches added later don't read as a rise.`);
+  if (months.some((m) => m.ai?.platforms.some((p) => p.apiAnswer))) notes.push("Some of our AI checks read the answer straight from the AI provider, so they can differ a little from what a person sees in the app.");
   const patterns = o.patterns && o.patterns.length ? [...o.patterns] : null;
   const head: string[] = [];
   if (base && series.length) {
@@ -239,7 +240,7 @@ export function sparkline(values: readonly (number | null)[], opts: { startValue
   return `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" role="img" aria-label="Trend, ${real.length} months" >${base}${segs.map((s) => `<polyline points="${s}" fill="none" stroke="var(--accent)" stroke-width="1.8"/>`).join("")}${dots}</svg>`;
 }
 
-export function renderYearHtml(r: YearReport): string {
+export function renderYearHtml(r: YearReport, brand: BrandSpec = SP_BRAND): string {
   const sec: BrandSection[] = [];
   const add = (group: string, html: string) => void (html && sec.push({ group, html }));
   const table = (head: string, rows: string) => `<div class="table-wrap"><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
@@ -296,6 +297,6 @@ ${table(`<th>Month</th>${cols.map((c) => `<th class="n">${esc(c.head)}</th>`).jo
     cover: { eyebrow: COVER_EYEBROW, lines: [r.client.name, "Year in review"], red: "SEO Report", sub: subBits.join(" &nbsp;&middot;&nbsp; ") },
     short: { title: "The year in a few lines", bullets: heads.map(bullet), empty: "There are not yet enough stored months to say anything.", stats: "" },
     sections: sec,
-    closing: { eyebrow: `Shop Positioner &nbsp;&middot;&nbsp; ${esc(r.client.name)}`, line1: r.complete ? "A year of work." : "The work so far.", line2: "Here is what it added up to.", note: "Questions on anything in this report go to your Shop Positioner contact and get answered there." },
-  });
+    closing: { eyebrow: `{brand} &nbsp;&middot;&nbsp; ${esc(r.client.name)}`, line1: r.complete ? "A year of work." : "The work so far.", line2: "Here is what it added up to." },
+  }, brand);
 }

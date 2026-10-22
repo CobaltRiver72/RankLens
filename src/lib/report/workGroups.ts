@@ -76,7 +76,9 @@ export function buildWorkGroups(done: readonly GroupWork[]): WorkGroup[] {
         .filter((w) => groupOf(w.kind).key === g.key && w.doneOn)
         .sort((a, b) => (a.doneOn as string).localeCompare(b.doneOn as string))
         .map((w): WorkLine => {
-          const ba = w.proof?.before || w.proof?.after ? `${w.proof?.before ? `${w.proof.before} → ` : ""}${w.proof?.after ?? ""}` : "";
+          // A redirect or a placed link keeps page addresses in its proof: the client line already says it in words, so the addresses are left off the page.
+          const wordsOnly = w.proof?.source === "redirect" || w.proof?.source === "placement";
+          const ba = !wordsOnly && (w.proof?.before || w.proof?.after) ? `${w.proof?.before ? `${w.proof.before} → ` : ""}${w.proof?.after ?? ""}` : "";
           return { id: w.id, line: safeLine(w.clientLine || defaultLine(w), defaultLine(w)), doneOn: w.doneOn as string, ...(ba ? { beforeAfter: ba } : {}), proven: w.doneBy === "evidence" };
         }),
     }))

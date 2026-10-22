@@ -27,7 +27,7 @@ const rejects = async (fn, status, re) => assert.rejects(Promise.resolve().then(
   assert.throws(() => store.editHeadline({ client: "c1", month: "2026-09", headlineEdit: ["x"], report: rep(["x"]), html: "x" }), Locked);
   assert.equal(store.get("c1", "2026-09", { body: true }).html, "<p>2</p>", "…and stays exactly as it was");
   assert.equal(store.approve({ client: "c1", month: "2026-09", by: "someone else", now: 999 }).approvedAt, 300, "approving twice changes nothing");
-  assert.deepEqual(store.byToken(ap.shareToken), { client: "c1", month: "2026-09", html: "<p>2</p>" });
+  assert.deepEqual(store.byToken(ap.shareToken), { client: "c1", month: "2026-09", html: "<p>2</p>", kind: "monthly", report: rep(["b"]), preparedBy: "Acme" });
   assert.equal(store.byToken("x".repeat(32)), null);
   assert.equal(store.byToken("short"), null);
   const re = store.setShare({ client: "c1", month: "2026-09", on: true });
