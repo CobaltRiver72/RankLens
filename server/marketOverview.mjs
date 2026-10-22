@@ -8,6 +8,8 @@
 // of the page "not measured", never a made-up number. Every LinkMap-visible text passes lmGuard in the /api/v1 route.
 // ---------------------------------------------------------------------------
 
+import fsp from "node:fs/promises";
+import nodePath from "node:path";
 import { clientIdentity, isBrandPrompt } from "../src/lib/ai/identity.ts";
 import { sourceLeaderboard } from "../src/lib/ai/metrics.ts";
 import { collectKeywordAi } from "./aiKeywords.mjs";
@@ -20,8 +22,11 @@ import { positionOf } from "../src/lib/rank/competitors.ts";
 
 const DAY = 86_400_000;
 const TTL = 60_000;
-/** An overview older than TTL but younger than this is served at once while it is rebuilt behind it. */
-const STALE_MS = 30 * 60_000;
+/**
+ * An overview older than TTL but younger than this is served at once while it is rebuilt behind it. 12 hours (was 30 minutes, 2026-10-22): a
+ * Market page opened after a quiet spell waited the whole ~10 s build; now it shows the last copy at once and the fresh one a minute later.
+ */
+const STALE_MS = 12 * 60 * 60_000;
 const AI_WINDOW = 120 * DAY;
 const HISTORY_DAYS = 90;
 const MILES_PER_DEG = 69;
@@ -50,7 +55,7 @@ const miles = (a, b) => {
  *   now?: () => number,
  * }} o
  */
-export function createMarketOverview({ store, ai = () => null, readTables, learn = async () => null, base = () => null, gapTools = null, history = () => null, costs = () => null, now = Date.now }) {
+export function createMarketOverview({ store, ai = () => null, readTables, learn = async () => null, base = () => null, gapTools = null, history = () => null, costs = () => null, now = Date.now, cacheDir = null }) {
   const cache = new Map();
   const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
 
@@ -289,7 +294,9 @@ export function createMarketOverview({ store, ai = () => null, readTables, learn
         key,
         fn().then(
           (value) => {
-            cache.set(key, { at: now(), value });
+            const entry = { at: now(), value };
+            cache.set(key, entry);
+            saveCopy(key, entry);
             building.delete(key);
             return value;
           },
@@ -302,7 +309,29 @@ export function createMarketOverview({ store, ai = () => null, readTables, learn
     }
     return building.get(key);
   };
+  // A copy of each overview on disk (cacheDir), so a restart (every deploy) serves the last one at once while the fresh one builds behind
+  // it, instead of the first visitor waiting the whole build. Best effort: a missing or broken file is simply a cold build.
+  const fileOf = (key) => nodePath.join(cacheDir, `${Buffer.from(key).toString("base64url")}.json`);
+  function saveCopy(key, entry) {
+    if (!cacheDir) return;
+    const file = fileOf(key);
+    void fsp
+      .mkdir(cacheDir, { recursive: true })
+      .then(() => fsp.writeFile(`${file}.tmp`, JSON.stringify(entry)))
+      .then(() => fsp.rename(`${file}.tmp`, file))
+      .catch(() => {});
+  }
+  async function loadCopy(key) {
+    if (!cacheDir || cache.has(key)) return;
+    try {
+      const entry = JSON.parse(await fsp.readFile(fileOf(key), "utf8"));
+      if (entry && typeof entry.at === "number" && entry.value && !cache.has(key)) cache.set(key, entry);
+    } catch {
+      /* no copy yet */
+    }
+  }
   const cached = async (key, fn) => {
+    await loadCopy(key);
     const hit = cache.get(key);
     if (hit && now() - hit.at < TTL) return hit.value;
     if (hit && now() - hit.at < STALE_MS) {

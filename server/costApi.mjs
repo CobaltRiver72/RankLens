@@ -259,9 +259,16 @@ export function createCostApi({ store, measurer, vault, sendJson, spend = () => 
   }
 
   /** Every project's name, trashed or deleted ones too (a past month's use is still that client's). */
+  // Read once a minute: the API usage tab and the cost screens asked the vault for every name on every request (~0.7 s each).
+  let namesAt = 0;
+  let namesMap = null;
   async function namesOf() {
+    if (namesMap && Date.now() - namesAt < 60_000) return namesMap;
     const snap = await vault.read(["project"]).catch(() => null);
-    return new Map((snap?.tables.project ?? []).filter((p) => p && p.id).map((p) => [p.id, p.name || p.id]));
+    if (!snap) return namesMap ?? new Map();
+    namesMap = new Map((snap.tables.project ?? []).filter((p) => p && p.id).map((p) => [p.id, p.name || p.id]));
+    namesAt = Date.now();
+    return namesMap;
   }
 
   /**

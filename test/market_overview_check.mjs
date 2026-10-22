@@ -170,6 +170,27 @@ const call = async (method, url) => {
   ok("GET /api/v1/clients/:id/market: scope read, the app's shape, 503 when there is no store");
 }
 
+// --- a copy on disk (2026-10-22): a restart serves the last overview at once while the fresh one builds --------------------
+{
+  const cacheDir = path.join(dir, "overview-cache");
+  const deps = { store, ai: () => aiStore, readTables: async (names) => Object.fromEntries(names.map((n) => [n, tables[n] ?? []])), learn: async () => ({ playbook: async () => ({ rows: [] }), events: async () => ({ events: [] }) }) };
+  const first = createMarketOverview({ ...deps, cacheDir, now: () => NOW });
+  const built = await first.overview("sfsc");
+  for (let i = 0; i < 50 && !(fs.existsSync(cacheDir) && fs.readdirSync(cacheDir).some((x) => x.endsWith(".json"))); i++) await new Promise((r) => setTimeout(r, 20));
+  assert.ok(fs.readdirSync(cacheDir).some((x) => x.endsWith(".json")), "the overview is written to disk");
+  // A new server (after a restart) two hours later: the copy on disk is served at once, without waiting for a build.
+  let reads = 0;
+  const second = createMarketOverview({ ...deps, readTables: async (names) => (reads++, await new Promise((r) => setTimeout(r, 300)), Object.fromEntries(names.map((n) => [n, tables[n] ?? []]))), cacheDir, now: () => NOW + 2 * 3600_000 });
+  const t0 = Date.now();
+  const served = await second.overview("sfsc");
+  assert.ok(Date.now() - t0 < 250, "served from the disk copy without waiting for the rebuild");
+  assert.deepEqual(JSON.parse(JSON.stringify(served)), JSON.parse(JSON.stringify(built)), "the same overview comes back");
+  // Past 12 hours the copy is too old: the caller waits for a fresh build.
+  const third = createMarketOverview({ ...deps, cacheDir, now: () => NOW + 13 * 3600_000 });
+  assert.ok(await third.overview("sfsc"), "an old copy is rebuilt");
+  console.log("  ✓ the overview is kept on disk; a restart serves it at once (stale while it rebuilds, up to 12 h)");
+}
+
 store.close();
 fs.rmSync(dir, { recursive: true, force: true });
 console.log("market overview: all good");

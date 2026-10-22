@@ -105,6 +105,20 @@ const SESSION_EPOCH = process.env.RANKLENS_SESSION_EPOCH || "1";
 // deploy — the single most expensive mistake available here.
 const STATE_DIR = process.env.RANKLENS_STATE_DIR || path.join(os.homedir(), "ranklens-data");
 const VAULT_DIR = process.env.RANKLENS_VAULT_DIR || path.join(STATE_DIR, "vault");
+/** The answer of fn, kept for ms (one call at a time); a failure is not kept. */
+function memoFor(ms, fn) {
+  let at = 0;
+  let pending = null;
+  let value;
+  return () => {
+    if (value !== undefined && Date.now() - at < ms) return Promise.resolve(value);
+    pending ??= fn().then(
+      (v) => ((value = v), (at = Date.now()), (pending = null), v),
+      (e) => ((pending = null), Promise.reject(e)),
+    );
+    return pending;
+  };
+}
 /** A positive number from the environment, or the default — never NaN, never a silent "no limit". */
 function envBytes(name, dflt) {
   const raw = process.env[name];
@@ -1024,7 +1038,8 @@ async function handleRequestInner(req, res) {
             learnApiHandle ??= await buildLearnApi();
             return changeLogRef;
           },
-          names: async () => new Map((((await M.createInProcessVault(vault.handle, "activity").read(["project"]))?.tables.project) ?? []).map((p) => [p.id, p.name])),
+          // Client names change rarely: read once a minute, not on every poll of every open tab (each read went through the vault).
+          names: memoFor(60_000, async () => new Map((((await M.createInProcessVault(vault.handle, "activity").read(["project"]))?.tables.project) ?? []).map((p) => [p.id, p.name]))),
           sendJson: json,
         });
       }
@@ -1428,6 +1443,8 @@ async function getMarketOverview() {
     history: () => historyStore,
     costs: () => costStore,
     gapTools,
+    // The last overview of each client on disk: a restart serves it at once while the fresh one builds.
+    cacheDir: path.join(STATE_DIR, "cache", "market-overview"),
   });
   return marketOverviewRef;
 }
