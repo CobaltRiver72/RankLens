@@ -219,6 +219,9 @@ let marketApi = null;
 // Competitor research (researchApi.mjs): keyword gap, top pages, authority over time, broken backlinks. Up with the market store (its tables live in that database).
 let researchApi = null;
 let researchScheduler = null;
+// Business Profile extras on Local (gbpExtrasApi.mjs): spam listings, the review race, posts and photos, the profile checklist, reviews from other sites. Paid reads show their price first.
+let gbpExtrasApi = null;
+let gbpExtrasScheduler = null;
 /** "starting" until the market store and its API are up; "on" once they are; "unavailable" if they failed (the host's start-up broke it once, 2026-10-06). Shown on /healthz. */
 let marketState = "starting";
 // The LinkMap job queue's app routes (lmApi.mjs), set up with the market store.
@@ -894,6 +897,16 @@ async function handleRequestInner(req, res) {
       if (await integrationTokensApi(req, res, url)) return;
     }
 
+    // Business Profile extras: every paid read is shown with its price first and confirmed (gbpExtrasApi.mjs).
+    if (pathname.startsWith("/api/gbpx/")) {
+      if (!gbpExtrasApi) return json(res, 503, { ok: false, code: "gbpx-starting" });
+      if (req.method === "POST") {
+        const retryS = overLimit(`${ip}:gbpx`, 30, 60 * 1000);
+        if (retryS) return rateLimited(res, retryS);
+      }
+      if (await gbpExtrasApi(req, res, url)) return;
+    }
+
     // Competitor research: every read is paid, shown with its price first and confirmed (researchApi.mjs).
     if (pathname.startsWith("/api/research/")) {
       if (!researchApi) return json(res, 503, { ok: false, code: "research-starting" });
@@ -1189,7 +1202,7 @@ async function optionalStart(name, fn) {
   }
 }
 /** What came up, for /healthz. */
-const marketUp = { linkmapRead: false, linkmapQueue: false, ai: false, evidence: false, reports: false, costs: false, research: false };
+const marketUp = { linkmapRead: false, linkmapQueue: false, ai: false, evidence: false, reports: false, costs: false, research: false, gbpExtras: false };
 
 /**
  * The AI visibility tracker (aiStore.mjs, aiScheduler.mjs, aiApi.mjs): its own SQLite file, a scheduler that posts and reads runs for
@@ -1491,6 +1504,23 @@ async function startMarket() {
       researchApi = createResearchApi({ research, store: rstore, scheduler: researchScheduler, sendJson: json, latestChecks: async (client) => opened.store.latest(client, { items: 100 }) });
       // The monthly authority read: only for clients whose switch is on (none until the owner turns one on).
       if (!/^(0|false|off|no)$/i.test((process.env.RANKLENS_RESEARCH ?? "").trim())) researchScheduler.start();
+    });
+    // The Business Profile extras behind Local. Up with the market store (its tables live in that database); an optional part.
+    marketUp.gbpExtras = await optionalStart("Business Profile extras", async () => {
+      const { createGbpExtrasStore } = await import("./gbpExtrasStore.mjs");
+      const { createGbpExtras, dataforseoExtras } = await import("./gbpExtras.mjs");
+      const { createGbpExtrasApi } = await import("./gbpExtrasApi.mjs");
+      const { createGbpExtrasScheduler } = await import("./gbpExtrasScheduler.mjs");
+      const M4 = await import("./placementMonitor.mjs");
+      const gv = M4.createInProcessVault(vault.handle, "gbp-extras");
+      const readProject = async (id) => (((await gv.read(["project"]))?.tables.project) || []).find((p) => p.id === id && !p.trashedAt) ?? null;
+      const readTables = async (names) => (await gv.read(names))?.tables ?? {};
+      const xstore = createGbpExtrasStore(opened.store.db);
+      const extras = createGbpExtras({ store: opened.store, xstore, spend: companion.spend, provider: dataforseoExtras(), readProject, readTables });
+      gbpExtrasScheduler = createGbpExtrasScheduler({ extras, readProject });
+      gbpExtrasApi = createGbpExtrasApi({ extras, xstore, sendJson: json, readProject });
+      // The two monthly switches: only for clients whose switch is on (none until the owner turns one on).
+      if (!/^(0|false|off|no)$/i.test((process.env.RANKLENS_GBP_EXTRAS ?? "").trim())) gbpExtrasScheduler.start();
     });
     void startAi(opened.store);
     let scheduler = null;
