@@ -108,3 +108,11 @@ The Backlinks reorganisation (`docs/BACKLINKS-PLAN.md`) keeps running beside thi
 3. **Google Analytics:** required for Tracking ready, or recommended only (some clients may not give access)?
 4. **Clients already being worked on** (NVS, SoFlo and others): lock them too until their setup is complete, or let existing clients
    keep working and lock only new ones?
+
+**Decided by Kalraj, 2026-10-22:**
+1. **Lock scope:** Monthly PR, Link Plan and buying links, placement kits, and website and GBP work in the Work Plan; the same in Claude's
+   tools. Setup, research, reports and urgent fixes stay open.
+2. **Override:** "Unlock anyway" by Kalraj in the app only (never Claude), a reason required, logged in the Change Log.
+3. **Google Analytics:** recommended, NOT required for Tracking ready.
+4. **Rollout:** every client is locked from day one, existing clients included. Kalraj unlocks a client whose PR or links are mid-flight
+   until its setup is done. All current clients (about 40) are onboarded through the pipeline; only Precision is close today.
