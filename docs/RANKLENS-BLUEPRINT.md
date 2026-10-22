@@ -1108,6 +1108,7 @@ which date, how the client's Google Business Profile compares, and every shop ne
 - **Main competitors: in both** (organic top 10 and map top 10), **Organic competitors**, **Map competitors**. Each row has
   positions, service chips (red where it beats the client) and **Choose** (adds it to the client's list and to every keyword it
   ranks on). "no website" rows can't be chosen. Free.
+  A row opens a drawer with where it ranks, keyword by keyword, and **See their backlinks** (Backlinks → Competitors → Links, set to that competitor).
 - **Named by AI only**: businesses the AI answers name that aren't in the Google lists.
 
 *Keyword gap tab*
@@ -1785,31 +1786,49 @@ follow-up work.
 - **Anchor profile** bar (branded, naked URL, exact, partial, generic, empty, other); click a type to filter.
 - Tables with Export. Opening an anchor shows each link using it with the sentence around it, and **Open in All Links**.
 
-*Compare tab*
-- **Pull from an API**: competitor, API (DataForSEO, Ahrefs, Semrush, Mangools; each shows its price in the list; greyed without a
-  key), **up to N rows**, **one per referring domain**, then **See the price** and **Yes, pull (cost)**. (paid: DataForSEO ~$0.024 +
-  $0.000036 a row; Ahrefs and Semrush units, asks first.) **Mangools has no dollars**: the price reads "up to 1,000 backlink rows of
-  the Mangools plan (2 requests …); 1,198,500 rows left this month, resets in N days", and a pull that could use more rows than are
-  left is refused before any link is asked for. Pages are 500 links, one request at a time with 11 seconds between them, so it runs
-  **in the background on the server**: the page shows "page 3 of up to 10, 1,500 links so far" and the result lands in Compare like any
-  other pull (stored and labelled as a Mangools import; Trust Flow / Citation Flow are not kept, there is no DR from Mangools).
-  A daily ceiling of `MAX_MANGOOLS_ROWS_PER_DAY` (default 50,000 rows) stops a pull between pages and keeps what it read. Needs the
-  Mangools API token in Imports → API connections.
-- **Keep competitors fresh**: Off / Monthly, API (the same four, each with its price), rows each, one per referring domain;
-  **Save** asks **Yes, $X** when switching on (Mangools: asks with "up to N Mangools backlink rows a month (no dollars)").
-  (paid: up to ~$1.40 a client a month on DataForSEO, asks first)
-- **You vs your competitors**: referring domains, links, dofollow, pages with links, weight (an estimate), anchor mix per site.
-  **Hide spam** checkbox and **Refresh**.
-- Injected-spam warning: sites sending links to pages the client doesn't have, with **Mark all N as spam** (asks; applies to
-  every client) and **Show them**.
-- **Link gap**: sites linking to at least 1–4 competitors and not to the client. Per row: **Where they link** (the page on the
-  competitor's site, e.g. `ap3-ppf.com/ceramic-coating/`, with its anchor and link count, "+N more" for the rest; a
-  referring-domains report has no target page and says "Page not known", never a guess) and **Your page** (the client's page
-  that matches it: a city in the slug → that city's location page, else the service's page from Client → Services, the page its
-  keywords aim at, or a site page; a blog post, the competitor's home page or no match → the home page, marked "home (no
-  matching page)"; rules in `src/lib/backlinks/matchPage.ts`). Click a row for every page with its match. **Spam** / **Not spam**,
-  and **Plan a link**: adds a planned link to the matching page (branded anchor, this month); the competitor's page and anchor go in
-  the item's notes as a model, and the button's hover says where it will point. Change the page in Link Plan.
+*Competitors group* (docs/BACKLINKS-PLAN.md §2.B; `src/views/backlinks/competitors/`; it replaces the old Compare tab's pull form and Link gap)
+- A switch under the title (**Your links** / **Competitors**) and, inside Competitors, five tabs: **Overview**, **Links**, **Link gap**, **Spam**,
+  **Imports**. Each has its own address: `?screen=backlinks&group=competitors&tab=links&competitor=rival.com`. The competitor choice rides
+  in the address so a link opens in a new tab, and survives a reload.
+- **Every link is counted once**, however many tools found it (a link Ahrefs and DataForSEO both found is one link). Counts come from the
+  server's merged answer (`GET /api/market/backlinks/links`, plan §7); **Spam** is left out of every count and shown on request.
+- **One competitor list**: the competitors you chose for the client plus the ones chosen on its active keywords (`competitorsOf`); the
+  pull dialog, Keep fresh, Overview, the picker and the gap all use it.
+- *Overview*: **You vs each competitor**: linking sites, links, link strength, anchor mix, **Found by** (the five round G·A·S·M·D letters;
+  hover says "Found by Ahrefs on 20 Oct 2026"); **Followed**, **Pages with links** and **Spam sites left out** are in the Columns menu.
+  Strength, pages and the mix are worked out from each competitor's strongest links (up to 4,000; a hover says when it is fewer than all).
+  Click a competitor (or **See links**) to open its Links. A listed competitor with no links yet has a **Get links** link in its row.
+  Buttons: **Get links** and **Keep fresh** (dialogs), **Refresh**.
+- *Get links* (dialog; moved out of Compare): competitor, **Pull from** (each source with its price first: DataForSEO about $0.06 per 1,000
+  rows, Ahrefs about 6 units a row, Semrush 40 units a line, Mangools plan rows with no dollars; greyed without a key), **How many rows**, **One
+  per linking site**. The **price is looked up as soon as the choice changes** (free, nothing is called at the provider) and is on the button
+  that spends it: **Get links · up to $0.06**, then **Yes, get links · up to $0.06** / Cancel. Mangools still runs in the background with its page
+  progress. A paid pull never starts without the second click.
+- *Keep fresh* (dialog; moved out of Compare): Off / Monthly, source (price first), rows per competitor, one per linking site; **Save** asks
+  "Yes, save · nothing → up to $X a month" when switching on.
+- *Links*: the **Competitor** picker (**All competitors**, with a Competitor column, or one competitor's own links), **Show Sites / Links**, **Show spam (N)**
+  (off by default; a spam row has a "spam" chip and the reason in its **Spam** column), **Sort by** (domain rating, links from the site, first seen,
+  last seen, anchor or site name) and **Filters**: found by (tool), followed / nofollow, rating from–to, their page contains, lost, your links (not
+  linking to you / also linking to you), linking to at least N competitors (Sites, All), new in 90 days. The server filters, sorts and pages
+  (100 at a time, **Show more**); a filter only the app can apply (also linking to you, at least N competitors) reads the whole list first.
+  Columns: linking site (and page), **Their page**, **Your page** (the matching page of the client's: the same rules as before, `src/lib/backlinks/matchPage.ts`;
+  "home (no matching page)" when nothing matches; "Page not known" for a linking-sites report, never a guess), anchor, rating, **Found by**,
+  last seen (lost marked), and in the Columns menu followed, first seen. The table scrolls inside its own box on a narrow desktop (first
+  column sticks); below 1100 px each row is a card. Click a row for a drawer (the link, both pages, who found it and when, or for a site
+  every page it links to and a button to **each competitor's Links**). Row actions: **Mark as spam** / **Not spam** (the one global
+  domain mark: every client and competitor sees it; saved to the vault first so the server's lists change at once) and **Plan a link**
+  (adds a planned link to the matching page, branded anchor, this month; the competitor's page and anchor go in the item's notes as a
+  model; nothing is added twice). **Export all** writes every row of the filtered list as CSV (the table's own Export writes the rows read so far).
+- *Link gap*: the Links tab pre-filtered to sites that do not link to you, **Sites** first: the same columns, filters and actions, with
+  **Linking to at least N competitors** next to the picker. Spam is left out.
+- *Spam*: the competitors' spam linking sites with **Why it is spam** (the API flagged it, a template network, SEO-sales anchors, a throwaway or
+  checker name, or your mark), the competitors each one links to, links, rating, **Found by**, and **Not spam**. Under the picker:
+  spam sites per competitor (click one to open it) and a count per reason.
+- *Imports*: every competitor pull and upload (competitor, tool, links or linking sites, rows, date the data is as of, when added, from the API or the
+  file), read-only. **Counted** marks the ones the totals use; an older import of the same competitor, tool and report is **Older** history.
+- Links in: **Competitors → a competitor → See their backlinks** opens that competitor's Links; a keyword's **Backlink gap** and **What it
+  takes** have **Open in Backlinks** (one chosen competitor → its Links; several → the Link gap for all competitors).
+- The old **Compare** tab keeps only the totals table and the injected-spam warning until the regroup (step 4) removes it.
 
 *Links to a page tab*
 - Paste a URL or path and **Show links** (or pick from **Most-linked pages**). Shows referring domains, links, dofollow domains,
@@ -1864,7 +1883,7 @@ own tables. "Not in the GSC export" is never written as "Google ignores it".
 2. Read **Overview**, then move obvious junk to **Spam** on the Domains tab.
 3. In **All Links**, filter to links Google doesn't seem to count and **Queue for indexing** the good ones.
 4. Work the **Action Queue**: set each link to Submitted, then Indexed.
-5. Use **Sources** to queue missing citations, and **Compare → Link gap** to **Plan a link** from sites that link to rivals.
+5. Use **Sources** to queue missing citations, and **Competitors → Link gap** to **Plan a link** from sites that link to rivals.
 
 **For Claude (MCP).**
 
@@ -1976,7 +1995,7 @@ no kit.
 
 **How to use it.**
 1. Pick the month and set the **Budget**.
-2. Click **Plan a link** (or ask Claude), or use **Plan a link** from Backlinks → Compare → Link gap, or from a vendor in the Link
+2. Click **Plan a link** (or ask Claude), or use **Plan a link** from Backlinks → Competitors → Link gap, or from a vendor in the Link
    Marketplace.
 3. Open the kit: write the article, pick a saved author, add images, and clear every hard block. **Mark ready**.
 4. Order from the vendor, set the status to **Ordered**, then **Mark sent**.
@@ -2008,7 +2027,7 @@ no kit.
 - The **Send to LinkMap** switch (the user's own switch, in the app).
 - **Use LinkMap's edit** / **Not now** on LinkMap's edited article (the MCP can read revisions only).
 
-**Related pages.** Backlinks (Compare, Links to a page), Link Marketplace, Link spend, Work Plan, Monthly PR.
+**Related pages.** Backlinks (Competitors, Links to a page), Link Marketplace, Link spend, Work Plan, Monthly PR.
 
 ## Monthly PR (`pr`)
 
@@ -2670,7 +2689,7 @@ keys, integration tokens and backups.
 - The **time zone**: set in the app only (Claude reads it: every time it gives has a local twin).
 - Backups: **Back up now**, **Run the restore test now**, **Check sizes now**, **Change the cap**.
 
-**Related pages.** Client (the matched domain the checks use), Backlinks (Overview, Compare, Sources), Today's Focus, Link Plan
+**Related pages.** Client (the matched domain the checks use), Backlinks (Overview, Competitors, Sources), Today's Focus, Link Plan
 (LinkMap, which uses the integration token), Costs (spend).
 
 # Part 5: Agency pages (all clients) and pages outside the sidebar

@@ -168,3 +168,15 @@ bars.
 - **One competitor list:** `competitorsOf(project, keywords)` in `src/lib/market/pullSchedule.ts` (project.competitorDomains ∪ active keywords'
   competitors): the monthly re-pull, its cost, the schedule list, the MCP schedule tools, the Compare pull list and the new routes read it.
 - **MCP:** `competitor_backlinks` mode `links` / `sites` (+ filters, `cursor`), new read `competitor_spam`.
+
+## 8. Competitors group built (step 3, 2026-10-22; branch `claude/quizzical-wozniak-3614f2`)
+- `src/views/backlinks/competitors/`: `CompetitorsGroup` (the five tabs; props `projectId, tab, competitor, onPlace`), `Overview`, `Links` (also the Link gap:
+  `mode="gap"`), `Spam`, `Imports`, `GetLinksDialog` (price looked up when the choice changes, on the button that spends), `KeepFreshDialog`, `LinkSheets`,
+  `useLinkList` (server paging), `shared`, `place` (`competitorsPlace(tab, competitor)` for links in from other screens), `OpenInBacklinks`.
+- The place is the screen's tab string `competitors/<tab>?competitor=<domain>` (step 4's `src/lib/backlinks/nav.ts`, copied byte for byte until step 4 merges).
+  `src/views/Backlinks.tsx` has only a MINIMAL group switch (Your links / Competitors); step 4's real switch replaces it.
+- Compare.tsx lost its pull form and Link gap (they live in Competitors now); it keeps the totals table and the injected-spam warning until step 4 removes the tab.
+- Links in: Competitors page drawer → "See their backlinks"; keyword Backlink gap and What it takes → "Open in Backlinks"; the site drawer in Links / Link gap has a
+  button per competitor.
+- Tests: `test/competitor_links_ui_check.mjs` (real Chrome: every tab, counted once, picker in the address and after a reload, Show spam, Not spam, Get links price first,
+  1280/800/390), `test/linkgap_ui_check.mjs` (Link gap, moved), `test/competitors_place_check.ts`.

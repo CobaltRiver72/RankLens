@@ -25,6 +25,7 @@ import { withCompetitors } from "@/lib/rank/competitors";
 import { mapsMonthlyCost } from "@/lib/rank/mapsSchedule";
 import { rosterKey } from "@/lib/rank/types";
 import { useAppState } from "@/store/appState";
+import { competitorsPlace } from "@/views/backlinks/competitors/place";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { Button } from "@/components/ui/button";
 import { Field, Select } from "@/components/ui/field";
@@ -199,7 +200,7 @@ const OWN_COLUMNS = (showMaps: boolean): ColumnDef<KeywordPos, unknown>[] => [
 ];
 
 /** The drawer for one competitor: where it ranks keyword by keyword, and in which services it is ahead. */
-function CompetitorSheet({ line, chosen, busy, onChoose, service, onClose }: { line: Line | null; chosen: boolean; busy: boolean; onChoose: (r: CompetitorRow) => void; service: string | null; onClose: () => void }) {
+function CompetitorSheet({ line, chosen, busy, onChoose, onBacklinks, service, onClose }: { line: Line | null; chosen: boolean; busy: boolean; onChoose: (r: CompetitorRow) => void; onBacklinks: (domain: string) => void; service: string | null; onClose: () => void }) {
   const r = line?.row ?? null;
   return (
     <Sheet open={!!line} onOpenChange={(v) => !v && onClose()}>
@@ -209,8 +210,13 @@ function CompetitorSheet({ line, chosen, busy, onChoose, service, onClose }: { l
             <div className="border-b p-4 pr-12">
               <DialogPrimitive.Title className="truncate text-base font-semibold">{line.name}</DialogPrimitive.Title>
               <DialogPrimitive.Description className="mt-0.5 truncate text-xs text-muted-foreground">{[line.group, subline(line)].filter(Boolean).join(" · ")}</DialogPrimitive.Description>
-              <div className="mt-3">
+              <div className="mt-3 flex flex-wrap items-center gap-2">
                 <ChooseButton l={line} chosen={chosen} busy={busy} onChoose={onChoose} />
+                {line.domain && (
+                  <Button type="button" variant="outline" size="sm" onClick={() => onBacklinks(line.domain!)} title={`Opens Backlinks → Competitors → Links, set to ${line.domain}`}>
+                    See their backlinks
+                  </Button>
+                )}
               </div>
             </div>
             <div className="min-h-0 flex-1 space-y-4 overflow-auto p-4 text-sm scrollbar-thin">
@@ -443,7 +449,7 @@ export function CompetitorList({ project }: { project: Project }) {
         )}
       </Section>
 
-      <CompetitorSheet line={picker} chosen={!!picker?.domain && chosen.has(picker.domain)} busy={busy} onChoose={(r) => void choose(r)} service={service} onClose={() => setPicked(null)} />
+      <CompetitorSheet line={picker} chosen={!!picker?.domain && chosen.has(picker.domain)} busy={busy} onChoose={(r) => void choose(r)} onBacklinks={(domain) => { setPicked(null); setView("backlinks", { tab: competitorsPlace("links", domain) }); }} service={service} onClose={() => setPicked(null)} />
     </div>
   );
 }

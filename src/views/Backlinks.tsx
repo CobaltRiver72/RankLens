@@ -18,7 +18,10 @@ import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
 import { Note } from "@/components/ui/note";
+import { Segmented } from "@/components/ui/segmented";
 import { Tabs } from "@/components/ui/tabs";
+import { decodePlace, placeFor } from "@/lib/backlinks/nav";
+import { CompetitorsGroup } from "@/views/backlinks/competitors/CompetitorsGroup";
 import { ToolDaysContext } from "@/views/backlinks/badges";
 import { ImportBacklinksDialog } from "@/views/backlinks/ImportBacklinksDialog";
 import { VerifySettings } from "@/views/backlinks/VerifySettings";
@@ -56,10 +59,35 @@ const TABS: { id: BacklinkTab; label: string }[] = [
   { id: "queue", label: "Action queue" },
 ];
 
+// MINIMAL GROUP SWITCH (step 3, 2026-10-22): the real one (Your links / Competitors / Work) is step 4's. Until it lands, the page shows its
+// flat tabs ("Your links") or the Competitors group; the screen's tab string is a place (src/lib/backlinks/nav.ts) for the Competitors group.
+// A place from an address written by src/lib/navHistory.ts for an old tab ("yours/links?show=sites") is read back as its flat tab.
+const FLAT_OF_PLACE: Record<string, BacklinkTab> = {
+  "yours/overview": "overview",
+  "yours/links": "all",
+  "yours/spam": "spam",
+  "yours/anchors": "anchors",
+  "yours/pages": "page",
+  "yours/fix": "redirects",
+  "work/citations": "sources",
+  "work/queue": "queue",
+};
+function flatTabOf(raw: string | null): BacklinkTab {
+  if (TABS.some((t) => t.id === raw)) return raw as BacklinkTab;
+  const place = decodePlace(raw);
+  if (!place) return "overview";
+  if (place.group === "yours" && place.tab === "links") return place.params.show === "links" || place.params.show === "pages" ? "all" : "domains";
+  return FLAT_OF_PLACE[`${place.group}/${place.tab}`] ?? "overview";
+}
+
 export function Backlinks() {
   const { projectId, filters, setFilter } = useAppState();
   const saved = (filters.backlinks as { tab?: BacklinkTab } | undefined) ?? {};
-  const [tab, setTab] = useScreenTab<BacklinkTab>(saved.tab ?? "overview", TABS.map((t) => t.id));
+  const [rawTab, setRawTab] = useScreenTab<string>(saved.tab ?? "overview");
+  const place = decodePlace(rawTab);
+  const inCompetitors = place?.group === "competitors";
+  const tab = flatTabOf(rawTab);
+  const setTab = (next: BacklinkTab) => setRawTab(next);
   const [dialogOpen, setDialogOpen] = React.useState(false);
   const [verifyOpen, setVerifyOpen] = React.useState(false);
   const [reportOpen, setReportOpen] = React.useState(false);
@@ -83,7 +111,7 @@ export function Backlinks() {
   // the filter persisted but local tab state never followed.
   React.useEffect(() => {
     const want = (filters.backlinks as { tab?: BacklinkTab } | undefined)?.tab;
-    if (want && want !== tab) setTab(want);
+    if (want && want !== tab && TABS.some((t) => t.id === want)) setTab(want);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filters.backlinks]);
 
@@ -173,9 +201,30 @@ export function Backlinks() {
         />
       ) : (
         <>
-          <Tabs label="Backlinks" tabs={TABS} value={tab} onChange={onTabChange} />
+          <Segmented
+            size="default"
+            label="Backlinks group"
+            options={[
+              { value: "yours", label: "Your links" },
+              { value: "competitors", label: "Competitors" },
+            ]}
+            value={inCompetitors ? "competitors" : "yours"}
+            onChange={(g) => setRawTab(g === "competitors" ? placeFor("competitors", "overview") : tab)}
+          />
+          {!inCompetitors && <Tabs label="Backlinks" tabs={TABS} value={tab} onChange={onTabChange} />}
 
-          {projectId && (
+          {projectId && inCompetitors && (
+            <ToolDaysContext.Provider value={toolDays}>
+              <CompetitorsGroup
+                projectId={projectId}
+                tab={place.tab}
+                competitor={place.params.competitor ?? "all"}
+                onPlace={(n) => setRawTab(placeFor("competitors", n.tab, { competitor: n.competitor && n.competitor !== "all" ? n.competitor : undefined }))}
+              />
+            </ToolDaysContext.Provider>
+          )}
+
+          {projectId && !inCompetitors && (
             <ToolDaysContext.Provider value={toolDays}>
               <div className="min-w-0">
                 {tab === "overview" && <Overview projectId={projectId} />}
