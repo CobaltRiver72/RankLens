@@ -73,8 +73,10 @@ export function Reports() {
 
 function MonthlyReports() {
   const projects = useLiveQuery(() => db.project.toArray(), []);
-  const months = React.useMemo(() => lastMonths(12), []);
-  const [month, setMonth] = React.useState(months[0]);
+  // The month still running comes first as a preview ("so far"): it can be read and rebuilt, not approved; the finished one builds itself on the 4th.
+  const current = React.useMemo(() => isoDay(Date.now()).slice(0, 7), []);
+  const months = React.useMemo(() => [current, ...lastMonths(12)], [current]);
+  const [month, setMonth] = React.useState(months[1]);
   const [preparedBy, setPrepared] = usePreparedBy();
   const [rows, setRows] = React.useState<ReportListRow[] | null>(null);
   const [auto, setAuto] = React.useState<{ last: { built: number; failed: number } | null; lastError: string | null } | null>(null);
@@ -121,6 +123,7 @@ function MonthlyReports() {
                 {months.map((m) => (
                   <option key={m} value={m}>
                     {monthLabel(m)}
+                    {m === current ? " (so far)" : ""}
                   </option>
                 ))}
               </Select>
@@ -216,6 +219,8 @@ function ReportPanel({ row, month, preparedBy, onChanged, onDirty }: { row: Repo
       </Card>
     );
   const approved = rep.status === "approved";
+  // A month still running is a preview: readable and rebuildable, never approved.
+  const running = month >= isoDay(Date.now()).slice(0, 7);
   const link = rep.share ? `${window.location.origin}${rep.share.path}` : null;
   return (
     <Section
@@ -245,10 +250,15 @@ function ReportPanel({ row, month, preparedBy, onChanged, onDirty }: { row: Repo
           <Button variant="outline" onClick={() => frame.current?.contentWindow?.print()}>
             <Printer aria-hidden /> Print / save as PDF
           </Button>
-          {!approved && <ConfirmCost label="Approve" icon={<Check aria-hidden />} disabled={!!busy || unsaved} busy={busy === "approve"} onConfirm={() => void act("approve", () => reportApprove(row.client, month), "approve the report")} />}
+          {!approved && <ConfirmCost label="Approve" icon={<Check aria-hidden />} disabled={!!busy || unsaved || running} busy={busy === "approve"} onConfirm={() => void act("approve", () => reportApprove(row.client, month), "approve the report")} />}
         </>
       }
     >
+      {running && (
+        <Note tone="info">
+          {monthLabel(month)} is still running: this is a preview with the numbers so far. It can't be approved; the finished report builds itself on the 4th of next month and replaces this draft.
+        </Note>
+      )}
       {!approved && <p className="text-xs text-muted-foreground">Approving locks it for good: no rebuild, no edit. It gets a private link you can copy. RankLens never sends it to anyone: sending stays your action.</p>}
       {unsaved && !approved && <Note tone="warning">You have edits that aren't saved. Save or undo them before you approve: approving locks the page as it is now.</Note>}
       <ErrorNote error={error} />

@@ -387,7 +387,11 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
     if (!force && day < 4) return { ...out, note: "before the 4th: Search Console hasn't settled" };
     const snap = await vault.read(["project"]);
     for (const p of (snap?.tables.project ?? []).filter((x) => x && !x.trashedAt && !x.deletedAt)) {
-      if (store.get(p.id, month)) {
+      // Kept: an approved report, or a draft built after its month ended. A draft built while the month was still running (the "so far" preview on
+      // the Reports screen) is rebuilt with the whole month.
+      const had = store.get(p.id, month);
+      const monthOver = Date.parse(`${ym(t)}-01T00:00:00Z`);
+      if (had && (had.status === "approved" || (had.builtAt ?? 0) >= monthOver)) {
         out.skipped++;
         continue;
       }

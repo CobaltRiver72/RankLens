@@ -91,6 +91,20 @@ const rejects = async (fn, status, re) => assert.rejects(Promise.resolve().then(
     const run3 = await svc.autoBuild();
     assert.equal(run3.built, 0);
     await rejects(() => svc.build({ clientId: "c1", month: "2026-09" }), 409, /approved and locked/);
+    // A "so far" preview built while October is running is rebuilt with the whole month on Nov 4; once rebuilt after the month ended it is kept.
+    clock = Date.UTC(2026, 9, 22, 12);
+    await svc.build({ clientId: "c1", month: "2026-10" });
+    const previewAt = store.get("c1", "2026-10").builtAt;
+    clock = Date.UTC(2026, 10, 4, 6);
+    const octCalls = () => calls.filter((c) => c[0] === "c1" && c[1] === "2026-10").length;
+    const beforeAuto = octCalls();
+    const run4 = await svc.autoBuild();
+    assert.equal(run4.month, "2026-10");
+    assert.equal(octCalls(), beforeAuto + 1, "the October preview is rebuilt with the whole month");
+    assert.ok(store.get("c1", "2026-10").builtAt > previewAt);
+    await svc.autoBuild();
+    assert.equal(octCalls(), beforeAuto + 1, "a draft built after the month ended is left alone");
+    clock = Date.UTC(2026, 9, 4, 6);
     // headline edits: hard rules, length, reset
     await svc.build({ clientId: "c2", month: "2026-09", preparedBy: "  Acme Agency  " });
     assert.equal(store.get("c2", "2026-09").preparedBy, "Acme Agency");
