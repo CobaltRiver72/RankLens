@@ -100,12 +100,12 @@ try {
   await call("build_client_report", { project: P.id, month });
   const rep = await call("client_report", { project: P.id, month });
   assert.ok(rep.report.ai && rep.report.ai.runs > 0, "the report has the AI part");
-  assert.match(rep.html, /<h2>AI visibility<\/h2>/);
+  assert.match(rep.html, /<h2>Showing up in AI search<\/h2>/);
   assert.match(rep.html, /Named in/);
   await call("build_client_report", { project: P.id, month: "2020-01" });
   const none = await call("client_report", { project: P.id, month: "2020-01" });
   assert.equal(none.report.ai, null, "a month with no answers has no section");
-  assert.doesNotMatch(none.html, /AI visibility/);
+  assert.doesNotMatch(none.html, /Showing up in AI search/);
   ok("client_report: an AI visibility section for a month with answers, none for a month without");
 
   // Discovery: off asks nothing; the paid steps are dry runs until confirm.

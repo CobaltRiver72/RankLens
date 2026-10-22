@@ -89,11 +89,11 @@ ok("the wording filter turns jargon into plain words (and is safe to run twice);
 {
   const m = pages.monthly;
   const at = (s: string | RegExp) => m.search(s);
-  const order = [/Section 1 · The short version/, /Section 2 &middot; Where you rank now/, /Section 3 &middot; The honest part/, /Section 4 &middot; What was done, on the site/, /Section 5 &middot; What was done, off the site/, /Section 6 &middot; What happens next/].map(at);
-  assert.ok(order.every((n) => n > 0), "all six sections are numbered");
-  assert.deepEqual([...order].sort((a, b) => a - b), order, "cover, short version, where you rank, honest part, on-page, off-page, what happens next");
+  const order = [/Section 1 \u00b7 The short version/, /Section 2 &middot; Where you rank now/, /Section 3 &middot; Your Google Business Profile/, /Section 4 &middot; Showing up in AI search/, /Section 5 &middot; The honest part/, /Section 6 &middot; What was done, on the site/, /Section 7 &middot; What was done, off the site/, /Section 8 &middot; What happens next/].map(at);
+  assert.ok(order.every((n) => n > 0), "all eight sections are numbered");
+  assert.deepEqual([...order].sort((a, b) => a - b), order, "cover, short version, where you rank, Business Profile, AI search, honest part, on-page, off-page, what happens next");
   assert.ok(m.indexOf("The on-page work") < m.indexOf("The off-page work"), "on-page work and off-page work are separate sections");
-  assert.ok(m.indexOf("Section 6") < m.indexOf('class="close"'), "the black closing panel ends it");
+  assert.ok(m.indexOf("Section 8") < m.indexOf('class="close"'), "the black closing panel ends it");
   assert.equal((m.match(/class="askbox"/g) ?? []).length, 0, "the red ask box only exists when there is an ask (never invented)");
   assert.match(m, /<div class="stats">(<div class="stat">.*?<\/div>){2,4}<\/div>/, "a row of stat boxes under the short version");
   ok("the kit's slide order: short version, where you rank, the honest part, on-page, off-page, what happens next, then the close");
@@ -199,7 +199,7 @@ ok("the wording filter turns jargon into plain words (and is safe to run twice);
   const m = agencyPages.monthly;
   assert.match(m, /Google makes about four major algorithm updates a year/, "the Google-updates paragraph stays");
   assert.match(visible(renderReportHtml(buildReport(monthlyInput({ gsc: { ...monthlyInput().gsc!, totals: { clicks: 412, impressions: 9800, ctr: 0.04, position: null } } })), brand)), /TO CONFIRM/, "TO CONFIRM stays");
-  assert.match(m, /Section 3 &middot; The honest part/, "the same kit order");
+  assert.match(m, /Section 5 &middot; The honest part/, "the same kit order");
   // the clean look, not the dark one
   assert.match(m, /\.cover\{background:#fff;/);
   assert.match(m, /--display:-apple-system/);

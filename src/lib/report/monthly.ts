@@ -32,7 +32,10 @@ import type { RankingsPart } from "./rankings.ts";
 import { renderAuthorityHtml, type AuthorityReportPart } from "./authority.ts";
 import { BRAND_CSS, COVER_EYEBROW, renderBrandDoc, withoutBrandFurniture, type BrandSection } from "./brand/skin.ts";
 import { bullet, esc as brandEsc, honestBlock, indexedBars, kpi, statRow } from "./brand/parts.ts";
-import { TO_CONFIRM, figure, pageName, plainText as P } from "./brand/plain.ts";
+import { renderRankingsHtml, rankingsHeadline } from "./rankingsHtml.ts";
+import { renderGbpHtml, gbpHeadline, gbpDeclines, type GbpReportPart } from "./gbpPart.ts";
+import { renderAiSearchHtml, renderAiKeywordsHtml, aiHeadline, aiDeclines, type AiKeywordsPart } from "./aiSearch.ts";
+import { TO_CONFIRM, figure, pageName, plainText as P, prettyLocation } from "./brand/plain.ts";
 import { buildDidItWork, buildWorkGroups, defaultLine, type DidItWork, type WorkGroup } from "./workGroups.ts";
 import { safeLine } from "./evidence.ts";
 import { ruleBrokenBy } from "../placement/guards.ts";
@@ -129,6 +132,10 @@ export interface ReportInput {
   analyticsNote?: string;
   /** The day SEO work began for this client (yyyy-mm-dd), when it is set: printed on the cover. Never guessed. */
   startedOn?: string;
+  /** The Business Profile against the top 3 (src/lib/report/gbpPart.ts), from the stored reads. Absent: no section. */
+  gbp?: GbpReportPart | null;
+  /** Each tracked search typed to the AI tools and read off Google's AI box, against the month before (src/lib/report/aiSearch.ts). Absent: no section. */
+  aiKeywords?: AiKeywordsPart | null;
 }
 
 const pct = (a: number, b: number) => (b ? Math.round(((a - b) / b) * 1000) / 10 : null);
@@ -250,6 +257,10 @@ export interface ClientReport {
   rankings: RankingsPart | null;
   /** Visits and leads from Google for the month against the month before. Absent for a client without Analytics. */
   analytics?: AnalyticsPart;
+  /** The Business Profile against the top 3: reviews, posts and photos, the checklist, visits from the profile, fake listings, rating over time. Absent: no section. */
+  gbp?: GbpReportPart;
+  /** AI answers for the tracked searches. Absent: no section. */
+  aiKeywords?: AiKeywordsPart;
   /** Domain Rating and estimated traffic, the client against its competitors. Absent in reports stored before it existed, and when nothing is stored. */
   authority?: AuthorityReportPart;
   /** The day the report was built (yyyy-mm-dd) and the day SEO work began, for the cover. Absent in reports stored before the cover existed. */
@@ -277,8 +288,9 @@ const LIVEISH = new Set(["live", "verified"]);
 export function buildReport(i: ReportInput): ClientReport {
   const notes: string[] = [];
   // Candidate headline lines with a weight; the report opens on the 3–5 biggest changes and wins.
-  const cand: { s: number; t: string }[] = [];
-  const head = (s: number, t: string) => void cand.push({ s, t });
+  const cand: { s: number; t: string; g?: string }[] = [];
+  /** `g` names the area a line speaks for (traffic, rank, gbp, ai): the opening gives each area that has a line its best one before it fills up by weight. */
+  const head = (s: number, t: string, g?: string) => void cand.push({ s, t, ...(g ? { g } : {}) });
   const next = nextMonthOf(i.month);
 
   const work = i.work.filter(isReportableWork);
@@ -337,7 +349,7 @@ export function buildReport(i: ReportInput): ClientReport {
     if (g.prevTotals && daysOf(g.prevPeriod) !== daysOf(g.period)) notes.push(`${monthLabel(i.month)} has ${daysOf(g.period)} days counted and ${monthLabel(prevMonth(i.month))} ${daysOf(g.prevPeriod)}, so the changes from one month to the next are per day.`);
     if (periods.partial) notes.push(`Google's numbers run to ${g.period.end}: the last days of ${monthLabel(i.month)} aren't settled yet (Google reports with a delay of about 3 days).`);
     const c = search.vsPrevious;
-    head(95, `${fmt(g.totals.clicks)} people clicked through to your site from Google in ${monthLabel(i.month)}${c?.clicks != null ? `, ${c.clicks >= 0 ? "up" : "down"} ${Math.abs(c.clicks)}%${g.prevTotals && daysOf(g.prevPeriod) !== daysOf(g.period) ? " a day" : ""} on ${monthLabel(prevMonth(i.month))}` : ""}. You appeared in Google ${fmt(g.totals.impressions)} times${c?.clicks != null && c.clicks <= -DIP ? ". We saw the dip, and the honest part below says what we are doing about it" : ""}.`);
+    head(95, `${fmt(g.totals.clicks)} people clicked through to your site from Google in ${monthLabel(i.month)}${c?.clicks != null ? `, ${c.clicks >= 0 ? "up" : "down"} ${Math.abs(c.clicks)}%${g.prevTotals && daysOf(g.prevPeriod) !== daysOf(g.period) ? " a day" : ""} on ${monthLabel(prevMonth(i.month))}` : ""}. You appeared in Google ${fmt(g.totals.impressions)} times${c?.clicks != null && c.clicks <= -DIP ? ". We saw the dip, and the honest part below says what we are doing about it" : ""}.`, "traffic");
     if (!g.prevTotals || (!g.prevTotals.clicks && !g.prevTotals.impressions)) notes.push(`We have no Google numbers for ${monthLabel(prevMonth(i.month))}, so there is no comparison with the month before.`);
     if (search.wins.reachedPageOne.length && !i.rankings?.summary.reachedPage1.length) head(80, `${search.wins.reachedPageOne.length} search${search.wins.reachedPageOne.length === 1 ? "" : "es"} reached page 1 of Google.`);
   } else {
@@ -411,25 +423,21 @@ export function buildReport(i: ReportInput): ClientReport {
   // --- AI visibility ---
   const ai = i.ai && i.ai.runs > 0 ? i.ai : null;
   if (ai) {
-    const hits = ai.platforms.reduce((n, p) => n + p.named.hits, 0);
-    const of = ai.platforms.reduce((n, p) => n + p.named.of, 0);
-    head(50, `When we asked the AI tools, they named ${i.client.name} in ${hits} of ${of} answers this month.`);
     for (const n of ai.notes) notes.push(n);
   }
 
   // --- rankings: the tracked keywords, start of the month against the end ---
   const rankings = i.rankings && i.rankings.keywords.length ? i.rankings : null;
   if (rankings) {
-    const r = rankings.summary;
-    const list = (xs: string[]) => `${xs.slice(0, 3).join(", ")}${xs.length > 3 ? ` and ${xs.length - 3} more` : ""}`;
-    if (r.reachedTop3.length) head(90, `${r.reachedTop3.length} search${r.reachedTop3.length === 1 ? "" : "es"} reached the top 3 on Google: ${list(r.reachedTop3)}.`);
-    if (r.mapReachedTop3.length) head(88, `${r.mapReachedTop3.length} search${r.mapReachedTop3.length === 1 ? "" : "es"} reached the top 3 on the Google map: ${list(r.mapReachedTop3)}.`);
-    if (r.reachedPage1.length) head(85, `${r.reachedPage1.length} search${r.reachedPage1.length === 1 ? "" : "es"} reached page 1 of Google: ${list(r.reachedPage1)}.`);
-    if (r.googlePage1Now) head(r.reachedPage1.length ? 45 : 60, `${r.googlePage1Now} of the ${r.tracked} searches we track are on page 1 of Google${r.comparable ? `, against ${r.googlePage1Start} of ${r.comparable} at the start of the month` : ""}.`);
+    for (const c of rankingsHeadline(rankings)) head(c.s, c.t, "rank");
     notes.push("Rankings come from the checks we stored in the month: the first near the start and the last near the end. 'Not showing' means not in the results we read, not necessarily nowhere.");
   }
   // --- authority: Domain Rating and estimated traffic against the competitors (only what the research store holds) ---
   const authority = i.authority && i.authority.sites.length ? i.authority : null;
+  const gbp = i.gbp ?? null;
+  if (gbp) for (const c of gbpHeadline(gbp)) head(c.s, c.t, "gbp");
+  const aiKeywords = i.aiKeywords ?? null;
+  for (const c of aiHeadline(ai, aiKeywords, i.client.name)) head(c.s, c.t, "ai");
   const market = (i.market ?? []).map((m) => ({ keyword: m.keyword, day: m.day, text: safeLine(m.text, `Google's results for "${m.keyword}" changed.`) }));
 
   // --- visits and leads from Google (only a client with Analytics has this part) ---
@@ -462,9 +470,16 @@ export function buildReport(i: ReportInput): ClientReport {
   const nextPlan = { month: next, monthLabel: monthLabel(next), items: planned.slice(0, 8).map((w) => { const why = whyOf(w); return { title: safeLine(w.clientLine || defaultLine(w), defaultLine(w)), ...(why ? { why } : {}) }; }), more: Math.max(0, planned.length - 8) };
 
   // The biggest first (ties keep the order they were found in), at most five.
-  const headline = cand.map((c, n) => ({ ...c, n })).sort((a, b) => b.s - a.s || a.n - b.n).slice(0, 5).map((c) => c.t);
+  const ranked = cand.map((c, n) => ({ ...c, n })).sort((a, b) => b.s - a.s || a.n - b.n);
+  const chosen = new Set<number>();
+  for (const g of ["traffic", "rank", "gbp", "ai"]) {
+    const best = ranked.find((c) => c.g === g);
+    if (best) chosen.add(best.n);
+  }
+  for (const c of ranked) if (chosen.size < 5) chosen.add(c.n);
+  const headline = ranked.filter((c) => chosen.has(c.n)).slice(0, 5).map((c) => c.t);
   if (!headline.length) headline.push(`No traffic numbers, finished work or placements are on record for ${monthLabel(i.month)}.`);
-  return { client: i.client, month: i.month, monthLabel: monthLabel(i.month), ...(i.preparedBy ? { preparedBy: i.preparedBy } : {}), ...(i.today ? { builtOn: i.today } : {}), ...(i.startedOn ? { startedOn: i.startedOn } : {}), headline, search, work: { total: done.length, byArea }, links, pr, issues, ...(issuesMonth ? { issuesMonth } : {}), ai, rankings, ...(analytics ? { analytics } : {}), ...(authority ? { authority } : {}), workGroups, didItWork, market, ...(local ? { local } : {}), next: nextPlan, notes };
+  return { client: i.client, month: i.month, monthLabel: monthLabel(i.month), ...(i.preparedBy ? { preparedBy: i.preparedBy } : {}), ...(i.today ? { builtOn: i.today } : {}), ...(i.startedOn ? { startedOn: i.startedOn } : {}), headline, search, work: { total: done.length, byArea }, links, pr, issues, ...(issuesMonth ? { issuesMonth } : {}), ai, rankings, ...(analytics ? { analytics } : {}), ...(gbp ? { gbp } : {}), ...(aiKeywords ? { aiKeywords } : {}), ...(authority ? { authority } : {}), workGroups, didItWork, market, ...(local ? { local } : {}), next: nextPlan, notes };
 }
 
 // --- HTML ----------------------------------------------------------------------------------
@@ -483,7 +498,6 @@ const vs = (n: number | null, what = "vs last month") => (n === null ? "" : `${s
 const tone = (n: number | null, invert = false) => (n === null || n === 0 ? "" : (n > 0) !== invert ? "good" : "bad");
 const shortDay = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 const longDate = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
-const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
 /** A change in clicks smaller than this (in percent) is "about the same", not a dip: a month of 31 days against 30 moves the per-day figure by itself. */
 const DIP = 2;
 const sentence = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -520,12 +534,7 @@ export function plainNote(n: string | undefined): string | undefined {
   return n.replace(/\s*\((?:the user )?connects? it on Imports\)/i, "").replace(/\bThis client isn't\b/, "This site isn't").replace(/\s+,/g, ",").replace(/\.\s*,/, ",");
 }
 
-/** "Naples,Florida,United States" → "Naples, Florida": how a person writes a place, not how a rank check stores it. */
-export function prettyLocation(raw: string): string {
-  const parts = raw.split(",").map((x) => x.trim()).filter(Boolean);
-  while (parts.length > 1 && /^(united states( of america)?|usa|us)$/i.test(parts[parts.length - 1])) parts.pop();
-  return parts.join(", ");
-}
+export { prettyLocation };
 
 /** "The honest part": what has not moved, what did not work yet, and what the numbers cannot say. Built only from data the report already holds. */
 export function honestPart(r: ClientReport): { attention: string[]; notes: string[] } {
@@ -563,7 +572,9 @@ export function honestPairs(r: ClientReport): { band: string | null; bandDoing?:
   const slipped = r.rankings?.summary.leftPage1 ?? [];
   if (slipped.length) pairs.push({ what: `${slipped.length} search${slipped.length === 1 ? " slipped" : "es slipped"} off page 1 this month: ${slipped.slice(0, 5).join(", ")}${slipped.length > 5 ? " and more" : ""}.` });
   if (r.links?.lostOrWrong) pairs.push({ what: `${r.links.lostOrWrong} link${r.links.lostOrWrong === 1 ? " is" : "s are"} lost or ${r.links.lostOrWrong === 1 ? "points" : "point"} to the wrong page.`, doing: "We are chasing " + (r.links.lostOrWrong === 1 ? "it." : "them.") });
-  if (r.ai?.lost.length) pairs.push({ what: `${r.ai.lost.length} AI question${r.ai.lost.length === 1 ? " no longer names" : "s no longer name"} the business.` });
+  for (const what of aiDeclines(r.ai, r.aiKeywords)) pairs.push({ what });
+  for (const what of r.gbp ? gbpDeclines(r.gbp) : []) pairs.push({ what });
+  for (const m of r.rankings?.summary.moves?.down ?? []) if (!slipped.some((x) => x === m.keyword)) pairs.push({ what: `${m.keyword} moved down on Google, from ${m.from == null ? "not showing" : `position ${m.from}`} to ${m.to == null ? "not showing" : `position ${m.to}`}.` });
   for (const d of r.didItWork ?? []) {
     if (d.verdict === "improved") continue;
     pairs.push({ what: `${d.line} (done ${d.doneOn}): ${d.verdictText.toLowerCase()} after ${d.after} days.` });
@@ -602,15 +613,7 @@ export function renderReportHtml(r: ClientReport, brand: BrandSpec = SP_BRAND): 
   const table = (head: string, rows: string) => `<div class="table-wrap"><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
 
   // --- where you rank now ---
-  if (r.rankings) {
-    const k = r.rankings;
-    const place = (n: number | null) => (n == null ? "Not showing" : `Position ${n}`);
-    const notChecked = (c: boolean, n: number | null) => (c ? place(n) : "Not checked");
-    const alone = k.summary.tracked - k.summary.comparable;
-    add("rank", `<section><h2>Before and now, search by search</h2><p class="sub">Where the searches we track stood near the start of ${esc(r.monthLabel)} and near the end. Position 1 is the top.${alone > 0 ? ` ${alone} ${plural(alone, "search was", "searches were")} only checked once this month, so ${plural(alone, "it has", "they have")} no start to compare.` : ""}</p>
-<div class="kpis">${kpi("Searches on page 1 of Google", `${k.summary.googlePage1Now} of ${k.summary.tracked}`, k.summary.comparable ? `${k.summary.googlePage1Start} of ${k.summary.comparable} at the start` : "")}${kpi("In Google's top 3", String(k.summary.googleTop3Now), k.summary.reachedTop3.length ? `${k.summary.reachedTop3.length} new` : "", k.summary.reachedTop3.length ? "good" : "")}${kpi("In the top 3 on the Google map", String(k.summary.mapTop3Now), k.summary.mapReachedTop3.length ? `${k.summary.mapReachedTop3.length} new` : "", k.summary.mapReachedTop3.length ? "good" : "")}</div>
-${table('<th>Search</th><th class="n">Google before</th><th class="n">Google now</th><th class="n">Map before</th><th class="n">Map now</th>', k.keywords.map((w) => `<tr><td>${esc(w.keyword)}${w.location ? ` <span class="sub">${esc(prettyLocation(w.location))}</span>` : ""}</td><td class="was n">${esc(notChecked(w.comparable, w.google.start))}</td><td class="now n">${esc(place(w.google.end))}</td><td class="was n">${esc(notChecked(w.comparable, w.map.start))}</td><td class="now n">${esc(place(w.map.end))}</td></tr>`).join(""))}</section>`);
-  }
+  if (r.rankings) add("rank", renderRankingsHtml(r.rankings, r.monthLabel));
   if (r.local) for (const x of renderLocalSections(r.local)) if (x.group === "rank") add("rank", x.html);
   if (s) {
     const v = s.vsPrevious;
@@ -654,15 +657,15 @@ ${s.topQueries.length ? `<h3>Top searches</h3>${table('<th>Search</th><th class=
   if (r.pr) {
     add("offpage", `<section><h2>Press release</h2><p class="sub">${esc(r.pr.summary)}${r.pr.spend !== "\u2014" ? `. Distribution cost ${esc(r.pr.spend)}` : ""}.</p>${table('<th>Release</th><th>Status</th><th class="n">Places</th><th class="n">Live</th><th class="n">Different websites</th>', r.pr.releases.map((p) => `<tr><td>${esc(p.headline)}</td><td>${esc(p.status.charAt(0).toUpperCase() + p.status.slice(1))}</td><td class="n">${p.placements}</td><td class="n">${p.live}</td><td class="n">${p.independentSources}</td></tr>`).join(""))}</section>`);
   }
-  if (r.local) for (const x of renderLocalSections(r.local)) if (x.group === "offpage") add("offpage", x.html);
-  if (r.ai) {
-    const a = r.ai;
-    const named = (x: { hits: number; of: number }) => `${x.hits} of ${x.of}`;
-    const chg = (n: number | null) => (n === null ? "first month read" : n === 0 ? "no change" : `${n > 0 ? "up" : "down"} ${Math.abs(n)} points`);
-    const mood = a.sentiment ? Object.entries(a.sentiment).map(([pl, t]) => `${esc(a.platforms.find((p) => p.platform === pl)?.label ?? pl)}: ${t.positive} positive, ${t.neutral} neutral, ${t.negative} negative`).join(" · ") : "";
-    add("offpage", `<section><h2>AI visibility</h2><p class="sub">When people ask ChatGPT, Gemini and Google's AI the questions customers ask, this is how often ${esc(r.client.name)} is named (${a.runs} answers read in ${esc(r.monthLabel)}).</p>${table('<th>Where</th><th class="n">Named in</th><th class="n">Site cited in</th><th class="n">Average place</th><th>Change</th>', a.platforms.map((p) => `<tr><td>${esc(p.label)}${p.apiAnswer ? ` <span class="sub">(read straight from the provider)</span>` : ""}</td><td class="n">${esc(named(p.named))}</td><td class="n">${esc(named(p.cited))}</td>${p.avgRank === null ? `<td class="n was">Not given</td>` : `<td class="n">${p.avgRank}</td>`}<td>${esc(chg(p.changePoints))}</td></tr>`).join(""))}${a.lost.length ? `<h3>No longer named</h3><ul class="work">${a.lost.map((c) => `<li>${esc(c.platform)}: \u201c${esc(c.prompt)}\u201d <span class="sub">(was ${esc(named(c.before))}, now ${esc(named(c.now))})</span></li>`).join("")}</ul>` : ""}${a.gained.length ? `<h3>Newly named</h3><ul class="work">${a.gained.map((c) => `<li>${esc(c.platform)}: \u201c${esc(c.prompt)}\u201d <span class="sub">(was ${esc(named(c.before))}, now ${esc(named(c.now))})</span></li>`).join("")}</ul>` : ""}${a.topSources.length ? `<h3>Sites the AI tools lean on most</h3><p class="sub">Other sites these answers cite, apart from ${esc(r.client.name)}'s own. Worth checking whether the business is listed on them.</p><p class="sub">${a.topSources.map((x) => `${esc(x.domain)} (${x.citations})`).join(" · ")}</p>` : ""}${mood ? `<h3>How the sentences about ${esc(r.client.name)} read</h3><p class="sub">${mood}</p>` : ""}</section>`);
-  }
   if (r.authority) add("offpage", renderAuthorityHtml(r.authority));
+
+  // --- your Google Business Profile, then showing up in AI search ---
+  if (r.gbp) add("gbp", renderGbpHtml(r.gbp));
+  // The older profile table (the shop next to the businesses it is compared with) is kept only when the review race is not there: it would say the same twice.
+  if (r.local && !r.gbp?.businesses.length) for (const x of renderLocalSections(r.local)) if (x.group === "offpage") add("gbp", x.html);
+  if (r.ai) add("ai", renderAiSearchHtml(r.ai, r.client.name, r.monthLabel));
+  if (r.aiKeywords) add("ai", renderAiKeywordsHtml(r.aiKeywords));
+
 
   // --- what happens next ---
   if (r.next.items.length) {
@@ -673,6 +676,9 @@ ${s.topQueries.length ? `<h3>Top searches</h3>${table('<th>Search</th><th class=
   const stats: { value: string; label: string }[] = [];
   if (s) stats.push({ value: figure(s.totals.clicks), label: "clicks from Google" });
   if (r.rankings) stats.push({ value: `${r.rankings.summary.googlePage1Now} of ${r.rankings.summary.tracked}`, label: "tracked searches on page 1 of Google" });
+  const me = r.gbp?.businesses.find((b) => b.isYou);
+  if (me?.newReviews != null) stats.push({ value: String(me.newReviews), label: "new Google reviews" });
+  if (r.ai) stats.push({ value: `${r.ai.platforms.reduce((n, p) => n + p.named.hits, 0)} of ${r.ai.platforms.reduce((n, p) => n + p.named.of, 0)}`, label: "AI answers that named you" });
   if (r.analytics?.leads) stats.push({ value: figure(r.analytics.leads.now), label: "leads from Google" });
   if (r.links?.verified) stats.push({ value: String(r.links.verified), label: "new links confirmed live" });
   if (s) stats.push({ value: figure(s.totals.impressions), label: "times you appeared in Google" });

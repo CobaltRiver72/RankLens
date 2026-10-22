@@ -14,8 +14,16 @@ export function reportData(store, project, month) {
   const start = Date.UTC(y, m - 1, 1);
   const end = Date.UTC(y, m, 1) - 1;
   const read = (kind) => store.checksBetween(project.id, { from: start - 12 * DAY, to: end, kind, items: 100, limit: 8000 });
-  const organic = read("organic");
-  const maps = read("maps");
+  // The checks nearest the day the SEO work began (14 days either side), so each keyword can say where it stood then. Only when a start day is set.
+  const startedOn = typeof project.startedOn === "string" && /^\d{4}-\d{2}-\d{2}$/.test(project.startedOn) ? project.startedOn : null;
+  const startMs = startedOn ? Date.parse(`${startedOn}T00:00:00Z`) : null;
+  const readStart = (kind) => (startMs == null ? [] : store.checksBetween(project.id, { from: startMs - 14 * DAY, to: startMs + 14 * DAY + DAY, kind, items: 100, limit: 8000 }));
+  const merge = (a, b) => {
+    const seen = new Set(a.map((c) => `${c.keyword}|${c.location}|${c.device}|${c.checkedAt}`));
+    return [...a, ...b.filter((c) => !seen.has(`${c.keyword}|${c.location}|${c.device}|${c.checkedAt}`))];
+  };
+  const organic = merge(read("organic"), readStart("organic"));
+  const maps = merge(read("maps"), readStart("maps"));
   const domain = projectDomain(project) ?? null;
   let cids = [];
   try {
@@ -23,7 +31,7 @@ export function reportData(store, project, month) {
   } catch {
     /* no map data */
   }
-  const rankings = buildRankings(organic, maps, { domain, cids, names: [project.name] }, month);
+  const rankings = buildRankings(organic, maps, { domain, cids, names: [project.name] }, month, { startedOn });
   // Notable changes in Google's results for this client's keywords, in words a client reads (RankLens's own wording of what changed; guarded).
   const market = store
     .events(project.id, { from: start, to: end, limit: 500 })

@@ -182,3 +182,10 @@ export function pageName(address: string | null | undefined, o: { cap?: boolean;
   const lead = t === "page on your site" ? "a " : o.your ? "your " : "the ";
   return o.cap ? t.charAt(0).toUpperCase() + t.slice(1) : lead + t;
 }
+
+/** "Naples,Florida,United States" → "Naples, Florida": how a person writes a place, not how a rank check stores it. */
+export function prettyLocation(raw: string): string {
+  const parts = raw.split(",").map((x) => x.trim()).filter(Boolean);
+  while (parts.length > 1 && /^(united states( of america)?|usa|us)$/i.test(parts[parts.length - 1])) parts.pop();
+  return parts.join(", ");
+}

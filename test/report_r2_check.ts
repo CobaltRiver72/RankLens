@@ -122,16 +122,16 @@ const ID = { domain: "shop.example", cids: ["c-you"], names: ["The Shop"] };
   assert.ok(r.headline.some((h) => /3 pieces of work finished: pages cleaned up \(1\), page improvements \(1\), press \(1\)\./.test(h)));
   assert.equal(r.market[1].text, "Google's results for \"x\" changed.", "a market line that names the agency is replaced");
   const html = renderReportHtml(r);
-  assert.match(html, /<h2>Before and now, search by search<\/h2>/);
-  assert.match(html, /<td class="was n">Position 14<\/td><td class="now n">Position 3<\/td><td class="was n">Position 5<\/td><td class="now n">Position 2<\/td>/, "Google and the map side by side, before in grey and now in red");
-  assert.match(html, /<td class="was n">Position 9<\/td><td class="now n">Position 12<\/td>/);
+  assert.match(html, /<h2>Where you rank on Google<\/h2>/);
+  assert.match(html, /<span class="now">Position 3<\/span> <span class="sub">was 14<\/span><\/td>[\s\S]*?<span class="now">Position 2<\/span> <span class="sub">was 5<\/span>/, "Google and the map side by side: now in red, a month ago in grey");
+  assert.match(html, /<span class="now">Position 12<\/span> <span class="sub">was 9<\/span>/);
   assert.match(html, /<h4>Pages cleaned up<\/h4>/);
   assert.match(html, /<span class="tag">Confirmed<\/span>/);
   assert.match(html, /<h2>Changes in Google's results<\/h2>/);
   assert.doesNotMatch(withoutBrandFurniture(html), /internal 2|internal 3|Positioner|RankLens/, "no internal title, no tool name and no agency name inside the report (the agency's own cover, footer and closing panel are the only places)");
   // sections are skipped cleanly with no data
   const empty = renderReportHtml(buildReport(input({ rankings: null })));
-  assert.doesNotMatch(empty, /Before and now, search by search|Did it work|Changes in Google|The on-page work/);
+  assert.doesNotMatch(empty, /Where you rank on Google|Did it work|Changes in Google|The on-page work/);
   assert.match(buildReport(input({ rankings: null })).headline[0], /No traffic numbers/);
   ok("the report: a 3–5 line headline led by the biggest win, the Rankings table (Google and the map pack, start → end, arrows), grouped work, market changes, no internal titles or agency name, sections skipped cleanly");
 }
