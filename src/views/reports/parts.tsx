@@ -10,6 +10,7 @@ import { ConfirmCost } from "@/components/ui/confirm-cost";
 import { Field, Select } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Note } from "@/components/ui/note";
+import { SearchInput } from "@/components/ui/toolbar";
 import { cn } from "@/lib/utils";
 import { PREPARED_KEY } from "@/lib/reports/client";
 
@@ -94,13 +95,19 @@ export interface ClientRow {
  * client picker above it, so a long list never pushes the report off the screen.
  */
 export function ClientList({ rows, value, onPick, label }: { rows: readonly ClientRow[]; value: string | null; onPick: (id: string) => void; label: string }) {
+  // A search over the client names (40+ clients): the open client stays in the phone picker even when the search leaves it out.
+  const [q, setQ] = React.useState("");
+  const needle = q.trim().toLowerCase();
+  const shown = needle ? rows.filter((r) => r.name.toLowerCase().includes(needle) || r.id === value) : rows;
+  const listed = needle ? shown.filter((r) => r.name.toLowerCase().includes(needle)) : rows;
   return (
     <>
+      {rows.length > 6 && <SearchInput value={q} onChange={setQ} placeholder="Find a client…" label="Find a client" className="mb-2 sm:max-w-none" />}
       <div className="xl:hidden">
         <Field label="Client">
           <Select className="w-full" value={value ?? ""} onChange={(e) => e.target.value && onPick(e.target.value)}>
             {value == null && <option value="">Pick a client…</option>}
-            {rows.map((r) => (
+            {shown.map((r) => (
               <option key={r.id} value={r.id}>
                 {r.name} · {r.status.text}
               </option>
@@ -108,8 +115,9 @@ export function ClientList({ rows, value, onPick, label }: { rows: readonly Clie
           </Select>
         </Field>
       </div>
-      <ul className="hidden divide-y overflow-hidden rounded-xl border bg-card shadow-soft xl:block" aria-label={label}>
-        {rows.map((r) => (
+      {needle && listed.length === 0 && <p className="px-1 py-2 text-sm text-muted-foreground">No client matches “{q.trim()}”.</p>}
+      <ul className={cn("hidden divide-y overflow-hidden rounded-xl border bg-card shadow-soft xl:block", listed.length === 0 && "xl:hidden")} aria-label={label}>
+        {listed.map((r) => (
           <li key={r.id}>
             <button
               type="button"
