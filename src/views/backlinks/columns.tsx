@@ -179,7 +179,7 @@ export function buildLinkColumns(pageLinkCount: Map<string, number>): ColumnDef<
     size: COL_W.status, // five 20px chips + gaps + cell padding
     sortDescFirst: true, // most tools first
     sortingFn: (a, b) => linkToolCount(a.original) - linkToolCount(b.original),
-    meta: { label: "Tools", filterType: "text", defaultHidden: true } satisfies ColumnMetaRL,
+    meta: { label: "Tools", filterType: "text" } satisfies ColumnMetaRL, // shown by default (Kalraj: "I want the icons back")
     cell: ({ row }) => (
       <ToolChips
         gsc={row.original.gsc}
