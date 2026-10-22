@@ -1,0 +1,141 @@
+# Backlinks page: the reorganisation plan (2026-10-22)
+
+Written by the PM session ("RankLens General Builder") from a full inventory of the page (11 tabs, ~11,400 lines in
+`src/views/Backlinks.tsx` and `src/views/backlinks/*`) after Kalraj asked: "We have competitor backlinks from DataForSEO, Ahrefs and
+Mangools: where do I see them? We have a spam system: I should be able to see it. The page is messy: plan it deeply."
+
+## 1. What is wrong today
+
+1. **No competitor link browser.** Every competitor link is stored (`bl_link`: source page, target page, anchor, follow, DR, first and
+   last seen, lost, spam score, placement; `bl_import`: tool, date). The page only shows totals (Compare) and the link gap. Compare even
+   downloads every competitor link and throws them away after drawing an anchor bar.
+2. **Competitor spam is invisible** except as chips inside the link gap. ceramiccoatingandppf.com: 3,762 linking sites hidden, 244 shown,
+   with no way to see which or why.
+3. **Totals likely double-count.** A link found by Ahrefs and DataForSEO counts twice in "You vs your competitors"
+   (`server/marketStore.mjs` ~1449). Links are never merged across tools for competitors.
+4. **Two spam rules.** Competitors: API flag, template networks, SEO-sales anchors, throwaway and checker names, your marks. Your own
+   links: API flag and your marks only (and the column says "Ahrefs spam flag" though DataForSEO sets it too). Wording flips between
+   "Hide spam" (Compare) and "Include spam" (Anchors, Links to a page); All links has no way to show spam at all.
+5. **Your links and competitors' links are mixed in one tab bar** with work tools (Action queue, Sources) and fix-it tools (Redirects,
+   Broken links): 11 flat tabs, no grouping.
+6. **Compare stacks four unrelated things:** the totals table, YOUR injected spam ("made-up pages"), the pull and schedule form, the gap.
+7. **Same thing in many places:** the pull form (Compare, Imports, What it takes, MCP); API keys (Verification settings AND Imports → API
+   connections); paid DR/traffic and paid index checks as long stateful bars on top of two different tabs; import history only at the
+   bottom of Overview (client's imports only; competitor imports have no history anywhere).
+8. **Small:**
+   - the Tools column lost its G·A·S·M·D icons (Oct 8 cleanup);
+   - the header says "Search Console, Ahrefs and Semrush" (Mangools and DataForSEO missing);
+   - "Keys and tokens" points nowhere;
+   - the report's CSV and summary mix spam in and out;
+   - the competitor list for "Pull now" (`project.competitorDomains`) differs from the monthly re-pull's (competitors on active keywords);
+   - clicking a competitor row does nothing;
+   - nothing links Competitors ↔ Backlinks;
+   - Broken links lives in a third store; disavow is two tabs away from Spam.
+
+## 2. The new shape
+
+One page, three groups. The group is a segmented switch under the title. The tabs inside it are short. Every tab keeps its own address
+(`?screen=backlinks&tab=…`), and old addresses redirect.
+
+### A. Your links
+| Tab | What it is | From today |
+|---|---|---|
+| **Overview** | Headline counts by tool, tool overlap, changes since the last import, link status. | Overview, minus the Imports card (moves to Imports, below). |
+| **Links** | ONE table with a "Show" switch: **Sites / Pages / Links**. Sites = today's Domains; Links = today's All links (with Every link / One per page). The same filters, views, columns and detail sheet pattern in each. | Merges All links + Domains. |
+| **Anchors** | As today. | Unchanged, with the shared Show spam toggle. |
+| **Pages** | One page's links (renamed from "Links to a page"). Most-linked pages when none is picked. | Links to a page. |
+| **Fix** | Dead ends and redirects in one place: **Broken links** (paid find, reclaim) and **Redirects** (trace, at risk) as two sections. | Merges Redirects + Broken links. |
+| **Spam** | Your spam sites, why each is spam, Not spam, **plus** "Spam pointed at made-up pages" (moved from Compare) and **Export disavow.txt** (moved from Action queue). | Spam tab + Compare's injected list + disavow export. |
+
+### B. Competitors (new group)
+| Tab | What it is |
+|---|---|
+| **Overview** | You vs each competitor: linking sites, links, followed, pages with links, strength, anchor mix, **counted once across tools**; which tools have data for each competitor and when (G·A·S·M·D icons with dates). Click a competitor → its Links tab, filtered. Buttons: **Get links** (opens the pull dialog: competitor, source with price, rows, one per site, price first) and **Keep fresh** (the monthly re-pull settings, also in a dialog). |
+| **Links** (new) | **Browse one competitor's backlinks, or all of them.** Show: Sites / Links. Columns: linking site and page, anchor, **their page** it points to, **your matching page**, DR, followed, first and last seen, lost, **Found by** (G·A·S·M·D), spam reason. Filters: competitor, tool, followed, DR range, target page, new in 90 days, lost, links to you too / not to you. Row actions: **Mark as spam / Not spam**, **Plan a link**. Export. |
+| **Link gap** | Today's gap (sites linking to N competitors, not to you), moved to its own tab. It is the Links tab pre-filtered to "not to you", so it has the same columns and actions. |
+| **Spam** (new) | Competitors' spam linking sites, with the reason for each (the API flag, a template network, SEO-sales anchors, a throwaway or checker name, your mark), how many competitors each hits, and **Not spam**. Count per competitor. |
+| **Imports** (new) | Every competitor pull and upload: competitor, tool, rows, date, file or API. Read-only, like the client's. |
+
+### C. Work
+| Tab | What it is |
+|---|---|
+| **Action queue** | Force index, reclaim, disavow review (the disavow export also on Spam). |
+| **Citations** | Today's Sources tab, renamed so it isn't confused with "sources" meaning tools. |
+| **Imports** | Your link imports (moved from the bottom of Overview) and **Import backlinks** for you or a competitor (the one dialog: files or API). |
+
+### Header (whole page)
+**Import backlinks** · **Report** · **Settings**. Settings holds Verification (helper app, index-check speed) and **points to
+Imports → API connections for keys** instead of a second key form. The DR, traffic and index-check actions become one **Enrich** menu on
+the Links tab (Check domain rating · free, Traffic · price, Verify indexing · price), each with price first. No more two long stateful
+bars.
+
+## 3. Rules across the whole page
+1. **Spam is always visible on request.**
+   - One control on every list: **Show spam (N)**, off by default. Spam rows show a "Spam" chip with the reason.
+   - Same words everywhere: no more Hide/Include mix.
+   - Your links and competitors' links use the **same rule engine**. For YOUR links the extra competitor rules (template network,
+     SEO-sales anchor, throwaway or checker name) start as **"Looks like spam"**: they are suggested, not hidden, until you confirm
+     (decision 2).
+2. **Tools show as G·A·S·M·D icons** (Search Console, Ahrefs, Semrush, Mangools, DataForSEO) in every Tools / Found by column and
+   sheet: filled when found, faint when not, the date on hover, using the design-system colour tokens.
+3. **Counted once.** A link found by several tools is one link, with all its tools. That applies to competitor totals, gap counts and
+   anchors.
+4. **One competitor list.** "Your competitors" = `project.competitorDomains` ∪ the competitors chosen on keywords. It is the same list for
+   Get links, Keep fresh, Overview and the gap.
+5. **Everything links:**
+   - Competitors page → "See their backlinks";
+   - a keyword's Backlink gap / What it takes → "Open in Backlinks";
+   - a gap row → the competitor's Links tab;
+   - a link → your matching page's Pages tab.
+6. **Plain words, no stacked paragraphs.** Help text in an (i) hover; one-line section intros.
+7. **Nothing is deleted** (no delete features); imports are listed read-only. Phone cards for every table. No sideways scroll at
+   1280/800/390. `docs/DESIGN-SYSTEM.md` and `test/ui_consistency_check.mjs` with no new allowlist entry.
+
+## 4. Server and data work
+1. **`GET /api/market/backlinks/links` grows** (additive):
+   - links **merged across imports** (key: source page + target page), each with `tools[] {tool, asOf}`, `spam` score, `rank`, `traffic`,
+     `lastSeen`, `linkType`;
+   - server-side paging, sort and filters (competitor, tool, follow, DR, target, lost, new);
+   - `view=sites` to group by linking site.
+   - The app type `CompetitorLink` adds the dropped fields.
+2. **Competitor totals counted once** (`competitorSummaries`): the same merge.
+3. **`GET /api/market/backlinks/imports?client=`**: the competitor import list.
+4. **The spam engine as one module** (`src/lib/spam/*`) used by both sides. Client-side "suggested" results are stored apart from
+   confirmed marks.
+5. **MCP (additive):**
+   - `competitor_backlinks` gains `links` mode (merged, tools, spam reason) and `includeSpam`;
+   - a `competitor_spam` read.
+   - The 14 LinkMap-frozen tools are untouched; `/api/v1/…/competitors/links` keeps its shape (fields added only).
+
+## 5. Build order (sessions on Sonnet; the PM tests, merges and deploys each)
+1. **Quick wins** (one small session, ~1 h):
+   - the G·A·S·M·D icons back;
+   - header and copy names all five tools;
+   - "Keys and tokens" → "Imports → API connections";
+   - the report CSV and summary leave spam out consistently, with a "with spam" export option;
+   - "Ahrefs spam flag" → "Flagged by the API".
+2. **Server** (one session): §4.1–4.3 + §4.5, with tests, including the double-count fix. The app is untouched except the
+   `CompetitorLink` type.
+3. **Competitors group** (one session, after 2): Overview, Links, Link gap, Spam, Imports tabs, plus the Get links / Keep fresh dialogs.
+4. **Your links + Work regroup** (one session, can run beside 3; different files):
+   - the group switch;
+   - Links (Sites/Pages/Links);
+   - Fix;
+   - Spam (+ injected + disavow);
+   - Citations rename;
+   - Imports tab;
+   - Settings;
+   - the Enrich menu;
+   - old-address redirects.
+5. **The shared spam engine** (§4.4 + rule §3.1, after 3 and 4): the "Looks like spam" suggestions for your links.
+6. **Close-out (PM):**
+   - every tab at 1280/800/390;
+   - the blueprint (`docs/RANKLENS-BLUEPRINT.md` Backlinks section);
+   - `docs/MCP-TOOLS.md`;
+   - Kalraj walks through it.
+
+## 6. Decisions for Kalraj
+1. **The three groups** (Your links / Competitors / Work) as above, or keep one flat tab bar with fewer tabs?
+2. **Your own links and the stricter spam rules:** suggest only (you confirm, recommended), or hide automatically like competitors?
+3. **Merge All links + Domains** into one Links tab with a Sites/Pages/Links switch (recommended), or keep them as two tabs?
+4. **Competitor list:** one list (chosen competitors ∪ keyword competitors, recommended), or only the chosen nine?
