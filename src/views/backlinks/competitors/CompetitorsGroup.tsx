@@ -1,16 +1,21 @@
 // ---------------------------------------------------------------------------
 // Backlinks → Competitors: the slot the group switch plugs the Competitors group into (docs/BACKLINKS-PLAN.md §2.B).
 //
-// Step 3 (the Competitors group: Overview, Links, Link gap, Spam, Imports) replaces THIS file. Until then the group shows today's Compare
-// (the totals table and the link gap) under one tab. The shell (src/views/Backlinks.tsx) draws the tab bar from COMPETITOR_TABS and hands
-// this component the place the address names: `place.tab`, and `place.params` ("competitor" for the picker). To move: go(placeFor("competitors", "links", { competitor })).
+// Step 3 (Overview, Links, Link gap, Spam, Imports) replaces THIS file and draws its own tab bar. The shell (src/views/Backlinks.tsx) passes
+// the place the address names (tab, the picked competitor) and takes back a move through onPlace. Until then: today's Compare, no tabs.
 // ---------------------------------------------------------------------------
 
-import type { BacklinkPlace } from "@/lib/backlinks/nav";
 import { Compare } from "../Compare";
 
-export const COMPETITOR_TABS = [{ id: "overview", label: "Compare" }] as const;
+export interface CompetitorsGroupProps {
+  projectId: string;
+  /** overview | links | gap | spam | imports (the shell does not validate it). */
+  tab: string;
+  /** "all" or a competitor's domain (the address's &competitor=). */
+  competitor: string;
+  onPlace: (next: { tab: string; competitor?: string }) => void;
+}
 
-export function CompetitorsGroup({ projectId }: { projectId: string; place: BacklinkPlace; go: (place: string) => void }) {
+export function CompetitorsGroup({ projectId }: CompetitorsGroupProps) {
   return <Compare projectId={projectId} />;
 }

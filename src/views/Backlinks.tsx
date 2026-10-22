@@ -50,14 +50,16 @@ import { ActionQueue } from "@/views/backlinks/ActionQueue";
 import { ImportsTab } from "@/views/backlinks/ImportsTab";
 import { SpamTab } from "@/views/backlinks/SpamTab";
 import { FixTab } from "@/views/backlinks/FixTab";
-import { COMPETITOR_TABS, CompetitorsGroup } from "@/views/backlinks/competitors/CompetitorsGroup";
+import { CompetitorsGroup } from "@/views/backlinks/competitors/CompetitorsGroup";
 
 /** The tabs of each group (Competitors': owned by its own folder). */
-const GROUP_TABS: Record<BacklinkGroup, readonly { id: string; label: string }[]> = {
+const GROUP_TABS: Record<"yours" | "work", readonly { id: string; label: string }[]> = {
   yours: YOUR_TABS,
-  competitors: COMPETITOR_TABS,
   work: WORK_TABS,
 };
+/** The Competitors group draws its own tabs (overview, links, gap, spam, imports); the shell only keeps its place. */
+const COMPETITORS_FIRST = "overview";
+const firstTab = (g: BacklinkGroup) => (g === "competitors" ? COMPETITORS_FIRST : GROUP_TABS[g][0].id);
 const DEFAULT_PLACE = encodePlace({ group: "yours", tab: "overview" });
 
 export function Backlinks() {
@@ -67,6 +69,7 @@ export function Backlinks() {
   // A group with a tab it does not have opens the group's first tab.
   const place: BacklinkPlace = React.useMemo(() => {
     const p = placeOfStored(screenTab) ?? decodePlace(DEFAULT_PLACE)!;
+    if (p.group === "competitors") return p;
     return GROUP_TABS[p.group].some((t) => t.id === p.tab) ? p : { ...p, tab: GROUP_TABS[p.group][0].id, params: {} };
   }, [screenTab]);
   const placeString = encodePlace(place);
@@ -90,7 +93,7 @@ export function Backlinks() {
   // The last tab used in each group, so the group switch comes back to it.
   const lastInGroup = React.useRef<Partial<Record<BacklinkGroup, string>>>({});
   lastInGroup.current[place.group] = placeString;
-  const goGroup = (g: BacklinkGroup) => go(lastInGroup.current[g] ?? encodePlace({ group: g, tab: GROUP_TABS[g][0].id }));
+  const goGroup = (g: BacklinkGroup) => go(lastInGroup.current[g] ?? encodePlace({ group: g, tab: firstTab(g) }));
 
   const [dialogOpen, setDialogOpen] = React.useState(false);
   const [verifyOpen, setVerifyOpen] = React.useState(false);
@@ -132,7 +135,6 @@ export function Backlinks() {
     }
   }
 
-  const tabs = GROUP_TABS[place.group];
   const isYours = place.group === "yours";
 
   return (
@@ -179,7 +181,9 @@ export function Backlinks() {
         />
       ) : (
         <>
-          <Tabs label={`Backlinks: ${BACKLINK_GROUPS.find((g) => g.id === place.group)?.label}`} tabs={tabs} value={place.tab} onChange={(tab) => go(encodePlace({ group: place.group, tab }))} />
+          {place.group !== "competitors" && (
+            <Tabs label={`Backlinks: ${BACKLINK_GROUPS.find((g) => g.id === place.group)?.label}`} tabs={GROUP_TABS[place.group]} value={place.tab} onChange={(tab) => go(encodePlace({ group: place.group, tab }))} />
+          )}
 
           {projectId && (
             <ToolDaysContext.Provider value={toolDays}>
@@ -190,7 +194,14 @@ export function Backlinks() {
                 {isYours && place.tab === "pages" && <PageLinks projectId={projectId} />}
                 {isYours && place.tab === "fix" && <FixTab projectId={projectId} />}
                 {isYours && place.tab === "spam" && <SpamTab projectId={projectId} />}
-                {place.group === "competitors" && <CompetitorsGroup projectId={projectId} place={place} go={go} />}
+                {place.group === "competitors" && (
+                  <CompetitorsGroup
+                    projectId={projectId}
+                    tab={place.tab}
+                    competitor={place.params.competitor ?? "all"}
+                    onPlace={(n) => go(encodePlace({ group: "competitors", tab: n.tab, params: { competitor: n.competitor && n.competitor !== "all" ? n.competitor : undefined } }))}
+                  />
+                )}
                 {place.group === "work" && place.tab === "queue" && <ActionQueue />}
                 {place.group === "work" && place.tab === "citations" && <Sources projectId={projectId} />}
                 {place.group === "work" && place.tab === "imports" && <ImportsTab projectId={projectId} onImport={() => setDialogOpen(true)} onRebuild={rebuild} rebuilding={rebuilding} />}
