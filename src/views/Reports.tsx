@@ -7,7 +7,7 @@
 
 import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { Check, FileText, Loader2, Lock } from "lucide-react";
+import { Check, FileText, Loader2, Lock, RefreshCw } from "lucide-react";
 import { db } from "@/lib/db";
 import { flushSync } from "@/lib/vault";
 import { isoDay } from "@/lib/placement/results";
@@ -122,6 +122,12 @@ function MonthlyReports({ onSettings }: { onSettings: () => void }) {
     setClient(null);
     void refresh();
   }, [refresh]);
+  // A report can be built elsewhere (the automatic pass, Claude, another tab): the list and its counts are read again when this tab is shown.
+  React.useEffect(() => {
+    const onShow = () => document.visibilityState === "visible" && void refresh();
+    document.addEventListener("visibilitychange", onShow);
+    return () => document.removeEventListener("visibilitychange", onShow);
+  }, [refresh]);
   const open = rows?.find((r) => r.client === client) ?? null;
 
   const drafts = rows?.filter((r) => r.status === "draft").length ?? 0;
@@ -190,7 +196,12 @@ function ReportPanel({ row, month, preparedBy, brandVersion, onChanged, onDirty 
   React.useEffect(() => {
     let live = true;
     reportOne(row.client, month).then(
-      (r) => live && setRep(r.report),
+      (r) => {
+        if (!live) return;
+        setRep(r.report);
+        // The list was read before this report was built or approved elsewhere: read it again, so its chip and the counts agree with the panel.
+        if ((r.report?.status ?? "none") !== row.status) void onChanged();
+      },
       (e) => live && setError(fail(e, "open this report")),
     );
     return () => {
@@ -263,7 +274,7 @@ function ReportPanel({ row, month, preparedBy, brandVersion, onChanged, onDirty 
         <>
           {!approved && (
             <Button variant="outline" disabled={!!busy} onClick={build} title="Read today's numbers again. Your headline edits stay.">
-              {busy === "build" && <Loader2 className="animate-spin" aria-hidden />}Rebuild draft
+              {busy === "build" ? <Loader2 className="animate-spin" aria-hidden /> : <RefreshCw aria-hidden />}Rebuild draft
             </Button>
           )}
           <ReportViewButtons onDownload={() => printReport(frame.current, fileName)} onFull={() => setFull(true)} />
@@ -276,7 +287,7 @@ function ReportPanel({ row, month, preparedBy, brandVersion, onChanged, onDirty 
           {monthLabel(month)} is still running: this is a preview with the numbers so far. It can't be approved; the finished report builds itself on the 4th of next month and replaces this draft.
         </Note>
       )}
-      {!approved && <p className="text-xs text-muted-foreground">Approving locks it for good: no rebuild, no edit. It gets a private link you can copy. RankLens never sends it to anyone: sending stays your action.</p>}
+      {!approved && !running && <p className="text-xs text-muted-foreground">Approving locks it for good: no rebuild, no edit. It gets a private link you can copy. RankLens never sends it to anyone: sending stays your action.</p>}
       {unsaved && !approved && <Note tone="warning">You have edits that aren't saved. Save or undo them before you approve: approving locks the page as it is now.</Note>}
       <ErrorNote error={error} />
       {approved && (
@@ -354,7 +365,7 @@ function Editor({ rep, locked, onUnsaved, onSaved, onRebuild }: { rep: StoredRep
   return (
     <Card className="p-4">
       <details open={false}>
-        <summary className="cursor-pointer text-sm font-medium">Edit the headline and the lines the client reads</summary>
+        <summary className="cursor-pointer text-sm font-semibold">Edit the headline and the lines the client reads</summary>
         <div className="mt-3 space-y-3">
           <div className="space-y-2">
             <p className="text-sm font-medium">Headline (up to 5 lines)</p>

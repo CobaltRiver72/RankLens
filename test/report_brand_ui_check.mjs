@@ -275,6 +275,7 @@ async function main() {
   assert.equal((await idb("project")).find((p) => p.id === P).reportBrand, undefined, "adding an agency does not change any client");
   await until(() => ev(`return /acmemarketing\.example/.test(document.querySelector('main ul[aria-label="Agencies"]')?.innerText ?? '')`), "the agency in the list");
   await shot("settings-agency-1280");
+  await shot("screen-settings-1280");
   ok("Settings → Add an agency…: the form (name, website, accent colour, logo) saves to the vault table and shows in the list");
 
   // --- which brand each client's reports use ---------------------------------------------------------------------------------------
@@ -301,6 +302,7 @@ async function main() {
   assert.match(html, /&copy; Acme Marketing \d{4} &nbsp;\|&nbsp; acmemarketing\.example/);
   await until(async () => (await srv.app("GET", `/api/reports/one?client=${P}&month=${lastMonth}`)).body.report?.brand?.name === "Acme Marketing", "the server drawing it in Acme's brand");
   await shot("report-acme-1280");
+  await shot("screen-monthly-1280");
   ok("the report is redrawn in Acme's brand with no Shop Positioner name or font");
 
   // --- choosing the brand at the top, and a hidden agency -------------------------------------------------------------------------------
@@ -321,6 +323,43 @@ async function main() {
   assert.equal(await ev(clickIn('main ul[aria-label="Agencies"]', "Show")), "ok");
   await until(async () => !(await idb("reportAgency"))[0].hidden, "the agency shown again");
   ok("the top-bar Brand select sets the client's brand; Hide takes an agency out of the pickers and deletes nothing");
+
+  // --- the list and the counts follow a build, a rebuild and an approve (the month still running is a preview: not approved) ----------------
+  const thisMonth = new Date().toISOString().slice(0, 7);
+  const thisName = new Date(`${thisMonth}-01T00:00:00Z`).toLocaleString("en-US", { month: "long", timeZone: "UTC" });
+  assert.equal(await ev(clickText("Monthly")), 1);
+  await until(() => ev(`return !!document.querySelector('main label')`), "the Monthly tab");
+  assert.equal(await ev(setSelect("Month", thisName)), "ok");
+  await until(() => ev(`return /1 not built yet/.test(document.querySelector('main')?.innerText ?? '')`), "the running month listed, nothing built");
+  const rowChip = `[...document.querySelectorAll('main ul[aria-label="Clients"] li')].find(l=>l.textContent.includes('Demo Shop'))?.textContent.replace('Demo Shop','').trim()`;
+  assert.equal(await ev(`return ${rowChip}`), "Not built");
+  await ev(`[...document.querySelectorAll('main *')].find(e=>e.children.length===0 && e.textContent.trim()==='Demo Shop')?.click()`);
+  await until(() => ev(`return !![...document.querySelectorAll('main button')].find(b=>b.textContent.trim()==='Build the draft')`), "Build the draft");
+  assert.equal(await ev(clickText("Build the draft")), 1);
+  await until(() => ev(`return !!document.querySelector('main iframe')`), "the built draft");
+  await until(() => ev(`return ${rowChip} === 'Needs review'`), "the list row saying Needs review after the build");
+  assert.match(await ev(`return document.querySelector('main').innerText`), /1 ready for review/, "the count line follows the build");
+  assert.doesNotMatch(await ev(`return document.querySelector('main').innerText`), /not built yet/);
+  const runningText = await ev(`return document.querySelector('main').innerText`);
+  assert.match(runningText, /is still running: this is a preview/);
+  assert.doesNotMatch(runningText, /Approving locks it for good/, "a running month says it can't be approved; the line about what approving does is left out");
+  assert.equal(await ev(`return [...document.querySelectorAll('main button')].find(b=>b.textContent.trim()==='Approve').disabled`), true);
+  await shot("screen-running-1280");
+  assert.equal(await ev(clickText("Rebuild draft")), 1);
+  await until(() => ev(`return /\(2 times\)/.test(document.querySelector('main')?.innerText ?? '')`), "the rebuild");
+  assert.equal(await ev(`return ${rowChip}`), "Needs review");
+  ok("the list row and the counts follow a build and a rebuild");
+
+  // A report built elsewhere (the automatic pass, Claude, another tab) after the list was read: opening the client reads the list again.
+  const older = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() - 2, 1)).toISOString().slice(0, 7);
+  const olderName = new Date(`${older}-01T00:00:00Z`).toLocaleString("en-US", { month: "long", timeZone: "UTC" });
+  assert.equal(await ev(setSelect("Month", olderName)), "ok");
+  await until(() => ev(`return /1 not built yet/.test(document.querySelector('main')?.innerText ?? '')`), "the older month, nothing built");
+  assert.equal((await srv.app("POST", `/api/reports/build?client=${P}&month=${older}`, {})).status, 200);
+  await ev(`[...document.querySelectorAll('main *')].find(e=>e.children.length===0 && e.textContent.trim()==='Demo Shop')?.click()`);
+  await until(() => ev(`return ${rowChip} === 'Needs review'`), "the list row catching up with a report built elsewhere");
+  assert.match(await ev(`return document.querySelector('main').innerText`), /1 ready for review/);
+  ok("a report built elsewhere shows in the list and the counts once its client is opened");
   await sweep("final 1280px");
 }
 

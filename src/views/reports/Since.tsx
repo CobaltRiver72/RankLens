@@ -2,7 +2,7 @@
 // prints it or saves it as a PDF, and approves it: that locks it and gives a private link. NOTHING here sends a report to a client.
 
 import * as React from "react";
-import { Check, FileText, Loader2, Lock } from "lucide-react";
+import { Check, FileText, Loader2, Lock, RefreshCw } from "lucide-react";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -104,6 +104,9 @@ function SincePanel({ kind, row, preparedBy, brandVersion, onChanged }: { kind: 
   const [busy, setBusy] = React.useState<string | null>(null);
   const [error, setError] = React.useState<Failure | null>(null);
   const frame = React.useRef<HTMLIFrameElement>(null);
+  // What the list says about this client's page now (it changes when the list is read again).
+  const listed = React.useRef<string | null>(null);
+  listed.current = (kind === "year" ? row.year : row.since)?.status ?? null;
   const [full, setFull] = React.useState(false);
   // The panel is replaced when another client is picked: an answer that arrives after that is dropped.
   const alive = React.useRef(true);
@@ -120,6 +123,8 @@ function SincePanel({ kind, row, preparedBy, brandVersion, onChanged }: { kind: 
       setBase(b);
       setRep(r.report);
       setPages(r.history ?? []);
+      // The list was read before this report was built or approved elsewhere: read it again, so its chip agrees with the panel.
+      if ((r.report?.status ?? null) !== listed.current) void onChanged();
     } catch (e) {
       if (alive.current) setError(fail(e, "open this client's report"));
     }
@@ -186,7 +191,7 @@ function SincePanel({ kind, row, preparedBy, brandVersion, onChanged }: { kind: 
     <>
       <Card className="p-4">
         <details open={!rep}>
-          <summary className="flex cursor-pointer flex-wrap items-center gap-2 text-sm font-medium">
+          <summary className="flex cursor-pointer flex-wrap items-center gap-2 text-sm font-semibold">
             <Lock className="h-3.5 w-3.5" aria-hidden /> Starting point for {fmtDate(b.startedOn)}
             <span className="text-xs font-normal text-muted-foreground">
               locked {fmtDateTime(b.takenAt)}
@@ -246,7 +251,7 @@ function SincePanel({ kind, row, preparedBy, brandVersion, onChanged }: { kind: 
           actions={
             <>
               <Button variant="outline" disabled={!!busy} onClick={() => void act("build", () => pageBuild(kind, row.client, preparedBy), "build the report")} title={approved ? "Starts a new draft with today's numbers. The approved report stays as it is." : "Read today's numbers again."}>
-                {busy === "build" && <Loader2 className="animate-spin" aria-hidden />}
+                {busy === "build" ? <Loader2 className="animate-spin" aria-hidden /> : <RefreshCw aria-hidden />}
                 {approved ? "New draft with today's numbers" : "Rebuild draft"}
               </Button>
               <ReportViewButtons onDownload={() => printReport(frame.current, fileName)} onFull={() => setFull(true)} />
