@@ -9,9 +9,7 @@ import { Info } from "lucide-react";
 import type { LinkBucket } from "@/lib/backlinks/types";
 import { useBacklinkImports, useBacklinkStats } from "@/lib/useBacklinks";
 import { latestImportDiff, type ImportDiff } from "@/lib/backlinks/diff";
-import { currentImportIds, deleteBacklinkImport } from "@/lib/backlinks/importer";
 import { Card } from "@/components/ui/card";
-import { ConfirmCost } from "@/components/ui/confirm-cost";
 import { Note } from "@/components/ui/note";
 import { StatCard, StatGrid } from "@/components/ui/stat-card";
 import { ToolOverlap } from "./Overlap";
@@ -108,70 +106,10 @@ function ChangeRow({
   );
 }
 
-/**
- * Every stored import, with a way to delete one.
- *
- * There was none: deleteBacklinkImport existed and nothing called it, so a file
- * imported into the wrong project — which the importer only WARNS about, then
- * imports anyway — or a bad mapping stayed in the reconciled set for good. The
- * confirm names the import, because deleting one removes its rows for real.
- * "Not in use" marks history that a newer import of the same report superseded.
- */
-function ImportsCard({ projectId }: { projectId: string }) {
-  const imports = useBacklinkImports(projectId);
-  const current = React.useMemo(() => currentImportIds(imports), [imports]);
-  const [busyId, setBusyId] = React.useState<string | null>(null);
-  const [error, setError] = React.useState("");
-
-  async function remove(id: string) {
-    setBusyId(id);
-    setError("");
-    try {
-      await deleteBacklinkImport(id);
-    } catch {
-      setError("Couldn't delete that import. Try again.");
-    } finally {
-      setBusyId(null);
-    }
-  }
-
-  if (imports.length === 0) return null;
-  return (
-    <Card className="space-y-3 p-4">
-      <h3 className="text-sm font-semibold">Imports</h3>
-      <ul className="divide-y">
-        {imports.map((imp) => (
-          <li key={imp.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 py-3 text-sm">
-            <div className="min-w-0 flex-1">
-              <div className="truncate font-medium" title={imp.label}>
-                {imp.label}
-              </div>
-              <div className="truncate text-xs text-muted-foreground" title={imp.fileName}>
-                {imp.fileName ?? "—"} · {fmtInt(imp.rowCount)} rows
-                {!current.has(imp.id) && " · not in use, a newer import of this report replaced it"}
-              </div>
-            </div>
-            <ConfirmCost
-              label="Delete"
-              variant="destructive"
-              size="sm"
-              busy={busyId === imp.id}
-              disabled={busyId != null}
-              title={`Delete “${imp.label}” and its ${fmtInt(imp.rowCount)} rows`}
-              onConfirm={() => remove(imp.id)}
-            />
-          </li>
-        ))}
-      </ul>
-      {error && <Note tone="bad">{error}</Note>}
-    </Card>
-  );
-}
-
 /** Domain-only import notice — shown when no individual link URLs exist yet. */
 const DOMAIN_ONLY_NOTICE =
   "These are domain-level reports (GSC Top linking sites / Ahrefs Referring domains). " +
-  "Import Ahrefs 'Backlinks' or GSC 'Latest links' to reconcile individual URLs in All Links.";
+  "Import Ahrefs 'Backlinks' or GSC 'Latest links' to reconcile individual URLs in Links.";
 
 export function Overview({ projectId }: { projectId: string }) {
   const stats = useBacklinkStats(projectId);
@@ -205,7 +143,7 @@ export function Overview({ projectId }: { projectId: string }) {
         </StatGrid>
         {stats.spamDomains > 0 && (
           <p className="text-xs text-muted-foreground">
-            {fmtInt(stats.spamDomains)} spam domain{stats.spamDomains === 1 ? "" : "s"} in quarantine (the Spam tab) left out of these counts.
+            {fmtInt(stats.spamDomains)} spam domain{stats.spamDomains === 1 ? "" : "s"} in quarantine (Your links → Spam) left out of these counts.
           </p>
         )}
       </div>
@@ -281,8 +219,6 @@ export function Overview({ projectId }: { projectId: string }) {
           </>
         )}
       </Card>
-
-      <ImportsCard projectId={projectId} />
 
       <p className="flex items-start gap-2 text-xs text-muted-foreground">
         <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />

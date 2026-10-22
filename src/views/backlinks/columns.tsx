@@ -21,10 +21,15 @@ import { VerdictButton } from "@/components/VerdictButton";
 import { SpamToggleButton } from "@/components/SpamToggleButton";
 import { AddToSourcesButton } from "@/components/AddToSourcesButton";
 import { Chip } from "@/components/ui/chip";
+import { SpamChip } from "./spamView";
+import { REASON_LABEL } from "@/lib/backlinks/quarantine";
 import { fmtInt } from "@/lib/utils";
 import { fmtDate } from "@/lib/ui/format";
 import { COL_W } from "@/lib/ui/sizes";
 import { safeHref } from "@/lib/safeHref";
+
+/** Why a site is spam, in a few words (the full sentence is the hover). */
+const SPAM_SHORT = { override: "You marked it spam", verdict: "You judged it toxic", ahrefs: "Flagged by the API" } as const;
 
 const gte = (row: { getValue: (id: string) => unknown }, id: string, value: unknown) => {
   if (value === "" || value == null) return true;
@@ -107,6 +112,7 @@ export function buildLinkColumns(pageLinkCount: Map<string, number>): ColumnDef<
                 {url}
               </span>
             )}
+            {row.original.spamReason && <SpamChip reason={row.original.spamReason} />}
             {web2Kind(url) && (
               <Chip variant="neutral" title="Web 2.0: a free blog on a hosting platform (acme.blogspot.com). A label only: it isn't flagged as spam and is counted like any other link.">
                 Web 2.0
@@ -401,13 +407,13 @@ export function buildLinkColumns(pageLinkCount: Map<string, number>): ColumnDef<
   },
   {
     id: "spam",
-    accessorFn: (e) => (e.isSpam ? "spam" : ""),
+    accessorFn: (e) => (e.spamReason || e.isSpam ? "spam" : ""),
     header: "Spam",
     size: COL_W.number,
     enableSorting: false,
     meta: { label: "Spam", filterType: "text", defaultHidden: true } satisfies ColumnMetaRL,
     cell: ({ row }) =>
-      row.original.isSpam ? <Chip variant="bad">Spam</Chip> : <span className="text-muted-foreground">—</span>,
+      row.original.spamReason ? <SpamChip reason={row.original.spamReason} /> : row.original.isSpam ? <Chip variant="bad" title="The API flagged this link as spam">Spam</Chip> : <span className="text-muted-foreground">—</span>,
   },
   {
     id: "firstSeen",
@@ -467,11 +473,10 @@ export function liveMetricTitle(checkedAt: number | undefined): string {
 }
 
 /**
- * Built per mode rather than a constant: the Spam column's action is the inverse
- * on each tab, and threading `mode` through is cheaper than two column lists
- * that would drift apart.
+ * The Sites columns. The Spam column and its button follow each row (spamReason), not the tab: with Show spam on, spam sites sit
+ * among the others and each offers "Not spam".
  */
-export function buildDomainColumns(mode: "clean" | "spam" = "clean"): ColumnDef<DomainEntity, unknown>[] {
+export function buildDomainColumns(): ColumnDef<DomainEntity, unknown>[] {
   return [
   {
     id: "domain",
@@ -691,15 +696,23 @@ export function buildDomainColumns(mode: "clean" | "spam" = "clean"): ColumnDef<
      * one. The button that moves a domain across the Spam divide is in the Review column, beside the verdict.
      */
     id: "spam",
-    header: "Flagged by the API",
-    accessorFn: (e) => e.spamLinks ?? 0,
-    size: COL_W.status,
+    header: "Spam",
+    accessorFn: (e) => (e.spamReason ? 1 : 0) * 1000 + (e.spamLinks ?? 0),
+    size: COL_W.text,
     sortDescFirst: true,
-    meta: { label: "Flagged by the API", align: "right" } satisfies ColumnMetaRL,
+    meta: { label: "Spam", exportValue: (e: DomainEntity) => (e.spamReason ? SPAM_SHORT[e.spamReason] : "") } satisfies ColumnMetaRL,
     cell: ({ row }) =>
-      (row.original.spamLinks ?? 0) > 0 ? (
-        <Chip variant="bad" title={`The API flagged ${row.original.spamLinks} link(s) from this domain as spam`}>
-          Spam{(row.original.spamLinks ?? 0) > 1 ? ` ${row.original.spamLinks}` : ""}
+      row.original.spamReason ? (
+        <span className="flex min-w-0 items-center gap-1.5">
+          <SpamChip reason={row.original.spamReason} />
+          <span className="truncate text-xs text-muted-foreground" title={REASON_LABEL[row.original.spamReason]}>
+            {SPAM_SHORT[row.original.spamReason]}
+            {row.original.spamReason === "ahrefs" && (row.original.spamLinks ?? 0) > 1 ? ` · ${row.original.spamLinks} links` : ""}
+          </span>
+        </span>
+      ) : (row.original.spamLinks ?? 0) > 0 ? (
+        <Chip variant="warning" title={`The API flagged ${row.original.spamLinks} link(s) from this domain, but you marked the site not spam`}>
+          Cleared
         </Chip>
       ) : (
         <span className="text-muted-foreground">—</span>
@@ -721,7 +734,7 @@ export function buildDomainColumns(mode: "clean" | "spam" = "clean"): ColumnDef<
           host={row.original.displayHost || row.original.domainKey}
           spamLinks={row.original.spamLinks}
           verdict={row.original.verdict}
-          mode={mode}
+          mode={row.original.spamReason ? "spam" : "clean"}
         />
       </div>
     ),

@@ -5,6 +5,7 @@ import { checkCompanion, type CompanionStatus } from "@/lib/backlinks/verify";
 import { getAhrefsUsage, type AhrefsUsage } from "@/lib/backlinks/domainMetrics";
 import { fmtInt } from "@/lib/utils";
 import { fmtDate, fmtMoney } from "@/lib/ui/format";
+import { useAppState } from "@/store/appState";
 import {
   Dialog,
   DialogContent,
@@ -107,6 +108,12 @@ export function VerifySettings({
   open: boolean;
   onOpenChange: (v: boolean) => void;
 }) {
+  const { setView, setScreenTab } = useAppState();
+  // The DataForSEO and Ahrefs keys live in ONE place: Imports → Keys and tokens → API connections (kept on the server).
+  const openKeys = () => {
+    onOpenChange(false);
+    if (setView("imports")) setScreenTab("keys");
+  };
   const [cfg, setCfg] = React.useState<VerifyConfig>(getVerifyConfig);
   const [token, setToken] = React.useState<string>(getCompanionToken);
   const [testing, setTesting] = React.useState(false);
@@ -182,7 +189,7 @@ export function VerifySettings({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-lg">
         <DialogHeader>
-          <DialogTitle>Verification settings</DialogTitle>
+          <DialogTitle>Settings</DialogTitle>
           <DialogDescription>
             {proxied
               ? "Checks run through the RankLens server. They look at whether linking pages are in Google and still carry your link."
@@ -191,6 +198,17 @@ export function VerifySettings({
         </DialogHeader>
 
         {saved > 0 && <Note tone="good">Saved</Note>}
+
+        <Note
+          tone="neutral"
+          actions={
+            <Button variant="outline" size="sm" onClick={openKeys}>
+              Open API connections
+            </Button>
+          }
+        >
+          The DataForSEO and Ahrefs keys are set in one place: Imports → Keys and tokens → API connections.
+        </Note>
 
         {/* Helper app status + test */}
         <Card className="p-4">
@@ -273,33 +291,7 @@ export function VerifySettings({
 
             {cfg.provider === "dataforseo" && (
               <>
-                <Field label="Login">
-                  {cfg.dataforseoLogin === SERVER_MANAGED ? (
-                    <SecretInput value={SERVER_MANAGED} onChange={() => {}} placeholder="" />
-                  ) : (
-                    <Input
-                      value={cfg.dataforseoLogin ?? ""}
-                      onChange={(e) => update({ dataforseoLogin: e.target.value })}
-                      placeholder="DataForSEO login (email)"
-                      autoComplete="off"
-                      spellCheck={false}
-                    />
-                  )}
-                </Field>
-                <Field
-                  label="API password"
-                  help={
-                    <>
-                      This is the generated password from{" "}
-                      <a href="https://app.dataforseo.com/api-access" target="_blank" rel="noopener noreferrer" className="underline hover:text-foreground">
-                        app.dataforseo.com → API Access
-                      </a>
-                      , not your dashboard login password.
-                    </>
-                  }
-                >
-                  <SecretInput value={cfg.dataforseoPassword ?? ""} onChange={(v) => update({ dataforseoPassword: v })} placeholder="DataForSEO API password" />
-                </Field>
+                <p className="text-xs text-muted-foreground">Its login and password are the DataForSEO key in Imports → Keys and tokens → API connections.</p>
                 <Field label="Speed">
                   <Select className="w-full" value={cfg.dataforseoMode ?? "standard"} onChange={(e) => update({ dataforseoMode: e.target.value as "standard" | "live" })}>
                     <option value="standard">Standard (queued, cheaper) · about {fmtMoney(0.003)} a check</option>
@@ -322,25 +314,14 @@ export function VerifySettings({
           <div>
             <h3 className="text-sm font-semibold">Ahrefs domain data</h3>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              Powers the domain rating and traffic checks on the Domains tab. Separate from the index check service above: this is how strong and busy a whole site is, not whether a page is in Google.
+              Powers the domain rating and traffic checks (Links → Enrich). Separate from the index check service above: this is how strong and busy a whole site is, not whether a page is in Google.
             </p>
           </div>
 
           <div className="grid gap-3">
-            <Field
-              label="Ahrefs API key"
-              help={
-                <>
-                  From Ahrefs account settings → API keys (
-                  <a href="https://docs.ahrefs.com/en/api/docs/api-keys-creation-and-management" target="_blank" rel="noopener noreferrer" className="underline hover:text-foreground">
-                    how to find it
-                  </a>
-                  ). Domain rating checks are free; a traffic check uses 10 units a domain from your account&apos;s shared monthly pool.
-                </>
-              }
-            >
-              <SecretInput value={cfg.ahrefsApiKey ?? ""} onChange={(v) => update({ ahrefsApiKey: v })} placeholder="Ahrefs API v3 key" />
-            </Field>
+            <p className="text-xs text-muted-foreground">
+              The Ahrefs key is in Imports → Keys and tokens → API connections. Domain rating checks are free; a traffic check uses 10 units a domain from your account's shared monthly pool.
+            </p>
 
             <div className="flex flex-wrap items-center justify-between gap-2">
               <Button variant="outline" size="sm" onClick={checkAhrefsUsage} disabled={checkingUsage}>

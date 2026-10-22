@@ -109,7 +109,7 @@ export function SourcePlanSection({
   if (items.length === 0) return null;
 
   return (
-    <Section title="Link building" description={`${items.length} source${items.length === 1 ? "" : "s"} from Backlinks → Sources`} actions={action}>
+    <Section title="Link building" description={`${items.length} source${items.length === 1 ? "" : "s"} from Backlinks → Citations`} actions={action}>
       {wide ? (
         <TableFrame rows={items.length} density="twoLine">
           <DataTable<SourcePlanItem>

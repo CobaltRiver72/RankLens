@@ -7,6 +7,7 @@
 // src/store/appState.tsx does the pushing and the restoring; this file is the rule, kept pure so it can be tested.
 
 import type { NavPayload, ViewKey } from "@/store/appState";
+import { OLD_BACKLINK_TABS, PLACE_PARAM_KEYS, decodePlace, placeFromAddress, placeToAddress } from "@/lib/backlinks/nav";
 
 /** One step: the client, the screen, the tab inside it, the page (on the page's keywords screen) and how the screen was opened (its preset, search, month). */
 export interface NavEntry {
@@ -39,6 +40,8 @@ const MOVED_TABS: Record<string, { view: ViewKey; tab: string }> = { "local|dema
 
 /** Where a screen and tab really are now (the same pair when nothing moved). */
 export function movedTab(view: ViewKey, tab: string | null | undefined): { view: ViewKey; tab: string | null } {
+  // Backlinks' eleven flat tabs became three groups (2026-10-22): an old name lands on its new place (src/lib/backlinks/nav.ts).
+  if (view === "backlinks" && tab && !decodePlace(tab) && OLD_BACKLINK_TABS[tab]) return { view, tab: OLD_BACKLINK_TABS[tab] };
   const to = tab ? MOVED_TABS[`${view}|${tab}`] : undefined;
   return to ? { view: to.view, tab: to.tab } : { view, tab: tab ?? null };
 }
@@ -51,7 +54,8 @@ export function entryFromUrl(search: string): NavEntry | null {
   const q = new URLSearchParams(search);
   const named = q.get(KEYS.view);
   if (!isView(named)) return null;
-  const { view, tab } = movedTab(named, q.get(KEYS.tab) || null);
+  // Backlinks keeps its group and the choices of the tab (Show, competitor) in the address too: "&group=yours&tab=links&show=sites".
+  const { view, tab } = named === "backlinks" ? { view: named, tab: placeFromAddress((k) => q.get(k) || null) } : movedTab(named, q.get(KEYS.tab) || null);
   return { projectId: q.get(KEYS.projectId) || null, view, tab, focusedPage: view === "pagekeywords" ? q.get(KEYS.focusedPage) || null : null, ...(view === "keyword" ? { focusedKeyword: q.get(KEYS.focusedKeyword) || null } : {}), payload: null };
 }
 
@@ -59,9 +63,12 @@ export function entryFromUrl(search: string): NavEntry | null {
 export function urlFor(e: Pick<NavEntry, "projectId" | "view"> & Partial<Pick<NavEntry, "tab" | "focusedPage" | "focusedKeyword">>, search = ""): string {
   const q = new URLSearchParams(search);
   for (const k of Object.values(KEYS)) q.delete(k);
+  for (const k of PLACE_PARAM_KEYS) q.delete(k);
   if (e.projectId) q.set(KEYS.projectId, e.projectId);
   q.set(KEYS.view, e.view);
-  if (e.tab) q.set(KEYS.tab, e.tab);
+  const place = e.view === "backlinks" ? placeToAddress(e.tab) : null;
+  if (place) for (const [k, v] of Object.entries(place)) q.set(k, v);
+  else if (e.tab) q.set(KEYS.tab, e.tab);
   if (e.view === "pagekeywords" && e.focusedPage) q.set(KEYS.focusedPage, e.focusedPage);
   if (e.view === "keyword" && e.focusedKeyword) q.set(KEYS.focusedKeyword, e.focusedKeyword);
   return `?${q.toString()}`;

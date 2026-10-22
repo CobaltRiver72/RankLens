@@ -53,6 +53,7 @@ import { fmtMoney } from "@/lib/ui/format";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { fmtInt, fmtPct } from "@/lib/utils";
 import { TYPE_COLOR, useClassifier, useReportLinks } from "./Anchors";
+import { ShowSpamToggle } from "./spamView";
 import { StackedBar } from "@/components/charts/BarTip";
 
 type Mix = Record<AnchorType, number>;
@@ -440,8 +441,6 @@ export function Compare({ projectId }: { projectId: string }) {
   const trackedKeywords = useLiveQuery(() => db.trackedKeyword.where("projectId").equals(projectId).toArray(), [projectId]);
   const [openGap, setOpenGap] = React.useState<string | null>(null);
   const [gscPages, setGscPages] = React.useState<string[] | null>(null);
-  const [marking, setMarking] = React.useState(false);
-  const [showInjected, setShowInjected] = React.useState(false);
   const [problem, setProblem] = React.useState<string | null>(null);
   const [planning, setPlanning] = React.useState<string | null>(null);
   const wide = useMediaQuery(TABLE_MEDIA);
@@ -522,19 +521,6 @@ export function Compare({ projectId }: { projectId: string }) {
     return injectedDomains(ourLinks.filter((l) => !l.quarantined), known, { clientDomain: own });
   }, [ourLinks, gscPages, servicePages, sitePages, own]);
   const injectedSet = React.useMemo(() => new Set(injected.map((d) => d.domain)), [injected]);
-  const injectedLinks = injected.reduce((n, d) => n + d.links, 0);
-  async function markInjected() {
-    // The mark is global: every client and competitor that has a link from these sites sees it in the Spam tab. Asked first (ConfirmCost).
-    setMarking(true);
-    setProblem(null);
-    try {
-      for (const d of injected) await setDomainFlag(d.domain, "spam", "links to pages the client's site doesn't have (Compare)");
-    } catch {
-      if (alive.current) setProblem("Couldn't mark all of them as spam. Try again.");
-    } finally {
-      if (alive.current) setMarking(false);
-    }
-  }
   const ourRow: SiteRow | null = React.useMemo(() => {
     if (!ourLinks) return null;
     const clean = ourLinks.filter((l) => !l.quarantined && !(hideSpam && injectedSet.has(l.sourceDomainKey)));
@@ -831,38 +817,6 @@ export function Compare({ projectId }: { projectId: string }) {
     [spamOf, planned, planning, project, own, projectId, gapPages, pageIndex],
   );
 
-  const injectedColumns = React.useMemo<ColumnDef<InjectedDomain, unknown>[]>(
-    () => [
-    {
-      id: "site",
-      header: "Site",
-      accessorFn: (d) => d.domain,
-      size: COL_W.primary,
-      cell: ({ row }) => (
-        <span className="block truncate font-medium" title={row.original.domain}>
-          {row.original.domain}
-        </span>
-      ),
-      meta: { label: "Site" } satisfies ColumnMetaRL,
-    },
-    { id: "links", header: "Links", accessorFn: (d) => d.links, size: COL_W.narrow, cell: ({ getValue }) => fmtInt(getValue() as number), meta: { label: "Links", align: "right" } satisfies ColumnMetaRL },
-    { id: "pages", header: "Made-up pages", accessorFn: (d) => d.missingPages, size: COL_W.number, cell: ({ getValue }) => fmtInt(getValue() as number), meta: { label: "Made-up pages", align: "right" } satisfies ColumnMetaRL },
-    {
-      id: "example",
-      header: "For example",
-      accessorFn: (d) => d.examples[0] ?? "",
-      size: COL_W.text,
-      cell: ({ row }) => (
-        <span className="block truncate font-mono text-xs text-muted-foreground" title={row.original.examples[0]}>
-          {row.original.examples[0] ?? "—"}
-        </span>
-      ),
-      meta: { label: "For example" } satisfies ColumnMetaRL,
-    },
-  ],
-    [],
-  );
-
   if (summaries === null) {
     return (
       <TableFrame rows={0} loading>
@@ -887,12 +841,7 @@ export function Compare({ projectId }: { projectId: string }) {
         actions={
           <>
             {spamTotal > 0 && (
-              <CheckRow
-                checked={hideSpam}
-                onChange={setHideSpam}
-                label={`Hide spam (${fmtInt(spamTotal)} linking site${spamTotal === 1 ? "" : "s"})`}
-                className="shrink-0"
-              />
+              <ShowSpamToggle checked={!hideSpam} onChange={(v) => setHideSpam(!v)} count={spamTotal} what="linking sites" className="shrink-0" />
             )}
             <Button type="button" variant="ghost" size="sm" onClick={() => setReload((n) => n + 1)}>
               Refresh
@@ -950,56 +899,6 @@ export function Compare({ projectId }: { projectId: string }) {
           </>
         )}
       </Section>
-
-      {injected.length > 0 && (
-        <Section title="Spam pointed at this site">
-          <Note
-            tone="warning"
-            actions={
-              <>
-                <ConfirmCost label={`Mark all ${fmtInt(injected.length)} as spam`} variant="destructive" size="sm" busy={marking} onConfirm={() => markInjected()} />
-                <Button type="button" variant="ghost" size="sm" onClick={() => setShowInjected((v) => !v)}>
-                  {showInjected ? "Hide the list" : "Show them"}
-                </Button>
-              </>
-            }
-          >
-            <p>
-              <strong>
-                {fmtInt(injected.length)} site{injected.length === 1 ? "" : "s"} send {fmtInt(injectedLinks)} links to pages this site doesn't have
-              </strong>{" "}
-              (made-up addresses like <span className="font-mono">{injected[0].examples[0]}</span>, often with random anchors). Search Console has never shown those pages: it's spam pointed at the site (negative SEO, or what an old hack left).{" "}
-              {hideSpam ? "They are left out of your row above." : "Tick Hide spam to leave them out of your row."}
-            </p>
-            <p className="mt-1 text-xs">The mark applies to every client and competitor: their links move to the Spam tab everywhere, and each one can be taken back there.</p>
-          </Note>
-          {showInjected &&
-            (wide ? (
-              <TableFrame rows={injected.length} density="compact">
-                <DataTable<InjectedDomain>
-                  data={injected}
-                  columns={injectedColumns}
-                  getRowId={(d) => d.domain}
-                  searchText={(d) => `${d.domain} ${d.examples[0] ?? ""}`}
-                  searchPlaceholder="Search sites…"
-                  exportName="ranklens-made-up-page-links"
-                  density="compact"
-                />
-              </TableFrame>
-            ) : (
-              <PhoneCards
-                rows={injected}
-                getId={(d) => d.domain}
-                title={(d) => <span className="block truncate font-medium">{d.domain}</span>}
-                stats={(d) => [
-                  { label: "Links", value: <span className="tabular-nums">{fmtInt(d.links)}</span> },
-                  { label: "Made-up pages", value: <span className="tabular-nums">{fmtInt(d.missingPages)}</span> },
-                  { label: "For example", value: <span className="block truncate font-mono text-xs" title={d.examples[0]}>{d.examples[0] ?? "—"}</span> },
-                ]}
-              />
-            ))}
-        </Section>
-      )}
 
       <Section title="Get competitor links" description="Pull a competitor's links from an API now, or have them pulled again every month.">
         <Card className="space-y-4 p-4">

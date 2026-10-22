@@ -333,6 +333,8 @@ export interface LinkEntity {
    * Present so the filter registry can read it like any other field.
    */
   verdict?: string;
+  /** Why this link's site is spam (quarantine.ts), merged at READ time like `verdict`. Never stored. */
+  spamReason?: "override" | "verdict" | "ahrefs";
   // classification:
   bucket: LinkBucket;
   confidence: Confidence;
@@ -381,6 +383,8 @@ export interface DomainEntity {
   computedAt: number;
   /** Operator's own verdict, merged at READ time from linkVerdict. Never stored here. */
   verdict?: string;
+  /** Why this site is spam (quarantine.ts), merged at READ time. Never stored. */
+  spamReason?: "override" | "verdict" | "ahrefs";
   /**
    * How many of this domain's links Ahrefs flagged "Is spam", merged at READ
    * time from the LinkEntity rows. Never stored: reconcile owns those rows.

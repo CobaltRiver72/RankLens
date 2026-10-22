@@ -28,7 +28,7 @@ import {
   bulkSetKind,
 } from "@/lib/backlinks/actions";
 import { BUCKET_LABEL } from "@/lib/backlinks/copy";
-import { downloadDisavow, planDisavow, renderDisavow } from "@/lib/backlinks/disavow";
+import { placeFor } from "@/lib/backlinks/nav";
 import { safeHref } from "@/lib/safeHref";
 import { useAppState } from "@/store/appState";
 import { EmptyState } from "@/components/EmptyState";
@@ -52,7 +52,7 @@ import { db } from "@/lib/db";
 // --- Local copy (promote into copy.ts when the queue wording is finalized) ---
 
 const QUEUE_COPY = {
-  empty: "Star a link in All links to add it here.",
+  empty: "Star a link in Links to add it here.",
   setStatus: "Set status…",
   selectAll: "Select all",
 } as const;
@@ -77,16 +77,6 @@ interface QueueItem {
 }
 
 const NO_ACTIONS: LinkAction[] = [];
-
-function slugify(s: string): string {
-  return s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "project";
-}
-
-/** "a, b, c and 4 more" — a refusal list that fits a sentence. */
-function listSome(items: string[], max = 3): string {
-  const shown = items.slice(0, max).join(", ");
-  return items.length > max ? `${shown} and ${items.length - max} more` : shown;
-}
 
 // --- Cells -------------------------------------------------------------------
 
@@ -272,7 +262,7 @@ function RemoveCell({ action }: { action: LinkAction }) {
 // --- The queue view ----------------------------------------------------------
 
 export function ActionQueue({ projectId: projectIdProp }: { projectId?: string }) {
-  const { projectId: fallback, filters, setFilter } = useAppState();
+  const { projectId: fallback, setScreenTab } = useAppState();
   const projectId = projectIdProp ?? fallback;
   const wide = useMediaQuery(TABLE_MEDIA);
 
@@ -283,10 +273,6 @@ export function ActionQueue({ projectId: projectIdProp }: { projectId?: string }
   );
   const actions = actionsLive ?? NO_ACTIONS;
   const entities = useLinkEntities(projectId);
-  const project = useLiveQuery(
-    () => (projectId ? db.project.get(projectId) : undefined),
-    [projectId],
-  );
 
   const [filter, setStatusFilter] = React.useState<StatusFilter>("all");
   const [selected, setSelected] = React.useState<Set<string>>(new Set());
@@ -358,43 +344,6 @@ export function ActionQueue({ projectId: projectIdProp }: { projectId?: string }
     () => queuedActions.filter((a) => a.kind === "disavow-review"),
     [queuedActions],
   );
-
-  /**
-   * The client's own sites, which are never disavowed: the GSC property, the
-   * client domain, and every host its backlinks point AT (by definition of what
-   * was imported, those are the client's pages — see linkFlow.ts).
-   */
-  const ownDomains = React.useMemo(() => {
-    const s = new Set<string>();
-    for (const v of [project?.gscProperty, project?.client]) if (v) s.add(v);
-    for (const e of entities) if (e.targetUrlKey) s.add(e.targetUrlKey.split("/")[0]);
-    return [...s];
-  }, [project?.gscProperty, project?.client, entities]);
-
-  // ONLY explicit disavow-review actions. The old fallback ("everything queued")
-  // produced a disavow.txt of force-index links — the links the user WANTS Google
-  // to count — one upload away from disavowing their own profile. Planned here,
-  // not at click time, so the note can say what is being held back.
-  const disavowPlan = React.useMemo(() => {
-    const domains: string[] = [];
-    const urls: string[] = [];
-    for (const a of disavowActions) {
-      if (a.subjectKind === "domain") domains.push(a.subjectKey);
-      // The live entity's URL, else the one stored at queue time. A bare key is
-      // passed through only so the plan can list it as not exportable.
-      else urls.push(entityByKey.get(a.subjectKey)?.displayUrl ?? a.subjectUrl ?? a.subjectKey);
-    }
-    return planDisavow({ domains, urls, ownDomains });
-  }, [disavowActions, entityByKey, ownDomains]);
-  const disavowLines = disavowPlan.domains.length + disavowPlan.urls.length;
-  const refusedOwn = disavowPlan.refused.filter((r) => r.reason === "own-domain").map((r) => r.entry);
-  const refusedInvalid = disavowPlan.refused.filter((r) => r.reason === "invalid").map((r) => r.entry);
-
-  function exportDisavow() {
-    if (disavowLines === 0) return;
-    const name = project?.name ?? "project";
-    downloadDisavow(renderDisavow(disavowPlan, name), slugify(name));
-  }
 
   const columns = React.useMemo<ColumnDef<QueueItem, unknown>[]>(
     () => [
@@ -503,8 +452,8 @@ export function ActionQueue({ projectId: projectIdProp }: { projectId?: string }
         title="Nothing queued yet"
         description={QUEUE_COPY.empty}
         action={
-          <Button variant="outline" onClick={() => setFilter("backlinks", { ...((filters.backlinks as object | undefined) ?? {}), tab: "all" })}>
-            Go to All links
+          <Button variant="outline" onClick={() => setScreenTab(placeFor("yours", "links", { show: "links" }))}>
+            Go to Links
           </Button>
         }
       />
@@ -526,35 +475,19 @@ export function ActionQueue({ projectId: projectIdProp }: { projectId?: string }
 
   return (
     <div className="space-y-3">
-      {/* Disavow: only links marked "Disavow review" go into disavow.txt, and exporting asks first. */}
+      {/* The disavow.txt export moved to Your links → Spam: this only says where it is. */}
       {disavowActions.length > 0 && (
-        <Note tone="warning">
-          <div className="space-y-1">
-            <p>
-              {fmtInt(disavowActions.length)} link{disavowActions.length === 1 ? " is" : "s are"} marked for disavow review. Exporting writes {fmtInt(disavowLines)} line
-              {disavowLines === 1 ? "" : "s"} for Google's disavow file. Disavowing tells Google to ignore a link; it can hurt rankings and is hard to undo, so only
-              disavow links you are sure are harmful.
-            </p>
-            {refusedOwn.length > 0 && <p>Left out because they are on this client's own sites: {listSome(refusedOwn)}</p>}
-            {refusedInvalid.length > 0 && <p>Left out because Google needs a full URL, one per line: {listSome(refusedInvalid)}</p>}
-          </div>
+        <Note
+          tone="warning"
+          actions={
+            <Button variant="outline" size="sm" onClick={() => setScreenTab(placeFor("yours", "spam"))}>
+              <ShieldAlert aria-hidden /> Open Spam
+            </Button>
+          }
+        >
+          {fmtInt(disavowActions.length)} link{disavowActions.length === 1 ? " is" : "s are"} marked for disavow review. Export disavow.txt is on Your links → Spam.
         </Note>
       )}
-      <Toolbar
-        left={
-          disavowActions.length === 0 ? <span className="text-xs text-muted-foreground">Mark links for disavow first; only marked links are exported.</span> : undefined
-        }
-        right={
-          <ConfirmCost
-            label="Export disavow.txt"
-            variant="destructive"
-            icon={<ShieldAlert aria-hidden />}
-            disabled={disavowLines === 0}
-            title={disavowLines === 0 ? "Mark links as Disavow review first: only those are exported" : "Download a Google disavow.txt of the links marked for disavow review"}
-            onConfirm={exportDisavow}
-          />
-        }
-      />
 
       {/* Select, and what to do with the selection: one bar of one height. */}
       <div className="flex min-h-9 flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-3 py-1">
