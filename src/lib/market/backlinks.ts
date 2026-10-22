@@ -74,7 +74,21 @@ export interface CompetitorDomain {
   /** 0–100 from the export / API (Ahrefs "Is spam" = 100, DataForSEO's spam score). */
   spam?: number | null;
   firstSeen: string | null;
-  competitors: { domain: string; links: number; dofollow: number; anchors: { anchor: string; links: number }[]; targets: string[] }[];
+  competitors: {
+    domain: string;
+    links: number;
+    dofollow: number;
+    anchors: { anchor: string; links: number }[];
+    targets: string[];
+    /** Where on this competitor's site the linking site points: up to 5 pages, most links first, each with its top anchors. */
+    pages?: { url: string; links: number; anchors: { anchor: string; links: number }[] }[];
+    /** How many different pages (more than `pages` lists). */
+    pageCount?: number;
+    /** False when the links carry no target page: a referring-domains report, or a backlinks file without the column. */
+    pagesKnown?: boolean;
+    /** Only a referring-domains report is stored for this competitor: no target pages exist. */
+    refdomainsOnly?: boolean;
+  }[];
 }
 export interface CompetitorLink {
   sourceDomain: string;

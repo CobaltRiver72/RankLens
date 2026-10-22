@@ -23,6 +23,7 @@ import { competitorClassifier } from "@/lib/market/competitorAnchors";
 import { useCompetitorSpam } from "@/lib/market/useCompetitorSpam";
 import { measureBacklinkSite, type BgSite } from "@/lib/market/backlinkGap";
 import { lenientUrlKey } from "@/lib/backlinks/urlKey";
+import { buildClientIndex, gapRowPages, homeUrlOf, matchWhy, type GapRowPages, type PageMatch } from "@/lib/backlinks/matchPage";
 import type { PageKind } from "@/lib/schema/pageKinds";
 import { competitorDomains, competitorLinks, competitorSummaries, linkGap, pullEstimate, pullNow, pullSources, type CompetitorDomain, type CompetitorSummary, type PullEstimate, type PullSource } from "@/lib/market/backlinks";
 import { addLinkPlanItem } from "@/lib/linkplan/store";
@@ -45,6 +46,7 @@ import { CheckRow, Field, Select } from "@/components/ui/field";
 import { Note } from "@/components/ui/note";
 import { PhoneCards } from "@/components/ui/phone-cards";
 import { Section } from "@/components/ui/section";
+import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { TableFrame } from "@/components/ui/table-frame";
 import { COL_W, TABLE_MEDIA } from "@/lib/ui/sizes";
 import { fmtMoney } from "@/lib/ui/format";
@@ -317,11 +319,103 @@ function AutoPulls({ project }: { project: Project }) {
   );
 }
 
-/** The client's home page as a URL: the site field is sometimes saved without https:// ("acme.com"). */
-function homePage(client: string | undefined, own: string | undefined): string {
-  const raw = (client || own || "").trim();
-  if (!raw) return "";
-  return /^https?:\/\//i.test(raw) ? raw : `https://${raw.replace(/^\/+/, "")}${raw.includes("/") ? "" : "/"}`;
+/** Gap rows shown (the page and its competitor pages are matched for these only). */
+const GAP_SHOWN = 300;
+
+/** "page not known" and why, from the gap row's note: "page not known (a referring-domains report)". */
+const unknownWhy = (why: string) => /\((.*)\)/.exec(why)?.[1] ?? why;
+const linksWord = (n: number) => `${fmtInt(n)} link${n === 1 ? "" : "s"}`;
+
+/** The page(s) on the competitors' sites a gap row's site links to: the best one, "+N more", and under it the anchor and the link count. */
+function WhereCell({ pages }: { pages: GapRowPages }) {
+  const first = pages.pages[0];
+  if (!first) {
+    const u = pages.unknown[0];
+    return (
+      <div className="min-w-0" title={u?.why}>
+        <div className="truncate text-muted-foreground">Page not known</div>
+        <div className="truncate text-[11px] text-muted-foreground">{u ? unknownWhy(u.why) : "—"}</div>
+      </div>
+    );
+  }
+  const more = pages.pages.length - 1 + pages.more;
+  const anchor = first.anchors[0];
+  return (
+    <div className="min-w-0" title={pages.pages.map((p) => `${p.shown} (${linksWord(p.links)}${p.anchors[0] ? `, “${p.anchors[0]}”` : ""})`).join("\n")}>
+      <div className="flex min-w-0 items-baseline gap-1.5">
+        <span className="truncate font-medium">{first.shown}</span>
+        {more > 0 && <span className="shrink-0 text-[11px] text-muted-foreground">+{fmtInt(more)} more</span>}
+      </div>
+      <div className="truncate text-[11px] text-muted-foreground">
+        {anchor ? `“${anchor}” · ` : ""}
+        {linksWord(first.links)}
+      </div>
+    </div>
+  );
+}
+
+/** The client's page that matches: its path, and under it what matched (or why it is the home page). */
+function YourPageCell({ match }: { match: PageMatch }) {
+  const under = match.home ? matchWhy(match) : [match.city, match.service].filter(Boolean).join(" · ");
+  return (
+    <div className="min-w-0" title={match.reason}>
+      {match.home ? <div className="truncate text-muted-foreground">home (no matching page)</div> : <div className="truncate font-medium">{match.path}</div>}
+      <div className="truncate text-[11px] text-muted-foreground">{under}</div>
+    </div>
+  );
+}
+
+/** Every competitor page one site links to, each with the page of yours it would be matched to. */
+function GapPagesSheet({ d, pages, spam, actions, onClose }: { d: CompetitorDomain; pages: GapRowPages; spam?: string; actions: React.ReactNode; onClose: () => void }) {
+  return (
+    <Sheet open onOpenChange={(o) => !o && onClose()}>
+      <SheetContent width="max-w-lg">
+        <div className="border-b px-4 py-4 pr-12">
+          <h3 className="truncate text-base font-semibold" title={d.domain}>
+            {d.domain}
+          </h3>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            Links to {d.competitors.map((c) => c.domain).join(", ")}. Each page they link to, and the page of yours it would match.
+          </p>
+          {spam && (
+            <div className="mt-2">
+              <Chip variant="bad">{spam}</Chip>
+            </div>
+          )}
+          <div className="mt-3 flex flex-wrap items-center gap-2">{actions}</div>
+        </div>
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+          {pages.pages.map((p) => (
+            <div key={`${p.competitor}|${p.url}`} className="space-y-1 border-b pb-3 last:border-b-0">
+              <a href={p.url} target="_blank" rel="noreferrer" className="block truncate text-sm font-medium text-primary hover:underline" title={p.url}>
+                {p.shown}
+              </a>
+              <div className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                {linksWord(p.links)}
+                {p.anchors.length > 0 ? ` · anchors: ${p.anchors.map((a) => `“${a}”`).join(", ")}` : ""}
+              </div>
+              <div className="text-sm [overflow-wrap:anywhere]">
+                <span className="text-muted-foreground">Your page: </span>
+                {p.match.home ? <span className="text-muted-foreground">home (no matching page)</span> : <span className="font-medium">{p.match.path}</span>}
+              </div>
+              <div className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{matchWhy(p.match)}</div>
+            </div>
+          ))}
+          {pages.more > 0 && <p className="text-xs text-muted-foreground">+{fmtInt(pages.more)} more page{pages.more === 1 ? "" : "s"} not listed here; the strongest are shown.</p>}
+          {pages.unknown.map((u) => (
+            <p key={u.competitor} className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
+              <span className="font-medium text-foreground">{u.competitor}:</span> {u.why}
+            </p>
+          ))}
+          {pages.pages.length > 0 && (
+            <p className="text-xs text-muted-foreground">
+              Plan a link aims at {pages.plan.match.home ? "your home page" : pages.plan.match.path}; change the page in Link Plan. The competitor's anchor is saved in the item's notes as a model, not as the anchor.
+            </p>
+          )}
+        </div>
+      </SheetContent>
+    </Sheet>
+  );
 }
 
 export function Compare({ projectId }: { projectId: string }) {
@@ -343,6 +437,8 @@ export function Compare({ projectId }: { projectId: string }) {
   // ever shown, plus its service pages and crawled site pages, is a page it has.
   const servicePages = useLiveQuery(() => db.servicePage.where("projectId").equals(projectId).toArray(), [projectId]);
   const sitePages = useLiveQuery(() => db.sitePage.where("projectId").equals(projectId).toArray(), [projectId]);
+  const trackedKeywords = useLiveQuery(() => db.trackedKeyword.where("projectId").equals(projectId).toArray(), [projectId]);
+  const [openGap, setOpenGap] = React.useState<string | null>(null);
   const [gscPages, setGscPages] = React.useState<string[] | null>(null);
   const [marking, setMarking] = React.useState(false);
   const [showInjected, setShowInjected] = React.useState(false);
@@ -503,14 +599,26 @@ export function Compare({ projectId }: { projectId: string }) {
   const spamTotal = domains ? domains.filter((d) => spamOf.has(d.domain)).length : 0;
   const spamInGap = fullGap ? fullGap.filter((d) => spamOf.has(d.domain)).length : 0;
 
+  // The client's own pages, indexed once: each gap row's competitor pages are matched to one of them (lib/backlinks/matchPage.ts).
+  const pageIndex = React.useMemo(
+    () => buildClientIndex({ home: project ? homeUrlOf(project.client, own) : "", sitePages: sitePages ?? [], services: servicePages ?? [], keywords: trackedKeywords ?? [] }),
+    [project, own, sitePages, servicePages, trackedKeywords],
+  );
+  const gapPages = React.useMemo(() => new Map((gap ?? []).slice(0, GAP_SHOWN).map((d) => [d.domain, gapRowPages(d.competitors, pageIndex)] as const)), [gap, pageIndex]);
+  const pagesOf = (d: CompetitorDomain): GapRowPages => gapPages.get(d.domain) ?? gapRowPages(d.competitors, pageIndex);
+
   async function plan(d: CompetitorDomain) {
     if (!project) return;
     setPlanning(d.domain);
     setProblem(null);
     try {
       const month = new Date().toISOString().slice(0, 7);
+      // Aimed at the client's page that matches the competitor page they link to, the home page when none does (the owner can change it in Link Plan).
+      const { plan: aim } = pagesOf(d);
+      const anchor = aim.from?.anchors[0];
+      const notes = aim.from ? `From Compare's link gap. ${aim.from.competitor} has this link on ${aim.from.shown}${anchor ? `, anchor "${anchor}" (a model to write from, not to copy)` : ""}. Aimed at ${aim.match.home ? "your home page: no matching page" : aim.match.path}: ${aim.match.reason}.` : "From Compare's link gap. The page they link to on the competitor's site is not known, so it is aimed at your home page.";
       // Keyed by month and site: a second click (or a visit later this month) finds the planned link instead of adding another.
-      await addLinkPlanItem({ projectId, month, targetPage: homePage(project.client, own), anchorType: "branded", vendorDomain: d.domain, dedupeKey: `compare:${month}:${d.domain}` });
+      await addLinkPlanItem({ projectId, month, targetPage: aim.match.url || homeUrlOf(project.client, own), anchorType: "branded", vendorDomain: d.domain, notes, dedupeKey: `compare:${month}:${d.domain}` });
       if (alive.current) setPlanned((p) => new Set(p).add(d.domain));
     } catch {
       if (alive.current) setProblem(`Couldn't add ${d.domain} to the Link Plan. Try again.`);
@@ -593,11 +701,15 @@ export function Compare({ projectId }: { projectId: string }) {
         Mark as spam
       </Button>
     );
+  const planTitle = (d: CompetitorDomain) => {
+    const { match } = pagesOf(d).plan;
+    return `Adds a planned link from this site to ${match.home ? "your home page (no page of yours matches)" : `${match.path} (${match.reason})`}, branded anchor, this month. Change the page in Link Plan.`;
+  };
   const planButton = (d: CompetitorDomain) =>
     planned.has(d.domain) ? (
       <Chip variant="good">In Link Plan</Chip>
     ) : (
-      <Button size="xs" variant="outline" disabled={planning === d.domain} onClick={() => void plan(d)} aria-label={`Plan a link from ${d.domain}`} title="Adds a planned link from this site to your home page, branded anchor, this month. Edit it in Link Plan.">
+      <Button size="xs" variant="outline" disabled={planning === d.domain} onClick={() => void plan(d)} aria-label={`Plan a link from ${d.domain}`} title={planTitle(d)}>
         {planning === d.domain && <Loader2 className="animate-spin" />}
         Plan a link
       </Button>
@@ -614,11 +726,27 @@ export function Compare({ projectId }: { projectId: string }) {
       header: "Site",
       accessorFn: (d) => d.domain,
       size: COL_W.text,
-      cell: ({ row }) => (
-        <span className="block truncate font-medium" title={row.original.domain}>
-          {row.original.domain}
-        </span>
-      ),
+      cell: ({ row }) => {
+        const names = row.original.competitors.map((c) => c.domain).join(", ");
+        return (
+          <div className="min-w-0">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span className="truncate font-medium" title={row.original.domain}>
+                {row.original.domain}
+              </span>
+              {spamOf.has(row.original.domain) && (
+                <Chip variant="bad" title={spamWhy(row.original)}>
+                  spam
+                </Chip>
+              )}
+            </div>
+            <div className="truncate text-[11px] text-muted-foreground" title={`${ratingTitle(row.original) ?? (row.original.dr != null ? `Domain rating ${row.original.dr}. ` : "")}Links to ${names}`}>
+              {row.original.dr != null ? `DR ${row.original.dr} · ` : row.original.rank ? `rank ${Math.round(row.original.rank)} · ` : ""}
+              {names}
+            </div>
+          </div>
+        );
+      },
       meta: { label: "Site" } satisfies ColumnMetaRL,
     },
     {
@@ -631,22 +759,38 @@ export function Compare({ projectId }: { projectId: string }) {
           {ratingOf(row.original)}
         </span>
       ),
-      meta: { label: "Domain rating", align: "right", exportValue: (d: CompetitorDomain) => d.dr ?? "" } satisfies ColumnMetaRL,
+      // Shown on the Site column's second line (the table is as wide as the page allows); this column sorts and exports it.
+      meta: { label: "Domain rating", align: "right", defaultHidden: true, exportValue: (d: CompetitorDomain) => d.dr ?? "" } satisfies ColumnMetaRL,
+    },
+    {
+      id: "where",
+      header: "Where they link",
+      accessorFn: (d) => pagesOf(d).pages[0]?.shown ?? "",
+      size: COL_W.text,
+      cell: ({ row }) => <WhereCell pages={pagesOf(row.original)} />,
+      meta: {
+        label: "Where they link",
+        exportValue: (d: CompetitorDomain) => {
+          const p = pagesOf(d);
+          return [...p.pages.map((x) => `${x.shown} (${linksWord(x.links)}${x.anchors[0] ? `, "${x.anchors[0]}"` : ""})`), ...p.unknown.map((u) => `${u.competitor}: ${u.why}`), ...(p.more ? [`+${p.more} more`] : [])].join(" | ");
+        },
+      } satisfies ColumnMetaRL,
+    },
+    {
+      id: "yourPage",
+      header: "Your page",
+      accessorFn: (d) => pagesOf(d).plan.match.path,
+      size: COL_W.text,
+      cell: ({ row }) => <YourPageCell match={pagesOf(row.original).plan.match} />,
+      meta: { label: "Your page", exportValue: (d: CompetitorDomain) => { const m = pagesOf(d).plan.match; return m.home ? "home (no matching page)" : m.url; } } satisfies ColumnMetaRL,
     },
     {
       id: "linksTo",
       header: "Links to",
       accessorFn: (d) => d.competitors.map((c) => c.domain).join(", "),
       size: COL_W.text,
-      cell: ({ row }) => {
-        const names = row.original.competitors.map((c) => c.domain).join(", ");
-        return (
-          <span className="block truncate" title={names}>
-            {names}
-          </span>
-        );
-      },
-      meta: { label: "Links to" } satisfies ColumnMetaRL,
+      cell: ({ row }) => <span className="block truncate">{row.original.competitors.map((c) => c.domain).join(", ")}</span>,
+      meta: { label: "Links to", defaultHidden: true, exportAlways: true } satisfies ColumnMetaRL,
     },
     {
       id: "anchors",
@@ -658,22 +802,15 @@ export function Compare({ projectId }: { projectId: string }) {
           {anchorsOf(row.original).slice(0, 3).join(" · ") || "—"}
         </span>
       ),
-      meta: { label: "Anchors used" } satisfies ColumnMetaRL,
+      meta: { label: "Anchors used", defaultHidden: true, exportAlways: true } satisfies ColumnMetaRL,
     },
     {
       id: "spam",
       header: "Spam",
       accessorFn: (d) => (spamOf.has(d.domain) ? 1 : 0),
       size: COL_W.status,
-      cell: ({ row }) =>
-        spamOf.has(row.original.domain) ? (
-          <Chip variant="bad" title={spamWhy(row.original)}>
-            {spamWhy(row.original)}
-          </Chip>
-        ) : (
-          <span className="text-muted-foreground">—</span>
-        ),
-      meta: { label: "Spam", exportValue: (d: CompetitorDomain) => (spamOf.has(d.domain) ? spamWhy(d) : "") } satisfies ColumnMetaRL,
+      cell: ({ row }) => (spamOf.has(row.original.domain) ? <span className="block truncate text-bad">{spamWhy(row.original)}</span> : <span className="text-muted-foreground">—</span>),
+      meta: { label: "Spam", defaultHidden: true, exportAlways: true, exportValue: (d: CompetitorDomain) => (spamOf.has(d.domain) ? spamWhy(d) : "") } satisfies ColumnMetaRL,
     },
     {
       id: "actions",
@@ -681,7 +818,8 @@ export function Compare({ projectId }: { projectId: string }) {
       size: COL_W.text,
       enableSorting: false,
       cell: ({ row }) => (
-        <div className="flex items-center justify-end gap-1">
+        // The row opens the sheet; the buttons inside it are their own clicks.
+        <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
           {spamToggle(row.original)}
           {planButton(row.original)}
         </div>
@@ -690,7 +828,7 @@ export function Compare({ projectId }: { projectId: string }) {
     },
   ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [spamOf, planned, planning, project, own, projectId],
+    [spamOf, planned, planning, project, own, projectId, gapPages, pageIndex],
   );
 
   const injectedColumns = React.useMemo<ColumnDef<InjectedDomain, unknown>[]>(
@@ -733,7 +871,7 @@ export function Compare({ projectId }: { projectId: string }) {
     );
   }
 
-  const gapShown = gap ? gap.slice(0, 300) : [];
+  const gapShown = gap ? gap.slice(0, GAP_SHOWN) : [];
 
   return (
     <div className="space-y-6">
@@ -900,17 +1038,21 @@ export function Compare({ projectId }: { projectId: string }) {
               {min > 1 ? ` No site links to ${min} competitors and not to you: choose “1 competitor” above to see sites that link to any one of them.` : ""}
             </p>
           ) : wide ? (
-            <TableFrame rows={gapShown.length} density="standard">
-              <DataTable<CompetitorDomain>
-                data={gapShown}
-                columns={gapColumns}
-                getRowId={(d) => d.domain}
-                searchText={(d) => `${d.domain} ${d.competitors.map((c) => c.domain).join(" ")}`}
-                searchPlaceholder="Search sites…"
-                exportName="ranklens-link-gap"
-                density="standard"
-              />
-            </TableFrame>
+            <>
+              <TableFrame rows={gapShown.length} density="twoLine">
+                <DataTable<CompetitorDomain>
+                  data={gapShown}
+                  columns={gapColumns}
+                  getRowId={(d) => d.domain}
+                  searchText={(d) => `${d.domain} ${d.competitors.map((c) => c.domain).join(" ")} ${pagesOf(d).pages.map((p) => `${p.shown} ${p.anchors.join(" ")} ${p.match.path}`).join(" ")}`}
+                  searchPlaceholder="Search sites, pages…"
+                  exportName="ranklens-link-gap"
+                  density="twoLine"
+                  onRowClick={(d) => setOpenGap(d.domain)}
+                />
+              </TableFrame>
+              <p className="text-xs text-muted-foreground">Click a row to see every page the site links to and the page of yours each one matches.</p>
+            </>
           ) : (
             <PhoneCards
               rows={gapShown}
@@ -919,14 +1061,34 @@ export function Compare({ projectId }: { projectId: string }) {
               stats={(d) => [
                 { label: "Domain rating", value: <span title={ratingTitle(d)}>{ratingOf(d)}</span> },
                 { label: "Links to", value: <span className="block truncate" title={d.competitors.map((c) => c.domain).join(", ")}>{d.competitors.map((c) => c.domain).join(", ")}</span> },
-                { label: "Anchors used", value: <span className="block truncate" title={anchorsOf(d).join(" · ")}>{anchorsOf(d).slice(0, 3).join(" · ") || "—"}</span> },
+                { label: "Where they link", value: <WhereCell pages={pagesOf(d)} /> },
+                { label: "Your page", value: <YourPageCell match={pagesOf(d).plan.match} /> },
                 { label: "Spam", value: spamOf.has(d.domain) ? <Chip variant="bad" title={spamWhy(d)}>{spamWhy(d)}</Chip> : "—" },
                 { label: "Mark", value: spamToggle(d) },
                 { label: "Link Plan", value: planButton(d) },
               ]}
+              onOpen={(d) => setOpenGap(d.domain)}
+              openLabel="See every page"
             />
           )}
-          {gap && gap.length > 300 && <p className="text-xs text-muted-foreground">Showing 300 of {fmtInt(gap.length)}. Raise the bar to see the strongest.</p>}
+          {gap && gap.length > GAP_SHOWN && <p className="text-xs text-muted-foreground">Showing {fmtInt(GAP_SHOWN)} of {fmtInt(gap.length)}. Raise the bar to see the strongest.</p>}
+          {(() => {
+            const d = openGap ? gapShown.find((x) => x.domain === openGap) : undefined;
+            return d ? (
+              <GapPagesSheet
+                d={d}
+                pages={pagesOf(d)}
+                spam={spamOf.has(d.domain) ? spamWhy(d) : undefined}
+                actions={
+                  <>
+                    {planButton(d)}
+                    {spamToggle(d)}
+                  </>
+                }
+                onClose={() => setOpenGap(null)}
+              />
+            ) : null;
+          })()}
         </Section>
       )}
     </div>

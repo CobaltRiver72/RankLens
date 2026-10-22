@@ -282,6 +282,15 @@ async function main() {
   assert.deepEqual(gap.gap.map((g) => g.domain), ["news.invalid"], "links to both competitors, not to the client");
   assert.deepEqual(gap.gap[0].linksTo.map((c) => c.domain).sort(), ["other.invalid", "rival.invalid"]);
   assert.equal((await call("link_gap", { project: P.id, min: 1 })).total, 4);
+  // Where on each competitor's site the gap site links, and the client's page that matches (additive fields, 2026-10-21).
+  const g0 = gap.gap[0];
+  assert.deepEqual(g0.competitorPages.map((x) => [x.competitor, x.url, x.path, x.links]), [["rival.invalid", "https://rival.invalid/ceramic/", "/ceramic/", 2]]);
+  assert.deepEqual(g0.competitorPages[0].anchors.sort(), ["Rival Detailing", "ceramic coating naples"]);
+  assert.equal(g0.competitorPages[0].clientMatch.home, true, "this client has no page for it: the home page, marked");
+  assert.deepEqual(g0.competitorPagesUnknown.map((u) => u.competitor), ["other.invalid"], "a referring-domains report has no target page: said, never guessed");
+  assert.match(g0.competitorPagesUnknown[0].why, /referring-domains report/);
+  assert.equal(g0.clientMatch.home, true);
+  assert.ok(g0.linksTo.every((c) => !("pages" in c)), "linksTo keeps its shape: the pages are in competitorPages");
   const ac = await call("anchor_compare", { project: P.id });
   const mix = ac.competitors.find((c) => c.competitor === "rival.invalid").mixPct;
   assert.equal(mix.branded, 25, "their own name is branded for them");

@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { pageJoinKey } from "@/lib/ga4/pageKey";
+import { SAME_PAGE_TIP, pageNumberOwners, sameAsOf, samePageText } from "@/lib/ga4/pageOwner";
 import { ga4Screens } from "@/views/ga4/api";
 import { connectedOnly, useGa4Read } from "@/views/ga4/useGa4Read";
 import { useGa4Period } from "@/views/ga4/usePeriod";
@@ -38,6 +39,8 @@ export function TargetPagePicker({ projectId, value, onChange, autoFocus }: { pr
     return t ? open.pages.filter((p) => p.path.toLowerCase().includes(t) || (p.note ?? "").toLowerCase().includes(t)) : open.pages;
   }, [open, q]);
   const shown = all || q.trim() ? pages : pages.slice(0, SHOWN);
+  // Analytics counts a page once: when two entries are the same page (a different spelling), one carries the leads.
+  const owners = React.useMemo(() => pageNumberOwners((open?.pages ?? []).map((p) => ({ url: p.url }))), [open]);
   const picked = value ? pageKey(value) : "";
   const loading = sitePages === undefined || services === undefined || keywords === undefined;
 
@@ -78,7 +81,14 @@ export function TargetPagePicker({ projectId, value, onChange, autoFocus }: { pr
                     {p.path}
                   </span>
                   {p.note && <span className="min-w-0 max-w-[50%] truncate text-xs text-muted-foreground">{p.note}</span>}
-                  {leadsByKey && <LeadsHint row={leadsByKey.get(pageJoinKey(p.url))} />}
+                  {leadsByKey &&
+                    (sameAsOf(owners, p.url) ? (
+                      <span className="shrink-0 text-xs text-muted-foreground" title={SAME_PAGE_TIP}>
+                        {samePageText(sameAsOf(owners, p.url)!)}
+                      </span>
+                    ) : (
+                      <LeadsHint row={leadsByKey.get(pageJoinKey(p.url))} />
+                    ))}
                   {p.guessed && <span className="shrink-0 text-xs text-muted-foreground">kind guessed</span>}
                 </button>
               </li>

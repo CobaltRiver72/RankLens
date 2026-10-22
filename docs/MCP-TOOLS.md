@@ -2511,7 +2511,7 @@ Read-only. Per competitor of a client (from imported Ahrefs / Semrush / Mangools
 
 ### `link_gap`
 
-Read-only. Sites that link to at least `min` (default 2) of a client's competitors and NOT to the client — the outreach and paid-PR shortlist. Most competitors first, then DR. Each with which competitors it links to, how many links, the anchors used and the pages it links to. The client's referring domains are its reconciled backlinks (spam-quarantined ones count as linking, so they are not suggested). To act on one: create_link_plan_item with the site as the vendor.
+Read-only. Sites that link to at least `min` (default 2) of a client's competitors and NOT to the client — the outreach and paid-PR shortlist. Most competitors first, then DR. Each with which competitors it links to, how many links, the anchors used and the pages it links to. Per site: `competitorPages` (each page of a competitor's site it links to, with its links and anchors and `clientMatch`: the client's own page that matches it by service and city, or the home page with home: true when none does), `competitorPagesUnknown` (a competitor whose links are a referring-domains report: no page is known, none is guessed) and `clientMatch` (the page a Plan a link aims at). The client's referring domains are its reconciled backlinks (spam-quarantined ones count as linking, so they are not suggested). To act on one: create_link_plan_item with the site as the vendor.
 
 | Field | Type | Required | Description |
 |---|---|---|---|

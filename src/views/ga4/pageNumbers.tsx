@@ -7,6 +7,7 @@ import type { ColumnDef } from "@tanstack/react-table";
 import type { ReactNode } from "react";
 import { ga4, type Ga4ApproxDay, type Ga4PageRow, type Ga4Range } from "@/lib/ga4/client";
 import { pageJoinKey } from "@/lib/ga4/pageKey";
+import { SAME_PAGE_TIP, pageNumberOwners, sameAsOf, samePageText, type OwnerRow } from "@/lib/ga4/pageOwner";
 import type { ColumnMetaRL } from "@/components/DataTable";
 import { COL_W } from "@/lib/ui/sizes";
 import { GA4_WORDS, approxTip, fmtCount, fmtRate } from "./bits";
@@ -20,6 +21,13 @@ export interface PageNumbers {
   range: Ga4Range | null;
   approx: readonly Ga4ApproxDay[];
   error: string | null;
+  /** Join key → the row URL that carries the numbers when several rows share one page (pageOwner.ts). Absent: every row counts. */
+  owners?: ReadonlyMap<string, string>;
+}
+
+/** The same numbers with each shared page's numbers on one row only: the rows are the screen's pages as listed. */
+export function withPageOwners(n: PageNumbers, rows: Iterable<OwnerRow>): PageNumbers {
+  return n.ready ? { ...n, owners: pageNumberOwners(rows) } : n;
 }
 
 const NONE: PageNumbers = { ready: false, byKey: new Map(), range: null, approx: [], error: null };
@@ -36,25 +44,51 @@ export function usePageNumbers(projectId: string | null, period: Period | null):
 
 const cell = (n: number | undefined, f: (n: number) => string) => (n == null ? <span className="text-muted-foreground">—</span> : <span className="tabular-nums">{f(n)}</span>);
 
-/** The numbers of one page (its URL as Search Console writes it). A page Analytics never saw has zeros: it had no visits from Google. */
-export function pageNumbersOf(n: PageNumbers, url: string): Pick<Ga4PageRow, "sessions" | "stayed" | "leads" | "leadRate"> {
-  const r = n.byKey.get(pageJoinKey(url));
-  return { sessions: r?.sessions ?? 0, stayed: r?.stayed ?? 0, leads: r?.leads ?? 0, leadRate: r?.leadRate ?? 0 };
+/**
+ * The numbers of one page (its URL as Search Console writes it). A page Analytics never saw has zeros: it had no visits from Google.
+ * `sameAs` is the row that carries them when this URL is the same page as another row (`/?utm_source=GBP` and `/`): then the numbers are
+ * zeros here and the row says so instead of repeating them.
+ */
+export function pageNumbersOf(n: PageNumbers, url: string): Pick<Ga4PageRow, "sessions" | "stayed" | "leads" | "leadRate"> & { sameAs: string | null } {
+  const sameAs = sameAsOf(n.owners, url);
+  const r = sameAs ? undefined : n.byKey.get(pageJoinKey(url));
+  return { sessions: r?.sessions ?? 0, stayed: r?.stayed ?? 0, leads: r?.leads ?? 0, leadRate: r?.leadRate ?? 0, sameAs };
 }
+
+const sameCell = (owner: string, first: boolean) => (
+  <span className="block truncate text-xs text-muted-foreground" title={`${samePageText(owner)}. ${SAME_PAGE_TIP}`}>
+    {first ? samePageText(owner) : "—"}
+  </span>
+);
 
 /** The four columns, for a table whose rows carry a page URL. Add them before the row's action column. */
 export function ga4PageColumns<T>(urlOf: (row: T) => string, n: PageNumbers): ColumnDef<T, unknown>[] {
   const head = (w: { label: string; tip: string }) => () => <span title={n.approx.length ? `${w.tip} ${approxTip(n.approx)}` : w.tip}>{w.label}</span>;
-  const col = (id: string, w: { label: string; tip: string }, pick: (x: ReturnType<typeof pageNumbersOf>) => number, f: (n: number) => string, hidden: boolean): ColumnDef<T, unknown> => ({
+  const col = (id: string, w: { label: string; tip: string }, pick: (x: ReturnType<typeof pageNumbersOf>) => number, f: (n: number) => string, hidden: boolean, first = false): ColumnDef<T, unknown> => ({
     id,
-    accessorFn: (row: T) => pick(pageNumbersOf(n, urlOf(row))),
+    // A row that is the same page as another has no number of its own: undefined sorts last either way and is left blank in the export.
+    accessorFn: (row: T) => {
+      const x = pageNumbersOf(n, urlOf(row));
+      return x.sameAs ? undefined : pick(x);
+    },
     header: head(w),
     size: COL_W.number,
-    meta: { label: w.label, align: "right", defaultHidden: hidden, exportValue: ((r: T) => +pick(pageNumbersOf(n, urlOf(r))).toFixed(4)) as never } satisfies ColumnMetaRL,
-    cell: ({ getValue }) => cell(getValue() as number, f),
+    meta: {
+      label: w.label,
+      align: "right",
+      defaultHidden: hidden,
+      exportValue: ((r: T) => {
+        const x = pageNumbersOf(n, urlOf(r));
+        return x.sameAs ? "" : +pick(x).toFixed(4);
+      }) as never,
+    } satisfies ColumnMetaRL,
+    cell: ({ row, getValue }) => {
+      const owner = pageNumbersOf(n, urlOf(row.original)).sameAs;
+      return owner ? sameCell(owner, first) : cell(getValue() as number, f);
+    },
   });
   return [
-    col("ga4Visits", GA4_WORDS.visits, (x) => x.sessions, fmtCount, false),
+    col("ga4Visits", GA4_WORDS.visits, (x) => x.sessions, fmtCount, false, true),
     col("ga4Stayed", GA4_WORDS.stayed, (x) => x.stayed, (v) => fmtRate(v), true),
     col("ga4Leads", GA4_WORDS.leads, (x) => x.leads, fmtCount, false),
     col("ga4LeadRate", GA4_WORDS.leadRate, (x) => x.leadRate, fmtRate, true),
@@ -64,6 +98,7 @@ export function ga4PageColumns<T>(urlOf: (row: T) => string, n: PageNumbers): Co
 /** The same numbers as labelled stats on a phone card. */
 export function ga4PageStats(n: PageNumbers, url: string): { label: string; value: ReactNode }[] {
   const x = pageNumbersOf(n, url);
+  if (x.sameAs) return [{ label: "Analytics", value: <span className="text-muted-foreground" title={SAME_PAGE_TIP}>{samePageText(x.sameAs)}</span> }];
   return [
     { label: GA4_WORDS.visits.label, value: <span className="tabular-nums" title={GA4_WORDS.visits.tip}>{fmtCount(x.sessions)}</span> },
     { label: GA4_WORDS.leads.label, value: <span className="tabular-nums" title={GA4_WORDS.leads.tip}>{fmtCount(x.leads)}</span> },
