@@ -11,6 +11,7 @@
 
 import { SP_BRAND, type BrandSpec } from "./brand/brands.ts";
 import { sourceName } from "../grid/import.ts";
+import { miniGrid as drawGrid } from "./gridPicture.ts";
 import { esc } from "./monthly.ts";
 import { COVER_EYEBROW, renderBrandDoc, type BrandSection } from "./brand/skin.ts";
 import { bullet, honestBlock, indexedBars, kpiThen, statRow } from "./brand/parts.ts";
@@ -211,10 +212,7 @@ export function buildSinceReport(o: {
 
 // --- the page ----------------------------------------------------------------------------------------------------------------------
 
-const cellClass = (r: number | null) => (r == null ? "r5" : r <= 3 ? "r1" : r <= 6 ? "r2" : r <= 10 ? "r3" : "r4");
-function miniGrid(s: SnapGridScan): string {
-  return `<table class="mini" aria-label="Map grid for ${esc(s.keyword)} on ${esc(s.day)}"><tbody>${s.cells.map((row) => `<tr>${row.map((r) => `<td class="${cellClass(r)}">${r ?? "\u2013"}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
-}
+const miniGrid = (s: SnapGridScan) => drawGrid(s.cells, `Map grid for ${s.keyword} on ${s.day}`);
 
 /** The start-against-now chart's rows: only figures both snapshots hold, the starting point set to 100. */
 function startRows(f: SinceFigures): { label: string; before: number; now: number }[] {

@@ -9,6 +9,7 @@
 
 import { esc as brandEsc } from "./brand/parts.ts";
 import { TO_CONFIRM } from "./brand/plain.ts";
+import { pictureFromDetail, renderGridPictures, type GridDetailIn, type ReportGridPicture } from "./gridPicture.ts";
 
 /** One map grid scan as the server lists it (src/lib/grid/client.ts GridScanRow, the parts a report reads). */
 export interface ReportGridScan {
@@ -21,6 +22,8 @@ export interface ReportGridScan {
   status: string;
   metrics: { points: number; avgRank: number | null; avgTotalRank: number | null; shareTop3: number | null; foundAt: number | null } | null;
   previousId?: string;
+  /** "manual", "schedule", "claude", or an import tool ("brightlocal"). */
+  source?: string;
 }
 
 /** The profile comparison (src/lib/gbp/client.ts GbpCompareResponse, the parts a report reads). */
@@ -57,6 +60,8 @@ export interface ReportLocalInput {
   grid?: readonly ReportGridScan[] | null;
   gbp?: ReportGbpInput | null;
   shots?: readonly ReportShot[] | null;
+  /** The grids themselves for the keywords shown as pictures (at most 4; see `pickGridKeywords`): the newest scan of the month beside the one before it. */
+  gridPictures?: readonly ReportGridPicture[] | null;
 }
 
 export interface LocalGridRow {
@@ -74,7 +79,7 @@ export interface LocalGbpRow extends ReportGbpRow {
   categoryCount: number;
 }
 export interface LocalSections {
-  grid: null | { rows: LocalGridRow[]; note: string };
+  grid: null | { rows: LocalGridRow[]; note: string; pictures: ReportGridPicture[] };
   gbp: null | { asOf: string; rows: LocalGbpRow[]; hasPaid: boolean; summary: string[] };
   shots: { keyword: string; location: string | null; searchedOn: string; sha256: string; dataUri?: string }[];
 }
@@ -85,7 +90,7 @@ const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
 /** `/api/market/grid/scans` → the scans a report reads. */
 export const fromGridApi = (r: { scans?: readonly ReportGridScan[] } | null | undefined): ReportGridScan[] =>
-  (r?.scans ?? []).map((s) => ({ id: s.id, keyword: s.keyword, size: s.size, spacingMiles: s.spacingMiles, startedAt: s.startedAt, finishedAt: s.finishedAt, status: s.status, metrics: s.metrics, ...(s.previousId ? { previousId: s.previousId } : {}) }));
+  (r?.scans ?? []).map((s) => ({ id: s.id, keyword: s.keyword, size: s.size, spacingMiles: s.spacingMiles, startedAt: s.startedAt, finishedAt: s.finishedAt, status: s.status, metrics: s.metrics, ...(s.previousId ? { previousId: s.previousId } : {}), ...(s.source ? { source: s.source } : {}) }));
 
 /** `/api/market/gbp/compare` → the comparison a report reads; null when there are no map checks to compare from. */
 export function fromGbpApi(r: { asOf?: number; hasMaps?: boolean; table?: { rows?: readonly (ReportGbpRow & { categories?: string[] })[]; hasPaid?: boolean } } | null | undefined): ReportGbpInput | null {
@@ -112,8 +117,35 @@ export function fromGbpApi(r: { asOf?: number; hasMaps?: boolean; table?: { rows
 export const fromShotsApi = (r: { shots?: readonly { keyword: string; location: string | null; checkedAt: number; sha256: string }[] } | null | undefined): ReportShot[] =>
   (r?.shots ?? []).map((s) => ({ keyword: s.keyword, location: s.location, checkedAt: s.checkedAt, sha256: s.sha256 }));
 
+/** The most keywords drawn as grid pictures in the monthly report. */
+export const MAX_GRID_PICTURES = 4;
+
+const finishedBy = (s: ReportGridScan, end: number) => (s.status === "done" || s.status === "partial") && !!s.metrics && s.metrics.points > 0 && (s.finishedAt ?? s.startedAt) <= end;
+const norm = (k: string) => k.trim().toLowerCase().replace(/\s+/g, " ");
+
+/**
+ * The scans to draw: each keyword's newest finished scan on or before the month's end; the owner's main searches first (in the order given), then the rest by their share
+ * of the top 3; at most `max`.
+ */
+export function pickGridKeywords(scans: readonly ReportGridScan[], month: string, main: readonly string[] = [], max = MAX_GRID_PICTURES): ReportGridScan[] {
+  const end = monthEnd(month);
+  const newest = new Map<string, ReportGridScan>();
+  for (const s of scans) {
+    if (!finishedBy(s, end)) continue;
+    const cur = newest.get(norm(s.keyword));
+    if (!cur || (s.finishedAt ?? s.startedAt) > (cur.finishedAt ?? cur.startedAt)) newest.set(norm(s.keyword), s);
+  }
+  const mainAt = new Map(main.map((k, i) => [norm(k), i]));
+  return [...newest.values()]
+    .sort((a, b) => (mainAt.get(norm(a.keyword)) ?? 999) - (mainAt.get(norm(b.keyword)) ?? 999) || (b.metrics!.shareTop3 ?? 0) - (a.metrics!.shareTop3 ?? 0) || a.keyword.localeCompare(b.keyword))
+    .slice(0, max);
+}
+
 /** Read every local source a client has; one that is missing or fails is left out (the rest of the report stands). */
-export async function readLocalInput(f: { grid?: () => Promise<unknown>; gbp?: () => Promise<unknown>; shots?: () => Promise<unknown> }): Promise<ReportLocalInput> {
+export async function readLocalInput(
+  f: { grid?: () => Promise<unknown>; gbp?: () => Promise<unknown>; shots?: () => Promise<unknown>; /** One scan with its spots (`/api/market/grid/scan`), for the pictures. */ gridScan?: (id: string) => Promise<unknown> },
+  o: { month?: string; /** The owner's main searches, drawn first. */ main?: readonly string[] } = {},
+): Promise<ReportLocalInput> {
   const safe = async <T>(fn: (() => Promise<unknown>) | undefined, map: (x: never) => T, empty: T): Promise<T> => {
     if (!fn) return empty;
     try {
@@ -127,7 +159,14 @@ export async function readLocalInput(f: { grid?: () => Promise<unknown>; gbp?: (
     safe(f.gbp, fromGbpApi, null as ReportGbpInput | null),
     safe(f.shots, fromShotsApi, [] as ReportShot[]),
   ]);
-  return { grid, gbp, shots };
+  // The pictures: one read per keyword shown, each a stored scan (free). A scan that can't be read leaves its keyword's picture out, never the report.
+  const gridPictures: ReportGridPicture[] = [];
+  const detail = f.gridScan;
+  if (detail && o.month && grid.length) {
+    const got = await Promise.all(pickGridKeywords(grid, o.month, o.main ?? []).map((s) => safe(() => detail(s.id), (d) => pictureFromDetail(d as GridDetailIn), null as ReportGridPicture | null)));
+    for (const g of got) if (g) gridPictures.push(g);
+  }
+  return { grid, gbp, shots, ...(gridPictures.length ? { gridPictures } : {}) };
 }
 
 /** The last day of the report's month, as a time (ms, end of that UTC day). */
@@ -170,7 +209,9 @@ export function buildLocalSections(i: ReportLocalInput, month: string): LocalSec
           foundAt: s.metrics!.foundAt,
         };
       });
-    grid = { rows, note: "Each scan checks Google Maps from a grid of spots around the shop, so it shows how visible the shop is across the area, not from one address." };
+    // The pictures the caller read (main searches first, at most 4), none of a scan made after the month.
+    const pictures = (i.gridPictures ?? []).filter((p) => p.now.day <= day(end)).slice(0, MAX_GRID_PICTURES);
+    grid = { rows, pictures, note: "Each scan checks Google Maps from a grid of spots around the shop, so it shows how visible the shop is across the area, not from one address." };
   }
 
   // --- profile ---
@@ -232,7 +273,7 @@ export function renderLocalSections(l: LocalSections): { group: string; html: st
       group: "rank",
       html: `<section><h2>Visibility on the map</h2><p class="sub">${esc(l.grid.note)}</p><div class="table-wrap"><table><thead><tr><th>Search</th><th class="n">In the top 3</th><th class="n">Before</th><th class="n">Spots where you show</th><th class="n">Average place</th><th>Scanned</th></tr></thead><tbody>${l.grid.rows
         .map((r) => `<tr><td>${esc(r.keyword)}<div class="sub">${esc(r.gridText)}</div></td>${r.shareTop3 == null ? cellOf(null) : `<td class="now n">${r.shareTop3}% of spots</td>`}<td class="was n">${r.shareTop3Before == null ? "No earlier scan" : `${r.shareTop3Before}%`}${r.beforeOn ? `<div class="sub">${esc(r.beforeOn)}</div>` : ""}</td>${cellOf(r.foundAt == null ? null : `${r.foundAt}%`)}${cellOf(r.avgRank)}<td>${esc(r.scannedOn)}</td></tr>`)
-        .join("")}</tbody></table></div></section>`,
+        .join("")}</tbody></table></div>${renderGridPictures(l.grid.pictures ?? [])}</section>`,
     });
   }
   if (l.gbp) {

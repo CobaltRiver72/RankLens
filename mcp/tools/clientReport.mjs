@@ -42,13 +42,19 @@ const MAX_INLINE_PICTURE = 2 * 1024 * 1024;
  * The map grid, Business Profile, AI answers and Google pictures the server holds for one client (whichever exist). The pictures are
  * put INTO the page (a saved report stays whole): a link from the file store is fetched here, a picture that can't be is left out.
  */
-async function localFor(p) {
+async function localFor(p, month, tracked = []) {
   const id = encodeURIComponent(p.id);
-  const local = await readLocalInput({
-    grid: () => market(`grid/scans?client=${id}`),
-    gbp: () => market(`gbp/compare?client=${id}`),
-    shots: () => market(`shots?client=${id}`),
-  });
+  // The owner's main (money) searches are drawn first as map grid pictures (at most 4; each one stored scan, read free).
+  const main = tracked.filter((k) => k.projectId === p.id && k.tier === "money" && k.status !== "retired").map((k) => String(k.query));
+  const local = await readLocalInput(
+    {
+      grid: () => market(`grid/scans?client=${id}`),
+      gbp: () => market(`gbp/compare?client=${id}`),
+      shots: () => market(`shots?client=${id}`),
+      gridScan: (scanId) => market(`grid/scan?client=${id}&id=${encodeURIComponent(scanId)}`),
+    },
+    { month, main },
+  );
   local.shots = (
     await Promise.all(
       (local.shots ?? []).slice(0, 6).map(async (s) => {
@@ -130,7 +136,7 @@ export async function reportFor(p, { month, today, preparedBy, tables, withResul
       workNotes = Object.fromEntries(raw.map((r) => [r.itemId, { verdict: r.verdict, note: r.note }]));
     }
   }
-  const local = await localFor(p);
+  const local = await localFor(p, month, tables.trackedKeyword || []);
   // The tracked keywords at the start of the month against the end, and notable changes in Google's results (the market store; nothing when it isn't there).
   let rankings = null;
   let marketChanges = [];
