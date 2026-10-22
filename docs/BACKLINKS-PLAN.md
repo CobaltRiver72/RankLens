@@ -145,3 +145,9 @@ bars.
 2. Your links: the stricter rules **suggest only**.
 3. Merge All links + Domains into one Links tab.
 4. **One combined competitor list.**
+5. **Competitors → Links shows both ways (Kalraj, 2026-10-22).**
+   - A **competitor picker at the top**: "All competitors" (one combined list, with a Competitor column showing whose link each is) or
+     any ONE competitor (that competitor's own backlinks).
+   - Clicking a competitor anywhere (Overview row, gap sheet, Competitors page) opens Links already set to that competitor.
+   - The choice is in the address (`&competitor=`), so it can open in a new tab.
+   - Competitors → Spam has the same picker.
