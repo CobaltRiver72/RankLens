@@ -25,6 +25,7 @@ import { OWN_GRID_SOURCES, isImportedSource } from "../src/lib/grid/import.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { WORKSPACE_SCHEMA } from "./lmWorkspaceStore.mjs";
+import { mergeCompetitor, summaryOf } from "./competitorLinks.mjs";
 
 const SCHEMA = `
 PRAGMA journal_mode = WAL;
@@ -1408,63 +1409,76 @@ function createMarketStore(db, file) {
   }
 
   /**
-   * Per competitor, from its current imports: referring domains, links, dofollow share (of links with a rel),
-   * the tools it came from, and when. Each referring domain once per competitor, whichever tool found it.
+   * Each current competitor's links merged across tools (server/competitorLinks.mjs: which imports count, the key, how fields merge),
+   * as [{ merged, imports }] by competitor. Cached by the ids of the imports it came from: a committed import never changes.
    */
-  function competitorSummaries(project) {
+  const mergeCache = new Map();
+  function mergedFor(project, competitor = null) {
     const byComp = new Map();
-    for (const imp of currentImports(project)) {
-      const e = byComp.get(imp.competitor) ?? { competitor: imp.competitor, imports: [], domains: new Set(), links: 0, followed: 0, withRel: 0 };
-      e.imports.push({ id: imp.id, tool: imp.tool, report: imp.report, rows: imp.rows, asOf: imp.as_of, at: imp.started_at, fileName: imp.file_name, source: imp.source });
-      for (const r of prep("SELECT source_domain, nofollow, links FROM bl_link WHERE import_id = ?").all(imp.id)) {
-        e.domains.add(r.source_domain);
-        if (imp.report === "backlinks") {
-          e.links++;
-          if (r.nofollow != null) {
-            e.withRel++;
-            if (!r.nofollow) e.followed++;
-          }
-        }
-      }
-      byComp.set(imp.competitor, e);
-    }
-    return [...byComp.values()].map((e) => ({
-      competitor: e.competitor,
-      referringDomains: e.domains.size,
-      links: e.links,
-      dofollowShare: e.withRel ? +(e.followed / e.withRel).toFixed(3) : null,
-      imports: e.imports,
-    }));
+    for (const imp of currentImports(project, competitor)) (byComp.get(imp.competitor) ?? byComp.set(imp.competitor, []).get(imp.competitor)).push(imp);
+    return [...byComp.entries()]
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([comp, imports]) => {
+        const key = `${project}|${comp}|${imports.map((i) => i.id).sort().join(",")}`;
+        let merged = mergeCache.get(key);
+        if (merged) mergeCache.delete(key);
+        else merged = mergeCompetitor(comp, imports, (id) => prep("SELECT source_domain, source_url, target_url, anchor, nofollow, link_type, first_seen, last_seen, lost, dr, traffic, links, rank, spam, page_rank, placement FROM bl_link WHERE import_id = ?").all(id));
+        mergeCache.set(key, merged);
+        while (mergeCache.size > 24) mergeCache.delete(mergeCache.keys().next().value);
+        return { merged, imports };
+      });
   }
 
-  /** Every referring domain of the client's competitors: which competitors it links to, links, best DR, a few anchors. */
+  /**
+   * Per competitor, from its current imports: referring domains, links, dofollow share (of links with a rel), the tools it came from, and
+   * when. Each link once, whichever tools found it (a link Ahrefs and DataForSEO both have is one link), each referring domain once.
+   * `tools` is one entry per tool with its date and rows; `imports` is the import list as before.
+   */
+  function competitorSummaries(project) {
+    return mergedFor(project).map(({ merged, imports }) => summaryOf(merged, imports));
+  }
+
+  /** Every complete competitor import of a client, newest first (`current`: it is one the totals count; the rest are history). */
+  function competitorImports(project, competitor = null) {
+    const current = new Set(currentImports(project, competitor).map((i) => i.id));
+    return prep("SELECT id, competitor, tool, report, file_name, as_of, rows, started_at, source FROM bl_import WHERE project = ? AND complete = 1 AND (? IS NULL OR competitor = ?) ORDER BY started_at DESC, id")
+      .all(String(project), competitor ? host(competitor) : null, competitor ? host(competitor) : null)
+      .map((i) => ({ id: i.id, competitor: i.competitor, tool: i.tool, report: i.report, rows: i.rows, asOf: i.as_of, at: i.started_at, source: i.source, fileName: i.file_name, current: current.has(i.id) }));
+  }
+
+  /**
+   * Every referring domain of the client's competitors: which competitors it links to, links, best DR, a few anchors. Counted once across
+   * tools (a link two tools found is one link, one anchor use, one dofollow).
+   */
   function competitorDomains(project, { competitor = null, limit = 5000 } = {}) {
-    const imps = currentImports(project, competitor);
     const out = new Map();
-    for (const imp of imps) {
-      for (const r of prep("SELECT source_domain, anchor, nofollow, dr, rank, spam, links, first_seen, target_url FROM bl_link WHERE import_id = ?").all(imp.id)) {
-        const e = out.get(r.source_domain) ?? { domain: r.source_domain, competitors: new Map(), dr: null, rank: null, spam: null, firstSeen: null };
-        if (r.spam != null && (e.spam == null || r.spam > e.spam)) e.spam = r.spam;
-        if (r.rank != null && (e.rank == null || r.rank > e.rank)) e.rank = r.rank;
-        const c = e.competitors.get(imp.competitor) ?? { links: 0, refLinks: 0, dofollow: 0, anchors: new Map(), targets: new Set(), pages: new Map(), fromBacklinks: false };
+    for (const { merged } of mergedFor(project, competitor)) {
+      for (const [domain, st] of merged.domainStats) {
+        const e = out.get(domain) ?? { domain, competitors: new Map(), dr: null, rank: null, spam: null, firstSeen: null };
+        if (st.spam != null && (e.spam == null || st.spam > e.spam)) e.spam = st.spam;
+        if (st.rank != null && (e.rank == null || st.rank > e.rank)) e.rank = st.rank;
+        if (st.dr != null && (e.dr == null || st.dr > e.dr)) e.dr = st.dr;
+        if (st.firstSeen && (!e.firstSeen || st.firstSeen < e.firstSeen)) e.firstSeen = st.firstSeen;
+        out.set(domain, e);
+      }
+      for (const r of merged.recs) {
+        const e = out.get(r.sourceDomain);
+        const c = e.competitors.get(merged.competitor) ?? { links: 0, refLinks: 0, dofollow: 0, anchors: new Map(), targets: new Set(), pages: new Map(), fromBacklinks: false };
         // Links counted from a backlinks export; a referring-domains export only says how many it has.
-        if (imp.report === "backlinks") c.links++;
-        else c.refLinks = Math.max(c.refLinks, r.links ?? 0);
-        if (imp.report === "backlinks" && r.nofollow === 0) c.dofollow++;
+        if (r.pageLevel) c.links++;
+        else c.refLinks = Math.max(c.refLinks, r.linkCount ?? 0);
+        if (r.pageLevel && r.nofollow === false) c.dofollow++;
         if (r.anchor) c.anchors.set(r.anchor, (c.anchors.get(r.anchor) ?? 0) + 1);
-        if (r.target_url) c.targets.add(r.target_url);
+        if (r.targetUrl) c.targets.add(r.targetUrl);
         // The competitor pages this site links to, one entry each with its links and anchors (a referring-domains report has no target: none).
-        if (imp.report === "backlinks") c.fromBacklinks = true;
-        if (imp.report === "backlinks" && r.target_url) {
-          const pg = c.pages.get(r.target_url) ?? { links: 0, anchors: new Map() };
+        if (r.pageLevel) c.fromBacklinks = true;
+        if (r.pageLevel && r.targetUrl) {
+          const pg = c.pages.get(r.targetUrl) ?? { links: 0, anchors: new Map() };
           pg.links++;
           if (r.anchor) pg.anchors.set(r.anchor, (pg.anchors.get(r.anchor) ?? 0) + 1);
-          c.pages.set(r.target_url, pg);
+          c.pages.set(r.targetUrl, pg);
         }
-        e.competitors.set(imp.competitor, c);
-        if (r.dr != null && (e.dr == null || r.dr > e.dr)) e.dr = r.dr;
-        if (r.first_seen && (!e.firstSeen || r.first_seen < e.firstSeen)) e.firstSeen = r.first_seen;
-        out.set(r.source_domain, e);
+        e.competitors.set(merged.competitor, c);
       }
     }
     return [...out.values()]
@@ -1497,11 +1511,14 @@ function createMarketStore(db, file) {
 
   /** One competitor's links (for anchors), from its current backlinks imports. */
   function competitorLinks(project, competitor, { limit = 50000 } = {}) {
-    const ids = currentImports(project, competitor).filter((i) => i.report === "backlinks").map((i) => i.id);
+    const imps = currentImports(project, competitor).filter((i) => i.report === "backlinks");
+    const toolOf = new Map(imps.map((i) => [i.id, i.tool]));
+    const ids = imps.map((i) => i.id);
     const out = [];
     for (const id of ids) {
-      for (const r of prep("SELECT source_domain, source_url, target_url, anchor, nofollow, link_type, dr, first_seen, last_seen, lost, page_rank, placement FROM bl_link WHERE import_id = ? LIMIT ?").all(id, limit)) {
-        out.push({ sourceDomain: r.source_domain, sourceUrl: r.source_url, targetUrl: r.target_url, anchor: r.anchor ?? "", nofollow: r.nofollow == null ? undefined : !!r.nofollow, linkType: r.link_type, dr: r.dr, firstSeen: r.first_seen, lastSeen: r.last_seen ?? null, lost: !!r.lost, pageRank: r.page_rank ?? null, placement: r.placement ?? null });
+      for (const r of prep("SELECT source_domain, source_url, target_url, anchor, nofollow, link_type, dr, traffic, rank, spam, first_seen, last_seen, lost, page_rank, placement FROM bl_link WHERE import_id = ? LIMIT ?").all(id, limit)) {
+        // One row per import, so a link two tools found is listed twice (each with its `tool`): the app's old callers read it this way. The merged read is mergedFor / GET …/links?merge=1.
+        out.push({ sourceDomain: r.source_domain, sourceUrl: r.source_url, targetUrl: r.target_url, anchor: r.anchor ?? "", nofollow: r.nofollow == null ? undefined : !!r.nofollow, linkType: r.link_type, dr: r.dr, traffic: r.traffic ?? null, rank: r.rank ?? null, spamScore: r.spam ?? null, tool: toolOf.get(id), firstSeen: r.first_seen, lastSeen: r.last_seen ?? null, lost: !!r.lost, pageRank: r.page_rank ?? null, placement: r.placement ?? null });
         if (out.length >= limit) return out;
       }
     }
@@ -1534,5 +1551,5 @@ function createMarketStore(db, file) {
     return r?.at ?? null;
   }
 
-  return { file, db, addCheck, has, latest, newestCheck, history, positions, lastChecked, failedChecks, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, createScan, importGridScan, importedMeta, addGridPoints, addScanCost, setWidening, scanKeywords, addGridTasks, gridTasksOf, finishGridTask, runningScans, scanProgress, addListTask, pendingListTasks, finishListTask, taskKnown, finishScan, markGridBaselines, scansOf, scanById, scanPoints, lastScans, failStaleScans, recentScans, addVolumeTask, pendingVolumeTasks, volumeTasks, finishVolumeTask, putVolumes, volumesOf, checkRow, addShot, shotOf, shotsOf, shotKeywords, lastShotSetAt, putArea, areaShops, areaPulls, firstAreaPull, suspectsBefore, markSuspect, noteCheck, removeStrayChecks, goodChecksSince, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, competitorSummaries, competitorDomains, competitorLinks, addInternal, internalOf, close: () => db.close() };
+  return { file, db, addCheck, has, latest, newestCheck, history, positions, lastChecked, failedChecks, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, createScan, importGridScan, importedMeta, addGridPoints, addScanCost, setWidening, scanKeywords, addGridTasks, gridTasksOf, finishGridTask, runningScans, scanProgress, addListTask, pendingListTasks, finishListTask, taskKnown, finishScan, markGridBaselines, scansOf, scanById, scanPoints, lastScans, failStaleScans, recentScans, addVolumeTask, pendingVolumeTasks, volumeTasks, finishVolumeTask, putVolumes, volumesOf, checkRow, addShot, shotOf, shotsOf, shotKeywords, lastShotSetAt, putArea, areaShops, areaPulls, firstAreaPull, suspectsBefore, markSuspect, noteCheck, removeStrayChecks, goodChecksSince, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, mergedFor, competitorSummaries, competitorImports, competitorDomains, competitorLinks, addInternal, internalOf, close: () => db.close() };
 }

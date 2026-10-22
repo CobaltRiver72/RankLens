@@ -56,7 +56,13 @@
 // POST /api/market/backlinks/commit?import=        make it count (the newest per competitor + tool + report is current)
 // GET  /api/market/backlinks/summary?client=        per competitor: referring domains, links, dofollow share, imports
 // GET  /api/market/backlinks/domains?client=[&competitor=&limit=]   referring domains, which competitors each links to
-// GET  /api/market/backlinks/links?client=&competitor=[&limit=]     one competitor's links (anchors)
+// GET  /api/market/backlinks/links?client=&competitor=[&limit=]     one competitor's links (anchors), one row per import (a link two tools found is listed twice)
+// GET  /api/market/backlinks/links?client=[&competitor=<domain>|all][&merge=1&view=links|sites&includeSpam=1&spamOnly=1&tool=&followed=1|0&minDr=&maxDr=
+//      &target=&newDays=&lost=1|0&notToClient=1&sort=dr|firstSeen|lastSeen|anchor|links&dir=asc|desc&limit=&cursor=]
+//      the merged answer (any of these parameters, or no competitor): each link once across tools with its tools, spam reason and whether the
+//      client has a link from that site; view=sites groups by linking site; one competitor, or every competitor of the client combined.
+//      Spam is hidden unless includeSpam=1 (hiddenSpam says how many). total, nextCursor, hiddenSpam, competitors.
+// GET  /api/market/backlinks/imports?client=[&competitor=]   every complete competitor import (tool, report, rows, date, file or API), newest first; read-only
 // GET  /api/market/backlinks/internal?client=[&keyword=]   the newest internal-link post LinkMap sent (that has the keyword, when given), or null
 // GET  /api/market/backlinks/sources               which APIs this server has keys for
 // POST /api/market/backlinks/pull?client=&competitor=&source=[&perDomain=1&limit=][&confirm=1]
@@ -73,6 +79,9 @@
 //      (Backlinks tables + reconcile). Nothing is stored here. Without confirm=1 only the estimate. SPENDS.
 // ---------------------------------------------------------------------------
 
+import { NEW_PARAMS, linkView, parseLinkQuery } from "./competitorLinks.mjs";
+import { createCompetitorSpam } from "./competitorSpam.mjs";
+import { competitorsOf } from "../src/lib/market/pullSchedule.ts";
 import { estimatePull, estimatePullWithQuota, fetchBacklinks, pullCompetitorBacklinks, pullSources } from "./backlinkPull.mjs";
 import { createDifficultyStore, planDifficulty, pullDifficulty, rowOut as difficultyOut } from "./keywordDifficulty.mjs";
 import { REUSE_DAYS as DIFFICULTY_REUSE_DAYS } from "../src/lib/difficulty/difficulty.ts";
@@ -112,7 +121,7 @@ async function readBody(req) {
   }
 }
 
-export function createMarketApi({ store, scheduler, sendJson, spend = null, now = Date.now, mapsLive = null, geocoder = createGeocoder(), gbp = null, grid = null, area = null, volumes = null, shots = null, readTables = null, readProject = null, overview = null, pullDeps = {} }) {
+export function createMarketApi({ store, scheduler, sendJson, spend = null, now = Date.now, mapsLive = null, geocoder = createGeocoder(), gbp = null, grid = null, area = null, volumes = null, shots = null, readTables = null, readProject = null, overview = null, pullDeps = {}, competitorSpam = null }) {
   const days = (url, dflt) => {
     const n = Number(url.searchParams.get("days"));
     return Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), 3650) : dflt;
@@ -120,6 +129,15 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, now 
   const opt = (url, k) => url.searchParams.get(k) || null;
   /** ?kind=maps reads the map pack checks (Google Maps' businesses), ?kind=finder the Local Finder lists; the default is the Google results page. */
   const kindOf = (url) => (["maps", "finder"].includes(url.searchParams.get("kind")) ? url.searchParams.get("kind") : "organic");
+  /** Which competitor-linking sites are spam, and which sites the client already has links from (server/competitorSpam.mjs). Tests may replace it. */
+  const spamFor = competitorSpam ?? (readTables ? createCompetitorSpam({ readTables }) : null);
+  /** The client's competitors: the ones chosen for it and the ones chosen on its active keywords, one list (src/lib/market/pullSchedule.ts). */
+  async function competitorList(clientId) {
+    if (!readProject || !readTables) return [];
+    const project = await readProject(clientId);
+    if (!project) return [];
+    return competitorsOf(project, ((await readTables(["trackedKeyword"])).trackedKeyword || []).filter((k) => k.projectId === clientId));
+  }
   /** Background pulls (Mangools), newest last: in memory only. The rows are stored when a pull finishes, so a restart loses a running one and nothing half-stored. */
   const pullJobs = new Map();
   const jobView = (j) => ({ id: j.id, client: j.client, competitor: j.competitor, source: j.source, state: j.state, pages: j.pages, expectedPages: j.expectedPages, rows: j.rows, total: j.total, startedAt: j.startedAt, finishedAt: j.finishedAt });
@@ -576,10 +594,38 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, now 
           if (!needClient()) return true;
           return sendJson(res, 200, { ok: true, summary: store.internalOf(client, { keyword: q("keyword") || null, limit: 1 })[0] ?? null }), true;
         }
+        if (req.method === "GET" && p === "/api/market/backlinks/imports") {
+          if (!needClient()) return true;
+          return sendJson(res, 200, { ok: true, imports: store.competitorImports(client, q("competitor")) }), true;
+        }
         if (req.method === "GET" && p === "/api/market/backlinks/links") {
           if (!needClient()) return true;
-          if (!q("competitor")) return sendJson(res, 400, { ok: false, code: "competitor-required" }), true;
-          return sendJson(res, 200, { ok: true, links: store.competitorLinks(client, q("competitor"), { limit: Math.min(Number(q("limit")) || 50000, 100000) }) }), true;
+          const rawCompetitor = q("competitor");
+          const wanted = rawCompetitor && rawCompetitor !== "all" ? hostOf(rawCompetitor) : null;
+          // The plain call (one competitor, none of the new parameters) answers as it always did: one row per import, up to 100,000.
+          if (wanted && !NEW_PARAMS.some((k) => url.searchParams.has(k))) {
+            return sendJson(res, 200, { ok: true, links: store.competitorLinks(client, wanted, { limit: Math.min(Number(q("limit")) || 50000, 100000) }) }), true;
+          }
+          if (url.searchParams.get("merge") === "0") return sendJson(res, 400, { ok: false, code: "bad-request", message: "merge=0 is the plain call: leave out every other parameter for one row per import." }), true;
+          const o = parseLinkQuery((k) => url.searchParams.get(k));
+          const parts = store.mergedFor(client, wanted);
+          const warnings = [];
+          let ctx = { ours: null, reasons: null, today: now() };
+          if (parts.length && spamFor) {
+            try {
+              const project = readProject ? await readProject(client) : null;
+              if (project) ctx = { ...(await spamFor(project, store.competitorDomains(client, { limit: 20000 }))), today: now() };
+              else warnings.push("This client isn't in the vault: spam marks and whether you have a link from a site are unknown.");
+            } catch (e) {
+              warnings.push(`Spam marks and whether you have a link from a site could not be read (${String(e?.message || e).slice(0, 160)}).`);
+            }
+          } else if (parts.length) warnings.push("The vault isn't connected here: spam marks and whether you have a link from a site are unknown.");
+          if (o.notToClient && !ctx.ours) return sendJson(res, 503, { ok: false, code: "client-links-unavailable", message: warnings[0] ?? "The client's own links could not be read.", warnings }), true;
+          const listed = await competitorList(client).catch(() => []);
+          const byDomain = new Map(parts.map((x) => [x.merged.competitor, x.merged]));
+          const competitors = [...new Set([...listed, ...byDomain.keys(), ...(wanted ? [wanted] : [])])].sort().map((d) => ({ competitor: d, listed: listed.includes(d), hasData: byDomain.has(d), tools: byDomain.get(d)?.tools ?? [] }));
+          const answer = linkView(parts.map((x) => x.merged), ctx, o);
+          return sendJson(res, 200, { ok: true, mode: "merged", competitor: wanted ?? "all", competitors, ...answer, ...(warnings.length ? { warnings } : {}) }), true;
         }
       }
       return sendJson(res, 404, { ok: false, code: "not-found" }), true;

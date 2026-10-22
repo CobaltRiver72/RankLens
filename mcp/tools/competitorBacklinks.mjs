@@ -313,12 +313,50 @@ export function registerCompetitorBacklinkTools(server, h) {
     {
       title: "Competitors' backlinks",
       description:
-        "Read-only. Per competitor of a client (from imported Ahrefs / Semrush / Mangools exports in the market store): referring domains, links, dofollow share, which exports and when. With `competitor`, also that competitor's referring domains (most-linked, strongest first) with DR, anchors and target pages. The client's own numbers for comparison come from the reconciled backlinks (same as refdomain_summary).",
-      inputSchema: { project: z.string(), competitor: z.string().optional(), limit: z.number().int().min(1).max(1000).optional(), includeSpam: INCLUDE_SPAM },
+        "Read-only. Per competitor of a client (from imported Ahrefs / Semrush / Mangools exports in the market store): referring domains, links, dofollow share, which exports and when. With `competitor`, also that competitor's referring domains (most-linked, strongest first) with DR, anchors and target pages. The client's own numbers for comparison come from the reconciled backlinks (same as refdomain_summary). mode \"links\" lists the links themselves instead (competitor left out = all competitors combined), each link counted once across Ahrefs / Semrush / Mangools / DataForSEO with the tools that found it, its first and last seen, DR, traffic, rank, spam reason and whether the client has a link from that site; mode \"sites\" groups them by linking site. Both take the filters tool, followed, minDr, maxDr, target, newDays, lost, notToClient (the link gap), sort and a cursor to page; spam is hidden unless includeSpam is true (the answer says how many are hidden).",
+      inputSchema: {
+        project: z.string(),
+        competitor: z.string().optional().describe('One competitor\'s domain. In mode "links" / "sites" it may be left out: every competitor of the client, combined.'),
+        limit: z.number().int().min(1).max(1000).optional(),
+        includeSpam: INCLUDE_SPAM,
+        mode: z.enum(["summary", "links", "sites"]).optional().describe('"summary" (default): the totals per competitor. "links": the links themselves, each counted once across tools. "sites": the same grouped by linking site.'),
+        tool: z.enum(["ahrefs", "semrush", "mangools", "dataforseo"]).optional().describe("links / sites: only links this tool found."),
+        followed: z.boolean().optional().describe("links / sites: true = dofollow only, false = nofollow only (links with no rel are left out either way)."),
+        minDr: z.number().min(0).max(100).optional(),
+        maxDr: z.number().min(0).max(100).optional(),
+        target: z.string().optional().describe("links / sites: the competitor page the link points to contains this text."),
+        newDays: z.number().int().min(1).max(3650).optional().describe("links / sites: first seen in the last N days."),
+        lost: z.boolean().optional().describe("links / sites: true = only lost links, false = no lost links."),
+        notToClient: z.boolean().optional().describe("links / sites: only sites the client has no link from (the link gap)."),
+        sort: z.enum(["dr", "firstSeen", "lastSeen", "anchor", "links"]).optional(),
+        cursor: z.string().optional().describe("links / sites: the nextCursor of the previous page."),
+      },
     },
-    async ({ project, competitor, limit = 50, includeSpam = false }) => {
+    async ({ project, competitor, limit = 50, includeSpam = false, mode = "summary", tool, followed, minDr, maxDr, target, newDays, lost, notToClient, sort, cursor }) => {
       const p = await h.resolveExp(project);
       const id = p.project.id;
+      if (mode !== "summary") {
+        const qs = new URLSearchParams({ client: id, merge: "1", view: mode, limit: String(limit) });
+        const set = (k, v) => v !== undefined && v !== "" && qs.set(k, typeof v === "boolean" ? (v ? "1" : "0") : String(v));
+        set("competitor", competitor);
+        if (includeSpam) qs.set("includeSpam", "1");
+        for (const [k, v] of Object.entries({ tool, followed, minDr, maxDr, target, newDays, lost, sort, cursor })) set(k, v);
+        if (notToClient) qs.set("notToClient", "1");
+        const body = await market(`links?${qs}`);
+        return json({
+          project: p.project.name,
+          mode,
+          competitor: body.competitor,
+          competitors: body.competitors,
+          total: body.total,
+          shown: body.items.length,
+          nextCursor: body.nextCursor,
+          spam: includeSpam ? { included: true, inList: body.spamInList } : { hidden: body.hiddenSpam, note: "Pass includeSpam: true to list them with their reason." },
+          items: body.items,
+          ...(body.warnings ? { warnings: body.warnings } : {}),
+          ...(body.competitors.some((c) => c.hasData) ? {} : { note: NO_DATA }),
+        });
+      }
       const [{ competitors: raw }, mine, { domains: all }] = await Promise.all([market(`summary?client=${encodeURIComponent(id)}`), h.quarantinedLinks(p), market(`domains?client=${encodeURIComponent(id)}&limit=20000`)]);
       const reasons = await spamReasons(p, mine, all);
       const keep = (d) => includeSpam || !reasons.has(d.domain);
@@ -348,6 +386,36 @@ export function registerCompetitorBacklinkTools(server, h) {
         });
       }
       return json(out);
+    },
+  );
+
+  server.registerTool(
+    "competitor_spam",
+    {
+      title: "Competitors' spam linking sites",
+      description:
+        "Read-only. The sites that link to a client's competitors and are judged spam, with the reason for each (the API's spam flag, a template network, an SEO-sales anchor, a throwaway or site-checker name, or the owner's own spam mark; the owner's Not spam mark keeps a site out). Per site: the reason, how many competitors it links to and how many links each, its best DR, the tools that found it. Plus how many spam sites each competitor has and a count by reason. `competitor` limits it to one; left out, every competitor of the client combined. Each link counted once across Ahrefs / Semrush / Mangools / DataForSEO. Marking a site spam or not spam is the owner's, in the app (Backlinks → Competitors → Spam).",
+      inputSchema: { project: z.string(), competitor: z.string().optional(), limit: z.number().int().min(1).max(1000).optional(), cursor: z.string().optional().describe("The nextCursor of the previous page.") },
+    },
+    async ({ project, competitor, limit = 100, cursor }) => {
+      const p = await h.resolveExp(project);
+      const qs = new URLSearchParams({ client: p.project.id, merge: "1", view: "sites", spamOnly: "1", sort: "links", limit: String(limit) });
+      if (competitor) qs.set("competitor", competitor);
+      if (cursor) qs.set("cursor", cursor);
+      const body = await market(`links?${qs}`);
+      return json({
+        project: p.project.name,
+        competitor: body.competitor,
+        competitors: body.competitors,
+        total: body.total,
+        shown: body.items.length,
+        nextCursor: body.nextCursor,
+        spamSitesByCompetitor: body.spamSitesByCompetitor,
+        byReason: Object.fromEntries(Object.entries(body.spamSitesByReason ?? {}).map(([r, n]) => [SPAM_REASON_LABEL[r] ?? r, n])),
+        sites: body.items.map((d) => ({ domain: d.sourceDomain, reason: d.spam.reason, why: d.spam.label, competitorsLinked: d.competitorsLinked, competitors: d.competitors, links: d.links, dr: d.bestDr, firstSeen: d.firstSeen, tools: d.tools.map((t) => t.tool), clientHasLink: d.clientHasLink })),
+        ...(body.warnings ? { warnings: body.warnings } : {}),
+        ...(body.competitors.some((c) => c.hasData) ? {} : { note: NO_DATA }),
+      });
     },
   );
 

@@ -16,7 +16,7 @@
 import { projectDomain } from "../src/lib/projectDomain.ts";
 import { DUE_SLACK_MS, cadenceDays, effectiveSchedule } from "../src/lib/rank/schedule.ts";
 import { normalizeMapsSchedule } from "../src/lib/rank/mapsSchedule.ts";
-import { competitorsToPull, PULL_EVERY_MS } from "../src/lib/market/pullSchedule.ts";
+import { competitorsOf, PULL_EVERY_MS } from "../src/lib/market/pullSchedule.ts";
 import { EVERY_DAYS, normalizeTracking } from "../src/lib/gbp/tracking.ts";
 import { CYCLE_MS } from "../src/lib/ai/schedule.ts";
 import { guardPayload } from "./lmGuard.mjs";
@@ -123,7 +123,7 @@ export function createSchedulesRead({ vault, store = null, ai = () => null, page
     // --- competitor-pulls: the monthly pull of each chosen competitor's backlinks ---
     const pulls = p.competitorPulls;
     const pullsOn = pulls?.cadence === "monthly";
-    const doms = competitorsToPull(p.id, kws);
+    const doms = competitorsOf(p, kws);
     const when = store && pullsOn ? doms.map((d) => safe(() => store.lastImportAt(p.id, d, pulls.source), null) ?? 0) : [];
     const pullLast = max(when);
     push("competitor-pulls", { on: pullsOn, cadence: pullsOn ? "monthly" : "off", lastRunAt: pullLast, nextRunAt: when.length ? Math.min(...when.map((w) => (w ? w + PULL_EVERY_MS : t))) : t, lastError: null, timer: rankTimer });
