@@ -36,7 +36,7 @@ import { renderRankingsHtml, rankingsHeadline } from "./rankingsHtml.ts";
 import { renderGbpHtml, gbpHeadline, gbpDeclines, type GbpReportPart } from "./gbpPart.ts";
 import { renderAiSearchHtml, renderAiKeywordsHtml, aiHeadline, aiDeclines, type AiKeywordsPart } from "./aiSearch.ts";
 import { TO_CONFIRM, figure, pageName, plainText as P, prettyLocation } from "./brand/plain.ts";
-import { buildDidItWork, buildWorkGroups, defaultLine, type DidItWork, type WorkGroup } from "./workGroups.ts";
+import { buildDidItWork, buildWorkGroups, defaultLine, groupPhrase, plannedPhrase, type DidItWork, type WorkGroup } from "./workGroups.ts";
 import { safeLine } from "./evidence.ts";
 import { ruleBrokenBy } from "../placement/guards.ts";
 import { analyticsHeadline, buildAnalytics, renderAnalyticsHtml, type AnalyticsInput, type AnalyticsPart } from "./analytics.ts";
@@ -125,7 +125,7 @@ export interface ReportInput {
   /** The client's Domain Rating and estimated traffic against its competitors', from the research store (src/lib/report/authority.ts). Absent: no section. */
   authority?: AuthorityReportPart | null;
   /** Notable changes in Google's results for the client's keywords this month. */
-  market?: readonly { keyword: string; day: string; text: string }[];
+  market?: readonly { keyword: string; day: string; text: string; /** "feature-appear", "feature-gone" or "page-type-change" (server/reportData.mjs); absent in a report stored before. */ kind?: string; /** The feature that came or went ("ai_overview", "local_pack", "images" ...). */ who?: string }[];
   /** Visits and leads from Google (Google Analytics): the month and the month before, read by the server. Absent for a client without Analytics: the report is then what it always was. */
   analytics?: AnalyticsInput | null;
   /** Why the visits-and-leads part is missing for a client that has Analytics ("Analytics starts on …"). Said under "About these numbers". */
@@ -136,6 +136,8 @@ export interface ReportInput {
   gbp?: GbpReportPart | null;
   /** Each tracked search typed to the AI tools and read off Google's AI box, against the month before (src/lib/report/aiSearch.ts). Absent: no section. */
   aiKeywords?: AiKeywordsPart | null;
+  /** Why a part is not in this report, for the person reviewing it (never printed): "No keywords are tracked for this client", "No start date is set". */
+  gaps?: readonly string[];
 }
 
 const pct = (a: number, b: number) => (b ? Math.round(((a - b) / b) * 1000) / 10 : null);
@@ -235,6 +237,8 @@ export interface ClientReport {
     };
     watch: { pages: { page: string; clicks: number; before: number; lost: number; changePct: number | null; onNextPlan: boolean }[] };
     topQueries: { query: string; clicks: number; impressions: number; position: number; branded: boolean }[];
+    /** Clicks from searches for the business's own name (and how many such searches), which the top-searches list leaves out. Absent in a report stored before it. */
+    brand?: { clicks: number; searches: number };
   };
   work: { total: number; byArea: { area: string; label: string; items: { title: string; kind: string; doneOn: string; subject?: string; observed?: string; earlyRead?: string }[] }[] };
   links: null | {
@@ -261,6 +265,8 @@ export interface ClientReport {
   gbp?: GbpReportPart;
   /** AI answers for the tracked searches. Absent: no section. */
   aiKeywords?: AiKeywordsPart;
+  /** Why a part is missing, for the reviewer: not printed in the report. */
+  gaps?: string[];
   /** Domain Rating and estimated traffic, the client against its competitors. Absent in reports stored before it existed, and when nothing is stored. */
   authority?: AuthorityReportPart;
   /** The day the report was built (yyyy-mm-dd) and the day SEO work began, for the cover. Absent in reports stored before the cover existed. */
@@ -269,7 +275,7 @@ export interface ClientReport {
   /** The month's finished work in a shop owner's groups, as the plain lines a client reads. */
   workGroups: WorkGroup[];
   didItWork: DidItWork[];
-  market: { keyword: string; day: string; text: string }[];
+  market: { keyword: string; day: string; text: string; kind?: string; who?: string }[];
   next: { month: string; monthLabel: string; items: { title: string; why?: string }[]; more: number };
   notes: string[];
 }
@@ -310,18 +316,31 @@ export function buildReport(i: ReportInput): ClientReport {
     const prevQueriesWhole = g.queriesPrev.length < QUERY_LIST_LIMIT / 2 || g.queriesPrev.some((q) => q.clicks === 0 && q.impressions <= 1);
     // Last month's clicks scaled to this month's days, as the totals are: 31 days against 30 (or a month still settling) isn't a gain or a loss.
     const k = daysOf(g.period) / daysOf(g.prevPeriod);
-    const prevByPage = new Map(g.pagesPrev.map((p) => [pageKey(p.page), p]));
-    const nowByPage = new Map(g.pagesNow.map((p) => [pageKey(p.page), p]));
-    const gains = (hasPrev ? g.pagesNow : [])
-      .map((p) => ({ page: p.page, clicks: p.clicks, prev: prevByPage.get(pageKey(p.page)) }))
+    // Two addresses of one page (the home page with and without "index", with and without "www") are one page to a shop owner: they get the same name, so they are summed
+    // before any line is written, not listed twice ("The home page lost 53% ... The home page lost 39%").
+    const mergeByName = (rows: readonly PageRow[]): PageRow[] => {
+      const by = new Map<string, PageRow>();
+      for (const r of rows) {
+        const key = nameKey(r.page);
+        const cur = by.get(key);
+        by.set(key, cur ? { page: cur.clicks >= r.clicks ? cur.page : r.page, clicks: cur.clicks + r.clicks, impressions: cur.impressions + r.impressions, position: Math.min(cur.position, r.position) } : r);
+      }
+      return [...by.values()];
+    };
+    const pagesNow = mergeByName(g.pagesNow);
+    const pagesPrev = mergeByName(g.pagesPrev);
+    const prevByPage = new Map(pagesPrev.map((p) => [nameKey(p.page), p]));
+    const nowByPage = new Map(pagesNow.map((p) => [nameKey(p.page), p]));
+    const gains = (hasPrev ? pagesNow : [])
+      .map((p) => ({ page: p.page, clicks: p.clicks, prev: prevByPage.get(nameKey(p.page)) }))
       .filter((p) => p.prev || prevPagesWhole)
       .map(({ prev, ...p }) => ({ ...p, before: prev?.clicks ?? 0 }))
       .map((p) => ({ ...p, gained: Math.round(p.clicks - p.before * k), changePct: pct(p.clicks, p.before * k) }))
       .filter((p) => p.gained >= 10 && (p.before === 0 || (p.changePct ?? 0) >= 20))
       .sort((a, b) => b.gained - a.gained)
       .slice(0, 5);
-    const losses = g.pagesPrev
-      .map((p) => ({ page: p.page, before: p.clicks, clicks: nowByPage.get(pageKey(p.page))?.clicks ?? 0 }))
+    const losses = pagesPrev
+      .map((p) => ({ page: p.page, before: p.clicks, clicks: nowByPage.get(nameKey(p.page))?.clicks ?? 0 }))
       .map((p) => ({ ...p, lost: Math.round(p.before * k - p.clicks), changePct: pct(p.clicks, p.before * k) }))
       .filter((p) => p.before >= 30 && p.lost >= 10 && (p.changePct ?? 0) <= -25)
       .sort((a, b) => b.lost - a.lost)
@@ -344,12 +363,16 @@ export function buildReport(i: ReportInput): ClientReport {
       lastYear: g.yoyTotals ?? null,
       wins: { pages: gains, reachedPageOne: reached },
       watch: { pages: losses.map((p) => ({ ...p, onNextPlan: plannedNext.some((w) => w.subjectKind === "page" && !!w.subjectValue && pageKey(w.subjectValue) === pageKey(p.page)) })) },
+      brand: (() => {
+        const b = g.queriesNow.filter((q) => q.branded);
+        return { clicks: b.reduce((n, q) => n + q.clicks, 0), searches: b.length };
+      })(),
       topQueries: [...g.queriesNow].sort((a, b) => b.clicks - a.clicks || b.impressions - a.impressions).slice(0, 10).map((q) => ({ query: q.query, clicks: q.clicks, impressions: q.impressions, position: r1(q.position), branded: !!q.branded })),
     };
     if (g.prevTotals && daysOf(g.prevPeriod) !== daysOf(g.period)) notes.push(`${monthLabel(i.month)} has ${daysOf(g.period)} days counted and ${monthLabel(prevMonth(i.month))} ${daysOf(g.prevPeriod)}, so the changes from one month to the next are per day.`);
     if (periods.partial) notes.push(`Google's numbers run to ${g.period.end}: the last days of ${monthLabel(i.month)} aren't settled yet (Google reports with a delay of about 3 days).`);
     const c = search.vsPrevious;
-    head(95, `${fmt(g.totals.clicks)} people clicked through to your site from Google in ${monthLabel(i.month)}${c?.clicks != null ? `, ${c.clicks >= 0 ? "up" : "down"} ${Math.abs(c.clicks)}%${g.prevTotals && daysOf(g.prevPeriod) !== daysOf(g.period) ? " a day" : ""} on ${monthLabel(prevMonth(i.month))}` : ""}. You appeared in Google ${fmt(g.totals.impressions)} times${c?.clicks != null && c.clicks <= -DIP ? ". We saw the dip, and the honest part below says what we are doing about it" : ""}.`, "traffic");
+    head(95, `${fmt(g.totals.clicks)} people clicked through to your site from Google in ${monthLabel(i.month)}${c?.clicks != null ? `, ${c.clicks >= 0 ? "up" : "down"} ${Math.abs(c.clicks)}% compared with ${monthWord(prevMonth(i.month), i.month)}` : ""}. You appeared in Google ${fmt(g.totals.impressions)} times${c?.clicks != null && c.clicks <= -DIP ? ". We saw the dip, and the honest part below says what we are doing about it" : ""}.`, "traffic");
     if (!g.prevTotals || (!g.prevTotals.clicks && !g.prevTotals.impressions)) notes.push(`We have no Google numbers for ${monthLabel(prevMonth(i.month))}, so there is no comparison with the month before.`);
     if (search.wins.reachedPageOne.length && !i.rankings?.summary.reachedPage1.length) head(80, `${search.wins.reachedPageOne.length} search${search.wins.reachedPageOne.length === 1 ? "" : "es"} reached page 1 of Google.`);
   } else {
@@ -381,7 +404,7 @@ export function buildReport(i: ReportInput): ClientReport {
   const monthEnd = monthRange(i.month).end;
   const recentDone = work.filter((w) => w.status === "done" && w.doneOn && w.doneOn <= monthEnd && w.doneOn >= addDays(monthEnd, -100));
   const didItWork = buildDidItWork(recentDone, i.workNotes, monthEnd);
-  if (done.length) head(40, `${done.length} piece${done.length === 1 ? "" : "s"} of work finished${workGroups.length > 1 ? `: ${workGroups.slice(0, 3).map((g) => `${g.label.toLowerCase()} (${g.items.length})`).join(", ")}` : ""}.`);
+  if (done.length) head(40, `${done.length} piece${done.length === 1 ? "" : "s"} of work finished${workGroups.length > 1 ? `: ${workGroups.slice(0, 4).map((g) => groupPhrase(g.key, g.items.length)).join(", ")}` : ""}.`);
 
   // --- links ---
   const monthLinks = i.links.filter((l) => l.month === i.month && l.status !== "cancelled");
@@ -438,7 +461,7 @@ export function buildReport(i: ReportInput): ClientReport {
   if (gbp) for (const c of gbpHeadline(gbp)) head(c.s, c.t, "gbp");
   const aiKeywords = i.aiKeywords ?? null;
   for (const c of aiHeadline(ai, aiKeywords, i.client.name)) head(c.s, c.t, "ai");
-  const market = (i.market ?? []).map((m) => ({ keyword: m.keyword, day: m.day, text: safeLine(m.text, `Google's results for "${m.keyword}" changed.`) }));
+  const market = marketLines(i.market ?? [], new Set((rankings?.keywords ?? []).filter((k) => k.tier === 1).map((k) => k.keyword.trim().toLowerCase())));
 
   // --- visits and leads from Google (only a client with Analytics has this part) ---
   const analytics = buildAnalytics(i.analytics);
@@ -467,7 +490,25 @@ export function buildReport(i: ReportInput): ClientReport {
 
   // --- next month ---
   const planned = plannedNext;
-  const nextPlan = { month: next, monthLabel: monthLabel(next), items: planned.slice(0, 8).map((w) => { const why = whyOf(w); return { title: safeLine(w.clientLine || defaultLine(w), defaultLine(w)), ...(why ? { why } : {}) }; }), more: Math.max(0, planned.length - 8) };
+  // Items with a line of their own (or a reason) are listed as written; the rest are grouped by kind with a count, in plain words ("Getting 5 new links noticed by Google").
+  const planLines: { title: string; why?: string }[] = [];
+  const grouped = new Map<string, { kind: string; n: number; at: number; first: (typeof planned)[number] }>();
+  for (const w of planned) {
+    const why = whyOf(w);
+    if (w.clientLine || why) {
+      planLines.push({ title: safeLine(w.clientLine || defaultLine(w), defaultLine(w)), ...(why ? { why } : {}) });
+      continue;
+    }
+    const key = defaultLine(w);
+    const g = grouped.get(key);
+    if (g) g.n++;
+    else {
+      grouped.set(key, { kind: w.kind, n: 1, at: planLines.length, first: w });
+      planLines.push({ title: key });
+    }
+  }
+  for (const g of grouped.values()) if (g.n > 1 || plannedPhrase(g.kind, 1)) planLines[g.at] = { title: `${plannedPhrase(g.kind, g.n) ?? `${planLines[g.at].title.replace(/\.$/, "")} (${g.n})`}.` };
+  const nextPlan = { month: next, monthLabel: monthLabel(next), items: planLines.slice(0, 8), more: Math.max(0, planLines.length - 8) };
 
   // The biggest first (ties keep the order they were found in), at most five.
   const ranked = cand.map((c, n) => ({ ...c, n })).sort((a, b) => b.s - a.s || a.n - b.n);
@@ -479,7 +520,7 @@ export function buildReport(i: ReportInput): ClientReport {
   for (const c of ranked) if (chosen.size < 5) chosen.add(c.n);
   const headline = ranked.filter((c) => chosen.has(c.n)).slice(0, 5).map((c) => c.t);
   if (!headline.length) headline.push(`No traffic numbers, finished work or placements are on record for ${monthLabel(i.month)}.`);
-  return { client: i.client, month: i.month, monthLabel: monthLabel(i.month), ...(i.preparedBy ? { preparedBy: i.preparedBy } : {}), ...(i.today ? { builtOn: i.today } : {}), ...(i.startedOn ? { startedOn: i.startedOn } : {}), headline, search, work: { total: done.length, byArea }, links, pr, issues, ...(issuesMonth ? { issuesMonth } : {}), ai, rankings, ...(analytics ? { analytics } : {}), ...(gbp ? { gbp } : {}), ...(aiKeywords ? { aiKeywords } : {}), ...(authority ? { authority } : {}), workGroups, didItWork, market, ...(local ? { local } : {}), next: nextPlan, notes };
+  return { client: i.client, month: i.month, monthLabel: monthLabel(i.month), ...(i.preparedBy ? { preparedBy: i.preparedBy } : {}), ...(i.today ? { builtOn: i.today } : {}), ...(i.startedOn ? { startedOn: i.startedOn } : {}), headline, search, work: { total: done.length, byArea }, links, pr, issues, ...(issuesMonth ? { issuesMonth } : {}), ai, rankings, ...(analytics ? { analytics } : {}), ...(gbp ? { gbp } : {}), ...(aiKeywords ? { aiKeywords } : {}), ...(i.gaps?.length ? { gaps: [...i.gaps] } : {}), ...(authority ? { authority } : {}), workGroups, didItWork, market, ...(local ? { local } : {}), next: nextPlan, notes };
 }
 
 // --- HTML ----------------------------------------------------------------------------------
@@ -500,7 +541,55 @@ const shortDay = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("e
 const longDate = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
 /** A change in clicks smaller than this (in percent) is "about the same", not a dip: a month of 31 days against 30 moves the per-day figure by itself. */
 const DIP = 2;
+/** What names a page: its name ("the home page"), or its address when it has no readable name (so unreadable pages are never merged into one). */
+const nameKey = (u: string) => {
+  const n = pageName(u);
+  return n === "a page on your site" ? pageKey(u) : n;
+};
+const FEATURE_WORDS: Record<string, string> = { ai_overview: "an AI answer box", local_pack: "the map results", people_also_ask: "People also ask", video: "videos", featured_snippet: "a featured answer", knowledge_graph: "a knowledge panel", top_stories: "top stories", images: "images", shopping: "shopping results", popular_products: "popular products", twitter: "tweets", discussions_and_forums: "discussions and forums", perspectives: "perspectives" };
+/**
+ * The changes in Google's results a client reads: each says WHICH search it is about, a change Google made for a main search is kept whatever it is, and on any other
+ * search only an AI answer box or the map results coming or going matter to a shop owner (images, videos, discussions do not). The same line is printed once.
+ */
+export function marketLines(items: readonly { keyword: string; day: string; text: string; kind?: string; who?: string }[], main: ReadonlySet<string>): { keyword: string; day: string; text: string; kind?: string; who?: string }[] {
+  const seen = new Set<string>();
+  const out: { keyword: string; day: string; text: string; kind?: string; who?: string }[] = [];
+  for (const m of items) {
+    const kw = m.keyword.trim();
+    const isMain = main.has(kw.toLowerCase());
+    const feature = m.who ? FEATURE_WORDS[m.who] : undefined;
+    let text: string;
+    if (m.kind === "feature-appear" || m.kind === "feature-gone") {
+      if (!isMain && m.who !== "ai_overview" && m.who !== "local_pack") continue;
+      text = `For "${kw}", Google ${m.kind === "feature-appear" ? "now shows" : "no longer shows"} ${feature ?? "a new box"}.`;
+    } else if (m.kind === "page-type-change") {
+      if (!isMain) continue;
+      text = `For "${kw}": ${m.text.replace(/\s*Check that the target page[\s\S]*$/i, "").replace(/^The top 10 changed from/i, "Google's top results changed from")}`;
+    } else {
+      // A line stored before the kind was kept: the same wording, with the search named.
+      text = m.text.replace(/for this (?:search|keyword)/i, `for "${kw}"`);
+      if (!/"/.test(text)) text = `For "${kw}": ${text}`;
+    }
+    const key = `${kw.toLowerCase()}|${text}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ keyword: m.keyword, day: m.day, text: safeLine(text, `Google's results for "${kw}" changed.`), ...(m.kind ? { kind: m.kind } : {}), ...(m.who ? { who: m.who } : {}) });
+  }
+  return out.slice(0, 6);
+}
+const dayWord = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
+/** ONE line for every finished piece of work that has not shown a gain yet, however many there are (the detail is in "Did it work?"). Null when none. */
+function notGainedLine(rows: readonly DidItWork[]): string | null {
+  const flat = rows.filter((d) => d.verdict !== "improved");
+  if (!flat.length) return null;
+  const days = flat.map((d) => d.doneOn).sort();
+  const when = days[0] === days[days.length - 1] ? `from ${dayWord(days[0])}` : `from ${dayWord(days[0])} to ${dayWord(days[days.length - 1])}`;
+  const first = Math.min(...flat.map((d) => d.after));
+  return `${flat.length === 1 ? "One change we made" : `${flat.length === 2 ? "Two" : flat.length} changes we made`} ${when} ${flat.length === 1 ? "has" : "have"} not shown a gain yet in the first ${first} days.`;
+}
 const sentence = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+/** "August" for the month before one in the same year, "December 2025" across a year end: a sentence names a month the way a person does. */
+const monthWord = (m: string, than: string) => (m.slice(0, 4) === than.slice(0, 4) ? new Date(`${m}-15T00:00:00Z`).toLocaleDateString("en-US", { month: "long", timeZone: "UTC" }) : monthLabel(m));
 const COUNT_WORD = ["No", "One", "Two", "Three", "Four", "Five"];
 
 /**
@@ -540,10 +629,8 @@ export { prettyLocation };
 export function honestPart(r: ClientReport): { attention: string[]; notes: string[] } {
   const attention: string[] = [];
   if (r.links?.lostOrWrong) attention.push(`${r.links.lostOrWrong} link${r.links.lostOrWrong === 1 ? " is" : "s are"} lost or ${r.links.lostOrWrong === 1 ? "points" : "point"} to the wrong page, and ${r.links.lostOrWrong === 1 ? "is" : "are"} being chased.`);
-  for (const d of r.didItWork ?? []) {
-    if (d.verdict === "improved") continue;
-    attention.push(`${d.line} (done ${d.doneOn}): ${d.verdictText.toLowerCase()} after ${d.after} days. ${d.note}`.replace(/\s+/g, " ").trim());
-  }
+  const early = notGainedLine(r.didItWork ?? []);
+  if (early) attention.push(early);
   const slipped = r.rankings?.summary.leftPage1 ?? [];
   if (slipped.length) attention.push(`${slipped.length} search${slipped.length === 1 ? " slipped" : "es slipped"} off page 1 this month: ${slipped.slice(0, 5).join(", ")}${slipped.length > 5 ? " and more" : ""}.`);
   if (r.issues.openHighOrCritical) attention.push(`${r.issues.openHighOrCritical} high-priority site issue${r.issues.openHighOrCritical === 1 ? " is" : "s are"} still open.`);
@@ -560,7 +647,7 @@ export function honestPairs(r: ClientReport): { band: string | null; bandDoing?:
   const v = s?.vsPrevious ?? null;
   let band: string | null = null;
   if (v?.clicks != null && v.clicks <= -DIP) {
-    band = `Clicks from Google were down ${Math.abs(v.clicks)}% on ${monthLabel(prevMonth(r.month))}.`;
+    band = `Clicks from Google were down ${Math.abs(v.clicks)}% compared with ${monthWord(prevMonth(r.month), r.month)}.`;
     pairs.push({ what: band, ...(r.next.items.length ? { doing: `The work lined up for ${r.next.monthLabel} is under What happens next.` } : {}) });
   }
   if (v?.impressions != null && v.impressions >= 15 && v.clicks != null && v.clicks > -DIP && v.clicks <= 3) {
@@ -575,10 +662,8 @@ export function honestPairs(r: ClientReport): { band: string | null; bandDoing?:
   for (const what of aiDeclines(r.ai, r.aiKeywords)) pairs.push({ what });
   for (const what of r.gbp ? gbpDeclines(r.gbp) : []) pairs.push({ what });
   for (const m of r.rankings?.summary.moves?.down ?? []) if (!slipped.some((x) => x === m.keyword)) pairs.push({ what: `${m.keyword} moved down on Google, from ${m.from == null ? "not showing" : `position ${m.from}`} to ${m.to == null ? "not showing" : `position ${m.to}`}.` });
-  for (const d of r.didItWork ?? []) {
-    if (d.verdict === "improved") continue;
-    pairs.push({ what: `${d.line} (done ${d.doneOn}): ${d.verdictText.toLowerCase()} after ${d.after} days.` });
-  }
+  const early = notGainedLine(r.didItWork ?? []);
+  if (early) pairs.push({ what: early, doing: "We are watching them; the detail is under Did it work? below." });
   if (r.issues.openHighOrCritical) pairs.push({ what: `${r.issues.openHighOrCritical} high-priority site issue${r.issues.openHighOrCritical === 1 ? " is" : "s are"} still open.` });
   const hasData = !!(s || r.rankings || r.workGroups?.length);
   // The band is the first decline; the list is the rest, so nothing is said twice.
@@ -619,22 +704,28 @@ export function renderReportHtml(r: ClientReport, brand: BrandSpec = SP_BRAND): 
     const v = s.vsPrevious;
     const y = s.vsLastYear;
     const pos = s.totals.position;
+    const bq = s.topQueries.filter((q) => q.branded);
+    const bl = s.brand ?? (bq.length ? { clicks: bq.reduce((n, q) => n + q.clicks, 0), searches: bq.length } : null);
     add("rank", `<section><h2>What Google sent you</h2><p class="sub">${esc(shortDay(s.period.start))} to ${esc(shortDay(s.period.end))}${s.partial ? " (the last days aren't settled yet)" : ""}. Clicks are people who clicked through to your site; appearances are the times your site was shown in Google.</p>
 <div class="kpis">${kpi("Clicks from Google", figure(s.totals.clicks), vs(v?.clicks ?? null), tone(v?.clicks ?? null))}${kpi("Times you appeared in Google", figure(s.totals.impressions), vs(v?.impressions ?? null), tone(v?.impressions ?? null))}${kpi("Share of appearances that got a click", figure(Math.round(s.totals.ctr * 1000) / 10, "%", 1), vs(v?.ctr ?? null), tone(v?.ctr ?? null))}${kpi("Average place on Google", pos === null ? TO_CONFIRM : String(pos), v?.position != null ? placesText(v.position) : "", tone(v?.position ?? null, true))}</div>
 ${y ? `<p class="sub">Against ${esc(monthLabel(yearAgo(r.month)))}: clicks ${esc(sgn(y.clicks) || TO_CONFIRM)}, appearances ${esc(sgn(y.impressions) || TO_CONFIRM)}.</p>` : ""}
 ${s.wins.pages.length ? `<h3>Pages that gained</h3>${table('<th>Page</th><th class="n">Clicks</th><th class="n">Last month</th><th class="n">Change</th>', s.wins.pages.map((p) => `<tr><td>${esc(pageName(p.page, { cap: true }))}</td><td class="n">${fmt(p.clicks)}</td><td class="was n">${fmt(p.before)}</td><td class="n good">${p.changePct === null ? "new" : esc(sgn(p.changePct))}</td></tr>`).join(""))}` : ""}
 ${s.wins.reachedPageOne.length ? `<h3>Searches that reached page 1</h3>${table('<th>Search</th><th class="n">Place now</th><th class="n">Before</th><th class="n">Times shown</th>', s.wins.reachedPageOne.map((q) => `<tr><td>${esc(q.query)}</td><td class="now n">${q.position}</td><td class="was n">${q.before ?? "Not showing"}</td><td class="n">${fmt(q.impressions)}</td></tr>`).join(""))}` : ""}
-${s.topQueries.length ? `<h3>Top searches</h3>${table('<th>Search</th><th class="n">Clicks</th><th class="n">Times shown</th><th class="n">Place</th>', s.topQueries.map((q) => `<tr><td>${esc(q.query)}${q.branded ? ' <span class="tag">your name</span>' : ""}</td><td class="n">${fmt(q.clicks)}</td><td class="n">${fmt(q.impressions)}</td><td class="n">${q.position}</td></tr>`).join(""))}` : ""}</section>`);
+${s.topQueries.some((q) => !q.branded) || bl?.clicks ? `<h3>Top searches</h3>${s.topQueries.some((q) => !q.branded) ? table('<th>Search</th><th class="n">Clicks</th><th class="n">Times shown</th><th class="n">Place</th>', s.topQueries.filter((q) => !q.branded).map((q) => `<tr><td>${esc(q.query)}</td><td class="n">${fmt(q.clicks)}</td><td class="n">${fmt(q.impressions)}</td><td class="n">${q.position}</td></tr>`).join("")) : ""}${bl?.clicks ? `<p class="sub">People who searched for your business name: ${fmt(bl.clicks)} click${bl.clicks === 1 ? "" : "s"} from ${bl.searches} search${bl.searches === 1 ? "" : "es"}.</p>` : ""}` : ""}</section>`);
   }
   if (r.analytics) add("rank", renderAnalyticsHtml(r.analytics));
-  if (r.market?.length) add("rank", `<section><h2>Changes in Google's results</h2><p class="sub">Google changed what it shows for some of the searches that matter to this business. Worth knowing; we are watching these.</p><ul class="work">${r.market.map((m) => `<li><span class="d">${esc(shortDay(m.day))}</span> ${esc(P(m.text))}</li>`).join("")}</ul></section>`);
+  const marketShown = marketLines(r.market ?? [], new Set((r.rankings?.keywords ?? []).filter((k) => k.tier === 1).map((k) => k.keyword.trim().toLowerCase())));
+  if (marketShown.length) add("rank", `<section><h2>Changes in Google's results</h2><p class="sub">Google changed what it shows for some of the searches that matter to this business. Worth knowing; we are watching these.</p><ul class="work">${marketShown.map((m) => `<li><span class="d">${esc(shortDay(m.day))}</span> ${esc(P(m.text))}</li>`).join("")}</ul></section>`);
 
   // --- the honest part ---
   const honest = honestPart(r);
   const hp = honestPairs(r);
   add("honest", honestBlock({ band: hp.band, bandDoing: hp.bandDoing, bandIsDecline: hp.bandIsDecline, chart: hp.chart, pairs: hp.pairs, notes: [...honest.notes, `Figures come from Google's search data, ${r.analytics ? "your website visits data, " : ""}our ranking checks and our work records, where this site has them. A number we do not have says ${TO_CONFIRM}.`] }));
   if (r.didItWork?.length) {
-    add("honest", `<section><h2>Did it work?</h2><p class="sub">Work finished about 4, 8 and 13 weeks ago, read against Google's numbers. Indicative: a few weeks of data is a hint, not a promise.</p>${table('<th>Work</th><th>Done</th><th class="n">Read after</th><th>What the numbers say</th>', r.didItWork.map((d) => `<tr><td>${esc(P(d.line))}</td><td class="was">${esc(shortDay(d.doneOn))}</td><td class="n">${d.after} days</td><td><strong>${esc(P(d.verdictText))}</strong><div class="sub">${esc(P(d.note))}</div></td></tr>`).join(""))}</section>`);
+    const say: Record<string, string> = { improved: "Up after the work", declined: "Down after the work", flat: "No clear change yet", mixed: "Mixed: some up, some down" };
+    const rows = r.didItWork.slice(0, 6);
+    const more = r.didItWork.length - rows.length;
+    add("honest", `<section><h2>Did it work?</h2>${table('<th>Work</th><th>Done</th><th>What the numbers say</th>', rows.map((d) => `<tr><td>${esc(P(d.line))}</td><td class="was">${esc(shortDay(d.doneOn))}</td><td><strong>${esc(say[d.verdict] ?? P(d.verdictText))}</strong> <span class="sub">after ${d.after} days</span></td></tr>`).join(""))}${more > 0 ? `<p class="sub">And ${more} more.</p>` : ""}<p class="sub">These are early readings. Google updates and other work we did can move the numbers at the same time, so a few weeks of data is a hint, not proof.</p></section>`);
   }
 
   // --- what was done, on the site / off the site ---

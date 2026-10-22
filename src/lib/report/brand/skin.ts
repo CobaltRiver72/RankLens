@@ -61,17 +61,18 @@ main{position:relative;z-index:1}
 .cover h1.l{font-size:calc(20*var(--u))}.cover h1.xl{font-size:calc(16*var(--u))}
 .cover h1 .red{color:var(--red)}
 .cover .sub{font-size:calc(9.4*var(--u));color:var(--gray);margin-top:6mm;padding-top:4mm;border-top:1px solid rgba(255,255,255,.2);position:relative;z-index:2}
-.close{position:relative;background:var(--black);color:#fff;margin:8mm 0 0;padding:14mm 11mm 13mm;overflow:hidden;break-inside:avoid}
-.close .eyebrow{color:var(--gray);letter-spacing:.34em;position:relative;z-index:2}
-.close h2{font-size:calc(19*var(--u));color:#fff;border:0;padding:0;margin:0 0 6mm;line-height:1.16;position:relative;z-index:2}
+.close{position:relative;background:var(--black);color:#fff;margin:2mm 0 0;padding:4.5mm 8mm 3.5mm;overflow:hidden;break-inside:avoid}
+.close .eyebrow{color:var(--gray);letter-spacing:.34em;position:relative;z-index:2;margin-bottom:2mm}
+.close h2{font-size:calc(13*var(--u));color:#fff;border:0;padding:0;margin:0 0 2mm;line-height:1.16;position:relative;z-index:2}
 .close h2 .red{color:var(--red)}
+.close h2 br{display:none}.close h2 .red{margin-left:.35em}
 .close p{color:var(--gray);font-size:calc(9*var(--u));position:relative;z-index:2;margin:0}
 .eyebrow{font-family:var(--display);font-size:calc(7.4*var(--u));font-weight:700;letter-spacing:.28em;color:var(--red);text-transform:var(--caps);margin:0 0 1.5mm;break-after:avoid}
 h1,h2,h3,h4{font-family:var(--display);color:var(--ink)}
 h2{font-size:calc(12*var(--u));font-weight:700;text-transform:var(--caps);letter-spacing:-.005em;margin:0 0 3mm;padding-bottom:2mm;border-bottom:2px solid var(--red);break-after:avoid;line-height:1.3}
 h3{font-size:calc(8.6*var(--u));font-weight:700;text-transform:var(--caps);letter-spacing:.06em;margin:4mm 0 1.5mm;break-after:avoid}
 h4{font-size:calc(7.6*var(--u));font-weight:700;text-transform:var(--caps);letter-spacing:.06em;color:var(--dgray);margin:3mm 0 1mm;break-after:avoid}
-section,.sec{margin:0 0 6mm}
+section,.sec{margin:0 0 5mm}
 p{margin:0 0 2.6mm;orphans:3;widows:3}
 .sub,.src,.note,.then{font-size:calc(8.4*var(--u));color:var(--dgray)}
 .sub{margin:0 0 2.2mm}.src{margin:0 0 2.2mm}
@@ -125,7 +126,7 @@ ol.steps li b{color:var(--ink)}
 /* an intro, a stat row or a short list travels with the table or chart it introduces; the honest part stays on one page when it fits */
 h2+.sub,h2+.src,h3+.sub,.kpis,.cmp{break-after:avoid}
 .sub+.table-wrap,.src+.table-wrap,.kpis+.table-wrap,.cmp+.table-wrap,ul.work+.table-wrap,.sub+.kpis,.src+.cmp,.sub+.cols{break-before:avoid}
-section.honest{break-inside:avoid}
+
 a{color:inherit;text-decoration:none}
 /* since we started */
 .gridpair{display:flex;gap:6mm;margin:2mm 0 3mm;break-inside:avoid}.gridpair>div{flex:1;min-width:0}
@@ -162,8 +163,8 @@ export const agencyCss = (accent: string) => `:root{--red:${accent};--accent:${a
 .cover h1.l{font-size:calc(20*var(--u))}.cover h1.xl{font-size:calc(16*var(--u))}
 .cover h1 .red{color:var(--red)}
 .cover .sub{color:var(--dgray);border-top:1px solid var(--line);margin-top:4mm;padding-top:3mm}
-.close{background:var(--fill);color:var(--ink);border-left:4px solid var(--red);padding:9mm 9mm 8mm}
-.close .eyebrow{color:var(--red);letter-spacing:.06em}.close h2{color:var(--ink);font-size:calc(17*var(--u))}.close p{color:var(--dgray)}
+.close{background:var(--fill);color:var(--ink);border-left:4px solid var(--red);padding:4mm 8mm 4mm}
+.close .eyebrow{color:var(--red);letter-spacing:.06em}.close h2{color:var(--ink);font-size:calc(13*var(--u))}.close p{color:var(--dgray)}
 .eyebrow{letter-spacing:.06em;font-size:calc(8.2*var(--u))}
 h2{font-size:calc(14*var(--u));letter-spacing:0;border-bottom-width:2px}
 h3{font-size:calc(10.5*var(--u));letter-spacing:0}
@@ -218,7 +219,7 @@ export function sectionWeight(html: string): number {
   const count = (re: RegExp) => (html.match(re) ?? []).length;
   return count(/<tr\b/g) * 1.2 + count(/<li\b/g) * 1.4 + count(/class="kpis"|class="cmp"/g) * 4 + count(/<h3\b|<h4\b/g) * 1.6 + count(/<svg\b/g) * 7 + count(/<p\b/g) * 1.6 + count(/class="mini"/g) * 6 + count(/<img\b/g) * 12;
 }
-const KEEP_BELOW = 22;
+const KEEP_BELOW = 9;
 
 const titleSize = (name: string) => (name.length > 30 ? "xl" : name.length > 19 ? "l" : "");
 
@@ -245,7 +246,7 @@ export function renderBrandDoc(d: BrandDoc, brand: BrandSpec = SP_BRAND): string
   const short = sh
     ? `<section class="keep"><div class="eyebrow">${esc(sh.eyebrow ?? "Section 1 · The short version")}</div><h2>${esc(sh.title)}</h2>${sh.bullets.length ? `<ul class="bars">${sh.bullets.join("")}</ul>` : `<p>${esc(sh.empty ?? "")}</p>`}${sh.stats ?? ""}</section>`
     : "";
-  const bodyHtml = (short + body.join("")).replace(/<table(?![^>]*\bclass=)([^>]*)>([\s\S]*?)<\/table>/g, (m, attrs: string, inner: string) => ((inner.match(/<tr\b/g) ?? []).length > 14 ? `<table class="long"${attrs}>${inner}</table>` : m));
+  const bodyHtml = (short + body.join("")).replace(/<table(?![^>]*\bclass=)([^>]*)>([\s\S]*?)<\/table>/g, (m, attrs: string, inner: string) => ((inner.match(/<tr\b/g) ?? []).length > 6 ? `<table class="long"${attrs}>${inner}</table>` : m));
   // One plain sentence for any concept that had to be named (the kit: never a term left bare).
   const text = bodyHtml.replace(/<[^>]*>/g, " ");
   const gloss = glossaryFor(text);

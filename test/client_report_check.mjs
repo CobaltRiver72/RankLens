@@ -104,7 +104,7 @@ const base = {
   assert.equal(r.search.topQueries[0].query, "ceramic coating test city");
   assert.equal(r.search.topQueries.find((q) => q.branded).query, "test detailer");
   assert.equal(r.search.partial, false);
-  assert.match(r.headline[0], /1,200 people clicked through to your site from Google in September 2026, up 24% a day on August 2026\. You appeared in Google 24,000 times/);
+  assert.match(r.headline[0], /1,200 people clicked through to your site from Google in September 2026, up 24% compared with August\. You appeared in Google 24,000 times/);
   assert.ok(r.headline.some((h) => /search reached page 1 of Google/.test(h)));
   assert.ok(r.headline.some((h) => /2 pieces of work finished/.test(h)));
   ok("traffic against last month and last year, pages that gained, keywords that reached page 1, what to watch");

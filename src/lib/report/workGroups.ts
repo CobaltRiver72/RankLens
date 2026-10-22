@@ -132,3 +132,64 @@ export function pickForResults<T extends { doneOn?: string; status: string }>(it
   const monthly = ok.filter((w) => (w.doneOn as string).startsWith(month) && !windows.includes(w));
   return [...windows, ...monthly].slice(0, cap);
 }
+
+/** A group of finished work as a phrase with its count, in a shop owner's words: "3 page improvements", "6 on your Google profile". */
+export function groupPhrase(key: string, n: number): string {
+  const s = (one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  switch (key) {
+    case "pages":
+      return s("page clean-up", "page clean-ups");
+    case "improvements":
+      return s("page improvement", "page improvements");
+    case "internal":
+      return s("link between your pages", "links between your pages");
+    case "links":
+      return s("link or article on another site", "links and articles on other sites");
+    case "press":
+      return s("press item", "press items");
+    case "gbp":
+      return `${n} on your Google profile`;
+    default:
+      return `${n} other`;
+  }
+}
+
+/**
+ * Planned work that has no line of its own, grouped by what it is: five items of the same kind are one line with a count, not the kind's name five times. `n` is how many.
+ * Null when the kind has no plain wording (the caller keeps the item's own line).
+ */
+export function plannedPhrase(kind: string, n: number): string | null {
+  const many = n > 1;
+  switch (kind) {
+    case "force-index":
+      return many ? `Getting ${n} new links noticed by Google` : "Getting a new link noticed by Google";
+    case "citation":
+      return many ? `${n} new business directory listings` : "A new business directory listing";
+    case "citations-campaign":
+      return "Cleaning up your business listings";
+    case "socials":
+      return "Collecting your social profiles";
+    case "link-purchase":
+      return many ? `${n} new links placed on other websites` : "A new link placed on another website";
+    case "outreach":
+      return "Asking other websites for links";
+    case "guest-post":
+      return many ? `${n} articles on other websites` : "An article on another website";
+    case "gmb-post":
+      return many ? `${n} posts on your Google profile` : "A post on your Google profile";
+    case "gmb-photos":
+      return "Adding photos to your Google profile";
+    case "gmb-reviews":
+      return "Review requests and replies";
+    case "gmb-categories":
+    case "gmb-services":
+    case "gmb-hours":
+      return "Updating your Google profile";
+    case "pr":
+      return many ? `${n} press releases` : "A press release";
+    case "internal-links":
+      return many ? `Links between ${n} of your pages` : null;
+    default:
+      return null;
+  }
+}

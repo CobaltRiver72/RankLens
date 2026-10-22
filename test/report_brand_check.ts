@@ -154,7 +154,8 @@ ok("the wording filter turns jargon into plain words (and is safe to run twice);
 // --- the page keeps whole sections together ----------------------------------------------------------------------------------------------------
 {
   assert.match(pages.monthly, /<section class="keep">/, "short sections are kept whole on a page");
-  assert.match(pages.monthly, /section\.honest\{break-inside:avoid\}/);
+  assert.match(pages.monthly, /h2\{[^}]*break-after:avoid/, "a heading is never left alone at the foot of a page");
+  assert.doesNotMatch(pages.monthly, /section\.honest\{break-inside:avoid\}/, "the honest part flows across pages instead of jumping whole to the next");
   assert.match(pages.monthly, /tr\{break-inside:avoid\}/);
   assert.match(pages.monthly, /thead\{display:table-header-group\}/, "a table that has to cross a page repeats its header");
   const longTable = renderReportHtml(buildReport(monthlyInput({ rankings: { ...monthlyInput().rankings!, keywords: Array.from({ length: 30 }, (_, i) => ({ ...monthlyInput().rankings!.keywords[0], keyword: `search ${i}` })) } })));

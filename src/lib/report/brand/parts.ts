@@ -48,9 +48,10 @@ export const panel = (title: string, html: string) => `<div class="panel"><h4>${
 export function honestBlock(o: { band: string | null; /** What is being done about the band's own sentence, when something specific is on record. */ bandDoing?: string; /** The band is itself one of the declines (so it needs a pairing too). */ bandIsDecline?: boolean; chart?: string; pairs: { what: string; doing?: string }[]; extra?: string; notes: string[] }): string {
   // An item with something specific on record says it; every other one shares the standing line, so no decline is ever shown bare.
   const shared = o.pairs.some((p) => !p.doing) || (!!o.bandIsDecline && !o.bandDoing);
-  const lead = o.bandDoing ? `<p><b>What we are doing about it.</b> ${esc(plainText(o.bandDoing))}</p>` : "";
-  const pairs = o.pairs.length || shared || lead
-    ? `${lead}${o.pairs.length ? `<ul class="bars">${o.pairs.map((p) => `<li><b>${esc(plainText(p.what))}</b>${p.doing ? ` <span>${esc(plainText(p.doing))}</span>` : ""}</li>`).join("")}</ul>` : ""}${shared ? `<p><b>What we are doing about it.</b> ${esc(SHARED_DOING)}</p>` : ""}`
+  // One "What we are doing about it": what is on record for the first item, and the standing line for the others, in the same paragraph.
+  const doing = [o.bandDoing ? plainText(o.bandDoing) : "", shared ? SHARED_DOING : ""].filter(Boolean).join(" ");
+  const pairs = o.pairs.length || doing
+    ? `${o.pairs.length ? `<ul class="bars">${o.pairs.map((p) => `<li><b>${esc(plainText(p.what))}</b>${p.doing ? ` <span>${esc(plainText(p.doing))}</span>` : ""}</li>`).join("")}</ul>` : ""}${doing ? `<p><b>What we are doing about it.</b> ${esc(doing)}</p>` : ""}`
     : "";
   const right = `${pairs}<p><b>One more thing worth knowing.</b> ${esc(ALGORITHM_PARAGRAPH)}</p>`;
   const body = o.chart ? `<div class="cols"><div>${o.chart}</div><div>${right}</div></div>` : right;

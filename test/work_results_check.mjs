@@ -175,4 +175,24 @@ ok("which items can be read: done, with a page, keyword or the site");
   ok("a page that went from no clicks to many is an improvement, not 'too few clicks'");
 }
 
+// A site that lost almost every click is not a control: dividing by (1 + -98.8%) multiplied a page's own -10% into +700% "against the site" (NVS Customs, September 2026:
+// the hacked pages were cleaned out, the rest of the site "moved -98.8%").
+{
+  const totals = (clicks) => ({ start: "a", end: "b", clicks, impressions: clicks * 20, position: 8, days: 28 });
+  const win = (before, after) => ({ days: 28, ready: true, before: totals(before), after: totals(after), change: { clicks: Math.round(((after - before) / before) * 1000) / 10, impressions: 0, ctr: null, position: 0 } });
+  const own = win(100, 90);
+  for (const lost of [-90, -98.8, -100]) {
+    const site = { ...win(10_000, 10_000 * (1 + lost / 100)), change: { clicks: lost, impressions: 0, ctr: null, position: 0 } };
+    const r = againstSite(own, site);
+    assert.equal(r.site, null, `a site down ${lost}% is not shown as a comparison`);
+    assert.equal(r.adjusted, null, "and nothing is adjusted by it");
+    assert.equal(r.siteLost, lost);
+    assert.equal(verdictOf(own, r), "too-little-data", "so the page is not called a win or a loss against it");
+  }
+  const mild = againstSite(own, { ...win(10_000, 8_000), change: { clicks: -20, impressions: 0, ctr: null, position: 0 } });
+  assert.equal(mild.site, -20, "a site down 20% is still a control");
+  assert.equal(mild.adjusted, 12.5, "-10% on a site that fell 20% is +12.5% against it");
+  ok("a site that lost 90% or more of its clicks is not used to judge a page against (it multiplied -10% into +700%)");
+}
+
 console.log("work results checks passed");

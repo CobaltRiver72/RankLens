@@ -213,7 +213,16 @@ export async function reportFor(p, { month, today, preparedBy, tables, withResul
     }
   }
   const input = await gatherReport({ client: { id: p.id, name: p.name, domain: p.domain || undefined }, month, today, preparedBy, readers, gscNote, tables: { ...tables, issueEvents }, workNotes, range, ai, local, rankings, authority, market: marketChanges, issueAfter, analytics, analyticsNote, gbp, aiKeywords });
-  return buildReport({ ...input, ...(p.startedOn ? { startedOn: p.startedOn } : {}) });
+  // For the person reviewing the report: why a part is not in it (never printed in the page).
+  const tracked = (tables.trackedKeyword || []).filter((k) => k.projectId === p.id && k.status !== "retired").length;
+  const gaps = [];
+  if (!rankings) gaps.push(tracked ? `${tracked} keywords are tracked, but no Google check of them is stored for ${month}: no "Where you rank on Google".` : 'No keywords are tracked for this client: no "Where you rank on Google".');
+  if (!gbp) gaps.push('No Business Profile data is stored (no Google Maps checks of this client, or no reads of reviews, posts or its profile): no "Your Google Business Profile".');
+  if (!ai) gaps.push(`No AI answer was read in ${month}: no "Showing up in AI search".`);
+  if (!aiKeywords) gaps.push('No AI answer for a tracked search is stored (AI keyword tracking is off, or nothing was read): no "AI answers for your main searches".');
+  if (!p.startedOn) gaps.push('No start date is set for this client (Client → Business): the cover has no "SEO work began" line and the rankings have no "At the start" column.');
+  if (!readers) gaps.push("Search Console is not connected for this client: no traffic numbers.");
+  return buildReport({ ...input, gaps, ...(p.startedOn ? { startedOn: p.startedOn } : {}) });
 }
 
 const out = async (res) => {

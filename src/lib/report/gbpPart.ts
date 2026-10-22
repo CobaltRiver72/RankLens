@@ -203,5 +203,5 @@ export function renderGbpHtml(g: GbpReportPart): string {
   if (g.history) {
     parts.push(`<h3>Rating and reviews over time</h3>${table(`<th>End of</th><th class="n">Rating</th><th class="n">Reviews in all</th>`, g.history.map((h) => `<tr><td>${esc(monthShort(h.month))}</td>${cell(true, h.rating == null ? null : String(h.rating))}${cell(true, h.reviews == null ? null : fmt(h.reviews))}</tr>`).join(""))}`);
   }
-  return parts.length ? `<section><h2>Your Google Business Profile</h2>${parts.map((x) => `<div class="keep">${x}</div>`).join("")}</section>` : "";
+  return parts.length ? `<section><h2>Your Google Business Profile</h2>${parts.join("")}</section>` : "";
 }

@@ -74,14 +74,21 @@ export interface SideBySide {
   adjusted: number | null;
   /** Position change (negative = moved up) of the subject judged against the site's: own - site. Equals own's with no site figure. */
   positionAdjusted: number | null;
+  /** Set when the site lost so much in the window (%, at or below -90) that it can't be used as a comparison. `site` is then null. */
+  siteLost?: number;
 }
+/** A site whose clicks fell by this much (%) or more over a window is not used to judge a page against. */
+export const CONTROL_FLOOR_PCT = -90;
 
 export function againstSite(own: WindowResult, site: WindowResult | null): SideBySide {
   const o = own.change?.clicks ?? null;
-  // A site that lost every click (-100%) can't be divided by: nothing to judge against.
+  // A site that lost (nearly) every click can't be divided by: (1 + own) / (1 + site) with a site at -98.8% multiplies the page's own change by about 80, so a page
+  // that fell 10% would read +700% "against the site". A site that lost 90% or more of its clicks in the window (a rebuild, a hacked site cleaned out, a migration)
+  // is not a control: nothing to judge against, and the figure is not shown as a comparison.
   const sRaw = site?.ready ? (site.change?.clicks ?? null) : null;
-  const s = sRaw !== null && sRaw <= -100 ? null : sRaw;
-  if (sRaw !== null && sRaw <= -100) return { own: o, site: sRaw, adjusted: null, positionAdjusted: null };
+  const unusable = sRaw !== null && sRaw <= CONTROL_FLOOR_PCT;
+  const s = unusable ? null : sRaw;
+  if (unusable) return { own: o, site: null, adjusted: null, positionAdjusted: null, siteLost: sRaw };
   const op = own.change?.position ?? null;
   const sp = site?.ready ? (site.change?.position ?? null) : null;
   const positionAdjusted = op === null ? null : sp === null ? op : Math.round((op - sp) * 10) / 10;

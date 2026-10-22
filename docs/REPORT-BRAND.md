@@ -79,3 +79,16 @@ The monthly report has, in the kit's order after the short version: **Where you 
 - The short version gives each area (traffic, rankings, Business Profile, AI) its best line before it fills by weight; the honest part pairs declines from any of them (a search that moved down, a rating that fell, an AI tool naming you less) with what is being done.
 - "Spam": we list the listings that look fake and not marked "Not spam"; nothing is claimed as reported, and "no longer showing" is not built (no history of flagged listings is stored).
 - "Since we started" keeps its own rankings, reviews and AI sections (computer only: the start snapshot has no phone checks); the new monthly-only parts are not in it.
+
+## Round 4: fixes from two printed live reports (Precision Tint GA, NVS Customs)
+Rules, each with a test in `test/report_round4_check.ts`:
+- **Pages.** Long tables (more than 6 rows) and lists flow across pages with a repeated header; the honest part is no longer held whole; the closing panel is compact and follows the last section; no page but the last is under about 60% full (measured on an NVS-shaped fixture: 12 pages down to 9).
+- **Words.** "down 1.6% compared with September" (the month before in the same year is a bare month name); finished work reads "12 pieces of work finished: 3 page improvements, 6 on your Google profile, 3 other" (`groupPhrase`).
+- **One line per page name.** Two addresses of one page (with and without www, a trailing slash) are one row, clicks added up.
+- **Rankings table.** The place is said once, in the intro; "No check" and "Not showing" are grey, not red; "was N" only where an earlier check exists; the searches that are not shown one by one are one plain line ("+5 more searches tracked; 1 on page 1", "N not showing"). Searches for the business name sit under the plain line "People who searched for your business name: N clicks from M searches", no chip.
+- **Changes in Google's results** name the search; duplicates merge; images and discussions are kept only for the main search; the AI answer box and the map results are always kept.
+- **The honest part** says work that has not shown a gain yet in ONE line (`notGainedLine`), and "What we are doing about it" once.
+- **Did it work?** one plain row each ("Up after the work", "No clear change yet"), at most 6 then "And N more", the caveat once under the table.
+- **What happens next** groups repeated kinds with a count in plain words (`plannedPhrase`: "Getting 5 new links noticed by Google").
+- **The -98.8% bug.** `againstSite` in `src/lib/work/results.ts` used the whole site's change as the control; a site that lost 90% or more of its clicks (a tracking gap, not a market) made a -10% page read as +700%. Now a site change of -90% or worse is not a control (`CONTROL_FLOOR_PCT`, field `siteLost`); the work is judged on its own change. Test in `test/work_results_check.mjs`.
+- **`report.gaps`** (added field, from `mcp/tools/clientReport.mjs`): plain reasons a part is missing (no ranking check stored, no start date, no AI answers, Search Console not connected). For whoever builds the report; never printed to the client. The cover's "SEO work began" line needs the project's start date (`project.startedOn`); without it the line is left out, never made up.

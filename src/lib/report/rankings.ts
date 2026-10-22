@@ -230,3 +230,18 @@ export function tableKeywords(part: RankingsPart, max = 15): { shown: KeywordRan
   const unseen = Math.max(0, part.summary.tracked - part.keywords.length);
   return { shown, rest: { count: rest.length + unseen, page1: rest.filter((k) => k.google.end != null && k.google.end <= 10).length } };
 }
+
+/**
+ * The report table's searches: the ones with a position somewhere (computer, phone or the map, now) or that moved (they had one a month ago), main searches first and at most `max`;
+ * the listed ones past `max` are counted (with how many are on page 1), and the searches that show nowhere are counted apart, to be said once in a line.
+ */
+export function splitKeywords(part: RankingsPart, max = 15): { shown: KeywordRank[]; moreListed: { count: number; page1: number }; nowhere: number } {
+  const sorted = part.keywords.map((k, i) => ({ k, i })).sort((a, b) => (a.k.tier ?? 2) - (b.k.tier ?? 2) || a.i - b.i).map((x) => x.k);
+  const has = (n: number | null | undefined) => n != null;
+  const listed = sorted.filter((k) => has(k.google.end) || has(k.phone?.end) || has(k.map.end) || (k.comparable && (has(k.google.start) || has(k.phone?.start) || has(k.map.start))));
+  const shown = listed.slice(0, max);
+  const more = listed.slice(max);
+  // `tracked` counts every keyword; a part stored before this kept a shorter list than it, so whatever the count says is left over is searches that show nowhere in what we read.
+  const unseen = Math.max(0, part.summary.tracked - part.keywords.length);
+  return { shown, moreListed: { count: more.length, page1: more.filter((k) => k.google.end != null && k.google.end <= 10).length }, nowhere: sorted.length - listed.length + unseen };
+}

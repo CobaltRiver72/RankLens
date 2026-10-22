@@ -7,7 +7,7 @@ import { buildRankings } from "../src/lib/report/rankings.ts";
 import { safeLine } from "../src/lib/report/evidence.ts";
 
 const DAY = 86_400_000;
-const MARKET_KINDS = new Set(["page-type-change", "feature-appear"]);
+const MARKET_KINDS = new Set(["page-type-change", "feature-appear", "feature-gone"]);
 
 export function reportData(store, project, month) {
   const [y, m] = month.split("-").map(Number);
@@ -36,7 +36,8 @@ export function reportData(store, project, month) {
   const market = store
     .events(project.id, { from: start, to: end, limit: 500 })
     .filter((e) => MARKET_KINDS.has(e.kind) && e.severity !== "info")
-    .slice(0, 4)
-    .map((e) => ({ keyword: e.keyword, day: e.day, text: safeLine(e.summary, `Google's results for "${e.keyword}" changed.`) }));
+    .slice(0, 40)
+    // The kind and the feature ride along so the report can word each change plainly and keep only the ones a shop owner cares about (monthly.ts `marketLines`).
+    .map((e) => ({ keyword: e.keyword, day: e.day, kind: e.kind, ...(e.who ? { who: e.who } : {}), text: safeLine(e.summary, `Google's results for "${e.keyword}" changed.`) }));
   return { rankings, market };
 }

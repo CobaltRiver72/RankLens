@@ -3,11 +3,10 @@
 // Pure.
 
 import { esc, kpi } from "./brand/parts.ts";
-import { tableKeywords, type KeywordRank, type RankingsPart } from "./rankings.ts";
+import { splitKeywords, type KeywordRank, type RankingsPart } from "./rankings.ts";
 import { prettyLocation } from "./brand/plain.ts";
 
 const pos = (n: number | null) => (n == null ? "Not showing" : `Position ${n}`);
-const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
 
 /** The headline lines this section gives the report's opening. */
 export function rankingsHeadline(k: RankingsPart): { s: number; t: string }[] {
@@ -24,10 +23,13 @@ export function rankingsHeadline(k: RankingsPart): { s: number; t: string }[] {
 
 export function renderRankingsHtml(k: RankingsPart, monthLabel: string, o: { max?: number } = {}): string {
   const s = k.summary;
-  const { shown, rest } = tableKeywords(k, o.max ?? 15);
+  const { shown, moreListed, nowhere } = splitKeywords(k, o.max ?? 15);
+  // The place the searches were made from is said once; a search made from somewhere else says so on its row.
+  const places = new Map<string, number>();
+  for (const x of k.keywords) if (x.location) places.set(x.location, (places.get(x.location) ?? 0) + 1);
+  const home = [...places.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
   const hasPhone = k.keywords.some((x) => x.phone);
   const hasSince = k.keywords.some((x) => x.since);
-  const alone = s.tracked - s.comparable;
   const table = (head: string, rows: string) => `<div class="table-wrap"><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
   const change = (...bits: (string | null)[]) => bits.filter(Boolean).join(", ");
   const kp: string[] = [];
@@ -39,11 +41,18 @@ export function renderRankingsHtml(k: RankingsPart, monthLabel: string, o: { max
   const move = (m: { keyword: string; from: number | null; to: number | null }) => `<li><strong>${esc(m.keyword)}</strong> <span class="sub">from ${esc(pos(m.from).toLowerCase())} to ${esc(pos(m.to).toLowerCase())}</span></li>`;
   const moves = s.moves && (s.moves.up.length || s.moves.down.length) ? `<div class="cols">${s.moves.up.length ? `<div><h3>Biggest moves up</h3><ul class="work">${s.moves.up.map(move).join("")}</ul></div>` : ""}${s.moves.down.length ? `<div><h3>Biggest moves down</h3><ul class="work">${s.moves.down.map(move).join("")}</ul></div>` : ""}</div>` : "";
   const short = (n: number | null) => (n == null ? "not showing" : String(n));
-  const cellOf = (now: number | null, was: number | null, comparable: boolean) => `<td class="n"><span class="now">${esc(pos(now))}</span>${comparable && now == null && was == null ? "" : ` <span class="sub">${comparable ? `was ${esc(short(was))}` : "no earlier check"}</span>`}</td>`;
+  // A position is red; "not showing" is grey, never a wall of red. The month-ago figure is only there when there was a check a month ago (the intro says so once).
+  const cellOf = (now: number | null, was: number | null, comparable: boolean) => `<td class="n">${now == null ? '<span class="was">Not showing</span>' : `<span class="now">${esc(pos(now))}</span>`}${comparable && !(now == null && was == null) ? ` <span class="sub">was ${esc(short(was))}</span>` : ""}</td>`;
   const row = (w: KeywordRank) =>
-    `<tr><td>${esc(w.keyword)}${w.location ? ` <span class="sub">${esc(prettyLocation(w.location))}</span>` : ""}${w.tier === 1 ? ' <span class="tag">main search</span>' : ""}</td>${cellOf(w.google.end, w.google.start, w.comparable)}${hasPhone ? (w.phone ? cellOf(w.phone.end, w.phone.start, w.phone.start != null || w.comparable) : `<td class="n was">Not checked</td>`) : ""}${w.mapRead === false ? `<td class="n was">Not checked</td>` : cellOf(w.map.end, w.map.start, w.comparable)}${hasSince ? (w.since?.checked ? `<td class="n was">${esc(pos(w.since.google))}</td>` : `<td class="n was">Not checked</td>`) : ""}</tr>`;
+    `<tr><td>${esc(w.keyword)}${w.location && w.location !== home ? ` <span class="sub">${esc(prettyLocation(w.location))}</span>` : ""}${w.tier === 1 ? ' <span class="tag">main search</span>' : ""}</td>${cellOf(w.google.end, w.google.start, w.comparable)}${hasPhone ? (w.phone ? cellOf(w.phone.end, w.phone.start, w.phone.start != null || w.comparable) : `<td class="n was">No check</td>`) : ""}${w.mapRead === false ? `<td class="n was">No check</td>` : cellOf(w.map.end, w.map.start, w.comparable)}${hasSince ? (w.since?.checked ? `<td class="n was">${esc(w.since.google == null ? "Not showing" : pos(w.since.google))}</td>` : `<td class="n was">No check</td>`) : ""}</tr>`;
   const head = `<th>Search</th><th class="n">On Google, computer</th>${hasPhone ? '<th class="n">On Google, phone</th>' : ""}<th class="n">On the Google map</th>${hasSince ? '<th class="n">At the start</th>' : ""}`;
-  return `<section><h2>Where you rank on Google</h2><div class="keep"><p class="sub">Where the searches we track stood a month ago and now, in ${esc(monthLabel)}${hasPhone ? ", on a computer, on a phone" : ", on a computer"} and on the Google map. Position 1 is the top.${alone > 0 ? ` ${alone} ${plural(alone, "search was", "searches were")} only checked once this month, so ${plural(alone, "it has", "they have")} no month-ago position to compare.` : ""}</p>
+  const anyNoEarlier = shown.some((w) => !w.comparable);
+  const intro = `Where the searches we track stood a month ago and now, in ${esc(monthLabel)}${hasPhone ? ", on a computer, on a phone" : ", on a computer"} and on the Google map${home ? `, for searches made around ${esc(prettyLocation(home))}` : ""}. Position 1 is the top.${anyNoEarlier ? ' A search with no "was" had no check a month ago.' : ""}${hasPhone || hasSince ? ' "No check" means we have no check of that kind on file.' : ""}`;
+  const tail = [
+    moreListed.count ? `+${moreListed.count} more search${moreListed.count === 1 ? "" : "es"} tracked; ${moreListed.page1} on page 1.` : "",
+    nowhere ? `${nowhere} more search${nowhere === 1 ? "" : "es"} we track ${nowhere === 1 ? "isn't" : "aren't"} on Google's first pages or the map yet; we're working on ${nowhere === 1 ? "it" : "them"}.` : "",
+  ].filter(Boolean);
+  return `<section><h2>Where you rank on Google</h2><div class="keep"><p class="sub">${intro}</p>
 <div class="kpis">${kp.join("")}</div></div>${moves}
-${table(head, shown.map(row).join(""))}${rest.count ? `<p class="sub">+${rest.count} more search${rest.count === 1 ? "" : "es"} tracked; ${rest.page1} on page 1.</p>` : ""}</section>`;
+${table(head, shown.map(row).join(""))}${tail.map((t) => `<p class="sub">${t}</p>`).join("")}</section>`;
 }

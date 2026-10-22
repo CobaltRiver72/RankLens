@@ -45,7 +45,7 @@ const bare = (html: string) => withoutBrandFurniture(html);
     issues: [{ id: "i", status: "open", severity: "high", title: "x" } as never],
   }));
   const h = honestPart({ ...rep, didItWork: [{ line: "Title change on your ceramic page.", doneOn: "2026-09-04", after: 28, verdict: "flat", verdictText: "No clear change", note: "Indicative, not proof." }, { line: "Better page.", doneOn: "2026-09-05", after: 28, verdict: "improved", verdictText: "Up", note: "" }] });
-  assert.ok(h.attention.some((x) => /No clear change/i.test(x)), "work that did not move is said plainly");
+  assert.ok(h.attention.some((x) => /not shown a gain yet/i.test(x)), "work that did not move is said plainly, in one line");
   assert.ok(!h.attention.some((x) => /Better page/.test(x)), "what worked is not listed as a problem");
   const html = renderReportHtml({ ...rep, didItWork: [] });
   assert.match(html, /<section class="honest">/);

@@ -177,3 +177,44 @@ export function yearReport(months = 12) {
 export const ACME_LOGO = "data:image/png;base64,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";
 export const ACME: ReportAgency = { id: "ag-acme", name: "Acme Marketing", website: "https://www.AcmeMarketing.example/about", logo: ACME_LOGO, accent: "#1d4ed8", createdAt: 1, updatedAt: 1 };
 export const acmeBrand = () => resolveBrand({ kind: "agency", agencyId: ACME.id }, [ACME]);
+
+// --- reports shaped like the two live ones Kalraj printed (September 2026) ---------------------------------------------------------------------------------
+/** A rich report the way NVS Customs' is: two web addresses of the home page, searches for the business name, seven finished fixes with early readings, planned work of a few kinds
+ * (five "get a link noticed", two directory listings), changes in Google's results (some on images and discussions, one repeated), and most of the tracked searches showing nowhere. */
+export function nvsLikeInput(): ReportInput {
+  const base = monthlyInput();
+  const home = (www: boolean) => `https://${www ? "www." : ""}${CLIENT.domain}/`;
+  const work = [
+    ...base.work.filter((w) => w.status === "done"),
+    ...Array.from({ length: 7 }, (_, n) => ({ id: `fix${n}`, kind: "schema", title: `fix ${n}`, status: "done", doneOn: "2026-10-05", subjectKind: "page", subjectValue: `https://${CLIENT.domain}/service-${n}/` })),
+    ...Array.from({ length: 5 }, (_, n) => ({ id: `fi${n}`, kind: "force-index", title: `index ${n}`, status: "planned", plannedFor: "2026-11" })),
+    ...Array.from({ length: 2 }, (_, n) => ({ id: `ci${n}`, kind: "citation", title: `listing ${n}`, status: "planned", plannedFor: "2026-11" })),
+    { id: "soc", kind: "socials", title: "socials", status: "planned", plannedFor: "2026-11" },
+    { id: "pl1", kind: "gmb-post", title: "post", status: "planned", plannedFor: "2026-11", clientLine: "Post about winter ceramic coating offers on your Google Business Profile." },
+  ];
+  const verdicts = ["flat", "declined", "flat", "flat", "declined", "flat", "improved"] as const;
+  const workNotes = Object.fromEntries(verdicts.map((v, n) => [`fix${n}`, { verdict: v, note: `${v === "improved" ? "Up" : v === "declined" ? "Down" : "No clear change"} after the work (28 days; the rest of the site moved -98.8% in the same days). Indicative, not proof: other changes happened in the window (4 Google updates, 63 changes on record, 104 other pieces of work).`, basis: 28 }]));
+  return {
+    ...base,
+    gsc: {
+      ...base.gsc!,
+      pagesNow: [{ page: home(false), clicks: 36, impressions: 900, position: 9 }, { page: home(true), clicks: 20, impressions: 400, position: 11 }, ...base.gsc!.pagesNow],
+      pagesPrev: [{ page: home(false), clicks: 77, impressions: 1200, position: 8 }, { page: home(true), clicks: 59, impressions: 800, position: 9 }, ...base.gsc!.pagesPrev],
+      queriesNow: [...base.gsc!.queriesNow, { query: "gulf coast tint", clicks: 14, impressions: 90, position: 1.3, branded: true }, { query: "gulfcoasttint.invalid", clicks: 5, impressions: 30, position: 1, branded: true }],
+    },
+    work,
+    workNotes: { ...base.workNotes, ...workNotes },
+    market: [
+      { keyword: "window tint naples", day: "2026-10-04", kind: "feature-appear", who: "images", text: "Google now shows images for this keyword." },
+      { keyword: "window tint naples", day: "2026-10-04", kind: "feature-appear", who: "images", text: "Google now shows images for this keyword." },
+      { keyword: "tint near me", day: "2026-10-09", kind: "feature-appear", who: "discussions_and_forums", text: "Google now shows discussions and forums for this keyword." },
+      { keyword: "ppf naples", day: "2026-10-12", kind: "feature-appear", who: "ai_overview", text: "Google now shows AI overview for this keyword." },
+      { keyword: "ceramic coating naples", day: "2026-10-13", kind: "feature-gone", who: "local_pack", text: "Google no longer shows the local pack for this keyword." },
+    ],
+  };
+}
+/** A thin report the way Precision Tint GA's was: Google traffic only, no rankings, no profile, no AI, no start date. */
+export function thinInput(): ReportInput {
+  const base = monthlyInput();
+  return { client: { id: "c-thin", name: "Thin Tint GA", domain: "thintint.invalid" }, month: "2026-10", today: "2026-11-05", gsc: base.gsc, work: [], links: [], prReleases: [], syndication: [], issues: [] };
+}

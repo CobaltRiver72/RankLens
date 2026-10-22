@@ -119,7 +119,7 @@ const ID = { domain: "shop.example", cids: ["c-you"], names: ["The Shop"] };
   assert.ok(r.headline.length <= 5 && r.headline.length >= 3, "3–5 lines");
   assert.match(r.headline[0], /reached the top 3 on Google: ceramic coating naples/, "the biggest win leads");
   assert.ok(r.headline.some((h) => /reached the top 3 on the Google map/.test(h)));
-  assert.ok(r.headline.some((h) => /3 pieces of work finished: pages cleaned up \(1\), page improvements \(1\), press \(1\)\./.test(h)));
+  assert.ok(r.headline.some((h) => /3 pieces of work finished: 1 page clean-up, 1 page improvement, 1 press item\./.test(h)));
   assert.equal(r.market[1].text, "Google's results for \"x\" changed.", "a market line that names the agency is replaced");
   const html = renderReportHtml(r);
   assert.match(html, /<h2>Where you rank on Google<\/h2>/);
