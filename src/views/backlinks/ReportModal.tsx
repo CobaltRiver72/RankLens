@@ -2,8 +2,9 @@
 // Backlinks — client report modal.
 //
 // Two local-only deliverables for handing results to a client:
-//   1. A per-link CSV (one row per reconciled LinkEntity).
-//   2. A printable, self-contained HTML summary opened in a new window.
+//   1. A per-link CSV (one row per reconciled LinkEntity): without spam, or with the spam rows too (marked in a column).
+//   2. A printable, self-contained HTML summary opened in a new window. It leaves spam out, as the first CSV does:
+//      src/lib/backlinks/reportSet.ts decides what is spam once for all three.
 //
 // Everything is built in-memory from the already-reconciled entities — no data
 // leaves the device. Copy obeys the module's GSC-sampling rules (see copy.ts):
@@ -17,6 +18,9 @@ import { FileDown, Printer } from "lucide-react";
 import { db } from "@/lib/db";
 import type { LinkEntity, LinkBucket } from "@/lib/backlinks/types";
 import { useBacklinkStats } from "@/lib/useBacklinks";
+import { buildReportSet } from "@/lib/backlinks/reportSet";
+import { domainFlagMap } from "@/lib/backlinks/quarantine";
+import { verdictMap } from "@/lib/backlinks/verdict";
 import { BUCKET_LABEL } from "@/lib/backlinks/copy";
 import { downloadCsv, type CsvColumn } from "@/lib/export";
 import {
@@ -30,6 +34,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Note } from "@/components/ui/note";
 import { fmtDate } from "@/lib/ui/format";
+import { fmtInt } from "@/lib/utils";
 import { CLIENT_BUCKET_LABEL, renderBacklinkReportHtml } from "@/lib/backlinks/clientReportHtml";
 import { choiceOf, resolveBrand } from "@/lib/report/brand/brands";
 
@@ -124,6 +129,10 @@ export function ReportModal({
   const linksLive = useLiveQuery(() => db.linkEntity.where("projectId").equals(projectId).toArray(), [projectId]);
   const links = linksLive ?? NO_LINKS;
   const stats = useBacklinkStats(projectId);
+  const flags = useLiveQuery(() => domainFlagMap(), []);
+  const verdicts = useLiveQuery(() => verdictMap(projectId, "domain"), [projectId]);
+  // One decision of what is spam for the CSV, the link count and the top list (the tiles use the same rule).
+  const set = React.useMemo(() => buildReportSet(links, verdicts, flags), [links, verdicts, flags]);
   // The browser can block the report tab: said here, in the dialog.
   const [blocked, setBlocked] = React.useState(false);
 
@@ -132,8 +141,14 @@ export function ReportModal({
   const reportName = clientName ? `${clientName} · ${projectName}` : projectName;
 
   function onDownloadCsv() {
-    const rows = [...links].sort((a, b) => (b.domainRating ?? 0) - (a.domainRating ?? 0));
-    downloadCsv(`${slugify(clientName || projectName)}-backlinks-${today()}.csv`, CSV_COLUMNS, rows);
+    downloadCsv(`${slugify(clientName || projectName)}-backlinks-${today()}.csv`, CSV_COLUMNS, set.clean);
+  }
+
+  function onDownloadCsvWithSpam() {
+    // The extra column marks the rows the other file leaves out.
+    const columns: CsvColumn<LinkEntity>[] = [...CSV_COLUMNS, { key: "spam", label: "spam", value: (r) => (set.isSpamLink(r) ? "TRUE" : "FALSE") }];
+    const rows = [...set.clean, ...set.spam].sort((a, b) => (b.domainRating ?? 0) - (a.domainRating ?? 0));
+    downloadCsv(`${slugify(clientName || projectName)}-backlinks-with-spam-${today()}.csv`, columns, rows);
   }
 
   function onPrintable() {
@@ -160,17 +175,13 @@ export function ReportModal({
       reportName,
       date,
       dateText: fmtDate(date),
-      totalLinks: links.length,
+      totalLinks: set.clean.length,
       totalDomains: stats.totalDomains,
       confirmed,
       multiSource: stats.matchedMultiTool,
       coveragePct: stats.gscCoverageOfDofollow == null ? null : stats.gscCoverageOfDofollow * 100,
       buckets: BUCKET_ORDER.filter((b) => (stats.bucketCounts[b] ?? 0) > 0).map((b) => ({ label: CLIENT_BUCKET_LABEL[b] ?? BUCKET_LABEL[b], count: stats.bucketCounts[b] ?? 0 })),
-      top: [...links]
-        .filter((le) => le.bucket === "confirmed")
-        .sort((a, b) => (b.domainRating ?? 0) - (a.domainRating ?? 0))
-        .slice(0, 20)
-        .map((le) => ({ domain: le.sourceDomainKey, target: le.targetUrlKey ?? null, strength: le.domainRating ?? null })),
+      top: set.top.map((le) => ({ domain: le.sourceDomainKey, target: le.targetUrlKey ?? null, strength: le.domainRating ?? null })),
       notListed: stats.bucketCounts["crawler-not-indexed"] ?? 0,
       unchecked: stats.bucketCounts["crawler-unverified"] ?? 0,
       onlyInGoogle: stats.bucketCounts["gsc-only"] ?? 0,
@@ -205,7 +216,25 @@ export function ReportModal({
             <span className="min-w-0">
               <span className="block">Download CSV</span>
               <span className="block text-sm font-normal text-muted-foreground">
-                One row per link: which tools found it, DR and AS, its classification and whether it was checked. Opens in Sheets or Excel.
+                One row per link, spam left out: which tools found it, DR and AS, its classification and whether it was checked. Opens in Sheets or Excel.
+              </span>
+            </span>
+          </Button>
+
+          <Button
+            type="button"
+            variant="outline"
+            onClick={onDownloadCsvWithSpam}
+            disabled={!hasLinks || set.spam.length === 0}
+            className="h-auto w-full justify-start gap-3 whitespace-normal p-4 text-left"
+          >
+            <FileDown aria-hidden />
+            <span className="min-w-0">
+              <span className="block">Download CSV with spam</span>
+              <span className="block text-sm font-normal text-muted-foreground">
+                {set.spam.length === 0
+                  ? "No spam links, so this would be the same file."
+                  : `The same file plus the ${fmtInt(set.spam.length)} spam link${set.spam.length === 1 ? "" : "s"}, each marked TRUE in a spam column.`}
               </span>
             </span>
           </Button>
@@ -221,7 +250,7 @@ export function ReportModal({
             <span className="min-w-0">
               <span className="block">Printable summary</span>
               <span className="block text-sm font-normal text-muted-foreground">
-                A one-page overview with the top confirmed links. Opens in a new tab: print it or save it as a PDF.
+                A one-page overview with the top confirmed links, spam left out. Opens in a new tab: print it or save it as a PDF.
               </span>
             </span>
           </Button>

@@ -53,6 +53,14 @@ export default {
         info: { DEFAULT: "hsl(var(--info))", soft: "hsl(var(--info-soft))" },
         claude: "hsl(var(--claude))",
         main: "hsl(var(--main))",
+        // The five backlink tools: G A S M D chips (docs/DESIGN-SYSTEM.md §1.1)
+        tool: {
+          gsc: { DEFAULT: "hsl(var(--tool-gsc))", soft: "hsl(var(--tool-gsc-soft))" },
+          ahrefs: { DEFAULT: "hsl(var(--tool-ahrefs))", soft: "hsl(var(--tool-ahrefs-soft))" },
+          semrush: { DEFAULT: "hsl(var(--tool-semrush))", soft: "hsl(var(--tool-semrush-soft))" },
+          mangools: { DEFAULT: "hsl(var(--tool-mangools))", soft: "hsl(var(--tool-mangools-soft))" },
+          dataforseo: { DEFAULT: "hsl(var(--tool-dataforseo))", soft: "hsl(var(--tool-dataforseo-soft))" },
+        },
         // Position color bands
         pos: {
           top: "hsl(142 71% 45%)", // green <=3

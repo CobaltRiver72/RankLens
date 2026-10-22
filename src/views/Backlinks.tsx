@@ -2,14 +2,15 @@
 // Backlinks module shell — tabbed reconciliation workspace.
 //
 // Tabs: Overview / All links / Domains / Spam / Anchors / Links to a page /
-// Redirects / Sources / Action queue. Every link from Search Console, Ahrefs and
-// Semrush, nothing hidden. See docs/Backlinks-Reconciliation-Plan.md §9.
+// Redirects / Sources / Action queue. Every link from Search Console, Ahrefs,
+// Semrush, Mangools and DataForSEO, nothing hidden. See docs/Backlinks-Reconciliation-Plan.md §9.
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
 import { Link2, Upload, ShieldCheck, FileText, RefreshCw, Loader2 } from "lucide-react";
 import { useAppState, useScreenTab } from "@/store/appState";
 import { useBacklinkImports } from "@/lib/useBacklinks";
+import { latestToolDays } from "@/lib/backlinks/toolDates";
 import { loadSampleBacklinks } from "@/lib/backlinks/sampleData";
 import { recomputeBacklinks } from "@/lib/backlinks/importer";
 import { FillView } from "@/components/ViewContainer";
@@ -18,6 +19,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
 import { Note } from "@/components/ui/note";
 import { Tabs } from "@/components/ui/tabs";
+import { ToolDaysContext } from "@/views/backlinks/badges";
 import { ImportBacklinksDialog } from "@/views/backlinks/ImportBacklinksDialog";
 import { VerifySettings } from "@/views/backlinks/VerifySettings";
 import { ReportModal } from "@/views/backlinks/ReportModal";
@@ -66,6 +68,8 @@ export function Backlinks() {
   const [failure, setFailure] = React.useState<string | null>(null);
 
   const imports = useBacklinkImports(projectId);
+  // The day each tool's data is as of: the hover on a G·A·S·M·D chip says "Found by Ahrefs on <that day>".
+  const toolDays = React.useMemo(() => latestToolDays(imports), [imports]);
 
   // The tab is kept in the screen's own tab (reload, back button) and, because other screens and tabs open a tab by writing the
   // "backlinks" filter (Links to a page, "See the Domains tab"), in that filter too: the effect below follows it.
@@ -116,7 +120,7 @@ export function Backlinks() {
     <FillView>
       <PageHeader
         title="Backlinks"
-        subtitle="Every link to this site, from Search Console, Ahrefs and Semrush, in one place."
+        subtitle="Every link to this site, from Search Console, Ahrefs, Semrush, Mangools and DataForSEO, in one place."
         actions={
           projectId && (
             <div className="flex flex-wrap items-center gap-2 sm:justify-end">
@@ -155,7 +159,7 @@ export function Backlinks() {
         <EmptyState
           icon={Link2}
           title="No backlinks yet"
-          description="Import your Search Console, Ahrefs and Semrush exports to see every link in one list, each one once."
+          description="Import your Search Console, Ahrefs, Semrush or Mangools exports, or pull DataForSEO, to see every link in one list, each one once."
           action={
             <div className="flex flex-wrap items-center justify-center gap-2">
               <Button onClick={() => setDialogOpen(true)} disabled={!projectId}>
@@ -172,21 +176,23 @@ export function Backlinks() {
           <Tabs label="Backlinks" tabs={TABS} value={tab} onChange={onTabChange} />
 
           {projectId && (
-            <div className="min-w-0">
-              {tab === "overview" && <Overview projectId={projectId} />}
-              {tab === "all" && <AllLinks projectId={projectId} />}
-              {tab === "domains" && <Domains projectId={projectId} mode="clean" />}
-              {/* Same component, other half of the split — so every filter,
-                  column and paid check works here too, by construction. */}
-              {tab === "spam" && <Domains projectId={projectId} mode="spam" />}
-              {tab === "anchors" && <Anchors projectId={projectId} />}
-              {tab === "compare" && <Compare projectId={projectId} />}
-              {tab === "page" && <PageLinks projectId={projectId} />}
-              {tab === "redirects" && <Redirects />}
-              {tab === "sources" && <Sources projectId={projectId} />}
-              {tab === "broken" && <BrokenLinks projectId={projectId} />}
-              {tab === "queue" && <ActionQueue />}
-            </div>
+            <ToolDaysContext.Provider value={toolDays}>
+              <div className="min-w-0">
+                {tab === "overview" && <Overview projectId={projectId} />}
+                {tab === "all" && <AllLinks projectId={projectId} />}
+                {tab === "domains" && <Domains projectId={projectId} mode="clean" />}
+                {/* Same component, other half of the split — so every filter,
+                    column and paid check works here too, by construction. */}
+                {tab === "spam" && <Domains projectId={projectId} mode="spam" />}
+                {tab === "anchors" && <Anchors projectId={projectId} />}
+                {tab === "compare" && <Compare projectId={projectId} />}
+                {tab === "page" && <PageLinks projectId={projectId} />}
+                {tab === "redirects" && <Redirects />}
+                {tab === "sources" && <Sources projectId={projectId} />}
+                {tab === "broken" && <BrokenLinks projectId={projectId} />}
+                {tab === "queue" && <ActionQueue />}
+              </div>
+            </ToolDaysContext.Provider>
           )}
         </>
       )}

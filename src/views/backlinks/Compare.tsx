@@ -33,7 +33,7 @@ import { clearDomainFlag, setDomainFlag } from "@/lib/backlinks/quarantine";
 import type { CompetitorLink } from "@/lib/market/backlinks";
 import { injectedDomains, type InjectedDomain } from "@/lib/backlinks/injected";
 import { liveStatus } from "@/lib/gsc/live";
-import { DEFAULT_PULL_SCHEDULE, competitorsToPull, monthlyPullCost, normalizePullSchedule, type CompetitorPullSchedule } from "@/lib/market/pullSchedule";
+import { DEFAULT_PULL_SCHEDULE, competitorsOf, monthlyPullCost, normalizePullSchedule, type CompetitorPullSchedule } from "@/lib/market/pullSchedule";
 import type { Project } from "@/lib/db";
 import { projectDomain } from "@/lib/projectDomain";
 import { useDomainEntities } from "@/lib/useBacklinks";
@@ -200,7 +200,7 @@ function PullPanel({ projectId, competitors, onPulled }: { projectId: string; co
             {(Object.keys(SOURCE_LABEL) as PullSource[]).map((s) => (
               <option key={s} value={s} disabled={sources ? !sources[s] : false}>
                 {SOURCE_LABEL[s]} ({SOURCE_PRICE[s]})
-                {sources && !sources[s] ? " (no key yet: Imports → API connections)" : ""}
+                {sources && !sources[s] ? " (no key yet: Imports → Keys and tokens → API connections)" : ""}
               </option>
             ))}
           </Select>
@@ -225,7 +225,7 @@ function PullPanel({ projectId, competitors, onPulled }: { projectId: string; co
             See the price
           </Button>
         )}
-        {unavailable && <span className="text-xs text-muted-foreground">There is no key for {SOURCE_LABEL[source]} yet. Add it in Imports → API connections.</span>}
+        {unavailable && <span className="text-xs text-muted-foreground">There is no key for {SOURCE_LABEL[source]} yet. Add it in Imports → Keys and tokens → API connections.</span>}
       </div>
       {busy && progress && <p className="text-xs text-muted-foreground">{progress}</p>}
       {note && (
@@ -253,7 +253,7 @@ function AutoPulls({ project }: { project: Project }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [savedKey]);
   if (!keywords) return null;
-  const competitors = competitorsToPull(project.id, keywords);
+  const competitors = competitorsOf(project, keywords);
   const cost = monthlyPullCost({ ...draft, cadence: "monthly" }, competitors.length);
   const before = saved.cadence === "monthly" ? monthlyPullCost(saved, competitors.length).label : "nothing";
   const changed = JSON.stringify(draft) !== JSON.stringify(saved);

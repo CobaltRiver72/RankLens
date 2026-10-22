@@ -151,3 +151,20 @@ bars.
    - Clicking a competitor anywhere (Overview row, gap sheet, Competitors page) opens Links already set to that competitor.
    - The choice is in the address (`&competitor=`), so it can open in a new tab.
    - Competitors → Spam has the same picker.
+
+## 7. Server side built (step 2, 2026-10-22; branch `claude/backlinks-server`)
+- **Which imports count:** the CURRENT ones (newest complete import per competitor + tool + report; a refdomains import is retired by a newer
+  links import of the same tool). Merge key per competitor: source page + target page (`canonicalUrlKey`); the Nth listing of one page→target pair
+  in one tool matches the Nth in another (two anchors on a page stay two links). Referring-domains rows join as site-only links, unless the
+  competitor already has page-level links from that domain. Code: `server/competitorLinks.mjs`; spam and "client has a link": `server/competitorSpam.mjs`.
+- **`GET /api/market/backlinks/links`**: with only `competitor` it answers as before (one row per import, now with `tool`, `traffic`, `rank`,
+  `spamScore`). With `merge=1` or any of `view, includeSpam, spamOnly, tool, followed, minDr, maxDr, target, newDays, lost, notToClient, sort, dir,
+  cursor`, or with no/`all` competitor, it answers merged: `{mode, competitor, competitors[{competitor, listed, hasData, tools}], view, total,
+  nextCursor, includeSpam, hiddenSpam, spamInList, spamLinksByCompetitor, spamSitesByCompetitor, spamSitesByReason, items, warnings?}`. Spam is
+  hidden unless `includeSpam=1`; `spamOnly=1` lists only spam. App fetchers: `competitorLinkPage`, `competitorSitePage`, `competitorImports`
+  (`src/lib/market/backlinks.ts`).
+- **`competitorSummaries` / `competitorDomains`** count each link once (field names kept; summaries add `tools[]`).
+- **`GET /api/market/backlinks/imports?client=[&competitor=]`**: every complete competitor import, newest first, `current` marks the ones the totals use.
+- **One competitor list:** `competitorsOf(project, keywords)` in `src/lib/market/pullSchedule.ts` (project.competitorDomains ∪ active keywords'
+  competitors): the monthly re-pull, its cost, the schedule list, the MCP schedule tools, the Compare pull list and the new routes read it.
+- **MCP:** `competitor_backlinks` mode `links` / `sites` (+ filters, `cursor`), new read `competitor_spam`.

@@ -59,11 +59,22 @@ export async function uploadCompetitorFile(projectId: string, competitor: string
   return stored;
 }
 
+export type BacklinkTool = "ahrefs" | "semrush" | "mangools" | "dataforseo" | (string & {});
+/** A tool that found a competitor's links: its newest current import's date and the rows it holds. */
+export interface CompetitorTool {
+  tool: BacklinkTool;
+  asOf: string | null;
+  rows: number;
+}
 export interface CompetitorSummary {
   competitor: string;
+  /** Linking sites, each once. */
   referringDomains: number;
+  /** Links, each ONCE across tools (a link Ahrefs and DataForSEO both found counts once). */
   links: number;
   dofollowShare: number | null;
+  /** One entry per tool that has data for this competitor. */
+  tools?: CompetitorTool[];
   imports: { id: string; tool: string; report: string; rows: number; asOf: string | null; at: number; fileName: string | null; source: string }[];
 }
 export interface CompetitorDomain {
@@ -96,12 +107,147 @@ export interface CompetitorLink {
   targetUrl: string | null;
   anchor: string;
   nofollow?: boolean;
+  linkType?: string | null;
   dr: number | null;
+  /** The tool's own numbers (the plain call is one row per import, so a link two tools found is two rows, each with its `tool`). */
+  traffic?: number | null;
+  /** DataForSEO's 0–1000 rank of the linking domain. */
+  rank?: number | null;
+  /** 0–100 from the tool (Ahrefs "Is spam" = 100, DataForSEO's spam score). */
+  spamScore?: number | null;
+  tool?: BacklinkTool;
   firstSeen: string | null;
+  lastSeen?: string | null;
   lost: boolean;
   /** DataForSEO's 0–1000 rank of the linking page, and where the link sits on it; null = not judged (contract §13.3). */
   pageRank?: number | null;
   placement?: "article" | "sidebar" | "footer" | "menu" | "other" | null;
+}
+
+/** Why a linking site is spam (lib/market/spam.ts's rule, run on the server for the links routes). */
+export interface LinkSpam {
+  is: boolean;
+  reason: import("@/lib/market/spam").CompetitorSpamReason | null;
+  /** Plain words for the reason. */
+  label?: string;
+}
+/** One competitor link, merged across tools (GET …/links with merge=1). */
+export interface MergedCompetitorLink {
+  competitor: string;
+  sourceDomain: string;
+  /** Null for a link only a referring-domains report knows (`siteOnly`). */
+  sourceUrl: string | null;
+  targetUrl: string | null;
+  anchor: string;
+  nofollow?: boolean;
+  linkType: string | null;
+  /** Earliest any tool saw it / latest any tool saw it. */
+  firstSeen: string | null;
+  lastSeen: string | null;
+  /** True only when every tool that has the link says it is lost. */
+  lost: boolean;
+  /** The best any tool gave. */
+  dr: number | null;
+  traffic: number | null;
+  rank: number | null;
+  spamScore: number | null;
+  pageRank: number | null;
+  placement: "article" | "sidebar" | "footer" | "menu" | "other" | null;
+  siteOnly?: boolean;
+  /** For a site-only row: how many links the referring-domains report counts from the site. */
+  linksFromSite?: number | null;
+  /** Links the filtered list has from this site. */
+  siteLinks?: number;
+  /** Who found it, and when each tool's import was made. */
+  tools: { tool: BacklinkTool; asOf: string | null }[];
+  /** The same linking site also links to the client (decided as the link gap decides); null when the client's links could not be read. */
+  clientHasLink: boolean | null;
+  spam: LinkSpam;
+}
+/** A linking site with its links to the competitor(s) (view=sites). */
+export interface LinkSite {
+  sourceDomain: string;
+  links: number;
+  followed: number;
+  bestDr: number | null;
+  traffic: number | null;
+  rank: number | null;
+  spamScore: number | null;
+  firstSeen: string | null;
+  lastSeen: string | null;
+  lost: boolean;
+  anchors: { anchor: string; links: number }[];
+  targets: { url: string; links: number }[];
+  targetCount: number;
+  competitors: { competitor: string; links: number }[];
+  competitorsLinked: number;
+  tools: { tool: BacklinkTool; asOf: string | null }[];
+  clientHasLink: boolean | null;
+  spam: LinkSpam;
+}
+export interface LinkQuery {
+  /** A competitor's domain; left out or "all": every competitor of the client, one combined list. */
+  competitor?: string;
+  view?: "links" | "sites";
+  /** Show spam links / sites (default: hidden; the answer says how many). */
+  includeSpam?: boolean;
+  /** Only the spam ones. */
+  spamOnly?: boolean;
+  tool?: BacklinkTool;
+  /** true = dofollow only, false = nofollow only. */
+  followed?: boolean;
+  minDr?: number;
+  maxDr?: number;
+  /** The competitor page the link points to contains this text. */
+  target?: string;
+  /** First seen in the last N days. */
+  newDays?: number;
+  /** true = only lost, false = no lost. */
+  lost?: boolean;
+  /** Only sites the client has no link from: the link gap. */
+  notToClient?: boolean;
+  sort?: "dr" | "firstSeen" | "lastSeen" | "anchor" | "links";
+  dir?: "asc" | "desc";
+  /** 1–1000, default 200. */
+  limit?: number;
+  cursor?: string;
+}
+export interface LinkPage<T> {
+  view: "links" | "sites";
+  /** "all" or the one competitor. */
+  competitor: string;
+  /** The competitors in scope: the client's list plus any with stored links; `listed` = on the client's list, `hasData` = links are stored. */
+  competitors: { competitor: string; listed: boolean; hasData: boolean; tools: CompetitorTool[] }[];
+  /** After the filters, spam as asked. */
+  total: number;
+  nextCursor: string | null;
+  includeSpam: boolean;
+  /** Spam left out of this list (0 when it is included). */
+  hiddenSpam: number;
+  /** Spam in the filtered set whether shown or not. */
+  spamInList: number;
+  spamLinksByCompetitor: Record<string, number>;
+  spamSitesByCompetitor: Record<string, number>;
+  spamSitesByReason: Record<string, number>;
+  items: T[];
+  /** Set when the spam marks or "client has a link" could not be read (they are then left out, not guessed). */
+  warnings?: string[];
+}
+/** A competitor import, as the Imports list shows it. */
+export interface CompetitorImportRow {
+  id: string;
+  competitor: string;
+  tool: BacklinkTool;
+  report: "backlinks" | "refdomains";
+  rows: number;
+  asOf: string | null;
+  /** When it was made (ms). */
+  at: number;
+  /** "api" = pulled from the tool's API; "file" = an uploaded export. */
+  source: string;
+  fileName: string | null;
+  /** The totals count it. An older one of the same competitor + tool + report is history. */
+  current: boolean;
 }
 
 export const competitorSummaries = (projectId: string) => get<{ competitors: CompetitorSummary[] }>(`summary?client=${encodeURIComponent(projectId)}`).then((b) => b.competitors);
@@ -109,6 +255,18 @@ export const competitorDomains = (projectId: string, competitor?: string) =>
   get<{ domains: CompetitorDomain[] }>(`domains?client=${encodeURIComponent(projectId)}${competitor ? `&competitor=${encodeURIComponent(competitor)}` : ""}`).then((b) => b.domains);
 export const competitorLinks = (projectId: string, competitor: string) =>
   get<{ links: CompetitorLink[] }>(`links?client=${encodeURIComponent(projectId)}&competitor=${encodeURIComponent(competitor)}`).then((b) => b.links);
+
+function linkQs(projectId: string, q: LinkQuery): string {
+  const qs = new URLSearchParams({ client: projectId, merge: "1" });
+  for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== "") qs.set(k, typeof v === "boolean" ? (v ? "1" : "0") : String(v));
+  return qs.toString();
+}
+/** Competitor links merged across tools, one page (use `nextCursor` for the next). Pass `view: "sites"` to group by linking site. */
+export const competitorLinkPage = (projectId: string, q: LinkQuery = {}) => get<LinkPage<MergedCompetitorLink>>(`links?${linkQs(projectId, { ...q, view: "links" })}`);
+export const competitorSitePage = (projectId: string, q: LinkQuery = {}) => get<LinkPage<LinkSite>>(`links?${linkQs(projectId, { ...q, view: "sites" })}`);
+/** Every complete competitor import of the client, newest first (read-only). */
+export const competitorImports = (projectId: string, competitor?: string) =>
+  get<{ imports: CompetitorImportRow[] }>(`imports?client=${encodeURIComponent(projectId)}${competitor ? `&competitor=${encodeURIComponent(competitor)}` : ""}`).then((b) => b.imports);
 
 /** The newest internal-link summary LinkMap sent (contract §14.2), for one keyword or any; null when none. */
 export const competitorInternal = (projectId: string, keyword?: string) =>

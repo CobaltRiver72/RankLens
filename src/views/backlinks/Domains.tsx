@@ -492,7 +492,7 @@ export function Domains({ projectId, mode = "clean" }: { projectId: string; mode
   }, [links]);
 
   /**
-   * domainKey → how many of its links Ahrefs flagged as spam.
+   * domainKey → how many of its links the API (Ahrefs, DataForSEO) flagged as spam.
    *
    * isSpam lives on LinkEntity and reconcile already ORs it across tools, but it
    * was never rolled up to the domain — so the flag existed in the database and

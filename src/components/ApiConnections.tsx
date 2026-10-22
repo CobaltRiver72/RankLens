@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// Imports → API connections: save, replace, test or remove the DataForSEO,
+// Imports → Keys and tokens → API connections: save, replace, test or remove the DataForSEO,
 // Ahrefs, Semrush and Mangools keys the server uses (server/apiKeys.mjs). Keys are typed
 // here by the user, kept on the server only, and never shown again: the card
 // shows where a key comes from and its last four characters. "Test" makes a

@@ -251,7 +251,7 @@ export function AiSettingsTab({ project, onDirty }: { project: Project; onDirty?
               </>
             }
           />
-          {info && !info.dataforseoKey && <Note tone="warning">This server has no DataForSEO key yet (Imports → API connections): answers are queued but nothing can be sent.</Note>}
+          {info && !info.dataforseoKey && <Note tone="warning">This server has no DataForSEO key yet (Imports → Keys and tokens → API connections): answers are queued but nothing can be sent.</Note>}
           {info?.sandbox && <Note tone="warning">The DataForSEO sandbox is on for this server: answers are dummy data.</Note>}
         </Card>
 

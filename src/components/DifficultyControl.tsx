@@ -114,7 +114,7 @@ export function DifficultyControl({ projectId, keywords, available, onDone, clas
           label="Difficulty source"
           value={source}
           onChange={(s) => setFilter("difficulty", { source: s })}
-          options={DIFFICULTY_SOURCES.map((s) => ({ value: s, label: SOURCE_NAME[s], disabled: available ? !available[s] : false, title: available && !available[s] ? `No ${SOURCE_NAME[s]} key is saved on the server (Imports → API connections)` : undefined }))}
+          options={DIFFICULTY_SOURCES.map((s) => ({ value: s, label: SOURCE_NAME[s], disabled: available ? !available[s] : false, title: available && !available[s] ? `No ${SOURCE_NAME[s]} key is saved on the server (Imports → Keys and tokens → API connections)` : undefined }))}
         />
         {!fresh ? (
           <ConfirmCost label="Get difficulty" cost="working out the cost…" disabled className={WRAP} onConfirm={() => run(false)} />
@@ -133,7 +133,7 @@ export function DifficultyControl({ projectId, keywords, available, onDone, clas
         </span>
       </div>
       {plan?.key === key && plan.error && <p className="mt-1 text-xs text-bad">{plan.error}</p>}
-      {!usable && <p className="mt-1 text-xs text-muted-foreground">No {SOURCE_NAME[source]} key is saved on the server: add it in Imports → API connections, or pick the other source.</p>}
+      {!usable && <p className="mt-1 text-xs text-muted-foreground">No {SOURCE_NAME[source]} key is saved on the server: add it in Imports → Keys and tokens → API connections, or pick the other source.</p>}
       {result && (
         <div className="mt-2">
           <Note tone={result.tone}>{result.text}</Note>

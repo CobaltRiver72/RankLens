@@ -78,3 +78,18 @@ export const REASON_LABEL: Record<Exclude<QuarantineReason, null>, string> = {
   verdict: "You judged this domain toxic",
   ahrefs: "Ahrefs flagged a link from this domain as spam",
 };
+
+/**
+ * The one test for "is this domain spam?" over a set of links: a domain is spam by your override, your verdict, or an API flag on
+ * any of its links (quarantineReason). The tiles (useBacklinkStats) and the client report (reportSet.ts) both take it from here, so a
+ * count and a list can never disagree about which links are left out.
+ */
+export function quarantineTest(
+  links: readonly { sourceDomainKey: string; isSpam?: boolean }[],
+  verdicts?: ReadonlyMap<string, { verdict?: string }>,
+  flags?: ReadonlyMap<string, { flag: "spam" | "clean" }>,
+): (domainKey: string) => boolean {
+  const spamByDomain = new Map<string, number>();
+  for (const l of links) if (l.isSpam) spamByDomain.set(l.sourceDomainKey, (spamByDomain.get(l.sourceDomainKey) ?? 0) + 1);
+  return (dk) => isQuarantined({ spamLinks: spamByDomain.get(dk), verdict: verdicts?.get(dk)?.verdict, flag: flags?.get(dk)?.flag });
+}

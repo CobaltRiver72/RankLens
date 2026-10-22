@@ -1,8 +1,9 @@
 // ---------------------------------------------------------------------------
-// Backlink module — read-only detail drawer for a link OR a referring domain.
+// Backlink module — detail drawer for a link OR a referring domain.
 //
-// Phase 1 is presentation only: it surfaces the evidence trail (per-tool
-// presence, classification reasons, rel, metrics, dates) without any actions.
+// It shows the evidence trail (per-tool presence, classification reasons, rel, metrics, dates) and carries the actions for what
+// it shows: queue for indexing, verify, your verdict, spam / not spam, add to Sources or the work plan, pin a link for its
+// domain, and the paid live checks (each asks its price first).
 // Every user-facing string comes from "@/lib/backlinks/copy" via the badge
 // components — never hardcode backlink copy here.
 // ---------------------------------------------------------------------------

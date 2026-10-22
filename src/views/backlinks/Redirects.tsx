@@ -308,8 +308,7 @@ export function Redirects() {
           }
           right={
             <>
-              {/* Free, and says so: every other bulk button on this page spends
-                  Ahrefs units, so the one that doesn't has to be obvious. */}
+              {/* A trace follows the live redirects itself, so nothing is bought: both buttons are free, and the first says so. */}
               <Button size="sm" disabled={busy || untraced === 0} onClick={() => void run(rows.filter((r) => !r.trace).map((r) => r.startUrl), "Traced")}>
                 {busy ? <Loader2 className="animate-spin" /> : <Route />}
                 Trace {fmtInt(untraced)} new · free
