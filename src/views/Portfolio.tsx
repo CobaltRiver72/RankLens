@@ -131,7 +131,7 @@ function TrackingCell({ line }: { line: TrackingLine | null }) {
   if (line.ready) return <Chip variant="good">Ready</Chip>;
   const title = `${line.missing.length ? `Missing: ${line.missing.join(", ")}.` : ""}${line.unlocked && line.override ? ` ${line.override.by} unlocked it: ${line.override.reason}` : ""}`.trim();
   return (
-    <span className="inline-flex flex-wrap items-center gap-1.5" title={title}>
+    <span className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5" title={title}>
       <span className="tabular-nums">
         {line.doneCount} of {line.total}
       </span>
@@ -222,7 +222,8 @@ const COLUMNS: ColumnDef<Row, unknown>[] = [
   {
     id: "client",
     header: "Client",
-    size: COL_W.primary,
+    // A shop's name fits in 240; the 360 it had would push the table past the 1280 px page now that Tracking sits beside it.
+    size: COL_W.text,
     accessorFn: (r) => r.project.name,
     cell: ({ row }) => (
       <span className="block truncate font-medium" title={row.original.project.name}>
@@ -234,7 +235,7 @@ const COLUMNS: ColumnDef<Row, unknown>[] = [
   {
     id: "tracking",
     header: "Tracking",
-    size: COL_W.status,
+    size: COL_W.number,
     accessorFn: (r) => (r.tracking ? (r.tracking.ready ? 100 : r.tracking.doneCount) : -1),
     cell: ({ row }) => <TrackingCell line={row.original.tracking} />,
     meta: { label: "Tracking ready (n of 14 set up)", exportValue: ((r: Row) => (r.tracking ? (r.tracking.ready ? "Ready" : `${r.tracking.doneCount} of ${r.tracking.total}${r.tracking.unlocked ? " (unlocked)" : ""}`) : undefined)) as never } satisfies ColumnMetaRL,

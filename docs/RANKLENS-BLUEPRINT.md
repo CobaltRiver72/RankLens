@@ -2454,7 +2454,7 @@ hold, and what they wrote in their intake form. Every other page reads it.
     what was missing, and the Change Log shows it ("Tracking setup: unlocked by Kalraj: <reason> (missing then: …)"). Once unlocked the
     card becomes a note with **Lock again**. Only Kalraj, in the app: the MCP cannot unlock, and the server refuses a tool write that
     touches it.
-  - **The 14 things** (table; cards on a phone): each with its status (**Done**, **Missing**, **Waiting for first result**, **Not
+  - **The 14 things** (table; cards on a phone): each with its status (**Done**, **Missing**, **Waiting for data** (switched on, first result not stored yet), **Not
     needed**), one plain line on what is there or what is missing, what it costs a month, and **Set it up** (opens the screen and tab that
     does it; **Open** when done). Click a row to open it. **Read again** re-reads from the stores now (otherwise the server keeps an answer
     a minute). They are measured from stored data, never ticked by hand, and "switched on" is not enough where a first stored result is

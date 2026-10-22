@@ -30,7 +30,7 @@ import { reloadOnboarding, useTrackingLock, type OnboardingStatus } from "@/lib/
 const STATUS: Record<ItemStatus, { label: string; variant: NonNullable<ChipProps["variant"]> }> = {
   done: { label: "Done", variant: "good" },
   missing: { label: "Missing", variant: "warning" },
-  waiting_first_data: { label: "Waiting for first result", variant: "info" },
+  waiting_first_data: { label: "Waiting for data", variant: "info" },
   not_needed: { label: "Not needed", variant: "neutral" },
 };
 
