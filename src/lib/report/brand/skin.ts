@@ -182,6 +182,8 @@ ol.steps li:before{background:var(--red);border-radius:50%;font-family:var(--bod
 /** The groups of sections and their eyebrows, in the kit's locked order (README, "Section order, same as the deck"). */
 export const KIT_GROUPS = [
   { key: "rank", label: "Where you rank now" },
+  { key: "gbp", label: "Your Google Business Profile" },
+  { key: "ai", label: "Showing up in AI search" },
   { key: "honest", label: "The honest part" },
   { key: "onpage", label: "What was done, on the site" },
   { key: "offpage", label: "What was done, off the site" },

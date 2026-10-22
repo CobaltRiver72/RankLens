@@ -1,7 +1,10 @@
 // A fixture client for the report brand checks: one shop with Search Console, rank checks, the map, a Business Profile, AI answers,
 // Analytics, links, work and a baseline, enough to draw every branded section. Every name is made up (`.invalid` domains).
 import { buildAuthorityPart } from "../../src/lib/report/authority.ts";
-import { buildRankings, type RankCheck } from "../../src/lib/report/rankings.ts";
+import { buildRankings, withTiers, type RankCheck } from "../../src/lib/report/rankings.ts";
+import { buildGbpPart } from "../../src/lib/report/gbpPart.ts";
+import { buildAiKeywordsPart } from "../../src/lib/report/aiSearch.ts";
+import type { KeywordBoard, KeywordBoardRow } from "../../src/lib/ai/keywords.ts";
 import { assemble, type Snapshot } from "../../src/lib/report/snapshot.ts";
 import { buildReport, type ReportInput } from "../../src/lib/report/monthly.ts";
 import { buildSinceReport } from "../../src/lib/report/since.ts";
@@ -11,7 +14,7 @@ import { resolveBrand, type ReportAgency } from "../../src/lib/report/brand/bran
 export const CLIENT = { id: "c-gct", name: "Gulf Coast Tint and Detail", domain: "gulfcoasttint.invalid" };
 const at = (d: string) => Date.parse(`${d}T10:00:00Z`);
 const T = (d: string) => Date.parse(`${d}T12:00:00Z`);
-const org = (kw: string, d: string, pos: number | null): RankCheck => ({ keyword: kw, location: "Naples, FL", device: "desktop", checkedAt: at(d), items: [...(pos ? Array.from({ length: pos - 1 }, (_, i) => ({ type: "organic", rankGroup: i + 1, domain: `other${i}.example` })) : []), ...(pos ? [{ type: "organic", rankGroup: pos, domain: CLIENT.domain, url: `https://${CLIENT.domain}/x/` }] : [{ type: "organic", rankGroup: 1, domain: "other.example" }])] });
+const org = (kw: string, d: string, pos: number | null, device = "desktop"): RankCheck => ({ keyword: kw, location: "Naples, FL", device, checkedAt: at(d), items: [...(pos ? Array.from({ length: pos - 1 }, (_, i) => ({ type: "organic", rankGroup: i + 1, domain: `other${i}.example` })) : []), ...(pos ? [{ type: "organic", rankGroup: pos, domain: CLIENT.domain, url: `https://${CLIENT.domain}/x/` }] : [{ type: "organic", rankGroup: 1, domain: "other.example" }])] });
 const map = (kw: string, d: string, pos: number | null): RankCheck => ({ keyword: kw, location: "Naples, FL", device: "desktop", checkedAt: at(d), items: [...(pos ? Array.from({ length: pos - 1 }, (_, i) => ({ type: "maps", rankGroup: i + 1, title: `Rival ${i}`, cid: `r${i}` })) : []), ...(pos ? [{ type: "maps", rankGroup: pos, title: CLIENT.name, cid: "c-you" }] : [{ type: "maps", rankGroup: 1, title: "Rival", cid: "r" }])] });
 const ID = { domain: CLIENT.domain, cids: ["c-you"], names: [CLIENT.name] };
 
@@ -19,12 +22,29 @@ const totals = (clicks: number, impressions: number, position: number) => ({ cli
 
 /** The October 2026 monthly report's input: everything on, one decline (a page that lost clicks, a search that slipped off page 1). */
 export function monthlyInput(o: Partial<ReportInput> = {}): ReportInput {
-  const rankings = buildRankings(
-    [org("ceramic coating naples", "2026-10-02", 14), org("ceramic coating naples", "2026-10-28", 3), org("window tint naples", "2026-10-02", 9), org("window tint naples", "2026-10-28", 12), org("ppf naples", "2026-10-02", null), org("ppf naples", "2026-10-28", 8), org("car detailing naples", "2026-10-27", 6)],
-    [map("ceramic coating naples", "2026-10-02", 5), map("ceramic coating naples", "2026-10-28", 2), map("window tint naples", "2026-10-02", 3), map("window tint naples", "2026-10-28", 1)],
-    ID,
-    "2026-10",
-  )!;
+  // Four named searches (two of them the owner's money searches) and a long tail, so the table shows 15 and sums the rest; computer and phone checks, and checks at the start of the work.
+  const named: [string, number | null, number | null, number | null, number | null, number | null][] = [
+    // keyword, computer start-of-month, computer end, phone end, map start, map end
+    ["ceramic coating naples", 14, 3, 5, 5, 2],
+    ["window tint naples", 9, 12, 14, 3, 1],
+    ["ppf naples", null, 8, 11, null, null],
+    ["car detailing naples", null, 6, null, null, null],
+  ];
+  const tail = Array.from({ length: 16 }, (_, n): [string, number | null, number | null, number | null, number | null, number | null] => [`detailing search ${n + 1}`, 30 - n, n % 4 === 0 ? 9 : 22 - n, null, null, null]);
+  const rows = [...named, ...tail];
+  const organic: RankCheck[] = [];
+  const mapsChecks: RankCheck[] = [];
+  for (const [kw, a, b, ph, ma, mb] of rows) {
+    if (kw !== "car detailing naples") organic.push(org(kw, "2026-10-02", a));
+    organic.push(org(kw, "2026-10-28", b));
+    if (ph != null) organic.push(org(kw, "2026-10-27", ph, "mobile"));
+    if (ma != null) mapsChecks.push(map(kw, "2026-10-02", ma));
+    if (mb != null) mapsChecks.push(map(kw, "2026-10-28", mb));
+    // where each stood when the work began (March 3)
+    if (kw === "ceramic coating naples") (organic.push(org(kw, "2026-03-03", 31)), organic.push(org(kw, "2026-03-03", 40, "mobile")), mapsChecks.push(map(kw, "2026-03-03", 9)));
+    if (kw === "window tint naples") organic.push(org(kw, "2026-03-03", 6));
+  }
+  const rankings = withTiers(buildRankings(organic, mapsChecks, ID, "2026-10", { startedOn: "2026-03-02" })!, [{ query: "ceramic coating naples", tier: "money" }, { query: "window tint naples", tier: "money" }]);
   const authority = buildAuthorityPart(
     {
       domain: CLIENT.domain,
@@ -45,6 +65,23 @@ export function monthlyInput(o: Partial<ReportInput> = {}): ReportInput {
   const ga = (visits: number, leads: number) => ({ source: "Google Analytics", day: "2026-10-01", period: { start: "2026-10-01", end: "2026-10-31" }, timeZone: "America/New_York", leadEvents: ["generate_lead"], google: { visits, stayed: 0.58, leads, leadRate: leads / visits }, all: { visits: visits * 2, stayed: 0.5, leads, leadRate: leads / (visits * 2) }, topPages: [{ page: `${CLIENT.domain}/ceramic-coating/`, visits: 120, leads: 9 }, { page: `${CLIENT.domain}/window-tint/`, visits: 90, leads: 6 }] });
   const row = (name: string, isYou: boolean, rating: number, reviews: number) => ({ name, isYou, rating, reviews, photos: 40, categories: ["Car detailer"], primaryCategory: "Auto detailing service" });
   const scan = (id: string, keyword: string, day: string, share: number, previousId?: string) => ({ id, keyword, size: 7, spacingMiles: 1, startedAt: T(day), finishedAt: T(day), status: "done", metrics: { points: 49, avgRank: 4.2, avgTotalRank: 9.1, shareTop3: share, foundAt: 88 }, ...(previousId ? { previousId } : {}) });
+  const day = (d: string) => Date.parse(`${d}T00:00:00Z`);
+  const raceRow = (name: string, total: number, rating: number, oct: number | null, answered: number, unanswered: number, from = "2025-11-01") => ({ name, total, rating, coverage: { from: day(from), reachesStart: true }, months: oct == null ? [{ month: "2026-09", count: 3 }] : [{ month: "2026-09", count: 3 }, { month: "2026-10", count: oct }], reply: { answered, unanswered } });
+  const postsRow = (name: string, month: number, last30: number, added: number | null) => ({ name, postsRead: true, months: [{ month: "2026-10", count: month }], last30, photos: { added, days: added == null ? null : 28 } });
+  const gbp = buildGbpPart(
+    {
+      race: { hasMaps: true, you: raceRow(CLIENT.name, 132, 4.8, 6, 70, 62), rivalRows: [raceRow("Rival One", 410, 4.9, 14, 380, 30), raceRow("Rival Two", 90, 4.5, 4, 40, 50), raceRow("Rival Three", 60, 4.7, null, 10, 50)] },
+      posts: { you: postsRow(CLIENT.name, 0, 0, 2), rivalRows: [postsRow("Rival One", 12, 11, 19), postsRow("Rival Two", 2, 2, null), { name: "Rival Three", postsRead: false }] },
+      checklist: { youKnown: true, summary: { open: 2, done: 12, total: 14 }, items: [{ label: "Add the category Auto detailing service", state: "open", status: "lacks", count: 3, of: 3 }, { label: "Add 10 more photos", state: "open", status: "lacks", count: 2, of: 3 }, { label: "Opening hours filled in", state: "done", status: "have", count: 3, of: 3 }] },
+      profile: { connected: true, taggedVisitsSeen: true, leadEvents: ["generate_lead"], totals: { sessions: 88, leads: 7 }, previous: { totals: { sessions: 61, leads: 4 }, startsLater: null } },
+      spam: { checked: 24, findings: [{ name: "Best Cheap Tint Naples Fl", level: "likely", flags: [{ text: "The name is stuffed with search words." }], positionsText: "Holds place 2 on window tint naples." }, { name: "Fine Shop LLC", notSpam: { at: 1 }, flags: [] }] },
+      history: ["2026-05", "2026-06", "2026-07", "2026-08", "2026-09", "2026-10"].map((m, n) => ({ day: `${m}-28`, profile: { rating: n === 5 ? 4.8 : 4.9, reviews: 100 + n * 6 } })),
+    },
+    "2026-10",
+  );
+  const aiRow = (keyword: string, hits: number, of: number, overview: "shown" | "none" | "unread" | null, you: boolean, others: string[]): KeywordBoardRow => ({ keyword, id: `kw:${keyword}`, reads: { ai_overview: { platform: "ai_overview", runId: "r", at: 1, mentioned: you, rank: you ? 1 : null, cited: false, named: others.map((name) => ({ name, who: "rival" })), sources: [], fromGoogleCheck: true }, chatgpt: { platform: "chatgpt", runId: "r2", at: 1, mentioned: hits > 1, rank: null, cited: false, named: [{ name: "Rival One", who: "rival" }], sources: [], fromGoogleCheck: false } }, overview: overview ? { state: overview, at: 1, checkId: "c" } : null, named: { hits, of }, cited: { hits: 0, of }, brand: false });
+  const board = (rows: KeywordBoardRow[]): KeywordBoard => ({ rows, named: { hits: rows.reduce((n, r) => n + r.named.hits, 0), of: rows.reduce((n, r) => n + r.named.of, 0) }, platforms: ["ai_overview", "chatgpt"] });
+  const aiKeywords = buildAiKeywordsPart(board([aiRow("ceramic coating naples", 2, 2, "shown", true, ["Rival One"]), aiRow("window tint naples", 0, 2, "shown", false, ["Rival One", "Rival Two"]), aiRow("ppf naples", 1, 2, "none", false, [])]), board([aiRow("ceramic coating naples", 1, 2, "none", false, []), aiRow("window tint naples", 1, 2, "none", false, [])]), { month: "2026-10", clientKey: "client" });
   return {
     client: CLIENT,
     month: "2026-10",
@@ -76,6 +113,8 @@ export function monthlyInput(o: Partial<ReportInput> = {}): ReportInput {
     syndication: [],
     issues: [{ status: "open", severity: "high", firstSeen: "2026-09-20" }, { status: "open", severity: "low", firstSeen: "2026-09-21" }],
     rankings,
+    gbp,
+    aiKeywords,
     authority,
     analytics: { month: ga(540, 31) as never, previous: ga(470, 22) as never },
     local: { grid: [scan("a1", "ceramic coating naples", "2026-10-02", 20), scan("a2", "ceramic coating naples", "2026-10-26", 41, "a1")] as never, gbp: { asOf: T("2026-10-27"), hasPaid: false, rows: [row(CLIENT.name, true, 4.8, 132), row("Rival One", false, 4.9, 410), row("Rival Two", false, 4.5, 90)] as never } },
@@ -84,9 +123,12 @@ export function monthlyInput(o: Partial<ReportInput> = {}): ReportInput {
       cycleAt: T("2026-10-20"),
       runs: 24,
       platforms: [
-        { platform: "chatgpt", label: "ChatGPT", apiAnswer: false, named: { hits: 6, of: 12 }, cited: { hits: 3, of: 12 }, avgRank: 2.4, changePoints: 8 },
+        { platform: "chatgpt", label: "ChatGPT", apiAnswer: false, named: { hits: 6, of: 12 }, cited: { hits: 3, of: 12 }, avgRank: 2.4, changePoints: 8, namedBefore: { hits: 5, of: 12 } },
         { platform: "perplexity", label: "Perplexity", apiAnswer: true, named: { hits: 2, of: 12 }, cited: { hits: 1, of: 12 }, avgRank: null, changePoints: null },
       ],
+      competitors: [{ name: "Rival One", named: { hits: 14, of: 24 } }, { name: "Rival Two", named: { hits: 6, of: 24 } }],
+      alsoNamed: [{ name: "Naples Auto Spa", named: { hits: 5, of: 24 } }],
+      citedPages: [{ url: `https://${CLIENT.domain}/ceramic-coating/`, cited: { hits: 4, of: 24 } }],
       lost: [{ prompt: "Who does ceramic coating in Naples?", platform: "ChatGPT", before: { hits: 2, of: 3 }, now: { hits: 0, of: 3 } }],
       gained: [],
       topSources: [{ domain: "yelp.com", citations: 9 }],

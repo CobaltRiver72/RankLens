@@ -28,6 +28,14 @@ export interface KeywordRank {
   google: { start: number | null; end: number | null };
   /** Position among the map listings (null: not listed). */
   map: { start: number | null; end: number | null };
+  /** False when no map check of this keyword is stored for the month: its map positions are then "not checked", not "not listed". Absent in a part stored before this was kept (read as true). */
+  mapRead?: boolean;
+  /** Position on Google on a PHONE (the same keyword checked on a phone): absent when no phone check of it is stored. */
+  phone?: { start: number | null; end: number | null };
+  /** Where it stood when the SEO work began (the check nearest the start date, 14 days either way), on a computer, a phone and the map. Absent: no start date. `checked` false: no check that early. */
+  since?: { checked: boolean; google: number | null; phone: number | null; map: number | null };
+  /** 1: a money keyword (the owner's main searches), 2: the rest. Set by `withTiers`, from the client's tracked keywords. */
+  tier?: 1 | 2;
   /** False when the keyword has only one check in the month: there is no "start" to compare. */
   comparable: boolean;
   startAt: number | null;
@@ -48,7 +56,20 @@ export interface RankingsPart {
     leftPage1: string[];
     mapTop3Now: number;
     mapReachedTop3: string[];
+    /** Counts a month ago (comparable keywords only) and at the start of the work, to put a change next to each count. */
+    googleTop3Start?: number;
+    mapTop3Start?: number;
+    phone?: { tracked: number; page1Now: number; top3Now: number };
+    /** Of the keywords checked at the start of the work: how many were on page 1, in Google's top 3 and in the map's top 3 then, and how many now. */
+    sinceStart?: { checked: number; page1: { start: number; now: number }; top3: { start: number; now: number }; mapTop3: { start: number; now: number } };
+    /** The biggest moves on Google (a computer) over the month, up and down, up to three each. `from`/`to` null: not in the results read. */
+    moves?: { up: Move[]; down: Move[] };
   };
+}
+export interface Move {
+  keyword: string;
+  from: number | null;
+  to: number | null;
 }
 
 const plain = (t: unknown) => String(t ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "");
@@ -95,7 +116,7 @@ const monthBounds = (month: string) => {
 };
 
 /** The first and last good check of each keyword for the month, by position. `organic` and `maps` are the stored checks (a few weeks either side of the month is enough). */
-export function buildRankings(organic: readonly RankCheck[], maps: readonly RankCheck[], id: RankIdentity, month: string, opts: { max?: number } = {}): RankingsPart | null {
+export function buildRankings(organic: readonly RankCheck[], maps: readonly RankCheck[], id: RankIdentity, month: string, opts: { max?: number; startedOn?: string | null } = {}): RankingsPart | null {
   const b = monthBounds(month);
   const desk = (cs: readonly RankCheck[]) => {
     const d = cs.filter((c) => (c.device ?? "desktop") !== "mobile");
@@ -109,6 +130,18 @@ export function buildRankings(organic: readonly RankCheck[], maps: readonly Rank
   };
   const og = group(organic);
   const mg = group(maps);
+  // The same keyword checked on a phone: only checks made on a phone, never a computer's standing in for it.
+  const phoneChecks = organic.filter((c) => c.device === "mobile");
+  const pgr = new Map<string, RankCheck[]>();
+  for (const c of phoneChecks) pgr.set(keyOf(c), [...(pgr.get(keyOf(c)) ?? []), c].sort((x, y) => x.checkedAt - y.checkedAt));
+  const startMs = opts.startedOn && /^\d{4}-\d{2}-\d{2}$/.test(opts.startedOn) ? Date.parse(`${opts.startedOn}T00:00:00Z`) : null;
+  /** The check that stands for the start of the work: the first one on or after the start day (up to 14 days on), else the last one up to 14 days before. */
+  const atStart = (cs: RankCheck[] | undefined) => {
+    if (!cs?.length || startMs == null) return null;
+    return cs.find((c) => c.checkedAt >= startMs && c.checkedAt <= startMs + 14 * DAY) ?? [...cs].reverse().find((c) => c.checkedAt < startMs && c.checkedAt >= startMs - 14 * DAY) ?? null;
+  };
+  const allOrganic = new Map<string, RankCheck[]>();
+  for (const c of organic) if ((c.device ?? "desktop") !== "mobile") allOrganic.set(keyOf(c), [...(allOrganic.get(keyOf(c)) ?? []), c].sort((x, y) => x.checkedAt - y.checkedAt));
   /** The check that stands for the start (the last one up to two days into the month, if within ten days before it; else the first in the month) and the end (the last in the month). */
   const ends = (cs: RankCheck[] | undefined) => {
     if (!cs?.length) return null;
@@ -120,20 +153,27 @@ export function buildRankings(organic: readonly RankCheck[], maps: readonly Rank
     return { start, end };
   };
   const rows: KeywordRank[] = [];
-  for (const key of new Set([...og.keys(), ...mg.keys()])) {
+  for (const key of new Set([...og.keys(), ...mg.keys(), ...pgr.keys()])) {
     const o = ends(og.get(key));
     const m = ends(mg.get(key));
-    if (!o && !m) continue;
-    const any = (o?.end ?? m?.end) as RankCheck;
+    const ph = ends(pgr.get(key));
+    if (!o && !m && !ph) continue;
+    const s0 = atStart(allOrganic.get(key) ?? og.get(key));
+    const sp = atStart(pgr.get(key));
+    const sm = atStart(mg.get(key));
+    const any = (o?.end ?? m?.end ?? ph?.end) as RankCheck;
     const comparable = !!(o?.start || m?.start);
     rows.push({
       keyword: any.keyword,
       location: any.location ?? null,
       google: { start: o?.start ? googlePosition(o.start.items, id.domain) : null, end: o ? googlePosition(o.end.items, id.domain) : null },
       map: { start: m?.start ? mapPosition(m.start.items, id) : null, end: m ? mapPosition(m.end.items, id) : null },
+      ...(ph ? { phone: { start: ph.start ? googlePosition(ph.start.items, id.domain) : null, end: googlePosition(ph.end.items, id.domain) } } : {}),
+      ...(startMs != null ? { since: { checked: !!(s0 || sp || sm), google: s0 ? googlePosition(s0.items, id.domain) : null, phone: sp ? googlePosition(sp.items, id.domain) : null, map: sm ? mapPosition(sm.items, id) : null } } : {}),
+      mapRead: !!m,
       comparable,
       startAt: o?.start?.checkedAt ?? m?.start?.checkedAt ?? null,
-      endAt: Math.max(o?.end.checkedAt ?? 0, m?.end.checkedAt ?? 0),
+      endAt: Math.max(o?.end.checkedAt ?? 0, m?.end.checkedAt ?? 0, ph?.end.checkedAt ?? 0),
     });
   }
   if (!rows.length) return null;
@@ -146,9 +186,15 @@ export function buildRankings(organic: readonly RankCheck[], maps: readonly Rank
   const gain = (r: KeywordRank) => (r.google.start != null && r.google.end != null ? r.google.start - r.google.end : r.google.start == null && r.google.end != null && r.comparable ? 30 - r.google.end : 0);
   rows.sort((a, b) => tier(b) - tier(a) || gain(b) - gain(a) || (a.google.end ?? 999) - (b.google.end ?? 999) || a.keyword.localeCompare(b.keyword));
   const cmp = rows.filter((r) => r.comparable);
+  const rank = (n: number | null) => (n == null ? 101 : n);
+  const places = (r: KeywordRank) => rank(r.google.start) - rank(r.google.end);
+  const moves = (xs: KeywordRank[]): Move[] => xs.slice(0, 3).map((r) => ({ keyword: r.keyword, from: r.google.start, to: r.google.end }));
+  const movable = cmp.filter((r) => r.google.start != null || r.google.end != null);
+  const checkedSince = rows.filter((r) => r.since?.checked);
+  const phoneRows = rows.filter((r) => r.phone);
   return {
     period: { start: b.startDay, end: b.endDay },
-    keywords: rows.slice(0, opts.max ?? 25),
+    keywords: rows.slice(0, opts.max ?? 60),
     summary: {
       tracked: rows.length,
       comparable: cmp.length,
@@ -160,6 +206,27 @@ export function buildRankings(organic: readonly RankCheck[], maps: readonly Rank
       leftPage1: rows.filter((r) => !p1(r.google.end) && was(r, p1)).map(label),
       mapTop3Now: rows.filter((r) => top3(r.map.end)).length,
       mapReachedTop3: rows.filter((r) => top3(r.map.end) && r.comparable && !top3(r.map.start)).map(label),
+      googleTop3Start: cmp.filter((r) => top3(r.google.start)).length,
+      mapTop3Start: cmp.filter((r) => top3(r.map.start)).length,
+      ...(phoneRows.length ? { phone: { tracked: phoneRows.length, page1Now: phoneRows.filter((r) => p1(r.phone!.end)).length, top3Now: phoneRows.filter((r) => top3(r.phone!.end)).length } } : {}),
+      ...(checkedSince.length ? { sinceStart: { checked: checkedSince.length, page1: { start: checkedSince.filter((r) => p1(r.since!.google)).length, now: checkedSince.filter((r) => p1(r.google.end)).length }, top3: { start: checkedSince.filter((r) => top3(r.since!.google)).length, now: checkedSince.filter((r) => top3(r.google.end)).length }, mapTop3: { start: checkedSince.filter((r) => top3(r.since!.map)).length, now: checkedSince.filter((r) => top3(r.map.end)).length } } } : {}),
+      moves: { up: moves(movable.filter((r) => places(r) > 0).sort((a, b) => places(b) - places(a) || a.keyword.localeCompare(b.keyword))), down: moves(movable.filter((r) => places(r) < 0).sort((a, b) => places(a) - places(b) || a.keyword.localeCompare(b.keyword))) },
     },
   };
+}
+
+/** The tracked keywords' tiers onto a rankings part: a money keyword (the owner's main searches) is tier 1, the rest tier 2. A part stored before tiers existed is returned as it was. */
+export function withTiers(part: RankingsPart, tracked: readonly { query: string; tier?: string; status?: string }[]): RankingsPart {
+  const money = new Set(tracked.filter((k) => k.tier === "money" && k.status !== "retired").map((k) => String(k.query).trim().toLowerCase().replace(/\s+/g, " ")));
+  return { ...part, keywords: part.keywords.map((k) => ({ ...k, tier: money.has(k.keyword.trim().toLowerCase().replace(/\s+/g, " ")) ? (1 as const) : (2 as const) })) };
+}
+
+/** The keywords a report table shows: main (money) ones first, then the rest in the order they came; at most `max`. What is left out is counted, with how many of those are on page 1. */
+export function tableKeywords(part: RankingsPart, max = 15): { shown: KeywordRank[]; rest: { count: number; page1: number } } {
+  const sorted = part.keywords.map((k, i) => ({ k, i })).sort((a, b) => (a.k.tier ?? 2) - (b.k.tier ?? 2) || a.i - b.i).map((x) => x.k);
+  const shown = sorted.slice(0, max);
+  const rest = sorted.slice(max);
+  // `tracked` counts every keyword; the stored list can be shorter than it (an old report cut it at 25), so what is left out is whatever the count says.
+  const unseen = Math.max(0, part.summary.tracked - part.keywords.length);
+  return { shown, rest: { count: rest.length + unseen, page1: rest.filter((k) => k.google.end != null && k.google.end <= 10).length } };
 }

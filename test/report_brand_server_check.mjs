@@ -146,6 +146,22 @@ try {
   assert.ok(/Acme Marketing/.test(sr.html) && !/Orbitron/.test(sr.html));
   ok("client_report and client_since_report answer with the brand used (additive), the page is the agency's");
 
+  // the four sections' data: the rankings carry the start of the work and the biggest moves, the new reads are free and nothing breaks when a store has nothing
+  const { dayAt } = await import("./lib/baselineSeed.mjs");
+  const seededMonth = dayAt(-1).slice(0, 7);
+  await call("build_client_report", { project: "c1", month: seededMonth });
+  const withRanks = await call("client_report", { project: "c1", month: seededMonth });
+  const rk = withRanks.report.rankings;
+  assert.ok(rk?.keywords?.length, "the seeded rank checks are in the report");
+  assert.ok(rk.keywords.every((k) => k.since && typeof k.since.checked === "boolean"), "each keyword says where it stood when the work began (the project has a start date)");
+  assert.ok(rk.summary.moves && Array.isArray(rk.summary.moves.up), "the biggest moves are there");
+  assert.ok(withRanks.report.gbp === undefined || typeof withRanks.report.gbp === "object", "the Business Profile part is added only when there is something in it");
+  const kwAi = await srv.app("GET", `/api/ai/report-keywords?client=c1&month=${seededMonth}`);
+  assert.equal(kwAi.status, 200, JSON.stringify(kwAi.body));
+  assert.equal(kwAi.body.part === null || typeof kwAi.body.part === "object", true);
+  assert.equal((await srv.app("GET", `/api/ai/report-keywords?client=c1&month=nope`)).status, 400);
+  ok("the report's rankings carry the start of the work and the biggest moves; the AI-keywords read answers (null with no answers) and refuses a bad month");
+
   // back to Shop Positioner: the draft is drawn in it again without a rebuild
   await call("set_report_brand", { project: "c1", brand: "Shop Positioner", confirm: true });
   const again = await call("client_report", { project: "c1", month, includeHtml: true });

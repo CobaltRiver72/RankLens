@@ -14,6 +14,7 @@
 //   GET  /api/ai/mentions?client=          the newest monthly LLM Mentions pull (answers naming or citing the client's domain; domains cited for its topics)
 //   POST /api/ai/mentions?client=          body { confirm? }: without confirm what it would do and its ceiling; with it, the pull now (needs the client's discovery switch ON)
 //   GET  /api/ai/report?client=&month=     the AI visibility part of the monthly client report (null when no answer was read that month)
+//   GET  /api/ai/report-keywords?client=&month=   the "AI answers for your main searches" part of the monthly client report (each tracked search against the month before)
 //   POST /api/ai/pilot?client=             body { confirm? }: the 10-call price check for Claude and Perplexity; without confirm, what it would do and its ceiling
 //   GET  /api/ai/keywords?client=          the keyword × platform board: each tracked keyword as typed, per platform (Google's AI Overview from the Google check, AI Mode, the chat assistants), named or not, the rank, the sources; and the switch with its cost
 //   POST /api/ai/keywords/run?client=      body { confirm? }: without confirm the cost of asking every keyword now; with it, the runs (needs the client's keyword switch ON)
@@ -30,6 +31,7 @@ import { generatePrompts } from "../src/lib/ai/prompts.ts";
 import { PLATFORMS, platformOf } from "../src/lib/ai/platforms.ts";
 import { changes, cellStats, citedPages, competitorBoard, fanOutBoard, latestCycle, platformScores, portfolioLine, sentimentBoard, shareOfVoice, sourceLeaderboard, visibilityTrend } from "../src/lib/ai/metrics.ts";
 import { aiReportPart } from "../src/lib/ai/report.ts";
+import { buildAiKeywordsPart } from "../src/lib/report/aiSearch.ts";
 import { aiSnapshot } from "../src/lib/report/aiSnapshot.ts";
 import { specFromQuery } from "./snapshotData.mjs";
 import { clientIdentity, isBrandPrompt } from "../src/lib/ai/identity.ts";
@@ -299,6 +301,20 @@ export function createAiApi({ store, scheduler, vault, sendJson, marketStore = n
         if (b.confirm !== true) return sendJson(res, 200, { ok: true, dryRun: true, ...plan }), true;
         const out = await scheduler.mentionsNow(p.id);
         return sendJson(res, 200, { ok: true, ...plan, run: out }), true;
+      }
+      // The "AI answers for your main searches" part of the monthly client report: each tracked search as of the month's end against the month before's end
+      // (the AI store's keyword answers and the AI box each Google check kept). Nothing here spends; null when no counted search has an answer.
+      if (req.method === "GET" && path === "/api/ai/report-keywords") {
+        const { p, tables } = await load(client);
+        const month = url.searchParams.get("month") ?? "";
+        if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw bad(400, "bad-request", "month=yyyy-mm is required");
+        const [y, m] = month.split("-").map(Number);
+        const endOf = (yy, mm) => Math.min(Date.UTC(yy, mm, 1) - 1, now());
+        const base = { project: p, tracked: trackedOf(tables, p.id), aiStore: store, marketStore, names: competitorNames ? competitorNames(p.id) : null };
+        const cur = keywordBoardFor({ ...base, at: endOf(y, m) });
+        const before = keywordBoardFor({ ...base, at: Date.UTC(y, m - 1, 1) - 1 });
+        const part = buildAiKeywordsPart(cur.board, before.board, { month, clientKey: cur.client?.key });
+        return sendJson(res, 200, { ok: true, on: keywordsOn(p.aiTracking), part: part ? guardPayload(part).payload : null }), true;
       }
       if (req.method === "GET" && path === "/api/ai/report") {
         const { p } = await load(client);

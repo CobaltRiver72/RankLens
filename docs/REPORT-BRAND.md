@@ -65,3 +65,17 @@ Replace files in `public/brand/`, run `python3 scripts/build_brand_assets.py`, r
 - A page is named, never addressed: `pageName("/window-tint/")` is "the window tint page" ("Window tint page" in a table cell); an unreadable address is "a page on your site".
 - "About these numbers": no tool or provider name (Claude, Perplexity, Google Analytics become "our AI checks", "your website visits data"), also for reports stored with
   the old notes.
+
+## The four sections (round 3)
+The monthly report has, in the kit's order after the short version: **Where you rank on Google**, **Your Google Business Profile**, **Showing up in AI search** (which also holds **AI answers for your main searches**), then the honest part. Each is built only from stored reads; a part with nothing behind it is left out (the numbering closes up), never zero.
+
+| Section | Built from | Left out when |
+|---|---|---|
+| Where you rank on Google (`src/lib/report/rankings.ts`, `rankingsHtml.ts`) | the market store's checks: computer, phone (`device: mobile`) and Maps; the check nearest the project's start date; `withTiers` marks the money searches (main) | no check in the month. No phone checks: no phone column. No start date: no "at the start" column |
+| Your Google Business Profile (`gbpPart.ts`) | `/api/gbpx/race`, `/posts`, `/checklist`, `/spam`, GA4 `/channels/profile`, `/api/market/gbp/history` (all free, stored) | no Maps data and nothing else. Each block on its own: new reviews only when the stored reviews reach back to the month's start; posts never read are "Not available"; visits only when the profile link was seen tagged |
+| Showing up in AI search (`aiSearch.ts`, `src/lib/ai/report.ts`) | the AI store's cycles: per tool "named in X of Y" against the month before, competitors and others named, the client's pages cited | no answer read that month |
+| AI answers for your main searches (`aiSearch.ts`, `/api/ai/report-keywords`) | the keyword board as of the month's end and the month before's end, and the AI box each Google check kept | no counted search has an answer. Brand checks are left out, as everywhere |
+
+- The short version gives each area (traffic, rankings, Business Profile, AI) its best line before it fills by weight; the honest part pairs declines from any of them (a search that moved down, a rating that fell, an AI tool naming you less) with what is being done.
+- "Spam": we list the listings that look fake and not marked "Not spam"; nothing is claimed as reported, and "no longer showing" is not built (no history of flagged listings is stored).
+- "Since we started" keeps its own rankings, reviews and AI sections (computer only: the start snapshot has no phone checks); the new monthly-only parts are not in it.

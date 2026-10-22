@@ -49,6 +49,10 @@ export async function gatherReport(o: {
   /** The client's Domain Rating and traffic against its competitors (src/lib/report/authority.ts buildAuthorityPart), from the research store. Left out: no section. */
   authority?: ReportInput["authority"];
   market?: ReportInput["market"];
+  /** The Business Profile against the top 3 (src/lib/report/gbpPart.ts). Left out: no section. */
+  gbp?: ReportInput["gbp"];
+  /** AI answers for the tracked searches (src/lib/report/aiSearch.ts). Left out: no section. */
+  aiKeywords?: ReportInput["aiKeywords"];
   /** Visits and leads from Google for the month and the month before (server: /api/ga4/screens/snapshot). Left out for a client without Analytics. */
   analytics?: ReportInput["analytics"];
   analyticsNote?: string;
@@ -126,6 +130,8 @@ export async function gatherReport(o: {
     ...(o.rankings ? { rankings: o.rankings } : {}),
     ...(o.authority ? { authority: o.authority } : {}),
     ...(o.market?.length ? { market: o.market } : {}),
+    ...(o.gbp ? { gbp: o.gbp } : {}),
+    ...(o.aiKeywords ? { aiKeywords: o.aiKeywords } : {}),
     links: mine(tables.linkPlanItem),
     prReleases: mine(tables.prRelease),
     syndication: mine(tables.syndication),
