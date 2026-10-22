@@ -188,7 +188,7 @@ function keywordSets(ctx: SpamContext, listings: readonly Listing[]) {
 
 const hasSeparator = (name: string) => /\s[|\-–—•:/]\s|[|•]/.test(name) || /,\s*(?:[a-z ]+(?:tint|detail|coat|wrap|wash|ppf))/i.test(name);
 
-function nameFlag(l: Listing, ctx: SpamContext, kw: ReturnType<typeof keywordSets>): SpamFlag | null {
+function nameFlag(l: Listing, kw: ReturnType<typeof keywordSets>): SpamFlag | null {
   const toks = tokensOf(l.name);
   if (toks.length < 2) return null;
   const domLabel = domainLabel(l.domain);
@@ -394,7 +394,7 @@ export function detectSpam(listings: readonly Listing[], ctx: SpamContext = {}):
     // The client's own listing is part of the comparison for duplicates (a rival on the client's phone is the worst kind).
     const pool = own ? [...judged, own] : judged;
     const flags: SpamFlag[] = [];
-    const n = nameFlag(l, ctx, kw);
+    const n = nameFlag(l, kw);
     if (n) flags.push(n);
     flags.push(...duplicateFlags(l, pool, ctx));
     flags.push(...virtualFlags(l, pool));

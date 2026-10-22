@@ -869,8 +869,10 @@ each check cost. It is also where you run a one-off check of any keyword.
 ## Local (`local`)
 
 **What it's for.** The client's Google Business Profile and Maps on one screen (2026-10-21; it was "demand and map"): **Profile**
-(its own profile, where it ranks on Google Maps, the category Google shows it under, its profile changes and reviews) and **Map
-grid** (where the shop shows on Google Maps, point by point around it). The page title stays **Local**, the subtitle is "Your Google
+(its own profile, where it ranks on Google Maps, the category Google shows it under, its profile changes and reviews), **Map
+grid** (where the shop shows on Google Maps, point by point around it), **Vs the top 3** (the client against the three businesses
+at the top of Google Maps on its main keywords: reviews, posts and photos, profile gap, reviews from other sites) and **Spam
+listings** (fake listings in its Maps results; 2026-10-22). The page title stays **Local**, the subtitle is "Your Google
 Business Profile and Maps". The old **Demand** tab (which cities search for which services) moved to Search Console keywords →
 **By city**; an old address `?screen=local&tab=demand`, a saved step and every link to it open the new tab
 (`src/lib/navHistory.ts` `movedTab`, and `setView`).
@@ -884,7 +886,7 @@ Business Profile and Maps". The old **Demand** tab (which cities search for whic
 
 **On the page.**
 
-*Tabs: **Profile** and **Map grid**.*
+*Tabs: **Profile**, **Map grid**, **Vs the top 3** and **Spam listings**.*
 
 *Profile tab*
 - **Your profile**: Rating, Reviews, Photos, Claimed (with the source and day under the first: "Google Maps check of …" or "Daily
@@ -900,6 +902,54 @@ Business Profile and Maps". The old **Demand** tab (which cities search for whic
   rating drop, a burst of reviews), and the review pace (30 and 90 days), reply rate, reviews waiting for a reply and the newest
   ones without a reply. With tracking off, one note says so and **Open Business profiles** goes to the switch and its monthly cost.
 - Competitors' Business profiles and how the client compares stay on **Competitors → Business profiles** (a link under the tab).
+
+*Vs the top 3 tab* (the Business Profile extras, `src/views/gbp/*`, `server/gbpExtras*.mjs`, `/api/gbpx/*`)
+- **Who "the top 3" are**: the three businesses (never the client) that hold the top of the newest Google Maps check of each main
+  (money) keyword, ordered by how many of those keywords they are in the top 3 of ("top 3 on 3 of 3 keywords"), then the top 10, then
+  their average place; with no main keyword marked, every keyword that has a Maps check. Named under each section's title.
+- Every section reads what is stored (free). A read that fills a section is **paid, shows its price beside the button
+  (`ConfirmCost`) and asks a second click**, goes through the daily DataForSEO ceiling and the spend ledger (each response's own cost
+  is kept), and skips any business read in the last 25 days by anything (GBP tracking included), so nothing is bought twice. Reviews,
+  posts and profile snapshots are the same tables GBP tracking fills, so what a read here stores shows on Competitors → Business
+  profiles too.
+- **Reviews vs the top 3**: a table (cards on a phone) of you and the three: **12 months** (new reviews), **A month** (twelve little
+  bars, Nov → Oct; a paler bar is a month that isn't over or comes before the oldest review read: low, not zero), **Recent rating**
+  (the last 3 full months against the 3 before, needs 3 reviews each), **Replied to** and **Reply time** (median). Headline
+  sentences above it ("Rival got 40 reviews in 12 months, you 6"). **What customers name in their reviews**: which of your services
+  and target cities each business's reviews name, and the ones rivals' customers name that yours never do. **Your reviews waiting for
+  a reply**: **Draft a reply** asks Claude to write one in your voice (Claude keeps it with `save_review_reply_draft`); the draft shows
+  with **Copy**. Nothing is ever posted. **Read these reviews** (paid: the newest 300 of each business once, about $0.02 each; then 60
+  a month, about $0.004) and **Read these every month** (a switch, OFF until turned on, its monthly cost shown: about $0.02 for four
+  businesses, plus about $0.09 once for the 12-month history).
+- **Posts and photos**: the same layout: posts this month, in 30 days, twelve bars a month, photos on the profile, photos added
+  between two readings ("+40 in 32 days"; one reading is only a count; under 30 days of readings is said). A business whose posts
+  were never read shows "—", not zero. Headline: "Rival posted 12 times in October, you 0." **Read posts and photos** (paid: each
+  business's profile $0.0015 and its posts: 100 the first time about $0.009, then 30 about $0.004) and the monthly switch (OFF; about
+  $0.02 a month for four businesses, plus about $0.02 once).
+- **Profile gap**: a checklist of what the top 3 have and yours lacks: main and extra categories, services, attributes, photos,
+  opening hours, the description's length, products. Each line names who has it and the day it was read; **You have it** lines need
+  nothing; the rest have a box you tick when it is done on Google (kept per client, never deleted; a ticked line the data still shows
+  missing says "not seen yet" until the next profile read). Products are not in DataForSEO's profile read: that line always says
+  "Check on Google". A line the data can't give (your services when your profile was never read) says unknown, never missing. **Read
+  their profiles** is the same paid read as Posts and photos.
+- **Reviews from other sites**: Yelp, Facebook, Tripadvisor and the like that Google shows on each profile, counted by site with the
+  average rating (Google's own reviews counted apart). DataForSEO `extended_reviews`, by cid: $0.0015 per 20 reviews, 40 asked, so
+  $0.003 a business (about $0.012 for you and three); **Read other-site reviews** is one paid read, stored and dated; no monthly
+  switch.
+
+*Spam listings tab* (free)
+- Looks through every business in your Maps results (the newest Maps check of each keyword, the map grid scans and the "shops
+  nearby" businesses) for three things. **A stuffed name**: a service, city or sales word in the name that is not the brand, compared
+  with the business's own website (its domain and its page title, fetched free for suspect names only and kept 30 days) and the city
+  of its address. **A duplicate**: the same phone, website or address on two listings (a chain's branches and a plaza's tenants are
+  told apart). **A virtual address**: a mailbox or PMB, a virtual-office or co-working address, a suite used by three unrelated
+  businesses, an apartment or a residential street for a category that needs a shop; very few photos only supports another sign
+  (RankLens can't see whether a photo shows the outside).
+- Four cards (Likely fake, Possible, Marked Not spam, Listings checked), a filter (Open, Likely, Possible, Not spam) and a table
+  (cards on a phone): the listing and its address, how sure, what looks wrong, where it ranks for you. **Click a row** for the
+  evidence in plain sentences, the places it holds on your keywords (and the map grid), the listing's Google Maps link and Google's
+  Business Redressal Complaint Form link. **RankLens and Claude never report anything: you do.** **Not spam** (with an optional
+  reason) keeps the listing in the list, marked, out of the counts; the mark and taking it off are kept in a log, never deleted.
 
 *Map grid tab*
 - Needs the shop's pin confirmed (**Open Client → Location**) and at least one tracked keyword.
@@ -949,7 +999,8 @@ Business Profile and Maps". The old **Demand** tab (which cities search for whic
 
 **How to use it.**
 1. On **Profile**, check the numbers, the categories and the hours against the Client page; look at where the shop ranks on Google
-   Maps and which category Google shows it under for each search.
+   Maps and which category Google shows it under for each search. On **Vs the top 3**, read the headlines first, then work down the
+   Profile gap checklist and tick lines as they are done on Google; on **Spam listings**, open the likely ones and decide.
 2. Switch GBP tracking on (Competitors → Business profiles, cost shown first) to see profile changes and reviews here.
 3. On **Map grid**, confirm the shop pin first, pick a money keyword, run **Scan now** at 7 × 7 and agree the price.
 4. Put the 2–3 most important keywords on a schedule (every 2 weeks or monthly is often enough), and use **Compare with** to show
@@ -971,6 +1022,16 @@ Business Profile and Maps". The old **Demand** tab (which cities search for whic
 | The four numbers, a scan on a date (imported scans included, with `source`; `source: "ranklens"` for RankLens's own; `widenedPoints` lists points asked again wider) | `grid_results` | Read |
 | Who owns the map, where they beat the client (an imported scan: the tool's competitor table) | `grid_competitors` | Read |
 | Did a change move the map | `change_outcome` | Read |
+| Fake and spam listings in the Maps results, with evidence, positions and where the owner reports | `gbp_spam` | Read |
+| Mark a listing Not spam (owner's say-so, `confirm: true`) | `set_listing_not_spam` | Write (free) |
+| Reviews against the top 3, the services and cities customers name, replies, reviews waiting | `gbp_review_race` | Read |
+| Keep a drafted reply for the owner to copy (nothing is posted) | `save_review_reply_draft` | Write (free) |
+| Posts a month and photos added against the top 3 | `gbp_posts_photos` | Read |
+| What the top 3 have on their profile that the client's lacks | `gbp_profile_checklist` | Read |
+| Tick a checklist line (owner's say-so, `confirm: true`) | `set_profile_checklist_item` | Write (free) |
+| Reviews Google shows from other sites | `gbp_other_sites` | Read |
+| Buy one of those reads (price first; `confirm: true` to spend) | `gbp_extras_read` | Write (paid, confirm) |
+| The monthly switch of the review race or the posts and photos (OFF until turned on) | `set_gbp_extras_switch` | Write (paid, confirm) |
 
 **Not in the MCP yet.** None found.
 

@@ -158,7 +158,7 @@ export function planReviews(states: readonly ReadState[], now: number): ReadPlan
     const cost = reviewsCost(depth);
     return { cid: s.cid, name: s.name, action: "read", reads: [{ kind: "reviews", depth, usd: cost, first }], usd: cost };
   });
-  const monthly = states.reduce((n, s) => n + reviewsCost(REVIEWS_MONTHLY_DEPTH), 0);
+  const monthly = states.length * reviewsCost(REVIEWS_MONTHLY_DEPTH);
   const total = usd(items.reduce((n, i) => n + i.usd, 0));
   const firstExtra = usd(items.reduce((n, i) => n + (i.reads[0]?.first ? Math.max(0, i.usd - reviewsCost(REVIEWS_MONTHLY_DEPTH)) : 0), 0));
   return { feature: "reviews", label: FEATURE_LABEL.reviews, items, usd: total, monthlyUsd: usd(monthly), firstExtraUsd: firstExtra, businesses: states.length, reading: items.filter((i) => i.action === "read").length };
@@ -194,8 +194,8 @@ export function planOtherSites(states: readonly ReadState[]): ReadPlan {
 }
 
 /** The words after the dot of a switch's button: "about $0.02 a month". */
-export const monthlyWords = (p: Pick<ReadPlan, "monthlyUsd">): string => `about $${p.monthlyUsd < 0.01 ? p.monthlyUsd.toFixed(3) : p.monthlyUsd.toFixed(2)} a month`;
-export const usdWords = (n: number): string => `$${n < 0.01 ? n.toFixed(4) : n.toFixed(2)}`;
+export const usdWords = (n: number): string => `$${n < 0.01 ? n.toFixed(4) : n < 0.1 ? n.toFixed(3) : n.toFixed(2)}`;
+export const monthlyWords = (p: Pick<ReadPlan, "monthlyUsd">): string => `about ${usdWords(p.monthlyUsd)} a month`;
 
 /** A monthly switch is due when it is on and its last successful read is a month old (or none was made). A failed read waits a day. */
 export function monthlyDue(o: { on: boolean; lastOkAt: number | null; lastFailAt?: number | null }, now: number): boolean {
