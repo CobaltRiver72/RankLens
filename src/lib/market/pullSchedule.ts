@@ -45,6 +45,20 @@ export function competitorsToPull(projectId: string, keywords: readonly { projec
   return [...out].sort();
 }
 
+/**
+ * A client's competitors, ONE list for everything that reads them (docs/BACKLINKS-PLAN.md rule 4): the pull dialog, the monthly re-pull and its
+ * cost, the Competitors → Overview and the link routes. The competitors the owner chose for the client (`project.competitorDomains`) and the
+ * ones chosen on its active tracked keywords, as bare domains, each once, sorted.
+ */
+export function competitorsOf(project: { id: string; competitorDomains?: readonly string[] | null }, keywords: readonly { projectId: string; status?: string; competitors?: { domain: string }[] }[]): string[] {
+  const out = new Set(competitorsToPull(project.id, keywords));
+  for (const raw of project.competitorDomains ?? []) {
+    const d = normalizeDomain(raw);
+    if (d) out.add(d);
+  }
+  return [...out].sort();
+}
+
 /** The most a month of pulls can cost: every competitor, every row. */
 export function monthlyPullCost(s: CompetitorPullSchedule, competitors: number): { label: string; dataforseoUsd?: number; ahrefsUnits?: number; semrushUnits?: number; mangoolsRows?: number } {
   const n = Math.max(1, Math.min(20000, Math.floor(s.limit)));

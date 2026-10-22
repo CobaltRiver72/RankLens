@@ -30,7 +30,7 @@ import { rosterKey } from "../src/lib/rank/types.ts";
 import { toSerpLocation } from "../src/lib/serp/location.ts";
 import { compactSerpItems, serpCheckCost } from "../src/lib/serp/depth.ts";
 import { projectDomain } from "../src/lib/projectDomain.ts";
-import { competitorsToPull, isPullDue } from "../src/lib/market/pullSchedule.ts";
+import { competitorsOf, isPullDue } from "../src/lib/market/pullSchedule.ts";
 import { assessRun, assessMaps, RETRY_AFTER_MS, ACCEPT_AFTER_SUSPECTS } from "../src/lib/serp/suspect.ts";
 import { mapsCheckCost } from "../src/lib/serp/depth.ts";
 import { effectiveMapsSchedule } from "../src/lib/rank/mapsSchedule.ts";
@@ -521,7 +521,7 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
     for (const p of (tables.project || []).filter((x) => x && !x.trashedAt && !x.deletedAt && (!projectId || x.id === projectId))) {
       const s = p.competitorPulls;
       if (!s || s.cadence !== "monthly") continue;
-      for (const competitor of competitorsToPull(p.id, tables.trackedKeyword || [])) {
+      for (const competitor of competitorsOf(p, tables.trackedKeyword || [])) {
         if (!isPullDue(store.lastImportAt(p.id, competitor, s.source), at)) continue;
         // A pull that failed waits a day: a provider error must not re-spend every 15 minutes.
         const failedAt = state.pullFailedAt?.[`${p.id}|${competitor}|${s.source}`];

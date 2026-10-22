@@ -32,7 +32,7 @@ import { clearDomainFlag, setDomainFlag } from "@/lib/backlinks/quarantine";
 import type { CompetitorLink } from "@/lib/market/backlinks";
 import { injectedDomains, type InjectedDomain } from "@/lib/backlinks/injected";
 import { liveStatus } from "@/lib/gsc/live";
-import { DEFAULT_PULL_SCHEDULE, competitorsToPull, monthlyPullCost, normalizePullSchedule, type CompetitorPullSchedule } from "@/lib/market/pullSchedule";
+import { DEFAULT_PULL_SCHEDULE, competitorsOf, monthlyPullCost, normalizePullSchedule, type CompetitorPullSchedule } from "@/lib/market/pullSchedule";
 import type { Project } from "@/lib/db";
 import { projectDomain } from "@/lib/projectDomain";
 import { useDomainEntities } from "@/lib/useBacklinks";
@@ -252,7 +252,7 @@ function AutoPulls({ project }: { project: Project }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [savedKey]);
   if (!keywords) return null;
-  const competitors = competitorsToPull(project.id, keywords);
+  const competitors = competitorsOf(project, keywords);
   const cost = monthlyPullCost({ ...draft, cadence: "monthly" }, competitors.length);
   const before = saved.cadence === "monthly" ? monthlyPullCost(saved, competitors.length).label : "nothing";
   const changed = JSON.stringify(draft) !== JSON.stringify(saved);

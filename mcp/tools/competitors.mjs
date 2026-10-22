@@ -18,7 +18,7 @@ import { mapsMonthlyCost, normalizeMapsSchedule } from "../../src/lib/rank/mapsS
 import { finderMonthlyCost } from "../../src/lib/rank/finderSchedule.ts";
 import { mapsPositionOf } from "../../src/lib/market/competitorsView.ts";
 import { MAX_MAP_COMPETITORS, suggestMapCompetitors, topMapsPick, withMapCompetitors } from "../../src/lib/rank/mapCompetitors.ts";
-import { DEFAULT_PULL_SCHEDULE, competitorsToPull, monthlyPullCost, normalizePullSchedule } from "../../src/lib/market/pullSchedule.ts";
+import { DEFAULT_PULL_SCHEDULE, competitorsOf, monthlyPullCost, normalizePullSchedule } from "../../src/lib/market/pullSchedule.ts";
 import { CLAUDE, clock, readTables, writeTables } from "../vaultWrite.mjs";
 import { authedFetch } from "../vaultSource.mjs";
 import { DRY_RUN, EVIDENCE, PROJECT, guarded, json, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
@@ -262,7 +262,7 @@ export function registerCompetitorTools(server) {
         dueNow: preview.error ? { error: preview.error } : { keywords: preview.due, costUsd: preview.costUsd },
         competitorPulls: (() => {
           const ps = p.competitorPulls ?? DEFAULT_PULL_SCHEDULE;
-          const comps = competitorsToPull(p.id, tables.trackedKeyword || []);
+          const comps = competitorsOf(p, tables.trackedKeyword || []);
           return { ...ps, competitors: comps, mostPerMonth: monthlyPullCost({ ...ps, cadence: "monthly" }, comps.length).label };
         })(),
         server: status.error ? { error: status.error } : { on: status.on, lastRunAt: iso(status.lastRunAt), lastRun: status.lastRun, lastError: status.lastError },
@@ -422,7 +422,7 @@ export function registerCompetitorTools(server) {
     guarded(async ({ project, cadence, source, limit, perDomain, confirm, dryRun }) => {
       const { p, tables } = await freshProject(project);
       const sched = normalizePullSchedule({ cadence, source, limit, perDomain });
-      const comps = competitorsToPull(p.id, tables.trackedKeyword || []);
+      const comps = competitorsOf(p, tables.trackedKeyword || []);
       const cost = monthlyPullCost({ ...sched, cadence: "monthly" }, comps.length);
       if (sched.cadence === "monthly" && !confirm) {
         return json({ project: projectRef(p), dryRun: true, wrote: false, summary: `Would re-pull ${comps.length} competitor(s) monthly from ${sched.source}: ${cost.label}. Pass confirm: true to save.`, competitors: comps });
