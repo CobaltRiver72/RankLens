@@ -29,6 +29,7 @@ import { ResultLink } from "@/components/ResultLink";
 import { DataTable, type ColumnMetaRL } from "@/components/DataTable";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Button } from "@/components/ui/button";
+import { OpenInBacklinks } from "@/views/backlinks/competitors/OpenInBacklinks";
 import { Note } from "@/components/ui/note";
 import { PhoneCards } from "@/components/ui/phone-cards";
 import { TableFrame } from "@/components/ui/table-frame";
@@ -354,12 +355,15 @@ export function BacklinkGapPanel({ project, keyword, check }: { project: Project
 
       {r.gapSites.items.length > 0 && (
         <div className="space-y-2">
-          <div>
-            <h4 className="text-sm font-semibold">Sites linking to them, not to you</h4>
-            <p className="text-xs text-muted-foreground">
-              {fmtInt(r.gapSites.total)} sites, by weight, {r.gapSites.scope === "page" ? "to the competitors' ranking pages" : "to their sites"}
-              {r.gapSites.total > r.gapSites.items.length ? `. The top ${r.gapSites.items.length} are shown.` : "."}
-            </p>
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="min-w-0">
+              <h4 className="text-sm font-semibold">Sites linking to them, not to you</h4>
+              <p className="text-xs text-muted-foreground">
+                {fmtInt(r.gapSites.total)} sites, by weight, {r.gapSites.scope === "page" ? "to the competitors' ranking pages" : "to their sites"}
+                {r.gapSites.total > r.gapSites.items.length ? `. The top ${r.gapSites.items.length} are shown.` : "."}
+              </p>
+            </div>
+            <OpenInBacklinks competitors={(keyword.competitors ?? []).map((c) => c.domain)} />
           </div>
           <GapTable items={r.gapSites.items} />
         </div>

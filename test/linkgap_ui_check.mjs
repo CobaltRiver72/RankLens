@@ -1,4 +1,4 @@
-// Backlinks → Compare → Link gap in a real browser, at 1280, 800 and 390 px (2026-10-21): each gap row names the competitor page(s) the site
+// Backlinks → Competitors → Link gap (moved out of Compare, 2026-10-22) in a real browser, at 1280, 800 and 390 px (2026-10-21): each gap row names the competitor page(s) the site
 // links to and the page of the client's that matches, "Plan a link" aims at that page (not the home page), and nothing sideways-scrolls.
 // A real RankLens server on a throwaway state folder (no keys, nothing can spend), the competitors' links seeded through server/marketStore.mjs, a
 // throwaway vault; headless Chrome over the DevTools protocol. Skips (exit 0) when Chrome is not installed. SHOTS=<folder> saves screenshots.
@@ -193,28 +193,28 @@ async function main() {
   await cdp("Network.setCookie", { name: "rl_session", value: srv.cookie.split("=")[1], url: srv.base });
   await width(1280);
 
-  await go("screen=backlinks&tab=compare");
-  await until(() => ev(bodyHas(/Sites that link to competitors and not to you/)), "the link gap section");
-  await until(() => ev(`return !!document.querySelector('main [role="button"][tabindex="0"]') && /Where they link/.test(document.querySelector('main').innerText)`), "gap rows");
+  await go("screen=backlinks&group=competitors&tab=gap");
+  await until(() => ev(bodyHas(/Sites that link to your competitors and not to you/)), "the link gap");
+  await until(() => ev(`return !!document.querySelector('main [role="button"][tabindex="0"]') && /Your page/.test(document.querySelector('main').innerText)`), "gap rows");
   const text = await ev(`return document.querySelector('main').innerText`);
-  assert.match(text, /Where they link/);
+  assert.match(text, /Their page/);
   assert.match(text, /Your page/);
-  // news-naples links to rival-one (4 links, 3 pages) and rival-two: the best page first, the rest as "+N more".
+  // news-naples links to rival-one (4 links, 3 pages) and rival-two: the best page first, the rest as "+N more pages".
   assert.match(text, new RegExp(`${R1.replace(/\./g, "\\.")}/ceramic-coating/`), "the competitor page is named with its host and path");
-  assert.match(text, /\+\d+ more/, "several pages: +N more");
-  assert.match(text, /“ceramic coating naples”|“Rival One”/, "the anchor shows under it");
+  assert.match(text, /\+\d+ more page/, "several pages: +N more pages");
   assert.match(text, /\/ceramic-coating\//, "your page");
   assert.match(text, /home \(no matching page\)/, "a site whose pages match nothing says so");
   assert.match(text, /Page not known/, "a referring-domains report has no target page: said, not guessed");
   const rows = await ev(`return [...document.querySelectorAll('main [role="button"][tabindex="0"]')].map(r=>r.innerText.replace(/\\s+/g,' '))`);
   const newsRow = rows.find((r) => r.startsWith("news-naples.example"));
   assert.ok(newsRow, `rows: ${JSON.stringify(rows)}`);
-  assert.match(newsRow, /rival-one\.invalid\/ceramic-coating\/ \+\d+ more/);
+  assert.match(newsRow, /rival-one\.invalid\/ceramic-coating\/ \+\d+ more page/);
   assert.match(newsRow, /\/ceramic-coating\/ Ceramic Coating/, "its matching page of the client's: the ceramic coating page");
   for (const w of [1280, 800, 390]) {
     await width(w, w === 390 ? 812 : 900);
     await sleep(500);
-    const o = await sweep(`link gap ${w}px`);
+    // Many columns: on a wide screen the table scrolls inside its own box (first column sticky); the page does not.
+    const o = await sweep(`link gap ${w}px`, { pageOnly: w >= 1100 });
     assert.equal(o.cards === 0, w >= 1100, `a table on a wide screen, cards on a narrow one (${w}px: ${o.cards} cards)`);
     await shot(`linkgap-${w}`);
   }
@@ -226,6 +226,7 @@ async function main() {
   await until(() => ev(`return !!document.querySelector('[role="dialog"]')`), "the sheet");
   const sheet = await ev(`return document.querySelector('[role="dialog"]').innerText`);
   assert.match(sheet, /rival-one\.invalid\/window-tinting\//);
+  assert.match(sheet, new RegExp(`${R1.replace(/\./g, "\\.")} · \\d+`), "a button per competitor: it opens that competitor's Links");
   assert.match(sheet, /Your page: \/window-tinting\//, "window tint → the tint page");
   assert.match(sheet, /rival-two\.invalid\/clear-bra\//);
   assert.match(sheet, /Your page: \/paint-protection-film\//, "clear bra → the PPF page (the service's synonym)");

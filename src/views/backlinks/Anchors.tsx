@@ -50,7 +50,6 @@ import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Chip } from "@/components/ui/chip";
-import { CheckRow } from "@/components/ui/field";
 import { PhoneCards } from "@/components/ui/phone-cards";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { TableFrame } from "@/components/ui/table-frame";
@@ -62,6 +61,8 @@ import { cn, fmtInt, fmtPct } from "@/lib/utils";
 import { RelBadge, ToolChips } from "./badges";
 import { Segmented } from "@/components/ui/segmented";
 import { useOpenLinksToPage } from "./openLinksToPage";
+import { ShowSpamToggle, useShowSpam } from "./spamView";
+import { placeFor } from "@/lib/backlinks/nav";
 import { StackedBar } from "@/components/charts/BarTip";
 
 /** One kind of anchor is one step of the brand colour, then greys, and every one is named beside it (§8: one colour plus words, not a rainbow). */
@@ -149,11 +150,12 @@ export function useClassifier(projectId: string) {
 const pathOf = (url: string) => url.replace(/^https?:\/\/[^/]+/i, "") || "/";
 
 export function Anchors({ projectId }: { projectId: string }) {
-  const { filters, setFilter } = useAppState();
+  const { filters, setFilter, setScreenTab } = useAppState();
   const openLinksToPage = useOpenLinksToPage();
-  const saved = (filters.backlinksAnchors as { view?: "anchors" | "targets"; includeSpam?: boolean; type?: AnchorType | "all" } | undefined) ?? {};
+  const saved = (filters.backlinksAnchors as { view?: "anchors" | "targets"; type?: AnchorType | "all" } | undefined) ?? {};
   const [view, setView] = React.useState<"anchors" | "targets">(saved.view === "targets" ? "targets" : "anchors");
-  const [includeSpam, setIncludeSpam] = React.useState(!!saved.includeSpam);
+  // Show spam (N): the one switch for every Backlinks list (off until turned on).
+  const [includeSpam, setIncludeSpam] = useShowSpam();
   // Stored state is trusted field by field: a stale or foreign value must not blank the table.
   const [typeFilter, setTypeFilter] = React.useState<AnchorType | "all">(
     ANCHOR_TYPES.some((t) => t.type === saved.type) ? (saved.type as AnchorType) : "all",
@@ -162,13 +164,14 @@ export function Anchors({ projectId }: { projectId: string }) {
   const wide = useMediaQuery(TABLE_MEDIA);
   const [cardSearch, setCardSearch] = React.useState("");
   React.useEffect(() => {
-    setFilter("backlinksAnchors", { view, includeSpam, type: typeFilter });
-  }, [view, includeSpam, typeFilter, setFilter]);
+    setFilter("backlinksAnchors", { view, type: typeFilter });
+  }, [view, typeFilter, setFilter]);
 
   const all = useReportLinks(projectId);
   const { classify, keywordSource, ready } = useClassifier(projectId);
 
   const links = React.useMemo(() => (all ?? []).filter((l) => includeSpam || !l.quarantined), [all, includeSpam]);
+  const spamTotal = (all ?? []).filter((l) => l.quarantined).length;
   const spamHidden = (all?.length ?? 0) - links.length;
   const profile = React.useMemo(() => anchorProfile(links, classify), [links, classify]);
   const anchorRows = React.useMemo(() => aggregateAnchors(links, classify), [links, classify]);
@@ -198,7 +201,7 @@ export function Anchors({ projectId }: { projectId: string }) {
   const q = cardSearch.trim().toLowerCase();
   const cardAnchors = q ? shownAnchors.filter((r) => r.anchor.toLowerCase().includes(q)) : shownAnchors;
   const cardTargets = q ? targetRows.filter((r) => r.url.toLowerCase().includes(q)) : targetRows;
-  const switches = <Switches view={view} onView={setView} includeSpam={includeSpam} onSpam={setIncludeSpam} />;
+  const switches = <Switches view={view} onView={setView} includeSpam={includeSpam} onSpam={setIncludeSpam} spamTotal={spamTotal} />;
 
   return (
     <div className="space-y-3">
@@ -317,7 +320,7 @@ export function Anchors({ projectId }: { projectId: string }) {
             modelVersion: MODEL_VERSION,
             filterState: [{ fieldId: "anchor", v: { kind: "text", terms: [key], negate: false } }],
           });
-          setFilter("backlinks", { tab: "all" });
+          setScreenTab(placeFor("yours", "links", { show: "links" }));
         }}
       />
     </div>
@@ -334,11 +337,13 @@ function Switches({
   onView,
   includeSpam,
   onSpam,
+  spamTotal,
 }: {
   view: "anchors" | "targets";
   onView: (v: "anchors" | "targets") => void;
   includeSpam: boolean;
   onSpam: (v: boolean) => void;
+  spamTotal: number;
 }) {
   return (
     <div className="flex flex-wrap items-center gap-3">
@@ -352,7 +357,7 @@ function Switches({
         size="default"
         label="Group anchors"
       />
-      <CheckRow checked={includeSpam} onChange={onSpam} label="Include spam" />
+      <ShowSpamToggle checked={includeSpam} onChange={onSpam} count={spamTotal} what="links" />
     </div>
   );
 }

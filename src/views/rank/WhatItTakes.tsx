@@ -25,6 +25,7 @@ import { useTrackingLock } from "@/lib/onboarding/useOnboarding";
 import { positionOf } from "@/lib/rank/competitors";
 import { projectDomain } from "@/lib/projectDomain";
 import { useClassifier, useReportLinks } from "@/views/backlinks/Anchors";
+import { OpenInBacklinks } from "@/views/backlinks/competitors/OpenInBacklinks";
 import { readableUrl } from "@/components/ResultLink";
 import { safeHref } from "@/lib/safeHref";
 import { DataTable, type ColumnMetaRL } from "@/components/DataTable";
@@ -587,6 +588,9 @@ export function WhatItTakesPanel({ project, keyword, check }: { project: Project
           ))}
         </ul>
       )}
+      <div>
+        <OpenInBacklinks competitors={(keyword.competitors ?? []).map((c) => c.domain)} />
+      </div>
       {sources && (
         <p className="text-xs text-muted-foreground">
           Source: SERP check of {fmtDateTime(sources.checkedAt)}
