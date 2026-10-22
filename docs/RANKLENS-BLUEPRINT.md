@@ -607,7 +607,7 @@ would take to pass them, and its check history.
 *Three tabs at the top: **Keywords**, **Compare around a date** and **Tracking setup**. The open tab is kept on reload.*
 
 *Keywords tab, three cards*
-- **Tracked keywords**: the count, with "8 ready · 1 needs a location".
+- **Tracked keywords**: the count, with "8 ready · 1 needs a location", then "· 38 filed" and "· 3 retired" when the client has keywords in those states (see *Three states* below).
 - **Latest SERP check**: how long ago, with the date.
 - **Automatic checks**: the SERP checks' frequency ("Daily", "Every 2 weeks", "Off"), what else runs on its own (map pack,
   Local Finder, map grid) and the monthly total, with **Set up tracking →** (opens the Tracking setup tab).
@@ -685,6 +685,17 @@ would take to pass them, and its check history.
   when a check found the client deeper than the tracked checks read, "found you at #34 … **Track at top 40**"); **This keyword's SERP checks** (grouped history with **Check again**, see SERP
   Explorer); **Open SERP Explorer**.
 
+*Three states* (2026-10-22). A keyword on the client's list is in exactly one, said the same everywhere (the Keyword page header,
+Client → Services and Service areas, SERP Tracker, Claude's `list_tracked_keywords`):
+- **Tracking**: its checks run on the schedule (a keyword paused on its own cadence "Off" is still tracking, paused).
+- **Filed**: on the client's list (tier, target page, tags, and its own cadence, device and depth if set), never tracked: nothing is
+  checked or spent until tracking is switched on. This is where every keyword Claude files lands (`track: false`).
+- **Retired**: tracking was stopped. Every stored check and the history stay; nothing new is checked; it can be tracked again.
+Filed and retired are both `status: "retired"` in the table (`active` = tracking); a stop is marked with `stoppedAt` (the app's
+**Tracked** switch off, `untrack_keywords`), and a stop from before that mark reads as retired because a scheduled check of it is
+stored. In long lists the chip is shown only on the exception (a **Retired** chip on a Services row: the **Track** button already says
+"tracking"); the Keyword page header always shows it. Nothing deletes a keyword.
+
 *Compare around a date tab*
 - **History** line: days, keywords and dates stored in this browser. A dropdown (90 days, 180 days, 365 days, Everything Google
   has) and **Pull history** / **Pull more**, with **Stop** while it runs. Free. **How the history works** explains it.
@@ -705,6 +716,11 @@ would take to pass them, and its check history.
     checks and twice the price**, and Google Maps rank and More businesses rank follow it, so the footer's monthly total (before →
     after) roughly doubles those three lines and the save asks a second click. Each device is due on its own: a fresh computer check
     never hides a stale phone one. Precision Auto Styling (71 keywords, weekly): Google $0.37 → $0.74 and Maps $0.18 → $0.36 a month.
+  - **Filed keywords** (2026-10-22), under the keyword ticks: "38 filed (not tracked) · 3 retired", **Show their settings** lists each
+    filed keyword with the cadence, device and depth it will have once tracking is switched on (its own, or "client's (Weekly)"),
+    and says "Tracking all 38 would add about $X a month at the settings below" (the same cost function as the footer, with every
+    filed keyword switched on). Nothing here is checked or spent; read-only (a keyword's cadence, device and depth are set in its
+    panel or by Claude).
 - **Local visibility**: **Google Maps rank** and **More businesses rank**, each with **Include** and **Frequency** ("Same
   as SERP checks", the default, or Daily, Weekly, Every 2 weeks, Monthly), with the monthly cost (or "off · about $X a month if
   included"). A frequency of its own runs whether the SERP checks are on or not; "Same as SERP checks" with the SERP checks
@@ -738,7 +754,9 @@ would take to pass them, and its check history.
 | Task | Tool(s) | Read/Write |
 |---|---|---|
 | The tracked table (positions, Maps position, 3-pack, Search Console, flags) | `list_tracked_keywords` (`mapsPosition` per keyword; `devices` and `positionByDevice` { desktop, mobile } for the computer's and the phone's own position; `device` stays one device, `deviceChoice` is the stored choice incl. "both") | Read |
-| Add, change or stop tracking a keyword (star, tier, priority, tags, location, device: desktop, mobile or both) | `add_tracked_keyword` (answers `track`, `tracking`, `trackingBefore`), `update_tracked_keyword` | Write |
+| The roster in a few lines: counts by state, tier, service, cadence, device and depth, and the monthly cost (the Tracking setup screen's total) | `list_tracked_keywords` with `summary: true` (every row has `state`: tracking / filed / retired; `state: "filed"` filters; `ownCadence` and `checkDepth` show on filed keywords too) | Read |
+| Add, change or stop tracking a keyword (star, tier, priority, tags, location, device: desktop, mobile or both; its own cadence and depth, filed or not) | `add_tracked_keyword` (answers `track`, `tracking`, `trackingBefore`), `update_tracked_keyword`; `set_rank_schedule` with `keyword` takes a filed keyword too | Write |
+| File, change or stop MANY keywords at once (up to 500): **one dry run, one total monthly cost**, `confirm: true` applies the whole list | `add_tracked_keywords` (default `track: false`: filed; each item: keyword, tier, targetPage, priority, tags, location, checkFrom, cadence, device, depth; skips duplicates and another city's keyword aimed at a service page, as `upsert_service` flags), `update_tracked_keywords` (fields to change, `track: true` starts tracking), `untrack_keywords` (stops the checks, keeps every stored result) | Write (paid when it starts tracking: total shown first) |
 | Set the target page and check which page really ranks | `set_target_page` | Write |
 | Where a keyword is checked from | `set_keyword_check_from`, `set_home_point` | Write |
 | SERP checks: frequency (incl. `biweekly`), depth, device (desktop / mobile / both), per-keyword cadence and its cost | `rank_schedule`, `set_rank_schedule` | Read / Write (paid, confirm) |

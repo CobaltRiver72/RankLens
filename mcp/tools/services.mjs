@@ -20,7 +20,7 @@ import { LOCAL_MODIFIER_WORDS } from "../../src/lib/local/modifiers.ts";
  * Keywords filed on a service that name a city other than the shop's own: a service page is also the home city's page, so those
  * belong on that city's location page (2026-10-16). Read from the client's cities and the US Census gazetteer; never blocks a write.
  */
-async function otherCityOnService(p, services, keywords) {
+export async function otherCityOnService(p, services, keywords) {
   if (!keywords?.length) return [];
   const state = (p.business?.addressRegion || "").toUpperCase();
   const gazetteer = await gazetteerFor(state).catch(() => new Map());

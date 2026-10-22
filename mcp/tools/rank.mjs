@@ -24,6 +24,9 @@ import { mapsIdentity, mapsPositionRead } from "../../src/lib/rank/mapsPosition.
 import { clientKeywordLocation } from "../../src/lib/rank/keywordLocation.ts";
 import { market } from "./competitors.mjs";
 import { organicCoordinate, resolveCheckPoint, checkedFromLabel } from "../../src/lib/serp/point.ts";
+import { KEYWORD_CADENCES, addedRow, rosterPatch, withStatus } from "../../src/lib/rank/rosterRow.ts";
+import { keywordState, SCHEDULED_CHECK_PREFIX } from "../../src/lib/rank/keywordState.ts";
+import { rosterSummary } from "../../src/lib/rank/rosterSummary.ts";
 
 import { lsaOf } from "../../src/lib/serp/lsa.ts";
 import { devicesOf, effectiveSchedule, keywordDevices, monthlyCost } from "../../src/lib/rank/schedule.ts";
@@ -141,10 +144,16 @@ function mapsPeriods(history, by) {
   return [...map.values()].sort((a, b) => a.period.localeCompare(b.period));
 }
 
-export const showTracked = (k, hasSerp) => ({
+export const showTracked = (k, hasSerp, hadScheduled = false) => ({
   id: k.id,
   keyword: k.query,
   status: k.status,
+  // The three states a person sees (lib/rank/keywordState.ts): tracking, filed (on the list, never tracked) or retired (tracking stopped).
+  // `status` stays as it was: filed and retired are both "retired" there.
+  state: keywordState(k, hadScheduled),
+  ...(k.stoppedAt ? { stoppedAt: iso(k.stoppedAt) } : {}),
+  // Its own cadence over the client's (null = the client's), saved on a filed keyword too.
+  ownCadence: k.schedule ?? null,
   tier: k.tier ?? null,
   targetPage: k.pageUrl ?? null,
   location: k.location ?? null,
@@ -203,30 +212,56 @@ async function storedChecks(p, keyword, fromDay, vaultChecks) {
 }
 const placeOf = (c) => (c.locationScope ? `${c.locationName} (${c.locationScope})` : c.locationName);
 
+/** The fields of a keyword's roster row the tracked-keyword tools set (single and bulk), on a filed keyword as on a tracked one. */
+export const TRACK_FIELDS = {
+  targetPage: z.string().max(2000).optional().describe("The page this keyword should rank with."),
+  location: z.string().max(200).optional().describe('City, zip, or "lat,long".'),
+  device: DEVICE_OR_BOTH.optional().describe('"desktop" (a computer), "mobile" (a phone) or "both": checked on each, twice the checks and the cost (Maps and More businesses follow). Omit to follow the client\'s device.'),
+  cadence: z.enum(KEYWORD_CADENCES).optional().describe('How often THIS keyword is checked once tracked, over the client\'s: daily / weekly / biweekly (every 2 weeks) / monthly / custom (with everyDays) / "off" (paused) / "inherit" (the client\'s again). Saved on a filed keyword too: it waits there, nothing is checked or spent until tracking is switched on.'),
+  everyDays: z.number().int().min(1).max(90).optional().describe('For cadence "custom".'),
+  depth: z.number().int().min(10).max(100).nullable().optional().describe("How many Google results this keyword's checks read (10–100 in tens), over the client's; null = the client's. Saved on a filed keyword too."),
+  priority: PRIORITY.optional(),
+  tags: z.array(z.string().max(60)).max(20).optional(),
+  tier: z.enum(["money", "supporting"]).optional(),
+  evidence: EVIDENCE,
+};
+export const trackedPatch = rosterPatch;
+
 export function registerRankTools(server) {
   server.registerTool(
     "list_tracked_keywords",
     {
       title: "List tracked keywords",
       description:
-        "A client's tracked-keyword roster in ONE call: target page, location, device, priority, tags and which position sources exist, and (positions: true, the default) each keyword's rank table as the SERP Tracker shows it: 7-day position and its change, 28-day average, clicks, the URL ranking now and over 28 days, wrong-page and URL-swap flags (targetNotRanking when the target page doesn't rank at all), the latest Google check's position and move, the client's own Google Maps position (mapsPosition, 1–100, from the latest map check) and its move, the Local Finder position when that is on, the chosen competitors' positions in that check, where it is checked from, and its schedule. Read-only: it never runs a check (run_serp_check does). positions: false returns only the roster.",
+        "A client's tracked-keyword roster in ONE call: target page, location, device, priority, tags and which position sources exist, and (positions: true, the default) each keyword's rank table as the SERP Tracker shows it: 7-day position and its change, 28-day average, clicks, the URL ranking now and over 28 days, wrong-page and URL-swap flags (targetNotRanking when the target page doesn't rank at all), the latest Google check's position and move, the client's own Google Maps position (mapsPosition, 1–100, from the latest map check) and its move, the Local Finder position when that is on, the chosen competitors' positions in that check, where it is checked from, and its schedule. Every keyword says its `state`: tracking (checked on the schedule), filed (on the client's list, never tracked: nothing checked or spent) or retired (tracking was stopped, history kept); `status` is the table's two words (filed and retired are both \"retired\"). A keyword's own cadence, device and depth show on filed ones too. Read-only: it never runs a check (run_serp_check does). positions: false returns only the roster. summary: true returns counts instead of rows (by state, tier, service, cadence, device, depth, and the monthly cost, as the Tracking setup screen adds it): use it first on a big client.",
       inputSchema: {
         project: PROJECT,
-        status: z.enum(["active", "retired", "all"]).optional().describe("Default active."),
+        status: z.enum(["active", "retired", "all"]).optional().describe("Default active (the tracking ones). retired = filed AND retired; all = everything. Or use state."),
+        state: z.enum(["tracking", "filed", "retired", "all"]).optional().describe("Pick one of the three states instead of status."),
         positions: z.boolean().optional().describe("Include the rank table fields (default true). false: the roster alone, no Search Console reads."),
+        summary: z.boolean().optional().describe("Counts instead of rows: by state, tier, service, cadence, device, depth and the monthly cost (all states, whatever status or state says)."),
       },
     },
-    guarded(async ({ project, status, positions = true }) => {
+    guarded(async ({ project, status, state, positions = true, summary }) => {
       const p = await resolveProject(project);
-      const { tables } = await readTables(["trackedKeyword", "serpCheck", "project"]);
-      const serpKeys = new Set((tables.serpCheck || []).filter((c) => c.projectId === p.id).map((c) => rosterKey(c.keyword)));
-      const want = status ?? "active";
-      const rows = (tables.trackedKeyword || [])
-        .filter((k) => k.projectId === p.id && (want === "all" || k.status === want))
-        .sort((a, b) => (a.tier === "money" ? -1 : 0) - (b.tier === "money" ? -1 : 0) || a.query.localeCompare(b.query))
-        .map((k) => ({ k, base: showTracked(k, serpKeys.has(rosterKey(k.query))) }));
-      if (!positions) return json({ project: projectRef(p), total: rows.length, keywords: rows.map((r) => r.base) });
+      const { tables } = await readTables(["trackedKeyword", "serpCheck", "project", "servicePage"]);
+      const mine = (tables.serpCheck || []).filter((c) => c.projectId === p.id);
+      const serpKeys = new Set(mine.map((c) => rosterKey(c.keyword)));
+      // Tracked once: a scheduled check is stored (a one-off qualifying check is not scheduled). Reads a stop from before stoppedAt as retired.
+      const scheduled = new Set(mine.filter((c) => String(c.id).startsWith(SCHEDULED_CHECK_PREFIX)).map((c) => rosterKey(c.keyword)));
       const fresh = (tables.project || []).find((x) => x.id === p.id) ?? p;
+      const roster = (tables.trackedKeyword || []).filter((k) => k.projectId === p.id);
+      if (summary) {
+        const services = (tables.servicePage || []).filter((s) => s.projectId === p.id).map((s) => ({ name: s.name, page: s.url }));
+        return json({ project: projectRef(p), ...rosterSummary(fresh, roster, services, scheduled) });
+      }
+      const stateOf = (k) => keywordState(k, scheduled.has(rosterKey(k.query)));
+      const want = status ?? "active";
+      const rows = roster
+        .filter((k) => (state ? state === "all" || stateOf(k) === state : want === "all" || k.status === want))
+        .sort((a, b) => (a.tier === "money" ? -1 : 0) - (b.tier === "money" ? -1 : 0) || a.query.localeCompare(b.query))
+        .map((k) => ({ k, base: showTracked(k, serpKeys.has(rosterKey(k.query)), scheduled.has(rosterKey(k.query))) }));
+      if (!positions) return json({ project: projectRef(p), total: rows.length, keywords: rows.map((r) => r.base) });
       const withPos = await trackedWithPositions(fresh, rows.map((r) => r.k), (k) => rows.find((r) => r.k === k).base);
       return json({ project: projectRef(p), total: rows.length, rankRange: withPos.rankRange, keywords: withPos.keywords, ...(withPos.notes.length ? { notes: withPos.notes } : {}), sources: withPos.sources });
     }),
@@ -515,38 +550,22 @@ export function registerRankTools(server) {
 
   // --- roster writes -------------------------------------------------------------
 
-  const TRACK_FIELDS = {
-    targetPage: z.string().max(2000).optional().describe("The page this keyword should rank with."),
-    location: z.string().max(200).optional().describe('City, zip, or "lat,long".'),
-    device: DEVICE_OR_BOTH.optional().describe('"desktop" (a computer), "mobile" (a phone) or "both": checked on each, twice the checks and the cost (Maps and More businesses follow). Omit to follow the client\'s device.'),
-    priority: PRIORITY.optional(),
-    tags: z.array(z.string().max(60)).max(20).optional(),
-    tier: z.enum(["money", "supporting"]).optional(),
-    evidence: EVIDENCE,
-  };
-
-  const trackedPatch = (a) => {
-    const out = {};
-    if (a.targetPage !== undefined) out.pageUrl = a.targetPage || undefined;
-    for (const k of ["location", "device", "priority", "tags", "tier", "evidence"]) if (a[k] !== undefined) out[k] = a[k];
-    return out;
-  };
-
   /**
-   * What a device choice would add to the schedule's monthly cost: the keyword as it would be saved (active), with its old device against
-   * the new one, everything else equal. Only a keyword that is (or becomes) active spends; a filed one costs nothing until the owner tracks
-   * it, so there is nothing to confirm. `raises` is true when the new device checks it on more devices than before ("both" over one).
+   * What a device, cadence or depth choice would add to the schedule's monthly cost: the keyword as it would be saved (active), with its
+   * old device, cadence and depth against the new ones, everything else equal. Only a keyword that is (or becomes) active spends; a
+   * filed one costs nothing until the owner tracks it, so there is nothing to confirm. `raises` is true when the new choice costs more
+   * (both devices over one, a shorter wait between checks, a deeper read).
    */
   async function deviceCost(project, keyword, patch, { willBeActive }) {
-    if (patch.device === undefined) return null;
+    if (patch.device === undefined && patch.cadence === undefined && patch.depth === undefined) return null;
     const p0 = await resolveProject(project);
     const { tables } = await readTables(["project", "trackedKeyword"]);
     const p = (tables.project || []).find((x) => x.id === p0.id) ?? p0;
     const cur = (tables.trackedKeyword || []).find((k) => k.projectId === p.id && rosterKey(k.query) === rosterKey(keyword));
     if (!willBeActive(cur)) return null;
     const location = patch.location ?? cur?.location ?? clientKeywordLocation(p)?.location;
-    const next = { ...(cur ?? {}), ...patch, status: "active", ...(location ? { location } : {}) };
-    const before = monthlyCost(p, [{ ...next, device: cur?.device }]);
+    const next = { ...(cur ?? {}), ...trackedPatch(patch), status: "active", ...(location ? { location } : {}) };
+    const before = monthlyCost(p, [{ ...next, device: cur?.device, schedule: cur?.schedule, depth: cur?.depth }]);
     const after = monthlyCost(p, [next]);
     return { before: before.usd, after: after.usd, checksBefore: before.checks, checksAfter: after.checks, raises: after.usd > before.usd + 1e-9 };
   }
@@ -556,7 +575,7 @@ export function registerRankTools(server) {
     "add_tracked_keyword",
     {
       title: "Track a keyword",
-      description: "Add a keyword to a client's SERP Tracker roster (idempotent: an active one is returned as is; a retired one is reactivated). A device choice that makes a tracked keyword cost more (device \"both\": a check on each, twice the cost) answers the cost before → after and is saved only with confirm: true; one device, or a keyword filed with track: false, saves at once. Without a location it is given the client's keyword location (Client → Location; the business address's city until one is saved), as the app does, so it is checked locally rather than skipped. track: false puts it on the roster WITHOUT tracking it (its tier, target page, priority, location, tags saved; status stays not tracked): use it when filing keywords on services or marking money keywords. Tracking is the owner's switch (Client → Services → Track), unless he asks you to track; a keyword he already tracks stays tracked.",
+      description: "Add a keyword to a client's SERP Tracker roster (idempotent: an active one is returned as is; a retired one is reactivated). For more than a few keywords use add_tracked_keywords: one dry run, one total cost. It also takes the keyword's own cadence, device and depth, filed or not. A device, cadence or depth choice that makes a tracked keyword cost more (device \"both\": a check on each, twice the cost) answers the cost before → after and is saved only with confirm: true; one device, or a keyword filed with track: false, saves at once. Without a location it is given the client's keyword location (Client → Location; the business address's city until one is saved), as the app does, so it is checked locally rather than skipped. track: false puts it on the roster WITHOUT tracking it (its tier, target page, priority, location, tags saved; status stays not tracked): use it when filing keywords on services or marking money keywords. Tracking is the owner's switch (Client → Services → Track), unless he asks you to track; a keyword he already tracks stays tracked.",
       inputSchema: {
         project: PROJECT,
         keyword: z.string().min(1).max(300),
@@ -572,7 +591,7 @@ export function registerRankTools(server) {
       // (An already tracked keyword with track: true comes back as it is: nothing is changed, so nothing is gated.)
       const cost = await deviceCost(project, keyword, rest, { willBeActive: (cur) => (track || cur?.status === "active") && !(cur?.status === "active" && track) });
       if (cost?.raises && !confirm && !dryRun) {
-        return json({ project: projectRef(p), dryRun: true, wrote: false, summary: `"${rosterKey(keyword)}" on ${rest.device === "both" ? "a computer AND a phone" : rest.device} checks it on more devices, so it costs more.${costNote(cost)} Pass confirm: true to save it.`, costOver30Days: { before: cost.before, after: cost.after } });
+        return json({ project: projectRef(p), dryRun: true, wrote: false, summary: `"${rosterKey(keyword)}": that setting checks it more (more devices, more often or deeper), so it costs more.${costNote(cost)} Pass confirm: true to save it.`, costOver30Days: { before: cost.before, after: cost.after } });
       }
       const out = await writeTables(
         ["trackedKeyword", "project"],
@@ -582,12 +601,8 @@ export function registerRankTools(server) {
           const { now } = clock();
           if (prior && prior.status === "active" && track) return { ops: [{ op: "insert", table: "trackedKeyword", row: prior }] };
           // Not tracking: the keyword's facts are saved; an untracked one stays untracked, one the owner tracks stays tracked.
-          const status = track ? "active" : prior?.status === "active" ? "active" : "retired";
           // No location given and none on the old row: the client's keyword location (the app's trackKeyword does the same).
-          const fallback = rest.location || prior?.location ? null : clientKeywordLocation((t.project || []).find((x) => x.id === p.id) ?? p)?.location;
-          const row = prior
-            ? { ...prior, ...trackedPatch(rest), ...(fallback ? { location: fallback } : {}), status, updatedAt: now, updatedBy: CLAUDE }
-            : { id: trackedKeywordId(p.id, key), projectId: p.id, query: key, addedAt: now, status, ...trackedPatch(rest), ...(fallback ? { location: fallback } : {}), createdBy: CLAUDE, updatedBy: CLAUDE, updatedAt: now };
+          const row = addedRow({ prior, projectId: p.id, key, patch: trackedPatch(rest), track, now, fallbackLocation: clientKeywordLocation((t.project || []).find((x) => x.id === p.id) ?? p)?.location, by: CLAUDE });
           return { ops: [{ op: "put", table: "trackedKeyword", row }] };
         },
         { dryRun },
@@ -610,14 +625,15 @@ export function registerRankTools(server) {
     }),
   );
 
-  async function patchTracked(project, keyword, patch, dryRun, summary) {
+  async function patchTracked(project, keyword, patch, dryRun, summary, status) {
     const p = await resolveProject(project);
     const out = await writeTables(
       ["trackedKeyword"],
       (t) => {
         const cur = (t.trackedKeyword || []).find((k) => k.projectId === p.id && rosterKey(k.query) === rosterKey(keyword));
         if (!cur) throw new Error(`"${keyword}" is not tracked for ${p.name}. Use add_tracked_keyword.`);
-        return { ops: [{ op: "put", table: "trackedKeyword", row: { ...cur, ...patch, updatedAt: clock().now, updatedBy: CLAUDE } }] };
+        const now = clock().now;
+        return { ops: [{ op: "put", table: "trackedKeyword", row: withStatus({ ...cur, ...patch, updatedAt: now, updatedBy: CLAUDE }, status, now) }] };
       },
       { dryRun },
     );
@@ -628,17 +644,17 @@ export function registerRankTools(server) {
     "update_tracked_keyword",
     {
       title: "Update a tracked keyword",
-      description: "Change a tracked keyword's target page, location, device (desktop, mobile or both: both is a check on each, so the keyword costs twice), priority, tags or tier; status retired stops tracking it (history is kept). A device that makes a tracked keyword cost more (both) answers the cost before → after and is saved only with confirm: true; going back to one device, or any change that does not raise the cost, saves at once.",
+      description: "Change a keyword's target page, location, device (desktop, mobile or both: both is a check on each, so the keyword costs twice), cadence (its own, over the client's), depth, priority, tags or tier: on a FILED keyword too (the settings wait there, nothing is checked or spent until tracking is switched on). status retired stops tracking it (history is kept; it then reads \"retired\"). A device, cadence or depth that makes a tracked keyword cost more answers the cost before → after and is saved only with confirm: true; any change that does not raise the cost saves at once. For many keywords use update_tracked_keywords (one dry run, one total cost).",
       inputSchema: { project: PROJECT, keyword: z.string(), status: z.enum(["active", "retired"]).optional(), ...TRACK_FIELDS, confirm: z.boolean().optional().describe("Must be true to save a device choice that costs more."), dryRun: DRY_RUN },
     },
     guarded(async ({ project, keyword, status, dryRun, confirm, ...rest }) => {
       const cost = await deviceCost(project, keyword, rest, { willBeActive: (cur) => (status ? status === "active" : cur?.status === "active") });
       if (cost?.raises && !confirm && !dryRun) {
         const p = await resolveProject(project);
-        return json({ project: projectRef(p), dryRun: true, wrote: false, summary: `"${rosterKey(keyword)}" on ${rest.device === "both" ? "a computer AND a phone" : rest.device} checks it on more devices, so it costs more.${costNote(cost)} Pass confirm: true to save it.`, costOver30Days: { before: cost.before, after: cost.after } });
+        return json({ project: projectRef(p), dryRun: true, wrote: false, summary: `"${rosterKey(keyword)}": that setting checks it more (more devices, more often or deeper), so it costs more.${costNote(cost)} Pass confirm: true to save it.`, costOver30Days: { before: cost.before, after: cost.after } });
       }
-      const { p, out, row } = await patchTracked(project, keyword, { ...trackedPatch(rest), ...(status ? { status } : {}) }, dryRun);
-      return json({ project: projectRef(p), ...writeReport(`${dryRun ? "Would set the keyword to" : "Keyword is now"} ${row.status}.`, out), keyword: showTracked(row, false), ...(cost ? { costOver30Days: { before: cost.before, after: cost.after } } : {}) });
+      const { p, out, row } = await patchTracked(project, keyword, trackedPatch(rest), dryRun, undefined, status);
+      return json({ project: projectRef(p), ...writeReport(`${dryRun ? "Would set the keyword to" : "Keyword is now"} ${keywordState(row)}.`, out), keyword: showTracked(row, false), ...(cost ? { costOver30Days: { before: cost.before, after: cost.after } } : {}) });
     }),
   );
 

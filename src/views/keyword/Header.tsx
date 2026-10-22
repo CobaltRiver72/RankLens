@@ -8,7 +8,9 @@ import { resolveCheckPoint } from "@/lib/serp/point";
 import { locationLabel } from "@/lib/serp/location";
 import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
-import { Chip } from "@/components/ui/chip";
+import { KeywordStateChip, useScheduledKeys } from "@/components/KeywordStateChip";
+import { keywordState } from "@/lib/rank/keywordState";
+import { rosterKey } from "@/lib/rank/types";
 import { useAppState } from "@/store/appState";
 import { DifficultyBoth } from "@/components/DifficultyControl";
 import { keyOf, useDifficulty } from "@/lib/difficulty/client";
@@ -18,6 +20,7 @@ export function Header({ project, query, tracked, service, summary, volume }: { 
   // Keyword difficulty (0–100), only when it has been read (Search Console keywords or the Game Plan buys it; this page never does).
   const difficulty = useDifficulty(project.id);
   const stored = difficulty.map.get(keyOf(query));
+  const scheduled = useScheduledKeys(project.id);
   const isTracked = tracked?.status === "active";
   const isMoney = tracked?.tier === "money";
   const from = tracked ? resolveCheckPoint(project, tracked) : null;
@@ -59,7 +62,7 @@ export function Header({ project, query, tracked, service, summary, volume }: { 
         }
       />
       <div className="flex flex-wrap items-center gap-2 text-sm">
-        {tracked?.status === "retired" && <Chip variant="neutral" title="On the client's list but not tracked: filed, or tracking was stopped. Its history is kept.">Filed, not tracked</Chip>}
+        {tracked && <KeywordStateChip state={keywordState(tracked, scheduled.has(rosterKey(tracked.query)))} />}
         {page ? (
           <a href={page} target="_blank" rel="noreferrer" className="min-w-0 truncate text-primary hover:underline [overflow-wrap:anywhere]" title={page}>
             Target page: {page.replace(/^https?:\/\/[^/]+/, "") || "/"}

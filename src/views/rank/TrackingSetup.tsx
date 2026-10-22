@@ -24,12 +24,14 @@ import { Note } from "@/components/ui/note";
 import { Section } from "@/components/ui/section";
 import { cn } from "@/lib/utils";
 import { fmtAgo, fmtMoney } from "@/lib/ui/format";
-import { CADENCE_LABEL, DEFAULT_RANK_SCHEDULE, DEVICE_CHOICES, DEVICE_LABEL, OWN_CADENCES, devicesOf, normalizeSchedule, scheduleText, unschedulable, type DeviceChoice, type OwnCadence, type RankCadence } from "@/lib/rank/schedule";
+import { CADENCE_LABEL, DEFAULT_RANK_SCHEDULE, DEVICE_CHOICES, DEVICE_LABEL, OWN_CADENCES, deviceChoiceOf, devicesOf, normalizeSchedule, scheduleText, unschedulable, type DeviceChoice, type OwnCadence, type RankCadence } from "@/lib/rank/schedule";
+import { keywordState } from "@/lib/rank/keywordState";
+import { useScheduledKeys } from "@/components/KeywordStateChip";
 import { mapsMonthlyCost, normalizeMapsSchedule } from "@/lib/rank/mapsSchedule";
 import { finderMonthlyCost, normalizeFinderSchedule } from "@/lib/rank/finderSchedule";
 import { TRACKING_LINE_LABEL, trackingCostChange, trackingMonthlyCost, type TrackingSetup as Setup } from "@/lib/rank/trackingCost";
 import { rosterKey } from "@/lib/rank/types";
-import { SERP_DEPTHS, serpCheckCost } from "@/lib/serp/depth";
+import { SERP_DEPTHS, normalizeSerpDepth, serpCheckCost } from "@/lib/serp/depth";
 import { GRID_CADENCES, GRID_CADENCE_LABEL, gridMonthlyCost, gridSchedule, withGridSchedule, type GridCadence } from "@/lib/grid/schedule";
 import { gridSpanMiles, savedGrid, scanCost } from "@/lib/grid/geometry";
 import { gridStart } from "@/lib/grid/client";
@@ -145,6 +147,9 @@ function Block({ icon: Icon, title, children }: { icon: React.ComponentType<{ cl
 export function TrackingSetup({ projectId, onChanged }: { projectId: string; onChanged?: () => void }) {
   const project = useLiveQuery(() => db.project.get(projectId), [projectId]);
   const tracked = useLiveQuery(() => db.trackedKeyword.where("projectId").equals(projectId).filter((k) => k.status === "active").toArray(), [projectId]);
+  // Every row of the client: the filed ones (on the list, not tracked) show their ready settings below, the retired ones are counted.
+  const roster = useLiveQuery(() => db.trackedKeyword.where("projectId").equals(projectId).toArray(), [projectId]);
+  const scheduled = useScheduledKeys(projectId);
   const { setView, setScreenTab, registerNavGuard } = useAppState();
   const [draft, setDraft] = React.useState<Draft | null>(null);
   const [busy, setBusy] = React.useState(false);
@@ -318,6 +323,7 @@ export function TrackingSetup({ projectId, onChanged }: { projectId: string; onC
           </div>
         </div>
         {googleOn && <DeviceHint projectId={projectId} device={d.device} />}
+        <FiledKeywords project={project} setup={after} tracking={keywordsAfter} roster={roster ?? []} scheduled={scheduled} />
         <KeywordTicks
           keywords={keywords}
           off={off}
@@ -590,6 +596,58 @@ export function TrackingSetup({ projectId, onChanged }: { projectId: string; onC
  * Which tracked keywords the schedule checks: a tick each, "Tick all" / "None". Ticked ones follow the schedule (or their own cadence);
  * an unticked one is paused (kept tracked, its history kept, not checked). Saved with the rest of the form, cost before → after shown.
  */
+/**
+ * The keywords on the client's list that are not tracked yet, with the cadence, device and depth they will be checked at once tracking is
+ * switched on (set on the keyword, by Claude or in its Location box; otherwise the client's). Nothing here is checked or spent. The cost
+ * line is the same function as the footer's total, with every filed keyword switched on.
+ */
+function FiledKeywords({ project, setup, tracking, roster, scheduled }: { project: Project; setup: Setup; tracking: readonly TrackedKeyword[]; roster: readonly TrackedKeyword[]; scheduled: ReadonlySet<string> }) {
+  const [open, setOpen] = React.useState(false);
+  const states = roster.map((k) => ({ k, state: keywordState(k, scheduled.has(rosterKey(k.query))) }));
+  const filed = states.filter((x) => x.state === "filed").map((x) => x.k).sort((a, b) => (a.tier === "money" ? 0 : 1) - (b.tier === "money" ? 0 : 1) || a.query.localeCompare(b.query));
+  const retired = states.filter((x) => x.state === "retired").length;
+  if (!filed.length && !retired) return null;
+  const all = [...tracking, ...filed.map((k) => ({ ...k, status: "active" as const }))];
+  const more = trackingCostChange(setup, setup, tracking, all).delta;
+  const clientCadence = project.rankSchedule && project.rankSchedule.cadence !== "off" ? scheduleText(project.rankSchedule) : "off";
+  const clientDepth = normalizeSerpDepth(project.rankSchedule?.depth ?? DEFAULT_RANK_SCHEDULE.depth);
+  return (
+    <div className="space-y-2 rounded-lg border p-3">
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <span>
+          <span className="font-medium">{filed.length}</span> filed (not tracked)
+          {retired > 0 ? <span className="text-muted-foreground"> · {retired} retired</span> : null}
+        </span>
+        {filed.length > 0 && (
+          <Button type="button" size="xs" variant="link" className="h-auto p-0" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+            {open ? "Hide the list" : "Show their settings"}
+          </Button>
+        )}
+      </div>
+      {filed.length > 0 && (
+        <p className="text-xs text-muted-foreground">
+          Filed keywords are ready: nothing is checked or spent until tracking is switched on (Client → Services → Track). Tracking all {filed.length} would add about {money(more)} a month at the settings below.
+        </p>
+      )}
+      {open && (
+        <ul className="divide-y">
+          {filed.map((k) => (
+            <li key={k.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 py-1.5 text-sm">
+              <span className="min-w-0 flex-1 basis-48 truncate" title={k.query}>
+                {k.query}
+                {k.tier === "money" ? <span className="text-xs text-muted-foreground"> · money</span> : null}
+              </span>
+              <span className="text-xs text-muted-foreground">{k.schedule ? scheduleText(k.schedule) : `client's (${clientCadence})`}</span>
+              <span className="text-xs text-muted-foreground">{DEVICE_LABEL[deviceChoiceOf(project, k)]}</span>
+              <span className="text-xs text-muted-foreground">Top {normalizeSerpDepth(k.depth ?? clientDepth)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 function KeywordTicks({ keywords, off, disabled, onChange }: { keywords: readonly TrackedKeyword[]; off: ReadonlySet<string>; disabled?: boolean; onChange: (next: Set<string>) => void }) {
   const [open, setOpen] = React.useState(false);
   const on = keywords.filter((k) => !off.has(k.id)).length;

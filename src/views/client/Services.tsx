@@ -40,6 +40,9 @@ import {
 } from "@/lib/client/services";
 import { trackKeyword, untrackKeyword, setKeywordTier } from "@/lib/rank/roster";
 import { KeywordLink } from "@/views/keyword/KeywordLink";
+import { KeywordStateChip, useScheduledKeys } from "@/components/KeywordStateChip";
+import { keywordState } from "@/lib/rank/keywordState";
+import { rosterKey } from "@/lib/rank/types";
 import type { TrackedKeyword } from "@/lib/rank/types";
 
 export function Services({ projectId }: { projectId: string }) {
@@ -369,6 +372,7 @@ function KeywordField({
   onChange: (v: string[]) => void;
 }) {
   const [draft, setDraft] = React.useState("");
+  const scheduled = useScheduledKeys(projectId);
 
   function addMany(raw: string) {
     const next = [...keywords];
@@ -397,6 +401,8 @@ function KeywordField({
                     </KeywordLink>
                   </span>
                   {mainKeyword && mainKeyword.toLowerCase() === k.toLowerCase() && <Chip variant="main">Main</Chip>}
+                  {/* The Tracked button says "tracking"; a filed keyword is the plain case. Only a retired one (tracking stopped) is named. */}
+                  {t && keywordState(t, scheduled.has(rosterKey(t.query))) === "retired" && <KeywordStateChip state="retired" />}
                 </span>
                 <Button
                   type="button"

@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 295 tools: 276 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 298 tools: 279 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -239,7 +239,7 @@ Log a dated event on a client's timeline: a launch, redirect, title/meta/content
 
 ### `add_tracked_keyword`
 
-Add a keyword to a client's SERP Tracker roster (idempotent: an active one is returned as is; a retired one is reactivated). A device choice that makes a tracked keyword cost more (device "both": a check on each, twice the cost) answers the cost before → after and is saved only with confirm: true; one device, or a keyword filed with track: false, saves at once. Without a location it is given the client's keyword location (Client → Location; the business address's city until one is saved), as the app does, so it is checked locally rather than skipped. track: false puts it on the roster WITHOUT tracking it (its tier, target page, priority, location, tags saved; status stays not tracked): use it when filing keywords on services or marking money keywords. Tracking is the owner's switch (Client → Services → Track), unless he asks you to track; a keyword he already tracks stays tracked.
+Add a keyword to a client's SERP Tracker roster (idempotent: an active one is returned as is; a retired one is reactivated). For more than a few keywords use add_tracked_keywords: one dry run, one total cost. It also takes the keyword's own cadence, device and depth, filed or not. A device, cadence or depth choice that makes a tracked keyword cost more (device "both": a check on each, twice the cost) answers the cost before → after and is saved only with confirm: true; one device, or a keyword filed with track: false, saves at once. Without a location it is given the client's keyword location (Client → Location; the business address's city until one is saved), as the app does, so it is checked locally rather than skipped. track: false puts it on the roster WITHOUT tracking it (its tier, target page, priority, location, tags saved; status stays not tracked): use it when filing keywords on services or marking money keywords. Tracking is the owner's switch (Client → Services → Track), unless he asks you to track; a keyword he already tracks stays tracked.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -248,6 +248,9 @@ Add a keyword to a client's SERP Tracker roster (idempotent: an active one is re
 | `targetPage` | string |  | The page this keyword should rank with. |
 | `location` | string |  | City, zip, or "lat,long". |
 | `device` | `desktop` \| `mobile` \| `both` |  | "desktop" (a computer), "mobile" (a phone) or "both": checked on each, twice the checks and the cost (Maps and More businesses follow). Omit to follow the client's device. |
+| `cadence` | `off` \| `daily` \| `weekly` \| `biweekly` \| `monthly` \| `custom` \| `inherit` |  | How often THIS keyword is checked once tracked, over the client's: daily / weekly / biweekly (every 2 weeks) / monthly / custom (with everyDays) / "off" (paused) / "inherit" (the client's again). Saved on a filed keyword too: it waits there, nothing is checked or spent until tracking is switched on. |
+| `everyDays` | integer |  | For cadence "custom". |
+| `depth` | integer \| null |  | How many Google results this keyword's checks read (10–100 in tens), over the client's; null = the client's. Saved on a filed keyword too. |
 | `priority` | `low` \| `medium` \| `high` |  |  |
 | `tags` | string[] |  |  |
 | `tier` | `money` \| `supporting` |  |  |
@@ -258,7 +261,7 @@ Add a keyword to a client's SERP Tracker roster (idempotent: an active one is re
 
 ### `update_tracked_keyword`
 
-Change a tracked keyword's target page, location, device (desktop, mobile or both: both is a check on each, so the keyword costs twice), priority, tags or tier; status retired stops tracking it (history is kept). A device that makes a tracked keyword cost more (both) answers the cost before → after and is saved only with confirm: true; going back to one device, or any change that does not raise the cost, saves at once.
+Change a keyword's target page, location, device (desktop, mobile or both: both is a check on each, so the keyword costs twice), cadence (its own, over the client's), depth, priority, tags or tier: on a FILED keyword too (the settings wait there, nothing is checked or spent until tracking is switched on). status retired stops tracking it (history is kept; it then reads "retired"). A device, cadence or depth that makes a tracked keyword cost more answers the cost before → after and is saved only with confirm: true; any change that does not raise the cost saves at once. For many keywords use update_tracked_keywords (one dry run, one total cost).
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -268,6 +271,9 @@ Change a tracked keyword's target page, location, device (desktop, mobile or bot
 | `targetPage` | string |  | The page this keyword should rank with. |
 | `location` | string |  | City, zip, or "lat,long". |
 | `device` | `desktop` \| `mobile` \| `both` |  | "desktop" (a computer), "mobile" (a phone) or "both": checked on each, twice the checks and the cost (Maps and More businesses follow). Omit to follow the client's device. |
+| `cadence` | `off` \| `daily` \| `weekly` \| `biweekly` \| `monthly` \| `custom` \| `inherit` |  | How often THIS keyword is checked once tracked, over the client's: daily / weekly / biweekly (every 2 weeks) / monthly / custom (with everyDays) / "off" (paused) / "inherit" (the client's again). Saved on a filed keyword too: it waits there, nothing is checked or spent until tracking is switched on. |
+| `everyDays` | integer |  | For cadence "custom". |
+| `depth` | integer \| null |  | How many Google results this keyword's checks read (10–100 in tens), over the client's; null = the client's. Saved on a filed keyword too. |
 | `priority` | `low` \| `medium` \| `high` |  |  |
 | `tags` | string[] |  |  |
 | `tier` | `money` \| `supporting` |  |  |
@@ -300,6 +306,41 @@ Check real Google results (DataForSEO) for a client's keywords — by default it
 | `recheck` | boolean |  | Also re-buy keywords checked in the last 12 hours. |
 | `dryRun` | boolean |  | true: return the plan and estimated cost only. Same as leaving confirm off. |
 | `confirm` | boolean |  | Must be true to actually run: real checks cost money. |
+
+### `add_tracked_keywords`
+
+Put up to 500 keywords on a client's roster in ONE call, with their facts: tier (money / supporting), targetPage, priority, tags, location, checkFrom (where the Google checks run from), cadence (daily / weekly / biweekly / monthly / custom / off / inherit), device, depth, and track. Default track: false = FILED: on the client's list with its settings ready, nothing checked or spent; tracking starts only for track: true, and only when the owner asked. ONE dry run by default: it lists what would be added (new), updated (a keyword already on the list gets the facts), and skipped, with the reason (duplicate, listed twice, names ANOTHER city while its target page is a service page: a service page is also the home city's page, so that keyword belongs on its city's location page, as upsert_service flags), and the TOTAL monthly cost of the tracking it switches on, before → after over 30 days, the Tracking setup screen's own total. Say the total to the owner; pass confirm: true to apply the whole list. A keyword already tracking is skipped (use update_tracked_keywords). `defaults` are applied to every item that does not set the field itself (for example { tier: "supporting", priority: "low", tags: ["location"] }). Filing 4+ keywords: use this, not add_tracked_keyword. Nothing is deleted.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `keywords` | { keyword: string, targetPage?: string, location?: string, device?: `desktop` \| `mobile` \| `both`, cadence?: `off` \| `daily` \| `weekly` \| `biweekly` \| `monthly` \| `custom` \| `inherit`, everyDays?: integer, depth?: integer \| null, priority?: `low` \| `medium` \| `high`, tags?: string[], tier?: `money` \| `supporting`, evidence?: string, checkFrom?: { from: `home` \| `point` \| `city` \| `default`, city?: string, lat?: number, lng?: number, label?: string }, track?: boolean }[] | yes |  |
+| `defaults` | { targetPage?: string, location?: string, device?: string, cadence?: string, everyDays?: string, depth?: string, priority?: string, tags?: string, tier?: string, evidence?: string, checkFrom?: string, track?: string } |  | Fields every keyword gets unless it has its own. |
+| `confirm` | boolean |  | true applies the list. Without it nothing is written (the dry run). |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `update_tracked_keywords`
+
+Change the fields of up to 500 keywords already on a client's roster in ONE call: tier, targetPage, priority, tags, location, checkFrom, cadence, device, depth (a filed keyword keeps them until tracking starts), and track: true to start tracking. Only the fields passed change. ONE dry run by default: what would change per keyword, what is skipped (not on the list, no change), and the TOTAL monthly cost before → after over 30 days (the Tracking setup screen's own total): a keyword that starts tracking, or is checked on more devices, more often or deeper, adds to it. Say the total to the owner; pass confirm: true to apply the whole list. `defaults` apply to every item that does not set the field. To stop tracking use untrack_keywords. Nothing is deleted.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `keywords` | { keyword: string, targetPage?: string, location?: string, device?: `desktop` \| `mobile` \| `both`, cadence?: `off` \| `daily` \| `weekly` \| `biweekly` \| `monthly` \| `custom` \| `inherit`, everyDays?: integer, depth?: integer \| null, priority?: `low` \| `medium` \| `high`, tags?: string[], tier?: `money` \| `supporting`, evidence?: string, checkFrom?: { from: `home` \| `point` \| `city` \| `default`, city?: string, lat?: number, lng?: number, label?: string }, track?: `true` }[] | yes |  |
+| `defaults` | { targetPage?: string, location?: string, device?: string, cadence?: string, everyDays?: string, depth?: string, priority?: string, tags?: string, tier?: string, evidence?: string, checkFrom?: string, track?: string } |  | Fields every keyword gets unless it has its own. |
+| `confirm` | boolean |  | true applies the list. Without it nothing is written (the dry run). |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `untrack_keywords`
+
+Stop the scheduled checks of up to 500 keywords in ONE call. They become RETIRED: every stored check, position and note stays, nothing is deleted (RankLens has no delete for keywords or history), and tracking can be switched on again later. Keywords that are filed or already retired are skipped. ONE dry run by default: the keywords that would stop and the monthly cost they stop spending (the Tracking setup screen's own total, before → after over 30 days). Pass confirm: true to apply. Only on the owner's say-so: a stop is a decision of his, and the bulk tools are not for switching things off and on again to fix a misread.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `keywords` | string[] | yes |  |
+| `confirm` | boolean |  | true applies the list. Without it nothing is written (the dry run). |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `update_vendor_status`
 
@@ -1500,13 +1541,15 @@ A client's timeline events, oldest first, optionally within a date range or of o
 
 ### `list_tracked_keywords`
 
-A client's tracked-keyword roster in ONE call: target page, location, device, priority, tags and which position sources exist, and (positions: true, the default) each keyword's rank table as the SERP Tracker shows it: 7-day position and its change, 28-day average, clicks, the URL ranking now and over 28 days, wrong-page and URL-swap flags (targetNotRanking when the target page doesn't rank at all), the latest Google check's position and move, the client's own Google Maps position (mapsPosition, 1–100, from the latest map check) and its move, the Local Finder position when that is on, the chosen competitors' positions in that check, where it is checked from, and its schedule. Read-only: it never runs a check (run_serp_check does). positions: false returns only the roster.
+A client's tracked-keyword roster in ONE call: target page, location, device, priority, tags and which position sources exist, and (positions: true, the default) each keyword's rank table as the SERP Tracker shows it: 7-day position and its change, 28-day average, clicks, the URL ranking now and over 28 days, wrong-page and URL-swap flags (targetNotRanking when the target page doesn't rank at all), the latest Google check's position and move, the client's own Google Maps position (mapsPosition, 1–100, from the latest map check) and its move, the Local Finder position when that is on, the chosen competitors' positions in that check, where it is checked from, and its schedule. Every keyword says its `state`: tracking (checked on the schedule), filed (on the client's list, never tracked: nothing checked or spent) or retired (tracking was stopped, history kept); `status` is the table's two words (filed and retired are both "retired"). A keyword's own cadence, device and depth show on filed ones too. Read-only: it never runs a check (run_serp_check does). positions: false returns only the roster. summary: true returns counts instead of rows (by state, tier, service, cadence, device, depth, and the monthly cost, as the Tracking setup screen adds it): use it first on a big client.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
-| `status` | `active` \| `retired` \| `all` |  | Default active. |
+| `status` | `active` \| `retired` \| `all` |  | Default active (the tracking ones). retired = filed AND retired; all = everything. Or use state. |
+| `state` | `tracking` \| `filed` \| `retired` \| `all` |  | Pick one of the three states instead of status. |
 | `positions` | boolean |  | Include the rank table fields (default true). false: the roster alone, no Search Console reads. |
+| `summary` | boolean |  | Counts instead of rows: by state, tier, service, cadence, device, depth and the monthly cost (all states, whatever status or state says). |
 
 ### `rank_history`
 
@@ -1987,7 +2030,7 @@ Read-only: a client's schedule (off until switched on), the cost over 30 days, e
 
 ### `set_rank_schedule`
 
-Switch a client's scheduled Google checks on or off and set the cadence (daily / weekly / biweekly = every 2 weeks / monthly / custom every N days) and depth (results read, 10–100; default 20). Or, with `keyword`, set one keyword's own cadence over the client's, or cadence: "inherit" to reset it to "same as client" (the keyword's own cadence is removed). The server then checks due keywords on its own, inside the daily DataForSEO spend ceiling. Switching on or checking more often SPENDS money: without confirm: true it returns only the plan and the cost over 30 days. Switching off needs no confirm. Keywords without a location are listed and not checked.
+Switch a client's scheduled Google checks on or off and set the cadence (daily / weekly / biweekly = every 2 weeks / monthly / custom every N days) and depth (results read, 10–100; default 20). Or, with `keyword`, set one keyword's own cadence over the client's (a FILED keyword too: it waits there until tracking is switched on), or cadence: "inherit" to reset it to "same as client" (the keyword's own cadence is removed). The server then checks due keywords on its own, inside the daily DataForSEO spend ceiling. Switching on or checking more often SPENDS money: without confirm: true it returns only the plan and the cost over 30 days. Switching off needs no confirm. Keywords without a location are listed and not checked.
 
 | Field | Type | Required | Description |
 |---|---|---|---|

@@ -104,6 +104,11 @@ export interface TrackedKeyword extends Provenance {
    * when the client reads the top 20 is tracked at 40 or 50, the others stay at 20. Absent = the client's.
    */
   depth?: number;
+  /**
+   * When tracking was stopped (the app's untrack, the MCP's untrack_keywords). A "retired" row without it was never tracked: it is
+   * FILED (lib/rank/keywordState.ts). History and checks stay either way.
+   */
+  stoppedAt?: number;
   updatedAt?: number;
 }
 

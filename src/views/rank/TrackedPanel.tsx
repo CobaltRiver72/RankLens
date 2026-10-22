@@ -26,6 +26,8 @@ import { confirmedHome, resolveCheckPoint } from "@/lib/serp/point";
 import { addDays, keywordHistory, useLiveGsc } from "@/lib/gsc/live";
 import { summarizeTracked, type TrackedSummary } from "@/lib/rank/trackedPositions";
 import { rosterKey } from "@/lib/rank/types";
+import { keywordState } from "@/lib/rank/keywordState";
+import { useScheduledKeys } from "@/components/KeywordStateChip";
 import { useFocusRecord } from "@/lib/recordNav";
 import { ByFilterSwitch, ClaudeBadge, EvidenceLine, matchesBy, type ByFilter } from "@/components/Provenance";
 import { DataTable, type ColumnMetaRL } from "@/components/DataTable";
@@ -689,6 +691,9 @@ export function TrackedPanel({ projectId, onOpenSetup, onOpenCompare }: { projec
   const { focusId } = useFocusRecord();
   const tracked = useLiveQuery(() => db.trackedKeyword.where("projectId").equals(projectId).filter((k) => k.status === "active").toArray(), [projectId]);
   const { mode, client } = useLiveGsc(projectId);
+  // The other two states of the client's list (lib/rank/keywordState.ts): filed (never tracked) and retired (tracking stopped).
+  const roster = useLiveQuery(() => db.trackedKeyword.where("projectId").equals(projectId).toArray(), [projectId]);
+  const scheduledKeys = useScheduledKeys(projectId);
   const project = useLiveQuery(() => db.project.get(projectId), [projectId]);
   const services = useLiveQuery(() => db.servicePage.where("projectId").equals(projectId).toArray(), [projectId]);
   const [checks, setChecks] = React.useState<MarketCheck[] | null>(null);
@@ -943,6 +948,11 @@ export function TrackedPanel({ projectId, onOpenSetup, onOpenCompare }: { projec
     </div>
   );
 
+  const states = (roster ?? []).map((k) => keywordState(k, scheduledKeys.has(rosterKey(k.query))));
+  const filedN = states.filter((x) => x === "filed").length;
+  const retiredN = states.filter((x) => x === "retired").length;
+  const notTrackedText = `${filedN ? ` · ${filedN} filed` : ""}${retiredN ? ` · ${retiredN} retired` : ""}`;
+
   return (
     <section className="min-w-0 space-y-3">
       {/* ---- Three cards: how many are tracked and ready, the latest SERP check, the automatic checks ---- */}
@@ -950,7 +960,7 @@ export function TrackedPanel({ projectId, onOpenSetup, onOpenCompare }: { projec
         <StatCard
           label="Tracked keywords"
           value={tracked.length}
-          meta={tracked.length ? `${ready} ready${noPlace.length ? ` · ${noPlace.length} need${noPlace.length === 1 ? "s" : ""} a location` : ""}` : "star one on Compare dates, or ask Claude to track one"}
+          meta={`${tracked.length ? `${ready} ready${noPlace.length ? ` · ${noPlace.length} need${noPlace.length === 1 ? "s" : ""} a location` : ""}` : "star one on Compare dates, or ask Claude to track one"}${notTrackedText}`}
         />
         <StatCard
           label="Latest SERP check"
