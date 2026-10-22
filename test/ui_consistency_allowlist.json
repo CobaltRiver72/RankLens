@@ -2,9 +2,6 @@
   "src/views/Campaigns.tsx": {
     "second-table": 1
   },
-  "src/views/backlinks/ReportModal.tsx": {
-    "second-table": 2
-  },
   "src/views/competitors/BusinessDrawer.tsx": {
     "second-table": 1
   },

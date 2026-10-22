@@ -8,6 +8,7 @@
 
 import { VERDICT_TEXT, type WorkVerdict } from "../work/results.ts";
 import { kindLabel } from "../work/types.ts";
+import { clientKindLabel } from "./brand/plain.ts";
 import { pageLabel, safeLine } from "./evidence.ts";
 
 export interface GroupWork {
@@ -63,7 +64,7 @@ export interface WorkGroup {
 /** The line a client reads for an item that has no client line of its own: what kind of work it was, and where. Never the internal title. */
 export function defaultLine(w: GroupWork): string {
   const where = w.subjectKind === "page" && w.subjectValue ? ` on your ${pageLabel(w.subjectValue) === "home" ? "home page" : `${pageLabel(w.subjectValue)} page`}` : "";
-  return `${kindLabel(w.kind)}${where}.`.replace(/\.\.$/, ".");
+  return `${clientKindLabel(w.kind, kindLabel(w.kind))}${where}.`.replace(/\.\.$/, ".");
 }
 
 export function buildWorkGroups(done: readonly GroupWork[]): WorkGroup[] {

@@ -346,9 +346,9 @@ const mkPrompts = (n: number, o: Partial<AiPrompt> = {}): AiPrompt[] =>
   assert.match(withAi, /<h2>AI visibility<\/h2>/);
   assert.match(withAi, /named in|Named in/);
   assert.match(withAi, />2 of 3</, '"2 of 3": a count with its sample, never a bare percentage');
-  assert.match(withAi, /\(API answer\)/);
+  assert.match(withAi, /\(read straight from the provider\)/);
   assert.match(withAi, /1 positive, 1 neutral, 0 negative/);
-  assert.equal(buildReport(input(part)).headline.some((h) => /AI answers named Naples Shop in 3 of 5 answers/.test(h)), true);
+  assert.equal(buildReport(input(part)).headline.some((h) => /the AI tools, they named Naples Shop in 3 of 5 answers/.test(h)), true);
   assert.doesNotMatch(renderReportHtml(buildReport(input(null))), /AI visibility/);
   assert.doesNotMatch(renderReportHtml(buildReport(input({ ...part, runs: 0 }))), /AI visibility/);
   ok("AI-3: the extras' cost (discovery $0.62, sentiment an upper bound, each free when off), sentiment tally, the report part and its section in words");

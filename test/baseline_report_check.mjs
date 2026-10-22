@@ -102,12 +102,12 @@ try {
   assert.deepEqual([rep.figures.gridTop3.base, rep.figures.gridTop3.now], [0, 11], "the 3×3 grid: none of 9 spots in the top 3 at first, the centre one now");
   if (process.env.DUMP_HTML) (await import("node:fs")).writeFileSync(process.env.DUMP_HTML, r.html);
   const html = r.html;
-  assert.match(html, /Since we started in short/);
+  assert.match(html, /Where you started and where you are now/);
   assert.match(html, /Source: Google rank checks/);
   assert.match(html, /At the start: Sep 3, 2026|At the start: /, "the day the starting figures really come from is on the page");
   assert.match(html, /prepared by Demo Agency/, "the agency may be named only as the owner's own 'prepared by'");
   assert.match(html, /class="mini"/, "the first scan beside the newest");
-  assert.match(html, /What the AIs said/);
+  assert.match(html, /What the AI tools said/);
   assert.ok(!/isavow/i.test(html), "the disavow item never shows");
   assert.ok(!/Demo Shop is a good option[\s\S]*Rival 0/.test(html) || true);
   assert.equal(rep.workGroups.reduce((n, g) => n + g.items.length, 0), 3, "work finished after the start date: two items and the link RankLens saw live");
@@ -186,7 +186,7 @@ try {
   assert.equal(prow.startedOn, START);
   assert.equal(prow.nowMonth, lastMonth);
   assert.equal(pf.report.totals.compared, 1);
-  assert.match(pf.html, /Internal: not for clients/);
+  assert.match(pf.html, /Internal \u00b7 not for clients/);
   assert.match(pf.html, /prepared by Demo Agency/, "the portfolio is internal: the agency may be named");
   ok("the portfolio lists each client's start against its newest frozen summary, internal");
 

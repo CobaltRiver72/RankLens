@@ -165,7 +165,7 @@ assert.match(html, /Costs and savings/);
 // #58: the section reads a running month (the 9th), so the other tools are priced for 9 of 31 days.
 assert.match(html, /about \$180–\$220/);
 assert.match(html, /One/);
-assert.match(html, /Internal: not for clients/);
+assert.match(html, /Internal \u00b7 not for clients/);
 assert.ok(!/Costs and savings/.test(renderPortfolioHtml(buildPortfolio({ generatedOn: "2026-10-09", rows: [] }))), "no costs store, no section");
 ok("the CEO report's Costs and savings section is internal and absent without the store");
 

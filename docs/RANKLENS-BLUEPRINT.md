@@ -403,6 +403,8 @@ of keywords to work on.
 
 ## Reports (`reports`)
 
+**Look and wording.** Every report (and the Backlinks client summary) is drawn in the Shop Positioner brand: see `docs/REPORT-BRAND.md`.
+
 **What it's for.** The reports you send clients, and one internal report across all clients. The server builds each client's monthly report
 as a draft on the 4th; you read it, edit the headline or lines, approve it, then print it or copy its private link yourself. RankLens never
 sends a report.

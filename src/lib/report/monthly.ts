@@ -9,8 +9,11 @@
 // (`buildReport`) and renders it as one self-contained, print-friendly HTML page
 // (`renderReportHtml`) — the app, the server route and the MCP all show the same
 // thing. Nothing is invented: a section with no data says why and is left short,
-// "early read" results are labelled indicative, and the agency's name is whatever
-// the caller passes as `preparedBy` (never added here).
+// "early read" results are labelled indicative, and a number we do not have says TO CONFIRM.
+//
+// The page is the agency's own report (src/lib/report/brand/: the Shop Positioner skin, the kit's section order, its plain voice). The agency's
+// name is on the cover, the footer and the closing panel only (the kit: "On reports and decks: yes"); inside the report it is still never written,
+// and `preparedBy` is whatever the caller passes (never added here).
 // ---------------------------------------------------------------------------
 
 import { formatMoney, prSpend, spendSummary } from "../placement/costs.ts";
@@ -22,11 +25,14 @@ import { OPEN_ISSUE_STATUSES } from "../issues/model.ts";
 import { issuesHeadline, renderIssuesMonthHtml, type IssuesMonth } from "../issues/month.ts";
 import { AREA_LABEL, AREA_ORDER, kindLabel, type WorkArea } from "../work/types.ts";
 import type { WorkVerdict } from "../work/results.ts";
-import { LOCAL_CSS, buildLocalSections, localHeadline, renderLocalHtml, type LocalSections, type ReportLocalInput } from "./local.ts";
+import { buildLocalSections, localHeadline, renderLocalSections, type LocalSections, type ReportLocalInput } from "./local.ts";
 import type { AiReportPart } from "../ai/report.ts";
 import type { RankingsPart } from "./rankings.ts";
 import { renderAuthorityHtml, type AuthorityReportPart } from "./authority.ts";
-import { SIDE_LABEL, buildDidItWork, buildWorkGroups, defaultLine, type DidItWork, type WorkGroup } from "./workGroups.ts";
+import { BRAND_CSS, COVER_EYEBROW, renderBrandDoc, withoutBrandFurniture, type BrandSection } from "./brand/skin.ts";
+import { bullet, esc as brandEsc, honestBlock, indexedBars, kpi, statRow } from "./brand/parts.ts";
+import { TO_CONFIRM, figure, plainText as P } from "./brand/plain.ts";
+import { buildDidItWork, buildWorkGroups, defaultLine, type DidItWork, type WorkGroup } from "./workGroups.ts";
 import { safeLine } from "./evidence.ts";
 import { ruleBrokenBy } from "../placement/guards.ts";
 import { analyticsHeadline, buildAnalytics, renderAnalyticsHtml, type AnalyticsInput, type AnalyticsPart } from "./analytics.ts";
@@ -120,6 +126,8 @@ export interface ReportInput {
   analytics?: AnalyticsInput | null;
   /** Why the visits-and-leads part is missing for a client that has Analytics ("Analytics starts on …"). Said under "About these numbers". */
   analyticsNote?: string;
+  /** The day SEO work began for this client (yyyy-mm-dd), when it is set: printed on the cover. Never guessed. */
+  startedOn?: string;
 }
 
 const pct = (a: number, b: number) => (b ? Math.round(((a - b) / b) * 1000) / 10 : null);
@@ -243,6 +251,9 @@ export interface ClientReport {
   analytics?: AnalyticsPart;
   /** Domain Rating and estimated traffic, the client against its competitors. Absent in reports stored before it existed, and when nothing is stored. */
   authority?: AuthorityReportPart;
+  /** The day the report was built (yyyy-mm-dd) and the day SEO work began, for the cover. Absent in reports stored before the cover existed. */
+  builtOn?: string;
+  startedOn?: string;
   /** The month's finished work in a shop owner's groups, as the plain lines a client reads. */
   workGroups: WorkGroup[];
   didItWork: DidItWork[];
@@ -322,14 +333,14 @@ export function buildReport(i: ReportInput): ClientReport {
       watch: { pages: losses.map((p) => ({ ...p, onNextPlan: plannedNext.some((w) => w.subjectKind === "page" && !!w.subjectValue && pageKey(w.subjectValue) === pageKey(p.page)) })) },
       topQueries: [...g.queriesNow].sort((a, b) => b.clicks - a.clicks || b.impressions - a.impressions).slice(0, 10).map((q) => ({ query: q.query, clicks: q.clicks, impressions: q.impressions, position: r1(q.position), branded: !!q.branded })),
     };
-    if (g.prevTotals && daysOf(g.prevPeriod) !== daysOf(g.period)) notes.push(`${monthLabel(i.month)} has ${daysOf(g.period)} days counted and ${monthLabel(prevMonth(i.month))} ${daysOf(g.prevPeriod)}, so the month-on-month changes are per day.`);
-    if (periods.partial) notes.push(`Search Console numbers run to ${g.period.end}: the last days of ${monthLabel(i.month)} aren't settled yet (Google reports with a delay of about 3 days).`);
+    if (g.prevTotals && daysOf(g.prevPeriod) !== daysOf(g.period)) notes.push(`${monthLabel(i.month)} has ${daysOf(g.period)} days counted and ${monthLabel(prevMonth(i.month))} ${daysOf(g.prevPeriod)}, so the changes from one month to the next are per day.`);
+    if (periods.partial) notes.push(`Google's numbers run to ${g.period.end}: the last days of ${monthLabel(i.month)} aren't settled yet (Google reports with a delay of about 3 days).`);
     const c = search.vsPrevious;
-    head(95, `${fmt(g.totals.clicks)} clicks and ${fmt(g.totals.impressions)} impressions from Google in ${monthLabel(i.month)}${c?.clicks != null ? ` — clicks${g.prevTotals && daysOf(g.prevPeriod) !== daysOf(g.period) ? " per day" : ""} ${c.clicks >= 0 ? "up" : "down"} ${Math.abs(c.clicks)}% on ${monthLabel(prevMonth(i.month))}` : ""}.`);
-    if (!g.prevTotals || (!g.prevTotals.clicks && !g.prevTotals.impressions)) notes.push(`No Search Console data is stored for ${monthLabel(prevMonth(i.month))}, so there is no month-on-month comparison.`);
-    if (search.wins.reachedPageOne.length && !i.rankings?.summary.reachedPage1.length) head(80, `${search.wins.reachedPageOne.length} keyword${search.wins.reachedPageOne.length === 1 ? "" : "s"} reached page 1.`);
+    head(95, `${fmt(g.totals.clicks)} people clicked through to your site from Google in ${monthLabel(i.month)}${c?.clicks != null ? `, ${c.clicks >= 0 ? "up" : "down"} ${Math.abs(c.clicks)}%${g.prevTotals && daysOf(g.prevPeriod) !== daysOf(g.period) ? " a day" : ""} on ${monthLabel(prevMonth(i.month))}` : ""}. You appeared in Google ${fmt(g.totals.impressions)} times${c?.clicks != null && c.clicks <= -DIP ? ". We saw the dip, and the honest part below says what we are doing about it" : ""}.`);
+    if (!g.prevTotals || (!g.prevTotals.clicks && !g.prevTotals.impressions)) notes.push(`We have no Google numbers for ${monthLabel(prevMonth(i.month))}, so there is no comparison with the month before.`);
+    if (search.wins.reachedPageOne.length && !i.rankings?.summary.reachedPage1.length) head(80, `${search.wins.reachedPageOne.length} search${search.wins.reachedPageOne.length === 1 ? "" : "es"} reached page 1 of Google.`);
   } else {
-    notes.push(plainNote(i.gscNote) ?? "This site isn't connected to Search Console yet, so the report has no traffic numbers.");
+    notes.push(plainNote(i.gscNote) ?? "This site isn't connected to Google's search data yet, so the report has no traffic numbers.");
   }
 
   // --- work done in the month ---
@@ -376,7 +387,7 @@ export function buildReport(i: ReportInput): ClientReport {
         .filter((l) => LIVEISH.has(l.status))
         .map((l) => ({ vendor: l.vendorDomain ?? "—", status: l.status, target: pathOf(l.targetPage), anchor: l.anchorText ?? "", ...(l.liveUrl ? { liveUrl: l.liveUrl } : {}), cost: formatMoney({ [(l.currency || "USD").toUpperCase()]: (l.price ?? 0) + (l.fees ?? 0) }), ...(l.liveAt ? { liveAt: l.liveAt } : {}) })),
     };
-    if (s.verifiedLinks) head(60, `${s.verifiedLinks} link${s.verifiedLinks === 1 ? "" : "s"} verified live.`);
+    if (s.verifiedLinks) head(60, `${s.verifiedLinks} new link${s.verifiedLinks === 1 ? " was" : "s were"} checked and confirmed live.`);
   }
 
   // --- press releases ---
@@ -390,10 +401,10 @@ export function buildReport(i: ReportInput): ClientReport {
         return { headline: r.headline, status: r.status, placements: mine.length, live: mine.filter((row) => row.state === "live").length, independentSources: new Set(mine.filter((row) => row.state === "live").map((row) => row.network)).size, ...(r.distribution?.cost ? { cost: formatMoney({ [(r.distribution.currency || "USD").toUpperCase()]: r.distribution.cost }) } : {}) };
       }),
       spend: formatMoney(prSpend(rels)),
-      summary: `${rep.summary.totalPlacements} placements, ${rep.summary.live} live, from ${rep.summary.independentSources} independent source${rep.summary.independentSources === 1 ? "" : "s"}`,
+      summary: `${rep.summary.totalPlacements} places, ${rep.summary.live} live, on ${rep.summary.independentSources} different website${rep.summary.independentSources === 1 ? "" : "s"}`,
     };
     for (const w of rep.summary.warnings) notes.push(w);
-    if (rep.summary.totalPlacements) head(55, `Press release: ${pr.summary}.`);
+    if (rep.summary.totalPlacements) head(55, `Your press release is live in ${rep.summary.live} of ${rep.summary.totalPlacements} places, on ${rep.summary.independentSources} different website${rep.summary.independentSources === 1 ? "" : "s"}.`);
   }
 
   // --- AI visibility ---
@@ -401,7 +412,7 @@ export function buildReport(i: ReportInput): ClientReport {
   if (ai) {
     const hits = ai.platforms.reduce((n, p) => n + p.named.hits, 0);
     const of = ai.platforms.reduce((n, p) => n + p.named.of, 0);
-    head(50, `AI answers named ${i.client.name} in ${hits} of ${of} answers read this month.`);
+    head(50, `When we asked the AI tools, they named ${i.client.name} in ${hits} of ${of} answers this month.`);
     for (const n of ai.notes) notes.push(n);
   }
 
@@ -410,11 +421,11 @@ export function buildReport(i: ReportInput): ClientReport {
   if (rankings) {
     const r = rankings.summary;
     const list = (xs: string[]) => `${xs.slice(0, 3).join(", ")}${xs.length > 3 ? ` and ${xs.length - 3} more` : ""}`;
-    if (r.reachedTop3.length) head(90, `${r.reachedTop3.length} keyword${r.reachedTop3.length === 1 ? "" : "s"} reached the top 3 on Google: ${list(r.reachedTop3)}.`);
-    if (r.mapReachedTop3.length) head(88, `${r.mapReachedTop3.length} keyword${r.mapReachedTop3.length === 1 ? "" : "s"} reached the top 3 in the Google Maps pack: ${list(r.mapReachedTop3)}.`);
-    if (r.reachedPage1.length) head(85, `${r.reachedPage1.length} keyword${r.reachedPage1.length === 1 ? "" : "s"} reached page 1 of Google: ${list(r.reachedPage1)}.`);
-    if (r.googlePage1Now) head(r.reachedPage1.length ? 45 : 60, `${r.googlePage1Now} of ${r.tracked} tracked keywords are on page 1 of Google${r.comparable ? ` (${r.googlePage1Start} of ${r.comparable} at the start of the month)` : ""}.`);
-    notes.push("Rankings come from the checks RankLens stored in the month: the first near the start and the last near the end. 'Not found' means not in the results read, not necessarily nowhere.");
+    if (r.reachedTop3.length) head(90, `${r.reachedTop3.length} search${r.reachedTop3.length === 1 ? "" : "es"} reached the top 3 on Google: ${list(r.reachedTop3)}.`);
+    if (r.mapReachedTop3.length) head(88, `${r.mapReachedTop3.length} search${r.mapReachedTop3.length === 1 ? "" : "es"} reached the top 3 on the Google map: ${list(r.mapReachedTop3)}.`);
+    if (r.reachedPage1.length) head(85, `${r.reachedPage1.length} search${r.reachedPage1.length === 1 ? "" : "es"} reached page 1 of Google: ${list(r.reachedPage1)}.`);
+    if (r.googlePage1Now) head(r.reachedPage1.length ? 45 : 60, `${r.googlePage1Now} of the ${r.tracked} searches we track are on page 1 of Google${r.comparable ? `, against ${r.googlePage1Start} of ${r.comparable} at the start of the month` : ""}.`);
+    notes.push("Rankings come from the checks we stored in the month: the first near the start and the last near the end. 'Not showing' means not in the results we read, not necessarily nowhere.");
   }
   // --- authority: Domain Rating and estimated traffic against the competitors (only what the research store holds) ---
   const authority = i.authority && i.authority.sites.length ? i.authority : null;
@@ -452,12 +463,12 @@ export function buildReport(i: ReportInput): ClientReport {
   // The biggest first (ties keep the order they were found in), at most five.
   const headline = cand.map((c, n) => ({ ...c, n })).sort((a, b) => b.s - a.s || a.n - b.n).slice(0, 5).map((c) => c.t);
   if (!headline.length) headline.push(`No traffic numbers, finished work or placements are on record for ${monthLabel(i.month)}.`);
-  return { client: i.client, month: i.month, monthLabel: monthLabel(i.month), ...(i.preparedBy ? { preparedBy: i.preparedBy } : {}), headline, search, work: { total: done.length, byArea }, links, pr, issues, ...(issuesMonth ? { issuesMonth } : {}), ai, rankings, ...(analytics ? { analytics } : {}), ...(authority ? { authority } : {}), workGroups, didItWork, market, ...(local ? { local } : {}), next: nextPlan, notes };
+  return { client: i.client, month: i.month, monthLabel: monthLabel(i.month), ...(i.preparedBy ? { preparedBy: i.preparedBy } : {}), ...(i.today ? { builtOn: i.today } : {}), ...(i.startedOn ? { startedOn: i.startedOn } : {}), headline, search, work: { total: done.length, byArea }, links, pr, issues, ...(issuesMonth ? { issuesMonth } : {}), ai, rankings, ...(analytics ? { analytics } : {}), ...(authority ? { authority } : {}), workGroups, didItWork, market, ...(local ? { local } : {}), next: nextPlan, notes };
 }
 
 // --- HTML ----------------------------------------------------------------------------------
 
-export const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] as string);
+export const esc = brandEsc;
 /** A position change in words a client reads right: a lower number is higher on Google. */
 function placesText(delta: number): string {
   if (delta === 0) return "no change vs last month";
@@ -465,15 +476,24 @@ function placesText(delta: number): string {
   return `${delta < 0 ? "up" : "down"} ${n} place${n === 1 ? "" : "s"} vs last month`;
 }
 
-const sgn = (n: number | null, suffix = "%") => (n === null ? "—" : `${n > 0 ? "+" : ""}${n}${suffix}`);
+/** A change as a signed percentage, or "" when there is nothing to compare with (never a made-up zero). */
+const sgn = (n: number | null, suffix = "%") => (n === null ? "" : `${n > 0 ? "+" : ""}${n}${suffix}`);
+const vs = (n: number | null, what = "vs last month") => (n === null ? "" : `${sgn(n)} ${what}`);
 const tone = (n: number | null, invert = false) => (n === null || n === 0 ? "" : (n > 0) !== invert ? "good" : "bad");
+const shortDay = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+const longDate = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
+const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
+/** A change in clicks smaller than this (in percent) is "about the same", not a dip: a month of 31 days against 30 moves the per-day figure by itself. */
+const DIP = 2;
+const COUNT_WORD = ["No", "One", "Two", "Three", "Four", "Five"];
 
 /**
  * The last check before a report is saved: the rendered page's visible text must not break a hard rule (the agency's name, "disavow"), whatever
- * built it (a vendor name, an anchor, a headline, a title). The owner's own "Prepared by" is the one place the agency may be named.
+ * built it (a vendor name, an anchor, a headline, a title). The agency's own furniture (the cover line, the footer, the closing panel: the kit puts
+ * the logo and name on every report) and the owner's "Prepared by" are the places the agency may be named.
  */
 export function htmlRuleProblem(html: string, preparedBy?: string | null): "agency-name" | "disavow" | null {
-  let t = html.replace(/<(style|script)\b[\s\S]*?<\/\1>/gi, " ");
+  let t = withoutBrandFurniture(html).replace(/<(style|script)\b[\s\S]*?<\/\1>/gi, " ");
   const by = preparedBy?.trim();
   if (by) t = t.split(`prepared by ${esc(by)}`).join(" ");
   const decode = (x: string) => x.replace(/&(amp|lt|gt|quot|#39|apos);/g, (_m, e) => ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'", apos: "'" })[e as string]!);
@@ -509,103 +529,169 @@ export function prettyLocation(raw: string): string {
 export function honestPart(r: ClientReport): { attention: string[]; notes: string[] } {
   const attention: string[] = [];
   if (r.links?.lostOrWrong) attention.push(`${r.links.lostOrWrong} link${r.links.lostOrWrong === 1 ? " is" : "s are"} lost or ${r.links.lostOrWrong === 1 ? "points" : "point"} to the wrong page, and ${r.links.lostOrWrong === 1 ? "is" : "are"} being chased.`);
-  for (const d of r.didItWork) {
+  for (const d of r.didItWork ?? []) {
     if (d.verdict === "improved") continue;
     attention.push(`${d.line} (done ${d.doneOn}): ${d.verdictText.toLowerCase()} after ${d.after} days. ${d.note}`.replace(/\s+/g, " ").trim());
   }
   const slipped = r.rankings?.summary.leftPage1 ?? [];
-  if (slipped.length) attention.push(`${slipped.length} keyword${slipped.length === 1 ? " slipped" : "s slipped"} off page 1 this month: ${slipped.slice(0, 5).join(", ")}${slipped.length > 5 ? " and more" : ""}.`);
+  if (slipped.length) attention.push(`${slipped.length} search${slipped.length === 1 ? " slipped" : "es slipped"} off page 1 this month: ${slipped.slice(0, 5).join(", ")}${slipped.length > 5 ? " and more" : ""}.`);
   if (r.issues.openHighOrCritical) attention.push(`${r.issues.openHighOrCritical} high-priority site issue${r.issues.openHighOrCritical === 1 ? " is" : "s are"} still open.`);
   return { attention, notes: r.notes };
 }
 
-/** The one report style, the same for every client: plain, calm, readable on a phone, and clean on paper. */
-export const REPORT_CSS = `:root{color-scheme:light;--ink:#1b1f2a;--mute:#566070;--line:#e3e6ec;--accent:#4338ca;--soft:#f4f5fb;--good:#047857;--bad:#be123c;--bg:#fff}
-*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
-main{max-width:820px;margin:0 auto;padding:28px 18px 56px}header{border-bottom:3px solid var(--accent);padding-bottom:14px;margin-bottom:20px}
-h1{margin:0 0 2px;font-size:28px;line-height:1.2;overflow-wrap:anywhere}h2{font-size:19px;margin:0 0 4px;line-height:1.3}h3{font-size:15px;margin:18px 0 4px}h4{font-size:13.5px;margin:12px 0 2px;color:var(--mute);font-weight:600}
-section{margin:30px 0;padding-top:18px;border-top:1px solid var(--line)}.sub{color:var(--mute);font-size:13px;margin:2px 0 8px}
-.short{background:var(--soft);border-radius:10px;padding:14px 18px 8px;margin:0 0 8px}.eyebrow{margin:0 0 4px;font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--accent)}
-.headline{margin:0 0 8px;padding-left:20px;font-size:16.5px}.headline li{margin:5px 0}.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:10px 0}
-.kpi{border:1px solid var(--line);border-radius:10px;padding:10px 12px}.kl{color:var(--mute);font-size:12.5px}.kv{font-size:24px;font-weight:650;line-height:1.25}.kc{font-size:12.5px;color:var(--mute)}
-.good{color:var(--good)}.bad{color:var(--bad)}table{width:100%;border-collapse:collapse;font-size:13.5px;margin:6px 0}th,td{text-align:left;padding:7px 8px;border-top:1px solid var(--line);vertical-align:top}
-th{color:var(--mute);font-weight:600;font-size:12.5px;border-top:0}.n{text-align:right;font-variant-numeric:tabular-nums}.tag{background:#eef0f6;color:var(--mute);border-radius:4px;padding:0 5px;font-size:11.5px;white-space:nowrap}
-ul.work{margin:4px 0;padding-left:20px}ul.work li{margin:5px 0}.d{color:var(--mute);font-variant-numeric:tabular-nums}.early{font-style:italic}.side{margin-top:6px}
-.notes{background:var(--soft);border-radius:10px;padding:16px 18px 10px;border-top:0}.notes h3:first-of-type{margin-top:8px}.notes ul{margin:4px 0;padding-left:20px}.notes li{margin:5px 0}.table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
-footer{margin-top:36px;padding-top:12px;border-top:1px solid var(--line);color:var(--mute);font-size:12.5px}
-@media(max-width:560px){body{font-size:16px}main{padding:18px 14px 40px}h1{font-size:23px}.headline{font-size:16.5px}.kpis{grid-template-columns:1fr 1fr}.kv{font-size:21px}table{font-size:13px}th,td{padding:6px}}
-@page{margin:14mm}
-@media print{*{-webkit-print-color-adjust:exact;print-color-adjust:exact}body{font-size:12px}main{max-width:none;padding:0}section{break-inside:auto;margin:18px 0}h2,h3,h4{break-after:avoid}tr,.kpi,.short,li{break-inside:avoid}.table-wrap{overflow:visible}.kpis{grid-template-columns:repeat(4,1fr)}a{color:inherit;text-decoration:none}}`;
-
-/** One self-contained page: inline CSS, print-friendly, no scripts, no external files. */
-export function renderReportHtml(r: ClientReport): string {
-  const kpi = (label: string, value: string, change?: string, cls = "") => `<div class="kpi"><div class="kl">${esc(label)}</div><div class="kv">${esc(value)}</div>${change ? `<div class="kc ${cls}">${esc(change)}</div>` : ""}</div>`;
+/**
+ * What the honest part says (kit slide 4): the one thing that looks bad or flat as a sentence, every decline paired with what is being done about it
+ * when something specific is on record, and the chart that makes the gap visible (last month set to 100, only from real figures).
+ */
+export function honestPairs(r: ClientReport): { band: string | null; bandDoing?: string; bandIsDecline: boolean; pairs: { what: string; doing?: string }[]; chart: string } {
+  const pairs: { what: string; doing?: string }[] = [];
   const s = r.search;
-  const sections: string[] = [];
-  sections.push(`<div class="short"><p class="eyebrow">This month in short</p><ul class="headline">${r.headline.map((h) => `<li>${esc(h)}</li>`).join("")}</ul></div>`);
+  const v = s?.vsPrevious ?? null;
+  let band: string | null = null;
+  if (v?.clicks != null && v.clicks <= -DIP) {
+    band = `Clicks from Google were down ${Math.abs(v.clicks)}% on ${monthLabel(prevMonth(r.month))}.`;
+    pairs.push({ what: band, ...(r.next.items.length ? { doing: `The work lined up for ${r.next.monthLabel} is under What happens next.` } : {}) });
+  }
+  if (v?.impressions != null && v.impressions >= 15 && v.clicks != null && v.clicks > -DIP && v.clicks <= 3) {
+    const gap = `You appeared in Google ${v.impressions}% more often than last month, and the number of people clicking through stayed about the same.`;
+    band ??= gap;
+    pairs.push({ what: "Seen more, clicked the same." });
+  }
+  for (const p of s?.watch.pages ?? []) pairs.push({ what: `${pathOnly(p.page)} lost ${Math.abs(p.changePct ?? 0)}% of its clicks (${fmt(p.before)} down to ${fmt(p.clicks)}).`, ...(p.onNextPlan ? { doing: "It is on next month's plan." } : {}) });
+  const slipped = r.rankings?.summary.leftPage1 ?? [];
+  if (slipped.length) pairs.push({ what: `${slipped.length} search${slipped.length === 1 ? " slipped" : "es slipped"} off page 1 this month: ${slipped.slice(0, 5).join(", ")}${slipped.length > 5 ? " and more" : ""}.` });
+  if (r.links?.lostOrWrong) pairs.push({ what: `${r.links.lostOrWrong} link${r.links.lostOrWrong === 1 ? " is" : "s are"} lost or ${r.links.lostOrWrong === 1 ? "points" : "point"} to the wrong page.`, doing: "We are chasing " + (r.links.lostOrWrong === 1 ? "it." : "them.") });
+  if (r.ai?.lost.length) pairs.push({ what: `${r.ai.lost.length} AI question${r.ai.lost.length === 1 ? " no longer names" : "s no longer name"} the business.` });
+  for (const d of r.didItWork ?? []) {
+    if (d.verdict === "improved") continue;
+    pairs.push({ what: `${d.line} (done ${d.doneOn}): ${d.verdictText.toLowerCase()} after ${d.after} days.` });
+  }
+  if (r.issues.openHighOrCritical) pairs.push({ what: `${r.issues.openHighOrCritical} high-priority site issue${r.issues.openHighOrCritical === 1 ? " is" : "s are"} still open.` });
+  const hasData = !!(s || r.rankings || r.workGroups?.length);
+  // The band is the first decline; the list is the rest, so nothing is said twice.
+  let bandDoing: string | undefined;
+  const bandIsDecline = pairs.length > 0;
+  if (pairs.length) {
+    const first = pairs[0];
+    if (!band || band === first.what) {
+      band = first.what;
+      bandDoing = first.doing;
+      pairs.shift();
+    }
+  }
+  if (!band && hasData) band = "Nothing in this month's numbers went backwards.";
+  // The chart: last month set to 100, only from real figures on both sides.
+  const rows: { label: string; before: number; now: number }[] = [];
+  if (v?.impressions != null) rows.push({ label: "Times you appeared", before: 100, now: Math.round(100 + v.impressions) });
+  if (v?.clicks != null) rows.push({ label: "People who clicked", before: 100, now: Math.round(100 + v.clicks) });
+  const lc = r.analytics?.leads?.changePct;
+  if (lc != null) rows.push({ label: "Leads", before: 100, now: Math.round(100 + lc) });
+  return { band, ...(bandDoing ? { bandDoing } : {}), bandIsDecline, pairs, chart: rows.length >= 2 ? indexedBars(rows) : "" };
+}
+const pathOnly = (u: string) => {
+  try {
+    const x = new URL(u);
+    return `${x.pathname}${x.search}` || "/";
+  } catch {
+    return u;
+  }
+};
+
+/** The report's CSS (the agency's own report skin; src/lib/report/brand/skin.ts). Kept under its old name for the other report pages. */
+export const REPORT_CSS = BRAND_CSS;
+
+/** One self-contained page: the Shop Positioner report, inline CSS, fonts and logos embedded, no scripts, no external files. */
+export function renderReportHtml(r: ClientReport): string {
+  const s = r.search;
+  const sec: BrandSection[] = [];
+  const add = (group: string, html: string) => void (html && sec.push({ group, html }));
+  const table = (head: string, rows: string) => `<div class="table-wrap"><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
+
+  // --- where you rank now ---
+  if (r.rankings) {
+    const k = r.rankings;
+    const place = (n: number | null) => (n == null ? "Not showing" : `Position ${n}`);
+    const notChecked = (c: boolean, n: number | null) => (c ? place(n) : "Not checked");
+    const alone = k.summary.tracked - k.summary.comparable;
+    add("rank", `<section><h2>Before and now, search by search</h2><p class="sub">Where the searches we track stood near the start of ${esc(r.monthLabel)} and near the end. Position 1 is the top.${alone > 0 ? ` ${alone} ${plural(alone, "search was", "searches were")} only checked once this month, so ${plural(alone, "it has", "they have")} no start to compare.` : ""}</p>
+<div class="kpis">${kpi("Searches on page 1 of Google", `${k.summary.googlePage1Now} of ${k.summary.tracked}`, k.summary.comparable ? `${k.summary.googlePage1Start} of ${k.summary.comparable} at the start` : "")}${kpi("In Google's top 3", String(k.summary.googleTop3Now), k.summary.reachedTop3.length ? `${k.summary.reachedTop3.length} new` : "", k.summary.reachedTop3.length ? "good" : "")}${kpi("In the top 3 on the Google map", String(k.summary.mapTop3Now), k.summary.mapReachedTop3.length ? `${k.summary.mapReachedTop3.length} new` : "", k.summary.mapReachedTop3.length ? "good" : "")}</div>
+${table('<th>Search</th><th class="n">Google before</th><th class="n">Google now</th><th class="n">Map before</th><th class="n">Map now</th>', k.keywords.map((w) => `<tr><td>${esc(w.keyword)}${w.location ? ` <span class="sub">${esc(prettyLocation(w.location))}</span>` : ""}</td><td class="was n">${esc(notChecked(w.comparable, w.google.start))}</td><td class="now n">${esc(place(w.google.end))}</td><td class="was n">${esc(notChecked(w.comparable, w.map.start))}</td><td class="now n">${esc(place(w.map.end))}</td></tr>`).join(""))}</section>`);
+  }
+  if (r.local) for (const x of renderLocalSections(r.local)) if (x.group === "rank") add("rank", x.html);
   if (s) {
     const v = s.vsPrevious;
     const y = s.vsLastYear;
-    sections.push(`<section><h2>Search traffic</h2><p class="sub">${esc(s.period.start)} to ${esc(s.period.end)}${s.partial ? " (the last days aren't settled yet)" : ""}</p>
-<div class="kpis">${kpi("Clicks", fmt(s.totals.clicks), v ? `${sgn(v.clicks)} vs last month` : "", tone(v?.clicks ?? null))}${kpi("Impressions", fmt(s.totals.impressions), v ? `${sgn(v.impressions)} vs last month` : "", tone(v?.impressions ?? null))}${kpi("Click-through rate", `${r1(s.totals.ctr * 100)}%`, v?.ctr != null ? `${sgn(v.ctr)} vs last month` : "", tone(v?.ctr ?? null))}${kpi("Average position", s.totals.position === null ? "—" : String(s.totals.position), v?.position != null ? placesText(v.position) : "", tone(v?.position ?? null, true))}</div>
-${y ? `<p class="sub">Against ${esc(monthLabel(yearAgo(r.month)))}: clicks ${esc(sgn(y.clicks))}, impressions ${esc(sgn(y.impressions))}.</p>` : ""}
-${s.wins.pages.length ? `<h3>Pages that gained</h3><div class="table-wrap"><table><thead><tr><th>Page</th><th class="n">Clicks</th><th class="n">Last month</th><th class="n">Change</th></tr></thead><tbody>${s.wins.pages.map((p) => `<tr><td>${esc(pathOf(p.page))}</td><td class="n">${fmt(p.clicks)}</td><td class="n">${fmt(p.before)}</td><td class="n good">${p.changePct === null ? "new" : esc(sgn(p.changePct))}</td></tr>`).join("")}</tbody></table></div>` : ""}
-${s.wins.reachedPageOne.length ? `<h3>Keywords that reached page 1</h3><div class="table-wrap"><table><thead><tr><th>Keyword</th><th class="n">Position</th><th class="n">Before</th><th class="n">Impressions</th></tr></thead><tbody>${s.wins.reachedPageOne.map((k) => `<tr><td>${esc(k.query)}</td><td class="n good">${k.position}</td><td class="n">${k.before ?? "not ranking"}</td><td class="n">${fmt(k.impressions)}</td></tr>`).join("")}</tbody></table></div>` : ""}
-${s.topQueries.length ? `<h3>Top searches</h3><div class="table-wrap"><table><thead><tr><th>Search</th><th class="n">Clicks</th><th class="n">Impressions</th><th class="n">Position</th></tr></thead><tbody>${s.topQueries.map((q) => `<tr><td>${esc(q.query)}${q.branded ? ' <span class="tag">brand</span>' : ""}</td><td class="n">${fmt(q.clicks)}</td><td class="n">${fmt(q.impressions)}</td><td class="n">${q.position}</td></tr>`).join("")}</tbody></table></div>` : ""}
-${s.watch.pages.length ? `<h3>Watching</h3><p class="sub">Pages that lost clicks this month.</p><div class="table-wrap"><table><thead><tr><th>Page</th><th class="n">Clicks</th><th class="n">Last month</th><th class="n">Change</th></tr></thead><tbody>${s.watch.pages.map((p) => `<tr><td>${esc(pathOf(p.page))}${p.onNextPlan ? ` <span class="sub">(on next month's plan)</span>` : ""}</td><td class="n">${fmt(p.clicks)}</td><td class="n">${fmt(p.before)}</td><td class="n bad">${esc(sgn(p.changePct))}</td></tr>`).join("")}</tbody></table></div>` : ""}</section>`);
+    const pos = s.totals.position;
+    add("rank", `<section><h2>What Google sent you</h2><p class="sub">${esc(shortDay(s.period.start))} to ${esc(shortDay(s.period.end))}${s.partial ? " (the last days aren't settled yet)" : ""}. Clicks are people who clicked through to your site; appearances are the times your site was shown in Google.</p>
+<div class="kpis">${kpi("Clicks from Google", figure(s.totals.clicks), vs(v?.clicks ?? null), tone(v?.clicks ?? null))}${kpi("Times you appeared in Google", figure(s.totals.impressions), vs(v?.impressions ?? null), tone(v?.impressions ?? null))}${kpi("Share of appearances that got a click", figure(Math.round(s.totals.ctr * 1000) / 10, "%", 1), vs(v?.ctr ?? null), tone(v?.ctr ?? null))}${kpi("Average place on Google", pos === null ? TO_CONFIRM : String(pos), v?.position != null ? placesText(v.position) : "", tone(v?.position ?? null, true))}</div>
+${y ? `<p class="sub">Against ${esc(monthLabel(yearAgo(r.month)))}: clicks ${esc(sgn(y.clicks) || TO_CONFIRM)}, appearances ${esc(sgn(y.impressions) || TO_CONFIRM)}.</p>` : ""}
+${s.wins.pages.length ? `<h3>Pages that gained</h3>${table('<th>Page</th><th class="n">Clicks</th><th class="n">Last month</th><th class="n">Change</th>', s.wins.pages.map((p) => `<tr><td>${esc(pathOf(p.page))}</td><td class="n">${fmt(p.clicks)}</td><td class="was n">${fmt(p.before)}</td><td class="n good">${p.changePct === null ? "new" : esc(sgn(p.changePct))}</td></tr>`).join(""))}` : ""}
+${s.wins.reachedPageOne.length ? `<h3>Searches that reached page 1</h3>${table('<th>Search</th><th class="n">Place now</th><th class="n">Before</th><th class="n">Times shown</th>', s.wins.reachedPageOne.map((q) => `<tr><td>${esc(q.query)}</td><td class="now n">${q.position}</td><td class="was n">${q.before ?? "Not showing"}</td><td class="n">${fmt(q.impressions)}</td></tr>`).join(""))}` : ""}
+${s.topQueries.length ? `<h3>Top searches</h3>${table('<th>Search</th><th class="n">Clicks</th><th class="n">Times shown</th><th class="n">Place</th>', s.topQueries.map((q) => `<tr><td>${esc(q.query)}${q.branded ? ' <span class="tag">your name</span>' : ""}</td><td class="n">${fmt(q.clicks)}</td><td class="n">${fmt(q.impressions)}</td><td class="n">${q.position}</td></tr>`).join(""))}` : ""}</section>`);
   }
-  if (r.analytics) sections.push(renderAnalyticsHtml(r.analytics));
-  if (r.rankings) {
-    const k = r.rankings;
-    const pos = (n: number | null) => (n == null ? "not found" : `#${n}`);
-    const move = (a: number | null, b: number | null) => (a == null || b == null ? "" : a === b ? "no change" : `${a > b ? "up" : "down"} ${Math.abs(a - b)}`);
-    const moveCls = (a: number | null, b: number | null) => (a == null || b == null || a === b ? "" : a > b ? "good" : "bad");
-    sections.push(`<section><h2>Rankings</h2><p class="sub">Where the keywords RankLens tracks stood near the start of ${esc(r.monthLabel)} and near the end. #1 is the top. ${k.summary.comparable < k.summary.tracked ? `${k.summary.tracked - k.summary.comparable} keyword${k.summary.tracked - k.summary.comparable === 1 ? " was" : "s were"} only checked once this month, so ${k.summary.tracked - k.summary.comparable === 1 ? "it has" : "they have"} no start to compare.` : ""}</p>
-<div class="kpis">${kpi("On page 1 of Google", `${k.summary.googlePage1Now} of ${k.summary.tracked}`, k.summary.comparable ? `${k.summary.googlePage1Start} of ${k.summary.comparable} at the start` : "")}${kpi("In Google's top 3", String(k.summary.googleTop3Now), k.summary.reachedTop3.length ? `${k.summary.reachedTop3.length} newly` : "", k.summary.reachedTop3.length ? "good" : "")}${kpi("In the map pack's top 3", String(k.summary.mapTop3Now), k.summary.mapReachedTop3.length ? `${k.summary.mapReachedTop3.length} newly` : "", k.summary.mapReachedTop3.length ? "good" : "")}</div>
-<div class="table-wrap"><table><thead><tr><th>Keyword</th><th>Google, start → end</th><th>Map pack, start → end</th></tr></thead><tbody>${k.keywords.map((w) => `<tr><td>${esc(w.keyword)}${w.location ? ` <span class="sub">${esc(prettyLocation(w.location))}</span>` : ""}</td><td>${w.comparable ? `${esc(pos(w.google.start))} → ` : ""}<strong>${esc(pos(w.google.end))}</strong> ${move(w.google.start, w.google.end) ? `<span class="${moveCls(w.google.start, w.google.end)}">${esc(move(w.google.start, w.google.end))}</span>` : ""}</td><td>${w.comparable ? `${esc(pos(w.map.start))} → ` : ""}<strong>${esc(pos(w.map.end))}</strong> ${move(w.map.start, w.map.end) ? `<span class="${moveCls(w.map.start, w.map.end)}">${esc(move(w.map.start, w.map.end))}</span>` : ""}</td></tr>`).join("")}</tbody></table></div></section>`);
+  if (r.analytics) add("rank", renderAnalyticsHtml(r.analytics));
+  if (r.market?.length) add("rank", `<section><h2>Changes in Google's results</h2><p class="sub">Google changed what it shows for some of the searches that matter to this business. Worth knowing; we are watching these.</p><ul class="work">${r.market.map((m) => `<li><span class="d">${esc(shortDay(m.day))}</span> ${esc(P(m.text))}</li>`).join("")}</ul></section>`);
+
+  // --- the honest part ---
+  const honest = honestPart(r);
+  const hp = honestPairs(r);
+  add("honest", honestBlock({ band: hp.band, bandDoing: hp.bandDoing, bandIsDecline: hp.bandIsDecline, chart: hp.chart, pairs: hp.pairs, notes: [...honest.notes, `Figures come from Google's search data, ${r.analytics ? "Google Analytics, " : ""}our ranking checks and our work records, where this site has them. A number we do not have says ${TO_CONFIRM}.`] }));
+  if (r.didItWork?.length) {
+    add("honest", `<section><h2>Did it work?</h2><p class="sub">Work finished about 4, 8 and 13 weeks ago, read against Google's numbers. Indicative: a few weeks of data is a hint, not a promise.</p>${table('<th>Work</th><th>Done</th><th class="n">Read after</th><th>What the numbers say</th>', r.didItWork.map((d) => `<tr><td>${esc(P(d.line))}</td><td class="was">${esc(shortDay(d.doneOn))}</td><td class="n">${d.after} days</td><td><strong>${esc(P(d.verdictText))}</strong><div class="sub">${esc(P(d.note))}</div></td></tr>`).join(""))}</section>`);
   }
-  if (r.authority) sections.push(renderAuthorityHtml(r.authority));
-  if (r.local) sections.push(renderLocalHtml(r.local));
-  if (r.workGroups.length) {
-    const side = (k: WorkGroup["side"]) => {
-      const gs = r.workGroups.filter((g) => g.side === k);
-      if (!gs.length) return "";
-      return `<div class="side"><h3>${esc(SIDE_LABEL[k].title)}</h3>${SIDE_LABEL[k].sub ? `<p class="sub">${esc(SIDE_LABEL[k].sub)}</p>` : ""}${gs.map((g) => `<h4>${esc(g.label)}</h4><ul class="work">${g.items.map((w) => `<li><span class="d">${esc(w.doneOn)}</span> <strong>${esc(w.line)}</strong>${w.proven ? ` <span class="tag">seen by RankLens</span>` : ""}${w.beforeAfter ? `<div class="sub">${esc(w.beforeAfter)}</div>` : ""}</li>`).join("")}</ul>`).join("")}</div>`;
-    };
-    sections.push(`<section><h2>Work completed</h2><p class="sub">${r.work.total} item${r.work.total === 1 ? "" : "s"} finished in ${esc(r.monthLabel)}. "Seen by RankLens" means RankLens saw it done (a verified link, a live page, a change on Google), not just that it was ticked off.</p>${side("site")}${side("off")}${side("other")}</section>`);
-  }
-  if (r.didItWork.length) {
-    sections.push(`<section><h2>Did it work?</h2><p class="sub">Work finished about 4, 8 and 13 weeks ago, read against Search Console. Indicative: a few weeks of data is a hint, not a promise.</p><div class="table-wrap"><table><thead><tr><th>Work</th><th>Done</th><th class="n">Read after</th><th>What the numbers say</th></tr></thead><tbody>${r.didItWork.map((d) => `<tr><td>${esc(d.line)}</td><td class="d">${esc(d.doneOn)}</td><td class="n">${d.after} days</td><td><strong>${esc(d.verdictText)}</strong><div class="sub">${esc(d.note)}</div></td></tr>`).join("")}</tbody></table></div></section>`);
-  }
+
+  // --- what was done, on the site / off the site ---
+  const side = (k: WorkGroup["side"]) =>
+    (r.workGroups ?? [])
+      .filter((g) => g.side === k)
+      .map((g) => `<h4>${esc(P(g.label))}</h4><ul class="work">${g.items.map((w) => `<li><span class="d">${esc(shortDay(w.doneOn))}</span> <strong>${esc(P(w.line))}</strong>${w.proven ? ` <span class="tag">Confirmed</span>` : ""}${w.beforeAfter ? `<div class="sub">${esc(w.beforeAfter)}</div>` : ""}</li>`).join("")}</ul>`)
+      .join("");
+  const siteWork = side("site");
+  if (siteWork) add("onpage", `<section><h2>The on-page work</h2><p class="sub">What was done on your website itself. "Confirmed" means we saw it done (a live page, a change on Google), not just that it was ticked off.</p>${siteWork}</section>`);
+  if (r.issuesMonth) add("onpage", renderIssuesMonthHtml(r.issuesMonth, r.monthLabel));
+  else if (r.issues.open) add("onpage", `<section><h2>Site issues</h2><p class="sub">${r.issues.open} open${r.issues.openHighOrCritical ? `, ${r.issues.openHighOrCritical} of them high priority` : ""}.</p></section>`);
+
+  const offWork = side("off");
+  const otherWork = side("other");
+  if (offWork || otherWork) add("offpage", `<section><h2>The off-page work</h2><p class="sub">Links, articles, listings and press: work done away from your website, on other sites and on your Google profile.</p>${offWork}${otherWork ? `<h3>Other work</h3>${otherWork}` : ""}</section>`);
   if (r.links) {
-    sections.push(`<section><h2>Links</h2><div class="kpis">${kpi("Planned", String(r.links.planned))}${kpi("Live", String(r.links.live))}${kpi("Verified", String(r.links.verified))}${kpi("Spend", r.links.committed, r.links.costPerVerified !== "—" ? `${r.links.costPerVerified} per verified link` : "")}</div>${r.links.lostOrWrong ? `<p class="sub bad">${r.links.lostOrWrong} link${r.links.lostOrWrong === 1 ? " is" : "s are"} lost or ${r.links.lostOrWrong === 1 ? "points" : "point"} to the wrong page and ${r.links.lostOrWrong === 1 ? "is" : "are"} being chased.</p>` : ""}${r.links.items.length ? `<div class="table-wrap"><table><thead><tr><th>Site</th><th>Page linked</th><th>Anchor</th><th>Status</th><th class="n">Cost</th></tr></thead><tbody>${r.links.items.map((l) => `<tr><td>${esc(l.vendor)}</td><td>${esc(l.target)}</td><td>${esc(l.anchor)}</td><td>${esc(l.status)}</td><td class="n">${esc(l.cost)}</td></tr>`).join("")}</tbody></table></div>` : ""}</section>`);
+    add("offpage", `<section><h2>Links to your website</h2><div class="kpis">${kpi("Planned", String(r.links.planned))}${kpi("Live", String(r.links.live))}${kpi("Checked and confirmed", String(r.links.verified))}${kpi("Spent", r.links.committed, r.links.costPerVerified !== "\u2014" ? `${r.links.costPerVerified} per confirmed link` : "")}</div>${r.links.lostOrWrong ? `<p class="sub">${r.links.lostOrWrong} link${r.links.lostOrWrong === 1 ? " is" : "s are"} lost or ${r.links.lostOrWrong === 1 ? "points" : "point"} to the wrong page and ${r.links.lostOrWrong === 1 ? "is" : "are"} being chased.</p>` : ""}${r.links.items.length ? table('<th>Site</th><th>Page linked</th><th>Link wording</th><th>Status</th><th class="n">Cost</th>', r.links.items.map((l) => `<tr><td>${esc(l.vendor)}</td><td>${esc(l.target)}</td><td>${esc(l.anchor)}</td><td>${esc(l.status.charAt(0).toUpperCase() + l.status.slice(1))}</td><td class="n">${esc(l.cost)}</td></tr>`).join("")) : ""}</section>`);
   }
   if (r.pr) {
-    sections.push(`<section><h2>Press release</h2><p class="sub">${esc(r.pr.summary)}${r.pr.spend !== "—" ? ` · distribution ${esc(r.pr.spend)}` : ""}</p><div class="table-wrap"><table><thead><tr><th>Release</th><th>Status</th><th class="n">Placements</th><th class="n">Live</th><th class="n">Independent sources</th></tr></thead><tbody>${r.pr.releases.map((p) => `<tr><td>${esc(p.headline)}</td><td>${esc(p.status)}</td><td class="n">${p.placements}</td><td class="n">${p.live}</td><td class="n">${p.independentSources}</td></tr>`).join("")}</tbody></table></div></section>`);
+    add("offpage", `<section><h2>Press release</h2><p class="sub">${esc(r.pr.summary)}${r.pr.spend !== "\u2014" ? `. Distribution cost ${esc(r.pr.spend)}` : ""}.</p>${table('<th>Release</th><th>Status</th><th class="n">Places</th><th class="n">Live</th><th class="n">Different websites</th>', r.pr.releases.map((p) => `<tr><td>${esc(p.headline)}</td><td>${esc(p.status.charAt(0).toUpperCase() + p.status.slice(1))}</td><td class="n">${p.placements}</td><td class="n">${p.live}</td><td class="n">${p.independentSources}</td></tr>`).join(""))}</section>`);
   }
+  if (r.local) for (const x of renderLocalSections(r.local)) if (x.group === "offpage") add("offpage", x.html);
   if (r.ai) {
     const a = r.ai;
     const named = (x: { hits: number; of: number }) => `${x.hits} of ${x.of}`;
     const chg = (n: number | null) => (n === null ? "first month read" : n === 0 ? "no change" : `${n > 0 ? "up" : "down"} ${Math.abs(n)} points`);
     const mood = a.sentiment ? Object.entries(a.sentiment).map(([pl, t]) => `${esc(a.platforms.find((p) => p.platform === pl)?.label ?? pl)}: ${t.positive} positive, ${t.neutral} neutral, ${t.negative} negative`).join(" · ") : "";
-    sections.push(`<section><h2>AI visibility</h2><p class="sub">When people ask ChatGPT, Gemini and Google's AI the questions customers ask, this is how often ${esc(r.client.name)} is named (${a.runs} answers read in ${esc(r.monthLabel)}).</p><div class="table-wrap"><table><thead><tr><th>Where</th><th class="n">Named in</th><th class="n">Site cited in</th><th class="n">Average position</th><th>Change</th></tr></thead><tbody>${a.platforms.map((p) => `<tr><td>${esc(p.label)}${p.apiAnswer ? ` <span class="sub">(API answer)</span>` : ""}</td><td class="n">${esc(named(p.named))}</td><td class="n">${esc(named(p.cited))}</td><td class="n">${p.avgRank === null ? "—" : `#${p.avgRank}`}</td><td>${esc(chg(p.changePoints))}</td></tr>`).join("")}</tbody></table></div>${a.lost.length ? `<h3>No longer named</h3><ul class="work">${a.lost.map((c) => `<li>${esc(c.platform)}: “${esc(c.prompt)}” <span class="sub">(was ${esc(named(c.before))}, now ${esc(named(c.now))})</span></li>`).join("")}</ul>` : ""}${a.gained.length ? `<h3>Newly named</h3><ul class="work">${a.gained.map((c) => `<li>${esc(c.platform)}: “${esc(c.prompt)}” <span class="sub">(was ${esc(named(c.before))}, now ${esc(named(c.now))})</span></li>`).join("")}</ul>` : ""}${a.topSources.length ? `<h3>Sites the AIs cite most</h3><p class="sub">Other sites these answers lean on, apart from ${esc(r.client.name)}'s own. Worth checking whether the business is listed on them: RankLens can't tell that from the answers alone.</p><p class="sub">${a.topSources.map((s) => `${esc(s.domain)} (${s.citations})`).join(" · ")}</p>` : ""}${mood ? `<h3>How the sentences about ${esc(r.client.name)} read</h3><p class="sub">${mood}</p>` : ""}</section>`);
+    add("offpage", `<section><h2>AI visibility</h2><p class="sub">When people ask ChatGPT, Gemini and Google's AI the questions customers ask, this is how often ${esc(r.client.name)} is named (${a.runs} answers read in ${esc(r.monthLabel)}).</p>${table('<th>Where</th><th class="n">Named in</th><th class="n">Site cited in</th><th class="n">Average place</th><th>Change</th>', a.platforms.map((p) => `<tr><td>${esc(p.label)}${p.apiAnswer ? ` <span class="sub">(read straight from the provider)</span>` : ""}</td><td class="n">${esc(named(p.named))}</td><td class="n">${esc(named(p.cited))}</td>${p.avgRank === null ? `<td class="n was">Not given</td>` : `<td class="n">${p.avgRank}</td>`}<td>${esc(chg(p.changePoints))}</td></tr>`).join(""))}${a.lost.length ? `<h3>No longer named</h3><ul class="work">${a.lost.map((c) => `<li>${esc(c.platform)}: \u201c${esc(c.prompt)}\u201d <span class="sub">(was ${esc(named(c.before))}, now ${esc(named(c.now))})</span></li>`).join("")}</ul>` : ""}${a.gained.length ? `<h3>Newly named</h3><ul class="work">${a.gained.map((c) => `<li>${esc(c.platform)}: \u201c${esc(c.prompt)}\u201d <span class="sub">(was ${esc(named(c.before))}, now ${esc(named(c.now))})</span></li>`).join("")}</ul>` : ""}${a.topSources.length ? `<h3>Sites the AI tools lean on most</h3><p class="sub">Other sites these answers cite, apart from ${esc(r.client.name)}'s own. Worth checking whether the business is listed on them.</p><p class="sub">${a.topSources.map((x) => `${esc(x.domain)} (${x.citations})`).join(" · ")}</p>` : ""}${mood ? `<h3>How the sentences about ${esc(r.client.name)} read</h3><p class="sub">${mood}</p>` : ""}</section>`);
   }
-  if (r.market.length) {
-    sections.push(`<section><h2>Changes in Google's results</h2><p class="sub">Google changed what it shows for some of the searches that matter to this business. Worth knowing; we are watching these.</p><ul class="work">${r.market.map((m) => `<li><span class="d">${esc(m.day)}</span> ${esc(m.text)}</li>`).join("")}</ul></section>`);
-  }
-  if (r.issuesMonth) {
-    sections.push(renderIssuesMonthHtml(r.issuesMonth, r.monthLabel));
-  } else if (r.issues.open) {
-    sections.push(`<section><h2>Site issues</h2><p class="sub">${r.issues.open} open${r.issues.openHighOrCritical ? ` (${r.issues.openHighOrCritical} high priority)` : ""}.</p></section>`);
-  }
+  if (r.authority) add("offpage", renderAuthorityHtml(r.authority));
+
+  // --- what happens next ---
   if (r.next.items.length) {
-    sections.push(`<section><h2>Next month — ${esc(r.next.monthLabel)}</h2><ul class="work">${r.next.items.map((n) => `<li><strong>${esc(n.title)}</strong>${n.why ? `<div class="sub">${esc(n.why)}</div>` : ""}</li>`).join("")}</ul>${r.next.more ? `<p class="sub">…and ${r.next.more} more.</p>` : ""}</section>`);
+    add("next", `<section><h2>The next block of work, in order</h2><p class="sub">Planned for ${esc(r.next.monthLabel)}. Work still under way is described as under way: no results are promised here.</p><ol class="steps">${r.next.items.map((n) => `<li><b>${esc(P(n.title))}</b>${n.why ? ` ${esc(P(n.why))}` : ""}</li>`).join("")}</ol>${r.next.more ? `<p class="sub">And ${r.next.more} more.</p>` : ""}</section>`);
   }
-  const honest = honestPart(r);
-  if (honest.attention.length || honest.notes.length) {
-    sections.push(`<section class="notes"><h2>The honest part</h2><p class="sub">What has not moved yet, and what these numbers can and cannot tell you.</p>${honest.attention.length ? `<h3>Needs attention</h3><ul class="work">${honest.attention.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}${honest.notes.length ? `<h3>About these numbers</h3><ul>${honest.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}</section>`);
-  }
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(r.client.name)} — ${esc(r.monthLabel)}</title><style>
-${REPORT_CSS}${LOCAL_CSS}
-</style></head><body><main><header><h1>${esc(r.client.name)}</h1><div class="sub">Monthly SEO report — ${esc(r.monthLabel)}${r.client.domain ? ` · ${esc(r.client.domain)}` : ""}${r.preparedBy ? ` · prepared by ${esc(r.preparedBy)}` : ""}</div></header>${sections.join("")}<footer>${esc(r.client.name)} · ${esc(r.monthLabel)}. Figures come from Google Search Console, ${r.analytics ? "Google Analytics, " : ""}the ranking checks and the work records, where this site has them. Where a number is not available, the report says so.</footer></main></body></html>`;
+
+  // --- the short version ---
+  const stats: { value: string; label: string }[] = [];
+  if (s) stats.push({ value: figure(s.totals.clicks), label: "clicks from Google" });
+  if (r.rankings) stats.push({ value: `${r.rankings.summary.googlePage1Now} of ${r.rankings.summary.tracked}`, label: "tracked searches on page 1 of Google" });
+  if (r.analytics?.leads) stats.push({ value: figure(r.analytics.leads.now), label: "leads from Google" });
+  if (r.links?.verified) stats.push({ value: String(r.links.verified), label: "new links confirmed live" });
+  if (s) stats.push({ value: figure(s.totals.impressions), label: "times you appeared in Google" });
+  if (r.work.total) stats.push({ value: String(r.work.total), label: "pieces of work finished" });
+  const n = Math.min(r.headline.length, 5);
+  const when = r.builtOn ? longDate(r.builtOn) : r.monthLabel;
+  const subBits = [esc(when), r.client.domain ? esc(r.client.domain) : "", r.startedOn ? `SEO work began ${esc(longDate(r.startedOn))}` : "", r.preparedBy ? `prepared by ${esc(r.preparedBy)}` : ""].filter(Boolean);
+  return renderBrandDoc({
+    title: `${r.client.name}, ${r.monthLabel} SEO report`,
+    year: Number((r.builtOn ?? `${r.month}-01`).slice(0, 4)),
+    cover: { eyebrow: COVER_EYEBROW, lines: [r.client.name, r.monthLabel], red: "SEO Report", sub: subBits.join(" &nbsp;&middot;&nbsp; ") },
+    short: { title: `${COUNT_WORD[n] ?? String(n)} ${n === 1 ? "thing" : "things"} to know this month`, bullets: r.headline.map(bullet), stats: statRow(stats.slice(0, 4)) },
+    sections: sec,
+    closing: { eyebrow: `Shop Positioner &nbsp;&middot;&nbsp; ${esc(r.client.name)}`, line1: `${r.monthLabel} in review.`, line2: "Here is where you stand.", note: "Questions on anything in this report go to your Shop Positioner contact and get answered there." },
+  });
 }

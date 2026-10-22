@@ -8,6 +8,7 @@
 
 import { changeRatio } from "../ga4/numbers.ts";
 import type { SnapGa4 } from "./snapshot.ts";
+import { esc, kpi } from "./brand/parts.ts";
 
 export interface AnalyticsInput {
   /** The report's month. */
@@ -73,7 +74,6 @@ export function analyticsHeadline(a: AnalyticsPart, monthLabel: string): { s: nu
   return out;
 }
 
-const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] as string);
 const fmt = (n: number) => n.toLocaleString("en-US");
 const rate = (r: number) => `${Math.round(r * (r >= 0.1 ? 100 : 1000)) / (r >= 0.1 ? 1 : 10)}%`;
 const sgn = (n: number | null) => (n === null ? "" : `${n > 0 ? "+" : ""}${n}% vs last month`);
@@ -85,7 +85,6 @@ const pathOf = (key: string) => {
 
 /** The report's section. */
 export function renderAnalyticsHtml(a: AnalyticsPart): string {
-  const kpi = (label: string, value: string, change = "", cls = "") => `<div class="kpi"><div class="kl">${esc(label)}</div><div class="kv">${esc(value)}</div>${change ? `<div class="kc ${cls}">${esc(change)}</div>` : ""}</div>`;
   const kp = [
     kpi("Visits from Google", fmt(a.visits.now), sgn(a.visits.changePct), tone(a.visits.changePct)),
     kpi("Stayed and looked around", rate(a.stayed.now), a.stayed.prev != null ? `${rate(a.stayed.prev)} last month` : ""),

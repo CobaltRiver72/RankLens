@@ -20,6 +20,7 @@ import { readLocalInput } from "../../src/lib/report/local.ts";
 import { fileLink } from "../filesSource.mjs";
 import { market } from "./competitors.mjs";
 import { buildReport, isReportableWork, prevMonth } from "../../src/lib/report/monthly.ts";
+import { withoutAssets } from "../../src/lib/report/brand/skin.ts";
 import { usableRange } from "../../src/lib/gsc/coverage.ts";
 import { gsc, gscClientForProject, makeEnricher, excluderFor, excludedQueriesFor, summaryWithoutExcluded } from "../gscSource.mjs";
 import { DRY_RUN, PROJECT, guarded, json, projectRef, resolveProject, resolveProjects } from "../toolkit.mjs";
@@ -162,7 +163,7 @@ export async function reportFor(p, { month, today, preparedBy, tables, withResul
     }
   }
   const input = await gatherReport({ client: { id: p.id, name: p.name, domain: p.domain || undefined }, month, today, preparedBy, readers, gscNote, tables: { ...tables, issueEvents }, workNotes, range, ai, local, rankings, authority, market: marketChanges, issueAfter, analytics, analyticsNote });
-  return buildReport(input);
+  return buildReport({ ...input, ...(p.startedOn ? { startedOn: p.startedOn } : {}) });
 }
 
 const out = async (res) => {
@@ -193,7 +194,7 @@ export function registerClientReportTools(server) {
       const m = month ?? lastMonth();
       const { report: r } = await api("GET", `/one?client=${q(p.id)}&month=${q(m)}`);
       if (!r) return json({ project: projectRef(p), month: m, stored: false, note: "No report has been built for this client and month yet. RankLens builds them by itself on the 4th of each month; build a draft now with build_client_report." });
-      return json({ project: projectRef(p), month: m, stored: true, ...stateOf(r), headline: r.report?.headline ?? [], report: r.report, ...(includeHtml ? { html: r.html } : {}), note: r.status === "draft" ? "A DRAFT: the owner reviews, edits and approves it in the Reports screen. It has not been sent to anyone and never is automatically." : "Approved and locked. Sending it stays the owner's action." });
+      return json({ project: projectRef(p), month: m, stored: true, ...stateOf(r), headline: r.report?.headline ?? [], report: r.report, ...(includeHtml ? { html: withoutAssets(r.html) } : {}), note: r.status === "draft" ? "A DRAFT: the owner reviews, edits and approves it in the Reports screen. It has not been sent to anyone and never is automatically." : "Approved and locked. Sending it stays the owner's action." });
     }),
   );
 

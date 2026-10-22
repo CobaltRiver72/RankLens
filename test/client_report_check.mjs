@@ -104,8 +104,8 @@ const base = {
   assert.equal(r.search.topQueries[0].query, "ceramic coating test city");
   assert.equal(r.search.topQueries.find((q) => q.branded).query, "test detailer");
   assert.equal(r.search.partial, false);
-  assert.match(r.headline[0], /1,200 clicks and 24,000 impressions .* clicks per day up 24% on August 2026/);
-  assert.ok(r.headline.some((h) => /keyword reached page 1/.test(h)));
+  assert.match(r.headline[0], /1,200 people clicked through to your site from Google in September 2026, up 24% a day on August 2026\. You appeared in Google 24,000 times/);
+  assert.ok(r.headline.some((h) => /search reached page 1 of Google/.test(h)));
   assert.ok(r.headline.some((h) => /2 pieces of work finished/.test(h)));
   ok("traffic against last month and last year, pages that gained, keywords that reached page 1, what to watch");
 }
@@ -121,7 +121,7 @@ function pageKeyOf(u) { return new URL(u).pathname; }
   assert.equal(r.work.byArea[1].items[0].earlyRead, undefined, "a 'too soon' reading is not shown");
   assert.deepEqual(r.workGroups.map((g) => g.label), ["Page improvements"], "title-meta and blog are both page improvements");
   assert.equal(r.workGroups[0].items.length, 2);
-  assert.equal(r.workGroups[0].items[0].line, "Title & meta description on your ceramic page.", "no client line: what kind of work, and where; never the internal title");
+  assert.equal(r.workGroups[0].items[0].line, "Page titles and search descriptions on your ceramic page.", "no client line: what kind of work, and where; never the internal title");
   ok("work done in the month by area, the operator's own words, and an early read only when there is one");
 }
 {
@@ -135,7 +135,7 @@ function pageKeyOf(u) { return new URL(u).pathname; }
   assert.equal(r.links.items.length, 1, "only links that are up are listed");
   assert.equal(r.pr, null);
   assert.deepEqual(r.issues, { open: 2, openHighOrCritical: 1 }, "issues carry no fixed-on date, so only what is open is reported");
-  assert.deepEqual(r.next.items.map((n) => n.title), ["On-page copy.", "Link outreach.", "Monthly SEO report."], "next month's planned items, not dropped ones: the client line or the standard wording, never the internal title");
+  assert.deepEqual(r.next.items.map((n) => n.title), ["Page wording.", "Asking other websites for links.", "Monthly report."], "next month's planned items, not dropped ones: the client line or the standard wording, never the internal title");
   assert.match(r.next.items[0].why, /Clicks down 78%/, "a drafted item's reason is shown");
   assert.equal(r.next.items[1].why, undefined, "an operator's own notes are internal: never printed in a client's report");
   assert.doesNotMatch(renderReportHtml(r), /slow to approve/);
@@ -149,7 +149,7 @@ function pageKeyOf(u) { return new URL(u).pathname; }
   assert.ok(partial.notes.some((n) => /last days of September 2026 aren't settled/.test(n)));
   const noPrev = buildReport({ ...base, gsc: { ...base.gsc, prevTotals: null, pagesPrev: [], queriesPrev: [] } });
   assert.equal(noPrev.search.vsPrevious, null);
-  assert.ok(noPrev.notes.some((n) => /No Search Console data is stored for August 2026/.test(n)));
+  assert.ok(noPrev.notes.some((n) => /We have no Google numbers for August 2026/.test(n)));
   assert.doesNotMatch(noPrev.headline[0], /vs|on August/);
   // #48: a first month (nothing usable before it) is not a month of wins
   const firstMonth = buildReport({ ...base, gsc: { ...base.gsc, prevTotals: null } });
@@ -173,14 +173,14 @@ function pageKeyOf(u) { return new URL(u).pathname; }
 {
   const html = renderReportHtml(buildReport({ ...base, preparedBy: "Acme Agency" }));
   assert.match(html, /^<!doctype html>/);
-  assert.match(html, /<title>Test Detailer — September 2026<\/title>/);
+  assert.match(html, /<title>Test Detailer, September 2026 SEO report<\/title>/);
   assert.match(html, /prepared by Acme Agency/);
   assert.doesNotMatch(buildReport(base).preparedBy ?? "", /./, "no agency name is added by default");
   assert.doesNotMatch(renderReportHtml(buildReport(base)), /prepared by/);
   assert.doesNotMatch(html, /<script|https?:\/\/[^"' ]+\.(css|js|png)/, "one self-contained page: no scripts, no external files");
   assert.match(html, /Pages that gained/);
-  assert.match(html, /Keywords that reached page 1/);
-  assert.match(html, /Work completed/);
+  assert.match(html, /Searches that reached page 1/);
+  assert.match(html, /The on-page work/);
   assert.match(html, /<h2>Did it work\?<\/h2>/);
   assert.match(html, /Up after the work/);
   assert.match(html, /<h4>Page improvements<\/h4>/, "work is grouped the way a shop owner thinks of it");

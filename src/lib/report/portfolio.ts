@@ -9,7 +9,10 @@
 // Pure.
 // ---------------------------------------------------------------------------
 
-import { esc, REPORT_CSS, monthLabel } from "./monthly.ts";
+import { esc, monthLabel } from "./monthly.ts";
+import { renderBrandDoc, type BrandSection } from "./brand/skin.ts";
+import { kpi, statRow } from "./brand/parts.ts";
+import { TO_CONFIRM } from "./brand/plain.ts";
 import { trendRow, type PlaybookPattern } from "./year.ts";
 import { matchedRanks, type Snapshot } from "./snapshot.ts";
 import { formatMoney, type Money } from "../costs/model.ts";
@@ -17,7 +20,7 @@ import type { CostsSection } from "../costs/report.ts";
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
 const longDay = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
-const sgn = (n: number | null, suffix = "") => (n === null ? "—" : `${n > 0 ? "+" : ""}${r1(n)}${suffix}`);
+const sgn = (n: number | null, suffix = "") => (n === null ? TO_CONFIRM : `${n > 0 ? "+" : ""}${r1(n)}${suffix}`);
 const tone = (n: number | null) => (n === null || n === 0 ? "" : n > 0 ? "good" : "bad");
 
 export interface PortfolioRow {
@@ -136,35 +139,44 @@ function againstLast(c: CostsSection): string {
 
 /** The "Costs and savings" section of the CEO report. Internal: it names vendors and clients. */
 export function renderCostsSection(c: CostsSection): string {
-  const kpi = (label: string, value: string, sub = "") => `<div class="kpi"><div class="kl">${esc(label)}</div><div class="kv">${esc(value)}</div>${sub ? `<div class="kc">${esc(sub)}</div>` : ""}</div>`;
   const peak = Math.max(0, ...c.trend.map((t) => moneyWeight(t.total)));
   const cats = c.byCategory.length ? `<div class="table-wrap"><table><thead><tr><th>Category</th><th class="n">${esc(monthName(c.month))}</th></tr></thead><tbody>${c.byCategory.map((x) => `<tr><td>${esc(x.label)}</td><td class="n">${esc(formatMoney(x.total))}</td></tr>`).join("")}</tbody></table></div>` : `<p class="sub">Nothing is on record for ${esc(monthName(c.month))} yet.</p>`;
   const perClient = c.perClient.length
     ? `<div class="table-wrap"><table><thead><tr><th>Client</th><th class="n">Its own costs</th><th class="n">Share of shared costs</th><th class="n">Total</th></tr></thead><tbody>${c.perClient.map((x) => `<tr><td>${esc(x.name)}</td><td class="n">${esc(formatMoney(x.own))}</td><td class="n">${esc(formatMoney(x.share))}</td><td class="n"><strong>${esc(formatMoney(x.total))}</strong></td></tr>`).join("")}</tbody></table></div><p class="sub">Shared costs (${esc(formatMoney(c.sharedTotal))} this month) are split evenly across the ${c.activeClients} active clients.</p>`
     : `<p class="sub">No active client to carry a cost this month.</p>`;
-  const trend = `<div class="table-wrap"><table><thead><tr><th>Month</th><th class="n">Total</th><th></th></tr></thead><tbody>${c.trend.map((t) => `<tr><td>${esc(monthName(t.month))}</td><td class="n">${esc(formatMoney(t.total))}</td><td style="width:40%"><div style="height:8px;border-radius:4px;background:#2f7d5b;width:${peak ? Math.max(1, Math.round((moneyWeight(t.total) / peak) * 100)) : 0}%"></div></td></tr>`).join("")}</tbody></table></div>`;
+  const trend = `<div class="table-wrap"><table><thead><tr><th>Month</th><th class="n">Total</th><th></th></tr></thead><tbody>${c.trend.map((t) => `<tr><td>${esc(monthName(t.month))}</td><td class="n">${esc(formatMoney(t.total))}</td><td style="width:40%"><div class="bar" style="width:${peak ? Math.max(1, Math.round((moneyWeight(t.total) / peak) * 100)) : 0}%"></div></td></tr>`).join("")}</tbody></table></div>`;
   const saved = Object.keys(c.saved).length
-    ? `<p style="margin:0 0 6px"><strong>${esc(c.savedText)}</strong> a month, against buying the tools these replace (${esc(formatMoney(Object.fromEntries(Object.entries(c.wouldCost).map(([k, v]) => [k, v.low]))))}–${esc(formatMoney(Object.fromEntries(Object.entries(c.wouldCost).map(([k, v]) => [k, v.high]))))} for them, less ${esc(formatMoney(c.spentOnMatching))} spent on the matching features).</p><p class="sub">A range, not an exact figure: the other tools' prices come from review sites${c.oldestCheckDays != null ? ` (the oldest was checked ${c.oldestCheckDays} days ago)` : ""} and change.</p>`
+    ? `<p><strong>${esc(c.savedText)}</strong> a month, against buying the tools these replace (${esc(formatMoney(Object.fromEntries(Object.entries(c.wouldCost).map(([k, v]) => [k, v.low]))))}–${esc(formatMoney(Object.fromEntries(Object.entries(c.wouldCost).map(([k, v]) => [k, v.high]))))} for them, less ${esc(formatMoney(c.spentOnMatching))} spent on the matching features).</p><p class="sub">A range, not an exact figure: the other tools' prices come from review sites${c.oldestCheckDays != null ? ` (the oldest was checked ${c.oldestCheckDays} days ago)` : ""} and change.</p>`
     : `<p class="sub">No comparison price is set, so nothing is saved against: add the tools you would otherwise buy on the Costs screen.</p>`;
   return `<section><h2>Costs and savings</h2><div class="kpis">${kpi(`Spent in ${monthName(c.month)}`, formatMoney(c.totals), c.partial ? "so far this month" : againstLast(c))}${kpi(`Last month (${monthName(c.previousMonth)})`, formatMoney(c.previousTotals), c.partial ? againstLast(c) : "")}${kpi("Measured by RankLens", formatMoney(c.measured), `${formatMoney(c.entered)} entered by hand`)}${kpi("Saved against other tools", c.savedText, "a range, not exact")}</div><h3>By category</h3>${cats}<h3>Cost per client</h3>${perClient}<h3>Money saved</h3>${saved}<h3>The last 12 months</h3>${trend}<p class="sub">${c.notes.map(esc).join(" ")}</p></section>`;
 }
 
 export function renderPortfolioHtml(r: PortfolioReport): string {
   const t = r.totals;
-  const kpi = (label: string, value: string, sub = "", cls = "") => `<div class="kpi"><div class="kl">${esc(label)}</div><div class="kv">${esc(value)}</div>${sub ? `<div class="kc ${cls}">${esc(sub)}</div>` : ""}</div>`;
-  const sections: string[] = [];
-  sections.push(`<div class="short"><p class="eyebrow">Internal: not for clients</p><p style="margin:0 0 8px">${t.compared} of ${t.clients} clients have a starting point and a monthly summary to compare. The totals count only those.</p></div>`);
-  sections.push(`<section><h2>Totals</h2><div class="kpis">${t.clicksPerMonthGained != null ? kpi("Clicks gained a month", sgn(t.clicksPerMonthGained), "change in clicks a day, times 30", tone(t.clicksPerMonthGained)) : ""}${t.page1 ? kpi("Keywords on page 1", `${t.page1.now}`, `was ${t.page1.base} at the starts`, tone(t.page1.now - t.page1.base)) : ""}${t.top3 ? kpi("Keywords in Google's top 3", `${t.top3.now}`, `was ${t.top3.base}`, tone(t.top3.now - t.top3.base)) : ""}${t.mapTop3 ? kpi("Map coverage", `${t.mapTop3.now}%`, `was ${t.mapTop3.base}% (average over ${t.mapTop3.clients} clients)`, tone(t.mapTop3.now - t.mapTop3.base)) : ""}${t.reviewsGained != null ? kpi("Google reviews gained", sgn(t.reviewsGained), "", tone(t.reviewsGained)) : ""}</div><p class="sub">Source: each client's locked starting point against its newest frozen monthly summary. Clicks compare the 28 days before the start with the newest month, per day.</p></section>`);
-  sections.push(`<section><h2>Every client</h2><div class="table-wrap"><table><thead><tr><th>Client</th><th>Since</th><th class="n">Clicks a day</th><th class="n">Page 1</th><th class="n">Map top 3</th><th class="n">AI named</th><th class="n">Reviews</th><th class="n">Site issues</th><th>Against</th></tr></thead><tbody>${r.rows
+  const sec: BrandSection[] = [];
+  const add = (group: string, html: string) => void (html && sec.push({ group, html }));
+  const table = (head: string, rows: string) => `<div class="table-wrap"><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
+  const statsBoxes = [t.clicksPerMonthGained != null ? kpi("Clicks gained a month", sgn(t.clicksPerMonthGained), "change in clicks a day, times 30", tone(t.clicksPerMonthGained)) : "", t.page1 ? kpi("Keywords on page 1", `${t.page1.now}`, `was ${t.page1.base} at the starts`, tone(t.page1.now - t.page1.base)) : "", t.top3 ? kpi("Keywords in Google's top 3", `${t.top3.now}`, `was ${t.top3.base}`, tone(t.top3.now - t.top3.base)) : "", t.mapTop3 ? kpi("Map coverage", `${t.mapTop3.now}%`, `was ${t.mapTop3.base}% (average over ${t.mapTop3.clients} clients)`, tone(t.mapTop3.now - t.mapTop3.base)) : "", t.reviewsGained != null ? kpi("Google reviews gained", sgn(t.reviewsGained), "", tone(t.reviewsGained)) : ""].join("");
+  add("totals", `<section><h2>Totals</h2><div class="kpis">${statsBoxes}</div><p class="sub">Source: each client's locked starting point against its newest frozen monthly summary. Clicks compare the 28 days before the start with the newest month, per day.</p></section>`);
+  add("clients", `<section><h2>Every client</h2>${table('<th>Client</th><th>Since</th><th class="n">Clicks a day</th><th class="n">Page 1</th><th class="n">Map top 3</th><th class="n">AI named</th><th class="n">Reviews</th><th class="n">Site issues</th><th>Against</th>', r.rows
     .map((x) => {
-      const cell = (p: { base: number | null; now: number | null }, suffix = "") => (p.base == null || p.now == null ? "—" : `${p.base}${suffix} → <strong>${p.now}${suffix}</strong>`);
-      return `<tr><td>${esc(x.client.name)}${x.missing.length ? `<div class="sub">${esc(x.missing.join(", "))}</div>` : ""}</td><td>${x.startedOn ? esc(longDay(x.startedOn)) : "—"}</td><td class="n">${cell(x.clicksPerDay)}</td><td class="n">${x.page1.base == null || x.page1.now == null ? "—" : `${x.page1.base} → <strong>${x.page1.now}</strong> of ${x.page1.tracked ?? "?"}`}</td><td class="n">${cell(x.mapTop3, "%")}</td><td class="n">${cell(x.aiNamed, "%")}</td><td class="n">${cell(x.reviews)}</td><td class="n">${x.issues ? `${x.issues.open} open${x.issues.high ? ` (${x.issues.high} high)` : ""}<div class="sub">${x.issues.fixed} of ${x.issues.found} fixed</div>` : "—"}</td><td>${x.nowMonth ? esc(monthLabel(x.nowMonth)) : "—"}</td></tr>`;
+      const cell = (p: { base: number | null; now: number | null }, suffix = "") => (p.base == null || p.now == null ? `<span class="tc">${TO_CONFIRM}</span>` : `<span class="was">${p.base}${suffix}</span> \u2192 <strong>${p.now}${suffix}</strong>`);
+      // A client with no starting point or no summary has nothing to compare: one line saying what is missing, not a row of TO CONFIRM.
+      if (!x.startedOn || !x.nowMonth) return `<tr><td>${esc(x.client.name)}</td><td>${x.startedOn ? esc(longDay(x.startedOn)) : '<span class="tc">' + TO_CONFIRM + "</span>"}</td><td colspan="7" class="was">Not compared yet${x.missing.length ? `: ${esc(x.missing.join(", "))}` : ""}</td></tr>`;
+      return `<tr><td>${esc(x.client.name)}${x.missing.length ? `<div class="sub">${esc(x.missing.join(", "))}</div>` : ""}</td><td>${esc(longDay(x.startedOn))}</td><td class="n">${cell(x.clicksPerDay)}</td><td class="n">${x.page1.base == null || x.page1.now == null ? `<span class="tc">${TO_CONFIRM}</span>` : `<span class="was">${x.page1.base}</span> \u2192 <strong>${x.page1.now}</strong> of ${x.page1.tracked ?? "?"}`}</td><td class="n">${cell(x.mapTop3, "%")}</td><td class="n">${cell(x.aiNamed, "%")}</td><td class="n">${cell(x.reviews)}</td><td class="n">${x.issues ? `${x.issues.open} open${x.issues.high ? ` (${x.issues.high} high)` : ""}<div class="sub">${x.issues.fixed} of ${x.issues.found} fixed</div>` : `<span class="tc">${TO_CONFIRM}</span>`}</td><td>${esc(monthLabel(x.nowMonth))}</td></tr>`;
     })
-    .join("")}</tbody></table></div></section>`);
-  if (r.costs) sections.push(renderCostsSection(r.costs));
-  if (r.patterns?.length) sections.push(`<section><h2>What has worked best, across every client</h2><p class="sub">How often each kind of change was followed by a gain beyond the site's own trend. Patterns, not proof: other things change at the same time.</p><div class="table-wrap"><table><thead><tr><th>Kind of change</th><th class="n">Measured</th><th class="n">Followed by a gain</th><th>Typical gain</th></tr></thead><tbody>${r.patterns.map((p) => `<tr><td>${esc(p.label)}</td><td class="n">${p.measured}</td><td class="n">${p.gains} of ${p.measured}</td><td>${esc(p.typical ?? "—")}</td></tr>`).join("")}</tbody></table></div></section>`);
-  else sections.push(`<section class="notes"><h2>What has worked best</h2><p class="sub">The playbook table has no kind of change with enough measured results to say anything yet. It fills in as changes are logged and measured.</p></section>`);
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Portfolio — start against now</title><style>
-${REPORT_CSS}
-</style></head><body><main><header><h1>Portfolio</h1><div class="sub">Every client, start against now — ${esc(longDay(r.generatedOn))}${r.preparedBy ? ` · prepared by ${esc(r.preparedBy)}` : ""} · internal, never sent to a client</div></header>${sections.join("")}<footer>Internal. Built from the frozen starting points and monthly summaries; a client missing either is listed with what is missing.</footer></main></body></html>`;
+    .join(""))}</section>`);
+  if (r.costs) add("costs", renderCostsSection(r.costs));
+  if (r.patterns?.length) add("worked", `<section><h2>What has worked best, across every client</h2><p class="sub">How often each kind of change was followed by a gain beyond the site's own trend. Patterns, not proof: other things change at the same time.</p>${table('<th>Kind of change</th><th class="n">Measured</th><th class="n">Followed by a gain</th><th>Typical gain</th>', r.patterns.map((p) => `<tr><td>${esc(p.label)}</td><td class="n">${p.measured}</td><td class="n">${p.gains} of ${p.measured}</td>${p.typical ? `<td>${esc(p.typical)}</td>` : `<td class="tc">${TO_CONFIRM}</td>`}</tr>`).join(""))}</section>`);
+  else add("worked", `<section class="notes"><h2>What has worked best</h2><p class="sub">The playbook table has no kind of change with enough measured results to say anything yet. It fills in as changes are logged and measured.</p></section>`);
+  const subBits = [esc(longDay(r.generatedOn)), r.preparedBy ? `prepared by ${esc(r.preparedBy)}` : "", "internal, never sent to a client"].filter(Boolean);
+  return renderBrandDoc({
+    title: "Portfolio, start against now",
+    year: Number(r.generatedOn.slice(0, 4)),
+    cover: { eyebrow: "Shop Positioner &nbsp;&middot;&nbsp; Internal Report", lines: ["Portfolio", "Start against now"], red: "Internal", sub: subBits.join(" &nbsp;&middot;&nbsp; ") },
+    short: { eyebrow: "Internal \u00b7 not for clients", title: "Every client at a glance", bullets: [`<li><b>${t.compared} of ${t.clients} clients have a starting point and a monthly summary to compare.</b> <span>The totals count only those.</span></li>`], stats: statRow([]) },
+    sections: sec,
+    groups: [{ key: "totals", label: "Totals" }, { key: "clients", label: "Every client" }, { key: "costs", label: "Costs and savings" }, { key: "worked", label: "What has worked best" }],
+    closing: { eyebrow: "Shop Positioner &nbsp;&middot;&nbsp; Internal", line1: "Built from frozen numbers.", line2: "Never sent to a client.", note: "Built from each client's starting point and monthly summaries; a client missing either is listed with what is missing." },
+  });
 }

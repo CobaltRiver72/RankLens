@@ -4,6 +4,7 @@
 // Run: node test/report_local_check.mjs
 import assert from "node:assert/strict";
 import { buildReport, renderReportHtml } from "../src/lib/report/monthly.ts";
+import { withoutBrandFurniture } from "../src/lib/report/brand/skin.ts";
 import { buildLocalSections, fromGbpApi, fromGridApi, readLocalInput, renderLocalHtml } from "../src/lib/report/local.ts";
 
 const ok = (m) => console.log(`  ✓ ${m}`);
@@ -78,7 +79,7 @@ const scan = (id, keyword, day, share, over = {}) => ({ id, keyword, size: 7, sp
   const page = renderReportHtml(r);
   assert.match(page, /Visibility on the map/);
   assert.match(page, /\.shots\{/, "the page carries the picture styles");
-  assert.doesNotMatch(page, /shop[\s._-]*positioner/i, "the agency's name is never added");
+  assert.doesNotMatch(withoutBrandFurniture(page), /shop[\s._-]*positioner/i, "the agency's name is never added inside the report (only its own cover, footer and closing panel)");
   const plain = buildReport(base);
   assert.equal(plain.local, undefined, "no local data: no local sections, the report as before");
   assert.doesNotMatch(renderReportHtml(plain), /Visibility on the map|Google Business Profile/);

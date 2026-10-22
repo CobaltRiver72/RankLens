@@ -40,7 +40,7 @@ ok("a snapshot becomes one row of trend figures (clicks a day, keywords on page 
 
 // --- the sparkline ---
 assert.match(sparkline([1, 2, null, 4], { startValue: 1 }), /<svg[\s\S]*polyline[\s\S]*polyline/, "a missing month leaves a gap: two line pieces");
-assert.match(sparkline([null, null]), /No stored figures/);
+assert.match(sparkline([null, null]), /TO CONFIRM/, "no figure at all is TO CONFIRM, never a flat line at zero");
 ok("trend charts are inline SVG, a gap where a month has no figure");
 
 // --- a partial year says how many months it covers ---
@@ -106,7 +106,7 @@ assert.deepEqual(tot.mapTop3, { base: 0, now: 55, clients: 1 });
 const rep = buildPortfolio({ generatedOn: "2026-12-01", rows: [...rows].reverse(), patterns, preparedBy: "Demo Agency" });
 assert.deepEqual(rep.rows.map((r) => r.client.name), ["Demo Shop", "Second Shop", "Third Shop"], "sorted by name");
 const ph = renderPortfolioHtml(rep);
-assert.match(ph, /Internal: not for clients/);
+assert.match(ph, /Internal \u00b7 not for clients/);
 assert.match(ph, /Second Shop[\s\S]*no monthly summary yet/);
 assert.match(ph, /Title rewrite/);
 assert.match(renderPortfolioHtml(buildPortfolio({ generatedOn: "2026-12-01", rows })), /no kind of change with enough measured results/, "no patterns: it says so");

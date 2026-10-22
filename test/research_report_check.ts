@@ -73,21 +73,22 @@ const input = { client: { id: "p1", name: "Test Detailer", domain: "client.examp
 const report = buildReport(input as never);
 assert.equal(report.authority?.sites.length, 3);
 const html = renderReportHtml(report);
-assert.match(html, /<h2>Authority and traffic<\/h2>/);
+assert.match(html, /<h2>How strong the site looks, next to the competition<\/h2>/);
 assert.match(html, /<strong>This site<\/strong> client\.example/);
-assert.match(html, /read from Ahrefs and DataForSEO, last read on 2026-09-12/);
-assert.match(html, /estimates from a third-party tool, not this site's own analytics/);
-assert.match(html, /<span class="tag">DataForSEO rank<\/span>/, "a site on another scale is labelled as such");
+assert.match(html, /last read on 2026-09-12/);
+assert.doesNotMatch(html, /Ahrefs|DataForSEO|Domain Rating/, "no tool is named and no score name is left bare");
+assert.match(html, /estimates from an outside tool, not this site's own numbers/);
+assert.match(html, /The strength score runs from 0 to 100, higher is stronger/, "one plain sentence says what the score is");
+assert.match(html, /<span class="tag">different scale<\/span>/, "a site on another scale is labelled as such");
 assert.match(html, /\+12/);
 assert.equal(htmlRuleProblem(html, null), null, "no agency name, no disavow");
-assert.ok(html.indexOf("Authority and traffic") < html.indexOf("Work completed") || !html.includes("Work completed"));
 ok("the report renders the section in plain words with the source, the date, and the estimate caveat");
 
 // 5. absent when not given, and an older stored report (no field) still renders
 const bare = buildReport({ ...input, authority: undefined } as never);
 assert.equal("authority" in bare, false);
-assert.ok(!renderReportHtml(bare).includes("Authority and traffic"));
-assert.ok(!renderReportHtml({ ...bare } as never).includes("Authority and traffic"));
+assert.ok(!renderReportHtml(bare).includes("next to the competition"));
+assert.ok(!renderReportHtml({ ...bare } as never).includes("next to the competition"));
 const emptyPart = buildReport({ ...input, authority: { asOf: null, sites: [] } } as never);
 assert.equal("authority" in emptyPart, false, "an empty part is dropped");
 ok("no part: no section, and no field on the report");

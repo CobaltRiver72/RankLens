@@ -10,9 +10,11 @@
 // ---------------------------------------------------------------------------
 
 import { sourceName } from "../grid/import.ts";
-import { esc, REPORT_CSS, monthLabel } from "./monthly.ts";
-import { LOCAL_CSS } from "./local.ts";
-import { buildWorkGroups, SIDE_LABEL, type GroupWork, type WorkGroup } from "./workGroups.ts";
+import { esc } from "./monthly.ts";
+import { COVER_EYEBROW, renderBrandDoc, type BrandSection } from "./brand/skin.ts";
+import { bullet, honestBlock, indexedBars, kpiThen, statRow } from "./brand/parts.ts";
+import { TO_CONFIRM, plainText as P } from "./brand/plain.ts";
+import { buildWorkGroups, type GroupWork, type WorkGroup } from "./workGroups.ts";
 import { changeRatio } from "../ga4/numbers.ts";
 import { matchedRanks, sameScanGrid, type Snapshot, type SnapGridScan } from "./snapshot.ts";
 
@@ -20,7 +22,7 @@ const fmt = (n: number) => n.toLocaleString("en-US");
 const r1 = (n: number) => Math.round(n * 10) / 10;
 const pct1 = (frac: number | null) => (frac == null ? null : Math.round(frac * 100));
 const pctChange = (a: number, b: number) => (b ? Math.round(((a - b) / b) * 100) : null);
-const sgn = (n: number | null, suffix = "%") => (n === null ? "—" : `${n > 0 ? "+" : ""}${n}${suffix}`);
+const sgn = (n: number | null, suffix = "%") => (n === null ? "" : `${n > 0 ? "+" : ""}${n}${suffix}`);
 const tone = (n: number | null, invert = false) => (n === null || n === 0 ? "" : (n > 0) !== invert ? "good" : "bad");
 const longDay = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
 const span = (a: string, b?: string) => (b && b !== a ? `${longDay(a)} to ${longDay(b)}` : longDay(a));
@@ -208,101 +210,104 @@ export function buildSinceReport(o: {
 
 // --- the page ----------------------------------------------------------------------------------------------------------------------
 
-const SINCE_CSS = `.cmp{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin:10px 0}.cmp .kpi .kv{font-size:20px}.then{color:var(--mute);font-size:12.5px}
-.src{color:var(--mute);font-size:12px;margin:2px 0 8px}.gridpair{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:8px 0}.gridpair h4{margin:0 0 4px}
-.mini{border-collapse:separate;border-spacing:2px;margin:2px 0;font-size:10px;width:auto}.mini td{width:19px;height:19px;padding:0;border:0;text-align:center;vertical-align:middle;border-radius:3px;font-variant-numeric:tabular-nums}
-.r1{background:#047857;color:#fff}.r2{background:#65a30d;color:#fff}.r3{background:#d97706;color:#fff}.r4{background:#f59e0b;color:#1b1f2a}.r5{background:#e3e6ec;color:#566070}
-.said{border-left:3px solid var(--line);margin:6px 0;padding:2px 10px;font-size:13.5px}.said .sub{margin:0}
-.twocol{display:grid;grid-template-columns:1fr 1fr;gap:14px}@media(max-width:560px){.gridpair,.twocol{grid-template-columns:1fr}}`;
-
 const cellClass = (r: number | null) => (r == null ? "r5" : r <= 3 ? "r1" : r <= 6 ? "r2" : r <= 10 ? "r3" : "r4");
 function miniGrid(s: SnapGridScan): string {
-  return `<table class="mini" aria-label="Map grid for ${esc(s.keyword)} on ${esc(s.day)}"><tbody>${s.cells.map((row) => `<tr>${row.map((r) => `<td class="${cellClass(r)}">${r ?? "–"}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+  return `<table class="mini" aria-label="Map grid for ${esc(s.keyword)} on ${esc(s.day)}"><tbody>${s.cells.map((row) => `<tr>${row.map((r) => `<td class="${cellClass(r)}">${r ?? "\u2013"}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
 }
 
-function kpi(label: string, now: string, then: string, change = "", cls = "") {
-  return `<div class="kpi"><div class="kl">${esc(label)}</div><div class="kv">${esc(now)}</div><div class="then">${esc(then)}</div>${change ? `<div class="kc ${cls}">${esc(change)}</div>` : ""}</div>`;
+/** The start-against-now chart's rows: only figures both snapshots hold, the starting point set to 100. */
+function startRows(f: SinceFigures): { label: string; before: number; now: number }[] {
+  const row = (label: string, p: Pair | undefined) => (p && p.base != null && p.now != null && p.base > 0 ? [{ label, before: 100, now: Math.round((p.now / p.base) * 100) }] : []);
+  return [...row("Times you appeared", f.impressions), ...row("People who clicked", f.clicks), ...row("Leads", f.ga4Leads)];
+}
+
+/** What went backwards since the start, from figures both snapshots hold. */
+function sinceDeclines(r: SinceReport): string[] {
+  const f = r.figures;
+  const name = r.client.name;
+  const out: string[] = [];
+  const both = (p: Pair | undefined): p is Pair & { base: number; now: number } => !!p && p.base != null && p.now != null;
+  if (both(f.clicks) && f.clicks.now < f.clicks.base) out.push(`Clicks from Google are down ${Math.abs(pctChange(f.clicks.now, f.clicks.base) ?? 0)}% on the 28 days before we started.`);
+  if (both(f.ga4Visits) && f.ga4Visits.now < f.ga4Visits.base) out.push(`Visits from Google are down on the 28 days before we started (${fmt(f.ga4Visits.base)} then, ${fmt(f.ga4Visits.now)} now).`);
+  if (both(f.googlePage1) && f.googlePage1.now < f.googlePage1.base) out.push(`Fewer searches are on page 1 of Google than at the start (${f.googlePage1.base} then, ${f.googlePage1.now} now).`);
+  if (both(f.gridTop3) && f.gridTop3.now < f.gridTop3.base) out.push(`The shop shows in the top 3 on the map at fewer spots than at the start (${f.gridTop3.base}% then, ${f.gridTop3.now}% now).`);
+  if (f.aiNamed.baseOf && f.aiNamed.nowOf && f.aiNamed.now != null && f.aiNamed.base != null && f.aiNamed.now < f.aiNamed.base) out.push(`The AI tools name ${name} in fewer answers than in the first round (${f.aiNamed.base}% then, ${f.aiNamed.now}% now).`);
+  const nowBy = new Map((r.now.rankings?.keywords ?? []).map((k) => [`${k.keyword}|${k.location ?? ""}`, k]));
+  const lower = (r.baseline.rankings?.keywords ?? []).filter((k) => {
+    const n = nowBy.get(`${k.keyword}|${k.location ?? ""}`);
+    return k.google.pos != null && n?.google.pos != null && n.google.pos > k.google.pos;
+  });
+  if (lower.length) out.push(`${lower.length} search${lower.length === 1 ? " is" : "es are"} lower on Google than at the start: ${lower.slice(0, 5).map((k) => k.keyword).join(", ")}${lower.length > 5 ? " and more" : ""}.`);
+  if (both(f.reviews) && f.reviews.now < f.reviews.base) out.push(`${name} has fewer Google reviews than at the start (${f.reviews.base} then, ${f.reviews.now} now).`);
+  return out;
 }
 
 export function renderSinceHtml(r: SinceReport): string {
   const b = r.baseline;
   const n = r.now;
-  const pos = (v: number | null) => (v == null ? "not found" : `#${v}`);
-  const sections: string[] = [];
-  sections.push(`<div class="short"><p class="eyebrow">Since we started in short</p>${r.headline.length ? `<ul class="headline">${r.headline.map((h) => `<li>${esc(h)}</li>`).join("")}</ul>` : `<p>There is not yet enough stored on both sides to compare.</p>`}</div>`);
+  const sec: BrandSection[] = [];
+  const add = (group: string, html: string) => void (html && sec.push({ group, html }));
+  const pos = (v: number | null) => (v == null ? "Not showing" : `Position ${v}`);
+  const table = (head: string, rows: string) => `<div class="table-wrap"><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
 
-  // --- Search traffic ---
+  // --- where you rank now ---
   if (b.search && n.search) {
     const pct = (a: number, c: number) => pctChange(a, c);
-    sections.push(`<section><h2>Search traffic</h2><p class="src">Source: ${esc(b.search.source)}. The 28 days before we started (${esc(span(b.search.period.start, b.search.period.end))}) against the latest 28 settled days (${esc(span(n.search.period.start, n.search.period.end))}).</p>
-<div class="cmp">${kpi("Clicks", fmt(n.search.clicks), `was ${fmt(b.search.clicks)}`, `${sgn(pct(n.search.clicks, b.search.clicks))} since the start`, tone(pct(n.search.clicks, b.search.clicks)))}${kpi("Impressions", fmt(n.search.impressions), `was ${fmt(b.search.impressions)}`, `${sgn(pct(n.search.impressions, b.search.impressions))} since the start`, tone(pct(n.search.impressions, b.search.impressions)))}${kpi("Click-through rate", `${r1(n.search.ctr * 100)}%`, `was ${r1(b.search.ctr * 100)}%`)}${kpi("Average position", n.search.position == null ? "—" : String(n.search.position), b.search.position == null ? "" : `was ${b.search.position}`, n.search.position != null && b.search.position != null && n.search.position !== b.search.position ? `${n.search.position < b.search.position ? "up" : "down"} ${r1(Math.abs(b.search.position - n.search.position))} places` : "", n.search.position != null && b.search.position != null ? tone(b.search.position - n.search.position) : "")}</div></section>`);
+    const ch = (a: number, c: number) => {
+      const v = pct(a, c);
+      return v === null ? "" : `${sgn(v)} since the start`;
+    };
+    add("rank", `<section><h2>What Google sent you</h2><p class="src">Source: ${esc(P(b.search.source))}. The 28 days before we started (${esc(span(b.search.period.start, b.search.period.end))}) against the latest 28 settled days (${esc(span(n.search.period.start, n.search.period.end))}).</p>
+<div class="cmp">${kpiThen("Clicks from Google", fmt(n.search.clicks), `was ${fmt(b.search.clicks)}`, ch(n.search.clicks, b.search.clicks), tone(pct(n.search.clicks, b.search.clicks)))}${kpiThen("Times you appeared in Google", fmt(n.search.impressions), `was ${fmt(b.search.impressions)}`, ch(n.search.impressions, b.search.impressions), tone(pct(n.search.impressions, b.search.impressions)))}${kpiThen("Share of appearances that got a click", `${r1(n.search.ctr * 100)}%`, `was ${r1(b.search.ctr * 100)}%`)}${kpiThen("Average place on Google", n.search.position == null ? TO_CONFIRM : String(n.search.position), b.search.position == null ? "" : `was ${b.search.position}`, n.search.position != null && b.search.position != null && n.search.position !== b.search.position ? `${n.search.position < b.search.position ? "up" : "down"} ${r1(Math.abs(b.search.position - n.search.position))} places` : "", n.search.position != null && b.search.position != null ? tone(b.search.position - n.search.position) : "")}</div></section>`);
   }
-
-  // --- Visits and leads from Google (Google Analytics) ---
   if (n.ga4) {
     const g = n.ga4;
     const bg = b.ga4;
     const rate = (x: number) => `${r1(x * 100)}%`;
-    const why = bg ? "" : (b.gaps.find((x) => /Analytics/.test(x)) ?? "Google Analytics has no numbers for the starting point.");
+    const why = bg ? "" : P(b.gaps.find((x) => /Analytics/.test(x)) ?? "Google Analytics has no numbers for the starting point.");
     const change = (now: number, then: number | undefined) => (then == null ? null : pct1(changeRatio(then, now)));
-    const cmp = (label: string, now: string, then: string | null, ch: number | null) => kpi(label, now, then ?? "", ch === null ? "" : `${sgn(ch)} since the start`, tone(ch));
+    const cmp = (label: string, now: string, then: string | null, chg: number | null) => kpiThen(label, now, then ?? "", chg === null ? "" : `${sgn(chg)} since the start`, tone(chg));
     const counted = g.leadEvents.length > 0 && (!bg || bg.leadEvents.length > 0);
-    sections.push(`<section><h2>Visits and leads from Google</h2><p class="src">Source: ${esc(g.source)}. ${bg ? `The 28 days before we started (${esc(span(bg.period.start, bg.period.end))}) against the latest 28 settled days (${esc(span(g.period.start, g.period.end))}).` : `The latest 28 settled days (${esc(span(g.period.start, g.period.end))}).`} Visits are people who came from a Google search; a lead is a phone call, a form or a booking made during a visit.</p>
-<div class="cmp">${cmp("Visits from Google", fmt(g.google.visits), bg ? `was ${fmt(bg.google.visits)}` : null, change(g.google.visits, bg?.google.visits))}${cmp("Stayed and looked around", rate(g.google.stayed), bg ? `was ${rate(bg.google.stayed)}` : null, null)}${g.leadEvents.length ? cmp("Leads", fmt(g.google.leads), bg && bg.leadEvents.length ? `was ${fmt(bg.google.leads)}` : null, counted ? change(g.google.leads, bg?.google.leads) : null) : ""}${g.leadEvents.length ? cmp("Leads per visit", rate(g.google.leadRate), bg && bg.leadEvents.length ? `was ${rate(bg.google.leadRate)}` : null, null) : ""}</div>${bg ? "" : `<p class="sub">At the starting point: not available. ${esc(why)}</p>`}${g.approxDays ? `<p class="sub">Some days in the period are approximate (Google did not give every detail), so read these numbers as close, not exact.</p>` : ""}</section>`);
+    add("rank", `<section><h2>Visits and leads from Google</h2><p class="src">Source: ${esc(P(g.source))}. ${bg ? `The 28 days before we started (${esc(span(bg.period.start, bg.period.end))}) against the latest 28 settled days (${esc(span(g.period.start, g.period.end))}).` : `The latest 28 settled days (${esc(span(g.period.start, g.period.end))}).`} Visits are people who came from a Google search; a lead is a phone call, a form or a booking made during a visit.</p>
+<div class="cmp">${cmp("Visits from Google", fmt(g.google.visits), bg ? `was ${fmt(bg.google.visits)}` : null, change(g.google.visits, bg?.google.visits))}${cmp("Stayed and looked around", rate(g.google.stayed), bg ? `was ${rate(bg.google.stayed)}` : null, null)}${g.leadEvents.length ? cmp("Leads", fmt(g.google.leads), bg && bg.leadEvents.length ? `was ${fmt(bg.google.leads)}` : null, counted ? change(g.google.leads, bg?.google.leads) : null) : ""}${g.leadEvents.length ? cmp("Leads per visit", rate(g.google.leadRate), bg && bg.leadEvents.length ? `was ${rate(bg.google.leadRate)}` : null, null) : ""}</div>${bg ? "" : `<p class="sub">At the starting point: ${TO_CONFIRM}. ${esc(why)}</p>`}${g.approxDays ? `<p class="sub">Some days in the period are approximate (Google did not give every detail), so read these numbers as close, not exact.</p>` : ""}</section>`);
   }
-
-  // --- Keywords ---
   if (b.rankings && n.rankings) {
     const nk = new Map(n.rankings.keywords.map((k) => [`${k.keyword}|${k.location ?? ""}`, k]));
     const rows = b.rankings.keywords.map((k) => ({ k, now: nk.get(`${k.keyword}|${k.location ?? ""}`) ?? null }));
-    const move = (a: number | null, c: number | null) => (a == null || c == null ? "" : a === c ? "no change" : `${a > c ? "up" : "down"} ${Math.abs(a - c)}`);
-    const mcls = (a: number | null, c: number | null) => (a == null || c == null || a === c ? "" : a > c ? "good" : "bad");
     const m = matchedRanks(b.rankings, n.rankings);
-    sections.push(`<section><h2>Keywords on Google</h2><p class="src">Source: ${esc(b.rankings.source)}. At the start: ${esc(span(b.rankings.day, b.rankings.dayTo))}. Now: ${esc(span(n.rankings.day, n.rankings.dayTo))}. #1 is the top.</p>
-${m && m.compared ? `<div class="cmp">${kpi("On page 1 of Google", `${m.now.page1} of ${m.compared}`, `was ${m.base.page1} of ${m.compared}`, "", "")}${kpi("In Google's top 3", String(m.now.top3), `was ${m.base.top3}`)}${m.mapCompared ? kpi("In the map pack's top 3", String(m.mapTop3.now), `was ${m.mapTop3.base}`) : ""}</div><p class="src">These counts are the keywords checked both at the start and now.</p>` : ""}
-<div class="table-wrap"><table><thead><tr><th>Keyword</th><th>Google, start → now</th><th>Map pack, start → now</th></tr></thead><tbody>${rows
-      .map(({ k, now }) => `<tr><td>${esc(k.keyword)}</td><td>${esc(pos(k.google.pos))} → <strong>${esc(now ? pos(now.google.pos) : "not checked")}</strong> ${now && move(k.google.pos, now.google.pos) ? `<span class="${mcls(k.google.pos, now.google.pos)}">${esc(move(k.google.pos, now.google.pos))}</span>` : ""}</td><td>${esc(pos(k.map.pos))} → <strong>${esc(now ? pos(now.map.pos) : "not checked")}</strong> ${now && move(k.map.pos, now.map.pos) ? `<span class="${mcls(k.map.pos, now.map.pos)}">${esc(move(k.map.pos, now.map.pos))}</span>` : ""}</td></tr>`)
-      .join("")}</tbody></table></div></section>`);
+    add("rank", `<section><h2>Before and now, search by search</h2><p class="src">Source: ${esc(P(b.rankings.source))}. At the start: ${esc(span(b.rankings.day, b.rankings.dayTo))}. Now: ${esc(span(n.rankings.day, n.rankings.dayTo))}. Position 1 is the top.</p>
+${m && m.compared ? `<div class="cmp">${kpiThen("Searches on page 1 of Google", `${m.now.page1} of ${m.compared}`, `was ${m.base.page1} of ${m.compared}`)}${kpiThen("In Google's top 3", String(m.now.top3), `was ${m.base.top3}`)}${m.mapCompared ? kpiThen("In the top 3 on the Google map", String(m.mapTop3.now), `was ${m.mapTop3.base}`) : ""}</div><p class="src">These counts are the searches checked both at the start and now.</p>` : ""}
+${table('<th>Search</th><th class="n">Google at the start</th><th class="n">Google now</th><th class="n">Map at the start</th><th class="n">Map now</th>', rows.map(({ k, now }) => `<tr><td>${esc(k.keyword)}</td><td class="was n">${esc(pos(k.google.pos))}</td><td class="now n">${esc(now ? pos(now.google.pos) : "Not checked")}</td><td class="was n">${esc(pos(k.map.pos))}</td><td class="now n">${esc(now ? pos(now.map.pos) : "Not checked")}</td></tr>`).join(""))}</section>`);
   }
-
-  // --- Map grid ---
   if (b.mapGrid && n.mapGrid) {
     const nm = new Map(n.mapGrid.scans.map((s) => [s.keyword, s]));
     const pairs = b.mapGrid.scans.filter((s) => nm.has(s.keyword)).slice(0, 6);
+    const share = (x: SnapGridScan) => `${x.shareTop3 == null ? TO_CONFIRM : `${x.shareTop3}% of spots in the top 3`}. Found at ${x.foundAt == null ? TO_CONFIRM : `${x.foundAt}%`}.`;
     if (pairs.length)
-      sections.push(`<section><h2>Visibility on the map</h2><p class="src">Source: ${esc(b.mapGrid.source)}. Each number is the shop's place in Google Maps from one spot: dark green is the top 3, light green 4 to 6, orange 7 to 10, yellow 11 or lower, grey not found. First scan: ${esc(span(b.mapGrid.day, b.mapGrid.dayTo))}. Newest: ${esc(span(n.mapGrid.day, n.mapGrid.dayTo))}.</p>${pairs
+      add("rank", `<section><h2>Visibility on the map</h2><p class="src">Source: ${esc(P(b.mapGrid.source))}. Each number is the shop's place in Google Maps from one spot: dark green is the top 3, light green 4 to 6, orange 7 to 10, yellow 11 or lower, grey not found. First scan: ${esc(span(b.mapGrid.day, b.mapGrid.dayTo))}. Newest: ${esc(span(n.mapGrid.day, n.mapGrid.dayTo))}.</p>${pairs
         .map((s) => {
           const c = nm.get(s.keyword)!;
-          return `<h3>${esc(s.keyword)}</h3><div class="gridpair"><div><h4>First scan, ${esc(longDay(s.day))}${s.source ? ` (${esc(sourceName(s.source))} · ${s.size}×${s.size} · ${s.spacingMiles} mi)` : ""}</h4>${miniGrid(s)}<div class="sub">${s.shareTop3 == null ? "—" : `${s.shareTop3}% of spots in the top 3`} · found at ${s.foundAt == null ? "—" : `${s.foundAt}%`}</div></div><div><h4>Newest scan, ${esc(longDay(c.day))}${c.source ? ` (${esc(sourceName(c.source))} · ${c.size}×${c.size} · ${c.spacingMiles} mi)` : ""}</h4>${miniGrid(c)}<div class="sub">${c.shareTop3 == null ? "—" : `${c.shareTop3}% of spots in the top 3`} · found at ${c.foundAt == null ? "—" : `${c.foundAt}%`}</div></div></div>`;
+          return `<h3>${esc(s.keyword)}</h3><div class="gridpair"><div><h4>First scan, ${esc(longDay(s.day))}${s.source ? ` (${esc(sourceName(s.source))}, ${s.size}\u00d7${s.size}, ${s.spacingMiles} mi)` : ""}</h4>${miniGrid(s)}<div class="sub">${esc(share(s))}</div></div><div><h4>Newest scan, ${esc(longDay(c.day))}${c.source ? ` (${esc(sourceName(c.source))}, ${c.size}\u00d7${c.size}, ${c.spacingMiles} mi)` : ""}</h4>${miniGrid(c)}<div class="sub">${esc(share(c))}</div></div></div>`;
         })
         .join("")}</section>`);
   }
 
-  // --- AI Visibility ---
-  if (b.ai && n.ai) {
-    const rate = (x: { hits: number; of: number }) => `${x.hits} of ${x.of}`;
-    const nowBy = new Map(n.ai.platforms.map((p) => [p.platform, p]));
-    const same = new Map(n.ai.answers.map((a) => [`${a.promptId}|${a.platform}`, a]));
-    const shown = b.ai.answers.slice(0, 4);
-    sections.push(`<section><h2>AI visibility</h2><p class="src">Source: ${esc(b.ai.source)}. First round: ${esc(longDay(b.ai.day))} (${b.ai.runs} answers read). Latest round: ${esc(longDay(n.ai.day))} (${n.ai.runs} answers read).</p>
-<div class="table-wrap"><table><thead><tr><th>Where</th><th class="n">${esc(r.client.name)} named in, first round</th><th class="n">Named in, now</th></tr></thead><tbody>${b.ai.platforms
-      .map((p) => `<tr><td>${esc(p.label)}${p.apiAnswer ? ` <span class="sub">(API answer)</span>` : ""}</td><td class="n">${esc(rate(p.named))}</td><td class="n"><strong>${nowBy.get(p.platform) ? esc(rate(nowBy.get(p.platform)!.named)) : "—"}</strong></td></tr>`)
-      .join("")}</tbody></table></div>${shown.length ? `<h3>What the AIs said</h3>${shown.map((a) => { const now = same.get(`${a.promptId}|${a.platform}`); return `<div class="twocol"><div class="said"><div class="sub">${esc(a.label)} · first round · “${esc(a.prompt)}”${a.named ? "" : " · did not name the shop"}</div>${esc(a.excerpt)}</div><div class="said"><div class="sub">${esc(a.label)} · latest round</div>${now ? esc(now.excerpt) : '<span class="sub">The same question was not asked in the latest round.</span>'}</div></div>`; }).join("")}` : ""}</section>`);
-  }
+  // --- the honest part ---
+  const declines = sinceDeclines(r);
+  const hasData = !!(b.search || b.rankings || b.mapGrid || b.gbp || b.ai || b.links || r.workGroups.length);
+  const rows = startRows(r.figures);
+  const notes = [...r.notes, `Figures come from Google's search data, ${n.ga4 ? "Google Analytics, " : ""}our ranking checks, Google Maps scans and our work records, where this site has them. A number we do not have says ${TO_CONFIRM}.`];
+  add("honest", honestBlock({ band: declines[0] ?? (hasData ? "Nothing we can compare with the starting point went backwards." : null), bandIsDecline: declines.length > 0, chart: rows.length >= 2 ? indexedBars(rows, "The starting point set to 100", ["At the start", "Now"]) : "", pairs: declines.slice(1).map((what) => ({ what })), notes }));
 
-  // --- Reviews and rating ---
-  if (b.gbp && n.gbp) {
-    const dr = b.gbp.reviews != null && n.gbp.reviews != null ? n.gbp.reviews - b.gbp.reviews : null;
-    sections.push(`<section><h2>Reviews and rating</h2><p class="src">Source: ${esc(b.gbp.source)}. At the start: ${esc(longDay(b.gbp.day))}. Now: ${esc(longDay(n.gbp.day))}.</p><div class="cmp">${kpi("Google reviews", n.gbp.reviews == null ? "—" : fmt(n.gbp.reviews), b.gbp.reviews == null ? "" : `was ${fmt(b.gbp.reviews)}`, dr == null ? "" : `${dr > 0 ? "+" : ""}${dr} since the start`, tone(dr))}${kpi("Rating", n.gbp.rating == null ? "—" : String(n.gbp.rating), b.gbp.rating == null ? "" : `was ${b.gbp.rating}`)}</div></section>`);
-  }
-
-  // --- Links ---
-  if (b.links && n.links) {
-    const rd = b.links.referringDomains != null && n.links.referringDomains != null ? n.links.referringDomains - b.links.referringDomains : null;
-    sections.push(`<section><h2>Links built</h2><p class="src">Source: ${esc(n.links.source)}. Websites linking to the site are counted by the day each was first seen; spam is left out. Links placed through the Link Plan count from the day they went live.</p><div class="cmp">${n.links.referringDomains != null ? kpi("Websites linking to the site", fmt(n.links.referringDomains), b.links.referringDomains == null ? "" : `was ${fmt(b.links.referringDomains)}`, rd == null ? "" : `${rd > 0 ? "+" : ""}${rd} since the start`, tone(rd)) : ""}${kpi("Links placed and live", String(n.links.planLive), `was ${b.links.planLive}`)}${kpi("Links checked and verified", String(n.links.planVerified), `was ${b.links.planVerified}`)}</div>${n.links.undated ? `<p class="sub">${fmt(n.links.undated)} more linking websites have no first-seen date, so they are in neither count.</p>` : ""}</section>`);
-  }
-
-  // --- Site issues ---
+  // --- what was done, on the site ---
+  const total = r.workGroups.reduce((c, g) => c + g.items.length, 0);
+  const side = (k: WorkGroup["side"]) =>
+    r.workGroups
+      .filter((g) => g.side === k)
+      .map((g) => `<h4>${esc(P(g.label))} (${g.items.length})</h4><ul class="work">${g.items.slice(0, 25).map((w) => `<li><span class="d">${esc(longDay(w.doneOn))}</span> <strong>${esc(P(w.line))}</strong>${w.proven ? ` <span class="tag">Confirmed</span>` : ""}</li>`).join("")}</ul>${g.items.length > 25 ? `<p class="sub">And ${g.items.length - 25} more.</p>` : ""}`)
+      .join("");
+  const siteWork = side("site");
+  if (siteWork) add("onpage", `<section><h2>The on-page work</h2><p class="src">Source: our work records. What was done on your website between ${esc(longDay(r.startedOn))} and ${esc(longDay(r.asOf))}. "Confirmed" means we saw it done, not just that it was ticked off.</p>${siteWork}</section>`);
   if (n.issues && n.issues.totals.found > 0) {
     const bi = b.issues;
     const baseFound = bi === undefined ? null : (bi?.totals.found ?? 0);
@@ -310,28 +315,44 @@ ${m && m.compared ? `<div class="cmp">${kpi("On page 1 of Google", `${m.now.page
     const was = new Map((bi?.byCategory ?? []).map((c) => [c.category, c]));
     const dFound = baseFound == null ? null : n.issues.totals.found - baseFound;
     const dFixed = baseFixed == null ? null : n.issues.totals.fixed - baseFixed;
-    sections.push(`<section><h2>Site issues</h2><p class="src">Source: ${esc(n.issues.source)}. Counted to ${esc(longDay(n.issues.day))}${baseFound == null ? "; the starting point was written before issues were kept, so the counts are to date, not since the start" : `; "since the start" is against ${esc(longDay(b.issues?.day ?? b.asOf))}`}.</p>
-<div class="cmp">${kpi("Found", String(dFound ?? n.issues.totals.found), dFound == null ? "to date" : "since the start")}${kpi("Fixed", String(dFixed ?? n.issues.totals.fixed), dFixed == null ? "to date" : "since the start")}${kpi("Still open", String(n.issues.totals.open), n.issues.totals.openHighOrCritical ? `${n.issues.totals.openHighOrCritical} high priority` : "")}</div>
-<div class="table-wrap"><table><thead><tr><th>Kind of problem</th><th class="n">Found</th><th class="n">Fixed</th></tr></thead><tbody>${n.issues.byCategory.map((c) => `<tr><td>${esc(c.label)}</td><td class="n">${baseFound == null ? c.found : c.found - (was.get(c.category)?.found ?? 0)}</td><td class="n">${baseFound == null ? c.fixed : c.fixed - (was.get(c.category)?.fixed ?? 0)}</td></tr>`).join("")}</tbody></table></div></section>`);
+    add("onpage", `<section><h2>Site issues</h2><p class="src">Source: ${esc(P(n.issues.source))}. Counted to ${esc(longDay(n.issues.day))}${baseFound == null ? "; the starting point was written before issues were kept, so the counts are to date, not since the start" : `; "since the start" is against ${esc(longDay(b.issues?.day ?? b.asOf))}`}.</p>
+<div class="cmp">${kpiThen("Found", String(dFound ?? n.issues.totals.found), dFound == null ? "to date" : "since the start")}${kpiThen("Fixed", String(dFixed ?? n.issues.totals.fixed), dFixed == null ? "to date" : "since the start")}${kpiThen("Still open", String(n.issues.totals.open), n.issues.totals.openHighOrCritical ? `${n.issues.totals.openHighOrCritical} high priority` : "")}</div>
+${table('<th>Kind of problem</th><th class="n">Found</th><th class="n">Fixed</th>', n.issues.byCategory.map((c) => `<tr><td>${esc(P(c.label))}</td><td class="n">${baseFound == null ? c.found : c.found - (was.get(c.category)?.found ?? 0)}</td><td class="n">${baseFound == null ? c.fixed : c.fixed - (was.get(c.category)?.fixed ?? 0)}</td></tr>`).join(""))}</section>`);
   }
 
-  // --- Work ---
-  const total = r.workGroups.reduce((c, g) => c + g.items.length, 0);
-  if (total) {
-    const side = (k: WorkGroup["side"]) => {
-      const gs = r.workGroups.filter((g) => g.side === k);
-      if (!gs.length) return "";
-      return `<div class="side"><h3>${esc(SIDE_LABEL[k].title)}</h3>${SIDE_LABEL[k].sub ? `<p class="sub">${esc(SIDE_LABEL[k].sub)}</p>` : ""}${gs.map((g) => `<h4>${esc(g.label)} (${g.items.length})</h4><ul class="work">${g.items.slice(0, 25).map((w) => `<li><span class="d">${esc(w.doneOn)}</span> <strong>${esc(w.line)}</strong>${w.proven ? ` <span class="tag">seen by RankLens</span>` : ""}</li>`).join("")}</ul>${g.items.length > 25 ? `<p class="sub">…and ${g.items.length - 25} more.</p>` : ""}`).join("")}</div>`;
-    };
-    sections.push(`<section><h2>Work completed</h2><p class="src">Source: RankLens work records. ${total} item${total === 1 ? "" : "s"} finished between ${esc(longDay(r.startedOn))} and ${esc(longDay(r.asOf))}. “Seen by RankLens” means RankLens saw it done, not just that it was ticked off.</p>${side("site")}${side("off")}${side("other")}</section>`);
+  // --- what was done, off the site ---
+  const offWork = side("off");
+  const otherWork = side("other");
+  if (offWork || otherWork) add("offpage", `<section><h2>The off-page work</h2><p class="src">Source: our work records. Links, articles, listings and press: what was done away from your website between ${esc(longDay(r.startedOn))} and ${esc(longDay(r.asOf))}.</p>${offWork}${otherWork ? `<h3>Other work</h3>${otherWork}` : ""}</section>`);
+  if (b.links && n.links) {
+    const rd = b.links.referringDomains != null && n.links.referringDomains != null ? n.links.referringDomains - b.links.referringDomains : null;
+    add("offpage", `<section><h2>Links to your website</h2><p class="src">Source: ${esc(P(n.links.source))}. Websites linking to the site are counted by the day each was first seen; spam is left out. Links we placed count from the day they went live.</p><div class="cmp">${n.links.referringDomains != null ? kpiThen("Websites linking to the site", fmt(n.links.referringDomains), b.links.referringDomains == null ? "" : `was ${fmt(b.links.referringDomains)}`, rd == null ? "" : `${rd > 0 ? "+" : ""}${rd} since the start`, tone(rd)) : ""}${kpiThen("Links placed and live", String(n.links.planLive), `was ${b.links.planLive}`)}${kpiThen("Links checked and confirmed", String(n.links.planVerified), `was ${b.links.planVerified}`)}</div>${n.links.undated ? `<p class="sub">${fmt(n.links.undated)} more linking websites have no first-seen date, so they are in neither count.</p>` : ""}</section>`);
+  }
+  if (b.ai && n.ai) {
+    const rate = (x: { hits: number; of: number }) => `${x.hits} of ${x.of}`;
+    const nowBy = new Map(n.ai.platforms.map((p) => [p.platform, p]));
+    const same = new Map(n.ai.answers.map((a) => [`${a.promptId}|${a.platform}`, a]));
+    const shown = b.ai.answers.slice(0, 4);
+    add("offpage", `<section><h2>AI visibility</h2><p class="src">Source: ${esc(P(b.ai.source))}. First round: ${esc(longDay(b.ai.day))} (${b.ai.runs} answers read). Latest round: ${esc(longDay(n.ai.day))} (${n.ai.runs} answers read).</p>
+${table(`<th>Where</th><th class="n">${esc(r.client.name)} named in, first round</th><th class="n">Named in, now</th>`, b.ai.platforms.map((p) => `<tr><td>${esc(p.label)}${p.apiAnswer ? ` <span class="sub">(read straight from the provider)</span>` : ""}</td><td class="was n">${esc(rate(p.named))}</td>${nowBy.get(p.platform) ? `<td class="now n">${esc(rate(nowBy.get(p.platform)!.named))}</td>` : `<td class="n tc">${TO_CONFIRM}</td>`}</tr>`).join(""))}${shown.length ? `<h3>What the AI tools said</h3>${shown.map((a) => { const now = same.get(`${a.promptId}|${a.platform}`); return `<div class="twocol"><div class="said"><div class="sub">${esc(a.label)} · first round · \u201c${esc(a.prompt)}\u201d${a.named ? "" : " · did not name the shop"}</div>${esc(a.excerpt)}</div><div class="said"><div class="sub">${esc(a.label)} · latest round</div>${now ? esc(now.excerpt) : '<span class="sub">The same question was not asked in the latest round.</span>'}</div></div>`; }).join("")}` : ""}</section>`);
+  }
+  if (b.gbp && n.gbp) {
+    const dr = b.gbp.reviews != null && n.gbp.reviews != null ? n.gbp.reviews - b.gbp.reviews : null;
+    add("offpage", `<section><h2>Reviews and rating</h2><p class="src">Source: ${esc(P(b.gbp.source))}. At the start: ${esc(longDay(b.gbp.day))}. Now: ${esc(longDay(n.gbp.day))}.</p><div class="cmp">${kpiThen("Google reviews", n.gbp.reviews == null ? TO_CONFIRM : fmt(n.gbp.reviews), b.gbp.reviews == null ? "" : `was ${fmt(b.gbp.reviews)}`, dr == null ? "" : `${dr > 0 ? "+" : ""}${dr} since the start`, tone(dr))}${kpiThen("Rating", n.gbp.rating == null ? TO_CONFIRM : String(n.gbp.rating), b.gbp.rating == null ? "" : `was ${b.gbp.rating}`)}</div></section>`);
   }
 
-  // --- About these numbers ---
-  const notes = [...r.notes];
-  if (notes.length) sections.push(`<section class="notes"><h2>About these numbers</h2><p class="sub">What they can and cannot tell you.</p><ul>${notes.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></section>`);
-
-  const title = `${r.client.name} — since ${longDay(r.startedOn)}`;
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><style>
-${REPORT_CSS}${LOCAL_CSS}${SINCE_CSS}
-</style></head><body><main><header><h1>${esc(r.client.name)}</h1><div class="sub">Since we started — ${esc(longDay(r.startedOn))} to ${esc(longDay(r.asOf))}${r.client.domain ? ` · ${esc(r.client.domain)}` : ""}${r.preparedBy ? ` · prepared by ${esc(r.preparedBy)}` : ""}</div></header>${sections.join("")}<footer>${esc(r.client.name)} · since ${esc(monthLabel(r.startedOn.slice(0, 7)))}. Figures come from Google Search Console, ${n.ga4 ? "Google Analytics, " : ""}the ranking checks, Google Maps scans and the work records, where this site has them. Where a number is not available, the report says so.</footer></main></body></html>`;
+  // --- the short version ---
+  const stat = (label: string, p: Pair | undefined, f: (v: number) => string = fmt) => (p && p.now != null ? [{ value: f(p.now), label }] : []);
+  const stats = [...stat("clicks from Google in the latest 28 days", r.figures.clicks), ...(r.figures.googlePage1.now != null && r.figures.rankCompared ? [{ value: `${r.figures.googlePage1.now} of ${r.figures.rankCompared}`, label: "tracked searches on page 1 of Google" }] : []), ...stat("leads from Google in the latest 28 days", r.figures.ga4Leads), ...stat("Google reviews", r.figures.reviews), ...stat("pieces of work finished since the start", r.figures.workDone)];
+  const heads = r.headline;
+  const subBits = [`${esc(longDay(r.startedOn))} to ${esc(longDay(r.asOf))}`, r.client.domain ? esc(r.client.domain) : "", r.preparedBy ? `prepared by ${esc(r.preparedBy)}` : ""].filter(Boolean);
+  void total;
+  return renderBrandDoc({
+    title: `${r.client.name}, since ${longDay(r.startedOn)}`,
+    year: Number(r.asOf.slice(0, 4)),
+    cover: { eyebrow: COVER_EYEBROW, lines: [r.client.name, "Since we started"], red: "SEO Report", sub: subBits.join(" &nbsp;&middot;&nbsp; ") },
+    short: { title: "Where you started and where you are now", bullets: heads.map(bullet), empty: "There is not yet enough stored on both sides to compare.", stats: statRow(stats.slice(0, 4)) },
+    sections: sec,
+    closing: { eyebrow: `Shop Positioner &nbsp;&middot;&nbsp; ${esc(r.client.name)}`, line1: "Where you started.", line2: "Where you are now.", note: "Questions on anything in this report go to your Shop Positioner contact and get answered there." },
+  });
 }

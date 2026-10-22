@@ -150,7 +150,7 @@ export function reconcileEvidence(i: EvidenceInput): { puts: WorkItem[] } {
     const verified = lp.status === "verified" || lp.lastCheck?.outcome === "verified";
     if (!verified) continue;
     const at = lp.liveAt ?? isoDay(lp.verifiedAt ?? lp.lastCheck?.checkedAt ?? i.clock.now);
-    const proof: WorkProof = { source: "placement", at, ...(lp.liveUrl ? { url: lp.liveUrl } : {}), after: `link to ${lp.targetPage}${lp.anchorText ? ` with the anchor "${lp.anchorText}"` : ""}` };
+    const proof: WorkProof = { source: "placement", at, ...(lp.liveUrl ? { url: lp.liveUrl } : {}), after: `link to ${lp.targetPage}${lp.anchorText ? ` worded "${lp.anchorText}"` : ""}` };
     const line = lines.placement(lp);
     const linked = lp.workItemId ? current(lp.workItemId) : undefined;
     if (linked) done(linked, proof, line);

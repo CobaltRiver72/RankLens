@@ -7,6 +7,7 @@
 // ---------------------------------------------------------------------------
 
 import { buildSeries, change, metricValue, type AuthorityRow } from "../research/authority.ts";
+import { TO_CONFIRM } from "./brand/plain.ts";
 
 export interface AuthoritySite {
   domain: string;
@@ -40,8 +41,6 @@ export interface AuthorityViewLike {
   reads?: readonly { domain: string; at: number; status?: string }[];
   switch?: { source?: string | null };
 }
-
-const sourceName = (s: string) => (s === "ahrefs" ? "Ahrefs" : s === "dataforseo" ? "DataForSEO" : s);
 
 /** The part for a report month: only months up to it count, so a rebuilt older report does not read the future. Null when the client has nothing stored. */
 export function buildAuthorityPart(view: AuthorityViewLike | null | undefined, month: string): AuthorityReportPart | null {
@@ -82,23 +81,27 @@ export function buildAuthorityPart(view: AuthorityViewLike | null | undefined, m
 
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] as string);
 const fmt = (n: number) => n.toLocaleString("en-US");
-const num = (n: number | null) => (n == null ? "—" : fmt(Math.round(n * 10) / 10));
-const delta = (n: number | null) => (n == null ? "—" : n === 0 ? "no change" : `${n > 0 ? "+" : "−"}${fmt(Math.abs(Math.round(n * 10) / 10))}`);
+const roundTo = (n: number) => fmt(Math.round(n * 10) / 10);
+const delta = (n: number | null) => (n == null ? null : n === 0 ? "no change" : `${n > 0 ? "+" : "\u2212"}${fmt(Math.abs(Math.round(n * 10) / 10))}`);
 const cls = (n: number | null) => (n == null || n === 0 ? "" : n > 0 ? "good" : "bad");
 const monthName = (m: string) => {
   const [y, mm] = m.split("-").map(Number);
   return new Date(Date.UTC(y, mm - 1, 1)).toLocaleDateString("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
 };
 
+/**
+ * The section, in the report's plain voice: the third-party score is a "site strength score" with one sentence saying what it is, the tools are not
+ * named, and a figure we do not have is TO CONFIRM (for a competitor, whose figure a tool did not give, "Not available").
+ */
 export function renderAuthorityHtml(a: AuthorityReportPart): string {
   const client = a.sites.find((x) => x.isClient)!;
-  const sources = [...new Set(a.sites.map((x) => sourceName(x.source)))];
   const dated = a.asOf ? `, last read on ${esc(a.asOf)}` : "";
+  const cellFor = (x: AuthoritySite, v: string | null, extra = "") => (v == null ? (x.isClient ? `<td class="n tc">${TO_CONFIRM}</td>` : `<td class="n was">Not available</td>`) : `<td class="n${extra ? ` ${extra}` : ""}">${esc(v)}</td>`);
   const rows = a.sites
     .map((x) => {
-      const tag = x.measure !== client.measure ? ` <span class="tag">${esc(x.measure)}</span>` : "";
-      return `<tr><td>${x.isClient ? "<strong>This site</strong> " : ""}${esc(x.domain)}${tag}</td><td class="n">${num(x.authority)}</td><td class="n">${num(x.authorityBefore)}<div class="sub">${esc(monthName(x.since))}</div></td><td class="n ${cls(x.authorityChange)}">${delta(x.authorityChange)}</td><td class="n">${num(x.traffic)}</td><td class="n">${num(x.trafficBefore)}</td><td class="n ${cls(x.trafficChange)}">${delta(x.trafficChange)}</td></tr>`;
+      const tag = x.measure !== client.measure ? ` <span class="tag">different scale</span>` : "";
+      return `<tr><td>${x.isClient ? "<strong>This site</strong> " : ""}${esc(x.domain)}${tag}</td>${cellFor(x, x.authority == null ? null : roundTo(x.authority))}<td class="n was">${x.authorityBefore == null ? (x.isClient ? `<span class="tc">${TO_CONFIRM}</span>` : "Not available") : roundTo(x.authorityBefore)}<div class="sub">${esc(monthName(x.since))}</div></td>${cellFor(x, delta(x.authorityChange), cls(x.authorityChange))}${cellFor(x, x.traffic == null ? null : roundTo(x.traffic))}${cellFor(x, x.trafficBefore == null ? null : roundTo(x.trafficBefore))}${cellFor(x, delta(x.trafficChange), cls(x.trafficChange))}</tr>`;
     })
     .join("");
-  return `<section><h2>Authority and traffic</h2><p class="sub">How strong ${esc(client.domain)} looks next to the sites it is compared with, and how much search traffic each is estimated to get, now against an earlier month. Figures are ${esc(client.measure)} (higher is stronger) and estimated monthly visits from Google search, read from ${esc(sources.join(" and "))}${dated}. They are estimates from a third-party tool, not this site's own analytics, and move a little from month to month.</p><div class="table-wrap"><table><thead><tr><th>Site</th><th class="n">${esc(client.measure)}</th><th class="n">Earlier</th><th class="n">Change</th><th class="n">Visits a month (est.)</th><th class="n">Earlier</th><th class="n">Change</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
+  return `<section><h2>How strong the site looks, next to the competition</h2><p class="sub">How strong ${esc(client.domain)} looks next to the sites it is compared with, and how many visits from Google search each is estimated to get, now against an earlier month${dated}. The strength score runs from 0 to 100, higher is stronger. Both figures are estimates from an outside tool, not this site's own numbers, and move a little from month to month.</p><div class="table-wrap"><table><thead><tr><th>Site</th><th class="n">Strength score</th><th class="n">Earlier</th><th class="n">Change</th><th class="n">Visits a month (est.)</th><th class="n">Earlier</th><th class="n">Change</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
 }

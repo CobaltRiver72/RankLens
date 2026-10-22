@@ -180,7 +180,7 @@ try {
   assert.equal(pf.ok, true);
   assert.match(pf.html, /Costs and savings/);
   assert.match(pf.html, /Demo Shop/);
-  assert.match(pf.html, /Internal: not for clients/);
+  assert.match(pf.html, /Internal \u00b7 not for clients/);
   assert.equal(pf.report.costs.month, THIS);
   assert.equal(pf.report.costs.previousMonth, PREV);
   ok("the CEO portfolio has a Costs and savings section, this month against last");

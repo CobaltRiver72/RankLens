@@ -10,6 +10,7 @@
 import { z } from "zod";
 import { authedFetch } from "../vaultSource.mjs";
 import { DRY_RUN, PROJECT, guarded, json, projectRef, resolveProject } from "../toolkit.mjs";
+import { withoutAssets } from "../../src/lib/report/brand/skin.ts";
 
 const q = encodeURIComponent;
 const out = async (res) => {
@@ -74,7 +75,7 @@ export function registerReportSnapshotTools(server) {
         const p = await resolveProject(project);
         const { report: r } = await api("GET", `/${kind}?client=${q(p.id)}`);
         if (!r) return json({ project: projectRef(p), stored: false, note: `No ${kind === "since" ? "Since we started report" : "year in review"} has been built for this client yet.` });
-        return json({ project: projectRef(p), stored: true, ...stateOf(r), headline: r.report?.headline ?? [], report: r.report, ...(includeHtml ? { html: r.html } : {}), note: r.status === "draft" ? DRAFT_NOTE : "Approved and locked. Sending it stays the owner's action." });
+        return json({ project: projectRef(p), stored: true, ...stateOf(r), headline: r.report?.headline ?? [], report: r.report, ...(includeHtml ? { html: withoutAssets(r.html) } : {}), note: r.status === "draft" ? DRAFT_NOTE : "Approved and locked. Sending it stays the owner's action." });
       }),
     );
   }
@@ -89,7 +90,7 @@ export function registerReportSnapshotTools(server) {
     },
     guarded(async ({ includeHtml = false }) => {
       const r = await api("GET", "/portfolio");
-      return json({ report: r.report, ...(includeHtml ? { html: r.html } : {}), note: "Internal. Never send this to a client." });
+      return json({ report: r.report, ...(includeHtml ? { html: withoutAssets(r.html) } : {}), note: "Internal. Never send this to a client." });
     }),
   );
 

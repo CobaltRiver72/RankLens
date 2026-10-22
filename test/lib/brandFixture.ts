@@ -1,0 +1,130 @@
+// A fixture client for the report brand checks: one shop with Search Console, rank checks, the map, a Business Profile, AI answers,
+// Analytics, links, work and a baseline, enough to draw every branded section. Every name is made up (`.invalid` domains).
+import { buildAuthorityPart } from "../../src/lib/report/authority.ts";
+import { buildRankings, type RankCheck } from "../../src/lib/report/rankings.ts";
+import { assemble, type Snapshot } from "../../src/lib/report/snapshot.ts";
+import { buildReport, type ReportInput } from "../../src/lib/report/monthly.ts";
+import { buildSinceReport } from "../../src/lib/report/since.ts";
+import { buildYearReport } from "../../src/lib/report/year.ts";
+
+export const CLIENT = { id: "c-gct", name: "Gulf Coast Tint and Detail", domain: "gulfcoasttint.invalid" };
+const at = (d: string) => Date.parse(`${d}T10:00:00Z`);
+const T = (d: string) => Date.parse(`${d}T12:00:00Z`);
+const org = (kw: string, d: string, pos: number | null): RankCheck => ({ keyword: kw, location: "Naples, FL", device: "desktop", checkedAt: at(d), items: [...(pos ? Array.from({ length: pos - 1 }, (_, i) => ({ type: "organic", rankGroup: i + 1, domain: `other${i}.example` })) : []), ...(pos ? [{ type: "organic", rankGroup: pos, domain: CLIENT.domain, url: `https://${CLIENT.domain}/x/` }] : [{ type: "organic", rankGroup: 1, domain: "other.example" }])] });
+const map = (kw: string, d: string, pos: number | null): RankCheck => ({ keyword: kw, location: "Naples, FL", device: "desktop", checkedAt: at(d), items: [...(pos ? Array.from({ length: pos - 1 }, (_, i) => ({ type: "maps", rankGroup: i + 1, title: `Rival ${i}`, cid: `r${i}` })) : []), ...(pos ? [{ type: "maps", rankGroup: pos, title: CLIENT.name, cid: "c-you" }] : [{ type: "maps", rankGroup: 1, title: "Rival", cid: "r" }])] });
+const ID = { domain: CLIENT.domain, cids: ["c-you"], names: [CLIENT.name] };
+
+const totals = (clicks: number, impressions: number, position: number) => ({ clicks, impressions, ctr: clicks / impressions, position });
+
+/** The October 2026 monthly report's input: everything on, one decline (a page that lost clicks, a search that slipped off page 1). */
+export function monthlyInput(o: Partial<ReportInput> = {}): ReportInput {
+  const rankings = buildRankings(
+    [org("ceramic coating naples", "2026-10-02", 14), org("ceramic coating naples", "2026-10-28", 3), org("window tint naples", "2026-10-02", 9), org("window tint naples", "2026-10-28", 12), org("ppf naples", "2026-10-02", null), org("ppf naples", "2026-10-28", 8), org("car detailing naples", "2026-10-27", 6)],
+    [map("ceramic coating naples", "2026-10-02", 5), map("ceramic coating naples", "2026-10-28", 2), map("window tint naples", "2026-10-02", 3), map("window tint naples", "2026-10-28", 1)],
+    ID,
+    "2026-10",
+  )!;
+  const authority = buildAuthorityPart(
+    {
+      domain: CLIENT.domain,
+      competitors: ["rival-one.example", "rival-two.example"],
+      rows: [
+        { domain: CLIENT.domain, source: "ahrefs", month: "2025-10", dr: 14, orgTraffic: 180 },
+        { domain: CLIENT.domain, source: "ahrefs", month: "2026-10", dr: 21, orgTraffic: 410 },
+        { domain: "rival-one.example", source: "ahrefs", month: "2025-10", dr: 44, orgTraffic: 1900 },
+        { domain: "rival-one.example", source: "ahrefs", month: "2026-10", dr: 46, orgTraffic: 2100 },
+        { domain: "rival-two.example", source: "ahrefs", month: "2025-10", dr: 30, orgTraffic: 700 },
+        { domain: "rival-two.example", source: "ahrefs", month: "2026-10", dr: 31, orgTraffic: null },
+      ] as never,
+      reads: [{ domain: CLIENT.domain, at: Date.parse("2026-10-12T10:00:00Z"), status: "ok" }],
+      switch: { source: "ahrefs" },
+    },
+    "2026-10",
+  );
+  const ga = (visits: number, leads: number) => ({ source: "Google Analytics", day: "2026-10-01", period: { start: "2026-10-01", end: "2026-10-31" }, timeZone: "America/New_York", leadEvents: ["generate_lead"], google: { visits, stayed: 0.58, leads, leadRate: leads / visits }, all: { visits: visits * 2, stayed: 0.5, leads, leadRate: leads / (visits * 2) }, topPages: [{ page: `${CLIENT.domain}/ceramic-coating/`, visits: 120, leads: 9 }, { page: `${CLIENT.domain}/window-tint/`, visits: 90, leads: 6 }] });
+  const row = (name: string, isYou: boolean, rating: number, reviews: number) => ({ name, isYou, rating, reviews, photos: 40, categories: ["Car detailer"], primaryCategory: "Auto detailing service" });
+  const scan = (id: string, keyword: string, day: string, share: number, previousId?: string) => ({ id, keyword, size: 7, spacingMiles: 1, startedAt: T(day), finishedAt: T(day), status: "done", metrics: { points: 49, avgRank: 4.2, avgTotalRank: 9.1, shareTop3: share, foundAt: 88 }, ...(previousId ? { previousId } : {}) });
+  return {
+    client: CLIENT,
+    month: "2026-10",
+    today: "2026-11-05",
+    startedOn: "2026-03-02",
+    gsc: {
+      period: { start: "2026-10-01", end: "2026-10-31" },
+      prevPeriod: { start: "2026-09-01", end: "2026-09-30" },
+      totals: totals(412, 9800, 14.2),
+      prevTotals: totals(405, 7600, 15.8),
+      yoyTotals: null,
+      pagesNow: [{ page: `https://${CLIENT.domain}/ceramic-coating/`, clicks: 210, impressions: 3100, position: 8 }, { page: `https://${CLIENT.domain}/ppf/`, clicks: 70, impressions: 1500, position: 12 }, { page: `https://${CLIENT.domain}/window-tint/`, clicks: 60, impressions: 2100, position: 15 }],
+      pagesPrev: [{ page: `https://${CLIENT.domain}/ceramic-coating/`, clicks: 120, impressions: 2100, position: 11 }, { page: `https://${CLIENT.domain}/ppf/`, clicks: 20, impressions: 400, position: 19 }, { page: `https://${CLIENT.domain}/window-tint/`, clicks: 150, impressions: 2400, position: 9 }],
+      queriesNow: [{ query: "ceramic coating naples", clicks: 90, impressions: 1800, position: 3.4 }, { query: "gulf coast tint and detail", clicks: 80, impressions: 300, position: 1.1, branded: true }, { query: "ppf naples fl", clicks: 33, impressions: 900, position: 8.2 }],
+      queriesPrev: [{ query: "ceramic coating naples", clicks: 40, impressions: 1100, position: 12 }, { query: "gulf coast tint and detail", clicks: 70, impressions: 280, position: 1.2, branded: true }],
+    },
+    work: [
+      { id: "w1", kind: "redirect", title: "internal", status: "done", doneOn: "2026-10-05", clientLine: "Combined your old Estero page into your Naples page and redirected it, so Google sees one strong page instead of two.", doneBy: "evidence", proof: { source: "redirect", at: "2026-10-05", after: "/estero/ → /naples/" } },
+      { id: "w2", kind: "title-meta", title: "internal 2", status: "done", doneOn: "2026-10-06", subjectKind: "page", subjectValue: `https://${CLIENT.domain}/ceramic-coating/` },
+      { id: "w3", kind: "schema", title: "internal 3", status: "done", doneOn: "2026-10-09", subjectKind: "page", subjectValue: `https://${CLIENT.domain}/` },
+      { id: "w4", kind: "link-purchase", title: "internal 4", status: "done", doneOn: "2026-10-12", clientLine: "Got a link to your ceramic coating page from naplesnews.example.", doneBy: "evidence", proof: { source: "placement", at: "2026-10-12" } },
+      { id: "w5", kind: "gmb-photos", title: "internal 5", status: "done", doneOn: "2026-10-14", clientLine: "Added 19 photos to your Google Business Profile.", doneBy: "evidence", proof: { source: "gbp-change", at: "2026-10-14", before: "12", after: "31" } },
+      { id: "w6", kind: "gmb-post", title: "next 1", status: "planned", plannedFor: "2026-11", clientLine: "Post about winter ceramic coating offers on your Google Business Profile." },
+      { id: "w7", kind: "internal-links", title: "next 2", status: "planned", plannedFor: "2026-11", subjectKind: "page", subjectValue: `https://${CLIENT.domain}/window-tint/` },
+    ],
+    workNotes: { w2: { verdict: "improved", note: "Up after the work (28 days; the rest of the site moved +2% in the same days)." } },
+    links: [{ id: "l1", projectId: CLIENT.id, month: "2026-10", status: "verified", vendorDomain: "naplesnews.example", targetPage: `https://${CLIENT.domain}/ceramic-coating/`, anchorText: "ceramic coating in Naples", price: 120, fees: 0, currency: "USD", liveUrl: "https://naplesnews.example/a", liveAt: "2026-10-12" }, { id: "l2", projectId: CLIENT.id, month: "2026-10", status: "live", vendorDomain: "swfldirectory.example", targetPage: `https://${CLIENT.domain}/`, anchorText: "Gulf Coast Tint and Detail", price: 60, fees: 0, currency: "USD", liveAt: "2026-10-20" }] as never,
+    prReleases: [],
+    syndication: [],
+    issues: [{ status: "open", severity: "high", firstSeen: "2026-09-20" }, { status: "open", severity: "low", firstSeen: "2026-09-21" }],
+    rankings,
+    authority,
+    analytics: { month: ga(540, 31) as never, previous: ga(470, 22) as never },
+    local: { grid: [scan("a1", "ceramic coating naples", "2026-10-02", 20), scan("a2", "ceramic coating naples", "2026-10-26", 41, "a1")] as never, gbp: { asOf: T("2026-10-27"), hasPaid: false, rows: [row(CLIENT.name, true, 4.8, 132), row("Rival One", false, 4.9, 410), row("Rival Two", false, 4.5, 90)] as never } },
+    ai: {
+      month: "2026-10",
+      cycleAt: T("2026-10-20"),
+      runs: 24,
+      platforms: [
+        { platform: "chatgpt", label: "ChatGPT", apiAnswer: false, named: { hits: 6, of: 12 }, cited: { hits: 3, of: 12 }, avgRank: 2.4, changePoints: 8 },
+        { platform: "perplexity", label: "Perplexity", apiAnswer: true, named: { hits: 2, of: 12 }, cited: { hits: 1, of: 12 }, avgRank: null, changePoints: null },
+      ],
+      lost: [{ prompt: "Who does ceramic coating in Naples?", platform: "ChatGPT", before: { hits: 2, of: 3 }, now: { hits: 0, of: 3 } }],
+      gained: [],
+      topSources: [{ domain: "yelp.com", citations: 9 }],
+      sentiment: null,
+      notes: ["Claude and Perplexity answers come from the providers' APIs: they may differ from what the apps show a person.", "AI answers change from one run to the next, so each number says how many answers it is made of."],
+    } as never,
+    market: [{ keyword: "ceramic coating near me", day: "2026-10-12", text: "Google now shows more directories for \"ceramic coating near me\"." }],
+    ...o,
+  };
+}
+export const monthlyReport = (o: Partial<ReportInput> = {}) => buildReport(monthlyInput(o));
+
+// --- start against now ------------------------------------------------------------------------------------------------------------
+const cells = (rows: (number | null)[][]) => rows;
+function snap(kind: "start" | "month" | "now", when: string, o: { clicks: number; impressions: number; kw: number | null; kw2: number | null; reviews: number; grid: number; ai: [number, number]; domains: number; work: number }): Snapshot {
+  const spec = kind === "month" ? ({ kind, month: when } as const) : ({ kind, day: when } as const);
+  const day = kind === "month" ? `${when}-15` : when;
+  return assemble(
+    spec,
+    CLIENT,
+    {
+      search: { source: "Google Search Console", day, period: { start: day, end: day }, clicks: o.clicks, impressions: o.impressions, ctr: o.clicks / o.impressions, position: 14 },
+      rankings: { source: "Google rank checks from the shop's area", day, tracked: 2, googleRead: 2, googlePage1: [o.kw, o.kw2].filter((p) => p != null && p <= 10).length, googleTop3: [o.kw, o.kw2].filter((p) => p != null && p <= 3).length, mapRead: 0, mapTop3: 0, keywords: [{ keyword: "ceramic coating naples", location: null, google: { pos: o.kw, day }, map: { pos: o.kw && o.kw < 8 ? 2 : 6, day } }, { keyword: "window tint naples", location: null, google: { pos: o.kw2, day }, map: { pos: null, day: null } }] },
+      mapGrid: { source: "Google Maps scan from a grid of spots around the shop", day, scans: [{ scanId: `g-${when}`, keyword: "ceramic coating naples", day, size: 5, spacingMiles: 1, points: 25, shareTop3: o.grid, foundAt: 100, avgRank: 5, cells: cells(Array.from({ length: 5 }, (_, r) => Array.from({ length: 5 }, (_, c) => (((r + c) * 7 + (o.grid > 20 ? 0 : 9)) % 13) + 1 > 14 - o.grid / 8 ? ((r + c) % 9) + 4 : ((r * c) % 3) + 1))) }] },
+      ai: { source: "AI answers (ChatGPT, Gemini, Google's AI) to the questions customers ask", day, roundId: 1, runs: o.ai[1], named: { hits: o.ai[0], of: o.ai[1] }, platforms: [{ platform: "chatgpt", label: "ChatGPT", apiAnswer: false, named: { hits: o.ai[0], of: o.ai[1] }, cited: { hits: 0, of: o.ai[1] }, avgRank: null }] as never, answers: [{ promptId: "p1", platform: "chatgpt", label: "ChatGPT", prompt: "Who is the best for ceramic coating in Naples?", named: o.ai[0] > 2, excerpt: o.ai[0] > 2 ? "Gulf Coast Tint and Detail is a well reviewed shop in Naples." : "Rival One and Rival Two are the usual picks." }] as never },
+      gbp: { source: "Google Maps listing", day, name: CLIENT.name, rating: 4.8, reviews: o.reviews },
+      links: { source: "our link records", day, referringDomains: o.domains, undated: 0, planLive: 1, planVerified: 1 },
+      work: { source: "Our work records", day, doneToDate: o.work },
+      issues: { source: "Our issue records and their history", day, totals: { found: 9, fixed: kind === "start" ? 0 : 6, open: kind === "start" ? 9 : 3, openHighOrCritical: 1, setAside: 0 }, byCategory: [{ category: "technical", label: "Technical", found: 6, fixed: 4 }, { category: "content", label: "Content", found: 3, fixed: 2 }] as never },
+    },
+    1,
+  );
+}
+export const baseline = () => snap("start", "2026-03-02", { clicks: 280, impressions: 6000, kw: 14, kw2: 8, reviews: 50, grid: 4, ai: [1, 8], domains: 100, work: 2 });
+export const nowSnap = () => snap("now", "2026-11-05", { clicks: 520, impressions: 11200, kw: 3, kw2: 12, reviews: 132, grid: 41, ai: [6, 12], domains: 131, work: 31 });
+export function sinceReport() {
+  return buildSinceReport({ client: CLIENT, startedOn: "2026-03-02", baselineId: 1, baseline: baseline(), now: nowSnap(), work: monthlyInput().work.map((w) => ({ ...w, status: w.status })) as never });
+}
+export function yearReport(months = 12) {
+  const ms = Array.from({ length: months }, (_, i) => snap("month", `2026-${String(i + 1).padStart(2, "0")}`, { clicks: 300 + i * 40, impressions: 6500 + i * 400, kw: Math.max(3, 14 - i), kw2: 8 + (i > 8 ? 4 : 0), reviews: 50 + i * 7, grid: 4 + i * 3, ai: [1 + Math.floor(i / 2), 12], domains: 100 + i * 3, work: 2 + i * 2 }));
+  return buildYearReport({ client: CLIENT, startedOn: "2026-03-02", baseline: baseline(), summaries: ms });
+}

@@ -9,7 +9,10 @@
 // Pure. The agency's name is never in it unless the caller passes `preparedBy`; "disavow" never is.
 // ---------------------------------------------------------------------------
 
-import { esc, REPORT_CSS, monthLabel } from "./monthly.ts";
+import { esc, monthLabel } from "./monthly.ts";
+import { COVER_EYEBROW, renderBrandDoc, type BrandSection } from "./brand/skin.ts";
+import { bullet, honestBlock, indexedBars } from "./brand/parts.ts";
+import { TO_CONFIRM, plainText as P } from "./brand/plain.ts";
 import { matchedRanks, sameScanGrid, type Snapshot } from "./snapshot.ts";
 
 const fmt = (n: number) => n.toLocaleString("en-US");
@@ -119,7 +122,7 @@ export function biggestWins(first: Snapshot | null, newest: Snapshot | null, bes
     if (b - a >= 10) wins.push({ score: 120 + (b - a), w: { text: `AI answers name the business in ${newest.ai.named.hits} of ${newest.ai.named.of} answers, up from ${first.ai.named.hits} of ${first.ai.named.of}.`, source: `AI answers, ${first.ai.day} and ${newest.ai.day}` } });
   }
   if (first.gbp?.reviews != null && newest.gbp?.reviews != null && newest.gbp.reviews - first.gbp.reviews >= 5) wins.push({ score: 110 + (newest.gbp.reviews - first.gbp.reviews), w: { text: `${newest.gbp.reviews - first.gbp.reviews} new Google reviews (${first.gbp.reviews} to ${newest.gbp.reviews}).`, source: `Google Maps listing, ${first.gbp.day} and ${newest.gbp.day}` } });
-  if (first.links?.referringDomains != null && newest.links?.referringDomains != null && newest.links.referringDomains - first.links.referringDomains >= 5) wins.push({ score: 100 + (newest.links.referringDomains - first.links.referringDomains), w: { text: `${newest.links.referringDomains - first.links.referringDomains} more websites link to the site (${first.links.referringDomains} to ${newest.links.referringDomains}).`, source: "Backlink imports, by first-seen date" } });
+  if (first.links?.referringDomains != null && newest.links?.referringDomains != null && newest.links.referringDomains - first.links.referringDomains >= 5) wins.push({ score: 100 + (newest.links.referringDomains - first.links.referringDomains), w: { text: `${newest.links.referringDomains - first.links.referringDomains} more websites link to the site (${first.links.referringDomains} to ${newest.links.referringDomains}).`, source: "Our link records, by first-seen date" } });
   return wins.sort((a, b) => b.score - a.score).slice(0, 6).map((x) => x.w);
 }
 
@@ -217,7 +220,7 @@ export function sparkline(values: readonly (number | null)[], opts: { startValue
   const pad = 6;
   const real = values.filter((v): v is number => v != null);
   const all = [...real, ...(opts.startValue != null ? [opts.startValue] : [])];
-  if (!real.length) return `<div class="sub">No stored figures yet.</div>`;
+  if (!real.length) return `<div class="sub tc">${TO_CONFIRM}</div>`;
   const lo = Math.min(0, ...all);
   const hi = Math.max(...all, lo + 1);
   const x = (i: number) => (values.length === 1 ? W / 2 : pad + (i * (W - 2 * pad)) / (values.length - 1));
@@ -233,35 +236,66 @@ export function sparkline(values: readonly (number | null)[], opts: { startValue
   if (cur.length) segs.push(cur.join(" "));
   const dots = values.map((v, i) => (v == null ? "" : `<circle cx="${r1(x(i))}" cy="${r1(y(v))}" r="2.6" fill="var(--accent)"/>`)).join("");
   const base = opts.startValue != null ? `<line x1="${pad}" x2="${W - pad}" y1="${r1(y(opts.startValue))}" y2="${r1(y(opts.startValue))}" stroke="var(--mute)" stroke-dasharray="4 3" stroke-width="1"/>` : "";
-  return `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" role="img" aria-label="Trend, ${real.length} months" preserveAspectRatio="none">${base}${segs.map((s) => `<polyline points="${s}" fill="none" stroke="var(--accent)" stroke-width="1.8"/>`).join("")}${dots}</svg>`;
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" role="img" aria-label="Trend, ${real.length} months" >${base}${segs.map((s) => `<polyline points="${s}" fill="none" stroke="var(--accent)" stroke-width="1.8"/>`).join("")}${dots}</svg>`;
 }
 
-const YEAR_CSS = `.trends{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}.trend{border:1px solid var(--line);border-radius:10px;padding:10px 12px;break-inside:avoid}.trend .kl{margin-bottom:2px}.trend .sub{margin:2px 0 0}
-.plan{border:1px dashed var(--line);border-radius:10px;padding:10px 14px}.plan .rule{border-bottom:1px solid var(--line);height:26px}`;
-
 export function renderYearHtml(r: YearReport): string {
-  const sections: string[] = [];
-  sections.push(`<div class="short"><p class="eyebrow">Year in review in short</p>${r.headline.length ? `<ul class="headline">${r.headline.map((h) => `<li>${esc(h)}</li>`).join("")}</ul>` : `<p>There are not yet enough stored months to say anything.</p>`}</div>`);
-  if (!r.complete) sections.push(`<p class="sub"><strong>${r.monthsCovered} of 12 months covered.</strong> This review will be complete after 12 months of stored summaries; until then it shows what is there.</p>`);
+  const sec: BrandSection[] = [];
+  const add = (group: string, html: string) => void (html && sec.push({ group, html }));
+  const table = (head: string, rows: string) => `<div class="table-wrap"><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
   const start = r.baseline;
   const chart = (label: string, f: (t: TrendRow) => number | null, suffix = "") => {
     const vals = r.series.map(f);
     const last = [...vals].reverse().find((v) => v != null);
     return `<div class="trend"><div class="kl">${esc(label)}</div>${sparkline(vals, { startValue: start ? f(start) : null })}<div class="sub">${start && f(start) != null ? `Start ${esc(String(f(start)))}${esc(suffix)} · ` : ""}${last != null ? `latest ${esc(String(last))}${esc(suffix)}` : ""}</div></div>`;
   };
+
+  // --- where you rank now: month by month ---
   if (r.series.length) {
-    sections.push(`<section><h2>Month by month</h2><p class="src" style="color:var(--mute);font-size:12px">Each point is a monthly summary written once at the end of its month. The dashed line is the starting point (${start ? esc(longDay(r.startedOn)) : "not written"}).</p><div class="trends">${chart("Clicks from Google a day", (t) => t.clicksPerDay)}${chart("Keywords on page 1", (t) => t.page1)}${chart("Keywords in Google's top 3", (t) => t.top3)}${chart("Map: share of spots in the top 3", (t) => t.mapTop3Share, "%")}${chart("AI answers naming the business", (t) => t.aiNamedPct, "%")}${chart("Google reviews", (t) => t.reviews)}${chart("Websites linking to the site", (t) => t.referringDomains)}${chart("Work finished to date", (t) => t.workDone)}${r.series.some((t) => t.issuesFound) ? chart("Site issues still open", (t) => t.issuesOpen ?? null) + chart("Site issues fixed to date", (t) => t.issuesFixed ?? null) : ""}</div>
-<div class="table-wrap"><table><thead><tr><th>Month</th><th class="n">Clicks a day</th><th class="n">Page 1</th><th class="n">Top 3</th><th class="n">Map top 3</th><th class="n">AI named</th><th class="n">Reviews</th><th class="n">Rating</th></tr></thead><tbody>${[...(start ? [start] : []), ...r.series].map((t) => `<tr><td>${esc(t.label)}</td><td class="n">${t.clicksPerDay ?? "—"}</td><td class="n">${t.page1 == null ? "—" : `${t.page1}${t.tracked ? ` of ${t.tracked}` : ""}`}</td><td class="n">${t.top3 ?? "—"}</td><td class="n">${t.mapTop3Share == null ? "—" : `${t.mapTop3Share}%`}</td><td class="n">${t.aiNamedPct == null ? "—" : `${t.aiNamedPct}%`}</td><td class="n">${t.reviews == null ? "—" : fmt(t.reviews)}</td><td class="n">${t.rating ?? "—"}</td></tr>`).join("")}</tbody></table></div></section>`);
+    const rowsAll = [...(start ? [start] : []), ...r.series];
+    // A column nothing was stored for in any month is left out (that part was never switched on), not filled with TO CONFIRM.
+    const allCols: { head: string; get: (t: TrendRow) => string | null }[] = [
+      { head: "Clicks a day", get: (t) => (t.clicksPerDay == null ? null : String(t.clicksPerDay)) },
+      { head: "On page 1", get: (t) => (t.page1 == null ? null : `${t.page1}${t.tracked ? ` of ${t.tracked}` : ""}`) },
+      { head: "In the top 3", get: (t) => (t.top3 == null ? null : String(t.top3)) },
+      { head: "Map top 3", get: (t) => (t.mapTop3Share == null ? null : `${t.mapTop3Share}%`) },
+      { head: "AI named", get: (t) => (t.aiNamedPct == null ? null : `${t.aiNamedPct}%`) },
+      { head: "Reviews", get: (t) => (t.reviews == null ? null : fmt(t.reviews)) },
+      { head: "Rating", get: (t) => (t.rating == null ? null : String(t.rating)) },
+    ];
+    const cols = allCols.filter((c) => rowsAll.some((t) => c.get(t) != null));
+    add("rank", `<section><h2>Month by month</h2><p class="src">Each point is a monthly summary written once at the end of its month. The dashed line is the starting point (${start ? esc(longDay(r.startedOn)) : TO_CONFIRM}).</p><div class="trends">${chart("Clicks from Google a day", (t) => t.clicksPerDay)}${chart("Searches on page 1", (t) => t.page1)}${chart("Searches in Google's top 3", (t) => t.top3)}${chart("Map: share of spots in the top 3", (t) => t.mapTop3Share, "%")}${chart("AI answers naming the business", (t) => t.aiNamedPct, "%")}${chart("Google reviews", (t) => t.reviews)}${chart("Websites linking to the site", (t) => t.referringDomains)}${chart("Work finished to date", (t) => t.workDone)}${r.series.some((t) => t.issuesFound) ? chart("Site issues still open", (t) => t.issuesOpen ?? null) + chart("Site issues fixed to date", (t) => t.issuesFixed ?? null) : ""}</div>
+${table(`<th>Month</th>${cols.map((c) => `<th class="n">${esc(c.head)}</th>`).join("")}`, rowsAll.map((t) => `<tr><td>${esc(t.label)}</td>${cols.map((c) => { const v = c.get(t); return v == null ? `<td class="n tc">${TO_CONFIRM}</td>` : `<td class="n">${esc(v)}</td>`; }).join("")}</tr>`).join(""))}</section>`);
   }
-  if (r.issuesByCategory?.length) sections.push(`<section><h2>Site issues, found and fixed</h2><p class="sub">Every problem found on the website since we started, by kind, as of the newest month. Source: the issue register and its history.</p><div class="table-wrap"><table><thead><tr><th>Kind of problem</th><th class="n">Found</th><th class="n">Fixed</th></tr></thead><tbody>${r.issuesByCategory.map((c) => `<tr><td>${esc(c.label)}</td><td class="n">${c.found}</td><td class="n">${c.fixed}</td></tr>`).join("")}</tbody></table></div></section>`);
-  if (r.wins.length) sections.push(`<section><h2>The biggest wins</h2><ul class="work">${r.wins.map((w) => `<li><strong>${esc(w.text)}</strong><div class="sub">Source: ${esc(w.source)}</div></li>`).join("")}</ul></section>`);
+  if (r.wins.length) add("rank", `<section><h2>The biggest wins</h2><ul class="work">${r.wins.map((w) => `<li><strong>${esc(P(w.text))}</strong><div class="sub">Source: ${esc(P(w.source))}</div></li>`).join("")}</ul></section>`);
+
+  // --- the honest part: a year is read as a year, not month against month ---
+  const notes = [...r.notes, `Figures come from the frozen monthly summaries (Google's search data, our ranking checks, Google Maps scans, AI answers and our work records), where this site has them. A number we do not have says ${TO_CONFIRM}.`];
+  const last = r.series[r.series.length - 1];
+  const down: string[] = [];
+  if (start && last && start.clicksPerDay != null && last.clicksPerDay != null && last.clicksPerDay < start.clicksPerDay) down.push(`Clicks from Google a day are lower than at the start (${start.clicksPerDay} then, ${last.clicksPerDay} in ${last.label}).`);
+  if (start && last && start.page1 != null && last.page1 != null && last.page1 < start.page1) down.push(`Fewer searches are on page 1 of Google than at the start (${start.page1} then, ${last.page1} now).`);
+  if (start && last && start.reviews != null && last.reviews != null && last.reviews < start.reviews) down.push(`There are fewer Google reviews than at the start (${start.reviews} then, ${last.reviews} now).`);
+  const rows = start && last ? ([["Clicks a day", start.clicksPerDay, last.clicksPerDay], ["Searches on page 1", start.page1, last.page1], ["Reviews", start.reviews, last.reviews]] as const).filter(([, a, b]) => a != null && b != null && (a as number) > 0).map(([label, a, b]) => ({ label, before: 100, now: Math.round(((b as number) / (a as number)) * 100) })) : [];
+  add("honest", honestBlock({ band: r.series.length ? (down[0] ?? "Nothing we can compare with the starting point went backwards.") : null, chart: rows.length >= 2 ? indexedBars(rows, "The starting point set to 100", ["At the start", "Latest"]) : "", bandIsDecline: down.length > 0, pairs: down.slice(1).map((what) => ({ what })), notes }));
+
+  // --- what was done, on the site ---
+  if (r.issuesByCategory?.length) add("onpage", `<section><h2>Site issues, found and fixed</h2><p class="sub">Every problem found on the website since we started, by kind, as of the newest month. Source: our issue records.</p>${table('<th>Kind of problem</th><th class="n">Found</th><th class="n">Fixed</th>', r.issuesByCategory.map((c) => `<tr><td>${esc(P(c.label))}</td><td class="n">${c.found}</td><td class="n">${c.fixed}</td></tr>`).join(""))}</section>`);
+
+  // --- what happens next ---
   if (r.patterns?.length) {
-    sections.push(`<section><h2>What has worked best</h2><p class="sub">Patterns across the businesses RankLens watches: how often each kind of change was followed by a gain beyond the site's own trend. Patterns, not proof: other things change at the same time.</p><div class="table-wrap"><table><thead><tr><th>Kind of change</th><th class="n">Measured</th><th class="n">Followed by a gain</th><th>Typical gain</th></tr></thead><tbody>${r.patterns.map((p) => `<tr><td>${esc(p.label)}</td><td class="n">${p.measured}</td><td class="n">${p.gains} of ${p.measured}</td><td>${esc(p.typical ?? "—")}</td></tr>`).join("")}</tbody></table></div></section>`);
+    add("next", `<section><h2>What has worked best</h2><p class="sub">Patterns across the businesses we work for: how often each kind of change was followed by a gain beyond the site's own trend. Patterns, not proof: other things change at the same time.</p>${table('<th>Kind of change</th><th class="n">Measured</th><th class="n">Followed by a gain</th><th>Typical gain</th>', r.patterns.map((p) => `<tr><td>${esc(P(p.label))}</td><td class="n">${p.measured}</td><td class="n">${p.gains} of ${p.measured}</td>${p.typical ? `<td>${esc(P(p.typical))}</td>` : `<td class="tc">${TO_CONFIRM}</td>`}</tr>`).join(""))}</section>`);
   }
-  sections.push(`<section><h2>Next year's plan</h2><p class="sub">Room to write it with the client.</p><div class="plan">${[1, 2, 3, 4, 5, 6].map(() => '<div class="rule"></div>').join("")}</div></section>`);
-  if (r.notes.length) sections.push(`<section class="notes"><h2>About these numbers</h2><ul>${r.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul></section>`);
-  const title = `${r.client.name} — year in review`;
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><style>
-${REPORT_CSS}${YEAR_CSS}
-</style></head><body><main><header><h1>${esc(r.client.name)}</h1><div class="sub">Year in review — work began ${esc(longDay(r.startedOn))}${r.through ? ` · through ${esc(monthLabel(r.through))}` : ""}${r.client.domain ? ` · ${esc(r.client.domain)}` : ""}${r.preparedBy ? ` · prepared by ${esc(r.preparedBy)}` : ""}</div></header>${sections.join("")}<footer>${esc(r.client.name)} · year in review. Figures come from the frozen monthly summaries (Google Search Console, the ranking checks, Google Maps scans, AI answers and the work records), where this site has them.</footer></main></body></html>`;
+  add("next", `<section><h2>Next year's plan</h2><p class="sub">Room to write it with you.</p><div class="plan">${[1, 2, 3, 4, 5, 6].map(() => '<div class="rule"></div>').join("")}</div></section>`);
+
+  const heads = r.headline;
+  const subBits = [`Work began ${esc(longDay(r.startedOn))}${r.through ? `, through ${esc(monthLabel(r.through))}` : ""}`, r.client.domain ? esc(r.client.domain) : "", `${r.monthsCovered} of 12 months covered`, r.preparedBy ? `prepared by ${esc(r.preparedBy)}` : ""].filter(Boolean);
+  return renderBrandDoc({
+    title: `${r.client.name}, year in review`,
+    year: Number((r.through ?? r.startedOn).slice(0, 4)),
+    cover: { eyebrow: COVER_EYEBROW, lines: [r.client.name, "Year in review"], red: "SEO Report", sub: subBits.join(" &nbsp;&middot;&nbsp; ") },
+    short: { title: "The year in a few lines", bullets: heads.map(bullet), empty: "There are not yet enough stored months to say anything.", stats: "" },
+    sections: sec,
+    closing: { eyebrow: `Shop Positioner &nbsp;&middot;&nbsp; ${esc(r.client.name)}`, line1: r.complete ? "A year of work." : "The work so far.", line2: "Here is what it added up to.", note: "Questions on anything in this report go to your Shop Positioner contact and get answered there." },
+  });
 }

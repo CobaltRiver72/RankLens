@@ -236,9 +236,9 @@ async function make(extra = {}, fakeOpts = {}) {
 {
   const r = buildReport({ client: { id: "c", name: "The Shop", domain: "shop.example" }, month: "2026-10", today: "2026-11-05", gsc: null, work: [], links: [], prReleases: [], syndication: [], issues: [], ai: { runs: 6, platforms: [{ platform: "chatgpt", label: "ChatGPT", apiAnswer: false, named: { hits: 1, of: 3 }, cited: { hits: 0, of: 3 }, avgRank: 2, changePoints: null }], lost: [], gained: [], topSources: [{ domain: "yelp.com", citations: 4 }], sentiment: null, notes: [] } });
   const html = renderReportHtml(r);
-  assert.match(html, /<h3>Sites the AIs cite most<\/h3>/);
+  assert.match(html, /<h3>Sites the AI tools lean on most<\/h3>/);
   assert.doesNotMatch(html, /isn't yet/, "no claim that the business is missing from those sites");
-  assert.match(html, /RankLens can't tell that from the answers alone/);
+  assert.match(html, /Worth checking whether the business is listed on them/);
   assert.match(html, /yelp\.com \(4\)/);
   ok("#8: the report calls them 'Sites the AIs cite most' and does not say the client isn't on them");
 }

@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { openMarketStore } from "../server/marketStore.mjs";
 import { gridPoints } from "../src/lib/grid/geometry.ts";
+import { withoutBrandFurniture } from "../src/lib/report/brand/skin.ts";
 import { startThrowawayServer } from "./lib/throwawayServer.mjs";
 
 const log = (...a) => console.log(...a);
@@ -159,7 +160,7 @@ async function main() {
   assert.deepEqual(rep.report.local.shots, [], "a picture that can't be fetched is left out of the page");
   assert.match(rep.html, /Visibility on the map/);
   assert.match(rep.html, /Google Business Profile/);
-  assert.doesNotMatch(rep.html, /shop[\s._-]*positioner/i);
+  assert.doesNotMatch(withoutBrandFurniture(rep.html), /shop[\s._-]*positioner/i);
   log("  ok: client_report — the map grid and the Business Profile sections from the server's data; an unfetchable picture left out");
 
   // The routes refuse before spending when the file store is missing.

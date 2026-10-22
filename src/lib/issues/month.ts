@@ -14,6 +14,8 @@ import { CATEGORY_LABEL, OPEN_ISSUE_STATUSES, SEVERITY_RANK, type Issue, type Is
 import { dayOfMs, fixedDay, setAsideDay, statusOn, type IssueEvent } from "./history.ts";
 import { VERDICT_TEXT, type WorkLike, type WorkVerdict } from "../work/results.ts";
 import { pageLabel, safeLine } from "../report/evidence.ts";
+import { esc, kpi } from "../report/brand/parts.ts";
+import { plainText } from "../report/brand/plain.ts";
 
 const OPEN = OPEN_ISSUE_STATUSES as readonly string[];
 const isDay = (d: unknown): d is string => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d);
@@ -213,19 +215,16 @@ export const AFTER_CAP = 10;
 
 // --- the section as HTML --------------------------------------------------------------------------------------------------------------------
 
-const esc = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] as string);
-
 /** The "Site issues this month" section of the client report. Empty when there is nothing to say. */
 export function renderIssuesMonthHtml(m: IssuesMonth | null | undefined, monthLabel: string): string {
   if (!m) return "";
-  const kpi = (label: string, value: string, sub = "") => `<div class="kpi"><div class="kl">${esc(label)}</div><div class="kv">${esc(value)}</div>${sub ? `<div class="kc">${esc(sub)}</div>` : ""}</div>`;
   const sev = (["critical", "high", "medium", "low"] as const).filter((s) => m.found.bySeverity[s]).map((s) => `${m.found.bySeverity[s]} ${s}`).join(", ");
   const parts: string[] = [];
-  parts.push(`<div class="kpis">${kpi("Found", String(m.found.total), sev)}${kpi("Fixed", String(m.fixed.total))}${kpi("Open at month end", String(m.stillOpen.total), m.stillOpen.openHighOrCritical ? `${m.stillOpen.openHighOrCritical} high priority` : "")}${m.setAside ? kpi("Set aside", String(m.setAside)) : ""}</div>`);
-  if (m.fixed.items.length) parts.push(`<h3>Fixed</h3><ul class="work">${m.fixed.items.map((x) => `<li><span class="d">${esc(x.fixedOn)}</span> <strong>${esc(x.line)}</strong> <span class="tag">${esc(x.checked ?? "marked fixed")}</span></li>`).join("")}</ul>`);
-  if (m.stillOpen.items.length) parts.push(`<h3>Still open, high priority</h3><ul class="work">${m.stillOpen.items.map((x) => `<li><strong>${esc(x.line)}</strong> <span class="sub">found ${esc(x.foundOn)}</span></li>`).join("")}</ul>`);
+  parts.push(`<div class="kpis">${kpi("Found", String(m.found.total), sev)}${kpi("Fixed", String(m.fixed.total))}${kpi("Still open at month end", String(m.stillOpen.total), m.stillOpen.openHighOrCritical ? `${m.stillOpen.openHighOrCritical} high priority` : "")}${m.setAside ? kpi("Set aside", String(m.setAside)) : ""}</div>`);
+  if (m.fixed.items.length) parts.push(`<h3>Fixed</h3><ul class="work">${m.fixed.items.map((x) => `<li><span class="d">${esc(x.fixedOn)}</span> <strong>${esc(plainText(x.line))}</strong> <span class="tag">${esc(x.checked ?? "marked fixed")}</span></li>`).join("")}</ul>`);
+  if (m.stillOpen.items.length) parts.push(`<h3>Still open, high priority</h3><ul class="work">${m.stillOpen.items.map((x) => `<li><strong>${esc(plainText(x.line))}</strong> <span class="sub">found ${esc(x.foundOn)}</span></li>`).join("")}</ul>`);
   if (m.after.length) {
-    parts.push(`<h3>What Google did after earlier fixes</h3><p class="sub">Fixes made about 4, 8 and 13 weeks ago, read against Search Console. Indicative: other things change at the same time.</p><div class="table-wrap"><table><thead><tr><th>Fix</th><th>Done</th><th class="n">Read after</th><th>What the numbers say</th></tr></thead><tbody>${m.after.map((a) => `<tr><td>${esc(a.line)}</td><td class="d">${esc(a.fixedOn)}</td><td class="n">${a.after} days</td><td><strong>${esc(a.verdictText)}</strong><div class="sub">${esc(a.note)}</div></td></tr>`).join("")}</tbody></table></div>`);
+    parts.push(`<h3>What Google did after earlier fixes</h3><p class="sub">Fixes made about 4, 8 and 13 weeks ago, read against Google's numbers. Indicative: other things change at the same time.</p><div class="table-wrap"><table><thead><tr><th>Fix</th><th>Done</th><th class="n">Read after</th><th>What the numbers say</th></tr></thead><tbody>${m.after.map((a) => `<tr><td>${esc(plainText(a.line))}</td><td class="was">${esc(a.fixedOn)}</td><td class="n">${a.after} days</td><td><strong>${esc(plainText(a.verdictText))}</strong><div class="sub">${esc(plainText(a.note))}</div></td></tr>`).join("")}</tbody></table></div>`);
   }
   return `<section><h2>Site issues this month</h2><p class="sub">Problems found on the website and what was done about them in ${esc(monthLabel)}. Open issues are as at ${esc(m.asOf)}.</p>${parts.join("")}</section>`;
 }

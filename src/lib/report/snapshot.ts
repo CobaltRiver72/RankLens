@@ -337,7 +337,7 @@ export function issuesPart(issues: readonly Issue[], events: readonly IssueEvent
   const byCategory = ISSUE_CATEGORIES.map((c) => ({ category: c, label: CATEGORY_LABEL[c], found: seen.filter((i) => i.category === c).length, fixed: seen.filter((i) => i.category === c && fixedBy(i)).length })).filter((x) => x.found);
   const m = spec.kind === "month" ? buildIssuesMonth({ issues: seen, events, month: spec.month }) : null;
   return {
-    source: "RankLens issue register and its history",
+    source: "Our issue records and their history",
     day: asOf,
     totals: {
       found: seen.length,
@@ -424,5 +424,5 @@ export function linksPart(
 
 export function workPart(work: readonly { status: string; doneOn?: string; kind: string; title: string }[], asOf: string): SnapWork {
   const done = work.filter((w) => w.status === "done" && w.doneOn && w.doneOn <= asOf && w.kind !== "disavow" && !/disavow/i.test(w.title));
-  return { source: "RankLens Work Plan", day: asOf, doneToDate: done.length };
+  return { source: "Our work records", day: asOf, doneToDate: done.length };
 }

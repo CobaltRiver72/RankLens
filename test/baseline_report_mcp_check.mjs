@@ -46,7 +46,7 @@ try {
   assert.match(built.note, /DRAFT/);
   const rep = await call("client_since_report", { project: "c1", includeHtml: true });
   assert.equal(rep.stored, true);
-  assert.match(rep.html, /Since we started in short/);
+  assert.match(rep.html, /Where you started and where you are now/);
   ok("the Since we started report: dry run, draft, read back; always a draft");
 
   await srv.app("POST", "/api/reports/summaries/run");
