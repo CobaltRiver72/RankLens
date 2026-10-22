@@ -7,6 +7,7 @@ import { db, type GamePlanItem, type GamePlanPriority, type GamePlanStatus } fro
 import { updateGamePlanItem, removeGamePlanItem, PRIORITIES, STATUSES } from "@/lib/gameplan";
 import { downloadCsv } from "@/lib/export";
 import { useAppState } from "@/store/appState";
+import { placeFor } from "@/lib/backlinks/nav";
 import { useCitationActions, useSourceGap, useSourceLibrary } from "@/lib/useSources";
 import { useDraft } from "@/lib/useData";
 import { buildSourcePlan, planStatusOf, type SourcePlanItem } from "@/lib/backlinks/planItems";
@@ -318,9 +319,9 @@ export function GamePlan() {
         <EmptyState
           icon={ListChecks}
           title="Your game plan is empty"
-          description="Open a keyword or page and click “Add to Game Plan”, or add sources to your plan in Backlinks → Sources. Both land here."
+          description="Open a keyword or page and click “Add to Game Plan”, or add sources to your plan in Backlinks → Work → Citations. Both land here."
           action={
-            <Button onClick={() => setView("backlinks") && setScreenTab("sources")}>Open Backlinks → Sources</Button>
+            <Button onClick={() => setView("backlinks") && setScreenTab(placeFor("work", "citations"))}>Open Backlinks → Citations</Button>
           }
         />
       ) : (

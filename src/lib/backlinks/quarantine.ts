@@ -76,7 +76,7 @@ export function isQuarantined(input: QuarantineInput): boolean {
 export const REASON_LABEL: Record<Exclude<QuarantineReason, null>, string> = {
   override: "You marked this domain as spam",
   verdict: "You judged this domain toxic",
-  ahrefs: "Ahrefs flagged a link from this domain as spam",
+  ahrefs: "The API (Ahrefs or DataForSEO) flagged a link from this domain as spam",
 };
 
 /**

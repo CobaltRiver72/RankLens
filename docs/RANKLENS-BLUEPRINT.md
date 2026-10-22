@@ -1481,7 +1481,7 @@ URLs are hidden from every Search Console number in the app.
 
 *Page detail drawer*
 - The same numbers, trend chart, Tags and Note as the keyword drawer.
-- **Backlinks to this page, Open →**: jumps to Backlinks → Links to a page.
+- **Backlinks to this page, Open →**: jumps to Backlinks → Your links → Pages.
 - **Keywords this page ranks for**, with **Open full list →** (opens the full page-keywords screen).
 - **All keywords for this page (GSC API)**: two date boxes, **Fetch all keywords** (no row cap), and an **Export to CSV**
   button once rows arrive.
@@ -1512,7 +1512,7 @@ URLs are hidden from every Search Console number in the app.
 - Tags on a page (add or remove).
 - The free-text note on a page.
 
-**Related pages.** Search Console keywords, Backlinks (Links to a page), Game Plan, Schema.
+**Related pages.** Search Console keywords, Backlinks (Your links → Pages), Game Plan, Schema.
 
 ## Cannibalisation (`cannibal`)
 
@@ -1547,7 +1547,7 @@ green), Split off, Target (Leads / Not leading).
 filtered to that pair, with a **Show all** button to clear it.
 
 *Keyword sheet (click a keyword)*
-- Each competing page with its share, position and clicks, a link to open it, and **Backlinks** (jumps to Links to a page).
+- Each competing page with its share, position and clicks, a link to open it, and **Backlinks** (jumps to Backlinks → Your links → Pages).
 - Whether the target page leads, and how many times the top page changed day to day.
 - **Record as an issue**: adds a Duplication issue with the evidence (or shows "Recorded in Issues (status)").
 - **Keyword detail**: opens the keyword drawer.
@@ -1726,14 +1726,27 @@ follow-up work.
 
 **On the page.**
 
+*How the page is laid out* (regrouped 2026-10-22, docs/BACKLINKS-PLAN.md step 4)
+- Under the title a **switch: Your links / Competitors / Work**, then that group's tabs. Where you are is in the address
+  (`&group=yours|competitors|work&tab=…`, plus `&show=` on Links and `&competitor=` on the Competitors tabs), so any tab opens in a new
+  tab. **Every old `tab=` address redirects** (`src/lib/backlinks/nav.ts`): overview, anchors, spam keep their names; all → Links
+  (Show: Links), domains → Links (Show: Sites), page → Pages, redirects and broken → Fix, sources → Citations (Work), queue → Action
+  queue (Work), compare → Competitors.
+- **Your links:** Overview · Links · Anchors · Pages · Fix · Spam. **Competitors:** the group in `src/views/backlinks/competitors/`
+  (until its own tabs land it shows today's Compare). **Work:** Action queue · Citations · Imports.
+- **Show spam (N)**: one checkbox, the same words on every list of your links (Links, Anchors, Pages) and on Compare. Off by default,
+  one setting for all of them. Off leaves spam out and counts it; on keeps those rows in, each with a red **Spam** chip and the reason on
+  hover (you marked it, you judged it toxic, or the API flagged a link). There is no "Hide spam" or "Include spam" any more.
+
 *Header buttons*
-- **Verify settings** (shield icon): the local companion's URL and token with **Test connection**, the index-check provider
-  (None, DataForSEO with Standard ~$0.003 or Live ~$0.01 a query, or Serper), the Ahrefs key with **Check plan usage**, and the
-  LinkDetective token. Keys managed on the server show as such.
-- **Rebuild**: re-matches the imported rows into domains and links. No API, no cost.
+- **Settings**: the local companion's URL and token with **Test connection**, the index-check service (None, DataForSEO with Standard
+  ~$0.003 or Live ~$0.01 a query, or Serper) and its speed, **Check plan usage** (Ahrefs), and the LinkDetective token. **The
+  DataForSEO and Ahrefs keys are not here: a note points to Imports → Keys and tokens → API connections** (with a button that opens
+  it). Keys managed on the server show as such.
 - **Report**: **Download CSV** (one row per link) or **Printable summary** (opens a page to print for the client).
 - **Import backlinks**: opens the import dialog.
-- Empty state: **Import backlinks** and **Load sample backlinks**.
+- **Rebuild** (re-matches the imported rows into domains and links; no API, no cost) moved to Work → Imports.
+- Empty state (Your links): **Import backlinks** and **Load sample backlinks**.
 
 *Import backlinks dialog*
 - Drop or pick files. Each report is detected (Ahrefs Backlinks / Referring domains, Semrush Backlinks / Referring domains,
@@ -1743,25 +1756,33 @@ follow-up work.
 - **Paste links**: a list of URLs Search Console counted but didn't export, or brand-new links, with **Points at** (one of the
   client's pages, optional).
 
-*Overview tab*
+*Your links → Overview*
 - Notes when there is no GSC export, or only domain-level reports.
 - Tiles: referring domains per tool, **In 2+ tools**, **GSC coverage**; spam domains left out of the counts.
 - **Tool overlap** (which tools found which domains), **Classification breakdown** (Confirmed, GSC only, Not in GSC export,
   Indexed · not in GSC export, Linking page not indexed), **Changes since previous import** (links and domains added or
-  removed).
-- **Imports** list with **Delete…** per import (asks; deletes that import's rows for real).
+  removed). The Imports list moved to Work → Imports.
 
-*All Links tab*
-- **Verify bar** for crawler-only links: **Collect paid results (free)** (fetches DataForSEO results already paid for) and
-  **Verify indexation**, which shows the page count and cost, then **Run check**. A checkbox re-checks pages already verified
-  (paid again; results are kept 30 days). (paid: ~$0.003 a page standard or ~$0.01 live on DataForSEO, ~$0.001 Serper, asks
-  first)
+*Your links → Links* (one table, three ways to show it: today's Domains and All links, merged)
+- **Show: Sites / Pages / Links** (in the address as `&show=`; opens on Sites). **Sites** = one row per linking site (the old Domains tab);
+  **Pages** = one row per linking page (the old All links "One per page"); **Links** = every link, one row per linking page → your page
+  (the old "Every link"). "One per domain" is Sites. The same **Views**, **filters**, **Columns**, **Export**, search and detail sheet as
+  before, and each Show keeps the saved filters and columns its old tab had.
+- **Show spam (N)** (see above) and **Enrich** sit in the toolbar. **Enrich** is one menu that replaces the two long bars; each item
+  says its price first and acts on the sites or links on screen (so filtering first can only make a purchase smaller):
+  - **Free · Check domain rating**: fills in Domain Rating (Ahrefs' free endpoint) and updates matching Marketplace vendors.
+  - **10 Ahrefs units a site · Check traffic**: works out the price first (choose Only never checked / Also skip imported figures /
+    Check every site again), then **Check traffic**; **Stop** while it runs. (paid: Ahrefs units, asks first)
+  - **About $0.0030 a page · Verify indexing**: the crawler-only followed links (found by an API tool, not in Search Console): checks
+    the companion, shows the page count and cost, then **Verify indexation**. A checkbox re-checks pages already verified (paid again;
+    results are kept 30 days). (paid: ~$0.003 a page standard or ~$0.01 live on DataForSEO, ~$0.001 Serper, asks first)
+  - **Free · Collect paid index results**: fetches DataForSEO results already paid for.
 - **Views** (Confirmed, Editable (fixable), Ahrefs only, Semrush only, Mangools only, DataForSEO only, GSC only, Not in GSC
   export, Dofollow, Nofollow/UGC, Lost) and **filters** on DR, traffic, UR, AS, Trust/Citation Flow, rel, type, anchor,
   classification, found by, indexation, your verdict, link status, spam, pages and dates.
-- **Every link / One per page / One per domain** grouping. Search, Columns, **Export**.
-- Each row: a **Review** verdict button (Alive, Unclaimed listing, Link removed, Page 404, Site dead, Toxic) and a **Queue for
-  indexing** star.
+- Each link row: a **Review** verdict button (Alive, Unclaimed listing, Link removed, Page 404, Site dead, Toxic) and a **Queue for
+  indexing** star. Each site row: verdict, **Source** (add to the Source Library), **Work Plan**, and **Mark as spam** / **Not spam**
+  (applies to every client).
 - When filters match nothing, it offers **Remove "<filter>"** or **Clear all filters**.
 
 *Link detail sheet (click a link)*
@@ -1771,20 +1792,20 @@ follow-up work.
 - Source, target, presence per tool, verification, why it got its classification, attributes, metrics, timeline, all exported
   columns.
 
-*Domains tab and Spam tab*
-- The same table split in two: clean domains, and domains set aside as spam.
-- **Check DR (free)**: fills in Domain Rating for the listed domains and updates matching Marketplace vendors.
-- **Check traffic (paid)**: estimate first, with **Only never checked / Also skip imported figures / Force re-check all**,
-  then **Run check**; **Stop** while it runs. (paid: Ahrefs units, 10 a site, asks first)
-- Per row: **Spam** toggle (move to Spam, restore, or undo a "not spam" mark; applies to every client), verdict button, **Source**
-  (add the domain to the Source Library), and a **Work Plan** button (add work about this domain).
-- Domain detail sheet: the same buttons, **Add links** (paste URLs from this site), its links with a verdict each, and **Live
-  Ahrefs data** with Domain Rating **Check (free)** and Organic traffic **Check (10 units)** or **Reuse (0 units)** when fresh.
+*Your links → Spam*
+- **Spam sites**: the Sites table, spam only: why each is spam (you marked it, your toxic verdict, flagged by the API) and **Not spam**
+  (puts the site back for every client).
+- **Spam pointed at made-up pages** (moved from Compare): sites sending links to pages the client doesn't have, with **Mark all N as spam**
+  (asks; applies to every client) and **Show them**.
+- **Disavow file** (moved from the Action queue): **Export disavow.txt**: only links marked for disavow review, never the client's own
+  domains; it warns that this can hurt rankings and asks before it downloads.
+- Domain detail sheet (click a site anywhere): the same buttons, **Add links** (paste URLs from this site), its links with a verdict each,
+  and **Live Ahrefs data** with Domain Rating **Check (free)** and Organic traffic **Check (10 units)** or **Reuse (0 units)** when fresh.
 
-*Anchors tab*
-- **By anchor / By target page** switch, **Include spam** checkbox.
+*Your links → Anchors*
+- **By anchor / By target page** switch, **Show spam (N)**.
 - **Anchor profile** bar (branded, naked URL, exact, partial, generic, empty, other); click a type to filter.
-- Tables with Export. Opening an anchor shows each link using it with the sentence around it, and **Open in All Links**.
+- Tables with Export. Opening an anchor shows each link using it with the sentence around it, and **Open in Links** (Show: Links).
 
 *Competitors group* (docs/BACKLINKS-PLAN.md §2.B; `src/views/backlinks/competitors/`; it replaces the old Compare tab's pull form and Link gap)
 - A switch under the title (**Your links** / **Competitors**) and, inside Competitors, five tabs: **Overview**, **Links**, **Link gap**, **Spam**,
@@ -1828,21 +1849,21 @@ follow-up work.
   file), read-only. **Counted** marks the ones the totals use; an older import of the same competitor, tool and report is **Older** history.
 - Links in: **Competitors → a competitor → See their backlinks** opens that competitor's Links; a keyword's **Backlink gap** and **What it
   takes** have **Open in Backlinks** (one chosen competitor → its Links; several → the Link gap for all competitors).
-- The old **Compare** tab keeps only the totals table and the injected-spam warning until the regroup (step 4) removes it.
+- The old **Compare** tab is gone: its totals are the Overview, its made-up-page spam is under Your links → Spam, its pull form and Link gap are here.
 
-*Links to a page tab*
+*Your links → Pages* (was "Links to a page")
 - Paste a URL or path and **Show links** (or pick from **Most-linked pages**). Shows referring domains, links, dofollow domains,
   new in 90 days, lost, what Google counts, other spellings counted as this page, a redirect warning with **Open that page**,
   the anchor mix, the links (by link or **By domain**), and links planned or bought for it.
 
-*Redirects tab*
+*Your links → Fix: Redirects section*
 - **Trace N new (free)** and **Re-trace all**: follows where each link target ends up.
 - Two numbers: links that stop counting if a redirect is removed, and links already wasted (dead end or loop).
 - Issue chips (Dead, Loop, Unreachable, Cross-domain, Redirect chain, Sent to homepage, Temporary redirect, http → https hop,
   www hop) and **Export**.
 - **Links by property** (when the client has several domains) and **Trace other URLs** (paste URLs, **Trace these**).
 
-*Broken links tab* (docs/COMPETITOR-RESEARCH.md)
+*Your links → Fix: Broken links section* (docs/COMPETITOR-RESEARCH.md; Fix shows Broken links, then Redirects)
 - **Find broken links** (paid, price first): pick **Ahrefs** or **DataForSEO**; the price shows beside the button (units or dollars), then
   **Yes, find broken links**. It reads up to 200 links from other sites to pages of this client that now answer 404 or 410, strongest
   sites first, and stores them with the date. RankLens deletes and redirects nothing.
@@ -1854,7 +1875,7 @@ follow-up work.
 - **Add to queue** (per row) and **Add all N to Action queue** put the links in the **Action queue** as reclaim items (once each: a
   link already queued stays as it is; the row then says "In the queue"). A note says how many were added, with **Open the Action queue**.
 
-*Sources tab*
+*Work → Citations* (was Sources)
 - Coverage line (N of M sources present, missing, must-have missing).
 - **Client industries** chips (add or remove; universal sources always apply).
 - Filters: All / Present / Missing / **In my plan**, All / GMB / Website, category, search.
@@ -1864,7 +1885,7 @@ follow-up work.
   dialog: **Load starter library**, **Add source**, edit, archive, **Delete for all clients**, and suggestions seen across
   clients). Empty state: **Load starter library**.
 
-*Action Queue tab*
+*Work → Action queue*
 - Status chips (All, To do, Submitted, Indexed, Gave up, Dismissed) and **Export**.
 - Each queued link: what it was when queued and what it is now ("now Confirmed!"), "Detected in GSC, mark Indexed?", a status
   dropdown, an **Index / Disavow** toggle, a note, and a remove button.
@@ -1872,18 +1893,22 @@ follow-up work.
   place of the Index / Disavow toggle (it can't be turned into a force-index or a disavow item), and a note saying what to redirect where.
   **Mark for disavow** skips them. Status works as for any item: To do, Submitted (the redirect is made), Indexed, Gave up.
 - Select rows for a bulk status, **Mark for disavow** or **Remove**.
-- **Export disavow.txt**: only links marked for disavow review, never the client's own domains; it warns that this can hurt
-  rankings and asks before **Download disavow.txt**.
+- A note when links are marked for disavow review, with **Open Spam**: **Export disavow.txt** moved to Your links → Spam.
+
+*Work → Imports*
+- **Your link imports**: every file and API pull stored for this client, with **Delete…** per import (asks; deletes that import's rows
+  for real; "not in use" marks one a newer import replaced). **Rebuild** and **Import backlinks** (the one dialog above: files or an API,
+  this client or a competitor) are the buttons. Keys: Imports → Keys and tokens → API connections.
 
 *Hard rules in the code*: spam marks are global (every client and competitor). A competitor's links never enter the client's
 own tables. "Not in the GSC export" is never written as "Google ignores it".
 
 **How to use it.**
 1. Export Backlinks from Ahrefs and Semrush, and Links from Search Console; click **Import backlinks** and drop them all in.
-2. Read **Overview**, then move obvious junk to **Spam** on the Domains tab.
-3. In **All Links**, filter to links Google doesn't seem to count and **Queue for indexing** the good ones.
-4. Work the **Action Queue**: set each link to Submitted, then Indexed.
-5. Use **Sources** to queue missing citations, and **Competitors → Link gap** to **Plan a link** from sites that link to rivals.
+2. Read **Your links → Overview**, then mark obvious junk as spam in **Links** (Show: Sites) and review it in **Spam**.
+3. In **Links** (Show: Links), filter to links Google doesn't seem to count and **Queue for indexing** the good ones.
+4. Work **Work → Action queue**: set each link to Submitted, then Indexed.
+5. Use **Work → Citations** to queue missing citations, and **Competitors → Link gap** to **Plan a link** from sites that link to rivals.
 
 **For Claude (MCP).**
 
@@ -1916,15 +1941,15 @@ own tables. "Not in the GSC export" is never written as "Google ignores it".
 **Not in the MCP yet.**
 - Importing the client's own backlink exports, **Paste links**, and **Add links** on a domain (the MCP imports competitors'
   files only).
-- **Delete…** an import, **Rebuild**, **Load sample backlinks**.
+- **Delete…** an import, **Rebuild** (Work → Imports), **Load sample backlinks**.
 - **Report** (CSV and printable summary).
-- **Verify indexation**, **Collect paid results**, and **Verify this link** (paid index checks of the client's own links).
-- **Check DR (free)** that saves the numbers (the MCP's `check_domain_dr` reads only), **Check traffic (paid)**, and the
+- **Verify indexing** and **Collect paid index results** (Links → Enrich), and **Verify this link** (paid index checks of the client's own links).
+- **Check domain rating (free)** that saves the numbers (the MCP's `check_domain_dr` reads only), **Check traffic (paid)** (Links → Enrich), and the
   per-domain **Live Ahrefs data** checks.
 - Source Library upkeep: **Load starter library**, **Add source**, **Add many**, edit, archive, delete, and **Source** (add a
   domain to the library).
 - **Remove** from the Action Queue (the MCP can only dismiss), **Mark for disavow** and **Export disavow.txt**.
-- **Verify settings** (companion, providers, keys, Ahrefs usage).
+- **Settings** (companion, index-check service, Ahrefs usage).
 
 **Related pages.** Link Plan, Link Marketplace, SERP Tracker (competitors), Imports, Work Plan.
 
@@ -2027,7 +2052,7 @@ no kit.
 - The **Send to LinkMap** switch (the user's own switch, in the app).
 - **Use LinkMap's edit** / **Not now** on LinkMap's edited article (the MCP can read revisions only).
 
-**Related pages.** Backlinks (Competitors, Links to a page), Link Marketplace, Link spend, Work Plan, Monthly PR.
+**Related pages.** Backlinks (Competitors, Your links → Pages), Link Marketplace, Link spend, Work Plan, Monthly PR.
 
 ## Monthly PR (`pr`)
 
@@ -2102,11 +2127,11 @@ that matters, independent sources, sits beside the total number of placements.
 ## Game Plan (`gameplan`)
 
 **What it's for.** A short to-do list of the keywords and pages you want to push for one client, plus the citations you queued
-from Backlinks → Sources. Set a target, track the status, export it.
+from Backlinks → Work → Citations. Set a target, track the status, export it.
 
 **Where the data comes from.**
 - Game Plan items: added from a keyword or page's detail drawer ("Add to Game Plan"), or by Claude. Stored in the vault. Free.
-- Link building rows: the citations you queued in Backlinks → Sources (the Source Library checked against the client's
+- Link building rows: the citations you queued in Backlinks → Work → Citations (the Source Library checked against the client's
   backlinks). Free.
 - Nothing on this page spends money.
 
@@ -2117,7 +2142,7 @@ from Backlinks → Sources. Set a target, track the status, export it.
     notes). Not the link-building rows.
 - Progress card: counts of **to do / doing / done** and **% complete**, counting the keyword/page items and the link-building
   rows together.
-- Link building section ("N sources from Backlinks → Sources"; only shows when something is queued)
+- Link building section ("N sources from Backlinks → Work → Citations"; only shows when something is queued)
   - Each row: category, a **Present ✓** badge when a backlink tool already sees a link from that site (evidence, not a status),
     and the source name as a link to where to go.
   - **To do / Submitted / Live** sets the citation's status. This is the same record the Sources checklist and the Work Plan show.
@@ -2134,10 +2159,10 @@ from Backlinks → Sources. Set a target, track the status, export it.
   - **Remove** takes it off the Game Plan (archived, not deleted).
   - **Priority** (high / medium / low), **Target position**, **Target page**, **Notes**: edited in place, saved when you leave
     the box.
-- Empty state: tells you to add from a keyword or page ("Add to Game Plan") or from Backlinks → Sources.
+- Empty state: tells you to add from a keyword or page ("Add to Game Plan") or from Backlinks → Work → Citations.
 
 **How to use it.**
-1. Open a keyword or page anywhere in the app and click **Add to Game Plan**; queue citations in Backlinks → Sources.
+1. Open a keyword or page anywhere in the app and click **Add to Game Plan**; queue citations in Backlinks → Work → Citations.
 2. Open Game Plan and set each item's priority, target position and target page.
 3. Write what you plan to do in **Notes** (title rewrite, internal links, content gap).
 4. Move items through **todo → doing → done**; move citations through **To do → Submitted → Live**.
@@ -2161,7 +2186,7 @@ from Backlinks → Sources. Set a target, track the status, export it.
 - **Export CSV** of the keyword and page items (Claude can read them with `game_plan`, but cannot produce the file).
 - **Export for VA** link-building CSV (Claude can read the rows with `citation_plan`).
 
-**Related pages.** Work Plan (same link-building rows), Backlinks → Sources (where citations are queued), the keyword/page
+**Related pages.** Work Plan (same link-building rows), Backlinks → Work → Citations (where citations are queued), the keyword/page
 detail drawer (where items are added).
 
 ## Work Plan (`workplan`)
@@ -2276,7 +2301,7 @@ line it up against what the rankings did next.
 - None found.
 
 **Related pages.** Game Plan, Timeline (work marked done shows as a dot), Link Plan (planned links make work items), Campaigns
-(playbooks), Issues, Backlinks → Sources, Work · all clients.
+(playbooks), Issues, Backlinks → Work → Citations, Work · all clients.
 
 ## Timeline (`timeline`)
 

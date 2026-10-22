@@ -28,6 +28,7 @@ import { COL_W, TABLE_MEDIA } from "@/lib/ui/sizes";
 import { fmtDate } from "@/lib/ui/format";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { fmtInt } from "@/lib/utils";
+import { ShowSpamToggle, useShowSpam } from "../spamView";
 import { LinkSheet, SiteSheet, spamWords } from "./LinkSheets";
 import { readAll, useLinkList, type ListView } from "./useLinkList";
 import { ALL, CompetitorPicker, CompetitorToolChips, YourPageCell, linkKey, linksWord, matchOf, planLink, planTitle, said, theirPage, toggleSpam, useClientPages, type PageMatcher, type Said } from "./shared";
@@ -91,7 +92,8 @@ export function LinksTab({ projectId, mode, competitor, onCompetitor, competitor
   const wide = useMediaQuery(TABLE_MEDIA);
   const matcher = useClientPages(projectId);
   const [view, setView] = React.useState<ListView>(gap ? "sites" : "links");
-  const [showSpam, setShowSpam] = React.useState(false);
+  // One switch for every Backlinks list (filters.backlinksShowSpam), off by default.
+  const [showSpam, setShowSpam] = useShowSpam();
   const [tool, setTool] = React.useState<"" | BacklinkTool>("");
   const [followed, setFollowed] = React.useState<"" | "yes" | "no">("");
   const [lost, setLost] = React.useState<"" | "yes" | "no">("");
@@ -671,9 +673,7 @@ export function LinksTab({ projectId, mode, competitor, onCompetitor, competitor
             label="Show"
           />
         </Field>
-        <span className="pb-1.5" title="Spam is left out unless you ask: the API flagged it, a template network, SEO-sales anchors, a throwaway or checker name, or your mark.">
-          <CheckRow checked={showSpam} onChange={setShowSpam} label={`Show spam (${fmtInt(list.spamInList)})`} />
-        </span>
+        <ShowSpamToggle checked={showSpam} onChange={setShowSpam} count={list.spamInList} what={view === "sites" ? "linking sites" : "links"} className="shrink-0 whitespace-nowrap pb-1.5" />
         {gap && view === "sites" && competitor === ALL && (
           <Field label="Linking to at least">
             <Select size="sm" value={atLeast} onChange={(e) => setAtLeast(Number(e.target.value))}>

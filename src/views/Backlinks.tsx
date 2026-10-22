@@ -1,18 +1,35 @@
 // ---------------------------------------------------------------------------
-// Backlinks module shell — tabbed reconciliation workspace.
+// Backlinks module shell: three groups under a segmented switch (docs/BACKLINKS-PLAN.md §2).
 //
-// Tabs: Overview / All links / Domains / Spam / Anchors / Links to a page /
-// Redirects / Sources / Action queue. Every link from Search Console, Ahrefs,
-// Semrush, Mangools and DataForSEO, nothing hidden. See docs/Backlinks-Reconciliation-Plan.md §9.
+//   Your links   Overview · Links (Show: Sites / Pages / Links) · Anchors · Pages · Fix · Spam
+//   Competitors  the group in src/views/backlinks/competitors/ (until it lands: today's Compare)
+//   Work         Action queue · Citations · Imports
+//
+// Every link from Search Console, Ahrefs, Semrush, Mangools and DataForSEO, nothing hidden. Where you are (group, tab and Links' Show) is
+// in the address ("&group=yours&tab=links&show=sites"); every pre-regroup address ("&tab=domains") redirects (src/lib/backlinks/nav.ts).
+// See docs/Backlinks-Reconciliation-Plan.md §9.
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
-import { Link2, Upload, ShieldCheck, FileText, RefreshCw, Loader2 } from "lucide-react";
-import { useAppState, useScreenTab } from "@/store/appState";
+import { Link2, Upload, FileText, Loader2, Settings as SettingsIcon } from "lucide-react";
+import { useAppState } from "@/store/appState";
 import { useBacklinkImports } from "@/lib/useBacklinks";
 import { latestToolDays } from "@/lib/backlinks/toolDates";
 import { loadSampleBacklinks } from "@/lib/backlinks/sampleData";
 import { recomputeBacklinks } from "@/lib/backlinks/importer";
+import {
+  BACKLINK_GROUPS,
+  WORK_TABS,
+  YOUR_TABS,
+  decodePlace,
+  encodePlace,
+  placeOfStored,
+  showOf,
+  withParam,
+  type BacklinkGroup,
+  type BacklinkPlace,
+  type LinksShow,
+} from "@/lib/backlinks/nav";
 import { FillView } from "@/components/ViewContainer";
 import { PageHeader } from "@/components/PageHeader";
 import { EmptyState } from "@/components/EmptyState";
@@ -20,74 +37,64 @@ import { Button } from "@/components/ui/button";
 import { Note } from "@/components/ui/note";
 import { Segmented } from "@/components/ui/segmented";
 import { Tabs } from "@/components/ui/tabs";
-import { decodePlace, placeFor } from "@/lib/backlinks/nav";
-import { CompetitorsGroup } from "@/views/backlinks/competitors/CompetitorsGroup";
 import { ToolDaysContext } from "@/views/backlinks/badges";
 import { ImportBacklinksDialog } from "@/views/backlinks/ImportBacklinksDialog";
 import { VerifySettings } from "@/views/backlinks/VerifySettings";
 import { ReportModal } from "@/views/backlinks/ReportModal";
 import { Overview } from "@/views/backlinks/Overview";
-import { AllLinks } from "@/views/backlinks/AllLinks";
-import { Domains } from "@/views/backlinks/Domains";
+import { Links } from "@/views/backlinks/Links";
 import { Anchors } from "@/views/backlinks/Anchors";
-import { Compare } from "@/views/backlinks/Compare";
-import { Redirects } from "@/views/backlinks/Redirects";
 import { PageLinks } from "@/views/backlinks/PageLinks";
 import { Sources } from "@/views/backlinks/Sources";
 import { ActionQueue } from "@/views/backlinks/ActionQueue";
-import { BrokenLinks } from "@/views/backlinks/BrokenLinks";
+import { ImportsTab } from "@/views/backlinks/ImportsTab";
+import { SpamTab } from "@/views/backlinks/SpamTab";
+import { FixTab } from "@/views/backlinks/FixTab";
+import { CompetitorsGroup } from "@/views/backlinks/competitors/CompetitorsGroup";
 
-type BacklinkTab = "overview" | "all" | "domains" | "spam" | "anchors" | "compare" | "page" | "redirects" | "sources" | "broken" | "queue";
-
-const TABS: { id: BacklinkTab; label: string }[] = [
-  { id: "overview", label: "Overview" },
-  { id: "all", label: "All links" },
-  { id: "domains", label: "Domains" },
-  // Immediately after Domains: it is the other half of the same list, and the
-  // pairing is the point — what you are looking at, and what has been set aside.
-  { id: "spam", label: "Spam" },
-  // What the links say: the anchor profile, every anchor, and each page's mix.
-  { id: "anchors", label: "Anchors" },
-  // This client against its competitors (their links from the market store) and the link gap.
-  { id: "compare", label: "Compare" },
-  // One page's links: paste a URL, see everything that reaches it.
-  { id: "page", label: "Links to a page" },
-  { id: "redirects", label: "Redirects" },
-  { id: "sources", label: "Sources" },
-  // Links to pages that now answer 404 or 410, and the live page to redirect each one to (a paid read).
-  { id: "broken", label: "Broken links" },
-  { id: "queue", label: "Action queue" },
-];
-
-// MINIMAL GROUP SWITCH (step 3, 2026-10-22): the real one (Your links / Competitors / Work) is step 4's. Until it lands, the page shows its
-// flat tabs ("Your links") or the Competitors group; the screen's tab string is a place (src/lib/backlinks/nav.ts) for the Competitors group.
-// A place from an address written by src/lib/navHistory.ts for an old tab ("yours/links?show=sites") is read back as its flat tab.
-const FLAT_OF_PLACE: Record<string, BacklinkTab> = {
-  "yours/overview": "overview",
-  "yours/links": "all",
-  "yours/spam": "spam",
-  "yours/anchors": "anchors",
-  "yours/pages": "page",
-  "yours/fix": "redirects",
-  "work/citations": "sources",
-  "work/queue": "queue",
+/** The tabs of each group (Competitors': owned by its own folder). */
+const GROUP_TABS: Record<"yours" | "work", readonly { id: string; label: string }[]> = {
+  yours: YOUR_TABS,
+  work: WORK_TABS,
 };
-function flatTabOf(raw: string | null): BacklinkTab {
-  if (TABS.some((t) => t.id === raw)) return raw as BacklinkTab;
-  const place = decodePlace(raw);
-  if (!place) return "overview";
-  if (place.group === "yours" && place.tab === "links") return place.params.show === "links" || place.params.show === "pages" ? "all" : "domains";
-  return FLAT_OF_PLACE[`${place.group}/${place.tab}`] ?? "overview";
-}
+/** The Competitors group draws its own tabs (overview, links, gap, spam, imports); the shell only keeps its place. */
+const COMPETITORS_FIRST = "overview";
+const firstTab = (g: BacklinkGroup) => (g === "competitors" ? COMPETITORS_FIRST : GROUP_TABS[g][0].id);
+const DEFAULT_PLACE = encodePlace({ group: "yours", tab: "overview" });
 
 export function Backlinks() {
-  const { projectId, filters, setFilter } = useAppState();
-  const saved = (filters.backlinks as { tab?: BacklinkTab } | undefined) ?? {};
-  const [rawTab, setRawTab] = useScreenTab<string>(saved.tab ?? "overview");
-  const place = decodePlace(rawTab);
-  const inCompetitors = place?.group === "competitors";
-  const tab = flatTabOf(rawTab);
-  const setTab = (next: BacklinkTab) => setRawTab(next);
+  const { projectId, filters, screenTab, setScreenTab } = useAppState();
+
+  // Where we are. A place is "<group>/<tab>?show=…" (nav.ts); an old tab name saved before the regroup is read as the place it moved to.
+  // A group with a tab it does not have opens the group's first tab.
+  const place: BacklinkPlace = React.useMemo(() => {
+    const p = placeOfStored(screenTab) ?? decodePlace(DEFAULT_PLACE)!;
+    if (p.group === "competitors") return p;
+    return GROUP_TABS[p.group].some((t) => t.id === p.tab) ? p : { ...p, tab: GROUP_TABS[p.group][0].id, params: {} };
+  }, [screenTab]);
+  const placeString = encodePlace(place);
+  // Open on Your links → Overview the first time (a quiet fill of the screen's own step, as every screen with tabs does).
+  React.useEffect(() => {
+    if (placeString !== screenTab) setScreenTab(placeString, { quiet: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [placeString, screenTab]);
+  const go = React.useCallback((to: string) => setScreenTab(to), [setScreenTab]);
+
+  // Another screen that still opens a tab by writing the "backlinks" filter (an older way): follow it, once per change.
+  const filterTab = (filters.backlinks as { tab?: string } | undefined)?.tab;
+  const seenFilterTab = React.useRef(filterTab);
+  React.useEffect(() => {
+    if (filterTab === seenFilterTab.current) return;
+    seenFilterTab.current = filterTab;
+    const p = placeOfStored(filterTab);
+    if (p) go(encodePlace(p));
+  }, [filterTab, go]);
+
+  // The last tab used in each group, so the group switch comes back to it.
+  const lastInGroup = React.useRef<Partial<Record<BacklinkGroup, string>>>({});
+  lastInGroup.current[place.group] = placeString;
+  const goGroup = (g: BacklinkGroup) => go(lastInGroup.current[g] ?? encodePlace({ group: g, tab: firstTab(g) }));
+
   const [dialogOpen, setDialogOpen] = React.useState(false);
   const [verifyOpen, setVerifyOpen] = React.useState(false);
   const [reportOpen, setReportOpen] = React.useState(false);
@@ -98,22 +105,6 @@ export function Backlinks() {
   const imports = useBacklinkImports(projectId);
   // The day each tool's data is as of: the hover on a G·A·S·M·D chip says "Found by Ahrefs on <that day>".
   const toolDays = React.useMemo(() => latestToolDays(imports), [imports]);
-
-  // The tab is kept in the screen's own tab (reload, back button) and, because other screens and tabs open a tab by writing the
-  // "backlinks" filter (Links to a page, "See the Domains tab"), in that filter too: the effect below follows it.
-  const onTabChange = (next: BacklinkTab) => {
-    setTab(next);
-    setFilter("backlinks", { tab: next });
-  };
-
-  // Child views switch tabs by writing the filter (e.g. All Links' "See the
-  // Domains tab" button). Without this sync the click silently did nothing —
-  // the filter persisted but local tab state never followed.
-  React.useEffect(() => {
-    const want = (filters.backlinks as { tab?: BacklinkTab } | undefined)?.tab;
-    if (want && want !== tab && TABS.some((t) => t.id === want)) setTab(want);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filters.backlinks]);
 
   // A failure here used to be an unhandled rejection: the spinner stopped and
   // nothing said why (the recompute error is stored, but no screen reads it).
@@ -144,6 +135,8 @@ export function Backlinks() {
     }
   }
 
+  const isYours = place.group === "yours";
+
   return (
     <FillView>
       <PageHeader
@@ -152,23 +145,8 @@ export function Backlinks() {
         actions={
           projectId && (
             <div className="flex flex-wrap items-center gap-2 sm:justify-end">
-              <Button
-                variant="outline"
-                size="icon"
-                title="Verification settings"
-                aria-label="Verification settings"
-                onClick={() => setVerifyOpen(true)}
-              >
-                <ShieldCheck />
-              </Button>
-              {/* Rebuild the derived layer from the raw rows already imported.
-                  Reconciliation runs on import, verify and manual add, so a fix
-                  to HOW rows are matched — the kind that changes what a domain
-                  groups with — could otherwise only reach a project by
-                  re-importing everything. Reads no API and costs nothing: the
-                  raw rows are the record, the entities are just a view of them. */}
-              <Button variant="outline" onClick={rebuild} disabled={rebuilding} title="Re-match imported rows into domains and links">
-                {rebuilding ? <Loader2 className="animate-spin" /> : <RefreshCw />} Rebuild
+              <Button variant="outline" onClick={() => setVerifyOpen(true)}>
+                <SettingsIcon /> Settings
               </Button>
               <Button variant="outline" onClick={() => setReportOpen(true)}>
                 <FileText /> Report
@@ -181,9 +159,11 @@ export function Backlinks() {
         }
       />
 
+      <Segmented size="default" label="Backlinks group" options={BACKLINK_GROUPS.map((g) => ({ value: g.id, label: g.label }))} value={place.group} onChange={goGroup} />
+
       {failure && <Note tone="bad">{failure}</Note>}
 
-      {imports.length === 0 ? (
+      {isYours && imports.length === 0 ? (
         <EmptyState
           icon={Link2}
           title="No backlinks yet"
@@ -201,45 +181,30 @@ export function Backlinks() {
         />
       ) : (
         <>
-          <Segmented
-            size="default"
-            label="Backlinks group"
-            options={[
-              { value: "yours", label: "Your links" },
-              { value: "competitors", label: "Competitors" },
-            ]}
-            value={inCompetitors ? "competitors" : "yours"}
-            onChange={(g) => setRawTab(g === "competitors" ? placeFor("competitors", "overview") : tab)}
-          />
-          {!inCompetitors && <Tabs label="Backlinks" tabs={TABS} value={tab} onChange={onTabChange} />}
-
-          {projectId && inCompetitors && (
-            <ToolDaysContext.Provider value={toolDays}>
-              <CompetitorsGroup
-                projectId={projectId}
-                tab={place.tab}
-                competitor={place.params.competitor ?? "all"}
-                onPlace={(n) => setRawTab(placeFor("competitors", n.tab, { competitor: n.competitor && n.competitor !== "all" ? n.competitor : undefined }))}
-              />
-            </ToolDaysContext.Provider>
+          {place.group !== "competitors" && (
+            <Tabs label={`Backlinks: ${BACKLINK_GROUPS.find((g) => g.id === place.group)?.label}`} tabs={GROUP_TABS[place.group]} value={place.tab} onChange={(tab) => go(encodePlace({ group: place.group, tab }))} />
           )}
 
-          {projectId && !inCompetitors && (
+          {projectId && (
             <ToolDaysContext.Provider value={toolDays}>
               <div className="min-w-0">
-                {tab === "overview" && <Overview projectId={projectId} />}
-                {tab === "all" && <AllLinks projectId={projectId} />}
-                {tab === "domains" && <Domains projectId={projectId} mode="clean" />}
-                {/* Same component, other half of the split — so every filter,
-                    column and paid check works here too, by construction. */}
-                {tab === "spam" && <Domains projectId={projectId} mode="spam" />}
-                {tab === "anchors" && <Anchors projectId={projectId} />}
-                {tab === "compare" && <Compare projectId={projectId} />}
-                {tab === "page" && <PageLinks projectId={projectId} />}
-                {tab === "redirects" && <Redirects />}
-                {tab === "sources" && <Sources projectId={projectId} />}
-                {tab === "broken" && <BrokenLinks projectId={projectId} />}
-                {tab === "queue" && <ActionQueue />}
+                {isYours && place.tab === "overview" && <Overview projectId={projectId} />}
+                {isYours && place.tab === "links" && <Links projectId={projectId} show={showOf(place)} onShow={(next: LinksShow) => go(withParam(place, "show", next))} />}
+                {isYours && place.tab === "anchors" && <Anchors projectId={projectId} />}
+                {isYours && place.tab === "pages" && <PageLinks projectId={projectId} />}
+                {isYours && place.tab === "fix" && <FixTab projectId={projectId} />}
+                {isYours && place.tab === "spam" && <SpamTab projectId={projectId} />}
+                {place.group === "competitors" && (
+                  <CompetitorsGroup
+                    projectId={projectId}
+                    tab={place.tab}
+                    competitor={place.params.competitor ?? "all"}
+                    onPlace={(n) => go(encodePlace({ group: "competitors", tab: n.tab, params: { competitor: n.competitor && n.competitor !== "all" ? n.competitor : undefined } }))}
+                  />
+                )}
+                {place.group === "work" && place.tab === "queue" && <ActionQueue />}
+                {place.group === "work" && place.tab === "citations" && <Sources projectId={projectId} />}
+                {place.group === "work" && place.tab === "imports" && <ImportsTab projectId={projectId} onImport={() => setDialogOpen(true)} onRebuild={rebuild} rebuilding={rebuilding} />}
               </div>
             </ToolDaysContext.Provider>
           )}

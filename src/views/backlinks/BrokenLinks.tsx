@@ -1,4 +1,4 @@
-// Backlinks → Broken links (docs/COMPETITOR-RESEARCH.md): links from other sites to pages of THIS client that now answer 404 or 410, each with the live page
+// Backlinks → Your links → Fix → Broken links (docs/COMPETITOR-RESEARCH.md): links from other sites to pages of THIS client that now answer 404 or 410, each with the live page
 // to redirect the dead URL to. The read is paid (Ahrefs or DataForSEO: the price shows beside the button, then a second click) and stored and dated. A
 // suggestion is the closest page of the site inventory by the words in the URL. "Add to Action queue" puts a row there as a "reclaim" item; RankLens
 // redirects and deletes nothing: a person makes the redirect.
@@ -24,6 +24,7 @@ import { Section } from "@/components/ui/section";
 import { TableFrame } from "@/components/ui/table-frame";
 import { SearchInput, Toolbar } from "@/components/ui/toolbar";
 import { useAppState } from "@/store/appState";
+import { placeFor } from "@/lib/backlinks/nav";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { safeHref } from "@/lib/safeHref";
 import { COL_W, TABLE_MEDIA } from "@/lib/ui/sizes";
@@ -79,7 +80,7 @@ function RedirectTo({ r }: { r: ReclaimRow }) {
 
 export function BrokenLinks({ projectId }: { projectId: string }) {
   const wide = useMediaQuery(TABLE_MEDIA);
-  const { setFilter, filters } = useAppState();
+  const { setScreenTab } = useAppState();
   const stored = useResearch(projectId, researchBroken);
   const actions = useLiveQuery(() => db.linkAction.where("projectId").equals(projectId).toArray(), [projectId]) ?? NO_ACTIONS;
   const [source, setSource] = React.useState<ResearchSource>("ahrefs");
@@ -169,7 +170,7 @@ export function BrokenLinks({ projectId }: { projectId: string }) {
           description={`From the read of ${data.read ? fmtAgoDay(data.read.at) : "—"} (${data.read ? SOURCE_LABEL[data.read.source as ResearchSource] ?? data.read.source : "—"}). ${data.pages ? `Suggestions come from your ${fmtInt(data.pages)} known pages.` : "Your site's pages are not in RankLens yet (Schema → find pages), so there are no suggestions."}`}
         >
           {note && (
-            <Note tone={note.tone} actions={note.tone === "good" ? <Button size="sm" variant="outline" onClick={() => setFilter("backlinks", { ...((filters.backlinks as object | undefined) ?? {}), tab: "queue" })}>Open the Action queue</Button> : undefined}>
+            <Note tone={note.tone} actions={note.tone === "good" ? <Button size="sm" variant="outline" onClick={() => setScreenTab(placeFor("work", "queue"))}>Open the Action queue</Button> : undefined}>
               {note.text}
             </Note>
           )}

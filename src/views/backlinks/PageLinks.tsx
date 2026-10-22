@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// Backlinks → Links to a page: paste one of the client's URLs (or pick one of
+// Backlinks → Your links → Pages: paste one of the client's URLs (or pick one of
 // its linked pages) and see every backlink that reaches it — by its exact URL,
 // by another spelling of it, or through a redirect — with who links, what the
 // anchors say, what Google counts, and the links planned or bought for it.
@@ -25,7 +25,6 @@ import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Chip, type ChipProps } from "@/components/ui/chip";
-import { CheckRow } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Note } from "@/components/ui/note";
 import { PhoneCards } from "@/components/ui/phone-cards";
@@ -41,6 +40,7 @@ import { cn, fmtInt, fmtPct } from "@/lib/utils";
 import { ClassificationBadge, DomainRatingCell, RelBadge, ToolChips } from "./badges";
 import { LiveMark, liveMetricTitle } from "./columns";
 import { useFilledDomains } from "./useFilledDomains";
+import { ShowSpamToggle, useShowSpam } from "./spamView";
 import { sentVisitorsColumn, sentVisitorsStat, useLinkVisitors, type LinkVisitors } from "@/views/ga4channels/linkVisitors";
 import { verdictMap } from "@/lib/backlinks/verdict";
 import { BUCKET_LABEL } from "@/lib/backlinks/copy";
@@ -62,11 +62,12 @@ export function PageLinks({ projectId }: { projectId: string }) {
   // Analytics: how many visits each linking site sent (to any page of the client). Absent for a client with no Analytics.
   const linkVisitors = useLinkVisitors(projectId);
   const { filters, setFilter } = useAppState();
-  const saved = (filters[FILTER_KEY] as { page?: string; view?: "domains" | "links"; includeSpam?: boolean } | undefined) ?? {};
+  const saved = (filters[FILTER_KEY] as { page?: string; view?: "domains" | "links" } | undefined) ?? {};
   const [text, setText] = React.useState(saved.page ?? "");
   const [page, setPage] = React.useState(saved.page ?? "");
   const view = saved.view ?? "domains";
-  const includeSpam = !!saved.includeSpam;
+  // Show spam (N): the one switch for every Backlinks list (off until turned on).
+  const [includeSpam, setIncludeSpam] = useShowSpam();
   const save = (patch: Partial<typeof saved>) => setFilter(FILTER_KEY, { ...saved, ...patch });
 
   // Another screen may point this tab at a page while it is open.
@@ -174,7 +175,7 @@ export function PageLinks({ projectId }: { projectId: string }) {
             <X />
           </Button>
         )}
-        <CheckRow checked={includeSpam} onChange={(v) => save({ includeSpam: v })} label="Include spam" className="shrink-0 whitespace-nowrap" />
+        <ShowSpamToggle checked={includeSpam} onChange={setIncludeSpam} count={(all ?? []).filter((l) => l.quarantined).length} what="links" />
       </form>
 
       {!page ? (

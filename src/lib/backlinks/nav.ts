@@ -141,3 +141,6 @@ export function showOf(place: BacklinkPlace): LinksShow {
 
 /** The place to open for a tab of Your links or Work, the way other screens ask for it. */
 export const placeFor = (group: BacklinkGroup, tab: string, params?: Record<string, string | undefined>) => encodePlace({ group, tab, params });
+
+/** Which table Links draws for a Show choice: the Sites list, one row per linking page, or every link. */
+export const linksTableFor = (show: LinksShow): "sites" | "page" | "none" => (show === "sites" ? "sites" : show === "pages" ? "page" : "none");

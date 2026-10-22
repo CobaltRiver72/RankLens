@@ -44,8 +44,8 @@ export function SpamToggleButton({
           e.stopPropagation();
           void setDomainFlag(domainKey, "clean");
         }}
-        title={`${reason ? REASON_LABEL[reason] : "Quarantined"}.\nRestore ${host} to Domains — applies to every client.`}
-        aria-label={`Restore ${host} to Domains`}
+        title={`${reason ? REASON_LABEL[reason] : "Quarantined"}.\nRestore ${host} to Links — applies to every client.`}
+        aria-label={`Restore ${host} to Links`}
         className="text-good"
       >
         <ShieldCheck /> Not spam
@@ -83,7 +83,7 @@ export function SpamToggleButton({
         e.stopPropagation();
         void setDomainFlag(domainKey, "spam");
       }}
-      title={`Move ${host} to the Spam tab — applies to every client.`}
+      title={`Move ${host} to Your links → Spam — applies to every client.`}
       aria-label={`Move ${host} to Spam`}
       className="text-muted-foreground hover:text-bad"
     >
