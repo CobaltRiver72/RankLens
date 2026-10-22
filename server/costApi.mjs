@@ -281,7 +281,8 @@ export function createCostApi({ store, measurer, vault, sendJson, spend = () => 
     const names = await namesOf();
     const dfs = {};
     try {
-      for (const c of (await spend()?.month(month))?.clients ?? []) dfs[c.client] = c.charged;
+      const api = spend();
+      for (const c of (api?.chargedByClient ? api.chargedByClient(month) : (await api?.month(month))?.clients) ?? []) dfs[c.client] = c.charged;
     } catch {
       /* no DataForSEO ledger: the dollars column is simply empty */
     }

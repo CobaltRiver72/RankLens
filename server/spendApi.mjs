@@ -268,5 +268,11 @@ export function createSpendApi({ ledger, vault, balance, measurer = null, sendJs
     },
   ];
 
-  return { handle, summary, month, unexplained, alerts, plans, v1Routes };
+  /** What DataForSEO charged each client in a month: one grouped read (the API usage tab needs only this, not the whole month report). */
+  function chargedByClient(m) {
+    if (!MONTH_RE.test(m ?? "")) throw bad(400, "bad-request", "month must be yyyy-mm");
+    return ledger.groups(m, "client").map((g) => ({ client: g.client, charged: g.charged }));
+  }
+
+  return { handle, summary, month, chargedByClient, unexplained, alerts, plans, v1Routes };
 }
