@@ -139,3 +139,9 @@ bars.
 2. **Your own links and the stricter spam rules:** suggest only (you confirm, recommended), or hide automatically like competitors?
 3. **Merge All links + Domains** into one Links tab with a Sites/Pages/Links switch (recommended), or keep them as two tabs?
 4. **Competitor list:** one list (chosen competitors ∪ keyword competitors, recommended), or only the chosen nine?
+
+**Decided by Kalraj, 2026-10-22:**
+1. Three groups.
+2. Your links: the stricter rules **suggest only**.
+3. Merge All links + Domains into one Links tab.
+4. **One combined competitor list.**
