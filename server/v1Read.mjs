@@ -461,6 +461,49 @@ export function createV1Read({ vault, store, sendJson, now = Date.now, gsc = () 
     sendJson(res, 200, { ...envelope(p), kind, items: pg.items, nextCursor: pg.nextCursor, ...(keyword ? {} : { note: "Without a keyword only good checks are listed; pass a keyword to see set-aside (suspect) checks flagged." }) });
   });
 
+  // --- /record (contract §19.1, 2026-10-22): the client's own facts LinkMap fills its client facts from ----------------------
+  // Only what LinkMap's facts need: address, website, the saved Business Profile categories, the cities served and the Local places, and
+  // the chosen competitors with the best name RankLens holds for each (never invented: null when none). No owner, phone or hours.
+  route(/^\/api\/v1\/clients\/([^/]+)\/record$/, async ({ res, params }) => {
+    const p = await projectOf(params[0]);
+    const b = p.business ?? {};
+    const str = (v) => (typeof v === "string" && v.trim() ? v.trim() : null);
+    const host = (d) => String(d ?? "").trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/[/?#:].*$/, "");
+    const domains = [...new Set((p.competitorDomains ?? []).map(host).filter(Boolean))];
+    // Names from what RankLens already holds, best first: the map competitors chosen on the client's keywords, then the Business
+    // profiles comparison (the businesses on the map next to the client).
+    const names = new Map();
+    const t = await tablesOf(["trackedKeyword"]);
+    for (const k of forClient(t.trackedKeyword, p)) for (const c of k.mapCompetitors ?? []) if (c?.domain && c?.name && !names.has(host(c.domain))) names.set(host(c.domain), String(c.name));
+    if (store) {
+      try {
+        for (const r of gbpCompare(store, p, now()).table.rows ?? []) if (r?.domain && r?.name && !r.isYou && !names.has(host(r.domain))) names.set(host(r.domain), String(r.name));
+      } catch {
+        /* no profile comparison stored: names stay as they are */
+      }
+    }
+    sendJson(res, 200, {
+      ...envelope(p),
+      business: {
+        streetAddress: str(b.streetAddress),
+        addressLocality: str(b.addressLocality),
+        addressRegion: str(b.addressRegion),
+        postalCode: str(b.postalCode),
+        addressCountry: str(b.addressCountry),
+        website: str(b.website),
+        gbpName: str(b.gmbName),
+        gbpPrimaryCategory: str(b.gbpPrimaryCategory),
+        gbpAdditionalCategories: (b.gbpAdditionalCategories ?? []).map(str).filter(Boolean),
+      },
+      cities: (p.cities ?? []).map(str).filter(Boolean),
+      localPlaces: (p.localPlaces ?? []).filter((x) => x && str(x.name)).map((x) => ({ name: str(x.name), region: str(x.region), source: x.source ?? null })),
+      competitors: domains.map((d) => ({ domain: d, name: names.get(d) ?? null, chosen: true })),
+      competitorNames: (p.competitorNames ?? []).map(str).filter(Boolean),
+      competitorDomains: domains,
+      updatedAt: iso(p.updatedAt),
+    });
+  });
+
   // --- /gbp (phase L1): the Business profiles comparison and its changes -------------------------------------
   route(/^\/api\/v1\/clients\/([^/]+)\/gbp$/, async ({ res, params }) => {
     const p = await projectOf(params[0]);
@@ -475,6 +518,10 @@ export function createV1Read({ vault, store, sendJson, now = Date.now, gsc = () 
       ...(r.reviews30 != null ? { reviews30: r.reviews30, reviews90: r.reviews90, replyRate: r.replyRate, medianReplyHours: r.medianReplyHours, unanswered: r.unanswered } : {}),
       ...(r.posts30 != null ? { posts30: r.posts30, lastPostAt: iso(r.lastPostAt) } : {}),
       ...(r.topics?.length ? { topics: r.topics } : {}),
+      // From the daily profile snapshot, when it was read (contract §19.2, 2026-10-22): additive.
+      ...(r.services ? { services: r.services } : {}),
+      ...(r.attributes ? { attributes: r.attributes } : {}),
+      ...(r.unavailableAttributes ? { unavailableAttributes: r.unavailableAttributes } : {}),
     });
     sendJson(res, 200, { ...envelope(p), tracking: g.tracking, checkedAt: iso(g.table.checkedAt), hasPaid: g.table.hasPaid, rows: g.table.rows.map(row), fixes: g.fixes });
   });

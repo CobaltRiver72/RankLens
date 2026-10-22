@@ -1412,3 +1412,34 @@ LinkMap's RankLens pull (`seo/snapshot.py`) reads these MCP tools as well as the
   reads both shapes (LinkMap main `accf817`).
 - **Archived items:** `game_plan` hides archived items by default (`includeArchived: false`), for LinkMap too. LinkMap ignores
   archived items anyway.
+
+## 19. The client's own facts, and Business Profile services (v1.16, 2026-10-22; asked by the LinkMap PM for the owner, built by the RankLens PM)
+
+LinkMap filled its client facts (address, city, categories, website, competitors) only through the MCP `get_project`, which needs the
+password sign-in (5 per 15 minutes, shared with Claude). Both reads below are token-API reads, scope `read`, the usual envelope; both are
+additive, so an older RankLens answers 404 with no `message` (not offered) and LinkMap keeps its fallbacks.
+
+### 19.1 GET /api/v1/clients/:id/record
+
+```
+{ ok, schemaVersion: 1, client: {id, name, domain}, asOf,
+  business: { streetAddress, addressLocality, addressRegion, postalCode, addressCountry, website, gbpName,
+              gbpPrimaryCategory, gbpAdditionalCategories[] },        // each null (or []) when not set; no owner, phone or hours
+  cities: string[],                                                     // the saved served cities, as typed in Client → Business
+  localPlaces: [{ name, region|null, source|null }],                    // the Local place list (the target cities)
+  competitors: [{ domain, name|null, chosen: true }],                   // the chosen competitors, domains bare (no scheme, no www)
+  competitorNames: string[],                                            // as stored (a separate list, not lined up with the domains)
+  competitorDomains: string[],                                          // as stored, made bare
+  updatedAt }                                                           // the client record's last change (ISO)
+```
+
+- **Names are RankLens's own, never invented.** A competitor's `name` comes from the map competitors chosen on the client's keywords,
+  then from the Business profiles comparison (the businesses next to the client on the map). Neither has it → `null`.
+- The record is the vault's: it changes when the owner (or Claude, through the MCP) edits Client → Business, Local or the competitors.
+- Errors as §13: 404 `not-found` with a message (no such client, or trashed), 503 `no-vault`.
+
+### 19.2 GET /api/v1/clients/:id/gbp: `services`, `attributes`, `unavailableAttributes` on each row
+
+Each row adds, when the business's profile was read (the daily profile snapshot, as `gbp/gap` uses):
+`services: string[]`, `attributes: string[]`, `unavailableAttributes: string[]` (attributes the profile says it lacks). Absent when
+the profile was never read: absent means "not read", never "none". Every other field is unchanged.

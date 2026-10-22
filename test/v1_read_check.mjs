@@ -11,7 +11,10 @@ const ok = (m) => console.log(`  ✓ ${m}`);
 const DAY = 86_400_000;
 const now = Date.now();
 const NAPLES = "Naples,Florida,United States";
-const P = { id: "p-v1", name: "V1 Test Detailer", client: "https://client.invalid/", gscProperty: "sc-domain:client.invalid", createdAt: 1, updatedAt: 1, rankSchedule: { cadence: "daily", depth: 20 }, mapsSchedule: { on: true } };
+const P = { id: "p-v1", name: "V1 Test Detailer", client: "https://client.invalid/", gscProperty: "sc-domain:client.invalid", createdAt: 1, updatedAt: 1, rankSchedule: { cadence: "daily", depth: 20 }, mapsSchedule: { on: true },
+  business: { streetAddress: "1 Main St", addressLocality: "Naples", addressRegion: "FL", postalCode: "34102", website: "https://client.invalid", telephone: "+15550100", gbpPrimaryCategory: "Car detailing service", gbpAdditionalCategories: ["Window tinting service", " "], hours: [{ day: "Monday", opens: "09:00", closes: "17:00" }] },
+  owner: { firstName: "Private", lastName: "Owner" }, cities: ["Naples", "Bonita Springs"], localPlaces: [{ name: "Naples", region: "FL", source: "list" }],
+  competitorDomains: ["https://www.rival.invalid/", "other.invalid"], competitorNames: ["Rival Detailing"] };
 const P2 = { id: "p-v1-b", name: "Other Client", client: "https://other-client.invalid/", createdAt: 1, updatedAt: 1 };
 const GONE = { id: "p-v1-gone", name: "Trashed", client: "https://trashed.invalid/", createdAt: 1, updatedAt: 1, trashedAt: 5 };
 const org = (domains) => domains.map((d, i) => ({ type: "organic", rankGroup: i + 1, domain: d, url: `https://${d}/ceramic/`, title: `Title ${d}` }));
@@ -117,6 +120,22 @@ try {
   assert.equal((await get("/api/v1/clients/nope/pages")).status, 404);
   assert.equal((await get(`/api/v1/clients/${GONE.id}/pages`)).status, 404, "a trashed client");
   ok("clients: not trashed, schedules, paging with a cursor, bad cursor 400, unknown or trashed client 404, 401 and 403 by scope");
+
+  // --- record (contract §19.1): the client's own facts for LinkMap ---------------------------------------------------
+  const rec = await get(`/api/v1/clients/${P.id}/record`);
+  assert.equal(rec.status, 200, JSON.stringify(rec.body));
+  assert.deepEqual(rec.body.business, { streetAddress: "1 Main St", addressLocality: "Naples", addressRegion: "FL", postalCode: "34102", addressCountry: null, website: "https://client.invalid", gbpName: null, gbpPrimaryCategory: "Car detailing service", gbpAdditionalCategories: ["Window tinting service"] });
+  assert.deepEqual(rec.body.cities, ["Naples", "Bonita Springs"]);
+  assert.deepEqual(rec.body.localPlaces, [{ name: "Naples", region: "FL", source: "list" }]);
+  assert.deepEqual(rec.body.competitorDomains, ["rival.invalid", "other.invalid"]);
+  assert.deepEqual(rec.body.competitorNames, ["Rival Detailing"]);
+  assert.deepEqual(rec.body.competitors.map((c) => c.domain), ["rival.invalid", "other.invalid"]);
+  assert.ok(rec.body.competitors.every((c) => c.chosen === true && (c.name === null || typeof c.name === "string")), "a name is RankLens's own or null, never invented");
+  const raw = JSON.stringify(rec.body);
+  assert.ok(!/telephone|\+15550100|Private|hours|Monday/.test(raw), "no phone, owner or hours");
+  assert.equal(rec.body.client.id, P.id);
+  assert.equal((await get("/api/v1/clients/nope/record")).status, 404);
+  ok("record: address, website, the saved Business Profile categories, cities, Local places, the chosen competitors (domains as stored, names only from RankLens's own data); no phone, owner or hours");
 
   // --- pages and keywords ----------------------------------------------------------------------------
   const pages = await get(`/api/v1/clients/${P.id}/pages`);
