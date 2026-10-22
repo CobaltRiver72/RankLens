@@ -28,6 +28,7 @@ import { buildPlatformGrid } from "../src/lib/costs/platforms.ts";
 import { buildCostReport, costsSection, itemsForMonth } from "../src/lib/costs/report.ts";
 import { monthUse, API_AGENCY, isApiUseSource } from "../src/lib/costs/apiUse.ts";
 import { CATEGORY_KEYS, MONTH_RE, DAY_RE, addMonths, isCategory, sumItems, categoryLabel } from "../src/lib/costs/model.ts";
+import { startedDay } from "../src/lib/report/startDate.ts";
 
 const bad = (status, code, message) => Object.assign(new Error(message), { status, code });
 const ym = (ms) => new Date(ms).toISOString().slice(0, 7);
@@ -68,7 +69,7 @@ export function createCostApi({ store, measurer, vault, sendJson, spend = () => 
     return list.map((p) => ({
       id: p.id,
       name: p.name || p.id,
-      startedMonth: /^\d{4}-\d{2}/.test(String(p.startedOn ?? "")) ? String(p.startedOn).slice(0, 7) : null,
+      startedMonth: startedDay(p) ? startedDay(p).slice(0, 7) : null,
       ...(p.trashedAt || p.deletedAt ? { endedMonth: monthOf(p.deletedAt ?? p.trashedAt) } : {}),
       excluded: left.has(p.id) || NOT_A_CLIENT.test(String(p.name ?? "").trim()),
     }));

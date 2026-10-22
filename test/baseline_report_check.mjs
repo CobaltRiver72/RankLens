@@ -81,7 +81,12 @@ try {
   const fut = await srv.app("POST", "/api/reports/baseline?client=c1");
   assert.equal(fut.status, 409);
   assert.equal(fut.body.code, "future-start-date");
+  // An older client carries only `startedAt` (ms): its start day is read from that (2026-10-22: Precision had only startedAt, and its Since report was refused).
   assert.equal((await srv.putVault(vault(project({ startedOn: undefined })))).status, 200);
+  const older = await srv.app("POST", "/api/reports/baseline?client=c1");
+  assert.equal(older.status, 200, JSON.stringify(older.body));
+  assert.equal(older.body.baseline.startedOn, START, "the start day comes from startedAt when startedOn is missing");
+  assert.equal((await srv.putVault(vault(project({ startedOn: undefined, startedAt: undefined })))).status, 200);
   assert.equal((await srv.app("POST", "/api/reports/baseline?client=c1")).body.code, "no-start-date");
   assert.equal((await srv.app("POST", "/api/reports/baseline?client=nope")).status, 404);
   assert.equal((await srv.app("POST", "/api/reports/baseline")).status, 400);

@@ -14,6 +14,7 @@ import { projectDomain } from "../src/lib/projectDomain.ts";
 import { SP_BRAND, brandKey, brandLabel, choiceOf, resolveBrand } from "../src/lib/report/brand/brands.ts";
 import { readJsonBody } from "./v1Api.mjs";
 import { MONTH_RE, Locked } from "./reportStore.mjs";
+import { startedDay } from "../src/lib/report/startDate.ts";
 
 const HOUR = 3_600_000;
 const TABLES = ["project", "workItem", "linkPlanItem", "prRelease", "syndication", "issue", "annotation", "googleUpdate", "trackedKeyword"];
@@ -127,13 +128,15 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
   function writeBaseline({ clientId }) {
     return once(`baseline|${clientId}`, async () => {
       const p = await project(clientId);
-      if (!p.startedOn) throw bad(409, "no-start-date", "This client has no start date yet. Set it in Client → Business.");
-      if (!validDay(p.startedOn)) throw bad(400, "bad-start-date", "The start date isn't a real day (yyyy-mm-dd).");
-      if (p.startedOn > today()) throw bad(409, "future-start-date", "The start date is in the future: the baseline is written on that day, not before.");
+      // The start day from either field: older clients carry only `startedAt` (ms); the app keeps both in step from now on.
+      const day = startedDay(p);
+      if (!day) throw bad(409, "no-start-date", "This client has no start date yet. Set it in Client → Business.");
+      if (!validDay(day)) throw bad(400, "bad-start-date", "The start date isn't a real day (yyyy-mm-dd).");
+      if (day > today()) throw bad(409, "future-start-date", "The start date is in the future: the baseline is written on that day, not before.");
       const cur = store.baseline(clientId);
-      if (cur && cur.startedOn === p.startedOn) return { baseline: cur, created: false };
-      const snapshot = await snap(p, { kind: "start", day: p.startedOn });
-      return store.saveBaseline({ client: clientId, startedOn: p.startedOn, snapshot, now: now() });
+      if (cur && cur.startedOn === day) return { baseline: cur, created: false };
+      const snapshot = await snap({ ...p, startedOn: day }, { kind: "start", day });
+      return store.saveBaseline({ client: clientId, startedOn: day, snapshot, now: now() });
     });
   }
 
@@ -142,8 +145,9 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
     const out = { written: 0, failed: 0 };
     const snapshotOfProjects = await vault.read(["project"]);
     const dates = store.baselineDates();
-    for (const p of (snapshotOfProjects?.tables.project ?? []).filter((x) => x && !x.trashedAt && !x.deletedAt && x.startedOn)) {
-      if (dates[p.id] === p.startedOn || !validDay(p.startedOn) || p.startedOn > today()) continue;
+    for (const p of (snapshotOfProjects?.tables.project ?? []).filter((x) => x && !x.trashedAt && !x.deletedAt && startedDay(x))) {
+      const day = startedDay(p);
+      if (dates[p.id] === day || !validDay(day) || day > today()) continue;
       try {
         const r = await writeBaseline({ clientId: p.id });
         if (r.created) out.written++;
@@ -286,7 +290,7 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
       const base = store.baseline(p.id);
       const summaries = store.summaries(p.id);
       const newest = summaries[summaries.length - 1]?.snapshot ?? null;
-      return portfolioRow({ id: p.id, name: p.name }, base?.startedOn ?? p.startedOn ?? null, base?.snapshot ?? null, newest);
+      return portfolioRow({ id: p.id, name: p.name }, base?.startedOn ?? (startedDay(p) || null), base?.snapshot ?? null, newest);
     });
     const typed = typeof preparedBy === "string" ? preparedBy.trim().slice(0, 120) : "";
     // "Costs and savings" (docs/COSTS-PLAN.md §5): this month against last. Left out, never failing the report, when the costs store is not running.
@@ -304,7 +308,7 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
     const months = store.summaryMonths();
     return (snapP?.tables.project ?? [])
       .filter((p) => p && !p.trashedAt && !p.deletedAt)
-      .map((p) => ({ client: p.id, name: p.name, startedOn: p.startedOn ?? null, baselineOn: dates[p.id] ?? null, since: states[p.id] ?? null, year: yearStates[p.id] ?? null, summaries: (months[p.id] ?? []).length }))
+      .map((p) => ({ client: p.id, name: p.name, startedOn: startedDay(p) || null, baselineOn: dates[p.id] ?? null, since: states[p.id] ?? null, year: yearStates[p.id] ?? null, summaries: (months[p.id] ?? []).length }))
       .sort((a, b) => a.name.localeCompare(b.name));
   }
 

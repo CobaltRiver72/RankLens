@@ -23,6 +23,7 @@ import { clientIdentity, isBrandPrompt } from "../src/lib/ai/identity.ts";
 import { projectDomain } from "../src/lib/projectDomain.ts";
 import { toSerpLocation } from "../src/lib/serp/location.ts";
 import { guardPayload } from "./lmGuard.mjs";
+import { startedDay } from "../src/lib/report/startDate.ts";
 
 const DAY = 86_400_000;
 const dayOf = (ms) => new Date(ms).toISOString().slice(0, 10);
@@ -136,7 +137,7 @@ export function createLearnData(deps) {
     const tracked = (t.trackedKeyword ?? []).filter((k) => k && k.projectId === clientId);
     return {
       events: shown,
-      startedOn: typeof p.startedOn === "string" && DAY_RE.test(p.startedOn) ? p.startedOn : null,
+      startedOn: startedDay(p) || null,
       keywordPages: [...scopeContext(tracked).keywordPage].map(([keyword, page]) => ({ keyword, page })),
     };
   }

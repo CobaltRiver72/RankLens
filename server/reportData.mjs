@@ -5,6 +5,7 @@
 import { projectDomain } from "../src/lib/projectDomain.ts";
 import { buildRankings } from "../src/lib/report/rankings.ts";
 import { safeLine } from "../src/lib/report/evidence.ts";
+import { startedDay } from "../src/lib/report/startDate.ts";
 
 const DAY = 86_400_000;
 const MARKET_KINDS = new Set(["page-type-change", "feature-appear", "feature-gone"]);
@@ -15,7 +16,8 @@ export function reportData(store, project, month) {
   const end = Date.UTC(y, m, 1) - 1;
   const read = (kind) => store.checksBetween(project.id, { from: start - 12 * DAY, to: end, kind, items: 100, limit: 8000 });
   // The checks nearest the day the SEO work began (14 days either side), so each keyword can say where it stood then. Only when a start day is set.
-  const startedOn = typeof project.startedOn === "string" && /^\d{4}-\d{2}-\d{2}$/.test(project.startedOn) ? project.startedOn : null;
+  // Either field: older clients carry only `startedAt` (ms).
+  const startedOn = startedDay(project) || null;
   const startMs = startedOn ? Date.parse(`${startedOn}T00:00:00Z`) : null;
   const readStart = (kind) => (startMs == null ? [] : store.checksBetween(project.id, { from: startMs - 14 * DAY, to: startMs + 14 * DAY + DAY, kind, items: 100, limit: 8000 }));
   const merge = (a, b) => {

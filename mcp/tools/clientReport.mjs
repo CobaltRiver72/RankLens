@@ -29,6 +29,7 @@ import { gsc, gscClientForProject, makeEnricher, excluderFor, excludedQueriesFor
 import { DRY_RUN, PROJECT, guarded, json, projectRef, resolveProject, resolveProjects } from "../toolkit.mjs";
 import { computeWorkResults } from "./workResults.mjs";
 import { issueAfterForMonth, readIssueEvents } from "./issues.mjs";
+import { startedDay } from "../../src/lib/report/startDate.ts";
 
 const MONTH = z.string().regex(/^\d{4}-\d{2}$/, "yyyy-mm").refine((s) => Number(s.slice(5, 7)) >= 1 && Number(s.slice(5, 7)) <= 12, "a real calendar month is required");
 const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "client";
@@ -220,9 +221,10 @@ export async function reportFor(p, { month, today, preparedBy, tables, withResul
   if (!gbp) gaps.push('No Business Profile data is stored (no Google Maps checks of this client, or no reads of reviews, posts or its profile): no "Your Google Business Profile".');
   if (!ai) gaps.push(`No AI answer was read in ${month}: no "Showing up in AI search".`);
   if (!aiKeywords) gaps.push('No AI answer for a tracked search is stored (AI keyword tracking is off, or nothing was read): no "AI answers for your main searches".');
-  if (!p.startedOn) gaps.push('No start date is set for this client (Client → Business): the cover has no "SEO work began" line and the rankings have no "At the start" column.');
+  const startDay = startedDay(p);
+  if (!startDay) gaps.push('No start date is set for this client (Client → Business): the cover has no "SEO work began" line and the rankings have no "At the start" column.');
   if (!readers) gaps.push("Search Console is not connected for this client: no traffic numbers.");
-  return buildReport({ ...input, gaps, ...(p.startedOn ? { startedOn: p.startedOn } : {}) });
+  return buildReport({ ...input, gaps, ...(startDay ? { startedOn: startDay } : {}) });
 }
 
 const out = async (res) => {

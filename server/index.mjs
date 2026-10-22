@@ -75,6 +75,7 @@ import { createGa4Api } from "./ga4Api.mjs";
 import { createGa4Reader, createGa4Writer } from "./ga4Workers.mjs";
 import { createFilesStore } from "./filesStore.mjs";
 import { createFilesApi } from "./filesApi.mjs";
+import { startedDay } from "../src/lib/report/startDate.ts";
 import {
   clearCookie,
   clearLoginFailures,
@@ -295,7 +296,7 @@ const offsite = createOffsiteBackup({
   startDays: async () => {
     const M = await import("./placementMonitor.mjs");
     const snap = await M.createInProcessVault(vault.handle, "offsite").read(["project"]);
-    return (snap?.tables.project ?? []).filter((p) => p && !p.trashedAt && !p.deletedAt && /^\d{4}-\d{2}-\d{2}$/.test(String(p.startedOn ?? ""))).map((p) => ({ name: p.name, startedOn: p.startedOn }));
+    return (snap?.tables.project ?? []).filter((p) => p && !p.trashedAt && !p.deletedAt && startedDay(p)).map((p) => ({ name: p.name, startedOn: startedDay(p) }));
   },
   sources: async () => {
     const today = new Date().toISOString().slice(0, 10);
