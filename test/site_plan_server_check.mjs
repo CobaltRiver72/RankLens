@@ -2,6 +2,7 @@
 // website to trace redirects on, a worker token, and a real MCP client. Nothing real, nothing spends.
 // Run: node test/site_plan_server_check.mjs        (mcp/node_modules installed)
 import assert from "node:assert/strict";
+import { UNLOCKED } from "./lib/unlocked.mjs";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
@@ -30,7 +31,7 @@ const H = `http://127.0.0.1:${PORT}`;
 const u = (p) => `${H}${p}`;
 
 // --- the project, its pages and links ------------------------------------------------------------------------------------------------
-const P = { id: "sp-1", name: "Plan Test Co", client: `${H}/`, domain: "127.0.0.1", gscProperty: "sc-domain:127.0.0.1", linkmapSync: { on: true, since: 1 }, createdAt: 1, updatedAt: 1 };
+const P = { id: "sp-1", name: "Plan Test Co", client: `${H}/`, domain: "127.0.0.1", gscProperty: "sc-domain:127.0.0.1", linkmapSync: { on: true, since: 1 }, createdAt: 1, updatedAt: 1, ...UNLOCKED };
 const OFF = { id: "sp-2", name: "No Search Console Co", client: "https://nogsc.invalid/", domain: "nogsc.invalid", linkmapSync: { on: true, since: 1 }, createdAt: 1, updatedAt: 1 };
 const PAGES = ["/area/", "/area/old-a/", "/area/old-b/", "/area/old-c/", "/area/old-d/", "/area/popular/", "/area/linked/"];
 const sitePage = (p) => ({ id: `${P.id}|${p}`, projectId: P.id, url: u(p), urlKey: `127.0.0.1:${PORT}${p.replace(/\/$/, "")}`, kind: "location" });

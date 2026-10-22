@@ -3,6 +3,7 @@
 // remembered, apply changes the plan item AND the kit after the kit's checks, and refuses what it must.
 // Run: TSX_TSCONFIG_PATH=./tsconfig.app.json node_modules/.bin/tsx test/lm_decisions_check.ts   (mcp/node_modules installed)
 import assert from "node:assert/strict";
+import { UNLOCKED } from "./lib/unlocked.mjs";
 import { applyOf, applyPlan, decisionRowId, decisionsFromResults, pendingDecisions, stateOf, textHash, workInputOf, workKindOfChange } from "../src/lib/linkmap/decisions.ts";
 import { buildKit } from "../src/lib/placement/kit.ts";
 import { startThrowawayServer } from "./lib/throwawayServer.mjs";
@@ -75,11 +76,11 @@ const PASSWORD = "throwaway check";
 let mcpClient: any;
 const srv = await startThrowawayServer({ password: PASSWORD });
 try {
-  const P = { id: "p-dec", name: "Decisions Test", client: "https://dec.invalid/", createdAt: 1, updatedAt: 1, linkmapSync: { on: true, since: 1 } };
+  const P = { id: "p-dec", name: "Decisions Test", client: "https://dec.invalid/", createdAt: 1, updatedAt: 1, ...UNLOCKED, linkmapSync: { on: true, since: 1 } };
   const plan = (id: string, extra = {}) => ({ id, projectId: P.id, month: "2026-10", targetPage: "https://dec.invalid/a/", anchorType: "branded", anchorText: "Dec Test", status: "planned", createdAt: 1, updatedAt: 1, ...extra });
   const kit = (itemId: string, extra = {}) => ({ ...buildKit({ projectId: P.id, linkPlanItemId: itemId, title: "A guide", copyHtml: "<p>Read about <a href=\"https://dec.invalid/a/\">Dec Test</a> and coating.</p>", anchorText: "Dec Test", anchorType: "branded", targetUrl: "https://dec.invalid/a/", images: [] }, 1, "operator"), ...extra });
   // A second client for the refusals below (the MCP server caches its project list, so both live in this vault from the start).
-  const R = { id: "p-ref", name: "Refusals", client: "https://ref.invalid/", createdAt: 1, updatedAt: 1, linkmapSync: { on: true, since: 1 } };
+  const R = { id: "p-ref", name: "Refusals", client: "https://ref.invalid/", createdAt: 1, updatedAt: 1, ...UNLOCKED, linkmapSync: { on: true, since: 1 } };
   const rplan = (id: string, extra = {}) => ({ id, projectId: R.id, month: "2026-10", targetPage: "https://ref.invalid/a/", anchorType: "branded", anchorText: "Refusals", status: "planned", createdAt: 1, updatedAt: 1, ...extra });
   const rkit = (itemId: string, extra = {}) => ({ ...buildKit({ projectId: R.id, linkPlanItemId: itemId, title: "A guide", copyHtml: "<p>See <a href=\"https://ref.invalid/a/\">Refusals</a>.</p>", anchorText: "Refusals", anchorType: "branded", targetUrl: "https://ref.invalid/a/", images: [] }, 1, "operator"), ...extra });
   const vault = (over: Record<string, unknown[]> = {}) => ({ project: [P, R], trackedKeyword: [], linkPlanItem: [plan("lp1"), plan("lp2"), rplan("bought", { status: "ordered" }), rplan("sent"), rplan("clean")], placementKit: [kit("lp1"), kit("lp2"), rkit("sent", { status: "sent" }), rkit("clean")], placementVersion: [], authorProfile: [], workItem: [], annotation: [], issue: [], lmDecision: [], "~tombstones": [], ...over });

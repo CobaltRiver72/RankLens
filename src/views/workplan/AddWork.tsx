@@ -8,6 +8,8 @@ import { Note } from "@/components/ui/note";
 import { addWork, horizonMonths, monthKey, monthLabel, todayIso } from "@/lib/work/store";
 import { lastDayOfMonth } from "@/lib/work/board";
 import { AREA_LABEL, AREA_ORDER, WORK_KINDS, WORK_KIND_BY_KEY } from "@/lib/work/types";
+import { useTrackingLock } from "@/lib/onboarding/useOnboarding";
+import { isLockedWorkKind } from "@/lib/onboarding/lock";
 
 const OFFERED = WORK_KINDS.filter((k) => k.key !== "disavow");
 
@@ -28,6 +30,13 @@ export function AddWork({ projectId, month, onClose }: { projectId: string; mont
   // One item per click: a double click used to add the same work twice.
   const [saving, setSaving] = React.useState(false);
   const kindDef = WORK_KIND_BY_KEY.get(kind);
+  // Tracking first: while the client's tracking is not ready, only the kinds that are not site, Business Profile or link work can be added.
+  const tracking = useTrackingLock(projectId);
+  const blocked = (k: string) => tracking.locked && isLockedWorkKind(k);
+  React.useEffect(() => {
+    if (blocked(kind)) setKind(OFFERED.find((k) => !isLockedWorkKind(k.key))?.key ?? kind);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tracking.locked]);
 
   async function submit() {
     if (saving) return;
@@ -63,8 +72,9 @@ export function AddWork({ projectId, month, onClose }: { projectId: string; mont
             {AREA_ORDER.map((area) => (
               <optgroup key={area} label={AREA_LABEL[area]}>
                 {OFFERED.filter((k) => k.area === area).map((k) => (
-                  <option key={k.key} value={k.key}>
+                  <option key={k.key} value={k.key} disabled={blocked(k.key)}>
                     {k.label}
+                    {blocked(k.key) ? " (after setup)" : ""}
                   </option>
                 ))}
               </optgroup>
@@ -125,9 +135,10 @@ export function AddWork({ projectId, month, onClose }: { projectId: string; mont
       {error && <Note tone="bad">{error}</Note>}
       <div className="flex flex-wrap items-center gap-2">
         {/* A cleared date would log finished work with no date at all. */}
-        <Button onClick={() => void submit()} disabled={saving || (alreadyDone && !doneDate)}>
+        <Button onClick={() => void submit()} disabled={saving || blocked(kind) || (alreadyDone && !doneDate)}>
           Add
         </Button>
+        {tracking.locked && <span className="text-xs text-muted-foreground">Tracking isn't ready, so only fixes, audits, reports and calls can be added.</span>}
         <Button variant="ghost" onClick={onClose}>
           Cancel
         </Button>

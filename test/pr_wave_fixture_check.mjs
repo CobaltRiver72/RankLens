@@ -9,6 +9,7 @@
 // source (one release, one distribution partner) beside the 24 total.
 // Run: node test/pr_wave_fixture_check.mjs        (mcp/node_modules installed)
 import assert from "node:assert/strict";
+import { UNLOCKED } from "./lib/unlocked.mjs";
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -29,7 +30,7 @@ const VERBOSE = !!process.env.VERBOSE;
 
 import { readFileSync } from "node:fs";
 const FIX = JSON.parse(readFileSync(path.join(REPO, "test/fixtures/sfsc_pr_wave_2026_08.json"), "utf8"));
-const P = { id: "p-sfsc", name: "So Fresh So Clean Detailers (test copy)", client: FIX.target, createdAt: 1, updatedAt: 1 };
+const P = { id: "p-sfsc", name: "So Fresh So Clean Detailers (test copy)", client: FIX.target, createdAt: 1, updatedAt: 1, ...UNLOCKED };
 
 // --- the fake network -----------------------------------------------------------
 const blocks = (n, kind) => Array.from({ length: n }, (_, i) => `<div class="${kind}-b${i % 2 ? "x" : "y"}"><ul class="${kind}-l"></ul></div><section class="${kind}-s${i}"></section>`).join("");

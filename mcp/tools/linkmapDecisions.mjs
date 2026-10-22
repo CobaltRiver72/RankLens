@@ -11,6 +11,7 @@ import { buildWorkItem } from "../../src/lib/work/model.ts";
 import { patchKit, withChecks } from "../../src/lib/placement/kit.ts";
 import { storageBlocks } from "../../src/lib/placement/checks.ts";
 import { CLAUDE, clock, readTables, writeTables } from "../vaultWrite.mjs";
+import { assertWorkAllowed } from "../onboardingLock.mjs";
 import { DRY_RUN, PROJECT, guarded, json, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
 import { lm, q } from "./linkmap.mjs";
 import { assertNoBlocks, checkContext, runChecks } from "./placement.mjs";
@@ -104,6 +105,7 @@ export function registerLinkmapDecisionTools(server) {
       if (d.stale) throw new Error("This result is out of date: the record changed since LinkMap scored it. Ask for a fresh score (request_linkmap_score) first.");
 
       if (action === "add") {
+        await assertWorkAllowed(p, [workInputOf(d, {}, { choice }).kind]); // tracking first: site, Business Profile and link work is locked, a technical fix is not
         const need = addProblem(d, choice);
         if (need) throw new Error(`${need} Nothing was written.`);
         const out = await writeTables(

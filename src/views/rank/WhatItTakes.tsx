@@ -21,6 +21,7 @@ import { competitorClassifier } from "@/lib/market/competitorAnchors";
 import { useCompetitorSpam } from "@/lib/market/useCompetitorSpam";
 import { whatItTakes, type Mix, type WhatItTakes as Result, type WitSite } from "@/lib/market/whatItTakes";
 import { addLinkPlanItem } from "@/lib/linkplan/store";
+import { useTrackingLock } from "@/lib/onboarding/useOnboarding";
 import { positionOf } from "@/lib/rank/competitors";
 import { projectDomain } from "@/lib/projectDomain";
 import { useClassifier, useReportLinks } from "@/views/backlinks/Anchors";
@@ -378,6 +379,7 @@ function TargetPagePicker({ project, keyword, onSaved }: { project: Project; key
 }
 
 export function WhatItTakesPanel({ project, keyword, check }: { project: Project; keyword: TrackedKeyword; check: MarketCheck | null }) {
+  const tracking = useTrackingLock(project.id);
   const ourLinks = useReportLinks(project.id);
   const { classify: ourClassify, ready } = useClassifier(project.id);
   const [domains, setDomains] = React.useState<CompetitorDomain[] | null>(null);
@@ -483,8 +485,8 @@ export function WhatItTakesPanel({ project, keyword, check }: { project: Project
         n++;
       }
       setAdded(n);
-    } catch {
-      setError("Couldn't add them to the Link Plan. Try again.");
+    } catch (e) {
+      setError(e instanceof Error && /^Tracking isn't ready/.test(e.message) ? e.message : "Couldn't add them to the Link Plan. Try again.");
     }
   }
 
@@ -552,7 +554,7 @@ export function WhatItTakesPanel({ project, keyword, check }: { project: Project
             />
           ) : (
             <div className="flex flex-wrap items-center gap-2">
-              <Button size="sm" onClick={() => void addToPlan()} disabled={added !== null}>
+              <Button size="sm" onClick={() => void addToPlan()} disabled={added !== null || tracking.locked} title={tracking.locked ? "Tracking isn't ready for this client yet: finish its setup first (Client → Setup)." : undefined}>
                 {added !== null ? `Added ${added} to Link Plan` : `Add ${r.plan.length} to Link Plan`}
               </Button>
               <span className="min-w-0 text-xs text-muted-foreground [overflow-wrap:anywhere]">Planned items for {targetPage}, with the reason in their notes and the site to ask first. Adding again adds nothing.</span>

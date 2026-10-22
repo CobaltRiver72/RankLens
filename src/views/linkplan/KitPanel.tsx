@@ -16,6 +16,7 @@ import { lmDecideRevision, type LmRevision } from "@/lib/linkmap/client";
 import type { PlacementKit } from "@/lib/placement/types";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
+import { useTrackingLock } from "@/lib/onboarding/useOnboarding";
 import { ConfirmCost } from "@/components/ui/confirm-cost";
 import { Field, Select } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -74,6 +75,8 @@ const NONE = "";
 
 function KitEditor({ item, onUnsaved }: { item: LinkPlanItem; onUnsaved: (unsaved: boolean) => void }) {
   const stored = useLiveQuery(() => db.placementKit.get(kitId(item.id)), [item.id]);
+  // Tracking first: a NEW kit is not saved before the client's tracking is ready (a kit already saved can still be edited).
+  const tracking = useTrackingLock(item.projectId);
   const loaded = stored !== undefined || false;
   const authors = useAuthors(item.projectId);
   const [addingAuthor, setAddingAuthor] = React.useState(false);
@@ -367,7 +370,7 @@ function KitEditor({ item, onUnsaved }: { item: LinkPlanItem; onUnsaved: (unsave
               Mark ready
             </Button>
             <ConfirmCost label="Mark sent" variant="outline" disabled={!stored || dirty || stored.status === "sent" || stored.status === "draft" || !result?.canOrder} onConfirm={() => advance("sent")} />
-            <Button disabled={cantSave || noAlt} onClick={() => void save()}>
+            <Button disabled={cantSave || noAlt || (tracking.locked && !stored)} title={tracking.locked && !stored ? "Tracking isn't ready for this client yet: finish its setup first (Client → Setup)." : undefined} onClick={() => void save()}>
               Save kit
             </Button>
           </div>

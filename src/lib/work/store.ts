@@ -1,6 +1,7 @@
 // Reads and writes for the work plan. Kept out of the view so the month
 // bucketing and the "done" transition have one definition each.
 
+import { assertWorkUnlocked } from "@/lib/onboarding/lockCache";
 import { db, uid } from "@/lib/db";
 import type { WorkArea, WorkItem } from "./types";
 import { buildWorkItem, patchWorkItem, type Clock, type NewWorkInput } from "./model";
@@ -39,6 +40,8 @@ function clock(): Clock {
 }
 
 export async function addWork(input: NewWorkInput): Promise<string> {
+  // Tracking first: website, Business Profile and link work is not started before the tracking that will measure it (docs/ONBOARDING-PLAN.md).
+  await assertWorkUnlocked(input.projectId, [input.kind]);
   const item = buildWorkItem(input, uid(), clock());
   await db.workItem.put(item);
   return item.id;

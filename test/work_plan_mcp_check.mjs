@@ -3,6 +3,7 @@
 // keyword at position 7, a keyword that ranks well and isn't clicked), a real MCP client. Nothing real is read.
 // Run: node test/work_plan_mcp_check.mjs        (mcp/node_modules installed)
 import assert from "node:assert/strict";
+import { UNLOCKED } from "./lib/unlocked.mjs";
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -104,8 +105,8 @@ async function call(name, args = {}, { expectError = false } = {}) {
   return body;
 }
 
-const P = { id: "p-plan", name: "Plan Test Detailer", client: "https://plan-test.invalid/", gscProperty: "sc-domain:plan-test.invalid", createdAt: 1, updatedAt: 1 };
-const P2 = { id: "p-nosc", name: "No Search Console Co", client: "https://nosc.invalid/", createdAt: 1, updatedAt: 1 };
+const P = { id: "p-plan", name: "Plan Test Detailer", client: "https://plan-test.invalid/", gscProperty: "sc-domain:plan-test.invalid", createdAt: 1, updatedAt: 1, ...UNLOCKED };
+const P2 = { id: "p-nosc", name: "No Search Console Co", client: "https://nosc.invalid/", createdAt: 1, updatedAt: 1, ...UNLOCKED };
 const EXTRA = Array.from({ length: 38 }, (_, i) => ({
   id: `p-extra-${i + 1}`,
   // Duplicate one client name to make sure batch files never overwrite each other.

@@ -11,6 +11,7 @@
 // Run: node test/mcp_write_check.mjs          (Node 22.18+, mcp/node_modules installed)
 //      VERBOSE=1 node test/mcp_write_check.mjs   to print every tool's answer
 import assert from "node:assert/strict";
+import { UNLOCKED } from "./lib/unlocked.mjs";
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -37,8 +38,8 @@ const log = (...a) => console.log(...a);
 
 // --- fixtures ---------------------------------------------------------------------
 
-const P1 = { id: "p-test-1", name: "Test Detailer", client: null, gscProperty: "sc-domain:test-detailer.invalid", createdAt: 1, updatedAt: 1 };
-const P2 = { id: "p-test-2", name: "Second Test Shop", client: "https://www.second-test-shop.invalid/", createdAt: 1, updatedAt: 1 };
+const P1 = { id: "p-test-1", name: "Test Detailer", client: null, gscProperty: "sc-domain:test-detailer.invalid", createdAt: 1, updatedAt: 1, ...UNLOCKED };
+const P2 = { id: "p-test-2", name: "Second Test Shop", client: "https://www.second-test-shop.invalid/", createdAt: 1, updatedAt: 1, ...UNLOCKED };
 const PLAYBOOK_MONTH = "2026-10";
 
 // Search Console days for P1: a cliff on 2026-05-19, and a URL swap for one keyword.

@@ -38,6 +38,7 @@ import { addMonths, isLate, isOpen, matchesFilter, monthProgress, planGroups } f
 import { type WorkItem } from "@/lib/work/types";
 import { doneLog, horizonMonths, monthLabel, todayIso, updateWork as saveWork } from "@/lib/work/store";
 import { AddWork } from "@/views/workplan/AddWork";
+import { TrackingBanner } from "@/components/TrackingBanner";
 import { FilterControls, NO_FILTER, type FilterState } from "@/views/workplan/Filters";
 import { LogTable } from "@/views/workplan/LogRow";
 import { Progress } from "@/views/workplan/Progress";
@@ -293,6 +294,8 @@ export function WorkPlan() {
           </>
         }
       />
+
+      <TrackingBanner projectId={projectId} what="Work on the website, the Business Profile and links is off; fixes, audits, reports and calls can still be added." />
 
       <Tabs label="Work Plan" tabs={tabs} value={tab} onChange={setTab} />
 

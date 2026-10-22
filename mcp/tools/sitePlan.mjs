@@ -8,6 +8,7 @@ import { approveBlock, decisionRow, decisionRowIdOf, workInputOf, workItemIdOf }
 import { foldKey } from "../../src/lib/gsc/pageWindows.ts";
 import { buildWorkItem } from "../../src/lib/work/model.ts";
 import { CLAUDE, clock, readTables, writeTables } from "../vaultWrite.mjs";
+import { assertWorkAllowed } from "../onboardingLock.mjs";
 import { PROJECT, guarded, json, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
 import { lm, q } from "./linkmap.mjs";
 
@@ -61,6 +62,7 @@ export async function applySitePlanDecision({ p, id, action, dryRun, acknowledge
   if (!card) throw new Error(`No current site plan page with id ${id} for ${p.name}. List them with linkmap_site_plan (a newer plan can retire one).`);
   const c = clock();
   if (action === "add") {
+    await assertWorkAllowed(p, [workInputOf(card, []).kind]); // tracking first: an approved page becomes site work (a redirect, a technical fix, stays open)
     if (["approved", "done", "verified"].includes(card.state)) return json({ project: projectRef(p), wrote: false, summary: `Already approved (${card.state}).`, card: cardOut(card) });
     const block = approveBlock(card, !!acknowledgeRisk);
     if (block) {

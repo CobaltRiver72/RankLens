@@ -27,6 +27,7 @@ import { buildClientIndex, gapRowPages, homeUrlOf, matchWhy, type GapRowPages, t
 import type { PageKind } from "@/lib/schema/pageKinds";
 import { competitorDomains, competitorLinks, competitorSummaries, linkGap, pullEstimate, pullNow, pullSources, type CompetitorDomain, type CompetitorSummary, type PullEstimate, type PullSource } from "@/lib/market/backlinks";
 import { addLinkPlanItem } from "@/lib/linkplan/store";
+import { useTrackingLock } from "@/lib/onboarding/useOnboarding";
 import { SPAM_REASON_LABEL, type CompetitorSpamReason } from "@/lib/market/spam";
 import { clearDomainFlag, setDomainFlag } from "@/lib/backlinks/quarantine";
 import type { CompetitorLink } from "@/lib/market/backlinks";
@@ -420,6 +421,7 @@ function GapPagesSheet({ d, pages, spam, actions, onClose }: { d: CompetitorDoma
 
 export function Compare({ projectId }: { projectId: string }) {
   const project = useLiveQuery(() => db.project.get(projectId), [projectId]);
+  const tracking = useTrackingLock(projectId);
   const ourLinks = useReportLinks(projectId);
   const ourDomains = useDomainEntities(projectId);
   const { classify: ourClassify, ready } = useClassifier(projectId);
@@ -620,8 +622,8 @@ export function Compare({ projectId }: { projectId: string }) {
       // Keyed by month and site: a second click (or a visit later this month) finds the planned link instead of adding another.
       await addLinkPlanItem({ projectId, month, targetPage: aim.match.url || homeUrlOf(project.client, own), anchorType: "branded", vendorDomain: d.domain, notes, dedupeKey: `compare:${month}:${d.domain}` });
       if (alive.current) setPlanned((p) => new Set(p).add(d.domain));
-    } catch {
-      if (alive.current) setProblem(`Couldn't add ${d.domain} to the Link Plan. Try again.`);
+    } catch (e) {
+      if (alive.current) setProblem(e instanceof Error && /^Tracking isn't ready/.test(e.message) ? e.message : `Couldn't add ${d.domain} to the Link Plan. Try again.`);
     } finally {
       if (alive.current) setPlanning(null);
     }
@@ -709,7 +711,7 @@ export function Compare({ projectId }: { projectId: string }) {
     planned.has(d.domain) ? (
       <Chip variant="good">In Link Plan</Chip>
     ) : (
-      <Button size="xs" variant="outline" disabled={planning === d.domain} onClick={() => void plan(d)} aria-label={`Plan a link from ${d.domain}`} title={planTitle(d)}>
+      <Button size="xs" variant="outline" disabled={planning === d.domain || tracking.locked} onClick={() => void plan(d)} aria-label={`Plan a link from ${d.domain}`} title={tracking.locked ? "Tracking isn't ready for this client yet: finish its setup first (Client → Setup)." : planTitle(d)}>
         {planning === d.domain && <Loader2 className="animate-spin" />}
         Plan a link
       </Button>

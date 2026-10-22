@@ -35,6 +35,7 @@ import type { IntakeAnswer } from "@/lib/client/intake";
 import type { BusinessFacts, OwnerIdentity } from "@/lib/client/types";
 import type { HomePoint } from "./serp/point";
 import type { GbpTracking } from "./gbp/types";
+import type { Onboarding } from "./onboarding/state";
 import type { MapGridSetting } from "./grid/schedule";
 import type { KeywordLocationSetting } from "./rank/keywordLocation";
 import type { AreaConfig } from "./area/area";
@@ -190,6 +191,13 @@ export interface Project {
   keywordVolumes?: VolumesConfig;
   /** "All shops nearby" (lib/area/area.ts): a monthly search of every business in the client's categories around the shop. Absent = off: nothing spends until it is switched on. */
   areaShops?: AreaConfig;
+  /**
+   * Onboarding (lib/onboarding/state.ts): the phase the pipeline is at, the gate decisions, and Kalraj's "Unlock anyway" for the tracking-first lock.
+   * A column on the client's record, so it syncs and is backed up with it. Only the app writes `override` (the server refuses it from the MCP).
+   */
+  onboarding?: Onboarding;
+  /** The moment tracking first read as ready for this client (ms), stamped by the app and cleared if a tracking item breaks: "Tracking ready since 23 Oct". */
+  trackingReadySince?: number;
   /** GBP tracking (lib/gbp/tracking.ts): daily profile snapshots, reviews and posts of the client and its main competitors. Absent = off: nothing spends until it is switched on. */
   gbpTracking?: GbpTracking;
   /** The map pack's top 10 (Google Maps) on the same cadence (lib/rank/mapsSchedule.ts). Absent = off: nothing spends until it is switched on. */

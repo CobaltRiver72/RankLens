@@ -2,6 +2,7 @@
 // model.ts (shared with the MCP); this is only the Dexie side. Nothing here
 // deletes: a planned link that is not going ahead is "cancelled".
 
+import { assertUnlocked } from "@/lib/onboarding/lockCache";
 import { db, uid } from "@/lib/db";
 import { linkBudgetId, linkPlanItemId, type LinkPlanItem, type LinkPlanStatus, type PlanAnchorType, type PlannedPlacement } from "./model";
 import { vendorPriceFill } from "./fromVendor";
@@ -55,6 +56,8 @@ export interface NewPlanInput {
 }
 
 export async function addLinkPlanItem(input: NewPlanInput): Promise<string> {
+  // Tracking first: no planned link before the tracking that will measure it (docs/ONBOARDING-PLAN.md). Throws the lock's sentence.
+  await assertUnlocked(input.projectId, true);
   const now = Date.now();
   if (input.dedupeKey) {
     const id = linkPlanItemId(input.projectId, input.dedupeKey, uid);

@@ -13,6 +13,7 @@ import { Sidebar } from "@/components/layout/Sidebar";
 import { Topbar } from "@/components/layout/Topbar";
 import { NewProjectDialog } from "@/components/NewProjectDialog";
 import { preloadQuietly } from "@/lib/backgroundPreload";
+import { useReadyStamp } from "@/lib/onboarding/useOnboarding";
 
 // Lazy-load views + chart-heavy components so Recharts/SheetJS stay out of the
 // initial bundle and load on demand.
@@ -146,6 +147,8 @@ export default function App() {
   // asked for; no button, no popup. See silentRefresh.ts for why this is safe
   // to call on every project switch (it no-ops once today's data is fresh).
   const activeProject = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
+  // Tracking first: the open client's readiness (kept warm for every screen), stamped on its record when it first reads as ready.
+  useReadyStamp(projectId);
   const live = useLiveGsc(projectId);
   React.useEffect(() => {
     if (!activeProject || live.mode === "loading") return;

@@ -3,12 +3,13 @@
 // client. Nothing touches a real vault or spends anything.
 // Run: node test/mcp_plan_from_vendor_check.mjs        (mcp/node_modules installed)
 import assert from "node:assert/strict";
+import { UNLOCKED } from "./lib/unlocked.mjs";
 import { startThrowawayServer } from "./lib/throwawayServer.mjs";
 
 const log = (...a) => console.log(...a);
 const PW = "plan from vendor check";
 const srv = await startThrowawayServer({ password: PW });
-const P1 = { id: "p-pfv-1", name: "Plan From Vendor Shop", client: null, domain: "pfv-test.invalid", createdAt: 1, updatedAt: 1 };
+const P1 = { id: "p-pfv-1", name: "Plan From Vendor Shop", client: null, domain: "pfv-test.invalid", createdAt: 1, updatedAt: 1, ...UNLOCKED };
 const month = new Date().toISOString().slice(0, 7);
 const vendor = (id, domain, extra = {}) => ({ id, domain, status: "available", contacts: [], source: "manual", createdAt: 1, updatedAt: 1, ...extra });
 const seed = {

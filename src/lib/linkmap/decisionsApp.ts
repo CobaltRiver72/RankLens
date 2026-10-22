@@ -1,6 +1,7 @@
 // The app's side of Decisions (lib/linkmap/decisions.ts): reads the client's results, and writes ONLY when called from a click.
 // The rules (keys, mapping, the work item) are the shared file's; the MCP applies the same ones.
 
+import { assertWorkUnlocked } from "@/lib/onboarding/lockCache";
 import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db, type LinkPlanItem } from "@/lib/db";
@@ -61,7 +62,9 @@ export async function addDecisionToWorkPlan(d: Decision, item?: Pick<LinkPlanIte
   const st = stateOf(d, rows, work);
   if (st.coveredBy === "site-plan") return { added: false, id: st.workItemId ?? "" };
   if (await db.lmDecision.get(decisionRowId(d.projectId, d.key))) throw new Error("This was dismissed or applied already.");
-  const row = buildWorkItem({ ...workInputOf(d, { pageUrl: item?.targetPage }, { choice }), projectId: d.projectId }, id, { now: Date.now(), today: todayIso(), month: monthKey(new Date()) });
+  const input = workInputOf(d, { pageUrl: item?.targetPage }, { choice });
+  await assertWorkUnlocked(d.projectId, [input.kind]); // tracking first
+  const row = buildWorkItem({ ...input, projectId: d.projectId }, id, { now: Date.now(), today: todayIso(), month: monthKey(new Date()) });
   await db.workItem.put(row);
   return { added: true, id };
 }

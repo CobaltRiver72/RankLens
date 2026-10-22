@@ -2,14 +2,15 @@
 // clients, a real MCP client. Nothing touches a real vault or spends anything.
 // Run: node test/mcp_vendors_check.mjs        (mcp/node_modules installed)
 import assert from "node:assert/strict";
+import { UNLOCKED } from "./lib/unlocked.mjs";
 import { startThrowawayServer } from "./lib/throwawayServer.mjs";
 
 const log = (...a) => console.log(...a);
 const PW = "vendors check";
 const srv = await startThrowawayServer({ password: PW });
 
-const P1 = { id: "p-ven-1", name: "Vendor Test Detailer", client: null, domain: "vendor-test.invalid", createdAt: 1, updatedAt: 1 };
-const P2 = { id: "p-ven-2", name: "Second Vendor Shop", client: "https://www.second-vendor.invalid/", createdAt: 1, updatedAt: 1 };
+const P1 = { id: "p-ven-1", name: "Vendor Test Detailer", client: null, domain: "vendor-test.invalid", createdAt: 1, updatedAt: 1, ...UNLOCKED };
+const P2 = { id: "p-ven-2", name: "Second Vendor Shop", client: "https://www.second-vendor.invalid/", createdAt: 1, updatedAt: 1, ...UNLOCKED };
 
 const monthOffset = (n) => {
   const d = new Date();

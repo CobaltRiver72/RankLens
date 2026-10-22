@@ -41,6 +41,7 @@ import { applyPatch, isTableName, tableSpans, tablesBody, validateOps } from "./
 import { hashesOffThread } from "./vaultHashes.mjs";
 import { actorOf, createActivityLog, cursorOf } from "./activityLog.mjs";
 import { checkGuards, guardSlices, guardSlicesOfFile, refusal } from "./vaultGuards.mjs";
+import { overrideViolation } from "./onboardingGuard.mjs";
 
 const gzip = promisify(zlib.gzip);
 const gunzip = promisify(zlib.gunzip);
@@ -1335,6 +1336,9 @@ export function createVaultRoutes(opts) {
       const late = preconditionFailure(req, live);
       if (late) return sendJson(res, late.status, late.body);
       const current = await fs.readFile(file);
+      // "Unlock anyway" is Kalraj's, in the app: a patch (the MCP's route) never changes a client's tracking-first override.
+      const locked = overrideViolation(current, ops);
+      if (locked) return sendJson(res, 409, { ok: false, code: "onboarding-override", error: locked.message, projectId: locked.projectId });
       let out;
       try {
         out = applyPatch(current, ops);

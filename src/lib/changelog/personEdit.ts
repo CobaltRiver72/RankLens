@@ -36,7 +36,7 @@ export const PERSON_TABLES: ReadonlySet<string> = new Set([
 ]);
 
 /** Fields of a project that the app rewrites on its own, so an edit of them is not the owner's. */
-const PROJECT_AUTO = new Set(["updatedAt", "apiClientId", "competitorDomains", "trashedAt", "purgeAt"]);
+const PROJECT_AUTO = new Set(["updatedAt", "apiClientId", "competitorDomains", "trashedAt", "purgeAt", "trackingReadySince"]);
 /** Fields that are bookkeeping on any row. */
 const ROW_AUTO = new Set(["updatedAt", "updatedBy", "createdAt", "createdBy", "lastCheck", "lastVerifiedAt", "verifiedAt", "dedupeKey"]);
 

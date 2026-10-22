@@ -18,6 +18,9 @@ import { categoryLabel } from "@/views/backlinks/SourceGapRow";
 import { cn } from "@/lib/utils";
 import { fmtDateTime } from "@/lib/ui/format";
 import { horizonMonths, monthLabel, updateWork } from "@/lib/work/store";
+import { workInputOf } from "@/lib/linkmap/decisions";
+import { isLockedWorkKind } from "@/lib/onboarding/lock";
+import { useTrackingLock } from "@/lib/onboarding/useOnboarding";
 
 const SHOW_CITATIONS = 6;
 
@@ -27,6 +30,16 @@ function LinkmapList({ projectId, months }: { projectId: string; months: string[
   const [month, setMonth] = React.useState<Record<string, string>>({});
   const [busy, setBusy] = React.useState<string | null>(null);
   const [err, setErr] = React.useState<string | null>(null);
+  // Tracking first: a suggestion that is site, Business Profile or link work waits until the client's tracking is ready (a technical fix does not).
+  const tracking = useTrackingLock(projectId);
+  const heldByTracking = (d: Parameters<typeof workInputOf>[0]) => {
+    if (!tracking.locked) return false;
+    try {
+      return isLockedWorkKind(workInputOf(d).kind);
+    } catch {
+      return true;
+    }
+  };
   if (!pending.length && !error) return on === false ? null : <p className="text-sm text-muted-foreground">Nothing from LinkMap is waiting.</p>;
   return (
     <div className="space-y-2">
@@ -57,7 +70,8 @@ function LinkmapList({ projectId, months }: { projectId: string; months: string[
                 </Select>
                 <Button
                   size="sm"
-                  disabled={d.stale || busy === d.key}
+                  disabled={d.stale || busy === d.key || heldByTracking(d)}
+                  title={heldByTracking(d) ? "Tracking isn't ready for this client yet (see the note above)." : undefined}
                   onClick={async () => {
                     setBusy(d.key);
                     setErr(null);
@@ -95,6 +109,8 @@ function LinkmapList({ projectId, months }: { projectId: string; months: string[
 
 function Citations({ projectId, rows }: { projectId: string; rows: SourceGapRow[] }) {
   const [all, setAll] = React.useState(false);
+  // Tracking first: citations are link building.
+  const tracking = useTrackingLock(projectId);
   const [busy, setBusy] = React.useState<string | null>(null);
   // The ones that matter most first: must-have and core sources.
   const sorted = React.useMemo(() => [...rows].sort((a, b) => Number(isCriticalPriority(b.entry.priority)) - Number(isCriticalPriority(a.entry.priority))), [rows]);
@@ -116,7 +132,7 @@ function Citations({ projectId, rows }: { projectId: string; rows: SourceGapRow[
               size="sm"
               variant="outline"
               className="shrink-0"
-              disabled={busy === r.entry.domainKey}
+              disabled={busy === r.entry.domainKey || tracking.locked}
               onClick={async () => {
                 setBusy(r.entry.domainKey);
                 try {

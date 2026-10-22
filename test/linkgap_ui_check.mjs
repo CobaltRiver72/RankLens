@@ -4,6 +4,7 @@
 // throwaway vault; headless Chrome over the DevTools protocol. Skips (exit 0) when Chrome is not installed. SHOTS=<folder> saves screenshots.
 // Run: node test/linkgap_ui_check.mjs        (REBUILD=1 rebuilds dist/ first: a stale dist/ fails this test)
 import assert from "node:assert/strict";
+import { UNLOCKED } from "./lib/unlocked.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -41,7 +42,7 @@ const R2 = "rival-two.invalid";
 const R3 = "rival-three.invalid";
 const R4 = "rival-four.invalid";
 const url = (p) => `https://${OWN}${p}`;
-const project = { id: P, name: "Sweep Detailing", client: `https://${OWN}/`, createdAt: 1, updatedAt: 1, competitorDomains: [R1, R2, R3, R4], cities: ["Naples", "Bonita Springs"], business: { addressLocality: "Naples" } };
+const project = { id: P, name: "Sweep Detailing", client: `https://${OWN}/`, createdAt: 1, updatedAt: 1, ...UNLOCKED, competitorDomains: [R1, R2, R3, R4], cities: ["Naples", "Bonita Springs"], business: { addressLocality: "Naples" } };
 const sitePage = [
   ["/", "home"],
   ["/ceramic-coating/", "service"],

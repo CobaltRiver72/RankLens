@@ -1,6 +1,7 @@
 // The 5 defects and the nit of docs/REVIEW-2026-10-06-decisions.md, one test each.
 // Run: TSX_TSCONFIG_PATH=./tsconfig.app.json node_modules/.bin/tsx test/lm_decisions_review_check.ts   (mcp/node_modules installed)
 import assert from "node:assert/strict";
+import { UNLOCKED } from "./lib/unlocked.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { createLmQueue } from "../server/lmQueue.mjs";
 import { createV1Read } from "../server/v1Read.mjs";
@@ -121,7 +122,7 @@ const ok = (m: string) => console.log(`  ✓ ${m}`);
 const PASSWORD = "throwaway check";
 const srv = await startThrowawayServer({ password: PASSWORD });
 try {
-  const P = { id: "p-rv", name: "Review Test", client: "https://rv.invalid/", createdAt: 1, updatedAt: 1, linkmapSync: { on: true, since: 1 } };
+  const P = { id: "p-rv", name: "Review Test", client: "https://rv.invalid/", createdAt: 1, updatedAt: 1, ...UNLOCKED, linkmapSync: { on: true, since: 1 } };
   const plan = (id: string, extra = {}) => ({ id, projectId: P.id, month: "2026-10", targetPage: "https://rv.invalid/a/", anchorType: "branded", anchorText: "Review Test", status: "planned", createdAt: 1, updatedAt: 1, ...extra });
   const kit = (itemId: string) => buildKit({ projectId: P.id, linkPlanItemId: itemId, title: "A guide", copyHtml: "<p>See <a href=\"https://rv.invalid/a/\">Review Test</a>.</p>", anchorText: "Review Test", anchorType: "branded", targetUrl: "https://rv.invalid/a/", images: [] }, 1, "operator");
   const put = await srv.putVault({ project: [P], trackedKeyword: [], linkPlanItem: [plan("withkit"), plan("nokit")], placementKit: [kit("withkit")], placementVersion: [], authorProfile: [], workItem: [], annotation: [], issue: [], lmDecision: [], "~tombstones": [] });

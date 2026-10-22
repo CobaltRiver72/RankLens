@@ -4,6 +4,7 @@
 // to a site: an approved page becomes ONE Work Plan item ("301 <page> → <target>, and change these links"). A page with clicks or backlinks to lose
 // (RankLens's own check) carries a red warning and needs a second click to approve. "Copy redirect list" gives `from → to` per approved 301;
 // "Verify redirects" traces each one once it's live (free, plain HTTP).
+import { assertWorkUnlocked } from "@/lib/onboarding/lockCache";
 import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { AlertTriangle, ArrowRight, Check, ClipboardCopy, Loader2, X } from "lucide-react";
@@ -117,7 +118,9 @@ export function SitePlan({ projectId, on }: { projectId: string; on: boolean }) 
     }
     const now = Date.now();
     const status = existing ? (existing.status === "dropped" ? "planned" : existing.status) : "planned";
-    const row = buildWorkItem({ ...workInputOf(c, changes), projectId, status }, existing?.id ?? workItemIdOf(projectId, c.key), { now, today: todayIso(), month: monthKey(new Date()) });
+    const input = workInputOf(c, changes);
+    await assertWorkUnlocked(projectId, [input.kind]); // tracking first: a page edit is site work, a redirect is a fix
+    const row = buildWorkItem({ ...input, projectId, status }, existing?.id ?? workItemIdOf(projectId, c.key), { now, today: todayIso(), month: monthKey(new Date()) });
     await db.workItem.put(existing ? { ...existing, ...row, createdAt: existing.createdAt, doneOn: existing.doneOn, status } : row);
     await db.lmDecision.put(decisionRow(projectId, c, "approved", "operator", now));
   }

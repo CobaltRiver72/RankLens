@@ -18,6 +18,7 @@ import { loadFromVault } from "../vaultSource.mjs";
 import { anchorClassifier, linksWithQuarantine } from "../anchors.mjs";
 import { uploadFile } from "../filesSource.mjs";
 import { CLAUDE, clock, readTables, writeTables } from "../vaultWrite.mjs";
+import { assertTrackingReady } from "../onboardingLock.mjs";
 import { DEDUPE, DRY_RUN, EVIDENCE, PROJECT, guarded, json, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
 
 const TYPES = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif" };
@@ -196,7 +197,7 @@ export function registerPlacementTools(server) {
     {
       title: "Create a placement kit",
       description:
-        "Write the kit for one planned link: the article (HTML or text), the anchor and target (default: the plan item's), images with alt text, and the author, which must be one of the client's saved profiles (list_author_profiles / upsert_author_profile) so every placement shows the same name and bio. One kit per planned link. The pre-order checks run and are stored with it: warnings (anchor mix, target page, business facts, fact statement, reused copy) are shown and never stop an order; the agency's name, an unsaved author or disavow anywhere is refused. Idempotent: a planned link that already has a kit returns it (use update_placement_kit).",
+        "TRACKING FIRST: refused with \"Tracking isn't ready for <client>: missing X, Y\" until the client's tracking is set up (onboarding_status) or Kalraj unlocks it in the app. Write the kit for one planned link: the article (HTML or text), the anchor and target (default: the plan item's), images with alt text, and the author, which must be one of the client's saved profiles (list_author_profiles / upsert_author_profile) so every placement shows the same name and bio. One kit per planned link. The pre-order checks run and are stored with it: warnings (anchor mix, target page, business facts, fact statement, reused copy) are shown and never stop an order; the agency's name, an unsaved author or disavow anywhere is refused. Idempotent: a planned link that already has a kit returns it (use update_placement_kit).",
       inputSchema: {
         project: PROJECT,
         linkPlanItemId: z.string().describe("The planned link (from link_plan)."),
@@ -217,6 +218,7 @@ export function registerPlacementTools(server) {
     },
     guarded(async ({ project, linkPlanItemId, dryRun, author, images, ...a }) => {
       const p = await resolveProject(project);
+      await assertTrackingReady(p);
       const projects = (await readTables(["project"])).tables.project || [];
       const names = ["placementKit", "placementVersion", "authorProfile", "prRelease", "linkPlanItem", "linkVendor"];
       const { tables: t0 } = await readTables(names);

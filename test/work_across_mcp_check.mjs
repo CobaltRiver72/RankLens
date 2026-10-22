@@ -1,6 +1,7 @@
 // The Work Plan due day and the all-clients read, end to end: a REAL server on a throwaway state directory, a real MCP client.
 // Nothing real is read. Run: node test/work_across_mcp_check.mjs        (mcp/node_modules installed)
 import assert from "node:assert/strict";
+import { UNLOCKED } from "./lib/unlocked.mjs";
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -102,8 +103,8 @@ async function call(name, args = {}, { expectError = false } = {}) {
   return body;
 }
 
-const A = { id: "p-a", name: "Alpha Detailing", client: "https://alpha.invalid/", createdAt: 1, updatedAt: 1 };
-const B = { id: "p-b", name: "Bravo Tint", client: "https://bravo.invalid/", createdAt: 2, updatedAt: 2 };
+const A = { id: "p-a", name: "Alpha Detailing", client: "https://alpha.invalid/", createdAt: 1, updatedAt: 1, ...UNLOCKED };
+const B = { id: "p-b", name: "Bravo Tint", client: "https://bravo.invalid/", createdAt: 2, updatedAt: 2, ...UNLOCKED };
 const T = { id: "p-t", name: "Trashed Garage", client: "https://trashed.invalid/", createdAt: 3, updatedAt: 3, trashedAt: 5 };
 const TODAY = "2026-10-14"; // a Wednesday; the all-clients read is told this so the groups do not depend on the real date
 

@@ -280,6 +280,7 @@ how far each client's history has synced, AI visibility, and what needs attentio
 - The server's Search Console store: totals per client, sync status, history progress (free).
 - The server's alerts, worked out from the same store and cached 30 minutes (free).
 - The AI tracker's newest cycle per client (free to read; the tracking itself is a paid switch on AI Visibility).
+- *Tracking* (added 2026-10-23): one read of `/api/onboarding/summary`: how many of the 14 tracking items each client has set up (Client → Setup). Free.
 - Your Google account's list of properties, only when you press "Check my Google account" (free).
 
 **On the page.**
@@ -302,7 +303,8 @@ how far each client's history has synced, AI visibility, and what needs attentio
 - *Totals row*: Clicks · 28d, Impressions · 28d (with change), Clients up 10%+, Clients down 10%+. Only clients with both periods fully
   stored count.
 - *Client table*
-  - Columns: Client, Clicks · 28d and Impressions · 28d (each with its change), Position, AI visibility ("7 of 9" answers named the client,
+  - Columns: Client, **Tracking** ("Ready", "11 of 14" set up, plus an "Unlocked" chip when Kalraj unlocked the client anyway; hover for what is
+    missing; click Client → Setup to finish), Clicks · 28d and Impressions · 28d (each with its change), Position, AI visibility ("7 of 9" answers named the client,
     the change, prompts lost), GSC history (Complete, Syncing now, Queued, Error, Starting sync…, Not connected, Not on the server yet).
     Hidden columns you can add: Clicks change, Impressions change (to sort by change), Property.
   - **Search clients…** (with a regex toggle), **Filters** (filter by client name), **Columns**, **Export** (CSV of the rows shown).
@@ -322,6 +324,7 @@ how far each client's history has synced, AI visibility, and what needs attentio
 | The client table (28-day clicks, impressions, position vs the 28 before) | `fleet_overview` | Read |
 | GSC history column, history card, fetcher state, Google connected or not | `gsc_status` | Read |
 | AI visibility column | `ai_portfolio` | Read |
+| Tracking column (how many of the 14 tracking items each client has) | `onboarding_status` (per client) | Read |
 | Needs attention and wins | `alerts` | Read |
 | Market standing across clients (not on this page, the same morning check) | `market_fleet` | Read |
 | Connection check for one client (which properties match its domain) | `connect_gsc_property` without `confirm` (preview only; connecting needs the user's yes) | Read |
@@ -1925,6 +1928,7 @@ to the vendor). Nothing is deleted: a link not going ahead is "Cancelled".
 **On the page.**
 
 *Header*: **Month** dropdown and **Plan a link**.
+*Tracking first* (added 2026-10-23): while the client's tracking is not ready (Client → Setup) and Kalraj has not unlocked it, a banner says "Tracking isn't ready for <client>: missing X, Y. Finish setup →" and **Plan a link** (here, in the Link Marketplace dialog, in Compare's link gap, in AI Sources and in What it takes), **Add**, and **Save kit** for a NEW placement kit are disabled. Reading, checks and kits already saved stay open. MCP: `create_link_plan_item` and `create_placement_kit` refuse with the same sentence.
 
 *Plan a link form*: Target page (pick the kind first: **Keyword targets** (pages tracked keywords aim at, with those keywords), **Services**, **Locations**, **Blog**, **Main pages**, **Other**, each with its count; then the page, with search and **Show all**; a kind read from the sitemap and not confirmed says "kind guessed"; or type the URL), Anchor type (Branded, Partial, Exact, Naked, Generic), Anchor text, Planned placement (Not
 decided, article, sidebar, footer, author bio, other), Vendor domain, Price, Currency, **Add** / **Cancel**. Under the price: the
@@ -2025,6 +2029,7 @@ that matters, independent sources, sits beside the total number of placements.
 **On the page.**
 
 *Header*: **Month** dropdown. Version chips with their status; **New version** once the latest is not a draft.
+*Tracking first* (added 2026-10-23): while the client's tracking is not ready (Client → Setup) and Kalraj has not unlocked it, a banner says "Tracking isn't ready for <client>: missing X, Y. Finish setup →" and **Start the release**, **New version** and **Approve** are disabled. Editing a draft and recording where a release was published stay open. MCP: `create_pr_release` and `approve_pr_release` refuse with the same sentence.
 
 *No release yet*: **Headline** and **Body**, then **Start the release**.
 
@@ -2165,6 +2170,7 @@ line it up against what the rankings did next.
   - **Draft from data**: opens the draft panel in "Ready to plan".
   - **Add work**: opens the add form.
   - The sidebar shows a badge on Work Plan with the number of open items planned for this month or earlier.
+- *Tracking first* (added 2026-10-23): while the client's tracking is not ready (Client → Setup) and Kalraj has not unlocked it, a banner says "Tracking isn't ready for <client>: missing X, Y. Finish setup →". The kinds that change the website, the Business Profile or build links (every On-page, Content, Google Business and link kind: Link outreach, Citation, Guest post, Paid placement, PR, Citations campaign) show "(after setup)" and cannot be added; **Draft from data** and LinkMap's **Add to plan** skip them; the Link building group's **Add to plan** is off. Still open: Technical (indexing, redirect, speed, sitemap, canonical), Force-index, Disavow clean-up, Monthly SEO report, Client call, Audit. MCP: `create_work_item`, `bulk_create_work_items`, `apply_playbook` and `apply_linkmap_decision` refuse the locked kinds with the same sentence.
 - Add work form
   - **Type of work**, grouped by area (On-page, Content, Technical, Off-page, Google Business, Reporting). Disavow is not
     offered.
@@ -2435,8 +2441,38 @@ hold, and what they wrote in their intake form. Every other page reads it.
 - Empty-record prompt: **Prefill from project** (name, website, US) and **Seed N profiles**.
 - Save bar (Business and Owner tabs): says if changes are unsaved, **Discard**, **Save**. Leaving the tab or client with unsaved
   changes asks first.
-- Tabs: **Business**, **Location** (reads "Location · confirm" until the pin is confirmed), **Owner**, **Services**, **Service areas**,
-  **Profiles (N)**, **Intake (N)**.
+- Tabs: **Setup** (first; reads "Setup · 3 to go" or "Setup · Unlocked" until tracking is ready), **Business**, **Location** (reads
+  "Location · confirm" until the pin is confirmed), **Owner**, **Services**, **Service areas**, **Profiles (N)**, **Intake (N)**.
+- **Setup** tab (added 2026-10-23; "tracking first", `docs/ONBOARDING-PLAN.md` Part 1): is tracking ready for this client? Kalraj's rule
+  of 2026-10-22: no PR, backlinks or site work until the tracking that will measure it is set up. Read-only except Unlock/Lock.
+  - Top line (three cards): **Tracking** ("Ready since 23 Oct" once it has read ready, or "3 of 14 to go"), **Costs a month** (every switch
+    that is on, as set) and **Onboarding** (the phase, 0 to 12, and its status).
+  - **Work on <client> is locked until tracking is ready** (shown while it is not ready and Kalraj has not unlocked it): says what stays
+    off (Monthly PR, Link Plan, buying links, placement kits, website and Business Profile work in the Work Plan) and what stays open
+    (setup, research, reports, imports, urgent fixes). **Unlock anyway** opens a box: "Why unlock it now?" (a reason is required; **Unlock
+    <client>**, **Cancel**). The unlock is saved on the client's record (so it syncs and is backed up) with who, when, the reason and
+    what was missing, and the Change Log shows it ("Tracking setup: unlocked by Kalraj: <reason> (missing then: …)"). Once unlocked the
+    card becomes a note with **Lock again**. Only Kalraj, in the app: the MCP cannot unlock, and the server refuses a tool write that
+    touches it.
+  - **The 14 things** (table; cards on a phone): each with its status (**Done**, **Missing**, **Waiting for first result**, **Not
+    needed**), one plain line on what is there or what is missing, what it costs a month, and **Set it up** (opens the screen and tab that
+    does it; **Open** when done). Click a row to open it. **Read again** re-reads from the stores now (otherwise the server keeps an answer
+    a minute). They are measured from stored data, never ticked by hand, and "switched on" is not enough where a first stored result is
+    the "before" every report measures against: 1 Search Console (connected, switched on, a first day stored); 2 start date and its
+    baseline written; 3 shop pin confirmed; 4 services with pages, Core picked, a main keyword each; 5 Google rankings (keywords tracked,
+    the schedule on, the main keywords tracked, a first check of each stored); 6 Google Maps (on, a first Maps result); 7 City keywords
+    (only when the site has location pages: filed, a live top-50 check stored, the passes tracked with a first check; otherwise "Not
+    needed"); 8 competitors (website competitors chosen, map competitors on each Core main keyword); 9 map grid (a keyword scheduled and
+    a scan stored, imported ones count); 10 Business Profile (tracking on and a first profile read stored); 11 AI visibility (prompts, on,
+    a first cycle of answers); 12 AI per keyword (on, a first keyword answer); 13 demand (a volume stored for every tracked keyword);
+    14 Google Analytics (connected; **recommended, never blocks**).
+  - **Kalraj's decisions** (table; cards on a phone): the ten gates of the onboarding (start date and pin, Core services, page kinds,
+    service keyword table, tracking schedule, city keywords, competitors, grid keywords, Business Profile reading, AI prompts), each
+    with who decided, when, what, and what he approved to spend. Claude records them through `onboarding_set` as he decides.
+  - Data: `GET /api/onboarding/status?client=` (the 14 items, the lock, the phase, the gates, the override), `GET /api/onboarding/summary`
+    (every client, for Portfolio). The state is one column on the client's record (`project.onboarding`).
+  - MCP: `onboarding_status` (read it first when onboarding or continuing a client) and `onboarding_set` (the phase and the gates; never
+    an unlock). Locked MCP writes refuse with "Tracking isn't ready for <client>: missing X, Y".
 - **Service areas** tab (added 2026-10-20): every filed keyword no service holds, under the page it targets, with the same **Money**
   and **Track** switches as Services (one keyword list for all of RankLens). **City pages**: one card per location page from the
   sitemap ("Milton", with its service pages nested under it), each with its keywords, an add box (files the keyword on that page,

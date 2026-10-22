@@ -11,6 +11,7 @@ import { ExternalLink, Globe } from "lucide-react";
 import { db, type Project } from "@/lib/db";
 import { aiSources, type AiSources } from "@/lib/ai/client";
 import { addLinkPlanItem } from "@/lib/linkplan/store";
+import { useTrackingLock } from "@/lib/onboarding/useOnboarding";
 import { monthKey } from "@/lib/work/store";
 import { useDomainEntities } from "@/lib/useBacklinks";
 import { safeHref } from "@/lib/safeHref";
@@ -53,6 +54,7 @@ function ExampleLink({ url }: { url?: string }) {
 }
 
 export function Sources({ project, goSettings }: { project: Project; goSettings: () => void }) {
+  const tracking = useTrackingLock(project.id);
   const wide = useMediaQuery(TABLE_MEDIA);
   const [data, setData] = React.useState<AiSources | null>(null);
   const [error, setError] = React.useState<string | null>(null);
@@ -155,7 +157,7 @@ export function Sources({ project, goSettings }: { project: Project; goSettings:
     s.status !== "none" ? null : done.has(s.domain) ? (
       <span className="text-xs font-medium text-good">Added to the Link Plan.</span>
     ) : (
-      <ConfirmCost label="Add to Link Plan" size="xs" variant="outline" busy={busy} disabled={!data.clientDomain} onConfirm={() => add(s.domain, s.citations)} />
+      <ConfirmCost label="Add to Link Plan" size="xs" variant="outline" busy={busy} disabled={!data.clientDomain || tracking.locked} onConfirm={() => add(s.domain, s.citations)} />
     );
   const statusChip = (s: SiteRow) =>
     s.status === "own" ? <Chip variant="good">Your site</Chip> : s.status === "listed" ? <Chip variant="good">You're listed</Chip> : s.status === "planned" ? <Chip variant="info">Link planned</Chip> : null;

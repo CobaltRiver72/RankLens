@@ -9,6 +9,7 @@ import { vendorIsUntagged, vendorNeedsData } from "../../src/lib/marketplace/typ
 import { loadFromVault } from "../vaultSource.mjs";
 import { anchorClassifier, linksWithQuarantine } from "../anchors.mjs";
 import { CLAUDE, clock, randomId, readTables, writeTables } from "../vaultWrite.mjs";
+import { assertTrackingReady } from "../onboardingLock.mjs";
 import { CURSOR, DEDUPE, DRY_RUN, EVIDENCE, MONTH, PAGE_SIZE, PROJECT, allProjects, guarded, json, matchProject, paginate, projectRef, refuseTrashed, resolveProject, writeReport } from "../toolkit.mjs";
 import { pageKey } from "./rank.mjs";
 import { anchorMatch, checkPlacement, decodeEntities, extractLinks } from "../../src/lib/placement/checkPlacement.ts";
@@ -246,11 +247,12 @@ export function registerMarketplaceTools(server) {
     {
       title: "Plan a link",
       description:
-        "Plan a link for a client and month: target page, anchor type and text, vendor, price, status. Optionally creates and links a Work Plan item. Idempotent with dedupeKey.",
+        "Plan a link for a client and month: target page, anchor type and text, vendor, price, status. Optionally creates and links a Work Plan item. Idempotent with dedupeKey. TRACKING FIRST: refused with \"Tracking isn't ready for <client>: missing X, Y\" until the client's tracking is set up (onboarding_status) or Kalraj unlocks it in the app.",
       inputSchema: { project: PROJECT, month: MONTH, ...PLAN_FIELDS, dryRun: DRY_RUN },
     },
     guarded(async ({ project, month, dryRun, vendor, createWorkItem, ...a }) => {
       const p = await resolveProject(project);
+      await assertTrackingReady(p);
       // Where the price came from (given, the vendor's price on file, or none), and any warning about the vendor, for the answer.
       let fill = null;
       let vendorWarning = null;

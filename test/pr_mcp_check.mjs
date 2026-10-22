@@ -10,6 +10,7 @@
 //
 // Run: node test/pr_mcp_check.mjs        (mcp/node_modules installed)
 import assert from "node:assert/strict";
+import { UNLOCKED } from "./lib/unlocked.mjs";
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -26,7 +27,7 @@ const base = `http://127.0.0.1:${port}`;
 const log = (...a) => console.log(...a);
 const VERBOSE = !!process.env.VERBOSE;
 
-const P = { id: "p-sfsc", name: "SFSC Test Detailers", client: "https://www.sfsc-test.invalid/", createdAt: 1, updatedAt: 1 };
+const P = { id: "p-sfsc", name: "SFSC Test Detailers", client: "https://www.sfsc-test.invalid/", createdAt: 1, updatedAt: 1, ...UNLOCKED };
 
 // --- the fake network -----------------------------------------------------------
 const CLIENT = "https://www.sfsc-test.invalid/ceramic-coating/";

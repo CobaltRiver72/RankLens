@@ -10,7 +10,7 @@ import type { FieldDiff } from "./types.ts";
 type Row = Record<string, unknown>;
 
 /** Fields that change on every write and say nothing. */
-const NOISE = new Set(["updatedAt", "updatedBy", "createdAt", "createdBy", "id", "projectId", "dedupeKey"]);
+const NOISE = new Set(["updatedAt", "updatedBy", "createdAt", "createdBy", "id", "projectId", "dedupeKey", "trackingReadySince"]);
 
 const LABELS: Record<string, string> = {
   name: "Name",
@@ -30,6 +30,8 @@ const LABELS: Record<string, string> = {
   mapGrid: "Map grid",
   gbpTracking: "Business Profile tracking",
   homePoint: "Home point",
+  onboarding: "Tracking setup",
+  "onboarding.override": "Tracking-first override",
   volumes: "Keyword volumes",
   area: "Shops nearby",
   "business.legalName": "Legal name",
@@ -88,6 +90,18 @@ function hoursText(v: unknown): string | null {
   );
 }
 
+/** The tracking-first setup in words: the override (who unlocked it and why), the phase, the gates decided. */
+function onboardingText(v: Row): string {
+  const ov = isPlain(v.override) ? v.override : null;
+  const parts: string[] = [];
+  if (ov) parts.push(`unlocked by ${String(ov.by ?? "Kalraj")}: ${clip(String(ov.reason ?? ""), 100)}${Array.isArray(ov.missingAtUnlock) && ov.missingAtUnlock.length ? ` (missing then: ${(ov.missingAtUnlock as unknown[]).map(String).join(", ")})` : ""}`);
+  else if (Array.isArray(v.overrideLog) && v.overrideLog.length) parts.push("locked");
+  if (typeof v.phase === "number") parts.push(`phase ${v.phase}`);
+  const gates = isPlain(v.gates) ? Object.keys(v.gates).length : 0;
+  if (gates) parts.push(`${gates} gate${gates === 1 ? "" : "s"} decided`);
+  return parts.length ? parts.join("; ") : "—";
+}
+
 /** One value, readable: the activity log's own words, with hours and plain records spelled out. */
 export function compactValue(path: string, v: unknown): string {
   if (v === undefined || v === null || v === "") return "—";
@@ -95,6 +109,7 @@ export function compactValue(path: string, v: unknown): string {
     const h = hoursText(v);
     if (h) return h;
   }
+  if (path === "onboarding" && isPlain(v)) return onboardingText(v);
   if (Array.isArray(v) && v.length && v.every((x) => x && typeof x === "object" && !Array.isArray(x))) {
     // A list of records (places, prompts, steps): their names when they have them, else how many.
     const names = (v as Row[]).map((x) => x.name ?? x.title ?? x.label ?? x.text ?? x.query).filter((x): x is string => typeof x === "string" && !!x);
@@ -118,7 +133,7 @@ export function flatten(row: Row | null | undefined): Row {
   const out: Row = {};
   for (const [k, v] of Object.entries(row ?? {})) {
     if (NOISE.has(k)) continue;
-    if (isPlain(v) && Object.keys(v).length && !/^(rankSchedule|aiTracking|mapGrid|linkmapSync|homePoint|volumes|area|gbpTracking)$/.test(k)) {
+    if (isPlain(v) && Object.keys(v).length && !/^(rankSchedule|aiTracking|mapGrid|linkmapSync|homePoint|volumes|area|gbpTracking|onboarding)$/.test(k)) {
       for (const [k2, v2] of Object.entries(v)) out[`${k}.${k2}`] = v2;
     } else out[k] = v;
   }

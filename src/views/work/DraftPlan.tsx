@@ -18,6 +18,8 @@ import { addDays, isoDay } from "@/lib/placement/results";
 import { addWork, horizonMonths, monthLabel } from "@/lib/work/store";
 import { draftPlan, needsPage, type DraftItem, type PlanDraft, type QueryRow } from "@/lib/work/plan";
 import { kindLabel } from "@/lib/work/types";
+import { useTrackingLock } from "@/lib/onboarding/useOnboarding";
+import { isLockedWorkKind } from "@/lib/onboarding/lock";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { CheckRow, Field, Select } from "@/components/ui/field";
@@ -25,6 +27,9 @@ import { Note } from "@/components/ui/note";
 
 export function DraftPlan({ projectId, onClose }: { projectId: string; onClose: () => void }) {
   const project = useLiveQuery(() => db.project.get(projectId), [projectId]);
+  // Tracking first: while the client's tracking is not ready, drafts of site, Business Profile and link work cannot be added.
+  const tracking = useTrackingLock(projectId);
+  const blocked = (d: { kind: string }) => tracking.locked && isLockedWorkKind(d.kind);
   const work = useLiveQuery(() => db.workItem.where("projectId").equals(projectId).toArray(), [projectId]);
   const issues = useLiveQuery(() => db.issue.where("projectId").equals(projectId).toArray(), [projectId]);
   const months = React.useMemo(() => horizonMonths(3), []);
@@ -87,7 +92,7 @@ export function DraftPlan({ projectId, onClose }: { projectId: string; onClose: 
       });
       if (note) result.notes.unshift(note);
       setPlan(result);
-      setPicked(new Set(result.drafts.map((d) => d.dedupeKey)));
+      setPicked(new Set(result.drafts.filter((d) => !blocked(d)).map((d) => d.dedupeKey)));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -102,7 +107,7 @@ export function DraftPlan({ projectId, onClose }: { projectId: string; onClose: 
     setError(null);
     let done = 0;
     try {
-      const chosen = plan.drafts.filter((d) => picked.has(d.dedupeKey));
+      const chosen = plan.drafts.filter((d) => picked.has(d.dedupeKey) && !blocked(d));
       for (const d of chosen) {
         // Once per draft, even after a double click or from another tab.
         const exists = await db.workItem.where("projectId").equals(projectId).filter((w) => w.dedupeKey === d.dedupeKey).count();
@@ -175,13 +180,14 @@ export function DraftPlan({ projectId, onClose }: { projectId: string; onClose: 
               {plan.drafts.map((d) => (
                 <li key={d.dedupeKey} className="py-3">
                   <CheckRow
-                    checked={picked.has(d.dedupeKey)}
+                    checked={picked.has(d.dedupeKey) && !blocked(d)}
+                    disabled={blocked(d)}
                     onChange={() => toggle(d)}
                     label={
                       <span className="flex flex-wrap items-center gap-2">
                         <span className="min-w-0 font-medium [overflow-wrap:anywhere]">{d.title}</span>
                         <Chip variant={d.priority === "high" ? "warning" : "neutral"}>{d.priority === "high" ? "High" : d.priority === "medium" ? "Medium" : "Low"}</Chip>
-                        <span className="text-xs text-muted-foreground">{kindLabel(d.kind)}</span>
+                        <span className="text-xs text-muted-foreground">{kindLabel(d.kind)}{blocked(d) ? " · after setup" : ""}</span>
                       </span>
                     }
                     help={

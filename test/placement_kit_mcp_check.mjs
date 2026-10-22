@@ -5,6 +5,7 @@
 // SAFETY: fresh mkdtemp state dir, random 127.0.0.1 port, two throwaway clients.
 // Run: node test/placement_kit_mcp_check.mjs   (VERBOSE=1 prints every answer)
 import assert from "node:assert/strict";
+import { UNLOCKED } from "./lib/unlocked.mjs";
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -21,8 +22,8 @@ const base = `http://127.0.0.1:${port}`;
 const VERBOSE = !!process.env.VERBOSE;
 const log = (...a) => console.log(...a);
 
-const P1 = { id: "p-test-1", name: "Test Detailer", client: null, domain: "test-detailer.invalid", brandTerms: ["test detailer"], serviceTerms: ["ceramic coating"], cities: ["Test City"], business: { telephone: "+12395551234", foundingDate: "2010" }, createdAt: 1, updatedAt: 1 };
-const P2 = { id: "p-test-2", name: "Second Test Shop", client: null, domain: "second-test-shop.invalid", createdAt: 1, updatedAt: 1 };
+const P1 = { id: "p-test-1", name: "Test Detailer", client: null, domain: "test-detailer.invalid", brandTerms: ["test detailer"], serviceTerms: ["ceramic coating"], cities: ["Test City"], business: { telephone: "+12395551234", foundingDate: "2010" }, createdAt: 1, updatedAt: 1, ...UNLOCKED };
+const P2 = { id: "p-test-2", name: "Second Test Shop", client: null, domain: "second-test-shop.invalid", createdAt: 1, updatedAt: 1, ...UNLOCKED };
 
 // --- server -----------------------------------------------------------------------
 

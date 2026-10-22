@@ -17,6 +17,7 @@
 // becomes a habit the operator can perform safely at any time.
 // ---------------------------------------------------------------------------
 
+import { assertWorkUnlocked } from "@/lib/onboarding/lockCache";
 import { db, uid } from "@/lib/db";
 import type { Provenance } from "@/lib/provenance";
 import type { WorkItem, WorkPriority } from "./types";
@@ -133,6 +134,8 @@ export async function applyPlaybook(
     // collide with it.
     const clash = await db.workItem.bulkGet(candidates.map((c) => c.id));
     const toAdd = candidates.filter((_, i) => !clash[i]);
+    // Tracking first: refuse a client whose tracking is not ready when a step is website, Business Profile or link work.
+    for (const id of new Set(toAdd.map((r) => r.projectId))) await assertWorkUnlocked(id, toAdd.filter((r) => r.projectId === id).map((r) => r.kind));
     if (toAdd.length) await db.workItem.bulkAdd(toAdd);
     return { created: toAdd.length, existed: existing.length };
   });

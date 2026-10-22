@@ -22,7 +22,8 @@ import { parseUrlList } from "../../src/lib/pr/syndication.ts";
 import { checkSyndicationBatch, makeCheckLink } from "../../server/syndication.mjs";
 import { uploadFile } from "../filesSource.mjs";
 import { CLAUDE, clock, randomId, readTables, writeTables } from "../vaultWrite.mjs";
-import { DAY, DEDUPE, DRY_RUN, EVIDENCE, MONTH, PROJECT, fail, guarded, json, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
+import { DAY, DEDUPE, DRY_RUN, EVIDENCE, MONTH, PROJECT, allProjects, fail, guarded, json, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
+import { assertTrackingReady } from "../onboardingLock.mjs";
 import { checkPlacement } from "./marketplace.mjs";
 
 const MAX_URLS = 300;
@@ -135,7 +136,7 @@ export function registerPrTools(server) {
     {
       title: "Create a press release (or its next version)",
       description:
-        "Write a client's press release for a month as a DRAFT. With no release yet for the month, headline and body are required. When the month's release is already approved (or sent, or published) its copy is locked, so this starts the NEXT VERSION as a new draft: the copy carries over, pass only what changes. The new version needs its own fact check and its own approval; earlier versions are superseded when it is approved. A month that has a draft already is edited with update_pr_release. The agency's name and \"disavow\" are refused anywhere in the copy, links, alt text or captions.",
+        "TRACKING FIRST: refused with \"Tracking isn't ready for <client>: missing X, Y\" until the client's tracking is set up (onboarding_status) or Kalraj unlocks it in the app. Write a client's press release for a month as a DRAFT. With no release yet for the month, headline and body are required. When the month's release is already approved (or sent, or published) its copy is locked, so this starts the NEXT VERSION as a new draft: the copy carries over, pass only what changes. The new version needs its own fact check and its own approval; earlier versions are superseded when it is approved. A month that has a draft already is edited with update_pr_release. The agency's name and \"disavow\" are refused anywhere in the copy, links, alt text or captions.",
       inputSchema: {
         project: PROJECT,
         month: MONTH,
@@ -155,6 +156,7 @@ export function registerPrTools(server) {
     },
     guarded(async ({ project, month, images, distributionService, evidence, dedupeKey, dryRun, ...copy }) => {
       const p = await resolveProject(project);
+      await assertTrackingReady(p); // tracking first: no PR before the tracking that will measure it (docs/ONBOARDING-PLAN.md)
       let stored;
       const compute = (t) => {
         const rows = t.prRelease || [];
@@ -289,7 +291,7 @@ export function registerPrTools(server) {
     {
       title: "Approve a press release version (locks its copy)",
       description:
-        "Approve a draft. THE COPY IS LOCKED from then on, on the server, and any earlier draft or approved-but-unsent version of the month is superseded. Approval is the operator's decision: call WITHOUT confirm first to see what would lock and any warnings, tell the user, and only pass confirm: true, with their yes quoted in evidence, after they say yes. approvedBy is the person who approved it (the user), never Claude. A failed fact check blocks approval; no fact check at all is allowed and is recorded on the release as a warning.",
+        "TRACKING FIRST: refused like create_pr_release for a client whose tracking is not ready. Approve a draft. THE COPY IS LOCKED from then on, on the server, and any earlier draft or approved-but-unsent version of the month is superseded. Approval is the operator's decision: call WITHOUT confirm first to see what would lock and any warnings, tell the user, and only pass confirm: true, with their yes quoted in evidence, after they say yes. approvedBy is the person who approved it (the user), never Claude. A failed fact check blocks approval; no fact check at all is allowed and is recorded on the release as a warning.",
       inputSchema: {
         releaseId: z.string().min(1),
         approvedBy: z.string().min(1).max(200).describe("Who approved it: the user's name."),
@@ -301,6 +303,12 @@ export function registerPrTools(server) {
     guarded(async ({ releaseId, approvedBy, confirm, evidence, dryRun }) => {
       if (/^claude$/i.test(approvedBy.trim())) return fail("approvedBy must be the person who approved it, not Claude.");
       if (confirm && !evidence?.trim()) return fail("Approving needs the user's yes, quoted, as evidence. Ask them, then pass confirm: true and evidence.");
+      {
+        // Tracking first: the release's client must have its tracking ready (or be unlocked by Kalraj) before a release is approved.
+        const rel = ((await readTables(["prRelease"])).tables.prRelease || []).find((r) => r.id === releaseId);
+        const owner = rel ? (await allProjects()).find((x) => x.id === rel.projectId) : null;
+        if (owner) await assertTrackingReady(owner);
+      }
       if (!confirm) {
         const { tables } = await readTables(["prRelease"]);
         const cur = (tables.prRelease || []).find((r) => r.id === releaseId);

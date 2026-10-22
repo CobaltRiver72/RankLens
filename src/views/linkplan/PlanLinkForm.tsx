@@ -20,6 +20,8 @@ import { Field, Select } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Note } from "@/components/ui/note";
 import { TargetPagePicker } from "@/views/linkplan/TargetPagePicker";
+import { TrackingBanner } from "@/components/TrackingBanner";
+import { useTrackingLock } from "@/lib/onboarding/useOnboarding";
 
 export const ANCHOR_LABEL: Record<PlanAnchorType, string> = {
   branded: "Branded",
@@ -95,6 +97,8 @@ export function PlanLinkForm({
   // One add per click: a double click used to plan the same link twice.
   const [saving, setSaving] = React.useState(false);
   const [err, setErr] = React.useState<string | null>(null);
+  // Tracking first: a link is not planned before the tracking that will measure it.
+  const tracking = useTrackingLock(projectId);
   const optionLabel = pre?.options.find((o) => o.key === priceKey)?.label;
   const priceNum = price ? Number(price) : undefined;
 
@@ -169,13 +173,14 @@ export function PlanLinkForm({
         <BudgetLine projectId={projectId} month={month} price={priceNum} currency={currency} />
       </div>
       {err && <Note tone="bad">{err}</Note>}
+      <TrackingBanner projectId={projectId} what="A link can't be planned until then." />
       <p className="text-xs text-muted-foreground">Free: this only plans the link. Nothing is ordered.</p>
       <div className="flex items-center justify-end gap-2 border-t pt-3">
         <Button variant="ghost" onClick={onDone}>
           Cancel
         </Button>
         <Button
-          disabled={saving || !target.trim() || !/^[A-Z]{3}$/.test(currency)}
+          disabled={saving || tracking.locked || !target.trim() || !/^[A-Z]{3}$/.test(currency)}
           onClick={async () => {
             setSaving(true);
             setErr(null);

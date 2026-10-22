@@ -53,6 +53,8 @@ import { useMediaQuery } from "@/lib/useMediaQuery";
 import { cn } from "@/lib/utils";
 import { useOpenLinksToPage } from "@/views/backlinks/openLinksToPage";
 import { KitPanel } from "@/views/linkplan/KitPanel";
+import { TrackingBanner } from "@/components/TrackingBanner";
+import { useTrackingLock } from "@/lib/onboarding/useOnboarding";
 import { ANCHOR_LABEL, PlanLinkForm, money } from "@/views/linkplan/PlanLinkForm";
 import { orderBlockReason, orderWarning } from "@/views/linkplan/KitData";
 import { Tip } from "@/components/charts/BarTip";
@@ -203,6 +205,7 @@ export function LinkPlan() {
   const [by, setBy] = React.useState<ByFilter>("all");
   const [showCancelled, setShowCancelled] = React.useState(false);
   const [adding, setAdding] = React.useState(false);
+  const tracking = useTrackingLock(projectId);
   const [cardSearch, setCardSearch] = React.useState("");
   // Round 7: the placement kit for one planned link, and a refusal to order without a clean kit.
   const [kitFor, setKitFor] = React.useState<string | null>(null);
@@ -404,6 +407,8 @@ export function LinkPlan() {
               ))}
             </Select>
             <Button
+              disabled={tracking.locked}
+              title={tracking.locked ? "Tracking isn't ready for this client yet (see the note below)." : undefined}
               onClick={() => {
                 setTab("links");
                 setAdding((v) => !v);
@@ -414,6 +419,8 @@ export function LinkPlan() {
           </>
         }
       />
+
+      <TrackingBanner projectId={projectId} what="New links, bought links and placement kits are off." />
 
       <Tabs label="Link Plan" tabs={tabItems} value={tab} onChange={setTab} />
 
@@ -458,7 +465,7 @@ export function LinkPlan() {
               title={`No links planned for ${monthLabel(month)}`}
               description="Plan one here, or ask Claude (create_link_plan_item). Checks of the live page land on each row."
               action={
-                <Button onClick={() => setAdding(true)}>
+                <Button disabled={tracking.locked} onClick={() => setAdding(true)}>
                   <Plus aria-hidden /> Plan a link
                 </Button>
               }

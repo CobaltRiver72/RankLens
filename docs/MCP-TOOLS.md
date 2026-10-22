@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 295 tools: 276 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 297 tools: 278 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -10,7 +10,7 @@ Every `project` accepts a name, a domain in any spelling (`https://www.acme.com/
 
 ### `create_work_item`
 
-Add one item to a client's Work Plan (or, with status done, to the Work Log). Idempotent with dedupeKey. Returns the exact row written.
+Add one item to a client's Work Plan (or, with status done, to the Work Log). Idempotent with dedupeKey. Returns the exact row written. TRACKING FIRST: work on the website, the Business Profile or links (every kind except the technical fixes, force-index, disavow clean-up, monthly-report, client-call and audit) is refused with "Tracking isn't ready for <client>: missing X, Y" until the client's tracking is set up (onboarding_status) or Kalraj unlocks it in the app.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -34,7 +34,7 @@ Add one item to a client's Work Plan (or, with status done, to the Work Log). Id
 
 ### `bulk_create_work_items`
 
-Add up to 500 work items in one write (one read and one precondition round trip). Each item may name its own project; otherwise the top-level project is used. Idempotent per dedupeKey.
+Add up to 500 work items in one write (one read and one precondition round trip). Each item may name its own project; otherwise the top-level project is used. Idempotent per dedupeKey. TRACKING FIRST: if any item is website, Business Profile or link work for a client whose tracking is not ready (and not unlocked by Kalraj), the WHOLE call is refused naming the client and what is missing; nothing is written.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -314,7 +314,7 @@ Set a Link Marketplace vendor's status (available, shortlisted, contacted, purch
 
 ### `create_link_plan_item`
 
-Plan a link for a client and month: target page, anchor type and text, vendor, price, status. Optionally creates and links a Work Plan item. Idempotent with dedupeKey.
+Plan a link for a client and month: target page, anchor type and text, vendor, price, status. Optionally creates and links a Work Plan item. Idempotent with dedupeKey. TRACKING FIRST: refused with "Tracking isn't ready for <client>: missing X, Y" until the client's tracking is set up (onboarding_status) or Kalraj unlocks it in the app.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -382,7 +382,7 @@ Fetch a live URL and check its link to the client: HTTP status, the link's rel (
 
 ### `create_placement_kit`
 
-Write the kit for one planned link: the article (HTML or text), the anchor and target (default: the plan item's), images with alt text, and the author, which must be one of the client's saved profiles (list_author_profiles / upsert_author_profile) so every placement shows the same name and bio. One kit per planned link. The pre-order checks run and are stored with it: warnings (anchor mix, target page, business facts, fact statement, reused copy) are shown and never stop an order; the agency's name, an unsaved author or disavow anywhere is refused. Idempotent: a planned link that already has a kit returns it (use update_placement_kit).
+TRACKING FIRST: refused with "Tracking isn't ready for <client>: missing X, Y" until the client's tracking is set up (onboarding_status) or Kalraj unlocks it in the app. Write the kit for one planned link: the article (HTML or text), the anchor and target (default: the plan item's), images with alt text, and the author, which must be one of the client's saved profiles (list_author_profiles / upsert_author_profile) so every placement shows the same name and bio. One kit per planned link. The pre-order checks run and are stored with it: warnings (anchor mix, target page, business facts, fact statement, reused copy) are shown and never stop an order; the agency's name, an unsaved author or disavow anywhere is refused. Idempotent: a planned link that already has a kit returns it (use update_placement_kit).
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -966,7 +966,7 @@ Write the canonical domain onto every project that has none, derived from its cl
 
 ### `create_pr_release`
 
-Write a client's press release for a month as a DRAFT. With no release yet for the month, headline and body are required. When the month's release is already approved (or sent, or published) its copy is locked, so this starts the NEXT VERSION as a new draft: the copy carries over, pass only what changes. The new version needs its own fact check and its own approval; earlier versions are superseded when it is approved. A month that has a draft already is edited with update_pr_release. The agency's name and "disavow" are refused anywhere in the copy, links, alt text or captions.
+TRACKING FIRST: refused with "Tracking isn't ready for <client>: missing X, Y" until the client's tracking is set up (onboarding_status) or Kalraj unlocks it in the app. Write a client's press release for a month as a DRAFT. With no release yet for the month, headline and body are required. When the month's release is already approved (or sent, or published) its copy is locked, so this starts the NEXT VERSION as a new draft: the copy carries over, pass only what changes. The new version needs its own fact check and its own approval; earlier versions are superseded when it is approved. A month that has a draft already is edited with update_pr_release. The agency's name and "disavow" are refused anywhere in the copy, links, alt text or captions.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1009,7 +1009,7 @@ Edit a DRAFT's copy (any change to the copy drops its fact check, so run it agai
 
 ### `approve_pr_release`
 
-Approve a draft. THE COPY IS LOCKED from then on, on the server, and any earlier draft or approved-but-unsent version of the month is superseded. Approval is the operator's decision: call WITHOUT confirm first to see what would lock and any warnings, tell the user, and only pass confirm: true, with their yes quoted in evidence, after they say yes. approvedBy is the person who approved it (the user), never Claude. A failed fact check blocks approval; no fact check at all is allowed and is recorded on the release as a warning.
+TRACKING FIRST: refused like create_pr_release for a client whose tracking is not ready. Approve a draft. THE COPY IS LOCKED from then on, on the server, and any earlier draft or approved-but-unsent version of the month is superseded. Approval is the operator's decision: call WITHOUT confirm first to see what would lock and any warnings, tell the user, and only pass confirm: true, with their yes quoted in evidence, after they say yes. approvedBy is the person who approved it (the user), never Claude. A failed fact check blocks approval; no fact check at all is allowed and is recorded on the release as a warning.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1101,6 +1101,22 @@ Read and write. With nothing to add or remove it returns the client's exclusion 
 | `removePages` | string[] |  |  |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 | `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+
+### `onboarding_set`
+
+Write (dryRun: true first). Records, on the client's record: the phase the pipeline is at (0 to 12: 0 Read context; 1 Record and facts; 2 Services and Core; 3 Page inventory; 4 Service-page keywords; 5 Rank tracking schedule; 6 City-page keywords; 7 Competitors; 8 Map grid; 9 Business Profile tracking; 10 AI visibility; 11 Verify and report; 12 Log) with its status (not_started | waiting_for_kalraj | done) and a note; and a gate decision (1 to 10: 1 Start date, confirm the shop pin; 2 Core services; 3 Page kinds; 4 Service keyword table; 5 Tracking schedule; 6 City keywords; 7 Competitors; 8 Grid keywords and cadence; 9 Business Profile competitor reading; 10 AI prompts and switches) with who decided, what, and the monthly cost approved. A gate is Kalraj's: pass his name in by and what he decided; Claude is refused as the decider. This records where onboarding is so a new session can continue; it changes nothing else, spends nothing, and can NEVER unlock a client (only Kalraj, in the app: Client → Setup → Unlock anyway). Read it back with onboarding_status.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `phase` | integer |  | The phase now (0 to 12). |
+| `status` | `not_started` \| `waiting_for_kalraj` \| `done` |  | That phase's status (needs phase). Default: what it was, else not_started. |
+| `note` | string |  | A line for the phase: what was done and what is next. |
+| `gate` | { n: integer, decision: string, by: string, note?: string, costUsd?: number } |  |  |
+| `unlock` | any |  | NOT ACCEPTED. Only Kalraj unlocks a client, in the app (Client → Setup → Unlock anyway, with a reason). Passing this is refused. |
+| `override` | string |  |  |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `gsc_sync_now`
 
@@ -3007,6 +3023,14 @@ Where a client's month of press release was published: TOTAL placements beside I
 ### `get_project`
 
 Read-only. The client's record: name, domain, notes, industry, project start date, the business facts (legal and Google name, address, phone, email, hours, map point, price range, service radius, description, logo) and the owner (name, role, bio, photo), the brand and service terms, cities, competitor names, the Local grid's places, AI aliases, and the URL exclusions, plus 'missing': what is still empty that the site's schema and the reports need. Source: the project record in the hosted vault, with its last-changed date and who changed it. Search Console shows the property only; it is connected by the user. The owner's date of birth and gender are recorded by the app and never returned.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+
+### `onboarding_status`
+
+Read-only, free. READ THIS FIRST when onboarding or continuing a client. Returns whether tracking is ready (all required items done) and the 14 items, each done | missing | waiting_first_data | not_needed with one plain line and what it costs a month as set: Search Console, start date and baseline, shop pin, services and Core, Google rankings, Google Maps, city keywords (not_needed when the site has no location pages), competitors, map grid, Business Profile, AI visibility, AI per keyword, demand (volumes), Google Analytics (recommended, not required). Measured from stored data, never ticked by hand: 'switched on' is not enough, a first stored result is required. `missing` is what to do next. `locked` is true while tracking is not ready and Kalraj has not unlocked the client: then Monthly PR, the Link Plan, placement kits and website, Business Profile and link work in the Work Plan are refused (create_pr_release, approve_pr_release, create_link_plan_item, create_placement_kit, create_work_item and bulk_create_work_items for those kinds, apply_playbook, apply_linkmap_decision). Setup, research, reports, imports and urgent fixes stay open. Also returns the pipeline `phase` (0 to 12) with each phase's status, the ten `gates` (Kalraj's decisions: who, when, what) and the override if Kalraj unlocked the client.
 
 | Field | Type | Required | Description |
 |---|---|---|---|

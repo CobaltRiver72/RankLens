@@ -275,6 +275,8 @@ let activityApi = null;
 let spendApi = null;
 let marketStoreRef = null;
 let aiStoreRef = null;
+// "Is tracking ready?" (onboardingStatus.mjs, onboardingApi.mjs): built on first use from the stores that are up.
+let onboardingApiHandle = null;
 
 // The daily off-server copy to RankLens's own Cloudflare R2 bucket
 // (offsiteBackup.mjs). Off until the RANKLENS_R2_* variables are set; capped
@@ -1063,6 +1065,14 @@ async function handleRequestInner(req, res) {
       if (await activityApi.handle(req, res, url)) return;
     }
 
+    // Is tracking ready for a client (the "tracking first" lock): the 14 items, from what is stored (onboardingStatus.mjs). Read-only.
+    if (pathname.startsWith("/api/onboarding/")) {
+      const retryS = overLimit(`${ip}:onboarding`, 240, 60 * 1000);
+      if (retryS) return rateLimited(res, retryS);
+      onboardingApiHandle ??= await buildOnboardingApi();
+      if (await onboardingApiHandle(req, res, url)) return;
+    }
+
     // What a client's timeline and its outcomes read: events, daily series, what worked (learnApi.mjs, learnData.mjs).
     if (pathname.startsWith("/api/learn/")) {
       const retryS = overLimit(`${ip}:learn`, 240, 60 * 1000);
@@ -1383,6 +1393,21 @@ async function startCosts() {
     await companion.spend.attachLog((day, rec) => costStore.recordDay(day, rec));
     console.log(`[ranklens] costs      ledger on; daily spend log on (${earlier} earlier days brought in)`);
   });
+}
+
+/** The onboarding routes, built on first use; a store that is not up yet is read as having nothing (and looked at again next time). */
+async function buildOnboardingApi() {
+  const { createOnboardingStatus } = await import("./onboardingStatus.mjs");
+  const { createOnboardingApi } = await import("./onboardingApi.mjs");
+  const M = await import("./placementMonitor.mjs");
+  const onboarding = createOnboardingStatus({
+    vault: M.createInProcessVault(vault.handle, "onboarding"),
+    market: () => marketStoreRef,
+    ai: () => aiStoreRef,
+    gsc: () => gscAccess,
+    reports: () => reportStore,
+  });
+  return createOnboardingApi({ onboarding, sendJson: json });
 }
 
 /** The learn routes, built on first use from whatever is up (a store that is not up is simply not read). */
@@ -1803,6 +1828,9 @@ async function openGsc() {
   gscAccess = {
     read: reader ? reader.read : async (fn, ...args) => store[fn](...args),
     info: (site) => ({ tracked: store.trackedSites().includes(site), history: historyOf(store, site) }),
+    // What is really stored for a property: the first day with data (onboarding: "history stored").
+    coverage: (site) => store.coverage(site),
+    isTracked: (site) => store.trackedSites().includes(site),
     // Google's URL Inspection answers, newest per page (contract §13.7): small reads on this connection.
     inspections: (site) => store.latestInspections(site),
   };

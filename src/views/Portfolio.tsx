@@ -51,6 +51,14 @@ interface FleetClient {
   tracked: boolean;
   summary: Totals | null;
 }
+interface TrackingLine {
+  ready: boolean;
+  unlocked: boolean;
+  doneCount: number;
+  total: number;
+  missing: string[];
+  override?: { by: string; at: number; reason: string };
+}
 interface PropertyStatus {
   clients: string[];
   tracked: boolean;
@@ -81,6 +89,8 @@ interface Row {
   position: number | null;
   /** The AI tracker's line for the client (named in how many of the newest cycle's answers), or null when the tracker isn't there. */
   ai: AiPortfolioLine | null;
+  /** Tracking first (docs/ONBOARDING-PLAN.md): how many of the 14 tracking items are set up, and whether Kalraj unlocked the client; null while it is being read. */
+  tracking: TrackingLine | null;
   /** Leads from Google (Google Analytics, the same 28 days) and the 28 before; null for a client with no Analytics, or nothing stored yet. */
   leads: number | null;
   prevLeads: number | null;
@@ -113,6 +123,21 @@ function Delta({ value }: { value: number | null }) {
   if (value === null) return <span className="text-muted-foreground">—</span>;
   const pct = Math.round(value * 100);
   return <span className={cn("tabular-nums", pct > 0 && "text-good", pct < 0 && "text-bad")}>{pct > 0 ? `+${pct}` : pct}%</span>;
+}
+
+/** Tracking first: "Ready", "11 of 14" or "Unlocked" (Kalraj unlocked a client whose tracking is not ready). */
+function TrackingCell({ line }: { line: TrackingLine | null }) {
+  if (!line) return <span className="text-muted-foreground">—</span>;
+  if (line.ready) return <Chip variant="good">Ready</Chip>;
+  const title = `${line.missing.length ? `Missing: ${line.missing.join(", ")}.` : ""}${line.unlocked && line.override ? ` ${line.override.by} unlocked it: ${line.override.reason}` : ""}`.trim();
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1.5" title={title}>
+      <span className="tabular-nums">
+        {line.doneCount} of {line.total}
+      </span>
+      {line.unlocked && <Chip variant="info">Unlocked</Chip>}
+    </span>
+  );
 }
 
 /** The history column says only what is not the normal case: a client with its full history has nothing to report. */
@@ -205,6 +230,14 @@ const COLUMNS: ColumnDef<Row, unknown>[] = [
       </span>
     ),
     meta: { label: "Client", filterType: "text" } satisfies ColumnMetaRL,
+  },
+  {
+    id: "tracking",
+    header: "Tracking",
+    size: COL_W.status,
+    accessorFn: (r) => (r.tracking ? (r.tracking.ready ? 100 : r.tracking.doneCount) : -1),
+    cell: ({ row }) => <TrackingCell line={row.original.tracking} />,
+    meta: { label: "Tracking ready (n of 14 set up)", exportValue: ((r: Row) => (r.tracking ? (r.tracking.ready ? "Ready" : `${r.tracking.doneCount} of ${r.tracking.total}${r.tracking.unlocked ? " (unlocked)" : ""}`) : undefined)) as never } satisfies ColumnMetaRL,
   },
   {
     id: "clicks",
@@ -491,6 +524,19 @@ export function Portfolio() {
     };
   }, []);
 
+  // Tracking first: one read for every client.
+  const [trackingLines, setTrackingLines] = React.useState<Map<string, TrackingLine> | null>(null);
+  React.useEffect(() => {
+    let live = true;
+    getJson<{ clients: (TrackingLine & { client: string })[] }>("/api/onboarding/summary").then(
+      (r) => live && setTrackingLines(new Map(r.clients.map((c) => [c.client, c]))),
+      () => live && setTrackingLines(null),
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+
   const rows = React.useMemo<Row[]>(() => {
     const cur = new Map((fleet?.cur ?? []).filter((c) => c.projectId).map((c) => [c.projectId as string, c]));
     const prev = new Map((fleet?.prev ?? []).filter((c) => c.projectId).map((c) => [c.projectId as string, c]));
@@ -532,14 +578,16 @@ export function Portfolio() {
           prevImpressions: p ? p.impressions : null,
           position: s?.position || null,
           ai: aiLines?.[project.id] ?? null,
+          // Kalraj's unlock is read from the local record (it is there the moment he clicks); the rest from the server.
+          tracking: trackingLines?.get(project.id) ? { ...(trackingLines.get(project.id) as TrackingLine), unlocked: !!project.onboarding?.override, ...(project.onboarding?.override ? { override: project.onboarding.override } : {}) } : null,
           leads: analytics?.leads.get(project.id)?.leads ?? null,
           prevLeads: analytics?.leads.get(project.id)?.prev ?? null,
         };
       })
       .sort((a, b) => (b.clicks ?? -1) - (a.clicks ?? -1) || a.project.name.localeCompare(b.project.name));
-  }, [projects, fleet, status, aiLines, analytics]);
+  }, [projects, fleet, status, aiLines, analytics, trackingLines]);
   const hasLeads = rows.some((r) => r.leads !== null);
-  const columns = React.useMemo(() => (hasLeads ? [...COLUMNS.slice(0, 4), LEADS_COLUMN, ...COLUMNS.slice(4)] : COLUMNS), [hasLeads]);
+  const columns = React.useMemo(() => (hasLeads ? [...COLUMNS.slice(0, 5), LEADS_COLUMN, ...COLUMNS.slice(5)] : COLUMNS), [hasLeads]);
   // The Search Console alerts and the Analytics ones in one list, worst first (the sort is stable: each source keeps its own order).
   const allAlerts = React.useMemo<Alert[]>(() => {
     const ga: Alert[] = (analytics?.alerts ?? []).map((a) => ({ clientId: a.client, projectId: a.client, name: a.clientName, kind: `ga4-${a.kind}`, severity: a.severity, title: a.title, detail: a.detail }));
@@ -619,6 +667,7 @@ export function Portfolio() {
               </span>
             )}
             stats={(r) => [
+              { label: "Tracking", value: <TrackingCell line={r.tracking} /> },
               { label: "Clicks, 28 days", value: <ValueWithDelta value={r.clicks} prev={r.prevClicks} /> },
               { label: "Impressions, 28 days", value: <ValueWithDelta value={r.impressions} prev={r.prevImpressions} /> },
               { label: "Position", value: <span className="tabular-nums">{fmtPos(r.position)}</span> },

@@ -5,6 +5,7 @@ import { lineProblem } from "../../src/lib/report/evidence.ts";
 import { effectiveDue } from "../../src/lib/work/board.ts";
 import { buildWorkItem, isOverdue, patchWorkItem, playbookCandidates, activeSteps, withStepAdded, withStepRemoved } from "../../src/lib/work/model.ts";
 import { CLAUDE, clock, randomId, readTables, writeTables } from "../vaultWrite.mjs";
+import { assertWorkAllowed } from "../onboardingLock.mjs";
 import {
   CURSOR,
   DAY,
@@ -111,11 +112,12 @@ export function registerWorkTools(server) {
     {
       title: "Create a work item",
       description:
-        "Add one item to a client's Work Plan (or, with status done, to the Work Log). Idempotent with dedupeKey. Returns the exact row written.",
+        "Add one item to a client's Work Plan (or, with status done, to the Work Log). Idempotent with dedupeKey. Returns the exact row written. TRACKING FIRST: work on the website, the Business Profile or links (every kind except the technical fixes, force-index, disavow clean-up, monthly-report, client-call and audit) is refused with \"Tracking isn't ready for <client>: missing X, Y\" until the client's tracking is set up (onboarding_status) or Kalraj unlocks it in the app.",
       inputSchema: { project: PROJECT, ...WORK_FIELDS, dryRun: DRY_RUN },
     },
     guarded(async ({ project, dryRun, ...input }) => {
       const p = await resolveProject(project);
+      await assertWorkAllowed(p, [input.kind]);
       const out = await writeTables(["workItem"], (t) => ({ ops: createOps(p.id, [input], t.workItem || []) }), { dryRun });
       const ch = out.changes[0];
       return json({
@@ -131,7 +133,7 @@ export function registerWorkTools(server) {
     {
       title: "Create many work items",
       description:
-        "Add up to 500 work items in one write (one read and one precondition round trip). Each item may name its own project; otherwise the top-level project is used. Idempotent per dedupeKey.",
+        "Add up to 500 work items in one write (one read and one precondition round trip). Each item may name its own project; otherwise the top-level project is used. Idempotent per dedupeKey. TRACKING FIRST: if any item is website, Business Profile or link work for a client whose tracking is not ready (and not unlocked by Kalraj), the WHOLE call is refused naming the client and what is missing; nothing is written.",
       inputSchema: {
         project: PROJECT.optional().describe("Default project for items that do not name one."),
         items: z.array(z.object({ project: PROJECT.optional(), ...WORK_FIELDS })).min(1).max(500),
@@ -148,6 +150,7 @@ export function registerWorkTools(server) {
         const { project: _drop, ...rest } = it;
         byProject.get(p.id).inputs.push(rest);
       }
+      for (const { p, inputs } of byProject.values()) await assertWorkAllowed(p, inputs.map((i) => i.kind));
       const out = await writeTables(
         ["workItem"],
         (t) => ({ ops: [...byProject.values()].flatMap(({ p, inputs }) => createOps(p.id, inputs, t.workItem || [])) }),
@@ -519,6 +522,12 @@ export function registerWorkTools(server) {
     },
     guarded(async ({ playbook, month, projects, evidence, dryRun }) => {
       const targets = await resolveProjects(projects);
+      {
+        // Tracking first: a playbook's site, Business Profile and link steps are refused for a client whose tracking is not ready.
+        const { tables: pt } = await readTables(["playbook"]);
+        const pb0 = findPlaybook(pt.playbook || [], playbook);
+        for (const p of targets) await assertWorkAllowed(p, activeSteps(pb0).map((s) => s.kind));
+      }
       let pbShown = null;
       const out = await writeTables(
         ["playbook", "workItem"],

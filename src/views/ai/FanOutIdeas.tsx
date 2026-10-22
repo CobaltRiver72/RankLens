@@ -1,6 +1,7 @@
 // The searches the AIs ran while answering the client's questions (their "fan-out"): content ideas. "Add to Work Plan" asks for a second
 // click; nothing is added by itself, and adding twice adds nothing.
 
+import { assertWorkUnlocked } from "@/lib/onboarding/lockCache";
 import * as React from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { db, type Project } from "@/lib/db";
@@ -37,6 +38,7 @@ export function FanOutIdeas({ project, fanOut, clientDomain }: { project: Projec
     setFailed(false);
     try {
       const input = ideaWorkInput(f, clientDomain);
+      await assertWorkUnlocked(project.id, [input.kind]); // tracking first
       const have = (await db.workItem.where("projectId").equals(project.id).toArray()).find((w) => w.dedupeKey === input.dedupeKey);
       if (!have) await db.workItem.put(buildWorkItem({ ...input, projectId: project.id }, ideaItemId(project.id, f.query), { now: Date.now(), today: todayIso(), month: monthKey(new Date()) }));
       setAdded((a) => new Set(a).add(f.query));

@@ -53,6 +53,11 @@ BUSINESS PROFILE EXTRAS (Local): gbp_spam, gbp_review_race, gbp_posts_photos, gb
 API USE PER CLIENT: api_usage.
 - "How many Ahrefs units / Mangools rows / Semrush units did <client> use this month": api_usage (or cost_report's apiUsage). Say the figures in their own units and never turn them into dollars (the plans are paid by the month; DataForSEO is the only one in dollars: dataforseo_spend). A figure marked estimated is the price list's, with nothing read back. Counting began on the day api_usage's startedOn names: earlier use is not in it.
 
+TRACKING FIRST: NO PR, LINKS OR SITE WORK BEFORE THE TRACKING THAT WILL MEASURE IT (Kalraj, 2026-10-22).
+- When you onboard or continue a client, call onboarding_status FIRST. It says whether tracking is ready (14 items, each done, missing, waiting for its first stored result, or not needed; Google Analytics is recommended, not required), what each costs a month, the pipeline phase (0 to 12) and Kalraj's gate decisions. "Switched on" is not enough: a first stored result is the "before" every report measures against.
+- Until tracking is ready (or Kalraj unlocks the client in the app, with a reason) these writes are refused with "Tracking isn't ready for <client>: missing X, Y": create_pr_release, approve_pr_release, create_link_plan_item, create_placement_kit, create_work_item / bulk_create_work_items / apply_playbook / apply_linkmap_decision for website, Business Profile and link work. Setup, research, reports, imports and urgent fixes (technical kinds) stay open. Finish the missing items instead; never work around the refusal.
+- Only Kalraj unlocks a client, in the app (Client → Setup → Unlock anyway). You cannot, and you never ask the server to. Record where onboarding is with onboarding_set (the phase, and each gate's decision with who decided: Kalraj, never you); read it back with onboarding_status.
+
 ALWAYS:
 - Anything that spends money (checks, scans, pulls, switches that run on a schedule) shows its cost first and runs only after the owner's yes in chat; use dryRun / no confirm first.
 - Search Console and Google Analytics are connected only by the owner (connect_gsc_property, connect_ga4_property: after his explicit yes).

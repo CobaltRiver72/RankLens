@@ -29,6 +29,8 @@ import { PageHeader } from "@/components/PageHeader";
 import { ClaudeBadge } from "@/components/Provenance";
 import { ScrollView } from "@/components/ViewContainer";
 import { Button } from "@/components/ui/button";
+import { TrackingBanner } from "@/components/TrackingBanner";
+import { useTrackingLock } from "@/lib/onboarding/useOnboarding";
 import { Card } from "@/components/ui/card";
 import { Chip, type ChipProps } from "@/components/ui/chip";
 import { ConfirmCost } from "@/components/ui/confirm-cost";
@@ -144,6 +146,8 @@ export function PrReleases() {
         }
       />
 
+      <TrackingBanner projectId={projectId} what="A release can't be started or approved until then." />
+
       {!versions.length ? (
         <NewRelease projectId={projectId} month={month} onCreated={setPickedId} />
       ) : (
@@ -167,6 +171,7 @@ function NewRelease({ projectId, month, onCreated }: { projectId: string; month:
   const [body, setBody] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
+  const { locked } = useTrackingLock(projectId);
   return (
     <Card className="space-y-3 p-4">
       <p className="text-sm text-muted-foreground">No release for {monthLabel(month)} yet. Write it here, or ask Claude to draft it.</p>
@@ -179,7 +184,8 @@ function NewRelease({ projectId, month, onCreated }: { projectId: string; month:
       {error && <Note tone="bad">{error}</Note>}
       <div>
         <Button
-          disabled={busy}
+          disabled={busy || locked}
+          title={locked ? "Tracking isn't ready for this client yet (see the note above)." : undefined}
           onClick={() => {
             setBusy(true);
             createRelease(projectId, month, { headline, body })
@@ -198,12 +204,13 @@ function NewRelease({ projectId, month, onCreated }: { projectId: string; month:
 function NewVersionButton({ projectId, month, onCreated }: { projectId: string; month: string; onCreated: (id: string) => void }) {
   const [error, setError] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
+  const { locked } = useTrackingLock(projectId);
   return (
     <>
       <Button
         variant="outline"
-        disabled={busy}
-        title="The copy is locked, so a change is a new version: it starts as a draft with its own fact check and approval."
+        disabled={busy || locked}
+        title={locked ? "Tracking isn't ready for this client yet (see the note above)." : "The copy is locked, so a change is a new version: it starts as a draft with its own fact check and approval."}
         onClick={() => {
           setBusy(true);
           createRelease(projectId, month, {})
@@ -234,6 +241,7 @@ function ReleaseCard({ release }: { release: PrRelease }) {
   const review = reviewForApproval(release);
   const run = (p: Promise<unknown>) => p.then(() => setError(null)).catch((e) => setError(errorText(e)));
   const status = STATUS_CHIP[release.status];
+  const tracking = useTrackingLock(release.projectId);
 
   // Three parts of this card save on their own (the copy, the fact check, the distribution), so leaving with any of them unsaved asks first.
   const anyDirty = dirty || factDirty || distDirty;
@@ -311,8 +319,8 @@ function ReleaseCard({ release }: { release: PrRelease }) {
               <ConfirmCost
                 label="Approve"
                 icon={<Check />}
-                disabled={!review.ok || dirty || !approver.trim()}
-                title={review.ok ? "Locks the copy: a change after this is a new version." : review.blockers.join(" ")}
+                disabled={!review.ok || dirty || !approver.trim() || tracking.locked}
+                title={tracking.locked ? "Tracking isn't ready for this client yet (see the note above)." : review.ok ? "Locks the copy: a change after this is a new version." : review.blockers.join(" ")}
                 onConfirm={() => run(approve(release.id, approver))}
               />
               <p className="basis-full text-xs text-muted-foreground">Approving locks the copy: a change after that is a new version.</p>

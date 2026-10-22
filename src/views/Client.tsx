@@ -42,6 +42,8 @@ import { CheckRow, Field, Select } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Note } from "@/components/ui/note";
 import { Tabs, type TabItem } from "@/components/ui/tabs";
+import { Setup } from "@/views/client/Setup";
+import { useTrackingLock } from "@/lib/onboarding/useOnboarding";
 import { Textarea } from "@/components/ui/textarea";
 import { SearchInput, Toolbar } from "@/components/ui/toolbar";
 import { TableFrame } from "@/components/ui/table-frame";
@@ -91,8 +93,8 @@ const KINDS: { v: BusinessKind; label: string }[] = [
   { v: "other", label: "Other" },
 ];
 
-type Tab = "business" | "location" | "owner" | "services" | "areas" | "profiles" | "intake";
-const TAB_IDS: Tab[] = ["business", "location", "owner", "services", "areas", "profiles", "intake"];
+type Tab = "setup" | "business" | "location" | "owner" | "services" | "areas" | "profiles" | "intake";
+const TAB_IDS: Tab[] = ["setup", "business", "location", "owner", "services", "areas", "profiles", "intake"];
 
 const SUBTITLE = "Who this business is, who runs it, and which profiles they hold: the record every other page refers to.";
 
@@ -130,6 +132,7 @@ export function Client() {
       [projectId],
     ) ?? 0;
   const [tab, setTab] = useScreenTab<Tab>("business", TAB_IDS);
+  const lock = useTrackingLock(projectId);
 
   /**
    * Edits live in a DRAFT until Save.
@@ -293,6 +296,15 @@ export function Client() {
   const pinConfirmed = !!project.homePoint?.confirmedAt;
 
   const tabs: TabItem<Tab>[] = [
+    {
+      id: "setup",
+      label: (
+        <>
+          Setup
+          {lock.status && !lock.ready && <Chip variant={lock.unlocked ? "info" : "warning"}>{lock.unlocked ? "Unlocked" : `${lock.status.total - lock.status.doneCount} to go`}</Chip>}
+        </>
+      ),
+    },
     { id: "business", label: "Business" },
     {
       id: "location",
@@ -383,6 +395,8 @@ export function Client() {
           setTab(v);
         }}
       />
+
+      {tab === "setup" && <Setup project={project} />}
 
       {tab === "business" && (
         <div className="space-y-6">

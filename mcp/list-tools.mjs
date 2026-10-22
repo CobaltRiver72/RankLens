@@ -27,7 +27,7 @@ const WRITE = new Set([
   "set_local_finder", "save_serp_screenshot", "set_report_screenshots",
   "add_cost", "update_cost", "set_comparison_price", "set_platforms", "set_platform_costs",
   // MCP session A (docs/MCP-PARITY-PLAN.md §1-§5, §10, §11, §13)
-  "create_project", "update_project", "set_exclusions",
+  "create_project", "update_project", "set_exclusions", "onboarding_set",
   "gsc_sync_now", "gsc_track",
   "run_due_checks", "gbp_read_now", "area_pull_now", "take_screenshot_set", "placement_recheck", "evidence_run_now", "linkmap_job", "linkmap_scan_now", "linkmap_verify_redirects",
   "upsert_service", "seed_profiles", "upsert_profile", "update_intake_answer", "carry_intake_answer",

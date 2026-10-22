@@ -1,13 +1,14 @@
 // The MCP side of evidence: a work item carries a plain client line (refused if it breaks a hard rule) and can carry a redirect test;
 // the item shows its proof. Run: node test/evidence_mcp_check.mjs   (mcp/node_modules installed)
 import assert from "node:assert/strict";
+import { UNLOCKED } from "./lib/unlocked.mjs";
 import { startThrowawayServer } from "./lib/throwawayServer.mjs";
 
 const ok = (m) => console.log(`  ✓ ${m}`);
 const PASSWORD = "throwaway check";
 const srv = await startThrowawayServer({ password: PASSWORD });
 try {
-  const P = { id: "p-ev", name: "Evidence Test", client: "https://ev.invalid/", createdAt: 1, updatedAt: 1 };
+  const P = { id: "p-ev", name: "Evidence Test", client: "https://ev.invalid/", createdAt: 1, updatedAt: 1, ...UNLOCKED };
   assert.equal((await srv.putVault({ project: [P], trackedKeyword: [], workItem: [], annotation: [], issue: [], "~tombstones": [] })).status, 200);
   process.env.RANKLENS_URL = srv.base;
   process.env.RANKLENS_PASSWORD = PASSWORD;

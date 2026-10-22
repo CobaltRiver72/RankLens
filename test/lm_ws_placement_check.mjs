@@ -2,13 +2,14 @@
 // type, and the new plannedPlacement (article | sidebar | footer | author-bio | other, or null). And the MCP's update_link_plan_item sets and clears it.
 // Run: node test/lm_ws_placement_check.mjs        (mcp/node_modules installed)
 import assert from "node:assert/strict";
+import { UNLOCKED } from "./lib/unlocked.mjs";
 import { startThrowawayServer } from "./lib/throwawayServer.mjs";
 
 const ok = (m) => console.log(`  ✓ ${m}`);
 const PASSWORD = "throwaway check";
 const srv = await startThrowawayServer({ password: PASSWORD });
 try {
-  const P = { id: "p-pp", name: "Placement Test", client: "https://pp.invalid/", createdAt: 1, updatedAt: 1 };
+  const P = { id: "p-pp", name: "Placement Test", client: "https://pp.invalid/", createdAt: 1, updatedAt: 1, ...UNLOCKED };
   const vault = {
     project: [P],
     trackedKeyword: [],
