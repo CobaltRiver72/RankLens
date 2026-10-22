@@ -33,7 +33,7 @@ Monthly summaries (`client_monthly_summaries`) are frozen JSON, not pages.
   figure a tool did not give, "Not available".
 - The agency's name is on the cover, footer, logo row and closing panel only (the kit: "on reports and decks: yes"). Those parts sit between
   `<!--sp:brand-->` markers; `htmlRuleProblem` ignores them and still refuses the name anywhere else.
-- Self-contained: no remote font, no script. PDF = the browser's print (Reports → Print / save as PDF): `@page` is A4 with margin 0, the margins are made
+- Self-contained: no remote font, no script. PDF = the browser's print (Reports → Download PDF, which fills in the file name from the page title): `@page` is A4 with margin 0, the margins are made
   inside the page, so a browser has nowhere to print its file path or date. The logo row and footer repeat on every page.
 - A report stored before the skin still opens: its stored text goes through `plainText` and missing new fields are optional.
 
@@ -49,8 +49,8 @@ Replace files in `public/brand/`, run `python3 scripts/build_brand_assets.py`, r
 - **B. A custom agency**: the same words, section order, print rules and hard rules, in the clean RankLens look (system sans type, soft panels, one accent colour),
   with the agency's own name, logo and website on the cover, the logo row and the footer. Nothing of Shop Positioner is in the page: no name, logo, mark, watermark,
   Orbitron or red (tested). A logo-less agency prints its name in the logo row; no colour chosen means the RankLens accent (`#5048e5`).
-- **Agencies** are a vault table (`reportAgency`: name, website, accent, logo, hidden). Added in Reports → a client's report → Report brand → "Add an agency…"
-  (managed under "Manage agencies": edit, hide, show). An agency is hidden, never deleted; a client already using a hidden one keeps it. Shop Positioner is built in.
+- **Agencies** are a vault table (`reportAgency`: name, website, accent, logo, hidden). Added in Reports → Settings → "Add an agency…"
+  (the same list: edit, hide, show). A client's brand is chosen in the top bar's Brand select or in Settings → "Which brand each client's reports use". An agency is hidden, never deleted; a client already using a hidden one keeps it. Shop Positioner is built in.
   The logo is made small in the browser (a png of at most about 110 KB) and kept INSIDE the agency's vault row as a data URI: reports are drawn on the server
   and must stay self-contained, and the file store (R2) hands out signed links, not bytes. `src/lib/report/brand/logoFile.ts` does the resizing; svg is refused.
 - **The choice** is `project.reportBrand = { kind: "sp" } | { kind: "agency", agencyId }` (absent = Shop Positioner).

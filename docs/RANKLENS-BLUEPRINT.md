@@ -417,13 +417,15 @@ sends a report.
 - All clients: every client's starting point against its newest monthly summary, built on demand and never stored (free).
 
 **On the page.**
-- **Tabs**: Monthly, Since we started, Year in review, All clients.
+- **Tabs**: Monthly, Since we started, Year in review, All clients, Settings.
 - *Monthly*
-  - **Month**: the last 12 months. **Prepared by (optional)**: printed on the report; this browser remembers it.
+  - **Top bar**: **Month** (the month still running first, "so far"; then the last 12) and **Brand** (see below). The default **Prepared by** is in Settings.
   - A line saying how many reports are ready for review, how many are not built, and what the last automatic pass did.
   - **Client list** with a chip each: None, Draft, Approved. Click one to open it.
   - Not built: **Build the draft** (free).
-  - Draft: **Rebuild draft** (reads today's numbers again; your headline edits stay), **Print / save as PDF**, **Approve**.
+  - Draft: **Rebuild draft** (reads today's numbers again; your headline edits stay), **Download PDF** (the main button), **Full screen**, **Approve**.
+  - **Download PDF** opens the browser's print window with the file name already filled in; choose Save as PDF there (a browser cannot save the PDF by itself without a PDF library or server-side Chrome). The name is the report page's title: `NVS-Customs-October-2026-SEO-Report` (Since we started: `…-Since-We-Started-Report-October-2026`; Year in review: `…-Year-2026-Review`; All clients: `RankLens-Portfolio-October-2026`). The private link page has the same title. The rule is `src/lib/reports/fileName.ts` (`test/report_filename_check.ts`).
+  - **Full screen**: the report fills the window (the same page as the frame) with Download PDF and Close; Esc closes it.
   - **Approve** asks once more ("Yes, approve and lock it" or Cancel). It is locked for good: no rebuild, no edit. Approve waits while
     you have unsaved edits.
   - **Edit the headline and the lines the client reads** (fold-out): up to five headline lines (**Add a line**, **Remove**, **Save
@@ -431,9 +433,7 @@ sends a report.
     the work item itself, then rebuilds the draft. The agency's name and the word "disavow" are refused.
   - Approved: **Private link** box. **Make a private link**, then **Copy**, **New link** (the old one stops working), **Turn the link
     off**. Anyone with the link can read the report without signing in.
-  - **Report brand** (above the frame, also on Since we started and Year in review): whose name this client's reports carry. **Shop Positioner** (built in, the default) or one of
-    your agencies; **Add an agency…** opens a form (name, website, accent colour, logo upload) and uses it at once; **Manage agencies** edits, hides or shows one (hidden, never
-    deleted). A draft is redrawn in the brand chosen now; an approved report stays as approved. See `docs/REPORT-BRAND.md`.
+  - **Brand** (top bar beside Month, also on Since we started and Year in review): whose name the open client's reports carry: **Shop Positioner** (built in, the default), one of your agencies, or **Manage in Settings →**. A draft is redrawn in the brand chosen now; an approved report stays as approved, with a note when it differs. See `docs/REPORT-BRAND.md`.
   - The report itself shows below in a frame.
   - **Authority and traffic** (a section of the report, after Rankings): the client's Domain Rating (Ahrefs) or DataForSEO's own rank, and
     its estimated visits a month from Google search, now against an earlier month (a year before when stored, else the first month
@@ -443,8 +443,7 @@ sends a report.
     out when nothing is stored for the client (or only for competitors), and it only shows what Competitors → Authority history has
     stored: a report never buys a read. A site with a single stored month shows its figures and no comparison.
 - *Since we started* and *Year in review* (same layout)
-  - **Prepared by (optional)**.
-  - **Client list** with a chip: None (no start date, or no starting point yet), Locked (starting point written), Draft, Approved.
+  - **Top bar**: **Brand**. **Client list** with a chip: None (no start date, or no starting point yet), Locked (starting point written), Draft, Approved.
   - No start date: a note to set it in Client → Business.
   - No starting point yet: **Write the starting point now** (it is also written by itself a few minutes after the date is saved).
   - **Starting point for <date>** (fold-out): the locked numbers for Search Console, rank checks, map scans, AI answers, reviews and links,
@@ -454,14 +453,18 @@ sends a report.
   - Approved: the same **Private link** box. **Earlier reports with a private link** lists older approved ones whose link still works,
     each with **Turn the link off**.
 - *All clients* (internal, never sent)
-  - **Prepared by (optional)**, **Refresh**, **Print / save as PDF**. Says how many clients have both a starting point and a monthly summary.
+  - **Prepared by (optional)**, **Refresh**, **Download PDF**, **Full screen**. Says how many clients have both a starting point and a monthly summary.
+- *Settings* (branding and defaults)
+  - **Agencies**: Shop Positioner (built in, can't be edited) and each agency you added, with its colour, logo and website. **Add an agency…**, **Edit**, **Hide** / **Show** (hidden, never deleted).
+  - **Prepared by**: the default name printed on a built report (kept in this browser).
+  - **Which brand each client's reports use**: every client with a brand select and a search; sets many at once. Writes the client's `reportBrand`; the default is Shop Positioner.
 
 **How to use it.**
 1. On or after the 5th, open Reports → Monthly; last month is picked.
 2. Click each client with a Draft chip; read the report in the frame.
 3. Open the fold-out, fix the headline or any work line, save.
 4. Press **Approve**, then **Yes, approve and lock it**.
-5. Press **Print / save as PDF**, or **Make a private link** and **Copy**, and send it yourself.
+5. Press **Download PDF** (choose Save as PDF; the file name is filled in), or **Make a private link** and **Copy**, and send it yourself.
 6. For a new client's first quarter, use **Since we started**; at the anniversary, **Year in review**.
 
 **For Claude (MCP).**

@@ -75,6 +75,7 @@ import { createGa4Api } from "./ga4Api.mjs";
 import { createGa4Reader, createGa4Writer } from "./ga4Workers.mjs";
 import { createFilesStore } from "./filesStore.mjs";
 import { createFilesApi } from "./filesApi.mjs";
+import { storedReportTitle, withHtmlTitle } from "../src/lib/reports/fileName.ts";
 import {
   clearCookie,
   clearLoginFailures,
@@ -692,7 +693,9 @@ async function handleRequestInner(req, res) {
       res.setHeader("Cache-Control", "no-store");
       res.setHeader("X-Robots-Tag", "noindex, nofollow");
       res.setHeader("Referrer-Policy", "no-referrer");
-      return void res.end(hit.html);
+      // The page's title is the file name the print dialog proposes for a PDF ("NVS-Customs-October-2026-SEO-Report").
+      const fileTitle = storedReportTitle(hit);
+      return void res.end(fileTitle ? withHtmlTitle(hit.html, fileTitle) : hit.html);
     }
 
     // --- everything below requires a session -----------------------------

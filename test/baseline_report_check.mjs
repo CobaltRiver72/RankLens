@@ -2,6 +2,7 @@
 // Run: node test/baseline_report_check.mjs
 import assert from "node:assert/strict";
 import { startThrowawayServer } from "./lib/throwawayServer.mjs";
+import { reportFileName, withHtmlTitle } from "../src/lib/reports/fileName.ts";
 import { PROMPTS, START, dayAt, project, seedStores, todayMs, vault } from "./lib/baselineSeed.mjs";
 
 const ok = (m) => console.log(`  ✓ ${m}`);
@@ -121,7 +122,9 @@ try {
   const link = appr.body.report.share.path;
   const page = await fetch(`${srv.base}${link}`);
   assert.equal(page.status, 200);
-  assert.equal(await page.text(), html, "the private link serves the approved page as stored");
+  const sinceName = reportFileName({ kind: "since", client: r.report.client.name, asOf: r.asOf });
+  assert.equal(await page.text(), withHtmlTitle(html, sinceName), "the private link serves the approved page as stored, titled with its file name");
+  assert.match(sinceName, /^.+-Since-We-Started-Report-[A-Z][a-z]+-\d{4}$/);
   const again = await srv.app("POST", "/api/reports/since/build?client=c1", {});
   assert.notEqual(again.body.report.id, id, "after approval a rebuild is a new draft");
   const still = (await get(`/api/reports/since?client=c1&id=${id}`)).report;
@@ -173,7 +176,9 @@ try {
   assert.equal((await srv.app("POST", `/api/reports/year/approve?client=c1&id=${y.id}`, {})).body.code, "confirm-required");
   const ya = (await srv.app("POST", `/api/reports/year/approve?client=c1&id=${y.id}`, { confirm: true })).body.report;
   assert.equal(ya.status, "approved");
-  assert.equal(await (await fetch(`${srv.base}${ya.share.path}`)).text(), y.html);
+  const yearName = reportFileName({ kind: "year", client: y.report.client.name, asOf: y.asOf });
+  assert.equal(await (await fetch(`${srv.base}${ya.share.path}`)).text(), withHtmlTitle(y.html, yearName));
+  assert.match(yearName, /^.+-Year-\d{4}-Review$/);
   assert.notEqual((await srv.app("POST", "/api/reports/year/build?client=c1", {})).body.report.id, y.id, "after approval a rebuild is a new draft");
   assert.equal((await get(`/api/reports/year?client=c1&id=${y.id}`)).report.html, y.html);
   assert.equal((await srv.app("POST", "/api/reports/year/build?client=nope", {})).status, 404);

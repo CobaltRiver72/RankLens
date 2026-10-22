@@ -1,9 +1,10 @@
-// The report brand picker in a real browser, at 1280 and 390 px (docs/REPORT-BRAND.md): Reports → a client's report → "Report brand". A real RankLens server on a
+// The report brand in a real browser, at 1280 and 390 px (docs/REPORT-BRAND.md): the "Brand" select in the Reports top bar, the Settings tab (agencies, Prepared by, the brand of each
+// client), the Download PDF file name and the Full screen view. A real RankLens server on a
 // throwaway state folder and a throwaway vault; headless Chrome over the DevTools protocol.
-// Checks: the picker shows Shop Positioner by default; "Add an agency…" opens the form (name, website, accent colour, logo upload); saving stores the agency in the
-// vault table and the choice on the client record, and the report on screen is redrawn in the agency's brand with no Shop Positioner name, font or logo; hiding an
-// agency in "Manage agencies" keeps it for the client using it and never deletes it; choosing Shop Positioner redraws it again; no page-level sideways scroll and nothing
-// past its card with the form open, at each width.
+// Checks: the top bar's Brand select (Shop Positioner, agencies, Manage in Settings →) and no big card; the action row (Rebuild draft, Download PDF, Full screen, Approve); the report
+// page's <title> is the file name and Download PDF calls print() with it set; Full screen fills the window with the same page and Esc closes it; Settings: the agencies list
+// ("Add an agency…" saves to the vault table, Hide keeps it), the default Prepared by, the per-client brand table with its search (writes project.reportBrand); the report is
+// redrawn in the agency's brand with no Shop Positioner name, font or logo; no page-level sideways scroll and nothing past its card, at each width.
 // Skips (exit 0) when Chrome is not installed. SHOTS=<folder> saves a screenshot of every step and width. REBUILD=1 rebuilds dist/.
 // Run: node test/report_brand_ui_check.mjs
 import assert from "node:assert/strict";
@@ -110,7 +111,6 @@ const shotView = async (name, { scrollTo } = {}) => {
   const r = await cdp("Page.captureScreenshot", { format: "png" });
   fs.writeFileSync(path.join(SHOTS, `${name}.png`), Buffer.from(r.data, "base64"));
 };
-const PICKER = `[...document.querySelectorAll('main label')].find(l=>l.textContent.trim().startsWith('Report brand')).closest('.rounded-xl, div')`;
 const SWEEP = `
   const out = { w: innerWidth, problems: [] };
   const h1 = document.querySelector('main h1'); let sc = h1;
@@ -177,25 +177,79 @@ async function main() {
     await ev(`[...document.querySelectorAll('main *')].find(e=>e.children.length===0 && e.textContent.trim()==='Demo Shop')?.click()`);
   });
   await until(() => ev(`return !!document.querySelector('main iframe')`), "the report frame");
-  await until(() => ev(`return !![...document.querySelectorAll('main label')].find(l=>l.textContent.trim().startsWith('Report brand'))`), "the brand picker");
+  await until(() => ev(`return !![...document.querySelectorAll('main label')].find(l=>l.textContent.trim()==='Brand')`), "the Brand select in the top bar");
+  const monthName = new Date(`${lastMonth}-01T00:00:00Z`).toLocaleString("en-US", { month: "long", timeZone: "UTC" });
+  const fileName = `Demo-Shop-${monthName}-${lastMonth.slice(0, 4)}-SEO-Report`;
 
-  // --- default: Shop Positioner ---------------------------------------------------------------------------------------------------
-  assert.equal(await ev(selectValue("Report brand")), "Shop Positioner");
+  // --- the top bar: Brand beside Month, no big card above the report ----------------------------------------------------------------
+  assert.equal(await ev(selectValue("Brand")), "Shop Positioner");
+  assert.deepEqual(await ev(`const lab=[...document.querySelectorAll('main label')].find(l=>l.textContent.trim()==='Brand'); return [...document.getElementById(lab.getAttribute('for')).options].map(o=>o.textContent.trim())`), ["Shop Positioner", "Manage in Settings →"]);
+  assert.equal(await ev(`return !![...document.querySelectorAll('main label')].find(l=>l.textContent.trim().startsWith('Report brand')) || /Manage agencies/.test(document.querySelector('main').innerText)`), false, "the big Report brand card is gone");
+  assert.equal(await ev(`return !!([...document.querySelectorAll('main label')].find(l=>l.textContent.includes('Prepared by'))) `), false, "Prepared by moved to Settings");
   assert.ok(isSp(await frameHtml()), "the report on screen is Shop Positioner's");
   for (const w of [1280, 390]) {
     await width(w, w === 390 ? 812 : 900);
     await sleep(400);
-    await sweep(`picker ${w}px`);
-    await shotView(`picker-${w}`, { scrollTo: PICKER });
+    await sweep(`top bar ${w}px`);
+    await shotView(`top-bar-${w}`);
   }
   await width(1280);
-  ok("the picker is there, set to Shop Positioner, and the report on screen is Shop Positioner's");
+  ok("the top bar has Brand beside Month (Shop Positioner, the agencies, Manage in Settings →); the big card and the Prepared by box are gone");
 
-  // --- Add an agency… -------------------------------------------------------------------------------------------------------------
-  assert.equal(await ev(setSelect("Report brand", "Add an agency")), "ok");
+  // --- the action row, the file name, Download PDF, Full screen -----------------------------------------------------------------------
+  assert.deepEqual(await ev(`return [...document.querySelectorAll('main section > div:first-child button')].map(b=>b.textContent.trim()).filter(Boolean)`), ["Rebuild draft", "Download PDF", "Full screen", "Approve"], "the action row");
+  assert.equal((await frameHtml()).match(/<title>([^<]*)<\/title>/)[1], fileName, "the report page's title is the file name");
+  // The print dialog itself cannot be read headless: Download PDF is checked at the moment it calls print() (both titles are the name).
+  await ev(`const w=document.querySelector('main iframe').contentWindow; window.__print=[]; w.print=()=>window.__print.push([document.title, w.document.title]); return 1`);
+  assert.equal(await ev(clickText("Download PDF")), 1);
+  assert.deepEqual(await ev(`return window.__print`), [[fileName, fileName]], "print() runs with the page title and the report title both set to the file name");
+  assert.equal(await ev(`return document.title === ${JSON.stringify(fileName)}`), true);
+  await ev(`window.dispatchEvent(new Event('afterprint')); return 1`);
+  assert.notEqual(await ev(`return document.title`), fileName, "the app's own title comes back after printing");
+  assert.equal(await ev(clickText("Full screen")), 1);
+  await until(() => ev(`return !!document.querySelector('[role=dialog] iframe')`), "the full-screen report");
+  for (const w of [1280, 390]) {
+    await width(w, w === 390 ? 812 : 900);
+    await sleep(500);
+    const o = await ev(`const d=document.querySelector('[role=dialog]'); const r=d.getBoundingClientRect(); const f=d.querySelector('iframe').getBoundingClientRect(); return {w:innerWidth,h:innerHeight,dw:r.width,dh:r.height,fw:f.width,fh:f.height,sw:document.documentElement.scrollWidth}`);
+    assert.ok(o.dw >= o.w - 1 && o.dh >= o.h - 1 && o.fw >= o.w - 1 && o.fh > o.h * 0.7 && o.sw <= o.w + 1, `the report fills the window at ${w}px: ${JSON.stringify(o)}`);
+    await shotView(`full-screen-${w}`);
+  }
+  await width(1280);
+  assert.equal(await ev(`return document.querySelector('[role=dialog] iframe').srcdoc === document.querySelector('main iframe').srcdoc`), true, "the same page as the frame");
+  assert.equal(await ev(`return document.querySelector('[role=dialog]').innerText.includes('Download PDF')`), true);
+  // Esc closes it, also while the report itself has the keyboard.
+  await ev(`const d=document.querySelector('[role=dialog] iframe').contentDocument; d.body.focus(); d.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})); return 1`);
+  await until(() => ev(`return !document.querySelector('[role=dialog]')`), "Esc closing the full screen");
+  assert.equal(await ev(clickText("Full screen")), 1);
+  await until(() => ev(`return !!document.querySelector('[role=dialog] iframe')`), "the full-screen report again");
+  await cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await until(() => ev(`return !document.querySelector('[role=dialog]')`), "Esc closing the full screen (page focus)");
+  ok(`Download PDF opens print with the file name "${fileName}"; Full screen fills the window with the same page and Esc closes it`);
+
+  // --- Manage in Settings → ---------------------------------------------------------------------------------------------------------
+  assert.equal(await ev(setSelect("Brand", "Manage in Settings")), "ok");
+  await until(() => ev(`return /Which brand each client/.test(document.querySelector('main')?.innerText ?? '')`), "the Settings tab");
+  assert.equal(await ev(`return document.querySelector('[role=tab][aria-selected=true]').textContent.trim()`), "Settings");
+  assert.match(await ev(`return document.querySelector('main').innerText`), /Agencies[\s\S]*Shop Positioner[\s\S]*Built in, can't be edited[\s\S]*Prepared by[\s\S]*Which brand each client's reports use[\s\S]*Demo Shop/);
+  for (const w of [1280, 390]) {
+    await width(w, w === 390 ? 812 : 900);
+    await sleep(400);
+    await sweep(`settings ${w}px`);
+    await shot(`settings-${w}`);
+  }
+  await width(1280);
+  // the default Prepared by is kept in this browser
+  await ev(`const lab=[...document.querySelectorAll('main label')].find(l=>l.textContent.trim().startsWith('Prepared by')); const el=document.getElementById(lab.getAttribute('for')); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,"Acme Marketing"); el.dispatchEvent(new Event('input',{bubbles:true})); return 1`);
+  assert.equal(await ev(`return localStorage.getItem('ranklens.report.preparedBy')`), "Acme Marketing");
+  await ev(`localStorage.removeItem('ranklens.report.preparedBy'); return 1`);
+
+  // --- Add an agency… (Settings) -------------------------------------------------------------------------------------------------------
+  assert.equal(await ev(clickText("Add an agency")), 1);
   await until(() => ev(`return !!document.querySelector('[role=dialog]')`), "the add-agency form");
   assert.match(await ev(`return document.querySelector('[role=dialog]').innerText`), /Add an agency[\s\S]*Agency name[\s\S]*Website[\s\S]*Accent colour[\s\S]*Logo/);
-  assert.equal(await ev(`return !!document.querySelector('[role=dialog] button[disabled]') && [...document.querySelectorAll('[role=dialog] button')].find(b=>/Add and use it/.test(b.textContent)).disabled`), true, "no name: nothing to save");
+  assert.equal(await ev(`return [...document.querySelectorAll('[role=dialog] button')].find(b=>/Add and use it/.test(b.textContent)).disabled`), true, "no name: nothing to save");
   await ev(typeInto("Agency name", "Acme Marketing"));
   await ev(typeInto("Website", "https://www.AcmeMarketing.example/about"));
   await ev(`const el=document.querySelector('[role=dialog] input[aria-label="Accent colour as a hex code"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,"#1d4ed8"); el.dispatchEvent(new Event('input',{bubbles:true})); return el.value;`);
@@ -213,44 +267,60 @@ async function main() {
   await width(1280);
   assert.equal(await ev(clickIn("[role=dialog]", "Add and use it")), "ok");
   await until(() => ev(`return !document.querySelector('[role=dialog]')`), "the form closing");
-  await until(async () => isAcme(await frameHtml()), "the report redrawn in Acme's brand");
-  assert.equal(await ev(selectValue("Report brand")), "Acme Marketing");
   const agencies = await idb("reportAgency");
   assert.equal(agencies.length, 1);
   assert.deepEqual([agencies[0].name, agencies[0].website, agencies[0].accent], ["Acme Marketing", "acmemarketing.example", "#1d4ed8"]);
   assert.match(agencies[0].logo, /^data:image\/png;base64,/);
   assert.ok(agencies[0].logo.length < 150_000, "the logo is small");
-  const proj = (await idb("project")).find((p) => p.id === P);
-  assert.deepEqual(proj.reportBrand, { kind: "agency", agencyId: agencies[0].id });
+  assert.equal((await idb("project")).find((p) => p.id === P).reportBrand, undefined, "adding an agency does not change any client");
+  await until(() => ev(`return /acmemarketing\.example/.test(document.querySelector('main ul[aria-label="Agencies"]')?.innerText ?? '')`), "the agency in the list");
+  await shot("settings-agency-1280");
+  ok("Settings → Add an agency…: the form (name, website, accent colour, logo) saves to the vault table and shows in the list");
+
+  // --- which brand each client's reports use ---------------------------------------------------------------------------------------
+  await ev(`const el=document.querySelector('main input[type=search]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,"zzz-none"); el.dispatchEvent(new Event('input',{bubbles:true})); return 1`);
+  assert.match(await ev(`return document.querySelector('main').innerText`), /No client matches “zzz-none”/);
+  await ev(`const el=document.querySelector('main input[type=search]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,"demo"); el.dispatchEvent(new Event('input',{bubbles:true})); return 1`);
+  const rowSel = `document.querySelector('main select[aria-label="Brand for Demo Shop"]')`;
+  assert.equal(await ev(`return ${rowSel}.options[${rowSel}.selectedIndex].textContent.trim()`), "Shop Positioner");
+  assert.equal(await ev(`const s=${rowSel}; const o=[...s.options].find(o=>o.textContent.trim()==='Acme Marketing'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(s,o.value); s.dispatchEvent(new Event('change',{bubbles:true})); return 'ok'`), "ok");
+  await until(async () => (await idb("project")).find((p) => p.id === P).reportBrand?.agencyId === agencies[0].id, "the client's brand saved");
+  assert.deepEqual((await idb("project")).find((p) => p.id === P).reportBrand, { kind: "agency", agencyId: agencies[0].id });
+  ok("Settings → the client table (with a search) sets project.reportBrand");
+
+  // --- back on Monthly: the report is Acme's, and the top bar says so ----------------------------------------------------------------
+  assert.equal(await ev(clickText("Monthly")), 1);
+  await until(() => ev(`return !!document.querySelector('main')?.innerText.includes('Demo Shop')`), "the client list");
+  await ev(`[...document.querySelectorAll('main *')].find(e=>e.children.length===0 && e.textContent.trim()==='Demo Shop')?.click()`);
+  await until(() => ev(`return !!document.querySelector('main iframe')`), "the report frame");
+  await until(async () => isAcme(await frameHtml()), "the report drawn in Acme's brand");
+  assert.equal(await ev(selectValue("Brand")), "Acme Marketing");
   const html = await frameHtml();
   assert.ok(html.includes(agencies[0].logo.slice(0, 200)), "the logo is in the page");
   assert.match(html, /#1d4ed8/);
   assert.match(html, /&copy; Acme Marketing \d{4} &nbsp;\|&nbsp; acmemarketing\.example/);
-  // the server has it too (the report is drawn there)
   await until(async () => (await srv.app("GET", `/api/reports/one?client=${P}&month=${lastMonth}`)).body.report?.brand?.name === "Acme Marketing", "the server drawing it in Acme's brand");
   await shot("report-acme-1280");
-  ok("Add an agency…: the form (name, website, accent colour, logo), saved to the vault table and the client record, the report redrawn in Acme's brand with no Shop Positioner name or font");
+  ok("the report is redrawn in Acme's brand with no Shop Positioner name or font");
 
-  // --- Manage agencies: hide is not delete ------------------------------------------------------------------------------------------
-  assert.equal(await ev(clickIn("main", "Manage agencies")), "ok");
-  await until(() => ev(`return /Built in, can't be edited/.test(document.querySelector('[role=dialog]')?.innerText ?? '')`), "the agencies list");
-  for (const w of [1280, 390]) {
-    await width(w, w === 390 ? 812 : 900);
-    await sleep(300);
-    await shotView(`manage-agencies-${w}`);
-  }
-  await width(1280);
-  assert.equal(await ev(clickIn("[role=dialog]", "Hide")), "ok");
-  await until(async () => (await idb("reportAgency"))[0].hidden === true, "the agency hidden");
-  assert.equal((await idb("reportAgency")).length, 1, "hiding deletes nothing");
-  assert.equal(await ev(clickIn("[role=dialog]", "Done")), "ok");
-  assert.match(await ev(selectValue("Report brand")), /Acme Marketing \(hidden\)/, "a client already using a hidden agency keeps it");
-  assert.equal(await ev(setSelect("Report brand", "Shop Positioner")), "ok");
+  // --- choosing the brand at the top, and a hidden agency -------------------------------------------------------------------------------
+  assert.equal(await ev(setSelect("Brand", "Shop Positioner")), "ok");
   await until(async () => isSp(await frameHtml()), "the report redrawn as Shop Positioner");
   assert.deepEqual((await idb("project")).find((p) => p.id === P).reportBrand, { kind: "sp" });
-  const opts = await ev(`const lab=[...document.querySelectorAll('main label')].find(l=>l.textContent.trim().startsWith('Report brand')); return [...document.getElementById(lab.getAttribute('for')).options].map(o=>o.textContent.trim())`);
-  assert.deepEqual(opts, ["Shop Positioner", "Add an agency…"], "a hidden agency is out of the picker once nothing uses it");
-  ok("Manage agencies: hide takes it out of the picker, deletes nothing, and a client using it keeps it; choosing Shop Positioner redraws the report");
+  assert.equal(await ev(setSelect("Brand", "Acme Marketing")), "ok");
+  await until(async () => isAcme(await frameHtml()), "the report redrawn in Acme's brand from the top bar");
+  assert.equal(await ev(clickText("Settings")), 1);
+  await until(() => ev(`return /Which brand each client/.test(document.querySelector('main')?.innerText ?? '')`), "the Settings tab");
+  assert.equal(await ev(clickIn('main ul[aria-label="Agencies"]', "Hide")), "ok");
+  await until(async () => (await idb("reportAgency"))[0].hidden === true, "the agency hidden");
+  assert.equal((await idb("reportAgency")).length, 1, "hiding deletes nothing");
+  assert.match(await ev(`return document.querySelector('main select[aria-label="Brand for Demo Shop"]').selectedOptions[0].textContent.trim()`), /Acme Marketing \(hidden\)/, "a client already using a hidden agency keeps it");
+  assert.equal(await ev(`const s=document.querySelector('main select[aria-label="Brand for Demo Shop"]'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(s,'sp'); s.dispatchEvent(new Event('change',{bubbles:true})); return 'ok'`), "ok");
+  await until(async () => (await idb("project")).find((p) => p.id === P).reportBrand?.kind === "sp", "back to Shop Positioner");
+  assert.deepEqual(await ev(`return [...document.querySelector('main select[aria-label="Brand for Demo Shop"]').options].map(o=>o.textContent.trim())`), ["Shop Positioner"], "a hidden agency is out of the pickers once nothing uses it");
+  assert.equal(await ev(clickIn('main ul[aria-label="Agencies"]', "Show")), "ok");
+  await until(async () => !(await idb("reportAgency"))[0].hidden, "the agency shown again");
+  ok("the top-bar Brand select sets the client's brand; Hide takes an agency out of the pickers and deletes nothing");
   await sweep("final 1280px");
 }
 
