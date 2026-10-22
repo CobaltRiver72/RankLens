@@ -131,6 +131,7 @@ a{color:inherit;text-decoration:none}
 /* since we started */
 .gridpair{display:flex;gap:6mm;margin:2mm 0 3mm;break-inside:avoid}.gridpair>div{flex:1;min-width:0}
 .mini{border-collapse:separate;border-spacing:2px;margin:2px 0;font-size:calc(7*var(--u));width:auto;break-inside:avoid}.mini td{width:5mm;height:5mm;padding:0;border:0;text-align:center;vertical-align:middle;font-variant-numeric:tabular-nums}
+.gridpair .mini{font-size:calc(7.6*var(--u))}.gridpair .mini td{width:6.4mm;height:6.4mm}
 .r1{background:#2E7D4F;color:#fff}.r2{background:#7FB069;color:#fff}.r3{background:#E8A33D;color:#1B1E22}.r4{background:#F1D04B;color:#1B1E22}.r5{background:var(--line);color:var(--dgray)}
 .said{border-left:3px solid var(--line);margin:1.5mm 0;padding:.5mm 3mm;font-size:calc(8.6*var(--u));break-inside:avoid}.said .sub{margin:0}
 .twocol{display:flex;gap:5mm;break-inside:avoid}.twocol>div{flex:1;min-width:0}
