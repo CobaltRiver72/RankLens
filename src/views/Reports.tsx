@@ -7,12 +7,13 @@
 
 import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { Check, FileText, Loader2, Lock, Printer } from "lucide-react";
+import { Check, FileText, Loader2, Lock, RefreshCw } from "lucide-react";
 import { db } from "@/lib/db";
 import { flushSync } from "@/lib/vault";
 import { isoDay } from "@/lib/placement/results";
 import { lineProblem } from "@/lib/report/evidence";
 import { monthLabel, prevMonth } from "@/lib/report/monthly";
+import { reportFileName, withHtmlTitle } from "@/lib/reports/fileName";
 import { reportApprove, reportBuild, reportHeadline, reportList, reportOne, reportShare, type ReportListRow, type StoredReport } from "@/lib/reports/client";
 import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
@@ -31,8 +32,9 @@ import { fmtDate, fmtDateTime } from "@/lib/ui/format";
 import { useAppState, useScreenTab } from "@/store/appState";
 import { SinceReports } from "@/views/reports/Since";
 import { PortfolioReport } from "@/views/reports/PortfolioReport";
-import { BrandPicker } from "@/views/reports/BrandPicker";
-import { ClientList, ErrorNote, PreparedByField, PrivateLink, ReportFrame, Reading, fail, usePreparedBy, type Failure, type StatusSpec } from "@/views/reports/parts";
+import { ReportSettings } from "@/views/reports/Settings";
+import { BrandDiffNote, BrandSelect } from "@/views/reports/BrandPicker";
+import { ClientList, ErrorNote, FullScreenReport, PrivateLink, ReportFrame, ReportViewButtons, Reading, fail, printReport, usePreparedBy, type Failure, type StatusSpec } from "@/views/reports/parts";
 
 function lastMonths(n: number): string[] {
   const out: string[] = [];
@@ -51,12 +53,13 @@ const STATUS: Record<ReportListRow["status"], StatusSpec> = {
   approved: { variant: "good", text: "Approved" },
 };
 
-type ReportView = "monthly" | "since" | "year" | "portfolio";
+type ReportView = "monthly" | "since" | "year" | "portfolio" | "settings";
 const TABS: readonly TabItem<ReportView>[] = [
   { id: "monthly", label: "Monthly" },
   { id: "since", label: "Since we started" },
   { id: "year", label: "Year in review" },
   { id: "portfolio", label: "All clients" },
+  { id: "settings", label: "Settings" },
 ];
 
 /** The Reports screen: the monthly reports, and the baseline-against-now report. */
@@ -66,18 +69,29 @@ export function Reports() {
     <ScrollView>
       <PageHeader title="Reports" subtitle="Read a client's report, approve it, and send it yourself. RankLens never sends one." />
       <Tabs label="Kind of report" tabs={TABS} value={view} onChange={setView} />
-      {view === "since" || view === "year" ? <SinceReports key={view} kind={view} /> : view === "portfolio" ? <PortfolioReport /> : <MonthlyReports />}
+      {view === "since" || view === "year" ? (
+        <SinceReports key={view} kind={view} onSettings={() => setView("settings")} />
+      ) : view === "portfolio" ? (
+        <PortfolioReport />
+      ) : view === "settings" ? (
+        <ReportSettings />
+      ) : (
+        <MonthlyReports onSettings={() => setView("settings")} />
+      )}
     </ScrollView>
   );
 }
 
-function MonthlyReports() {
+function MonthlyReports({ onSettings }: { onSettings: () => void }) {
   const projects = useLiveQuery(() => db.project.toArray(), []);
   // The month still running comes first as a preview ("so far"): it can be read and rebuilt, not approved; the finished one builds itself on the 4th.
   const current = React.useMemo(() => isoDay(Date.now()).slice(0, 7), []);
   const months = React.useMemo(() => [current, ...lastMonths(12)], [current]);
   const [month, setMonth] = React.useState(months[1]);
-  const [preparedBy, setPrepared] = usePreparedBy();
+  // The default "Prepared by" is set in Settings.
+  const [preparedBy] = usePreparedBy();
+  // Bumped when the brand changes: the open report is read again, drawn in the new brand.
+  const [brandVersion, setBrandVersion] = React.useState(0);
   const [rows, setRows] = React.useState<ReportListRow[] | null>(null);
   const [auto, setAuto] = React.useState<{ last: { built: number; failed: number } | null; lastError: string | null } | null>(null);
   const [client, setClient] = React.useState<string | null>(null);
@@ -108,6 +122,12 @@ function MonthlyReports() {
     setClient(null);
     void refresh();
   }, [refresh]);
+  // A report can be built elsewhere (the automatic pass, Claude, another tab): the list and its counts are read again when this tab is shown.
+  React.useEffect(() => {
+    const onShow = () => document.visibilityState === "visible" && void refresh();
+    document.addEventListener("visibilitychange", onShow);
+    return () => document.removeEventListener("visibilitychange", onShow);
+  }, [refresh]);
   const open = rows?.find((r) => r.client === client) ?? null;
 
   const drafts = rows?.filter((r) => r.status === "draft").length ?? 0;
@@ -128,7 +148,7 @@ function MonthlyReports() {
                 ))}
               </Select>
             </Field>
-            <PreparedByField value={preparedBy} onChange={setPrepared} />
+            <BrandSelect clientId={client} onChanged={() => setBrandVersion((v) => v + 1)} onSettings={() => mayLeave() && onSettings()} />
           </>
         }
       />
@@ -153,7 +173,7 @@ function MonthlyReports() {
           </div>
           <div className="min-w-0 space-y-3">
             {open ? (
-              <ReportPanel key={`${open.client}|${month}`} row={open} month={month} preparedBy={preparedBy} onChanged={refresh} onDirty={setDirty} />
+              <ReportPanel key={`${open.client}|${month}`} row={open} month={month} preparedBy={preparedBy} brandVersion={brandVersion} onChanged={refresh} onDirty={setDirty} />
             ) : (
               <EmptyState compact icon={FileText} title="Pick a client" description={`Open a client to read their ${monthLabel(month)} report.`} />
             )}
@@ -164,7 +184,7 @@ function MonthlyReports() {
   );
 }
 
-function ReportPanel({ row, month, preparedBy, onChanged, onDirty }: { row: ReportListRow; month: string; preparedBy: string; onChanged: () => Promise<void>; onDirty: (v: boolean) => void }) {
+function ReportPanel({ row, month, preparedBy, brandVersion, onChanged, onDirty }: { row: ReportListRow; month: string; preparedBy: string; brandVersion: number; onChanged: () => Promise<void>; onDirty: (v: boolean) => void }) {
   const { registerNavGuard } = useAppState();
   const [rep, setRep] = React.useState<StoredReport | null | undefined>(undefined);
   const [busy, setBusy] = React.useState<string | null>(null);
@@ -172,16 +192,22 @@ function ReportPanel({ row, month, preparedBy, onChanged, onDirty }: { row: Repo
   // Edits still in the editor (headline or a work line): Approve would lock the page without them, so it waits until they are saved or undone.
   const [unsaved, setUnsaved] = React.useState(false);
   const frame = React.useRef<HTMLIFrameElement>(null);
+  const [full, setFull] = React.useState(false);
   React.useEffect(() => {
     let live = true;
     reportOne(row.client, month).then(
-      (r) => live && setRep(r.report),
+      (r) => {
+        if (!live) return;
+        setRep(r.report);
+        // The list was read before this report was built or approved elsewhere: read it again, so its chip and the counts agree with the panel.
+        if ((r.report?.status ?? "none") !== row.status) void onChanged();
+      },
       (e) => live && setError(fail(e, "open this report")),
     );
     return () => {
       live = false;
     };
-  }, [row.client, month]);
+  }, [row.client, month, brandVersion]);
   // Unsaved lines are asked about before the screen, the client or the month changes (the sidebar goes through the nav guard).
   React.useEffect(() => {
     onDirty(unsaved);
@@ -222,9 +248,13 @@ function ReportPanel({ row, month, preparedBy, onChanged, onDirty }: { row: Repo
   // A month still running is a preview: readable and rebuildable, never approved.
   const running = month >= isoDay(Date.now()).slice(0, 7);
   const link = rep.share ? `${window.location.origin}${rep.share.path}` : null;
+  // The report page's title is the PDF's file name: "NVS-Customs-October-2026-SEO-Report".
+  const fileName = reportFileName({ kind: "monthly", client: row.name, month });
+  const html = withHtmlTitle(rep.html, fileName);
+  const heading = `${row.name} · ${monthLabel(month)}`;
   return (
     <Section
-      title={`${row.name} · ${monthLabel(month)}`}
+      title={heading}
       description={
         <span className="flex flex-wrap items-center gap-2 text-xs">
           <Chip variant={STATUS[rep.status].variant}>{STATUS[rep.status].text}</Chip>
@@ -244,13 +274,11 @@ function ReportPanel({ row, month, preparedBy, onChanged, onDirty }: { row: Repo
         <>
           {!approved && (
             <Button variant="outline" disabled={!!busy} onClick={build} title="Read today's numbers again. Your headline edits stay.">
-              {busy === "build" && <Loader2 className="animate-spin" aria-hidden />}Rebuild draft
+              {busy === "build" ? <Loader2 className="animate-spin" aria-hidden /> : <RefreshCw aria-hidden />}Rebuild draft
             </Button>
           )}
-          <Button variant="outline" onClick={() => frame.current?.contentWindow?.print()}>
-            <Printer aria-hidden /> Print / save as PDF
-          </Button>
-          {!approved && <ConfirmCost label="Approve" icon={<Check aria-hidden />} disabled={!!busy || unsaved || running} busy={busy === "approve"} onConfirm={() => void act("approve", () => reportApprove(row.client, month), "approve the report")} />}
+          <ReportViewButtons onDownload={() => printReport(frame.current, fileName)} onFull={() => setFull(true)} />
+          {!approved && <ConfirmCost label="Approve" variant="outline" icon={<Check aria-hidden />} disabled={!!busy || unsaved || running} busy={busy === "approve"} onConfirm={() => void act("approve", () => reportApprove(row.client, month), "approve the report")} />}
         </>
       }
     >
@@ -259,7 +287,7 @@ function ReportPanel({ row, month, preparedBy, onChanged, onDirty }: { row: Repo
           {monthLabel(month)} is still running: this is a preview with the numbers so far. It can't be approved; the finished report builds itself on the 4th of next month and replaces this draft.
         </Note>
       )}
-      {!approved && <p className="text-xs text-muted-foreground">Approving locks it for good: no rebuild, no edit. It gets a private link you can copy. RankLens never sends it to anyone: sending stays your action.</p>}
+      {!approved && !running && <p className="text-xs text-muted-foreground">Approving locks it for good: no rebuild, no edit. It gets a private link you can copy. RankLens never sends it to anyone: sending stays your action.</p>}
       {unsaved && !approved && <Note tone="warning">You have edits that aren't saved. Save or undo them before you approve: approving locks the page as it is now.</Note>}
       <ErrorNote error={error} />
       {approved && (
@@ -273,8 +301,9 @@ function ReportPanel({ row, month, preparedBy, onChanged, onDirty }: { row: Repo
         />
       )}
       {!approved && rep.report && <Editor rep={rep} locked={!!busy} onUnsaved={setUnsaved} onSaved={(r) => (setRep(r), void onChanged())} onRebuild={build} />}
-      <BrandPicker clientId={row.client} shown={rep.brand} onChanged={async () => setRep((await reportOne(row.client, month)).report)} />
-      <ReportFrame ref={frame} title={`${row.name} — ${monthLabel(month)}`} html={rep.html} />
+      <BrandDiffNote clientId={row.client} shown={rep.brand} />
+      <ReportFrame ref={frame} title={`${row.name} — ${monthLabel(month)}`} html={html} />
+      <FullScreenReport open={full} onClose={() => setFull(false)} title={heading} html={html} fileName={fileName} />
     </Section>
   );
 }
@@ -336,7 +365,7 @@ function Editor({ rep, locked, onUnsaved, onSaved, onRebuild }: { rep: StoredRep
   return (
     <Card className="p-4">
       <details open={false}>
-        <summary className="cursor-pointer text-sm font-medium">Edit the headline and the lines the client reads</summary>
+        <summary className="cursor-pointer text-sm font-semibold">Edit the headline and the lines the client reads</summary>
         <div className="mt-3 space-y-3">
           <div className="space-y-2">
             <p className="text-sm font-medium">Headline (up to 5 lines)</p>

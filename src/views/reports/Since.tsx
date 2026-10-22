@@ -2,7 +2,7 @@
 // prints it or saves it as a PDF, and approves it: that locks it and gives a private link. NOTHING here sends a report to a client.
 
 import * as React from "react";
-import { Check, FileText, Loader2, Lock, Printer } from "lucide-react";
+import { Check, FileText, Loader2, Lock, RefreshCw } from "lucide-react";
 import { EmptyState } from "@/components/EmptyState";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -15,8 +15,9 @@ import { monthLabel } from "@/lib/report/monthly";
 import { fmtDate, fmtRange, fmtDateTime } from "@/lib/ui/format";
 import { fmtInt } from "@/lib/utils";
 import { baselineOf, baselineWrite, pageApprove, pageBuild, pageOne, pageShare, sinceOverview, type BaselineMeta, type PageKind, type SinceOverviewRow, type SinceRow, type StoredBaseline, type StoredPage } from "@/lib/reports/client";
-import { BrandPicker } from "@/views/reports/BrandPicker";
-import { ClientList, ErrorNote, PreparedByField, PrivateLink, ReportFrame, Reading, fail, usePreparedBy, type Failure, type StatusSpec } from "@/views/reports/parts";
+import { reportFileName, withHtmlTitle } from "@/lib/reports/fileName";
+import { BrandDiffNote, BrandSelect } from "@/views/reports/BrandPicker";
+import { ClientList, ErrorNote, FullScreenReport, PrivateLink, ReportFrame, ReportViewButtons, Reading, fail, printReport, usePreparedBy, type Failure, type StatusSpec } from "@/views/reports/parts";
 
 type State = "no-date" | "no-baseline" | "ready" | "draft" | "approved";
 const stateOf = (r: SinceOverviewRow, kind: PageKind): State => {
@@ -36,11 +37,14 @@ const STATUS: Record<State, StatusSpec> = {
 const asOfText = (kind: PageKind, asOf: string) => (kind === "year" && /^\d{4}-\d{2}$/.test(asOf) ? monthLabel(asOf) : fmtDate(asOf));
 
 /** One screen for the two per-client pages built from frozen numbers: "Since we started" and "Year in review". */
-export function SinceReports({ kind = "since" }: { kind?: PageKind }) {
+export function SinceReports({ kind = "since", onSettings }: { kind?: PageKind; onSettings: () => void }) {
   const [rows, setRows] = React.useState<SinceOverviewRow[] | null>(null);
   const [client, setClient] = React.useState<string | null>(null);
   const [error, setError] = React.useState<Failure | null>(null);
-  const [preparedBy, setPrepared] = usePreparedBy();
+  // The default "Prepared by" is set in Settings.
+  const [preparedBy] = usePreparedBy();
+  // Bumped when the brand changes: the open report is read again, drawn in the new brand.
+  const [brandVersion, setBrandVersion] = React.useState(0);
   const refresh = React.useCallback(async () => {
     try {
       setRows((await sinceOverview()).clients);
@@ -53,7 +57,7 @@ export function SinceReports({ kind = "since" }: { kind?: PageKind }) {
   const open = rows?.find((r) => r.client === client) ?? null;
   return (
     <div className="space-y-3">
-      <Toolbar className="items-end" left={<PreparedByField value={preparedBy} onChange={setPrepared} />} />
+      <Toolbar className="items-end" left={<BrandSelect clientId={client} onChanged={() => setBrandVersion((v) => v + 1)} onSettings={onSettings} />} />
       <p className="text-xs text-muted-foreground">
         {kind === "year"
           ? "A client's monthly summaries as trends and wins. It says how many months it covers until a full year is stored."
@@ -81,7 +85,7 @@ export function SinceReports({ kind = "since" }: { kind?: PageKind }) {
           </div>
           <div className="min-w-0 space-y-3">
             {open ? (
-              <SincePanel key={`${kind}|${open.client}`} kind={kind} row={open} preparedBy={preparedBy} onChanged={refresh} />
+              <SincePanel key={`${kind}|${open.client}`} kind={kind} row={open} preparedBy={preparedBy} brandVersion={brandVersion} onChanged={refresh} />
             ) : (
               <EmptyState compact icon={FileText} title="Pick a client" description="Open a client to see their starting point and the report." />
             )}
@@ -92,7 +96,7 @@ export function SinceReports({ kind = "since" }: { kind?: PageKind }) {
   );
 }
 
-function SincePanel({ kind, row, preparedBy, onChanged }: { kind: PageKind; row: SinceOverviewRow; preparedBy: string; onChanged: () => Promise<void> }) {
+function SincePanel({ kind, row, preparedBy, brandVersion, onChanged }: { kind: PageKind; row: SinceOverviewRow; preparedBy: string; brandVersion: number; onChanged: () => Promise<void> }) {
   const [base, setBase] = React.useState<{ startedOn: string | null; baseline: StoredBaseline | null; history: BaselineMeta[] } | undefined>(undefined);
   const [rep, setRep] = React.useState<StoredPage | null | undefined>(undefined);
   // Every page of this kind the client has, newest first: an earlier approved page can still have a live link.
@@ -100,6 +104,10 @@ function SincePanel({ kind, row, preparedBy, onChanged }: { kind: PageKind; row:
   const [busy, setBusy] = React.useState<string | null>(null);
   const [error, setError] = React.useState<Failure | null>(null);
   const frame = React.useRef<HTMLIFrameElement>(null);
+  // What the list says about this client's page now (it changes when the list is read again).
+  const listed = React.useRef<string | null>(null);
+  listed.current = (kind === "year" ? row.year : row.since)?.status ?? null;
+  const [full, setFull] = React.useState(false);
   // The panel is replaced when another client is picked: an answer that arrives after that is dropped.
   const alive = React.useRef(true);
   React.useEffect(() => {
@@ -115,10 +123,12 @@ function SincePanel({ kind, row, preparedBy, onChanged }: { kind: PageKind; row:
       setBase(b);
       setRep(r.report);
       setPages(r.history ?? []);
+      // The list was read before this report was built or approved elsewhere: read it again, so its chip agrees with the panel.
+      if ((r.report?.status ?? null) !== listed.current) void onChanged();
     } catch (e) {
       if (alive.current) setError(fail(e, "open this client's report"));
     }
-  }, [row.client, kind]);
+  }, [row.client, kind, brandVersion]);
   React.useEffect(() => void load(), [load]);
 
   async function act(name: string, fn: () => Promise<unknown>, doing: string) {
@@ -173,11 +183,15 @@ function SincePanel({ kind, row, preparedBy, onChanged }: { kind: PageKind; row:
   const link = rep?.share ? `${window.location.origin}${rep.share.path}` : null;
   const replaced = base.history.filter((h) => h.status === "replaced").length;
   const older = pages.filter((p) => rep && p.id !== rep.id && p.hasShare);
+  // The report page's title is the PDF's file name: "NVS-Customs-Year-2026-Review".
+  const fileName = rep ? reportFileName({ kind, client: row.name, asOf: rep.asOf }) : "";
+  const html = rep ? withHtmlTitle(rep.html, fileName) : "";
+  const heading = `${row.name} · ${kind === "year" ? "Year in review" : "Since we started"}`;
   return (
     <>
       <Card className="p-4">
         <details open={!rep}>
-          <summary className="flex cursor-pointer flex-wrap items-center gap-2 text-sm font-medium">
+          <summary className="flex cursor-pointer flex-wrap items-center gap-2 text-sm font-semibold">
             <Lock className="h-3.5 w-3.5" aria-hidden /> Starting point for {fmtDate(b.startedOn)}
             <span className="text-xs font-normal text-muted-foreground">
               locked {fmtDateTime(b.takenAt)}
@@ -218,7 +232,7 @@ function SincePanel({ kind, row, preparedBy, onChanged }: { kind: PageKind; row:
         </Card>
       ) : (
         <Section
-          title={`${row.name} · ${kind === "year" ? "Year in review" : "Since we started"}`}
+          title={heading}
           description={
             <span className="flex flex-wrap items-center gap-2 text-xs">
               <Chip variant={STATUS[approved ? "approved" : "draft"].variant}>{STATUS[approved ? "approved" : "draft"].text}</Chip>
@@ -237,13 +251,11 @@ function SincePanel({ kind, row, preparedBy, onChanged }: { kind: PageKind; row:
           actions={
             <>
               <Button variant="outline" disabled={!!busy} onClick={() => void act("build", () => pageBuild(kind, row.client, preparedBy), "build the report")} title={approved ? "Starts a new draft with today's numbers. The approved report stays as it is." : "Read today's numbers again."}>
-                {busy === "build" && <Loader2 className="animate-spin" aria-hidden />}
+                {busy === "build" ? <Loader2 className="animate-spin" aria-hidden /> : <RefreshCw aria-hidden />}
                 {approved ? "New draft with today's numbers" : "Rebuild draft"}
               </Button>
-              <Button variant="outline" onClick={() => frame.current?.contentWindow?.print()}>
-                <Printer aria-hidden /> Print / save as PDF
-              </Button>
-              {!approved && <ConfirmCost label="Approve" icon={<Check aria-hidden />} disabled={!!busy} busy={busy === "approve"} onConfirm={() => void act("approve", () => pageApprove(kind, row.client, rep.id), "approve the report")} />}
+              <ReportViewButtons onDownload={() => printReport(frame.current, fileName)} onFull={() => setFull(true)} />
+              {!approved && <ConfirmCost label="Approve" variant="outline" icon={<Check aria-hidden />} disabled={!!busy} busy={busy === "approve"} onConfirm={() => void act("approve", () => pageApprove(kind, row.client, rep.id), "approve the report")} />}
             </>
           }
         >
@@ -276,8 +288,9 @@ function SincePanel({ kind, row, preparedBy, onChanged }: { kind: PageKind; row:
               </ul>
             </Card>
           )}
-          <BrandPicker clientId={row.client} shown={(rep as { brand?: { kind: string; name: string } | null }).brand} onChanged={load} />
-          <ReportFrame ref={frame} title={`${row.name}: ${kind === "year" ? "year in review" : "since we started"}`} html={rep.html} />
+          <BrandDiffNote clientId={row.client} shown={(rep as { brand?: { kind: string; name: string } | null }).brand} />
+          <ReportFrame ref={frame} title={`${row.name}: ${kind === "year" ? "year in review" : "since we started"}`} html={html} />
+          <FullScreenReport open={full} onClose={() => setFull(false)} title={heading} html={html} fileName={fileName} />
         </Section>
       )}
     </>

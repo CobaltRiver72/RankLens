@@ -2,12 +2,14 @@
 // table. INTERNAL: it is never sent to a client, and it is built on demand (nothing is stored or approved).
 
 import * as React from "react";
-import { FileText, Loader2, Printer } from "lucide-react";
+import { FileText, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Toolbar } from "@/components/ui/toolbar";
 import { portfolioOf } from "@/lib/reports/client";
 import { fmtInt } from "@/lib/utils";
-import { ErrorNote, PreparedByField, Reading, ReportFrame, fail, usePreparedBy, type Failure } from "@/views/reports/parts";
+import { isoDay } from "@/lib/placement/results";
+import { reportFileName, withHtmlTitle } from "@/lib/reports/fileName";
+import { ErrorNote, FullScreenReport, PreparedByField, Reading, ReportFrame, ReportViewButtons, fail, printReport, usePreparedBy, type Failure } from "@/views/reports/parts";
 
 export function PortfolioReport() {
   // Typed here only for this screen: the agency name is not remembered from the portfolio.
@@ -16,6 +18,9 @@ export function PortfolioReport() {
   const [error, setError] = React.useState<Failure | null>(null);
   const [busy, setBusy] = React.useState(false);
   const frame = React.useRef<HTMLIFrameElement>(null);
+  const [full, setFull] = React.useState(false);
+  // The day it was read is in the name: "RankLens-Portfolio-October-2026".
+  const fileName = reportFileName({ kind: "portfolio", asOf: isoDay(Date.now()) });
   const alive = React.useRef(true);
   React.useEffect(() => {
     alive.current = true;
@@ -50,9 +55,7 @@ export function PortfolioReport() {
             <Button variant="outline" disabled={busy} onClick={() => void load()}>
               {busy && <Loader2 className="animate-spin" aria-hidden />}Refresh
             </Button>
-            <Button variant="outline" disabled={!out} onClick={() => frame.current?.contentWindow?.print()}>
-              <Printer aria-hidden /> Print / save as PDF
-            </Button>
+            <ReportViewButtons disabled={!out} onDownload={() => printReport(frame.current, fileName)} onFull={() => setFull(true)} />
           </>
         }
       />
@@ -65,7 +68,8 @@ export function PortfolioReport() {
           <p className="flex items-center gap-2 text-xs text-muted-foreground">
             <FileText className="h-3.5 w-3.5" aria-hidden /> {fmtInt(out.compared)} of {fmtInt(out.clients)} clients have a starting point and a monthly summary to compare.
           </p>
-          <ReportFrame ref={frame} title="All clients" html={out.html} />
+          <ReportFrame ref={frame} title="All clients" html={withHtmlTitle(out.html, fileName)} />
+          <FullScreenReport open={full} onClose={() => setFull(false)} title="All clients" html={withHtmlTitle(out.html, fileName)} fileName={fileName} />
         </>
       )}
     </div>

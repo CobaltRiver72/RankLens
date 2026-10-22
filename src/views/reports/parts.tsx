@@ -2,11 +2,12 @@
 // picker, the report preview frame, the private-link card, the copy button's state and the one way an error is shown.
 
 import * as React from "react";
-import { Copy, Loader2 } from "lucide-react";
+import { Copy, Download, Loader2, Maximize2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Chip, type ChipProps } from "@/components/ui/chip";
 import { ConfirmCost } from "@/components/ui/confirm-cost";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Field, Select } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Note } from "@/components/ui/note";
@@ -177,6 +178,72 @@ export const ReportFrame = React.forwardRef<HTMLIFrameElement, { title: string; 
     />
   );
 });
+
+/**
+ * "Download PDF": the browser's print dialog with the file name already filled in. The dialog proposes the page's title as the name, so the title
+ * of the report page (and of this one, while printing) is the name; the person picks "Save as PDF" and saves. A browser cannot save a PDF
+ * on its own without a PDF library or a server-side Chrome (neither is used here), so the dialog's Save is the one click left.
+ */
+export function printReport(frame: HTMLIFrameElement | null, fileName: string) {
+  const win = frame?.contentWindow;
+  if (!frame || !win) return;
+  const top = document.title;
+  const restore = () => {
+    document.title = top;
+  };
+  document.title = fileName;
+  if (frame.contentDocument) frame.contentDocument.title = fileName;
+  // Chrome holds print() until the dialog closes; others return at once, so the page's own title comes back when printing ends.
+  window.addEventListener("afterprint", restore, { once: true });
+  win.addEventListener("afterprint", restore, { once: true });
+  window.setTimeout(restore, 120_000);
+  win.focus();
+  win.print();
+}
+
+/** "Download PDF" (the main action) and "Full screen": the two buttons of a report in the order they sit in the action row. */
+export function ReportViewButtons({ onDownload, onFull, disabled }: { onDownload: () => void; onFull: () => void; disabled?: boolean }) {
+  return (
+    <>
+      <Button disabled={disabled} onClick={onDownload} title="Opens your browser's print window with the file name filled in. Choose Save as PDF there.">
+        <Download aria-hidden /> Download PDF
+      </Button>
+      <Button variant="outline" disabled={disabled} onClick={onFull}>
+        <Maximize2 aria-hidden /> Full screen
+      </Button>
+    </>
+  );
+}
+
+/**
+ * The report filling the window: the same page as the frame, in a dialog with Download PDF and Close. Esc closes it, also while the report
+ * itself has the keyboard (the report is its own document, so the key is listened for there too).
+ */
+export function FullScreenReport({ open, onClose, title, html, fileName }: { open: boolean; onClose: () => void; title: string; html: string; fileName: string }) {
+  const frame = React.useRef<HTMLIFrameElement>(null);
+  const close = React.useRef(onClose);
+  close.current = onClose;
+  const attach = () => {
+    const doc = frame.current?.contentDocument;
+    doc?.addEventListener("keydown", (e) => e.key === "Escape" && close.current());
+  };
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="inset-0 left-0 top-0 flex h-dvh max-h-none w-screen max-w-none translate-x-0 translate-y-0 flex-col gap-0 rounded-none border-0 p-0 sm:p-0">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b bg-card py-2 pl-4 pr-14">
+          <div className="min-w-0 flex-1 basis-40">
+            <DialogTitle className="truncate">{title}</DialogTitle>
+            <DialogDescription className="text-xs">Press Esc to close.</DialogDescription>
+          </div>
+          <Button onClick={() => printReport(frame.current, fileName)}>
+            <Download aria-hidden /> Download PDF
+          </Button>
+        </div>
+        <iframe ref={frame} title={title} srcDoc={html} sandbox="allow-same-origin allow-modals" onLoad={attach} className="block min-h-0 w-full flex-1 bg-white" />
+      </DialogContent>
+    </Dialog>
+  );
+}
 
 /** The copy button: "Copied" for two seconds, or "failed" when the browser refused (so the screen can say so). */
 export function useCopy() {

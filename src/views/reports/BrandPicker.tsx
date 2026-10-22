@@ -1,44 +1,71 @@
-// Report brand: whose name a client's reports carry (docs/REPORT-BRAND.md). Shop Positioner is built in and is the default; a custom agency
+// Report brand: whose name a client's reports carry (docs/REPORT-BRAND.md). The compact "Brand" select in the Reports top bar, the add/edit-agency form,
+// and the note for an approved report drawn in another brand. The agencies list and the per-client table live in Reports → Settings (Settings.tsx).
+// Shop Positioner is built in and is the default; a custom agency
 // (name, logo, website, one accent colour) is added once and chosen for any client. An agency is hidden, never deleted.
 import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { Eye, EyeOff, ImagePlus, Loader2, Pencil, Plus } from "lucide-react";
+import { ImagePlus, Loader2 } from "lucide-react";
 import { db } from "@/lib/db";
 import { flushSync } from "@/lib/vault";
 import { DEFAULT_ACCENT, MAX_AGENCY_NAME, SP_BRAND, agencyProblem, choiceOf, type ReportAgency } from "@/lib/report/brand/brands";
-import { saveAgency, setAgencyHidden, setClientBrand } from "@/lib/report/brand/agenciesDb";
+import { saveAgency, setClientBrand } from "@/lib/report/brand/agenciesDb";
 import { LogoError, logoFromFile } from "@/lib/report/brand/logoFile";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field, Select } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Note } from "@/components/ui/note";
 
-const ADD = "__add";
+const SETTINGS = "__settings";
 
-/** The brand picker for one client, shown above a report. `shown` is the brand the report on screen carries (an approved report keeps its own). */
-export function BrandPicker({ clientId, shown, onChanged }: { clientId: string; shown?: { kind: string; name: string } | null; onChanged: () => void | Promise<void> }) {
-  const project = useLiveQuery(() => db.project.get(clientId), [clientId]);
+/** The brand one client's reports carry now, and the agencies it can pick from. `value` is "sp" or an agency id. */
+export function useBrandChoice(clientId: string | null) {
+  const project = useLiveQuery(() => (clientId ? db.project.get(clientId) : undefined), [clientId]);
   const agencies = useLiveQuery(() => db.reportAgency.toArray(), []);
-  const [adding, setAdding] = React.useState<ReportAgency | "new" | null>(null);
-  const [managing, setManaging] = React.useState(false);
-  const [busy, setBusy] = React.useState(false);
-  const [err, setErr] = React.useState<string | null>(null);
-  if (!project || !agencies) return null;
+  if (!agencies || (clientId && !project)) return null;
   const choice = choiceOf(project);
   const value = choice.kind === "agency" && agencies.some((a) => a.id === choice.agencyId) ? choice.agencyId : "sp";
   const current = agencies.find((a) => a.id === value);
-  const options = agencies.filter((a) => !a.hidden || a.id === value).sort((a, b) => a.name.localeCompare(b.name));
+  return { value, agencies, name: current?.name ?? SP_BRAND.name };
+}
 
+/** The options of a brand select: Shop Positioner, the agencies in play (a hidden one stays for a client already using it), alphabetical. */
+export function BrandOptions({ agencies, value }: { agencies: readonly ReportAgency[]; value: string }) {
+  const options = agencies.filter((a) => !a.hidden || a.id === value).sort((a, b) => a.name.localeCompare(b.name));
+  return (
+    <>
+      <option value="sp">{SP_BRAND.name}</option>
+      {options.map((a) => (
+        <option key={a.id} value={a.id}>
+          {a.name}
+          {a.hidden ? " (hidden)" : ""}
+        </option>
+      ))}
+    </>
+  );
+}
+
+/** Save a client's brand and send it to the server (it draws the reports from its own copy of the vault). Resolves to a plain sentence when the server hasn't it yet. */
+export async function chooseBrand(clientId: string, v: string): Promise<string | null> {
+  await setClientBrand(clientId, v === "sp" ? { kind: "sp" } : { kind: "agency", agencyId: v });
+  return (await flushSync()) ? null : "Saved on this device, but it hasn't reached the server yet. Open the report again in a few seconds.";
+}
+
+/**
+ * The brand of the open client, as a compact select in the top bar beside the month (Reports → Monthly, Since we started, Year in review).
+ * It sets this client's brand. "Manage in Settings →" opens Reports → Settings, where agencies are added and edited.
+ */
+export function BrandSelect({ clientId, onChanged, onSettings }: { clientId: string | null; onChanged: () => void | Promise<void>; onSettings: () => void }) {
+  const brand = useBrandChoice(clientId);
+  const [busy, setBusy] = React.useState(false);
+  const [err, setErr] = React.useState<string | null>(null);
   async function choose(v: string) {
-    if (v === ADD) return setAdding("new");
+    if (v === SETTINGS) return onSettings();
+    if (!clientId) return;
     setBusy(true);
     setErr(null);
     try {
-      await setClientBrand(clientId, v === "sp" ? { kind: "sp" } : { kind: "agency", agencyId: v });
-      // The server draws the report from its own copy of the vault: send this change there first.
-      if (!(await flushSync())) setErr("Saved on this device, but it hasn't reached the server yet. Open the report again in a few seconds.");
+      setErr(await chooseBrand(clientId, v));
       await onChanged();
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Could not save the choice.");
@@ -46,88 +73,26 @@ export function BrandPicker({ clientId, shown, onChanged }: { clientId: string; 
       setBusy(false);
     }
   }
-  const differs = shown && shown.name !== (current?.name ?? SP_BRAND.name);
   return (
-    <Card className="space-y-2 p-3">
-      <div className="flex flex-wrap items-end gap-3">
-        <Field label="Report brand" help="Whose name, logo and colour this client's reports carry.">
-          <Select value={value} disabled={busy} onChange={(e) => void choose(e.target.value)}>
-            <option value="sp">{SP_BRAND.name}</option>
-            {options.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.name}
-                {a.hidden ? " (hidden)" : ""}
-              </option>
-            ))}
-            <option value={ADD}>Add an agency…</option>
-          </Select>
-        </Field>
-        {busy && <Loader2 className="mb-2 h-4 w-4 animate-spin text-muted-foreground" aria-label="Saving" />}
-        <Button variant="ghost" size="sm" className="mb-0.5" onClick={() => setManaging(true)}>
-          Manage agencies
-        </Button>
-      </div>
-      {differs && <Note tone="info">The report below is drawn for {shown!.name}: an approved report stays as it was approved. A new draft uses the brand chosen above.</Note>}
-      {err && <p className="text-xs text-bad" role="alert">{err}</p>}
-      {adding && (
-        <AgencyDialog
-          agency={adding === "new" ? null : adding}
-          onClose={() => setAdding(null)}
-          onSaved={async (a) => {
-            setAdding(null);
-            await choose(a.id);
-          }}
-        />
-      )}
-      {managing && <ManageDialog agencies={agencies} onClose={() => setManaging(false)} onEdit={(a) => (setManaging(false), setAdding(a))} onAdd={() => (setManaging(false), setAdding("new"))} />}
-    </Card>
+    <div className="min-w-0">
+      <Field label="Brand" help={err ? undefined : !clientId ? "Open a client to set its brand." : undefined} error={err}>
+        <Select value={brand?.value ?? "sp"} disabled={busy || !clientId || !brand} onChange={(e) => void choose(e.target.value)} className="w-56" title="Whose name, logo and colour this client's reports carry">
+          <BrandOptions agencies={brand?.agencies ?? []} value={brand?.value ?? "sp"} />
+          <option value={SETTINGS}>Manage in Settings →</option>
+        </Select>
+      </Field>
+    </div>
   );
 }
 
-function ManageDialog({ agencies, onClose, onEdit, onAdd }: { agencies: ReportAgency[]; onClose: () => void; onEdit: (a: ReportAgency) => void; onAdd: () => void }) {
-  const list = [...agencies].sort((a, b) => a.name.localeCompare(b.name));
-  return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>Agencies</DialogTitle>
-          <DialogDescription>An agency's name, logo, website and colour go on its clients' reports. Hiding one takes it out of the picker; nothing is deleted.</DialogDescription>
-        </DialogHeader>
-        <ul className="divide-y rounded-md border">
-          <li className="flex min-h-11 items-center justify-between gap-2 px-3 py-2 text-sm">
-            <span className="font-medium">{SP_BRAND.name}</span>
-            <span className="text-xs text-muted-foreground">Built in, can't be edited</span>
-          </li>
-          {list.map((a) => (
-            <li key={a.id} className="flex min-h-11 flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
-              <span className="flex min-w-0 items-center gap-2">
-                <span className="h-4 w-4 shrink-0 rounded-sm border" style={{ background: a.accent || DEFAULT_ACCENT }} aria-hidden />
-                <span className={a.hidden ? "truncate text-muted-foreground" : "truncate font-medium"}>{a.name}</span>
-                {a.hidden && <span className="text-xs text-muted-foreground">hidden</span>}
-              </span>
-              <span className="flex gap-1">
-                <Button variant="ghost" size="xs" onClick={() => onEdit(a)}>
-                  <Pencil aria-hidden /> Edit
-                </Button>
-                <Button variant="ghost" size="xs" onClick={() => void setAgencyHidden(a.id, !a.hidden)} title={a.hidden ? "Show it in the picker again" : "Take it out of the picker. Nothing is deleted."}>
-                  {a.hidden ? <Eye aria-hidden /> : <EyeOff aria-hidden />} {a.hidden ? "Show" : "Hide"}
-                </Button>
-              </span>
-            </li>
-          ))}
-        </ul>
-        <DialogFooter>
-          <Button variant="outline" onClick={onAdd}>
-            <Plus aria-hidden /> Add an agency…
-          </Button>
-          <Button onClick={onClose}>Done</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
+/** The note under a report: an approved report keeps the brand it was approved with, and that can differ from the one chosen now. */
+export function BrandDiffNote({ clientId, shown }: { clientId: string; shown?: { kind: string; name: string } | null }) {
+  const brand = useBrandChoice(clientId);
+  if (!brand || !shown || shown.name === brand.name) return null;
+  return <Note tone="info">The report below is drawn for {shown.name}: an approved report stays as it was approved. A new draft uses the brand chosen at the top ({brand.name}).</Note>;
 }
 
-function AgencyDialog({ agency, onClose, onSaved }: { agency: ReportAgency | null; onClose: () => void; onSaved: (a: ReportAgency) => void | Promise<void> }) {
+export function AgencyDialog({ agency, onClose, onSaved }: { agency: ReportAgency | null; onClose: () => void; onSaved: (a: ReportAgency) => void | Promise<void> }) {
   const [name, setName] = React.useState(agency?.name ?? "");
   const [website, setWebsite] = React.useState(agency?.website ?? "");
   const [accent, setAccent] = React.useState(agency?.accent ?? DEFAULT_ACCENT);

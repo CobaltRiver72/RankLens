@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { openReportStore, Locked } from "../server/reportStore.mjs";
 import { createReportService } from "../server/reportService.mjs";
 import { startThrowawayServer } from "./lib/throwawayServer.mjs";
+import { reportFileName, withHtmlTitle } from "../src/lib/reports/fileName.ts";
 
 const ok = (m) => console.log(`  ✓ ${m}`);
 const rejects = async (fn, status, re) => assert.rejects(Promise.resolve().then(fn), (e) => e.status === status && (!re || re.test(e.message)), `expected ${status} ${re ?? ""}`);
@@ -169,7 +170,10 @@ try {
   assert.equal(pub.status, 200);
   assert.equal(pub.headers.get("x-robots-tag"), "noindex, nofollow");
   assert.equal(pub.headers.get("cache-control"), "no-store");
-  assert.equal(await pub.text(), before, "the page is the stored, approved one");
+  // The same page, its <title> the PDF's file name (the print dialog proposes it): "Report-Test-Shop-<Month>-<Year>-SEO-Report".
+  const fileName = reportFileName({ kind: "monthly", client: "Report Test Shop", month: lm });
+  assert.equal(await pub.text(), withHtmlTitle(before, fileName), "the page is the stored, approved one, titled with its file name");
+  assert.match(fileName, /^Report-Test-Shop-[A-Z][a-z]+-\d{4}-SEO-Report$/);
   const nope = await fetch(`${srv.base}/r/${"A".repeat(32)}`);
   assert.equal(nope.status, 404);
   assert.equal(nope.headers.get("x-robots-tag"), "noindex, nofollow");
