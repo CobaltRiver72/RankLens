@@ -10,7 +10,8 @@ import { serpCheckCost } from "../src/lib/serp/depth.ts";
 import { trackingMonthlyCost } from "../src/lib/rank/trackingCost.ts";
 import { trackingCost as gbpCost, readCap, normalizeTracking as gbpTracking } from "../src/lib/gbp/tracking.ts";
 import { aiCost } from "../src/lib/ai/cost.ts";
-import { keywordCost } from "../src/lib/ai/keywords.ts";
+import { keywordCost, keywordPlatformsOf } from "../src/lib/ai/keywords.ts";
+import { platformOf } from "../src/lib/ai/platforms.ts";
 import { DEFAULT_TRACKING as AI_DEFAULT } from "../src/lib/ai/types.ts";
 import { areaCostPerMonth } from "../src/lib/area/area.ts";
 import { monthlyPullCost } from "../src/lib/market/pullSchedule.ts";
@@ -301,7 +302,10 @@ try {
   assert.equal(line("Business Profile tracking"), cent(gbpCost(readCap(P.gbpTracking), gbpTracking(P.gbpTracking)).usd));
   const tr = { ...AI_DEFAULT, ...P.aiTracking };
   assert.equal(line("AI visibility"), cent(aiCost(tr, P.aiPrompts).monthlyUsd));
-  assert.equal(line("AI for each keyword"), cent(keywordCost(tr, active).monthlyUsd));
+  // Claude and Perplexity are not asked until a pilot measured them (none here), so they cost nothing, as the scheduler runs it.
+  const asked = { ...tr, platforms: tr.platforms.filter((id) => !platformOf(id)?.needsPilot), keywordPlatforms: keywordPlatformsOf(tr).filter((id) => !platformOf(id)?.needsPilot) };
+  assert.equal(line("AI for each keyword"), cent(keywordCost(asked, active).monthlyUsd));
+  assert.ok(cent(keywordCost(asked, active).monthlyUsd) < cent(keywordCost(tr, active).monthlyUsd), "the unmeasured Claude and Perplexity are left out of the keyword AI's cost");
   assert.equal(line("All shops nearby"), cent(areaCostPerMonth()));
   assert.equal(line("Competitor backlink pulls"), cent(monthlyPullCost({ cadence: "monthly", source: "dataforseo", limit: 1000, perDomain: false }, 1).dataforseoUsd));
   assert.equal(tcs.totalUsd, cent(tcs.switches.reduce((n, s) => n + s.usd, 0)), "the total is the lines as shown, added");

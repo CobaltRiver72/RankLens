@@ -19,7 +19,8 @@
 import { trackingMonthlyCost, type TrackingKeyword, type TrackingSetup } from "./trackingCost.ts";
 import { trackingCost as gbpCost, readCap, normalizeTracking as gbpTracking } from "../gbp/tracking.ts";
 import { aiCost, monthlySpend, type MeasuredPrices } from "../ai/cost.ts";
-import { keywordCost } from "../ai/keywords.ts";
+import { keywordCost, keywordPlatformsOf } from "../ai/keywords.ts";
+import { platformOf, type PlatformId } from "../ai/platforms.ts";
 import { DEFAULT_TRACKING as AI_DEFAULT, type AiPrompt } from "../ai/types.ts";
 import { areaCostPerMonth, normalizeArea } from "../area/area.ts";
 import { monthlyPullCost, competitorsOf, type CompetitorPullSchedule } from "../market/pullSchedule.ts";
@@ -90,7 +91,11 @@ export function switchCosts({ project: p, keywords, gbpExtras, measured }: Switc
     if (s?.on) add({ key: f === "reviews" ? "gbpReviewRace" : "gbpPosts", label: f === "reviews" ? "Business Profile review race" : "Business Profile posts and photos", usd: Number(s.monthlyUsd) || 0, detail: s.costWords ?? "monthly read" });
   }
 
-  const tracking = { ...AI_DEFAULT, ...(p.aiTracking ?? {}) } as typeof AI_DEFAULT;
+  // Claude and Perplexity are never asked until a pilot has measured their price (server/aiScheduler.mjs usable / usableKeywords): an
+  // unmeasured one costs nothing, so it is left out here exactly as the scheduler leaves it out of the runs.
+  const runs = (id: PlatformId) => !platformOf(id)?.needsPilot || measured?.[id] != null;
+  const set = { ...AI_DEFAULT, ...(p.aiTracking ?? {}) } as typeof AI_DEFAULT;
+  const tracking = { ...set, platforms: set.platforms.filter(runs), keywordPlatforms: keywordPlatformsOf(set).filter(runs) } as typeof AI_DEFAULT;
   const prompts = (p.aiPrompts ?? []).filter((x) => x?.active !== false);
   const ai = aiCost(tracking, prompts, measured);
   const aiUsd = monthlySpend(tracking, ai);
