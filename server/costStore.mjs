@@ -64,7 +64,7 @@ CREATE TABLE IF NOT EXISTS cost_event (
 );
 CREATE INDEX IF NOT EXISTS cost_event_line ON cost_event (line_id, id);
 CREATE TABLE IF NOT EXISTS daily_spend (
-  day TEXT PRIMARY KEY,              -- yyyy-mm-dd (UTC, the spend guard's day)
+  day TEXT PRIMARY KEY,              -- yyyy-mm-dd (Pacific time, America/Los_Angeles: the spend guard's day; before 2026-10-23 it was UTC)
   dataforseo_usd REAL NOT NULL DEFAULT 0,
   ai_usd REAL NOT NULL DEFAULT 0,
   ahrefs_units REAL NOT NULL DEFAULT 0,

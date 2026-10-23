@@ -1407,7 +1407,15 @@ async function buildOnboardingApi() {
     gsc: () => gscAccess,
     reports: () => reportStore,
   });
-  return createOnboardingApi({ onboarding, sendJson: json });
+  // Kalraj's onboarding profiles live in the cost store's settings (a file the daily backup already holds); not up yet: the shipped defaults.
+  const settings = {
+    get: () => (costStore ? costStore.setting("onboardingProfiles", null) : null),
+    set: (v) => {
+      if (!costStore) throw new Error("The cost store is not up yet.");
+      costStore.setSetting("onboardingProfiles", v);
+    },
+  };
+  return createOnboardingApi({ onboarding, sendJson: json, settings });
 }
 
 /** The learn routes, built on first use from whatever is up (a store that is not up is simply not read). */

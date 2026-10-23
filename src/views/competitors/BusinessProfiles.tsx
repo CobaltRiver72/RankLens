@@ -11,13 +11,13 @@ import { Building2, Check, MapPin, TriangleAlert, X } from "lucide-react";
 import { db, type Project } from "@/lib/db";
 import { gbpCompare, gbpPlan, gbpRunEstimate, gbpRunNow, type GbpCompareResponse, type GbpPlanResponse } from "@/lib/gbp/client";
 import type { ColumnKey, GbpRow } from "@/lib/gbp/compare";
-import { REVIEWS_BACKFILL, normalizeTracking } from "@/lib/gbp/tracking";
+import { DEFAULT_READ_CAP, REVIEWS_BACKFILL, normalizeTracking } from "@/lib/gbp/tracking";
 import { reviewsCost, usd } from "@/lib/dataforseo/prices";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Chip } from "@/components/ui/chip";
 import { ConfirmCost } from "@/components/ui/confirm-cost";
-import { CheckRow } from "@/components/ui/field";
+import { CheckRow, Field, Select } from "@/components/ui/field";
 import { Note } from "@/components/ui/note";
 import { PhoneCards } from "@/components/ui/phone-cards";
 import { Segmented } from "@/components/ui/segmented";
@@ -220,7 +220,14 @@ function ProfilesTable({ g, onOpen }: { g: GbpCompareResponse; onOpen: (r: GbpRo
 /** The "GBP tracking" switch: OFF until switched on, the monthly cost shown, a second click to spend. */
 function Tracking({ project, g, onChanged }: { project: Project; g: GbpCompareResponse; onChanged: () => void }) {
   const live = normalizeTracking(project.gbpTracking);
-  const [opts, setOpts] = React.useState({ reviews: live.reviews !== false, posts: live.posts !== false, backfill: !!live.backfill });
+  // A new switch reads the chosen map competitors only when any are chosen (no unrelated fill-ins); a switch already on keeps what it was agreed at.
+  const [opts, setOpts] = React.useState<{ reviews: boolean; posts: boolean; backfill: boolean; list: "chosen" | "auto"; cap: number }>({
+    reviews: live.reviews !== false,
+    posts: live.posts !== false,
+    backfill: !!live.backfill,
+    list: live.on ? (live.list ?? "auto") : (g.mapCompetitorsChosen ?? 0) > 0 ? "chosen" : "auto",
+    cap: live.businesses ?? DEFAULT_READ_CAP,
+  });
   const [plan, setPlan] = React.useState<GbpPlanResponse | null>(null);
   const [runCost, setRunCost] = React.useState<{ costUsd: number; businesses: number } | null>(null);
   const [busy, setBusy] = React.useState(false);
@@ -229,14 +236,14 @@ function Tracking({ project, g, onChanged }: { project: Project; g: GbpCompareRe
 
   React.useEffect(() => {
     let alive = true;
-    gbpPlan(project.id, opts).then(
+    gbpPlan(project.id, { reviews: opts.reviews, posts: opts.posts, backfill: opts.backfill, list: opts.list, ...(opts.list === "chosen" ? { cap: opts.cap } : {}) }).then(
       (p) => alive && setPlan(p),
       (e) => alive && setError(e instanceof Error ? e.message : String(e)),
     );
     return () => {
       alive = false;
     };
-  }, [project.id, opts.reviews, opts.posts, opts.backfill, g.asOf]);
+  }, [project.id, opts.reviews, opts.posts, opts.backfill, opts.list, opts.cap, g.asOf]);
 
   // What reading everything due now would cost: a free look-up (nothing is read), made when the button appears so the price is on it.
   React.useEffect(() => {
@@ -281,7 +288,9 @@ function Tracking({ project, g, onChanged }: { project: Project; g: GbpCompareRe
 
   const cost = plan?.cost;
   const lastRead = Math.max(0, ...Object.values(g.runs).map((r) => r.okAt ?? 0));
-  const changed = opts.reviews !== (live.reviews !== false) || opts.posts !== (live.posts !== false) || opts.backfill !== !!live.backfill;
+  const changed = opts.reviews !== (live.reviews !== false) || opts.posts !== (live.posts !== false) || opts.backfill !== !!live.backfill || opts.list !== (live.list ?? "auto") || (opts.list === "chosen" && plan != null && plan.businesses.length !== (live.businesses ?? 0));
+  // What is saved: the options, the explicit list (or its absence) and what the owner agrees to read at this price.
+  const saved = (extra: Partial<typeof live>): typeof live => ({ ...live, reviews: opts.reviews, posts: opts.posts, backfill: opts.backfill, businesses: opts.list === "chosen" ? plan?.businesses.length ?? live.businesses : live.businesses, ...extra, ...(opts.list === "chosen" ? { list: "chosen" as const } : { list: undefined }) });
   const backfillOnce = plan && opts.reviews && opts.backfill ? usd(plan.businesses.length * reviewsCost(REVIEWS_BACKFILL)) : null;
   return (
     <Card className="space-y-3 p-4" aria-labelledby="gbp-tracking">
@@ -309,11 +318,30 @@ function Tracking({ project, g, onChanged }: { project: Project; g: GbpCompareRe
               label={`Also read the last ${REVIEWS_BACKFILL} reviews once${plan && opts.reviews ? ` (about ${fmtMoney(usd(plan.businesses.length * reviewsCost(REVIEWS_BACKFILL)))} once)` : ""}`}
             />
           </div>
+          <div className="flex flex-wrap items-end gap-x-6 gap-y-2">
+            <CheckRow
+              checked={opts.list === "chosen"}
+              disabled={busy}
+              onChange={(v) => setOpts((o) => ({ ...o, list: v ? "chosen" : "auto" }))}
+              label={`Only the map competitors I chose${g.mapCompetitorsChosen ? ` (${g.mapCompetitorsChosen})` : ""}: no nearby fill-ins`}
+            />
+            {opts.list === "chosen" && (
+              <Field label="Most businesses read" className="w-40">
+                <Select size="sm" value={String(opts.cap)} disabled={busy} onChange={(e) => setOpts((o) => ({ ...o, cap: Number(e.target.value) }))}>
+                  {[5, 8, 10, 15, 20, 25].map((n) => (
+                    <option key={n} value={n}>
+                      {n} (client included)
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            )}
+          </div>
           <p className="text-sm" aria-live="polite">
             {plan && cost ? (
               <>
                 Would read <strong>{plan.businesses.length} business{plan.businesses.length === 1 ? "" : "es"}</strong> ({plan.businesses.slice(0, 4).map((b) => b.name).join(", ")}
-                {plan.businesses.length > 4 ? `, +${plan.businesses.length - 4}` : ""}){plan.chosen ? `, ${plan.chosen} of them map competitors you chose for main keywords (read first)` : ""}: about <strong>{fmtMoney(cost.usd)} a month</strong> (profiles {fmtMoney(cost.profilesUsd)}
+                {plan.businesses.length > 4 ? `, +${plan.businesses.length - 4}` : ""}){plan.list === "chosen" ? ", only the map competitors you chose and the client" : plan.chosen ? `, ${plan.chosen} of them map competitors you chose for main keywords (read first)` : ""}{plan.list === "chosen" && (plan.chosenTotal ?? 0) > (plan.chosen ?? 0) ? `; the cap leaves ${(plan.chosenTotal ?? 0) - (plan.chosen ?? 0)} chosen out` : ""}: about <strong>{fmtMoney(cost.usd)} a month</strong> (profiles {fmtMoney(cost.profilesUsd)}
                 {opts.reviews ? `, reviews ${fmtMoney(cost.reviewsUsd)}` : ""}
                 {opts.posts ? `, posts ${fmtMoney(cost.postsUsd)}` : ""}). Inside the server's daily DataForSEO limit.
               </>
@@ -344,7 +372,7 @@ function Tracking({ project, g, onChanged }: { project: Project; g: GbpCompareRe
                   size="sm"
                   variant="outline"
                   disabled={busy || !plan || !changed}
-                  onConfirm={() => save({ ...live, ...opts })}
+                  onConfirm={() => save(saved({}))}
                 />
                 <Button size="sm" variant="ghost" disabled={busy} onClick={() => void save({ ...live, on: false })}>
                   Switch off
@@ -356,7 +384,7 @@ function Tracking({ project, g, onChanged }: { project: Project; g: GbpCompareRe
                 cost={cost ? `about ${fmtMoney(cost.usd)} a month` : undefined}
                 size="sm"
                 disabled={busy || !plan || plan.businesses.length === 0}
-                onConfirm={() => save({ on: true, ...opts, since: Date.now(), businesses: plan?.businesses.length })}
+                onConfirm={() => save(saved({ on: true, since: Date.now(), businesses: plan?.businesses.length }))}
               />
             )}
           </div>
@@ -370,7 +398,7 @@ function Tracking({ project, g, onChanged }: { project: Project; g: GbpCompareRe
                   size="sm"
                   variant="outline"
                   disabled={busy}
-                  onConfirm={() => save({ ...live, ...opts, businesses: g.wouldRead!.businesses })}
+                  onConfirm={() => save(saved({ businesses: g.wouldRead!.businesses }))}
                 />
               }
             >

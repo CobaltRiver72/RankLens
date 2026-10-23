@@ -204,9 +204,14 @@ const chosenStub = (c: ChosenBusiness): GbpBusiness => ({ key: `cid:${c.cid}`, c
 /**
  * Who is compared or read: the client; then the map competitors the owner chose for the main keywords (`chosen`, in the order
  * given, each once); then the main competitors (in both lists: `bothKeys` holds their cids and domains); then the map pack's top
- * few by keywords placed. At most `max` rows. With nothing chosen it is the old selection, unchanged.
+ * few by keywords placed. At most `max` rows. With nothing chosen it is the old selection, unchanged. `chosenOnly` stops after the chosen
+ * ones: an explicit list, no fill-ins.
  */
-export function selectBusinesses(all: readonly GbpBusiness[], bothKeys: ReadonlySet<string> = new Set(), { extra = 5, max = 10, chosen = [] }: { extra?: number; max?: number; chosen?: readonly ChosenBusiness[] } = {}): GbpBusiness[] {
+export function selectBusinesses(
+  all: readonly GbpBusiness[],
+  bothKeys: ReadonlySet<string> = new Set(),
+  { extra = 5, max = 10, chosen = [], chosenOnly = false }: { extra?: number; max?: number; chosen?: readonly ChosenBusiness[]; chosenOnly?: boolean } = {},
+): GbpBusiness[] {
   const you = all.find((b) => b.isYou) ?? null;
   const rest = all.filter((b) => !b.isYou);
   const order = (a: GbpBusiness, b: GbpBusiness) => b.mapKeywords - a.mapKeywords || (a.bestMaps ?? 99) - (b.bestMaps ?? 99) || a.name.localeCompare(b.name);
@@ -217,6 +222,8 @@ export function selectBusinesses(all: readonly GbpBusiness[], bothKeys: Readonly
     const b = rest.find((x) => x.cid === c.cid) ?? chosenStub(c);
     if (!has(b)) picked.push(b);
   }
+  // An explicit list: the client and the businesses the owner chose, in the order chosen, nothing filled in.
+  if (chosenOnly) return [...(you ? [you] : []), ...picked].slice(0, max);
   const inBoth = rest.filter((b) => (b.cid && bothKeys.has(b.cid)) || (b.domain && bothKeys.has(b.domain)));
   for (const b of [...inBoth].sort(order)) if (!has(b)) picked.push(b);
   const base = picked.length;

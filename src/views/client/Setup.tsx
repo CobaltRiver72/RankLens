@@ -26,6 +26,7 @@ import { fmtDate, fmtMoney } from "@/lib/ui/format";
 import { lockedAgainState, unlockedState, PHASE_STATUS_LABEL, type PhaseStatus } from "@/lib/onboarding/state";
 import type { ItemStatus, ReadinessItem } from "@/lib/onboarding/readiness";
 import { reloadOnboarding, useTrackingLock, type OnboardingStatus } from "@/lib/onboarding/useOnboarding";
+import { ProfilePanel } from "./ProfilePanel";
 
 const STATUS: Record<ItemStatus, { label: string; variant: NonNullable<ChipProps["variant"]> }> = {
   done: { label: "Done", variant: "good" },
@@ -157,6 +158,8 @@ export function Setup({ project }: { project: Project }) {
       </StatGrid>
 
       <Override project={live} status={status} ready={status.ready} unlocked={lock.unlocked} />
+
+      <ProfilePanel project={live} />
 
       <Section
         title="The 14 things"

@@ -8,10 +8,11 @@
 
 import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { Loader2, Plus, Star, Trash2 } from "lucide-react";
+import { Loader2, Plus, Star, Trash2, Wand2 } from "lucide-react";
 import { db, type Project } from "@/lib/db";
 import { aiPilotPreview, aiPilotRun, aiRunNow, aiRunPreview, aiSettings, aiSuggest, aiTick, type AiPilot, type AiSettings } from "@/lib/ai/client";
 import { aiCost, monthlySpend, samplesOf, spendsMoreThanSaved, trackingForTier } from "@/lib/ai/cost";
+import { buildAiPrompts, draftAsPrompts, promptInputsOf, type PromptDraft } from "@/lib/ai/builder";
 import { promptId, promptProblem, withPromptIds } from "@/lib/ai/prompts";
 import { KEYWORD_PLATFORMS, keywordCost, keywordPlatformsOf } from "@/lib/ai/keywords";
 import { NOT_OFFERED, NOT_OFFERED_TEXT, PLATFORMS, TIER_LABEL, TIER_TEXT, type PlatformId, type Tier } from "@/lib/ai/platforms";
@@ -36,7 +37,7 @@ const QUESTION_GRID = "sm:grid-cols-[auto_minmax(0,1fr)_11rem_auto_auto]";
 
 type RunPrice = { state: "loading" } | { state: "error" } | { state: "ready"; runs: number; costUsd: number; estimate: boolean };
 type PilotPrice = { state: "loading" } | { state: "error" } | { state: "ready"; pilot: AiPilot };
-type ActionNote = { where: "suggest" | "pilot" | "run"; tone: "good" | "warning" | "bad"; text: string };
+type ActionNote = { where: "suggest" | "draft" | "pilot" | "run"; tone: "good" | "warning" | "bad"; text: string };
 
 export function AiSettingsTab({ project, onDirty }: { project: Project; onDirty?: (dirty: boolean) => void }) {
   const { registerNavGuard } = useAppState();
@@ -49,6 +50,7 @@ export function AiSettingsTab({ project, onDirty }: { project: Project; onDirty?
   const [saveNote, setSaveNote] = React.useState<string | null>(null);
   const [actionNote, setActionNote] = React.useState<ActionNote | null>(null);
   const [suggest, setSuggest] = React.useState<{ prompts: AiPrompt[]; notes: string[]; picked: Set<string> } | null>(null);
+  const [draft, setDraft] = React.useState<PromptDraft | null>(null);
   const [busy, setBusy] = React.useState<string | null>(null);
   const [saving, setSaving] = React.useState(false);
   const [runPrice, setRunPrice] = React.useState<RunPrice>({ state: "loading" });
@@ -176,6 +178,28 @@ export function AiSettingsTab({ project, onDirty }: { project: Project; onDirty?
     } finally {
       setBusy(null);
     }
+  }
+  /** Kalraj's 16-prompt pattern, drafted from this client's Core services, cities, brands and competitors. Nothing changes until "Use these", and nothing is saved until Save. */
+  async function doDraft() {
+    setBusy("draft");
+    setActionNote(null);
+    try {
+      const [services, brands, kws] = await Promise.all([db.servicePage.where("projectId").equals(project.id).toArray(), db.brand.toArray(), db.trackedKeyword.where("projectId").equals(project.id).toArray()]);
+      const d = buildAiPrompts(promptInputsOf({ project, services, brandNames: new Map(brands.map((b) => [b.id, b.name])), keywords: kws }));
+      if (!d.prompts.length) setActionNote({ where: "draft", tone: "warning", text: d.notes.join(" ") || "Nothing could be drafted: add the client's services first." });
+      else setDraft(d);
+    } catch {
+      setActionNote({ where: "draft", tone: "bad", text: "Couldn't draft the questions. Try again in a minute." });
+    } finally {
+      setBusy(null);
+    }
+  }
+  /** "Use these": the draft becomes the list below (a question that is already there keeps its platforms and keyword) and its aliases are added. Not saved yet. */
+  function useDraft(d: PromptDraft) {
+    const fresh = draftAsPrompts(d, Date.now());
+    setPrompts(fresh.map((n) => ({ ...(prompts.find((o) => o.id === n.id) ?? {}), ...n, createdAt: prompts.find((o) => o.id === n.id)?.createdAt ?? n.createdAt })));
+    setAliases(d.aliases);
+    setDraft(null);
   }
   async function runNow() {
     setBusy("run");
@@ -394,6 +418,9 @@ export function AiSettingsTab({ project, onDirty }: { project: Project; onDirty?
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-semibold">Questions ({prompts.length})</h3>
             <div className="flex flex-wrap items-center gap-2">
+              <Button size="sm" variant="outline" onClick={() => void doDraft()} disabled={busy === "draft"}>
+                {busy === "draft" ? <Loader2 className="animate-spin" aria-hidden /> : <Wand2 aria-hidden />}Draft the 16
+              </Button>
               <Button size="sm" variant="outline" onClick={() => void doSuggest()} disabled={busy === "suggest"}>
                 {busy === "suggest" && <Loader2 className="animate-spin" aria-hidden />}Suggest from tracked keywords
               </Button>
@@ -404,6 +431,46 @@ export function AiSettingsTab({ project, onDirty }: { project: Project; onDirty?
           </div>
           <p className="text-xs text-muted-foreground">Questions are what is asked of each AI (up to {MAX_PROMPT_CHARS} characters). Nothing is sent until you save and switch tracking on.</p>
           {noteOf("suggest")}
+          {noteOf("draft")}
+          {draft && (
+            <div className="space-y-2 border-t pt-3 text-sm">
+              <p className="font-medium">
+                Draft: {draft.prompts.length} questions ({draft.mix.commercial} best / who to hire, {draft.mix.question} cost, {draft.mix["near-me"]} near me, {draft.mix.compare} compare, {draft.mix.brand} brand), {draft.starred} starred.
+              </p>
+              <p className="text-xs text-muted-foreground">
+                Made from {draft.focus.services.join(", ") || "no services"}{draft.focus.homeCity ? ` in ${draft.focus.homeCity}` : ""}
+                {draft.focus.cities.length ? `, ${draft.focus.cities.join(", ")}` : ""}. “Use these” replaces the {prompts.length} question(s) below with this list; nothing is saved until you press Save.
+              </p>
+              {draft.notes.map((n) => (
+                <p key={n} className="text-xs text-muted-foreground">
+                  {n}
+                </p>
+              ))}
+              <ul className="space-y-1.5">
+                {draft.prompts.map((p) => (
+                  <li key={p.text} className="flex min-w-0 items-start gap-2">
+                    <Star className={cn("mt-0.5 h-4 w-4 shrink-0", p.starred ? "fill-main text-main" : "text-transparent")} aria-label={p.starred ? "Runs daily" : undefined} />
+                    <span className="min-w-0 [overflow-wrap:anywhere]">
+                      {p.text} <span className="text-muted-foreground">({PROMPT_KIND_LABEL[p.kind]})</span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              {(draft.aliasesAdded.client.length > 0 || Object.keys(draft.aliasesAdded.competitors).length > 0) && (
+                <p className="text-xs text-muted-foreground">
+                  Names it adds: {[...draft.aliasesAdded.client, ...Object.entries(draft.aliasesAdded.competitors).map(([d, n]) => `${n.join(", ")} (${d})`)].join("; ")}.
+                </p>
+              )}
+              <div className="flex gap-2">
+                <Button size="sm" onClick={() => useDraft(draft)}>
+                  Use these
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setDraft(null)}>
+                  Cancel
+                </Button>
+              </div>
+            </div>
+          )}
           {suggest && (
             <div className="space-y-2 border-t pt-3 text-sm">
               <p className="font-medium">Suggested ({suggest.prompts.length}): tick the ones to add, then save.</p>
