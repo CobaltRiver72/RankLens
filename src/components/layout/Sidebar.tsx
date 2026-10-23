@@ -68,7 +68,7 @@ const NAV_GROUPS: { id: string; label: string; items: NavItem[] }[] = [
       { key: "market", label: "Market", icon: Target },
       { key: "ranktracker", label: "SERP Tracker", icon: LineChart },
       { key: "serp", label: "SERP Explorer", icon: Radar },
-      { key: "local", label: "Local", icon: MapPin },
+      { key: "local", label: "GMB", icon: MapPin },
       { key: "competitors", label: "Competitors", icon: Swords },
       { key: "ai", label: "AI Visibility", icon: Sparkles },
     ],

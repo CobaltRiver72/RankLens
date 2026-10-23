@@ -256,7 +256,7 @@ export function TrackingSetup({ projectId, onChanged }: { projectId: string; onC
     try {
       const kws = [...once].map(labelOf);
       const r = await gridStart(project.id, kws, { size: cfg.size, spacingMiles: cfg.spacingMiles, zoom: cfg.zoom });
-      setScanNote(`Started ${plural(r.started.length, "scan")} (${money(r.costUsd)}). Each takes a few minutes: the maps are on Local → Map grid.`);
+      setScanNote(`Started ${plural(r.started.length, "scan")} (${money(r.costUsd)}). Each takes a few minutes: the maps are on GMB → Map grid.`);
       setOnce(new Set());
     } catch (e) {
       setError(/pin first/i.test(String(e)) ? "The server hasn't received the confirmed pin yet: try again in a few seconds." : "Couldn't start the scans. Try again.");
@@ -414,7 +414,7 @@ export function TrackingSetup({ projectId, onChanged }: { projectId: string; onC
             {cfg.size} × {cfg.size} grid, {cfg.spacingMiles} mile{cfg.spacingMiles === 1 ? "" : "s"} apart ({gridSpanMiles(cfg)} × {gridSpanMiles(cfg)} miles around the shop): <span className="font-medium text-foreground">{money(perScan)}</span> a keyword a scan.
           </span>
           <Button type="button" variant="link" size="sm" className="h-auto p-0" onClick={() => setView("local") && setScreenTab("grid")}>
-            Size and the maps: Local → Map grid
+            Size and the maps: GMB → Map grid
           </Button>
           <InfoNote id="info-grid">One Google Maps check from every point of a square around the shop's pin, so you see where the shop ranks across the area, point by point.</InfoNote>
         </div>

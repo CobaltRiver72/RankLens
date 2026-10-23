@@ -9,9 +9,10 @@ import { projectDomain } from "@/lib/projectDomain";
 import { mapsIdentity, mapsPositionRead, type MapsRead } from "@/lib/rank/mapsPosition";
 import { finderPositionOf } from "@/lib/market/competitorsView";
 import { matchDomainInItems } from "@/lib/serp/serpCheck";
-import type { SerpResultItem } from "@/lib/serp/types";
+import type { SerpCheck, SerpResultItem } from "@/lib/serp/types";
 import { lsaOf } from "@/lib/serp/lsa";
 import { confirmedHome } from "@/lib/serp/point";
+import { LEGACY_SERP_DEPTH } from "@/lib/serp/depth";
 import { keywordDevices, type CheckDevice } from "@/lib/rank/schedule";
 import { rosterKey } from "@/lib/rank/types";
 
@@ -55,6 +56,38 @@ export function googleNow(project: Project, query: string, tracked: TrackedKeywo
       lsa: lsaOf(check?.items, own ?? undefined, identity, undefined),
     };
   });
+}
+
+/** A stored check shaped like the market store's, so the code that draws "Google results now" draws any check of the history. */
+const asMarketCheck = (c: SerpCheck): MarketCheck => ({
+  id: c.id,
+  keyword: c.keyword,
+  location: c.locationName,
+  device: c.device === "mobile" ? "mobile" : "desktop",
+  depth: c.depth ?? LEGACY_SERP_DEPTH,
+  checkedAt: c.checkedAt,
+  source: c.createdBy === "claude" ? "claude" : "manual",
+  items: c.items as unknown as MarketCheck["items"],
+  previous: null,
+});
+
+/** One older check read the way the latest one is (`googleNow`): the client's position, the move since the check before, the 3-pack and the ads. */
+export function googleOfCheck(project: Project, check: SerpCheck, before: SerpCheck | null): GoogleNow {
+  const own = projectDomain(project);
+  const identity = project.business ? { phone: project.business.telephone, name: project.business.gmbName } : undefined;
+  const items = check.items;
+  const m = matchDomainInItems(items, own ?? undefined, identity);
+  const mc = asMarketCheck(check);
+  return {
+    device: mc.device,
+    checked: true,
+    check: mc,
+    position: own ? positionOf(mc.items, own) : null,
+    previous: before && own ? positionOf(before.items as unknown as MarketCheck["items"], own) : undefined,
+    pack: m.localPackPosition ?? null,
+    packShown: items.some((i) => i.type === "local_pack"),
+    lsa: lsaOf(check.items, own ?? undefined, identity, undefined),
+  };
 }
 
 export interface MapsNow {

@@ -244,7 +244,7 @@ One component: **`Chip`** (`src/components/ui/chip.tsx`), quiet by design: a sof
 
 - **Label above** the control (`Field`), help text under it in grey, the error under that in red. One field, one label. Required
   marks a `*`; say so in the label only if most fields are optional.
-- **Choosing:** 2-5 short options side by side → `Segmented`; a longer list → `Select`; yes/no → `CheckRow` (the label on the
+- **Choosing:** 2-5 short options side by side → `Segmented`; a longer list → `Select`; a list too long to scroll (a client's keywords) → `Combobox` (type to filter); yes/no → `CheckRow` (the label on the
   right); one line of text → `Input` (h-9); several lines → `Textarea`; a file → a `Button` that clicks a hidden `<input type="file">`.
   Never a bare `<select>`, `<textarea>` or `<input>` styled by hand.
 - **Help text** is `text-xs` grey (not 11 px); 11 px is for chips, the label over a stat and a row's second line.
@@ -377,6 +377,7 @@ Owned by the design-system session. Fix sessions use them and never change them;
 | `Toolbar`, `SearchInput` | `src/components/ui/toolbar.tsx` | §3.4 |
 | `Chip` | `src/components/ui/chip.tsx` | §5 |
 | `Field`, `Select`, `CheckRow` | `src/components/ui/field.tsx` | §6 |
+| `Combobox` (a `Select` you can type in; filter in `src/lib/ui/comboFilter.ts`) | `src/components/ui/combobox.tsx` | §6 |
 | `Textarea` | `src/components/ui/textarea.tsx` | §6 |
 | `ConfirmCost` | `src/components/ui/confirm-cost.tsx` | §7.3 |
 | `Note` | `src/components/ui/note.tsx` | §9 |

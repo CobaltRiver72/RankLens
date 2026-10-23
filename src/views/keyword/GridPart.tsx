@@ -1,5 +1,5 @@
 // Map grid for this keyword: its latest scan (the grid picture, the four numbers, the change since the scan before, who owns the map), with
-// older scans to pick. Reads stored scans only: a new scan is bought on Local → Map grid, which shows the price and asks twice.
+// older scans to pick. Reads stored scans only: a new scan is bought on GMB → Map grid, which shows the price and asks twice.
 
 import * as React from "react";
 import type { Project } from "@/lib/db";
@@ -35,7 +35,7 @@ export function GridPart({ project, query, reads }: { project: Project; query: s
   const delta = d && prevOk ? deltaOf(d.previous!.metrics, d.metrics) : null;
   const markers = React.useMemo(() => gridMarkers(d, null, null, { size: d?.scan.size ?? 7, spacingMiles: d?.scan.spacingMiles ?? 1 }), [d]);
   const open = (
-    <Button size="sm" variant="outline" onClick={() => setView("local", { tab: "grid", search: query })} title="Local → Map grid shows the price of a scan and asks twice">
+    <Button size="sm" variant="outline" onClick={() => setView("local", { tab: "grid", search: query })} title="GMB → Map grid shows the price of a scan and asks twice">
       Open Map grid
     </Button>
   );
@@ -47,7 +47,7 @@ export function GridPart({ project, query, reads }: { project: Project; query: s
   const emptyLine = !home
     ? { text: "Confirm the shop's pin first: the grid is centered on it.", action: pin }
     : !finished.length
-      ? { text: running ? "A scan of this keyword is running." : "Not scanned yet: a scan costs a few cents and is started on Local → Map grid.", action: open }
+      ? { text: running ? "A scan of this keyword is running." : "Not scanned yet: a scan costs a few cents and is started on GMB → Map grid.", action: open }
       : null;
   return (
     <Part id="grid" title="Map grid" description="Where the shop ranks on Google Maps from points around it, for this keyword." what="the stored map grid scans" reads={[reads.grid]} actions={open} empty={emptyLine}>

@@ -21,15 +21,15 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "spam", label: "Spam listings" },
 ];
 
-/** Local: the client's Google Business Profile and Maps on one screen: its profile and where it ranks (Profile), the map grid (where it ranks on Google Maps, point by point), the top 3 compared with it (reviews, posts, photos, profile gap, other-site reviews) and the fake listings in its Maps results. */
+/** GMB (screen id "local"): the client's Google Business Profile and Maps on one screen: its profile and where it ranks (Profile), the map grid (where it ranks on Google Maps, point by point), the top 3 compared with it (reviews, posts, photos, profile gap, other-site reviews) and the fake listings in its Maps results. */
 export function Locations() {
   const [tab, setTab] = useScreenTab<Tab>("profile", TABS.map((t) => t.id));
   const { projectId } = useAppState();
   const project = useLiveQuery(() => (projectId ? db.project.get(projectId) : undefined), [projectId]);
   return (
     <ScrollView>
-      <PageHeader title="Local" subtitle="Your Google Business Profile and Maps" />
-      <Tabs label="Local" tabs={TABS} value={tab} onChange={setTab} />
+      <PageHeader title="GMB" subtitle="Your Google Business Profile and Maps" />
+      <Tabs label="GMB" tabs={TABS} value={tab} onChange={setTab} />
       {tab === "profile" ? <Profile /> : tab === "grid" ? <MapGrid /> : project ? tab === "top3" ? <Top3 project={project} /> : <SpamListings project={project} /> : <EmptyState icon={Building2} title="No client open" description="Pick a client to see its Google Business Profile." />}
     </ScrollView>
   );

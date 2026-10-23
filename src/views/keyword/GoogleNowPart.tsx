@@ -1,55 +1,17 @@
 // Google results now: the latest stored check per device (a computer and a phone are two checks, never mixed): the client's position and its
 // move since the check before, the URL that ranks, the top 10 ("Show all"), the 3-pack and ads, and when it was checked. Reads what is stored;
-// "Check now" is a link to SERP Explorer, which shows the price and asks twice.
+// "Check now" is a link to SERP Explorer, which shows the price and asks twice. Under it the Check history (SerpHistory): the keyword's older
+// checks on a chart and in a list, and "Check again", which shows its price first and asks twice, like every paid action.
 
 import type { Project, TrackedKeyword } from "@/lib/db";
 import { Button } from "@/components/ui/button";
-import { Chip } from "@/components/ui/chip";
-import { MoveMark } from "@/components/ui/move";
-import { projectDomain, normalizeDomain } from "@/lib/projectDomain";
-import { topDomains } from "@/lib/rank/competitors";
-import { fmtAgo, fmtDateTime } from "@/lib/ui/format";
+import { projectDomain } from "@/lib/projectDomain";
 import { useAppState } from "@/store/appState";
-import { ResultLink } from "@/components/ResultLink";
-import { DEVICE_NAME, googleNow, type GoogleNow } from "./derive";
-import { GoogleResults } from "./GoogleResults";
+import { DEVICE_NAME, googleNow } from "./derive";
+import { DeviceBlock } from "./DeviceBlock";
+import { SerpHistory } from "./SerpHistory";
 import { Part } from "./Part";
 import type { KeywordReads } from "./useKeywordReads";
-
-function DeviceBlock({ g, own }: { g: GoogleNow; own: string | null }) {
-  const c = g.check!;
-  const moved = g.position != null && g.previous != null ? g.previous - g.position : null;
-  const ownUrl = own ? topDomains(c.items, 100).find((t) => t.domain === normalizeDomain(own))?.url : undefined;
-  return (
-    <div className="min-w-0 space-y-3">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <h3 className="text-sm font-semibold">{DEVICE_NAME[g.device]}</h3>
-        <span className="text-xs text-muted-foreground" title={fmtDateTime(c.checkedAt)}>
-          {c.location} · checked {fmtAgo(c.checkedAt)} · top {c.depth}
-        </span>
-      </div>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <span className="text-2xl font-semibold tabular-nums">
-          {g.position != null ? `#${g.position}` : `not in the top ${c.depth}`}
-          <MoveMark places={moved} />
-        </span>
-        {g.pack != null ? <Chip variant="good">3-pack #{g.pack}</Chip> : g.packShown ? <Chip variant="warning">Not in the 3-pack</Chip> : <Chip variant="neutral">No 3-pack shown</Chip>}
-        {g.lsa.shown && (
-          <Chip variant={g.lsa.mineRuns ? "good" : "warning"} title={g.lsa.text}>
-            Ads {g.lsa.advertisers.length || ""}
-          </Chip>
-        )}
-      </div>
-      {g.position != null && ownUrl && (
-        <p className="text-xs text-muted-foreground">
-          The page that ranks: <ResultLink url={ownUrl} domain={own ?? ""} className="font-normal" />
-        </p>
-      )}
-      {g.lsa.shown && <p className="text-xs text-muted-foreground">{g.lsa.text}</p>}
-      <GoogleResults check={c} own={own} initial={5} heading={(n, all, showingAll) => (showingAll ? `All ${all} results` : `Google's top ${n}`)} />
-    </div>
-  );
-}
 
 export function GoogleNowPart({ project, query, tracked, reads, narrow }: { project: Project; query: string; tracked: TrackedKeyword | null; reads: KeywordReads; narrow: boolean }) {
   const { setView } = useAppState();
@@ -65,7 +27,7 @@ export function GoogleNowPart({ project, query, tracked, reads, narrow }: { proj
     <Part
       id="google"
       title="Google results now"
-      description="The latest stored check on each device."
+      description="The latest stored check on each device, and the history of every check below it."
       what="the stored Google checks"
       reads={[reads.checks]}
       actions={checkNow}
@@ -83,6 +45,8 @@ export function GoogleNowPart({ project, query, tracked, reads, narrow }: { proj
           {DEVICE_NAME[g.device]}: this keyword is set to be checked on a {DEVICE_NAME[g.device].toLowerCase()}, but no check is stored yet.
         </p>
       ))}
+      {/* Every stored check of this keyword: the chart, a list to pick a day from, that day's results, and Check again. */}
+      <SerpHistory project={project} query={query} tracked={tracked} onChecked={() => reads.checks.reload()} />
     </Part>
   );
 }

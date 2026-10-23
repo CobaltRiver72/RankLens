@@ -1,5 +1,5 @@
 // The Keyword page: everything stored about ONE keyword on one screen (docs/PROMPT-KEYWORD-PAGE.md), so there is no going back and forth
-// between the Search Console drawer, the SERP Tracker sheet, Local, AI Visibility, the Map grid and the Timeline.
+// between the Search Console drawer, the SERP Tracker sheet, GMB, AI Visibility, the Map grid and the Timeline.
 //
 // The keyword lives in the address (?client=…&screen=keyword&kw=ceramic%20coating), so it opens in a new tab like every other screen. Every part
 // reads what is stored and nothing on the page spends: a paid action (check now, a grid scan, asking the AI tools) is a link to the screen that
@@ -44,7 +44,7 @@ function PickKeyword({ projectId }: { projectId: string }) {
   return (
     <ScrollView>
       <div className="space-y-3">
-        <EmptyState compact icon={KeyRound} title="Pick a keyword" description="The Keyword page shows everything about one keyword. Open one from SERP Tracker, Search Console keywords, Local, AI Visibility or the command bar (Cmd+K), or pick a tracked one here." />
+        <EmptyState compact icon={KeyRound} title="Pick a keyword" description="The Keyword page shows everything about one keyword. Open one from SERP Tracker, Search Console keywords, GMB, AI Visibility or the command bar (Cmd+K), or pick a tracked one here." />
         <SearchInput value={q} onChange={setQ} placeholder="Search the tracked keywords…" label="Search the tracked keywords" className="sm:max-w-none" />
         <ul className="divide-y rounded-lg border bg-card">
           {shown.map((k) => (

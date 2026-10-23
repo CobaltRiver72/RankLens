@@ -227,7 +227,7 @@ export function registerGridTools(server) {
         summary: r.summary,
         ...(r.warnings?.length ? { warnings: r.warnings } : {}),
         scan: r.scan,
-        ...(write ? { id: r.id, next: "Imported. It shows on Local → Map grid for this keyword. Import the next keyword the same way (dry run first)." } : { next: r.warnings?.length ? "Dry run only: nothing written. Check the warnings against the PDF; if the grid is right, run it again with confirm: true." : "Dry run only: nothing written. If the summary is right, run it again with the same arguments and confirm: true." }),
+        ...(write ? { id: r.id, next: "Imported. It shows on GMB → Map grid for this keyword. Import the next keyword the same way (dry run first)." } : { next: r.warnings?.length ? "Dry run only: nothing written. Check the warnings against the PDF; if the grid is right, run it again with confirm: true." : "Dry run only: nothing written. If the summary is right, run it again with the same arguments and confirm: true." }),
       });
     }),
   );

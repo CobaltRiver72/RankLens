@@ -103,7 +103,7 @@ What's on, what it costs and how to switch it: `docs/SWITCHES.md`, and each page
   - [Market (`market`)](#market-market)
   - [SERP Tracker (`ranktracker`)](#serp-tracker-ranktracker)
   - [SERP Explorer (`serp`)](#serp-explorer-serp)
-  - [Local (`local`)](#local-local)
+  - [GMB (`local`)](#gmb-local)
   - [Competitors (`competitors`)](#competitors-competitors)
   - [AI Visibility (`ai`)](#ai-visibility-ai)
 - **Part 3 · Search Console data**
@@ -179,7 +179,7 @@ and the line at the bottom of the sidebar that says whether your data is backed 
     months), and stops if that copy fails.
 - *Sidebar: page list*
   - **Top three**: Portfolio, Today's Focus, Reports.
-  - **Groups**: Search & visibility (Market, SERP Tracker, SERP Explorer, Local, Competitors, AI Visibility); Search Console data (Search
+  - **Groups**: Search & visibility (Market, SERP Tracker, SERP Explorer, GMB, Competitors, AI Visibility); Search Console data (Search
     Console keywords, Pages, Cannibalisation); Improve & build (Issues, Schema, Backlinks, Link Plan, Monthly PR); Plan & deliver (Game
     Plan, Work Plan, Timeline); Client setup (Client, Imports). Click a group title to fold it; this browser remembers which are folded.
     The group holding the page you're on always stays open.
@@ -522,13 +522,13 @@ shows who beats the client, why, and what to do next. Market itself never spends
     Google Maps rank (daily) (paid: ~$0.29 a month), Map grid scans (weekly, every 2 weeks or monthly) (paid: ~$0.13 a keyword a month weekly), AI visibility Core (weekly)
     (paid: ~$1.30 a month), AI for each keyword (paid: ~$0.40 a month for 16 keywords), Keyword volumes + $ worth (monthly) (paid: ~$0.06 a
     city). Costs are for a client with 16 keywords; the card shows this client's own figure. The button does not spend: it opens the page
-    that holds the switch (SERP Tracker → Tracking setup, Local → Map grid, or AI Visibility → Settings), which shows the estimate and asks a second click.
+    that holds the switch (SERP Tracker → Tracking setup, GMB → Map grid, or AI Visibility → Settings), which shows the estimate and asks a second click.
     AI Overview rides on the AI Core switch.
 - *Scoreboard* (one row per market, money markets first)
   - Market name, its tier, how many searches, and the monthly searches and what the top spot is worth (when volumes are on). "Not enough
     measured" when fewer than two places have a reading.
   - One coloured cell per place: the number plus one short line; hover for details. **Click a cell** to open the proof: the check in SERP
-    Explorer, the map competitors on Competitors, the heat map on Local → Map grid, or the answers on AI Visibility.
+    Explorer, the map competitors on Competitors, the heat map on GMB → Map grid, or the answers on AI Visibility.
   - A "Not measured · $X/mo to switch on" cell opens the switch.
   - **Who is ahead**: up to three competitors; click one to open Competitors.
 - *Who owns what*
@@ -585,7 +585,7 @@ shows who beats the client, why, and what to do next. Market itself never spends
 
 **Not in the MCP yet.** None found.
 
-**Related pages.** SERP Tracker and AI Visibility (the switches), SERP Explorer, Local → Map grid, Competitors, Work Plan, Issues, What worked.
+**Related pages.** SERP Tracker and AI Visibility (the switches), SERP Explorer, GMB → Map grid, Competitors, Work Plan, Issues, What worked.
 
 ## SERP Tracker (`ranktracker`)
 
@@ -729,7 +729,7 @@ stored. In long lists the chip is shown only on the exception (a **Retired** chi
   included"). A frequency of its own runs whether the SERP checks are on or not; "Same as SERP checks" with the SERP checks
   off runs nothing and says so. A keyword still needs a location. (paid: map $0.0006 a check, Local Finder $0.0012 a check at 20)
 - **Map grid**: the grid size and the cost a scan ("7 × 7 grid, 1 mile apart: $0.029 a keyword a scan", the size is changed on
-  Local → Map grid), a checkbox per tracked keyword and a frequency each: **One time now**, Weekly, Every 2 weeks, Monthly. "One
+  GMB → Map grid), a checkbox per tracked keyword and a frequency each: **One time now**, Weekly, Every 2 weeks, Monthly. "One
   time now" isn't saved: **Scan N keywords now · $X** then **Yes, scan N keywords for $X** starts the scans. Without the confirmed
   shop pin it says so, with **Open Client → Location**. (paid: ~$0.029 a scan at 7 × 7: ~$0.13 a month weekly, $0.06 every 2
   weeks, $0.03 monthly)
@@ -810,7 +810,7 @@ every 10 minutes for 3 days). A second start for the same client while one runs 
 - **Per service location** (Client → Services, "PPF: Wilmington, NC"): not built. Keywords take the client default; a service's
   keywords can be moved with **Set location…**.
 
-**Related pages.** SERP Explorer (every check), Competitors (the client-wide view), Local (map grid), Link Plan (where "Add to
+**Related pages.** SERP Explorer (every check), Competitors (the client-wide view), GMB (map grid), Link Plan (where "Add to
 Link Plan" lands), Backlinks (competitor links), Client → Location (the shop pin the grid and "The shop" need).
 
 ## SERP Explorer (`serp`)
@@ -908,13 +908,13 @@ each check cost. It is also where you run a one-off check of any keyword.
 
 **Related pages.** SERP Tracker (the tracked keywords and schedule), Competitors (who ranks), Market.
 
-## Local (`local`)
+## GMB (`local`)
 
 **What it's for.** The client's Google Business Profile and Maps on one screen (2026-10-21; it was "demand and map"): **Profile**
 (its own profile, where it ranks on Google Maps, the category Google shows it under, its profile changes and reviews), **Map
 grid** (where the shop shows on Google Maps, point by point around it), **Vs the top 3** (the client against the three businesses
 at the top of Google Maps on its main keywords: reviews, posts and photos, profile gap, reviews from other sites) and **Spam
-listings** (fake listings in its Maps results; 2026-10-22). The page title stays **Local**, the subtitle is "Your Google
+listings** (fake listings in its Maps results; 2026-10-22). The page was named **Local** until 2026-10-23; it is **GMB** now in the sidebar, the command bar and the page title (the screen id stays `local`, so every old link and saved step still opens it; the command bar still finds it by "local"). The subtitle is "Your Google
 Business Profile and Maps". The old **Demand** tab (which cities search for which services) moved to Search Console keywords →
 **By city**; an old address `?screen=local&tab=demand`, a saved step and every link to it open the new tab
 (`src/lib/navHistory.ts` `movedTab`, and `setView`).
@@ -995,8 +995,11 @@ Business Profile and Maps". The old **Demand** tab (which cities search for whic
 
 *Map grid tab*
 - Needs the shop's pin confirmed (**Open Client → Location**) and at least one tracked keyword.
-- **Keyword**: grouped by where each stands — **On a schedule** (how often, last scan), **Scanned by hand** (last scan, how many),
-  **BrightLocal scans only**, **Not scanned yet** — so which keywords are covered shows at a glance (free; read from the stored scans).
+- **Keyword**: a search box (added 2026-10-23): click it and type to filter every scanned, scheduled and not-yet-scanned keyword (every word
+  typed must be in the keyword or in its note, any order: "tint alph", "weekly"); the arrow keys walk the list, Enter picks, Escape closes; on a
+  phone the tap opens the list with the keyboard up. The list is grouped by where each stands — **On a schedule** (how often, last scan),
+  **Scanned by hand** (last scan, how many), **BrightLocal scans only**, **Not scanned yet** — so which keywords are covered shows at a glance
+  (free; read from the stored scans). It is the shared `Combobox` (`src/components/ui/combobox.tsx`).
 - **Grid** (3 × 3, 5 × 5, 7 × 7, 9 × 9, 11 × 11, 13 × 13 or 15 × 15; default 7 × 7), **Apart** (0.1, 0.25, 0.5 mile,
   then 1 to 10 miles, plus 250 m and 500 m; each shown in both units, "0.25 mi (402 m)"), **Scan** (pick an earlier scan; "baseline"
   marks RankLens's first; a scan imported from another tool is tagged "BrightLocal · 9×9 · 2 mi"), **Compare with** (an earlier
@@ -1264,7 +1267,7 @@ which date, how the client's Google Business Profile compares, and every shop ne
 - **Watch** on All shops nearby (add one website to the client's competitor list on its own). `choose_competitor` and
   `set_keyword_competitors` add it only as part of choosing it for keywords.
 
-**Related pages.** SERP Tracker (per-keyword competitors and map competitors), Local (map grid), AI Visibility (who the AIs
+**Related pages.** SERP Tracker (per-keyword competitors and map competitors), GMB (map grid), AI Visibility (who the AIs
 name), Timeline (logged Google updates), Client (start date, shop pin).
 
 ## AI Visibility (`ai`)
@@ -2507,7 +2510,7 @@ or key press counts.
 **Not in the MCP yet.**
 - None found.
 
-**Related pages.** Work Plan (work done), Client → Business (start date), SERP Tracker (rank checks), Local (map grid), AI Visibility,
+**Related pages.** Work Plan (work done), Client → Business (start date), SERP Tracker (rank checks), GMB (map grid), AI Visibility,
 Reports, Costs (spend), Imports (the time zone).
 
 # Part 6 · Client setup
@@ -3331,8 +3334,9 @@ and now also gives the time in your zone.
 
 ### Keyword page (`keyword`)
 **What it's for.** Everything RankLens holds about ONE keyword on a single page, so there is no going back and forth between the Search Console
-drawer, the SERP Tracker panel, Local, AI Visibility, the Map grid and the Timeline (asked for on 2026-10-20). It reads what is stored; **nothing on it
-spends**. A paid action (check now, a grid scan, asking the AI tools) is a link to the screen that already shows the price and asks twice.
+drawer, the SERP Tracker panel, GMB, AI Visibility, the Map grid and the Timeline (asked for on 2026-10-20). It reads what is stored; **nothing on it
+spends** by itself. A paid action (a grid scan, asking the AI tools) is a link to the screen that already shows the price and asks twice; the one
+exception is **Check again** in the Google part (2026-10-23), which shows its price on the button and asks a second click, like SERP Explorer.
 
 **How to get there.** Every keyword opens it: the **›** at the end of a SERP Tracker row (a click on the rest of the row still opens the quick
 view, which now has **Open the full page**), **Open the keyword page** in the Search Console keyword drawer, **Keyword page** beside a keyword in
@@ -3354,8 +3358,16 @@ board, the competitor lists and the note layer. One read per part; the parts loa
 - **Search Console.** Clicks, impressions, CTR and average position for the period and the period before, and the pages that show for it (a click opens the page).
   Devices and countries are stored for the whole site only, so they are not split out here.
 - **Google results now.** The latest check on each device: position and move, the page that ranks, the 3-pack, ads, when it was checked, the top 10 (Show all). **Check now in SERP Explorer** opens it with this keyword ticked.
+  **Check history** (under it, added 2026-10-23; the paid DataForSEO checks only, never Search Console): a **chart** of where the client stood in each
+  check, a computer line and a phone line (30 d / 90 d / 6 m / All past 60 days), Google Maps as an optional third line (hidden to start: it counts to 100);
+  a check that did not find the client is a hollow dot on a strip at the bottom, "Not in the top 20", not a gap. Hover or arrow to read a point, click
+  (Enter, or a second tap) to open that check. A **Check** list of every stored check (date, device, results read, place, where the client stood), newest
+  to start, and under it that check read the way the latest one is (position and its move since the check before, the page that ranks, 3-pack, ads, the
+  top results with Show all). **Check again** shows its price first ("Check again (2) · about $0.012", two when the keyword is checked on both devices),
+  asks a second click, then runs the same background job as SERP Tracker's keyword panel → Checks → Check again; the new check lands in the list and the
+  chart. It re-runs each device's newest search (its place and depth), never an old place. Checks that failed (nothing came back) are counted, not drawn.
 - **Google Maps.** The Maps position (1 to 100) per device and its move, the Local Finder place when that is on, the last map checks, and the map competitors (chosen like the organic ones).
-- **Map grid.** The latest scan (picture, the four numbers, change since the scan before, who owns the map) with older scans to pick; "Not scanned yet" links to Local → Map grid.
+- **Map grid.** The latest scan (picture, the four numbers, change since the scan before, who owns the map) with older scans to pick; "Not scanned yet" links to GMB → Map grid.
 - **AI Visibility.** Named in X of Y AI tools, cited or not, the competitors they named, Google's AI Overview; a click on a tool opens its answer. A keyword the AI tools are not asked says how it gets measured.
 - **Competitors.** The chosen competitors' positions in the latest checks and check by check, the picker, **What it takes** and the **Backlink gap**.
 - **Notes and changes.** The notes for the keyword, its page and the site, newest first, each with **What changed after →**, and **Log what we did**.
@@ -3366,10 +3378,12 @@ board, the competitor lists and the note layer. One read per part; the parts loa
 |---|---|---|
 | Everything about one keyword, the page as JSON | `keyword_overview` | Read |
 | One part in depth | `rank_history`, `gsc_history`, `grid_results`, `ai_keyword_visibility`, `what_it_takes`, `backlink_gap`, `change_results` | Read |
+| The Check history's list of checks (every stored check of the keyword, results included) | `list_serp_checks` | Read |
+| Check history's Check again | `run_serp_check` (price first, `confirm: true`) | Write (paid) |
 
 **Not in the MCP yet.** Nothing: the page has no control the tools lack.
 
-**Related pages.** SERP Tracker, Search Console keywords, Local, AI Visibility, Timeline.
+**Related pages.** SERP Tracker, Search Console keywords, GMB, AI Visibility, Timeline.
 
 ### Client switcher menu (top of the sidebar)
 **What it's for.** Pick a client and manage the client itself.
@@ -3399,7 +3413,7 @@ board, the competitor lists and the note layer. One read per part; the parts loa
 - **Delete project** (move to trash) and **Restore** from the trash.
 - **Delete permanently now**.
 
-**Related pages.** Client (the full client form), Local.
+**Related pages.** Client (the full client form), GMB.
 
 ### Sync status (bottom of the sidebar)
 **What it's for.** Says whether your changes are saved to the shared vault: Synced, Saving, Syncing, Backup failed (retrying), Signed

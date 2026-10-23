@@ -137,7 +137,7 @@ export function registerKeywordOverviewTools(server) {
           const list = await market(`grid/scans?client=${q(p.id)}&keyword=${q(key)}`);
           const scans = list.scans ?? [];
           const done = scans.filter((s) => s.status === "done" || s.status === "partial");
-          if (!done.length) return { scanned: false, running: scans.some((s) => s.status === "running"), note: "Not scanned yet. A scan is started and priced on Local → Map grid (grid_scan shows the cost first)." };
+          if (!done.length) return { scanned: false, running: scans.some((s) => s.status === "running"), note: "Not scanned yet. A scan is started and priced on GMB → Map grid (grid_scan shows the cost first)." };
           const d = await market(`grid/scan?client=${q(p.id)}&id=${done[0].id}`);
           return {
             scanned: true,

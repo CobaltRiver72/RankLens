@@ -17,7 +17,9 @@ import { DataTable, type ColumnMetaRL } from "@/components/DataTable";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ConfirmCost } from "@/components/ui/confirm-cost";
+import { Combobox } from "@/components/ui/combobox";
 import { Field, Select } from "@/components/ui/field";
+import type { ComboOption } from "@/lib/ui/comboFilter";
 import { Note } from "@/components/ui/note";
 import { PhoneCards } from "@/components/ui/phone-cards";
 import { Section } from "@/components/ui/section";
@@ -317,7 +319,10 @@ export function MapGrid() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId, !!home, (scans ?? []).filter((s) => s.status !== "running").length]);
-  const kwGroups = React.useMemo(() => keywordOptions(kws, kwStates, scheduled, (ms) => fmtDate(ms).replace(/ \d{4}$/, "")), [kws, kwStates, scheduled]);
+  const kwOptions = React.useMemo(
+    () => keywordOptions(kws, kwStates, scheduled, (ms) => fmtDate(ms).replace(/ \d{4}$/, "")).flatMap((g) => g.options.map((o): ComboOption => ({ value: o.query, label: o.query, detail: o.detail, group: g.label }))),
+    [kws, kwStates, scheduled],
+  );
 
   // The scans of this keyword; while one runs, look again every few seconds.
   React.useEffect(() => {
@@ -481,18 +486,15 @@ export function MapGrid() {
         left={
           <>
             <Field label="Keyword">
-              {/* Grouped by where each keyword stands, each saying how often and when it was last scanned. */}
-              <Select value={keyword} onChange={(e) => (setKeyword(e.target.value), setConfirm(null), setScans(null))} className="max-w-[24rem]">
-                {kwGroups.map((g) => (
-                  <optgroup key={g.group} label={`${g.label} (${g.options.length})`}>
-                    {g.options.map((o) => (
-                      <option key={o.query} value={o.query}>
-                        {o.label}
-                      </option>
-                    ))}
-                  </optgroup>
-                ))}
-              </Select>
+              {/* Search box: type to find a keyword among all of them. Grouped by where each keyword stands, each saying how often and when it was last scanned. */}
+              <Combobox
+                value={keyword}
+                onChange={(q) => (setKeyword(q), setConfirm(null), setScans(null))}
+                options={kwOptions}
+                placeholder="Search keywords…"
+                emptyText="No keyword matches."
+                className="w-[min(24rem,calc(100vw-2rem))]"
+              />
             </Field>
             <div className="pb-2 text-xs">
               <KeywordLink query={keyword}>Keyword page</KeywordLink>

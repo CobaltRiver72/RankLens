@@ -31,6 +31,8 @@ export interface KeywordOption {
   group: KeywordGroup;
   /** "ppf near me · weekly · last 15 Oct" — what the option says. */
   label: string;
+  /** The same without the keyword: "weekly · last 15 Oct (3 scans)" ("" when there is nothing to say). */
+  detail: string;
 }
 
 const key = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
@@ -57,7 +59,7 @@ export function keywordOptions(
     if (s?.lastScanAt) bits.push(`last ${fmtDay(s.lastScanAt)}${s.scans > 1 ? ` (${s.scans} scans)` : ""}`);
     else if (c) bits.push("not scanned yet");
     if (!s?.lastScanAt && s?.lastImportedAt) bits.push(`${importedName} ${fmtDay(s.lastImportedAt)}`);
-    return { query: k.query, group, label: bits.join(" · ") };
+    return { query: k.query, group, label: bits.join(" · "), detail: bits.slice(1).join(" · ") };
   });
   return ORDER.map((g) => ({ group: g, label: KEYWORD_GROUP_LABEL[g], options: opts.filter((o) => o.group === g) })).filter((g) => g.options.length);
 }

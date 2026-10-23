@@ -36,7 +36,7 @@ import { useAppState, type ViewKey } from "@/store/appState";
 import { useDetail } from "@/store/detail";
 import { PositionBadge } from "@/components/PositionBadge";
 
-// Every view the sidebar has, in its order — five of them (Client, Local, Rank
+// Every view the sidebar has, in its order — five of them (Client, GMB, Rank
 // Tracker, Work Plan, Campaigns) used to be missing, so "jump to a view"
 // silently could not reach them.
 const VIEWS: { key: ViewKey; label: string; icon: typeof LayoutDashboard; tab?: string; also?: string }[] = [
@@ -47,7 +47,8 @@ const VIEWS: { key: ViewKey; label: string; icon: typeof LayoutDashboard; tab?: 
   // Local's Demand tab (cities that search for the client's services) lives here since 2026-10-21; "demand" still finds it.
   { key: "keywords", tab: "bycity", label: "Search Console keywords → By city", icon: MapPin, also: "demand cities local target" },
   { key: "pages", label: "Pages", icon: FileText },
-  { key: "local", label: "Local", icon: MapPin },
+  // The screen id stays "local" (old links); the name is GMB (Google Business Profile). "local" and "business profile" still find it.
+  { key: "local", label: "GMB", icon: MapPin, also: "local google business profile maps grid" },
   { key: "backlinks", label: "Backlinks", icon: Link2 },
   { key: "market", label: "Market", icon: Target },
   { key: "serp", label: "SERP Explorer", icon: Radar },
