@@ -170,6 +170,13 @@ async function main() {
   const again = await call("grid_size_plan", { apply: true });
   assert.equal((await vaultProject()).mapGrid.keywordGrid["ppf alpharetta"].size, 9, "applying again changes nothing");
   assert.equal(again.applied.length, 3);
+  // A grid set by hand on a keyword (set_grid_schedule keywordGrid) is never overwritten by an apply: only Kalraj changes it.
+  await call("set_grid_schedule", { keywordGrid: { "window tinting alpharetta": { size: 11 } }, confirm: true });
+  const hand = await call("grid_size_plan", { apply: true });
+  assert.equal((await vaultProject()).mapGrid.keywordGrid["window tinting alpharetta"].size, 11, "the grid set by hand stays");
+  assert.deepEqual(hand.keptTheirOwnGrid, ["window tinting alpharetta"]);
+  assert.equal((await vaultProject()).mapGrid.keywordGrid["ppf alpharetta"].size, 9, "the sizes the plan set still apply");
+  await call("set_grid_schedule", { keywordGrid: { "window tinting alpharetta": null } });
   // the Setup tab and the pipeline read it back through onboarding_status
   const st = await call("onboarding_status");
   assert.equal(st.gridSizing.services.PPF.settled.size, 9);

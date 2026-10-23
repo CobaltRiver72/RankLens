@@ -46,6 +46,8 @@ export function keywordOptions(
   schedule: readonly GridScheduled[],
   fmtDay: (ms: number) => string,
   importedName = sourceName("brightlocal"),
+  /** The grid a scheduled keyword scans on, the client's or its own ("9×9, 2 mi"), or null. */
+  ownGrid: (keyword: string) => string | null = () => null,
 ): { group: KeywordGroup; label: string; options: KeywordOption[] }[] {
   const st = new Map(states.map((s) => [key(s.keyword), s]));
   const cad = new Map(schedule.map((x) => [key(x.keyword), x.cadence]));
@@ -55,6 +57,8 @@ export function keywordOptions(
     const group: KeywordGroup = c ? "scheduled" : s?.lastScanAt ? "scanned" : s?.lastImportedAt ? "imported" : "never";
     const bits = [k.query];
     if (c) bits.push(GRID_CADENCE_LABEL[c].toLowerCase());
+    const own = ownGrid(k.query);
+    if (own) bits.push(own);
     if (s?.running) bits.push("scanning now");
     if (s?.lastScanAt) bits.push(`last ${fmtDay(s.lastScanAt)}${s.scans > 1 ? ` (${s.scans} scans)` : ""}`);
     else if (c) bits.push("not scanned yet");

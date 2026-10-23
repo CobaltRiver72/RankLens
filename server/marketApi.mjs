@@ -99,7 +99,7 @@ import { monthlyShotsCost, normalizeReportShots, pickForSet, shotsCost } from ".
 import { clientMetrics, deltaOf } from "../src/lib/grid/metrics.ts";
 import { createRecommend } from "./marketRecommend.mjs";
 import { pickService } from "../src/lib/market/recommend.ts";
-import { gridConfigOut } from "../src/lib/grid/schedule.ts";
+import { gridConfigOut, hasOwnGrid, keywordGridOf } from "../src/lib/grid/schedule.ts";
 import { confirmedHome } from "../src/lib/serp/point.ts";
 import { gridFamily, importSummary, placeImportedPoints, validateGridImport } from "../src/lib/grid/import.ts";
 
@@ -415,6 +415,25 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, now 
         if (!project) return sendJson(res, 404, { ok: false, code: "no-such-client", message: "That client isn't in the vault (yet)." }), true;
         const overrides = { ...(q("size") ? { size: Number(q("size")) } : {}), ...(q("spacing") ? { spacingMiles: Number(q("spacing")) } : {}), ...(q("zoom") ? { zoom: Number(q("zoom")) } : {}) };
         const keywords = (q("keywords") || "").split("|").map((k) => k.trim()).filter(Boolean).slice(0, 20);
+        // A keyword with a grid of its own scans on it unless the request names a size, spacing or zoom: keywords are grouped by the grid they use.
+        const gridGroups = () => {
+          if (!keywords.length || Object.keys(overrides).length) return [{ kws: keywords, o: overrides }];
+          const by = new Map();
+          for (const kw of keywords) {
+            const o = hasOwnGrid(project.mapGrid, kw) ? keywordGridOf(project.mapGrid, kw) : {};
+            const k = JSON.stringify(o);
+            by.set(k, { kws: [...(by.get(k)?.kws ?? []), kw], o });
+          }
+          return [...by.values()];
+        };
+        /** The plan over every group: one answer, the costs added (cfg and perKeywordUsd are the first group's; `grids` lists each group's). */
+        const planAll = () => {
+          const parts = gridGroups().map((g) => ({ g, pl: grid.plan(project, g.kws, g.o) }));
+          if (parts.length === 1) return parts[0].pl;
+          const bad = parts.find((x) => !x.pl.ok);
+          const sum = (f) => +parts.reduce((n, x) => n + f(x.pl.cost), 0).toFixed(6);
+          return { ...(bad ? bad.pl : parts[0].pl), keywords, cost: { ...parts[0].pl.cost, checks: sum((c) => c.checks), usd: sum((c) => c.usd) }, grids: parts.map((x) => ({ keywords: x.pl.keywords, cfg: x.pl.cfg, cost: x.pl.cost })) };
+        };
         // "The scan before" is the last one of the same keyword over the SAME grid: center, size, spacing and device. Points are matched by
         // row and column, so a 9×9 against a 7×7, another spacing, a moved pin or the other device compared different places.
         const sameGrid = (a, b) =>
@@ -431,17 +450,29 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, now 
           });
         if (req.method === "GET" && p === "/api/market/grid/plan") {
           if (!grid) return sendJson(res, 503, { ok: false, code: "grid-off", message: "Map grid scans aren't set up on this server." }), true;
-          const pl = grid.plan(project, keywords, overrides);
+          const pl = planAll();
           return sendJson(res, 200, { ...pl, ok: true, canScan: pl.ok, blocked: pl.ok ? null : { code: pl.code, reason: pl.reason } }), true;
         }
         if (req.method === "POST" && p === "/api/market/grid/scan") {
           if (!grid) return sendJson(res, 503, { ok: false, code: "grid-off", message: "Map grid scans aren't set up on this server." }), true;
-          const pl = grid.plan(project, keywords, overrides);
+          const pl = planAll();
           if (!pl.ok) return sendJson(res, pl.code === "no-pin" ? 409 : 400, { ok: false, code: pl.code, message: pl.reason, cost: pl.cost }), true;
           // Without confirm=1: the cost only. Nothing is posted and nothing is spent.
           if (q("confirm") !== "1") return sendJson(res, 200, { ok: true, dryRun: true, ...pl }), true;
           const device = q("device") === "mobile" ? "mobile" : "desktop";
-          const r = await grid.start(project, keywords, overrides, { source: q("source") === "claude" ? "claude" : "manual", device });
+          const r = { ok: true, started: [], costUsd: 0 };
+          for (const g of gridGroups()) {
+            const one = await grid.start(project, g.kws, g.o, { source: q("source") === "claude" ? "claude" : "manual", device });
+            r.started.push(...(one.started ?? []));
+            r.costUsd = +(r.costUsd + (one.costUsd ?? 0)).toFixed(6);
+            r.cfg ??= one.cfg;
+            r.cost ??= one.cost;
+            if (one.code) {
+              Object.assign(r, { code: one.code, reason: one.reason });
+              break;
+            }
+          }
+          if (r.code) r.ok = r.started.length > 0;
           return sendJson(res, r.ok ? 202 : r.code === "spend-ceiling" ? 429 : 400, { ...r, ok: !!r.ok, ...(r.ok ? {} : { message: r.reason }) }), true;
         }
         // An imported scan (BrightLocal's Local Search Grid, ...): free, never posted anywhere. Without confirm=1 it only checks and says what it would write.

@@ -65,7 +65,11 @@ Short and plain, like a colleague. One question at a time at a gate: the evidenc
 
 ### Phase 6: city keywords
 
-Per location page, queries that name that city, 5 or more impressions over all stored days, automotive services only. Drop near-me queries a city page happens to rank for, brand searches, other cities, residential or commercial variants (he confirms), names with no service. Target page: the city's own service page if it has one, else the city hub. File first (tier supporting, priority low, tags service plus `location`, location the city). `qualify_keywords` runs ONE background job that survives a restart: read it once with `{ jobId }`, never start a second job to retry. Only passes are tracked; the rest stay filed.
+Per location page, queries that name that city and one of the client's services, 5 or more impressions over all stored days. Drop near-me queries a city page happens to rank for, brand searches, other cities, names with no service. Home and office variants (residential, commercial, home, house, building, office, storefront, apartment) are a real service for some clients: `city_keyword_candidates` keeps them (flagged `homeOffice`) when the client offers it (its services, serviceTerms or industry say home, residential, commercial, office, flat glass or architectural film) and otherwise returns them in a separate `homeAndOffice` group. Show that group to him and ask; never file or track it on your own. Target page: the city's own service page if it has one, else the city hub. File first (tier supporting, priority low, tags service plus `location`, location the city). `qualify_keywords` runs ONE background job that survives a restart: read it once with `{ jobId }`, never start a second job to retry. Only passes are tracked; the rest stay filed.
+
+### Phase 8: map grid
+
+The grid's keywords are his gate 8. The grid's SIZE: new grid keywords start at the profile's size (7×7), then `grid_size_plan` sizes each Core service from results. A keyword that already scans on a grid keeps its size unless he says otherwise: never change the client's grid for the whole client when keywords are already on it. To change the default for new keywords only, `set_grid_schedule` with the size and `keepExisting: true` (dry run first); to set one keyword, `keywordGrid: { "<keyword>": { size: 9, spacingMiles: 2 } }`. The dry run lists each keyword's grid and the cost over 30 days before and after: say it to him before you confirm.
 
 ## After a yes, and after a restart
 
