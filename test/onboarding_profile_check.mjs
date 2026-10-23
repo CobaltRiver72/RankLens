@@ -34,7 +34,7 @@ const LOC = "Alpharetta,Georgia,United States";
   assert.deepEqual(DEFAULT_PROFILES.light.volumes, { on: true, once: true });
   assert.deepEqual([s.gbp.on, s.gbp.reviews, s.gbp.posts], [true, true, true], "Business Profile reviews and posts");
   assert.equal(Object.keys(s.gbp).includes("backfill"), false, "a profile has no backfill setting at all");
-  assert.deepEqual([s.ai.on, s.ai.cadence, s.ai.keywords], [true, "weekly", true], "AI Core weekly and AI per keyword");
+  assert.deepEqual([s.ai.on, s.ai.cadence, s.ai.keywords], [true, "monthly", true], "AI Core and AI per keyword monthly (Kalraj, 2026-10-23)");
   const l = DEFAULT_PROFILES.light;
   assert.equal(l.rank.device, "desktop");
   assert.ok(l.gbp.cap < s.gbp.cap && !l.ai.keywords && !l.gbp.posts, "the light profile is lighter");
@@ -98,7 +98,7 @@ assert.equal(applied.mapsSchedule.cadence, undefined, "Maps on the same schedule
 assert.deepEqual([applied.mapGrid.size, applied.mapGrid.spacingMiles, applied.mapGrid.zoom], [7, 2, 12]);
 assert.deepEqual(gridSchedule(applied.mapGrid), [], "the grid's keywords are not chosen by a profile");
 assert.deepEqual([applied.gbpTracking.on, applied.gbpTracking.reviews, applied.gbpTracking.posts, applied.gbpTracking.backfill, applied.gbpTracking.list, applied.gbpTracking.businesses], [true, true, true, false, "chosen", 9], "reviews and posts, NO backfill, the chosen list, the businesses agreed");
-assert.deepEqual([applied.aiTracking.on, applied.aiTracking.tier, applied.aiTracking.cadence, applied.aiTracking.keywords, applied.aiTracking.starredDaily], [true, "core", "weekly", true, false]);
+assert.deepEqual([applied.aiTracking.on, applied.aiTracking.tier, applied.aiTracking.cadence, applied.aiTracking.keywords, applied.aiTracking.starredDaily], [true, "core", "monthly", true, false]);
 assert.equal(applied.aiTracking.platforms.length, 5, "Core is five platforms");
 assert.deepEqual([applied.keywordVolumes.on, applied.keywordVolumes.once], [true, true], "volumes on, read ONCE");
 assert.equal(p1.costs.demand, undefined, "a read-once switch has no monthly cost");
