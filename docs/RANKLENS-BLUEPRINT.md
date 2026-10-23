@@ -2572,6 +2572,14 @@ hold, and what they wrote in their intake form. Every other page reads it.
     (every client, for Portfolio). The state is one column on the client's record (`project.onboarding`).
   - MCP: `onboarding_status` (read it first when onboarding or continuing a client; it also shows the profile applied) and `onboarding_set` (the phase and the gates; never
     an unlock), `apply_onboarding_profile` (the profile: dry run, then confirm) and `build_ai_prompts`. Locked MCP writes refuse with "Tracking isn't ready for <client>: missing X, Y".
+  - **The pipeline** (2026-10-23): `onboarding_next(project)` (read, free) is what a session calls first and after every step: from
+    the stored data it answers the phase (0 to 12), what is done, the exact calls to make now, the gate that needs Kalraj with its one
+    question and the free calls that bring its evidence, what only he can do (connect Search Console, confirm the pin) and the price of
+    the next paid step (read from the tools' own dry runs). "Onboard <client>. Run the RankLens onboarding pipeline." starts it from any
+    session with the ranklens MCP (the section "THE ONBOARDING PIPELINE" of the MCP instructions, and the Claude Code skill
+    `skills/ranklens-onboarding/SKILL.md`). `onboarding_set` also takes `phases: [...]` (several phases in one call, to catch the record
+    up). The Setup tab reads what the pipeline records. Pure planner: `src/lib/onboarding/next.ts`; acceptance check:
+    `test/onboarding_pipeline_check.mjs`.
 - **Service areas** tab (added 2026-10-20): every filed keyword no service holds, under the page it targets, with the same **Money**
   and **Track** switches as Services (one keyword list for all of RankLens). **City pages**: one card per location page from the
   sitemap ("Milton", with its service pages nested under it), each with its keywords, an add box (files the keyword on that page,

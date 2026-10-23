@@ -10,6 +10,7 @@ const platformOf = (p) =>
 
 /**
  * @param {{ answer?: (platform: string, body: object, n: number) => object, readyAfter?: number, failIds?: (platform: string, body: object) => string | null, mentionsFail?: (kind: string, body: object) => string | null, sentimentFail?: (body: object) => string | null }} o
+ * `extra(req, url, bodyBuffer)` may answer a request first ({ code?, body }), for the endpoints the AI tracker does not use (rank checks, maps, Business Data, volumes).
  * `answer` returns the task's `result[0]`; n counts how many tasks of that platform and keyword have been made (so samples can differ).
  */
 export async function startFakeDataforseo(o = {}) {
@@ -36,6 +37,8 @@ export async function startFakeDataforseo(o = {}) {
     req.on("data", (c) => chunks.push(c));
     req.on("end", () => {
       const url = new URL(req.url, "http://x");
+      const ext = o.extra?.(req, url, Buffer.concat(chunks));
+      if (ext) return send(ext.code ?? 200, ext.body);
       // LLM Mentions (live): the database search and the top domains. `o.mentions(kind, body)` may return { total, items }.
       const mm = /\/llm_mentions\/(search|top_domains)\/live$/.exec(url.pathname);
       if (req.method === "POST" && mm) {

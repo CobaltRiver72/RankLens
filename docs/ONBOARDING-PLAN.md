@@ -91,6 +91,16 @@ A skill / standing MCP instruction, `ranklens-onboarding`, holding your brief's 
 call the new tools. With it, "New client onboarded: <domain>. Run the RankLens onboarding pipeline." works from a fresh session. It
 reads `onboarding_status` first and resumes at the right phase.
 
+**Built 2026-10-23 (§2.1):** `onboarding_next(project)` (MCP read: phase, done, the exact next calls with arguments, the gate and its one
+question, what only Kalraj can do, the price of the next paid step from the tools' own dry runs; pure planner in
+`src/lib/onboarding/next.ts`), the section "THE ONBOARDING PIPELINE" of `mcp/instructions.mjs`, and the Claude Code skill
+`skills/ranklens-onboarding/SKILL.md` (the PM installs it user-wide). `onboarding_set` takes `phases: [...]` to catch the record up in
+one call. Acceptance: `test/onboarding_pipeline_check.mjs` (a never-seen client on a throwaway server, a fake DataForSEO, a scripted
+Kalraj, three simulated restarts, a second client with Search Console not connected). Design choices: a phase is DONE when its data is
+there or a session recorded it; a restarted session therefore resumes from the stored state with no chat; the profile (gate 5) also
+switches keyword volumes on (Demand is required) and runs the first Google and Maps checks; the first AI answers, the grid scans, the
+baseline and the volumes arrive by the server's own timers, so the pipeline ends with "N of 14, the rest arriving", not by waiting.
+
 ### 2.2 The cost per client (your numbers)
 About $5 to $7 a month per client with every switch on, so 60 clients is about $300 to $420 a month. The onboarding profile lets you
 pick a lighter profile for small clients (decision 4).

@@ -65,6 +65,11 @@ export function registerOnboardingTools(server) {
         phase: z.number().int().min(0).max(12).optional().describe("The phase now (0 to 12)."),
         status: z.enum(PHASE_STATUSES).optional().describe("That phase's status (needs phase). Default: what it was, else not_started."),
         note: z.string().max(1000).optional().describe("A line for the phase: what was done and what is next."),
+        phases: z
+          .array(z.object({ phase: z.number().int().min(0).max(12), status: z.enum(PHASE_STATUSES).optional(), note: z.string().max(1000).optional() }))
+          .max(13)
+          .optional()
+          .describe("Record several phases in this one call (each with its status and note); `phase` above is the same for one. Used to catch the record up with what the stored data already shows done."),
         gate: z
           .object({
             n: z.number().int().min(1).max(10).describe("The gate number (1 to 10)."),
@@ -80,9 +85,9 @@ export function registerOnboardingTools(server) {
         dryRun: DRY_RUN,
       },
     },
-    guarded(async ({ project, phase, status, note, gate, unlock, override, evidence, dryRun }) => {
+    guarded(async ({ project, phase, status, note, phases, gate, unlock, override, evidence, dryRun }) => {
       if (unlock !== undefined || override !== undefined) throw new Error("Only Kalraj unlocks a client, in the app (Client → Setup → Unlock anyway, with a reason). onboarding_set records the phase and the gates; it cannot unlock. Nothing was written.");
-      if (phase === undefined && !gate) throw new Error("Pass a phase (and its status) or a gate decision.");
+      if (phase === undefined && !gate && !phases?.length) throw new Error("Pass a phase (and its status), phases, or a gate decision.");
       const p = await resolveProject(project);
       const c = clock();
       let before;
@@ -94,7 +99,9 @@ export function registerOnboardingTools(server) {
           if (!cur) throw new Error("The client is gone.");
           if (cur.trashedAt) throw new Error(`${cur.name} is in the trash. Restore it in the app first.`);
           before = describeState(cur.onboarding);
-          const next = recordedState(cur.onboarding, { phase, status, note, ...(gate ? { gate } : {}) }, c.now);
+          let next = cur.onboarding;
+          for (const x of phases ?? []) next = recordedState(next, { phase: x.phase, status: x.status, note: x.note }, c.now);
+          next = recordedState(next, { phase, status, note, ...(gate ? { gate } : {}) }, c.now);
           // The override is carried over exactly as it is: this tool never touches it.
           next.override = cur.onboarding?.override ?? null;
           next.overrideLog = cur.onboarding?.overrideLog ?? [];
@@ -104,7 +111,7 @@ export function registerOnboardingTools(server) {
         { dryRun },
       );
       forgetProjects();
-      const bits = [phase !== undefined ? `phase ${phase}${status ? ` ${status}` : ""}` : null, gate ? `gate ${gate.n} decided by ${gate.by}` : null].filter(Boolean).join(", ");
+      const bits = [phases?.length ? `phases ${phases.map((x) => x.phase).join(", ")}` : null, phase !== undefined ? `phase ${phase}${status ? ` ${status}` : ""}` : null, gate ? `gate ${gate.n} decided by ${gate.by}` : null].filter(Boolean).join(", ");
       return json({
         project: projectRef(p),
         ...writeReport(dryRun ? `Would record ${bits}.` : `Recorded ${bits}.`, { ...out, changes: out.changes.map((x) => ({ table: x.table, key: x.key, status: x.status })) }),
