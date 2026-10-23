@@ -11,6 +11,7 @@
 // deleted (the vault's patch route cannot delete): the undo of a first mark writes flag "none", which every reader treats as no
 // mark. Nothing here is a disavow, and nothing writes one.
 import { z } from "zod";
+import { SPAM_REASON_LABEL } from "../../src/lib/spam/engine.ts";
 import { projectDomain, normalizeDomain } from "../../src/lib/projectDomain.ts";
 import { canonicalUrlKey, lenientUrlKey } from "../../src/lib/backlinks/urlKey.ts";
 import { injectedDomains } from "../../src/lib/backlinks/injected.ts";
@@ -622,12 +623,12 @@ export function registerBacklinkTriageTools(server, h) {
     {
       title: "Backlink overview",
       description:
-        "The Backlinks overview for one client in one call: totals, classification buckets, which tools found the links and sites (and every combination), dofollow / nofollow / UGC / sponsored, link status (live / lost / unknown) and which tool reports losses, verified indexation, how many links and sites you have reviewed (your verdicts), what is quarantined as spam and why, the imports behind it (tool, report, date, rows), and 'changes since the previous import' (the app's latestImportDiff: new links and sites, and the ones no longer in the newer export, which are NOT counted as lost). Quarantined (spam) domains are left out of the counts unless excludeQuarantined is false.",
+        "The Backlinks overview for one client in one call: totals, classification buckets, which tools found the links and sites (and every combination), dofollow / nofollow / UGC / sponsored, link status (live / lost / unknown) and which tool reports losses, verified indexation, how many links and sites you have reviewed (your verdicts), what is quarantined as spam and why, how many sites only look like spam (looksLikeSpam: suggested by the stricter rules, not hidden, not in the quarantine counts), the imports behind it (tool, report, date, rows), and 'changes since the previous import' (the app's latestImportDiff: new links and sites, and the ones no longer in the newer export, which are NOT counted as lost). Quarantined (spam) domains are left out of the counts unless excludeQuarantined is false.",
       inputSchema: { project: PROJECT, excludeQuarantined: z.boolean().optional().describe("Default true: count only links from domains that are not quarantined (spam).") },
     },
     guarded(async ({ project, excludeQuarantined = true }) => {
       const exp = await h.resolveExp(project);
-      const { links: all, domains: allDomains, hasData, gscTruncated, reasonByDomain } = await h.quarantinedLinks(exp);
+      const { links: all, domains: allDomains, hasData, gscTruncated, reasonByDomain, suggestedByDomain } = await h.quarantinedLinks(exp);
       const links = excludeQuarantined ? all.filter((l) => !l.quarantined) : all;
       const domains = excludeQuarantined ? allDomains.filter((d) => !reasonByDomain?.has(d.domainKey)) : allDomains;
       const tally = (items, f) => {
@@ -654,7 +655,13 @@ export function registerBacklinkTriageTools(server, h) {
         gscTruncated,
         counted: excludeQuarantined ? "links and sites that are not quarantined" : "everything, quarantined included",
         totals: { links: links.length, referringDomains: domains.length },
-        quarantined: { domains: reasonByDomain?.size ?? 0, links: all.length - all.filter((l) => !l.quarantined).length, byReason: reasons, reasonKey: { override: "you marked it spam", verdict: "toxic verdict", ahrefs: "Ahrefs flagged a link from it" } },
+        quarantined: { domains: reasonByDomain?.size ?? 0, links: all.length - all.filter((l) => !l.quarantined).length, byReason: reasons, reasonKey: { override: SPAM_REASON_LABEL.override, verdict: SPAM_REASON_LABEL.verdict, ahrefs: SPAM_REASON_LABEL.ahrefs } },
+        // "Looks like spam": the stricter rules on your own sites, suggested only. Not hidden and not in `quarantined`: confirm one with set_domain_flag (spam).
+        looksLikeSpam: {
+          domains: suggestedByDomain?.size ?? 0,
+          links: all.filter((l) => l.suggestedSpam).length,
+          byReason: Object.fromEntries(Object.entries(tally([...(suggestedByDomain?.values() ?? [])], (r) => r)).map(([r, n]) => [SPAM_REASON_LABEL[r] ?? r, n])),
+        },
         buckets: { links: tally(links, (l) => l.bucket), domains: tally(domains, (d) => d.bucket) },
         toolOverlap: { linksFoundBy: byTool(links), domainsFoundBy: byTool(domains), linkCombinations: combos(links), domainCombinations: combos(domains) },
         rel: { dofollow: links.filter((l) => !l.nofollow).length, nofollow: links.filter((l) => l.nofollow).length, ugc: links.filter((l) => l.ugc).length, sponsored: links.filter((l) => l.sponsored).length },

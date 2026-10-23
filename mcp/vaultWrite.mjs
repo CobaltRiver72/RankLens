@@ -56,6 +56,7 @@ export const KEY_PATH = {
   reportAgency: "id",
   lmDecision: "id",
   domainFlag: "id",
+  spamReview: "id",
   linkVerdict: "id",
   linkAction: "id",
   sitePage: "id",

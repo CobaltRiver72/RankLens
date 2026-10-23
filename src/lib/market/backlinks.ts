@@ -124,10 +124,10 @@ export interface CompetitorLink {
   placement?: "article" | "sidebar" | "footer" | "menu" | "other" | null;
 }
 
-/** Why a linking site is spam (lib/market/spam.ts's rule, run on the server for the links routes). */
+/** Why a linking site is spam (lib/spam/engine.ts's rule, run on the server for the links routes). */
 export interface LinkSpam {
   is: boolean;
-  reason: import("@/lib/market/spam").CompetitorSpamReason | null;
+  reason: import("@/lib/spam/engine").CompetitorSpamReason | null;
   /** Plain words for the reason. */
   label?: string;
 }

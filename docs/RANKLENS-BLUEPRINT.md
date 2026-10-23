@@ -1758,6 +1758,12 @@ follow-up work.
 - **Show spam (N)**: one checkbox, the same words on every list of your links (Links, Anchors, Pages) and on Compare. Off by default,
   one setting for all of them. Off leaves spam out and counts it; on keeps those rows in, each with a red **Spam** chip and the reason on
   hover (you marked it, you judged it toxic, or the API flagged a link). There is no "Hide spam" or "Include spam" any more.
+- **Looks like spam** (one spam engine, `src/lib/spam/*`, the same rules and words in the app, the server and the MCP): on YOUR links the
+  stricter rules (a template network: the same long anchor on 3+ sites; an SEO-sales anchor; a throwaway or site-checker domain name) only
+  **suggest**. Those links are NOT hidden: they stay in Links (every Show) with an amber **Looks like spam** chip (the reason on hover and, on
+  Sites, beside it) and there is a **Looks like spam** filter on Sites and on Pages / Links. Two answers: **Confirm spam** (it becomes your mark,
+  hidden like any spam, every client) and **Not spam** (dismissed, stored in `spamReview`, never suggested again; it writes no global mark).
+  Competitors keep the stricter rules as hiding rules. Suggestions are derived each time, never written onto a link.
 
 *Header buttons*
 - **Settings**: the local companion's URL and token with **Test connection**, the index-check service (None, DataForSEO with Standard
@@ -1814,6 +1820,8 @@ follow-up work.
   columns.
 
 *Your links → Spam*
+- **N look like spam — review** (only when there are some; the same N is on the Spam tab): the Sites table of the sites the stricter rules
+  suggest, each with the reason and **Confirm spam** / **Not spam**. Confirming moves it to **Spam sites** below.
 - **Spam sites**: the Sites table, spam only: why each is spam (you marked it, your toxic verdict, flagged by the API) and **Not spam**
   (puts the site back for every client).
 - **Spam pointed at made-up pages** (moved from Compare): sites sending links to pages the client doesn't have, with **Mark all N as spam**
@@ -1943,6 +1951,7 @@ own tables. "Not in the GSC export" is never written as "Google ignores it".
 | Anchor profile and top anchors | `anchor_report` | Read |
 | Links to one page | `links_to_page` | Read |
 | Set a verdict on a link or domain | `set_link_verdict`, `list_link_verdicts` | Write / Read |
+| See which sites only look like spam (suggested by the stricter rules, not hidden) | `list_backlinks` / `refdomain_summary` (`looksLikeSpam`, `looksLikeSpamReason`, `looksLikeSpamWhy`), `backlink_overview` (`looksLikeSpam`) | Read |
 | Mark spam or not spam, undo it | `set_domain_flag`, `undo_domain_flag`, `list_domain_flags`, `quarantine` | Write / Read |
 | Injected spam sites | `injected_domains` (then `set_domain_flag`) | Read |
 | Domain Rating, read only (not saved) | `check_domain_dr` | Read |

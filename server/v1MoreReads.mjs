@@ -19,7 +19,7 @@
 import { normalizeDomain } from "../src/lib/projectDomain.ts";
 import { normalizeTracking } from "../src/lib/gbp/tracking.ts";
 import { clientDomainSet, clientLinksFrom, linkGap } from "../src/lib/market/linkGap.ts";
-import { SPAM_REASON_LABEL } from "../src/lib/market/spam.ts";
+import { SPAM_REASON_LABEL } from "../src/lib/spam/engine.ts";
 import { indexingView, knownPages } from "../src/lib/gsc/indexing.ts";
 import { InternalError, checkInternalPayload } from "../src/lib/market/internalLinks.ts";
 import { anchorClassifier, linksWithQuarantine } from "../mcp/anchors.mjs";

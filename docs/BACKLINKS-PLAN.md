@@ -189,3 +189,20 @@ bars.
   button per competitor.
 - Tests: `test/competitor_links_ui_check.mjs` (real Chrome: every tab, counted once, picker in the address and after a reload, Show spam, Not spam, Get links price first,
   1280/800/390), `test/linkgap_ui_check.mjs` (Link gap, moved), `test/competitors_place_check.ts`.
+
+## 10. The shared spam engine built (step 5, 2026-10-22; branch `claude/backlinks-spam-engine-e7f893`)
+- **One engine, `src/lib/spam/`:** `signals.ts` (the text signals: template anchor, SEO-sales anchor, throwaway / site-checker name; moved from `src/lib/market/spam.ts`,
+  which is gone), `engine.ts` (the reasons, ONE set of sentences `SPAM_REASON_LABEL` and short words `SPAM_REASON_SHORT`, `markReason`, `spamVerdict(domain, ctx, "own" | "competitor")`,
+  `competitorSpamReasons`), `own.ts` (`ownSpamResult`: your marks and your suggestions). Pure; the server and the MCP import the `.ts` files directly.
+- **Callers:** the app's `useCompetitorSpam`, `mcp/tools/competitorBacklinks.mjs`'s `spamReasons` (which `server/competitorSpam.mjs` calls for the links routes), `lib/backlinks/quarantine.ts`
+  (`quarantineReason` = `markReason`; its hover words are the engine's) and `mcp/anchors.mjs` (`linksWithQuarantine`) all take the rule from there.
+- **Your links:** the stricter rules (and only those: not the API flag or your marks, which hide as ever) give `suggestedSpam` = `network` | `seo-spam` (a competitor's `source` score never applies to
+  your own links). The link stays in every list; the chip, the filter and the buttons are on Links (Sites / Pages / Links) and Spam (`SpamTab`: "N look like spam — review", also the count on the Spam tab).
+  **Confirm spam** = `setDomainFlag(spam)`; **Not spam** = a `spamReview` row (global, keyed by domain, `status: "dismissed"`; taking it back writes `"open"`; Dexie v29, synced like the other
+  tables, `PATCHABLE_TABLES` knows it). Suggestions are never stored: only your answer is, apart from `domainFlag`.
+- **MCP (fields added only):** `list_backlinks` and `refdomain_summary` rows gain `looksLikeSpam`, `looksLikeSpamReason`, `looksLikeSpamWhy` (only when suggested); `backlink_overview` gains `looksLikeSpam`
+  `{domains, links, byReason}`. Defaults that filter rows out are unchanged (a suggested link is still listed and counted), so the 14 LinkMap-frozen tools (contract §18) keep their shape.
+  `competitor_spam` and `/api/v1` are untouched. The "ahrefs" reason's sentence is now "the API flagged its links to this client" on competitor lists too.
+- **Tests:** `test/spam_engine_check.ts` (one verdict both sides, same words, suggestions not hidden, Confirm / Not spam stored apart and sticking), `test/spam_engine_server_check.mjs`
+  (real server + MCP: suggestions, overview counts, confirm and dismiss over the vault, and the competitor totals / hidden count / reasons / link gap pinned on a fixture, with the same literals
+  as before the engine moved).

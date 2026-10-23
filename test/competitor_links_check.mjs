@@ -12,7 +12,7 @@ import { startThrowawayServer } from "./lib/throwawayServer.mjs";
 import { P, PAGE, RIVAL2_PAGE, RIVAL_PAGE, vaultBase } from "./lib/gapFixture.mjs";
 import { openMarketStore } from "../server/marketStore.mjs";
 import { competitorsOf, competitorsToPull } from "../src/lib/market/pullSchedule.ts";
-import { buildSpamContext, competitorSpamReason } from "../src/lib/market/spam.ts";
+import { buildSpamContext, competitorSpamReason } from "../src/lib/spam/engine.ts";
 
 const ok = (m) => console.log(`  ✓ ${m}`);
 const DAY = 86_400_000;

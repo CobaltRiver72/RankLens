@@ -283,6 +283,18 @@ export const LINK_FILTERS: FieldRegistry<LinkEntity> = {
         { value: "not-assessed", label: "Not assessed" },
       ],
     },
+    {
+      id: "looksLikeSpam",
+      label: "Looks like spam",
+      group: "Presence",
+      kind: "enum",
+      hint: "The stricter spam rules (a template network, an SEO-sales anchor, a throwaway or site-checker name) suggest this site is spam. Only a suggestion: the link stays in the list until you confirm or say Not spam.",
+      tokens: (l) => [l.suggestedSpam ? "looks-like-spam" : "no"],
+      options: [
+        { value: "looks-like-spam", label: "Looks like spam" },
+        { value: "no", label: "Not suggested" },
+      ],
+    },
 
     // --- Pages -----------------------------------------------------------
     { id: "referringPage", label: "Referring page (URL)", group: "Pages", kind: "text", text: (l) => l.displayUrl },
@@ -310,6 +322,18 @@ export const DOMAIN_FILTERS: FieldRegistry<DomainEntity> = {
       options: [
         { value: "spam", label: "Flagged as spam" },
         { value: "clean", label: "Not flagged" },
+      ],
+    },
+    {
+      id: "looksLikeSpam",
+      label: "Looks like spam",
+      group: "Reviewed",
+      kind: "enum",
+      hint: "The stricter spam rules (a template network, an SEO-sales anchor, a throwaway or site-checker name) suggest this site is spam. Only a suggestion: the site stays in the list until you confirm or say Not spam.",
+      tokens: (r) => [r.suggestedSpam ? "looks-like-spam" : "no"],
+      options: [
+        { value: "looks-like-spam", label: "Looks like spam" },
+        { value: "no", label: "Not suggested" },
       ],
     },
     {

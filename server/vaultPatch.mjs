@@ -71,6 +71,8 @@ export const PRIMARY_KEY = new Map([
   // MCP session B (backlink triage): the operator's global spam/clean marks on a domain (id = the domain key) and a client's own
   // link/domain verdicts (id = projectId|kind|key). The MCP never deletes either: its undo writes the previous mark back.
   ["domainFlag", "id"],
+  // "Looks like spam" answered Not spam (src/lib/backlinks/spamReview.ts): global, id = the domain key. Kept apart from domainFlag.
+  ["spamReview", "id"],
   ["linkVerdict", "id"],
   // MCP session B (citations and the Action Queue): follow-up work on a link or site (src/lib/backlinks/actions.ts). Never deleted
   // here: a citation taken off the plan is status "dismissed", which the app's lists leave out.

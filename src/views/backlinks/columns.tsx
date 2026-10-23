@@ -21,15 +21,16 @@ import { VerdictButton } from "@/components/VerdictButton";
 import { SpamToggleButton } from "@/components/SpamToggleButton";
 import { AddToSourcesButton } from "@/components/AddToSourcesButton";
 import { Chip } from "@/components/ui/chip";
-import { SpamChip } from "./spamView";
+import { LooksLikeSpamChip, SpamChip, SuggestionButtons, looksLikeSpamWords } from "./spamView";
 import { REASON_LABEL } from "@/lib/backlinks/quarantine";
+import { SPAM_REASON_LABEL, SPAM_REASON_SHORT } from "@/lib/spam/engine";
 import { fmtInt } from "@/lib/utils";
 import { fmtDate } from "@/lib/ui/format";
 import { COL_W } from "@/lib/ui/sizes";
 import { safeHref } from "@/lib/safeHref";
 
 /** Why a site is spam, in a few words (the full sentence is the hover). */
-const SPAM_SHORT = { override: "You marked it spam", verdict: "You judged it toxic", ahrefs: "Flagged by the API" } as const;
+const SPAM_SHORT = SPAM_REASON_SHORT;
 
 const gte = (row: { getValue: (id: string) => unknown }, id: string, value: unknown) => {
   if (value === "" || value == null) return true;
@@ -113,6 +114,7 @@ export function buildLinkColumns(pageLinkCount: Map<string, number>): ColumnDef<
               </span>
             )}
             {row.original.spamReason && <SpamChip reason={row.original.spamReason} />}
+            {!row.original.spamReason && row.original.suggestedSpam && <LooksLikeSpamChip reason={row.original.suggestedSpam} />}
             {web2Kind(url) && (
               <Chip variant="neutral" title="Web 2.0: a free blog on a hosting platform (acme.blogspot.com). A label only: it isn't flagged as spam and is counted like any other link.">
                 Web 2.0
@@ -407,13 +409,21 @@ export function buildLinkColumns(pageLinkCount: Map<string, number>): ColumnDef<
   },
   {
     id: "spam",
-    accessorFn: (e) => (e.spamReason || e.isSpam ? "spam" : ""),
+    accessorFn: (e) => (e.spamReason || e.isSpam ? "spam" : e.suggestedSpam ? "looks like spam" : ""),
     header: "Spam",
     size: COL_W.number,
     enableSorting: false,
     meta: { label: "Spam", filterType: "text", defaultHidden: true } satisfies ColumnMetaRL,
     cell: ({ row }) =>
-      row.original.spamReason ? <SpamChip reason={row.original.spamReason} /> : row.original.isSpam ? <Chip variant="bad" title="The API flagged this link as spam">Spam</Chip> : <span className="text-muted-foreground">—</span>,
+      row.original.spamReason ? (
+        <SpamChip reason={row.original.spamReason} />
+      ) : row.original.isSpam ? (
+        <Chip variant="bad" title="The API flagged this link as spam">Spam</Chip>
+      ) : row.original.suggestedSpam ? (
+        <LooksLikeSpamChip reason={row.original.suggestedSpam} />
+      ) : (
+        <span className="text-muted-foreground">—</span>
+      ),
   },
   {
     id: "firstSeen",
@@ -697,10 +707,10 @@ export function buildDomainColumns(): ColumnDef<DomainEntity, unknown>[] {
      */
     id: "spam",
     header: "Spam",
-    accessorFn: (e) => (e.spamReason ? 1 : 0) * 1000 + (e.spamLinks ?? 0),
+    accessorFn: (e) => (e.spamReason ? 1 : 0) * 1000 + (e.suggestedSpam ? 500 : 0) + (e.spamLinks ?? 0),
     size: COL_W.text,
     sortDescFirst: true,
-    meta: { label: "Spam", exportValue: (e: DomainEntity) => (e.spamReason ? SPAM_SHORT[e.spamReason] : "") } satisfies ColumnMetaRL,
+    meta: { label: "Spam", exportValue: (e: DomainEntity) => (e.spamReason ? SPAM_SHORT[e.spamReason] : e.suggestedSpam ? `Looks like spam: ${SPAM_SHORT[e.suggestedSpam]}` : "") } satisfies ColumnMetaRL,
     cell: ({ row }) =>
       row.original.spamReason ? (
         <span className="flex min-w-0 items-center gap-1.5">
@@ -708,6 +718,13 @@ export function buildDomainColumns(): ColumnDef<DomainEntity, unknown>[] {
           <span className="truncate text-xs text-muted-foreground" title={REASON_LABEL[row.original.spamReason]}>
             {SPAM_SHORT[row.original.spamReason]}
             {row.original.spamReason === "ahrefs" && (row.original.spamLinks ?? 0) > 1 ? ` · ${row.original.spamLinks} links` : ""}
+          </span>
+        </span>
+      ) : row.original.suggestedSpam ? (
+        <span className="flex min-w-0 items-center gap-1.5">
+          <LooksLikeSpamChip reason={row.original.suggestedSpam} />
+          <span className="truncate text-xs text-muted-foreground" title={SPAM_REASON_LABEL[row.original.suggestedSpam]}>
+            {looksLikeSpamWords(row.original.suggestedSpam)}
           </span>
         </span>
       ) : (row.original.spamLinks ?? 0) > 0 ? (
@@ -729,13 +746,17 @@ export function buildDomainColumns(): ColumnDef<DomainEntity, unknown>[] {
     cell: ({ row }) => (
       <div className="flex items-center justify-end gap-1">
         <VerdictButton subjectKind="domain" subjectKey={row.original.domainKey} compact />
-        <SpamToggleButton
-          domainKey={row.original.domainKey}
-          host={row.original.displayHost || row.original.domainKey}
-          spamLinks={row.original.spamLinks}
-          verdict={row.original.verdict}
-          mode={row.original.spamReason ? "spam" : "clean"}
-        />
+        {!row.original.spamReason && row.original.suggestedSpam ? (
+          <SuggestionButtons domainKey={row.original.domainKey} host={row.original.displayHost || row.original.domainKey} reason={row.original.suggestedSpam} />
+        ) : (
+          <SpamToggleButton
+            domainKey={row.original.domainKey}
+            host={row.original.displayHost || row.original.domainKey}
+            spamLinks={row.original.spamLinks}
+            verdict={row.original.verdict}
+            mode={row.original.spamReason ? "spam" : "clean"}
+          />
+        )}
       </div>
     ),
   },

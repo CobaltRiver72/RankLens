@@ -24,7 +24,7 @@
 
 import { canonicalUrlKey } from "../src/lib/backlinks/urlKey.ts";
 import { clientLinksFrom } from "../src/lib/market/linkGap.ts";
-import { SPAM_REASON_LABEL } from "../src/lib/market/spam.ts";
+import { SPAM_REASON_LABEL } from "../src/lib/spam/engine.ts";
 
 const DAY = 86_400_000;
 const max = (a, b) => (a == null ? b : b == null ? a : Math.max(a, b));

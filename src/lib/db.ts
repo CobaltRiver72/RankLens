@@ -24,6 +24,7 @@ import type { DecisionRow } from "@/lib/linkmap/decisions";
 import type { Playbook } from "@/lib/work/playbook";
 import type { LinkVerdict } from "@/lib/backlinks/verdict";
 import type { DomainFlag } from "@/lib/backlinks/quarantine";
+import type { SpamReview } from "@/lib/backlinks/spamReview";
 import type { DomainPrimary } from "@/lib/backlinks/primaryLink";
 import type { RedirectResult } from "@/lib/backlinks/redirects";
 import type { ProfileEntry } from "@/lib/client/profiles";
@@ -459,6 +460,8 @@ export class RankLensDB extends Dexie {
   reportAgency!: EntityTable<ReportAgency, "id">;
   // v26 — what the operator did with a LinkMap suggestion (lib/linkmap/decisions.ts).
   lmDecision!: EntityTable<DecisionRow, "id">;
+  // v29 — your answer to a "Looks like spam" suggestion (lib/backlinks/spamReview.ts): GLOBAL, keyed by domainKey, apart from domainFlag.
+  spamReview!: EntityTable<SpamReview, "id">;
 
   constructor() {
     super("ranklens");
@@ -786,6 +789,11 @@ export class RankLensDB extends Dexie {
     // v28 — reportAgency: the custom agencies a client report can be drawn for (name, logo, website, accent). Global; hidden, never deleted.
     this.version(28).stores({
       reportAgency: "id",
+    });
+    // v29 — spamReview: a "Looks like spam" suggestion answered Not spam (dismissed, never suggested again). Global, keyed by domainKey, kept
+    // apart from domainFlag (your confirmed marks). One new store; nothing is deleted.
+    this.version(29).stores({
+      spamReview: "id, status, setAt",
     });
   }
 }

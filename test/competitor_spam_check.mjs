@@ -1,8 +1,8 @@
-// Which competitor referring domains are spam (src/lib/market/spam.ts), on the shapes seen in SFSC's real
+// Which competitor referring domains are spam (src/lib/spam/engine.ts), on the shapes seen in SFSC's real
 // competitor data (2026-10-05): a template network, SEO-sales anchors, throwaway domains — and the real sites kept.
 // Run: node test/competitor_spam_check.mjs
 import assert from "node:assert/strict";
-import { anchorTemplate, buildSpamContext, competitorSpamReason, looksSeoSales, looksThrowaway } from "../src/lib/market/spam.ts";
+import { anchorTemplate, buildSpamContext, competitorSpamReason, looksSeoSales, looksThrowaway } from "../src/lib/spam/engine.ts";
 
 const ok = (m) => console.log(`  ✓ ${m}`);
 const tpl = (site) => `Before finding SEOExpress.org, running ${site} felt like shooting arrows in the dark without guidance. Their technical SEO audit illuminated problems`;

@@ -155,6 +155,7 @@ const NOUN: Record<string, [string, string]> = {
   intakeAnswer: ["intake answer", "intake answers"],
   linkVerdict: ["link verdict", "link verdicts"],
   domainFlag: ["domain mark", "domain marks"],
+  spamReview: ["spam suggestion answer", "spam suggestion answers"],
   linkVendor: ["vendor", "vendors"],
   playbook: ["playbook", "playbooks"],
   serpCheck: ["SERP check", "SERP checks"],
@@ -194,6 +195,7 @@ export function kindOfTable(table: string): LogKind {
     case "profileEntry":
     case "linkVerdict":
     case "domainFlag":
+    case "spamReview":
       return "links";
     case "serpCheck":
       return "checks";
