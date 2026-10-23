@@ -112,8 +112,8 @@ export function Spend({ clients, refreshKey }: { clients: CostClient[]; refreshK
   if (!summary) return <Loading />;
 
   const flagsOf = (m: SpendMonthRow) => ({
-    over: m.flags.filter((f) => f.kind === "over-expected" || f.kind === "over-plan" || f.kind === "drop-over-charged"),
-    unexplained: m.flags.filter((f) => f.kind === "unexplained"),
+    over: (m.flags ?? []).filter((f) => f.kind === "over-expected" || f.kind === "over-plan" || f.kind === "drop-over-charged"),
+    unexplained: (m.flags ?? []).filter((f) => f.kind === "unexplained"),
   });
   const monthCols: CostCol<SpendMonthRow>[] = [
     {
@@ -163,7 +163,7 @@ export function Spend({ clients, refreshKey }: { clients: CostClient[]; refreshK
       header: "Balance fell",
       width: "number",
       right: true,
-      cell: (m) => (m.beforeLedger ? "—" : <span className={m.flags.some((f) => f.kind === "drop-over-charged") ? BAD : undefined}>{usd(m.drop)}</span>),
+      cell: (m) => (m.beforeLedger ? "—" : <span className={(m.flags ?? []).some((f) => f.kind === "drop-over-charged") ? BAD : undefined}>{usd(m.drop)}</span>),
       value: (m) => (m.beforeLedger ? null : m.drop),
     },
     {

@@ -99,7 +99,7 @@ export function createSpendApi({ ledger, vault, balance, measurer = null, sendJs
       for (const it of got.items) if (it.vendor === "DataForSEO" && it.currency === "USD") counted.set(it.month, round6((counted.get(it.month) ?? 0) + it.amount));
     }
     const out = list.map((m) => {
-      if (beforeLedger(m, startMs)) return { month: m, beforeLedger: true, expectedOnly: counted.get(m) ?? 0 };
+      if (beforeLedger(m, startMs)) return { month: m, beforeLedger: true, expectedOnly: counted.get(m) ?? 0, flags: [] };
       const s = monthSummary(m, ledger.agg(m), runs, intervals, { clientName: name, plan });
       return { ...s, partial: m === ym(startMs) };
     });
