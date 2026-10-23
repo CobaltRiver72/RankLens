@@ -23,7 +23,7 @@ const ROWS = [250, 1000, 2500, 5000, 10000, 20000];
 const shortCost = (e: PullEstimate) =>
   e.dataforseoUsd != null ? `up to ${fmtMoney(e.dataforseoUsd)}` : e.ahrefsUnits != null ? `about ${fmtInt(e.ahrefsUnits)} Ahrefs units` : e.semrushUnits != null ? `${fmtInt(e.semrushUnits)} Semrush units` : e.mangoolsRows != null ? `${fmtInt(e.mangoolsRows)} Mangools rows, no dollars` : e.label;
 
-export function GetLinksDialog({ open, onOpenChange, projectId, competitors, initialCompetitor, onPulled }: { open: boolean; onOpenChange: (o: boolean) => void; projectId: string; competitors: string[]; initialCompetitor?: string; onPulled: () => void }) {
+export function GetLinksDialog({ open, onOpenChange, projectId, competitors, initialCompetitor, initialSource, onPulled }: { open: boolean; onOpenChange: (o: boolean) => void; projectId: string; competitors: string[]; initialCompetitor?: string; /** The tool the dialog opens on (the coverage grid's Pull); else DataForSEO. */ initialSource?: PullSource; onPulled: () => void }) {
   const [sources, setSources] = React.useState<Record<PullSource, boolean> | null>(null);
   const [competitor, setCompetitor] = React.useState(initialCompetitor ?? competitors[0] ?? "");
   const [source, setSource] = React.useState<PullSource>("dataforseo");
@@ -52,6 +52,9 @@ export function GetLinksDialog({ open, onOpenChange, projectId, competitors, ini
       live = false;
     };
   }, [open]);
+  React.useEffect(() => {
+    if (open && initialSource) setSource(initialSource);
+  }, [open, initialSource]);
   // The competitor the dialog opens on: the one it was opened for, else the first of the list.
   React.useEffect(() => {
     if (open) setCompetitor((c) => initialCompetitor && competitors.includes(initialCompetitor) ? initialCompetitor : c && competitors.includes(c) ? c : (competitors[0] ?? ""));

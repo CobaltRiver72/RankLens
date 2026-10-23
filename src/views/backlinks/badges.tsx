@@ -33,7 +33,7 @@ export const ToolDaysContext = React.createContext<ToolDays>({});
 
 /** The five tools, in the fixed order G·A·S·M·D, and the one tint each (design-system tokens `tool-*`, src/index.css). */
 const CHIP_TOOLS = ["gsc", "ahrefs", "semrush", "mangools", "dataforseo"] as const;
-type ChipTool = (typeof CHIP_TOOLS)[number];
+export type ChipTool = (typeof CHIP_TOOLS)[number];
 
 const TOOL_PRESENT_CLASS: Record<ChipTool, string> = {
   gsc: "border-transparent bg-tool-gsc-soft text-tool-gsc",
@@ -42,6 +42,26 @@ const TOOL_PRESENT_CLASS: Record<ChipTool, string> = {
   mangools: "border-transparent bg-tool-mangools-soft text-tool-mangools",
   dataforseo: "border-transparent bg-tool-dataforseo-soft text-tool-dataforseo",
 };
+
+/** One round tool chip (the same tint and letter as in ToolChips): filled when the tool has data, a faint dashed circle when not. */
+export function ToolBadge({ tool, present, label }: { tool: ChipTool; present: boolean; label?: string }) {
+  const text = label ?? toolChipLabel(tool, present);
+  return (
+    <span
+      role="img"
+      aria-label={text}
+      title={text}
+      data-tool={tool}
+      data-present={present ? "true" : "false"}
+      className={cn(
+        "inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-[11px] font-semibold leading-none",
+        present ? TOOL_PRESENT_CLASS[tool] : "border-dashed border-border bg-transparent text-muted-foreground/60",
+      )}
+    >
+      {TOOL_CHIP[tool]}
+    </span>
+  );
+}
 
 /**
  * Which tools found it: five round letters in a fixed order, G (Search Console) A (Ahrefs) S (Semrush) M (Mangools) D (DataForSEO).
