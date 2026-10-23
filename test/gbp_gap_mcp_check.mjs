@@ -108,11 +108,21 @@ async function main() {
   log("  ok: gbp_gap — the lines with the businesses and the day read, services unknown without tracking, every main keyword when none is named");
 
   // 4. The switch: how many are chosen map competitors, and what the owner agreed is stored.
-  const ask = await call("set_gbp_tracking", { on: true });
+  // Default (2026-10-23): with map competitors chosen, ONLY the client and those are read: no nearby fill-ins.
+  const ask0 = await call("set_gbp_tracking", { on: true });
+  assert.equal(ask0.wrote, false);
+  assert.equal(ask0.list, "chosen");
+  assert.match(ask0.summary, /would read 3 business\(es\) \(the client and the chosen map competitors only, no fill-ins\): about \$/);
+  assert.ok(ask0.businesses.every((b) => b.you || b.chosen), "nothing unchosen is read");
+  const askCap = await call("set_gbp_tracking", { on: true, cap: 2 });
+  assert.equal(askCap.businesses.length, 2);
+  assert.equal(askCap.leftOutByCap, 1, "the cap leaves one chosen competitor out, and says so");
+  // The old selection, asked for by name: the chosen ones first, then nearby businesses to fill up.
+  const ask = await call("set_gbp_tracking", { on: true, list: "auto" });
   assert.equal(ask.wrote, false);
   assert.match(ask.summary, /would read 4 business\(es\) \(2 of them map competitors chosen for main keywords, read first\): about \$/);
   assert.ok(!(await vault("project"))[0].gbpTracking, "nothing is written without confirm");
-  await call("set_gbp_tracking", { on: true, confirm: true });
+  await call("set_gbp_tracking", { on: true, list: "auto", confirm: true });
   assert.equal((await vault("project"))[0].gbpTracking.businesses, 4, "the number the owner agreed is kept: choosing more later never raises what is read");
   log("  ok: set_gbp_tracking — the chosen ones counted in the cost, nothing written without confirm, the agreed number stored");
 }

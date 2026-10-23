@@ -15,6 +15,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { serpDepth } from "../companion/providers/dataforseo.mjs";
 import { ORGANIC_PER_10 } from "../src/lib/dataforseo/prices.ts";
+import { SPEND_RESETS, spendDay } from "./spendDay.mjs";
 
 const PREFIX = "/api/companion";
 
@@ -42,7 +43,7 @@ function envCeiling(name, dflt) {
 
 const num = (v) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0);
 
-export function createSpendGuard(stateDir) {
+export function createSpendGuard(stateDir, { now = Date.now } = {}) {
   const dir = path.join(stateDir, "spend");
   const maxUnits = envCeiling("MAX_AHREFS_UNITS_PER_DAY", 50000);
   const maxUsd = envCeiling("MAX_DATAFORSEO_USD_PER_DAY", 25);
@@ -55,7 +56,8 @@ export function createSpendGuard(stateDir) {
   // AI cycle can never use up the day's rank checks.
   const maxAi = envCeiling("MAX_AI_USD_PER_DAY", 5);
 
-  const today = () => new Date().toISOString().slice(0, 10);
+  // The spend day is a Pacific calendar day (server/spendDay.mjs), not UTC: the total and the ceilings roll over at midnight Pacific.
+  const today = () => spendDay(now());
   const file = () => path.join(dir, `${today()}.json`);
 
   /**
@@ -199,7 +201,7 @@ export function createSpendGuard(stateDir) {
         rec = { ahrefsUnits: 0, dataforseoUsd: 0, semrushUnits: 0, mangoolsRows: 0, aiUsd: 0 };
         error = String(e?.message || e);
       }
-      return { ...rec, maxUnits, maxUsd, maxSemrush, maxMangools, maxAi, day: today(), ...(error ? { error } : {}) };
+      return { ...rec, maxUnits, maxUsd, maxSemrush, maxMangools, maxAi, day: today(), resets: SPEND_RESETS, ...(error ? { error } : {}) };
     },
     /** Send every day's totals to `fn(day, record)` from now on, starting with today's as they stand. Used by the cost log. */
     attachLog(fn) {

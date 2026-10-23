@@ -78,6 +78,17 @@ export interface OverrideEvent {
   missing?: string[];
 }
 
+/** An onboarding profile applied to this client (src/lib/onboarding/profile.ts): which, by whom, when, and what it came to a month. */
+export interface ProfileUse {
+  id: string;
+  name: string;
+  /** Who applied it: Kalraj in the app, "claude" through the MCP (after his yes). */
+  by: string;
+  at: number;
+  /** The monthly cost of every switch as the screens added them up right after (USD). */
+  monthlyUsd?: number;
+}
+
 export interface Onboarding {
   /** The phase the pipeline is at now (0 to 12). */
   phase?: number;
@@ -87,6 +98,8 @@ export interface Onboarding {
   override?: Override | null;
   /** Every unlock and lock, newest last (the Change Log has them too). */
   overrideLog?: OverrideEvent[];
+  /** The onboarding profile last applied to this client (apply_onboarding_profile, or Setup → Apply profile). */
+  profile?: ProfileUse | null;
   updatedAt?: number;
 }
 
@@ -102,6 +115,7 @@ export function normalizeOnboarding(o: Partial<Onboarding> | null | undefined): 
     gates: o?.gates && typeof o.gates === "object" ? o.gates : {},
     override: ov && typeof ov === "object" && typeof ov.reason === "string" && ov.reason.trim() ? { by: String(ov.by ?? ""), at: Number(ov.at) || 0, reason: ov.reason, missingAtUnlock: Array.isArray(ov.missingAtUnlock) ? ov.missingAtUnlock.map(String) : [] } : null,
     overrideLog: Array.isArray(o?.overrideLog) ? o.overrideLog : [],
+    ...(o?.profile && typeof o.profile === "object" && typeof o.profile.id === "string" ? { profile: { id: o.profile.id, name: String(o.profile.name ?? o.profile.id), by: String(o.profile.by ?? ""), at: Number(o.profile.at) || 0, ...(typeof o.profile.monthlyUsd === "number" ? { monthlyUsd: o.profile.monthlyUsd } : {}) } } : {}),
     ...(typeof o?.updatedAt === "number" ? { updatedAt: o.updatedAt } : {}),
   };
 }
@@ -163,5 +177,6 @@ export function describeState(o: Partial<Onboarding> | null | undefined) {
     phases: PHASES.map((p) => ({ n: p.n, label: p.label, status: s.phases?.[String(p.n)]?.status ?? "not_started", ...(s.phases?.[String(p.n)]?.at ? { at: s.phases[String(p.n)].at } : {}), ...(s.phases?.[String(p.n)]?.note ? { note: s.phases[String(p.n)].note } : {}) })),
     gates: GATES.map((g) => ({ n: g.n, label: g.label, phase: g.phase, decided: !!s.gates?.[String(g.n)], ...(s.gates?.[String(g.n)] ? { decision: s.gates[String(g.n)].decision, by: s.gates[String(g.n)].by, at: s.gates[String(g.n)].at, ...(s.gates[String(g.n)].note ? { note: s.gates[String(g.n)].note } : {}), ...(s.gates[String(g.n)].costUsd != null ? { costUsd: s.gates[String(g.n)].costUsd } : {}) } : {}) })),
     override: s.override ?? null,
+    profile: s.profile ?? null,
   };
 }

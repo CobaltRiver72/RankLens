@@ -227,7 +227,7 @@ export async function spendSnapshot() {
   const left = (max, used) => Math.max(0, +(max - used).toFixed(4));
   return {
     day: s.day,
-    resets: "midnight UTC",
+    resets: s.resets ?? "midnight Pacific (America/Los_Angeles)",
     dataforseo: { keySet: !!k.dataforseo, usedUsd: +s.dataforseoUsd.toFixed(4), ceilingUsd: s.maxUsd, leftUsd: left(s.maxUsd, s.dataforseoUsd) },
     ahrefs: { keySet: !!k.ahrefs, usedUnits: s.ahrefsUnits, ceilingUnits: s.maxUnits, leftUnits: left(s.maxUnits, s.ahrefsUnits) },
     ai: { usedUsd: +s.aiUsd.toFixed(4), ceilingUsd: s.maxAi, leftUsd: left(s.maxAi, s.aiUsd), note: "AI-visibility runs also count inside the DataForSEO total." },
@@ -295,7 +295,7 @@ export function registerHealthTools(server) {
     {
       title: "Today's provider spend and what is left",
       description:
-        "Read-only. What the server's spend guard has counted today (UTC) for DataForSEO (dollars), Ahrefs (units) and AI-visibility runs (dollars, also inside the DataForSEO total), against the daily ceilings, with what is left, and which provider keys are set (true/false only: no key is ever shown). Look here before any paid run: a request is refused once used + its cost goes over a ceiling. Resets at midnight UTC.",
+        "Read-only. What the server's spend guard has counted today (a Pacific-time day, America/Los_Angeles) for DataForSEO (dollars), Ahrefs (units) and AI-visibility runs (dollars, also inside the DataForSEO total), against the daily ceilings, with what is left, and which provider keys are set (true/false only: no key is ever shown). Look here before any paid run: a request is refused once used + its cost goes over a ceiling. Resets at midnight Pacific, not UTC (the stored timestamps are unchanged).",
       inputSchema: {},
     },
     guarded(async () => json({ source: "the server's spend guard (/api/spend) and provider settings (/api/providers), read now", ...(await spendSnapshot()) })),

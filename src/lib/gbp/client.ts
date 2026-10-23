@@ -24,6 +24,9 @@ export interface GbpPlanResponse {
   hasMaps: boolean;
   /** How many of the businesses are map competitors the owner chose for main keywords (read first). */
   chosen?: number;
+  /** How many map competitors are chosen in all (an explicit list's cap can leave some out), and which list this is. */
+  chosenTotal?: number;
+  list?: "chosen" | "auto";
   businesses: { cid: string; name: string; isYou: boolean; domain: string | null }[];
   cost: TrackingCost;
 }
@@ -40,8 +43,8 @@ const c = (id: string) => encodeURIComponent(id);
 export const gbpCompare = (projectId: string) => call<GbpCompareResponse & { ok: true }>("GET", `compare?client=${c(projectId)}`);
 
 /** Who a switch would read and what it would cost a month, for a choice of options. Spends nothing. */
-export const gbpPlan = (projectId: string, o: { reviews: boolean; posts: boolean; backfill: boolean }) =>
-  call<GbpPlanResponse & { ok: true }>("GET", `plan?client=${c(projectId)}&reviews=${o.reviews ? 1 : 0}&posts=${o.posts ? 1 : 0}&backfill=${o.backfill ? 1 : 0}`);
+export const gbpPlan = (projectId: string, o: { reviews: boolean; posts: boolean; backfill: boolean; list?: "chosen" | "auto"; cap?: number }) =>
+  call<GbpPlanResponse & { ok: true }>("GET", `plan?client=${c(projectId)}&reviews=${o.reviews ? 1 : 0}&posts=${o.posts ? 1 : 0}&backfill=${o.backfill ? 1 : 0}${o.list === "chosen" ? "&list=chosen" : ""}${o.cap ? `&cap=${o.cap}` : ""}`);
 
 /** The profile gap of one keyword against the map competitors chosen for it. Spends nothing. */
 export interface GbpGapResponse {

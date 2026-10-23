@@ -31,6 +31,14 @@ export const LEGACY_BUSINESSES = 10;
 
 export const DEFAULT_TRACKING: GbpTracking = { on: false, reviews: true, posts: true, backfill: false };
 
+/** The most businesses an onboarding profile reads (the client and its chosen map competitors) unless the profile says otherwise. */
+export const DEFAULT_READ_CAP = 15;
+
+export const GBP_LIST_LABEL: Record<NonNullable<GbpTracking["list"]>, string> = {
+  chosen: "Only the map competitors you chose",
+  auto: "The ones you chose, then nearby businesses to fill up",
+};
+
 export function normalizeTracking(t: Partial<GbpTracking> | null | undefined): GbpTracking {
   return {
     on: !!t?.on,
@@ -39,6 +47,7 @@ export function normalizeTracking(t: Partial<GbpTracking> | null | undefined): G
     backfill: !!t?.backfill,
     ...(t?.since ? { since: t.since } : {}),
     ...(t?.businesses ? { businesses: Math.max(1, Math.min(MAX_BUSINESSES, Math.floor(t.businesses))) } : {}),
+    ...(t?.list === "chosen" ? { list: "chosen" as const } : {}),
   };
 }
 

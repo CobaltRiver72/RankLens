@@ -166,26 +166,36 @@ export function registerGbpTools(server) {
     {
       title: "Switch a client's GBP tracking on or off",
       description:
-        "The per-client \"GBP tracking\" switch (OFF for every client until the user turns it on). On: every day the server reads a profile snapshot of the client and its main competitors (DataForSEO Business Data, about $0.0015 each), weekly their newest reviews with the owner's replies (about $0.0015) and posts (about $0.002), inside the daily spend ceiling; changes become dated events. Switching on SPENDS: without confirm: true it returns only who would be read and the monthly cost (about $0.40 for six businesses). `backfill` also reads the last 200 reviews of each business once (about $0.09 for six). Off needs no confirm. Agree it with the user first.",
+        "The per-client \"GBP tracking\" switch (OFF for every client until the user turns it on). On: every day the server reads a profile snapshot of the client and the businesses it compares with (DataForSEO Business Data, about $0.0015 each), weekly their newest reviews with the owner's replies (about $0.0015) and posts (about $0.002), inside the daily spend ceiling; changes become dated events. WHO is read: `list: \"chosen\"` reads ONLY the client and the map competitors the owner chose for the main keywords (set_keyword_map_competitors), nothing filled in, at most `cap` businesses in all (the default whenever any are chosen); `list: \"auto\"` also fills up with the main competitors and the map pack's busiest few (unrelated listings can come in). Switching on SPENDS: without confirm: true it returns only who would be read, who the cap left out, and the monthly cost (about $0.40 for six businesses). `backfill` also reads the last 200 reviews of each business once (about $0.09 for six). Off needs no confirm. Agree it with the user first.",
       inputSchema: {
         project: PROJECT,
         on: z.boolean(),
         reviews: z.boolean().optional().describe("Read reviews weekly (default true)."),
         posts: z.boolean().optional().describe("Read posts weekly (default true)."),
         backfill: z.boolean().optional().describe("Also read each business's last 200 reviews once (default false)."),
+        list: z.enum(["chosen", "auto"]).optional().describe('Who is read: "chosen" = only the client and the chosen map competitors (no fill-ins); "auto" = those, then nearby businesses to fill the cap. Default: chosen when any map competitors are chosen, else auto.'),
+        cap: z.number().int().min(1).max(25).optional().describe("The most businesses read in all, the client included (1 to 25). Default 25 for auto; for chosen, as many as are chosen up to 25."),
         confirm: z.boolean().optional().describe("Must be true to switch on."),
         dryRun: DRY_RUN,
       },
     },
-    guarded(async ({ project, on, reviews, posts, backfill, confirm, dryRun }) => {
+    guarded(async ({ project, on, reviews, posts, backfill, list, cap, confirm, dryRun }) => {
       const p0 = await resolveProject(project);
       const { tables } = await readTables(["project"]);
       const p = (tables.project || []).find((x) => x.id === p0.id) ?? p0;
       const cfg = normalizeTracking({ on, reviews, posts, backfill, since: p.gbpTracking?.since });
-      const plan = await market(`gbp/plan?client=${q(p)}&reviews=${cfg.reviews ? 1 : 0}&posts=${cfg.posts ? 1 : 0}&backfill=${cfg.backfill ? 1 : 0}`);
+      const planOf = (l) => market(`gbp/plan?client=${q(p)}&reviews=${cfg.reviews ? 1 : 0}&posts=${cfg.posts ? 1 : 0}&backfill=${cfg.backfill ? 1 : 0}${l === "chosen" ? "&list=chosen" : ""}${cap ? `&cap=${cap}` : ""}`);
+      let plan = await planOf(list ?? p.gbpTracking?.list ?? "chosen");
+      let listUsed = plan.list ?? "auto";
+      // Nothing chosen yet and no list asked for: an explicit list would read only the client, so say so and use the old fill-in selection.
+      if (!list && !p.gbpTracking?.list && listUsed === "chosen" && !plan.chosenTotal) {
+        plan = await planOf("auto");
+        listUsed = "auto";
+      }
       const cost = plan.cost;
+      const left = Math.max(0, (plan.chosenTotal ?? 0) - (plan.chosen ?? 0));
       // The most businesses read is what the owner agrees here, with this cost shown (choosing more map competitors later never raises it).
-      const agreed = normalizeTracking({ ...cfg, businesses: on ? plan.businesses.length : cfg.businesses });
+      const agreed = normalizeTracking({ ...cfg, businesses: on ? plan.businesses.length : cfg.businesses, ...(listUsed === "chosen" ? { list: "chosen" } : {}) });
       if (on && (!confirm || dryRun || !plan.hasMaps)) {
         return json({
           project: projectRef(p),
@@ -193,8 +203,11 @@ export function registerGbpTools(server) {
           wrote: false,
           summary: !plan.hasMaps
             ? `${p.name} has no map pack checks stored yet, so there is no one to read: switch them on first (set_maps_schedule).`
-            : `GBP tracking would read ${plan.businesses.length} business(es)${plan.chosen ? ` (${plan.chosen} of them map competitors chosen for main keywords, read first)` : ""}: about $${cost.usd} a month (profiles $${cost.profilesUsd}, reviews $${cost.reviewsUsd}, posts $${cost.postsUsd})${cfg.backfill ? `, plus $${cost.backfillUsd} once for the last 200 reviews of each` : ""}. This spends money: pass confirm: true to switch it on.`,
-          businesses: plan.businesses.map((b) => ({ name: b.name, cid: b.cid, you: b.isYou })),
+            : `GBP tracking would read ${plan.businesses.length} business(es)${listUsed === "chosen" ? " (the client and the chosen map competitors only, no fill-ins)" : plan.chosen ? ` (${plan.chosen} of them map competitors chosen for main keywords, read first)` : ""}${left ? `; the cap of ${cap} leaves ${left} chosen competitor(s) out` : ""}: about $${cost.usd} a month (profiles $${cost.profilesUsd}, reviews $${cost.reviewsUsd}, posts $${cost.postsUsd})${cfg.backfill ? `, plus $${cost.backfillUsd} once for the last 200 reviews of each` : ""}. This spends money: pass confirm: true to switch it on.`,
+          list: listUsed,
+          ...(cap ? { cap } : {}),
+          ...(left ? { leftOutByCap: left } : {}),
+          businesses: plan.businesses.map((b) => ({ name: b.name, cid: b.cid, you: b.isYou, ...(b.chosen ? { chosen: true } : {}) })),
           costOver30Days: cost,
         });
       }
@@ -204,7 +217,7 @@ export function registerGbpTools(server) {
         const next = on ? { ...agreed, since: cur.gbpTracking?.on ? cur.gbpTracking.since ?? clock().now : clock().now } : { ...normalizeTracking(cur.gbpTracking), on: false };
         return { ops: [{ op: "put", table: "project", row: { ...cur, gbpTracking: next, updatedAt: clock().now, updatedBy: CLAUDE } }] };
       }, { dryRun });
-      return json({ project: projectRef(p), ...writeReport(on ? `GBP tracking on: ${plan.businesses.length} business(es), about $${cost.usd} a month.` : "GBP tracking off.", out), costOver30Days: cost });
+      return json({ project: projectRef(p), ...writeReport(on ? `GBP tracking on: ${plan.businesses.length} business(es) (${listUsed === "chosen" ? "chosen list" : "with fill-ins"}), about $${cost.usd} a month.` : "GBP tracking off.", out), list: listUsed, costOver30Days: cost });
     }),
   );
 }
