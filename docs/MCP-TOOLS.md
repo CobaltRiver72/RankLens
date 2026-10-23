@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 301 tools: 282 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 305 tools: 286 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -294,7 +294,7 @@ Set the page a tracked keyword should rank with, then check which URL actually r
 
 ### `run_serp_check`
 
-Check real Google results (DataForSEO) for a client's keywords — by default its tracked keywords, each at its saved location and device. Without confirm: true it only returns the plan and the estimated cost (it spends DataForSEO money). Keywords checked at the same location and device in the last 12 hours are skipped unless recheck. Results are saved as SERP checks, visible in SERP Explorer and serp_snapshot.
+Check real Google results (DataForSEO) for a client's keywords — by default its tracked keywords, each at its saved location and device. Without confirm: true it only returns the plan and the estimated cost (it spends DataForSEO money). Keywords checked at the same location and device in the last 12 hours are skipped unless recheck. With confirm: true the checks run as ONE background job on the server (it survives a restart; every paid answer is stored once and none is lost): this tool waits up to waitSeconds (default 60) and answers with the results if they are in, otherwise with the job id and its progress. Read a running or finished job again with jobId (free). Results are saved as SERP checks, visible in SERP Explorer, serp_snapshot and positions_table. For a list of keywords to judge against a rule ("track if in the top 50 on either device") use qualify_keywords.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -306,6 +306,8 @@ Check real Google results (DataForSEO) for a client's keywords — by default it
 | `recheck` | boolean |  | Also re-buy keywords checked in the last 12 hours. |
 | `dryRun` | boolean |  | true: return the plan and estimated cost only. Same as leaving confirm off. |
 | `confirm` | boolean |  | Must be true to actually run: real checks cost money. |
+| `jobId` | string |  | Read a job started earlier (progress, and the results so far). Free; nothing is bought. |
+| `waitSeconds` | integer |  | How long to wait for the answers before replying with the job's progress (default 60). The job goes on either way. |
 
 ### `add_tracked_keywords`
 
@@ -1158,6 +1160,25 @@ Write (dryRun: true first). Records, on the client's record: the phase the pipel
 | `override` | string |  |  |
 | `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `qualify_keywords`
+
+Phase 6 of the onboarding in one tool: a live Google check of a list of FILED keywords (city keywords, usually), then tracking for the ones that earn it. Rule (default: track a keyword if it is found in the top 50 on either device, then check it every 2 weeks): the keyword is found in the top N on either device (rule.devices "all" = on every device), from its own place (its saved location and where it is checked from, as the schedule would). THREE STEPS. (1) keywords + devices + depth + rule with no confirm: the PRICE (checks × the standard queue's price), what is skipped and what is reused (a check of the same keyword, place, device and depth in the last 12 hours is reused free, not bought again; recheck: true buys it again). Nothing runs. Say the price to the owner. (2) confirm: true starts ONE background job on the server (it survives a restart; every paid answer is stored once and none is lost) and waits up to waitSeconds (default 45): the answer is the compact table (keyword, device, position, ranking page, map pack, pass / fail) or, if Google's queue is still working, the jobId and its progress. A second call for the same client while a job runs returns that job: never a second purchase. Read a job any time with jobId (free). (3) jobId + apply: true: tracks the PASSES through update_tracked_keywords (cadence from the rule): ONE dry run with the total monthly cost of tracking them (the Tracking setup screen's own total), applied with confirm: true after the owner's yes. A keyword that fails stays filed (nothing is deleted); a keyword not yet on the roster is skipped (file it with add_tracked_keywords first). A failed check is never read as "not found". Results are saved as SERP checks (SERP Explorer, serp_snapshot, positions_table). Filing never starts tracking: only apply does, and only on the owner's yes.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `keywords` | string \| { keyword: string, location?: string }[] |  | The keywords to check (strings, or { keyword, location }). Not needed with jobId. |
+| `devices` | `desktop` \| `mobile` \| `both` |  | Which devices to check: "both" (default: a check on a computer AND on a phone), "desktop" or "mobile". |
+| `depth` | integer |  | How many Google results to read (10-100 in tens). Default: the rule's topN rounded up to a billed size (50 costs $0.003 a check). Must reach the rule's topN. |
+| `location` | string |  | Override every keyword's place ("Canton, GA"). Default: each keyword's own saved place. |
+| `rule` | { topN?: integer, devices?: `either` \| `all`, cadence?: `daily` \| `weekly` \| `biweekly` \| `monthly`, mapPackPasses?: boolean } |  |  |
+| `recheck` | boolean |  | Also re-buy keywords checked in the last 12 hours (default: reuse them). |
+| `confirm` | boolean |  | Step 2: really run the checks (they cost money). Step 3 (with apply): really track the passes. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+| `jobId` | string |  | Read a job (the table so far), or with apply: true track its passes. |
+| `apply` | boolean |  | With jobId: track the passes. Without confirm only the cost. |
+| `waitSeconds` | integer |  | How long to wait for the answers before replying with progress (default 45). The job goes on either way. |
 
 ### `gsc_sync_now`
 
@@ -2038,11 +2059,12 @@ Read-only, from the market store (every Google check, by hand or scheduled): for
 
 ### `rank_schedule`
 
-Read-only: a client's schedule (off until switched on), the cost over 30 days, each keyword's effective cadence and why any can't be checked (no location), what is due right now and its cost, and the scheduler's last runs on the server.
+Read-only: a client's schedule (off until switched on), the cost over 30 days, each keyword's effective cadence and why any can't be checked (no location), what is due right now and its cost, and the scheduler's last runs on the server. summary: true replaces the one row per keyword with counts (how many keywords are checked how often, on which devices, how deep) and lists only the keywords that cannot be checked: use it on a big client (120 keywords is 120 rows).
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `summary` | boolean |  | true: counts instead of one row per keyword. The schedule, costs, due-now and server blocks are the same. |
 
 ### `set_rank_schedule`
 
@@ -3096,6 +3118,39 @@ Read-only. The client's record: name, domain, notes, industry, project start dat
 ### `onboarding_status`
 
 Read-only, free. READ THIS FIRST when onboarding or continuing a client. Returns whether tracking is ready (all required items done) and the 14 items, each done | missing | waiting_first_data | not_needed with one plain line and what it costs a month as set: Search Console, start date and baseline, shop pin, services and Core, Google rankings, Google Maps, city keywords (not_needed when the site has no location pages), competitors, map grid, Business Profile, AI visibility, AI per keyword, demand (volumes), Google Analytics (recommended, not required). Measured from stored data, never ticked by hand: 'switched on' is not enough, a first stored result is required. `missing` is what to do next. `locked` is true while tracking is not ready and Kalraj has not unlocked the client: then Monthly PR, the Link Plan, placement kits and website, Business Profile and link work in the Work Plan are refused (create_pr_release, approve_pr_release, create_link_plan_item, create_placement_kit, create_work_item and bulk_create_work_items for those kinds, apply_playbook, apply_linkmap_decision). Setup, research, reports, imports and urgent fixes stay open. Also returns the pipeline `phase` (0 to 12) with each phase's status, the ten `gates` (Kalraj's decisions: who, when, what) and the override if Kalraj unlocked the client.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+
+### `city_keyword_candidates`
+
+ONE call per client instead of one keywords_for_page call per location page and a hand filter. For each city the client has a location page for: the stored Search Console queries that NAME that city and a service of the client's (automotive services only), with 5 or more impressions over ALL the stored days (start defaults to the first stored day: read gsc_status; pass start to narrow). Dropped, and counted with a few examples so you can see what the rules removed: brand searches, competitors' names, other cities (they belong on their own page, or this client has none), near-me queries that name no city, and residential or commercial variants (home, house, building, office...: excludeWords replaces that list; for an automotive shop; the owner confirms). Each candidate carries: service, targetPage (the city's own service page when it has one, else its city page), onRoster (null, or its state: tracking, filed or retired, and its target page), rankingPage and wrongPage (Google shows another page of the site for it than the target: the fix is on the page, not a new target), impressions, clicks, average position. Location pages whose city cannot be read are listed as unplaced. Read-only: nothing is filed or tracked. To file the ones the owner approves: add_tracked_keywords with tier supporting, priority low, tags [service, "location"], location the city, targetPage the candidate's, track false; then qualify_keywords for the live check, then apply.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `start` | string |  | Default: the first day Search Console data is stored for this client (all stored days). |
+| `end` | string |  | Default: the last stored day. |
+| `minImpressions` | integer |  | Impressions over the range a query needs. Default 5. |
+| `city` | string |  | Only this city. |
+| `excludeWords` | string[] |  | Words that drop a query (default: residential, commercial, home, house, building, office, storefront, apartment). Pass [] to keep them all. |
+| `includeOnRoster` | boolean |  | false: leave out the candidates already on the roster. Default true (they are flagged). |
+
+### `positions_table`
+
+ONE call instead of one serp_snapshot per keyword. For a list of keywords (default: every tracked keyword), each device: the position of the client in the newest STORED Google check (organic, where the check was read to), the page that ranks, and the map pack (the Businesses box on Google: #2, not in pack, or no pack shown), with the check's date and place. Read-only and free: it never runs a check (qualify_keywords and run_serp_check buy them). Rows are arrays under `columns`, so 200 rows stay small. A keyword with no stored check on a device says so: position "no check". 'not in top N' means looked for and not found in the N results read (N = the check's depth), never missing data. Google Maps rank is in list_tracked_keywords (mapsPosition); this is the Google results page. keywords may include keywords that are only filed, or not on the roster at all.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `keywords` | string[] |  | Default: every tracked keyword (state tracking). Or name the keywords. |
+| `devices` | `desktop` \| `mobile` \| `both` |  | "both" (default), "desktop" (a computer) or "mobile" (a phone). |
+| `state` | `tracking` \| `filed` \| `retired` \| `all` |  | Which roster keywords when keywords is not given. Default tracking. |
+
+### `tracking_cost_summary`
+
+ONE read instead of the cost split over many calls: every paid switch of the client with its cost over 30 days, and the total. Google rankings, Google Maps rank, More businesses rank, Map grid, Keyword volumes, Report screenshots (the Tracking setup screen's total), Business Profile tracking, the review race and posts-and-photos reads, AI visibility (Core, starred daily, discovery, sentiment as set), AI for each keyword, All shops nearby, and competitor backlink pulls (DataForSEO is dollars; Ahrefs, Semrush and Mangools are units and stay units, never added to the dollars). Each line comes from the function that switch's own screen uses, for the client's settings and tracked keywords as they are now, so it matches the screens (and onboarding_status's monthly costs) to the cent; totalUsd is the sum of the lines as shown (each to the cent), totalExact the same before rounding. A switch that is off has no line. Say the total to the owner before any switch is turned on; read it back after. Read-only and free.
 
 | Field | Type | Required | Description |
 |---|---|---|---|

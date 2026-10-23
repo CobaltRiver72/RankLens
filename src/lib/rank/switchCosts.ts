@@ -20,7 +20,7 @@ import { trackingMonthlyCost, type TrackingKeyword, type TrackingSetup } from ".
 import { trackingCost as gbpCost, readCap, normalizeTracking as gbpTracking } from "../gbp/tracking.ts";
 import { aiCost, monthlySpend } from "../ai/cost.ts";
 import { keywordCost } from "../ai/keywords.ts";
-import { DEFAULT_TRACKING as AI_DEFAULT } from "../ai/types.ts";
+import { DEFAULT_TRACKING as AI_DEFAULT, type AiPrompt } from "../ai/types.ts";
 import { areaCostPerMonth, normalizeArea } from "../area/area.ts";
 import { monthlyPullCost, competitorsOf, type CompetitorPullSchedule } from "../market/pullSchedule.ts";
 
@@ -41,7 +41,7 @@ export interface SwitchCosts {
   lines: SwitchLine[];
   /** The dollars of every line, 4 decimals: what the client's paid switches cost over 30 days. */
   totalUsd: number;
-  /** The same total rounded to the cent, as the screens show it. */
+  /** The total of the lines as the screens show them (each rounded to the cent first), so adding the lines on a screen gives this number. */
   totalShown: number;
 }
 
@@ -49,7 +49,7 @@ export interface SwitchInputs {
   project: TrackingSetup & {
     gbpTracking?: Parameters<typeof gbpTracking>[0];
     aiTracking?: Record<string, unknown> | null;
-    aiPrompts?: { active?: boolean }[] | null;
+    aiPrompts?: readonly AiPrompt[] | null;
     areaShops?: Parameters<typeof normalizeArea>[0];
     competitorPulls?: Partial<CompetitorPullSchedule> | null;
     competitorDomains?: readonly string[] | null;
@@ -89,7 +89,7 @@ export function switchCosts({ project: p, keywords, gbpExtras }: SwitchInputs): 
   }
 
   const tracking = { ...AI_DEFAULT, ...(p.aiTracking ?? {}) } as typeof AI_DEFAULT;
-  const prompts = (p.aiPrompts ?? []).filter((x) => x?.active !== false) as Parameters<typeof aiCost>[1];
+  const prompts = (p.aiPrompts ?? []).filter((x) => x?.active !== false);
   const ai = aiCost(tracking, prompts);
   const aiUsd = monthlySpend(tracking, ai);
   if (aiUsd > 0) {
@@ -114,5 +114,5 @@ export function switchCosts({ project: p, keywords, gbpExtras }: SwitchInputs): 
   }
 
   const totalUsd = dollars(lines.reduce((n, l) => n + l.usd, 0));
-  return { lines: lines.map((l) => ({ ...l, usd: dollars(l.usd) })), totalUsd, totalShown: cents(totalUsd) };
+  return { lines: lines.map((l) => ({ ...l, usd: dollars(l.usd) })), totalUsd, totalShown: cents(lines.reduce((n, l) => n + cents(l.usd), 0)) };
 }
