@@ -44,8 +44,9 @@ export interface ApiFetchResult {
   message?: string;
 }
 
-async function call(target: string, source: ApiSource, perDomain: boolean, limit: number, confirm: boolean): Promise<ApiFetchResult & { dryRun?: boolean }> {
-  const qs = new URLSearchParams({ target, source, limit: String(limit), ...(perDomain ? { perDomain: "1" } : {}), ...(confirm ? { confirm: "1" } : {}) });
+async function call(target: string, source: ApiSource, perDomain: boolean, limit: number, confirm: boolean, projectId?: string): Promise<ApiFetchResult & { dryRun?: boolean }> {
+  // The client goes with the pull so its cost is that client's (Costs, per-client API usage), never the agency's shared costs.
+  const qs = new URLSearchParams({ target, source, limit: String(limit), ...(perDomain ? { perDomain: "1" } : {}), ...(confirm ? { confirm: "1" } : {}), ...(projectId ? { client: projectId } : {}) });
   const res = await fetch(`/api/market/backlinks/fetch?${qs}`, { method: "POST" });
   const body = (await res.json().catch(() => null)) as (ApiFetchResult & { dryRun?: boolean }) | null;
   if (!body) throw new Error(`Fetch: HTTP ${res.status}`);
@@ -110,7 +111,7 @@ export async function importOwnFromApi(
   perDomain: boolean,
   limit: number,
 ): Promise<{ fetched: ApiFetchResult; summary: BacklinkImportSummary | null }> {
-  const fetched = await call(target, source, perDomain, limit, true);
+  const fetched = await call(target, source, perDomain, limit, true, projectId);
   if (!fetched.rows.length) return { fetched, summary: null };
   const map = TOOL_REPORT[source];
   const granularity = fetched.report === "refdomains" ? "domain" : "link";

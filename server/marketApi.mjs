@@ -605,7 +605,8 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, now 
           return sendJson(res, 200, { ok: true, job: jobView(job), ...(job.result ? { result: job.result } : {}) }), true;
         }
         if (req.method === "POST" && p === "/api/market/backlinks/fetch") {
-          const o = { target: q("target"), source: q("source"), perDomain: q("perDomain") === "1", limit: Number(q("limit")) || 1000 };
+          // `client`: whose links these are, so the DataForSEO dollars and the Ahrefs / Semrush units land on that client, not the agency (2026-10-23).
+          const o = { target: q("target"), source: q("source"), perDomain: q("perDomain") === "1", limit: Number(q("limit")) || 1000, project: q("client") || undefined };
           // Mangools runs in the background (one request every 11 seconds) and is a competitor pull: the client's own links come from a LinkMiner export.
           if (o.source === "mangools") return sendJson(res, 400, { ok: false, code: "mangools-competitors-only", message: "Mangools pulls are for competitors (Backlinks → Compare). For this client's own links, import a LinkMiner export." }), true;
           if (q("confirm") !== "1") return sendJson(res, 200, { ok: true, dryRun: true, estimate: estimatePull(o), sources: pullSources(pullDeps.env) }), true;
