@@ -102,6 +102,7 @@ export function ProfilePanel({ project }: { project: Project }) {
           />
         )}
       </Card>
+      <GridSizing project={live} />
       {editing && profiles && (
         <Editor
           profiles={profiles}
@@ -118,10 +119,39 @@ export function ProfilePanel({ project }: { project: Project }) {
   );
 }
 
+/**
+ * Map grid size by service (grid_size_plan, Kalraj's rule): the size each Core service settled on, and why. Claude scans each step with its price shown first
+ * and records the result on the client; this only reads it.
+ */
+function GridSizing({ project }: { project: Project }) {
+  const services = Object.values(project.onboarding?.gridSizing?.services ?? {});
+  if (!services.length) return null;
+  const pct = project.onboarding?.gridSizing?.strongPct ?? 80;
+  return (
+    <Section title="Map grid size by service" description={`Each Core service's top keywords are scanned at 7×7 and stepped up while the client is in the Maps top 3 on ${pct}% of the points or more. Every step's price is shown first.`}>
+      <ul className="divide-y rounded-lg border">
+        {services.map((s) => (
+          <li key={s.service} className="grid min-w-0 gap-x-4 gap-y-1 px-3 py-2.5 sm:grid-cols-[minmax(0,1fr)_auto]">
+            <div className="min-w-0">
+              <div className="text-sm font-medium">{s.service}</div>
+              <div className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{s.reason}</div>
+              {s.appliedTo?.length ? <div className="mt-0.5 text-xs text-muted-foreground">Used for {s.appliedTo.length} scheduled keyword{s.appliedTo.length === 1 ? "" : "s"}.</div> : null}
+            </div>
+            <div className="flex items-start sm:justify-end">
+              {s.settled ? <Chip variant="good">{s.settled.size}×{s.settled.size}{s.settled.spacingMiles ? `, ${s.settled.spacingMiles} mi` : ""}, zoom {s.settled.zoom}</Chip> : <Chip variant={s.state === "waiting" ? "info" : "warning"}>{s.state === "waiting" ? "Scanning" : "Needs a scan"}</Chip>}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </Section>
+  );
+}
+
 /** The preview: what the profile would set on this client, switch by switch, and the whole monthly cost. */
 function Preview({ project, profile, onClose, onApplied }: { project: Project; profile: OnboardingProfile; onClose: () => void; onApplied: (text: string) => void }) {
   const rows = useLiveQuery(() => db.trackedKeyword.where("projectId").equals(project.id).toArray(), [project.id]);
   const pages = useLiveQuery(() => db.sitePage.where("projectId").equals(project.id).filter((p) => p.kind === "location").toArray(), [project.id]);
+  const services = useLiveQuery(() => db.servicePage.where("projectId").equals(project.id).toArray(), [project.id]);
   const [gbp, setGbp] = React.useState<{ value: GbpPreview | null; ready: boolean }>({ value: null, ready: false });
   const [measured, setMeasured] = React.useState<{ value: Record<string, number> | undefined; ready: boolean }>({ value: undefined, ready: false });
   const [busy, setBusy] = React.useState(false);
@@ -154,17 +184,18 @@ function Preview({ project, profile, onClose, onApplied }: { project: Project; p
   }, [project.id]);
 
   const plan: ProfilePlan | null = React.useMemo(() => {
-    if (!rows || !pages || !gbp.ready || !measured.ready) return null;
+    if (!rows || !pages || !services || !gbp.ready || !measured.ready) return null;
     return planProfile({
       profile,
       project,
-      keywords: rows.map((k) => ({ id: k.id, query: k.query, status: k.status, stoppedAt: k.stoppedAt, location: k.location, device: k.device, schedule: k.schedule, depth: k.depth, pageUrl: k.pageUrl, tags: k.tags })),
+      keywords: rows.map((k) => ({ id: k.id, query: k.query, status: k.status, stoppedAt: k.stoppedAt, location: k.location, device: k.device, schedule: k.schedule, depth: k.depth, pageUrl: k.pageUrl, tags: k.tags, tier: k.tier, priority: k.priority })),
+      services: services.map((s) => ({ name: s.name, core: !!s.core, url: s.url, mainKeyword: s.mainKeyword })),
       locationPageKeys: new Set(pages.map((x) => pageKey(x.url))),
       gbp: gbp.value,
       measured: measured.value,
       now: Date.now(),
     });
-  }, [rows, pages, gbp, measured, profile, project]);
+  }, [rows, pages, services, gbp, measured, profile, project]);
 
   async function apply() {
     if (!plan) return;
@@ -215,8 +246,8 @@ function Preview({ project, profile, onClose, onApplied }: { project: Project; p
               {(l.skipped || l.note) && <div className="mt-0.5 text-xs text-muted-foreground [overflow-wrap:anywhere]">{l.skipped ?? l.note}</div>}
             </div>
             <div className="text-sm tabular-nums sm:text-right">
-              {fmtMoney(l.afterUsd, { cents: true })}
-              <span className="block text-xs text-muted-foreground">{l.beforeUsd !== l.afterUsd ? `was ${fmtMoney(l.beforeUsd, { cents: true })}` : "a month"}</span>
+              {l.oneTimeUsd != null && l.afterUsd === 0 ? fmtMoney(l.oneTimeUsd, { cents: true }) : fmtMoney(l.afterUsd, { cents: true })}
+              <span className="block text-xs text-muted-foreground">{l.oneTimeUsd != null ? "one time" : l.beforeUsd !== l.afterUsd ? `was ${fmtMoney(l.beforeUsd, { cents: true })}` : "a month"}</span>
             </div>
           </li>
         ))}
@@ -230,7 +261,8 @@ function Preview({ project, profile, onClose, onApplied }: { project: Project; p
         </div>
       </div>
       <p className="text-xs text-muted-foreground">
-        Once the {plan.whenFilled.filedKeywords} filed keyword(s) are tracked and 16 AI prompts are saved it comes to about <strong className="text-foreground">{fmtMoney(plan.whenFilled.totalUsd, { cents: true })} a month</strong>. Tracking them is a separate step.
+        Once the {plan.whenFilled.filedKeywords} filed keyword(s) are tracked and 16 AI prompts are saved it comes to about <strong className="text-foreground">{fmtMoney(plan.whenFilled.totalUsd, { cents: true })} a month</strong>
+        {plan.whenFilled.oneTimeUsd > 0 ? <> and <strong className="text-foreground">{fmtMoney(plan.whenFilled.oneTimeUsd, { cents: true })} one time</strong> (keyword volumes read once, and the first map grid scans)</> : null}. Tracking them is a separate step.
       </p>
       <ul className="list-disc space-y-0.5 pl-5 text-xs text-muted-foreground">
         {plan.notDone.map((t) => (
@@ -351,6 +383,24 @@ function Editor({ profiles, initial, onClose, onSaved }: { profiles: OnboardingP
               ))}
             </Select>
           </Field>
+          <Field label="Strong on the map grid means" help="In the Maps top 3 on at least this share of the points (the average of the service's top keywords).">
+            <Select value={String(p.gridSizing.strongPct)} disabled={!p.gridSizing.on} onChange={(e) => set((c) => ({ ...c, gridSizing: { ...c.gridSizing, strongPct: Number(e.target.value) } }))}>
+              {[60, 70, 75, 80, 85, 90, 95].map((n) => (
+                <option key={n} value={n}>
+                  {n}% of points
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="Keywords scanned per Core service">
+            <Select value={String(p.gridSizing.probes)} disabled={!p.gridSizing.on} onChange={(e) => set((c) => ({ ...c, gridSizing: { ...c.gridSizing, probes: Number(e.target.value) } }))}>
+              {[1, 2, 3, 4, 5].map((n) => (
+                <option key={n} value={n}>
+                  Top {n}
+                </option>
+              ))}
+            </Select>
+          </Field>
           <Field label="Business Profile: most businesses read">
             <Select value={String(p.gbp.cap)} disabled={!p.gbp.on} onChange={(e) => set((c) => ({ ...c, gbp: { ...c.gbp, cap: Number(e.target.value) } }))}>
               {[3, 6, 10, 15, 20, 25].map((n) => (
@@ -362,13 +412,14 @@ function Editor({ profiles, initial, onClose, onSaved }: { profiles: OnboardingP
           </Field>
         </div>
         <div className="grid gap-2 sm:grid-cols-2">
+          <CheckRow checked={p.gridSizing.on} onChange={(v) => set((c) => ({ ...c, gridSizing: { ...c.gridSizing, on: v } }))} label="Size the map grid from results (7×7, then up while strong)" />
           <CheckRow checked={p.maps.on} onChange={(v) => set((c) => ({ ...c, maps: { ...c.maps, on: v } }))} label="Google Maps checks, on the same schedule" />
           <CheckRow checked={p.gbp.on} onChange={(v) => set((c) => ({ ...c, gbp: { ...c.gbp, on: v } }))} label="Business Profile reading (chosen map competitors only)" />
           <CheckRow checked={p.gbp.reviews} disabled={!p.gbp.on} onChange={(v) => set((c) => ({ ...c, gbp: { ...c.gbp, reviews: v } }))} label="Business Profile reviews (weekly)" />
           <CheckRow checked={p.gbp.posts} disabled={!p.gbp.on} onChange={(v) => set((c) => ({ ...c, gbp: { ...c.gbp, posts: v } }))} label="Business Profile posts (weekly)" />
           <CheckRow checked={p.ai.on} onChange={(v) => set((c) => ({ ...c, ai: { ...c.ai, on: v } }))} label="AI visibility, Core platforms, weekly" />
           <CheckRow checked={p.ai.keywords} onChange={(v) => set((c) => ({ ...c, ai: { ...c.ai, keywords: v } }))} label="Ask each tracked keyword of the AIs" />
-          <CheckRow checked={p.volumes.on} onChange={(v) => set((c) => ({ ...c, volumes: { on: v } }))} label="Keyword volumes (monthly)" />
+          <CheckRow checked={p.volumes.on} onChange={(v) => set((c) => ({ ...c, volumes: { ...c.volumes, on: v } }))} label="Keyword volumes, read once (no monthly refresh)" />
         </div>
         <p className="text-xs text-muted-foreground">A profile never backfills reviews, never connects Search Console or Google Analytics, never picks the grid's keywords and never writes the AI prompts.</p>
         {error && <Note tone="bad">That didn't work. {error}</Note>}

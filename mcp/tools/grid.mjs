@@ -275,9 +275,10 @@ export function registerGridTools(server) {
       const unknown = next.map((x) => rosterKey(x.keyword)).filter((k) => !roster.includes(k) && !before.some((b) => rosterKey(b.keyword) === k));
       if (unknown.length) throw new Error(`Not active tracked keywords for ${p.name}: ${unknown.join(", ")}.`);
       const per = scanCost(cfg, 1).perKeywordUsd;
-      const month = gridMonthlyCost(cfg, next).usd;
+      const own = p.mapGrid?.keywordGrid;
+      const month = gridMonthlyCost(cfg, next, own).usd;
       // Anything that raises what the scheduled scans cost needs confirm: a keyword that is new, more often, or a bigger grid for the keywords already on.
-      const oldMonth = gridMonthlyCost(savedGrid(p.mapGrid), before).usd;
+      const oldMonth = gridMonthlyCost(savedGrid(p.mapGrid), before, own).usd;
       const added = next.filter((x) => !before.some((b) => rosterKey(b.keyword) === rosterKey(x.keyword)));
       const spendsMore = month > oldMonth + 1e-9 || added.length > 0;
       const listOut = next.map((x) => ({ keyword: x.keyword, cadence: x.cadence, howOften: GRID_CADENCE_LABEL[x.cadence].toLowerCase() }));
@@ -288,7 +289,7 @@ export function registerGridTools(server) {
       const out = await writeTables(["project"], (t) => {
         const cur = (t.project || []).find((x) => x.id === p.id);
         if (!cur) throw new Error(`${p.name} was not found.`);
-        return { ops: [{ op: "put", table: "project", row: { ...cur, mapGrid: withGridSchedule(cfg, next), updatedAt: clock().now } }] };
+        return { ops: [{ op: "put", table: "project", row: { ...cur, mapGrid: withGridSchedule({ ...cfg, ...(cur.mapGrid?.keywordGrid ? { keywordGrid: cur.mapGrid.keywordGrid } : {}) }, next), updatedAt: clock().now } }] };
       });
       return json({ project: projectRef(p), ...writeReport(next.length ? `Map grid scans on a schedule for ${next.length} keyword(s) (about $${month} over 30 days).` : "No scheduled map grid scans.", out), grid: cfg, schedule: listOut, weekly: weeklyOut });
     }),

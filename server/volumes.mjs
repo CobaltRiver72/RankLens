@@ -13,7 +13,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { rosterKey } from "../src/lib/rank/types.ts";
-import { EVERY_DAYS, KEYWORDS_PER_TASK, askable, chainFor, groupByPlace, indexLocations, monthlyVolumesCost, normalizeVolumes, volumesCost } from "../src/lib/volumes/volumes.ts";
+import { EVERY_DAYS, KEYWORDS_PER_TASK, askable, chainFor, groupByPlace, indexLocations, keywordsNotRead, monthlyVolumesCost, normalizeVolumes, volumesCost } from "../src/lib/volumes/volumes.ts";
 import { runScope } from "./dfsClient.mjs";
 
 const DAY = 86_400_000;
@@ -66,12 +66,14 @@ export function createVolumeTracker({ store, spend, provider, now = Date.now }) 
   /** What a refresh would be and cost: nothing is posted. */
   async function plan(project, tracked) {
     const cfg = normalizeVolumes(project.keywordVolumes);
-    const mine = tracked.filter((k) => k.projectId === project.id && k.status === "active");
+    let mine = tracked.filter((k) => k.projectId === project.id && k.status === "active");
+    // A switch that reads ONCE asks only the keywords with no stored number yet, and never refreshes them: nothing is due once every keyword has been read.
+    if (cfg.once) mine = keywordsNotRead(mine, store.volumesOf(project.id), rosterKey);
     const g = groupByPlace(mine);
     const cost = monthlyVolumesCost(mine);
     // The last real pull: an answered task, or a number that came from one. Rows written for keywords too long to ask (volume null, fetchedAt now) are not a pull.
     const last = Math.max(0, ...store.volumeTasks(project.id, 60).filter((t) => t.status === "done").map((t) => t.collectedAt ?? 0), ...store.volumesOf(project.id).filter((v) => v.volume != null).map((v) => v.fetchedAt)) || null;
-    return { cfg, places: g.groups, noPlace: g.noPlace, cost, lastAt: last, pending: store.pendingVolumeTasks(project.id).length, due: last == null || now() - last >= EVERY_DAYS * DAY - HOUR };
+    return { cfg, once: !!cfg.once, places: g.groups, noPlace: g.noPlace, cost, lastAt: last, pending: store.pendingVolumeTasks(project.id).length, due: cfg.once ? g.groups.length > 0 : last == null || now() - last >= EVERY_DAYS * DAY - HOUR };
   }
 
   /** Post one task per place (each reserved first). `keywordsOnly` limits it to some keywords (a fallback for the ones a city had no number for). */

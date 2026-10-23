@@ -222,7 +222,7 @@ export function TrackingSetup({ projectId, onChanged }: { projectId: string; onC
   const cfg = savedGrid(project.mapGrid);
   const perScan = scanCost(cfg, 1).perKeywordUsd;
   const gridList = Object.entries(d.grid).map(([k, cadence]) => ({ keyword: labelOf(k), cadence }));
-  const gridCost = gridMonthlyCost(cfg, gridList);
+  const gridCost = gridMonthlyCost(cfg, gridList, project?.mapGrid?.keywordGrid);
   // What each switch would cost if it were included (the row shows it either way).
   const mapsIf = mapsMonthlyCost({ ...after, mapsSchedule: { ...normalizeMapsSchedule(after.mapsSchedule), on: true } }, keywords);
   const finderIf = finderMonthlyCost({ ...after, finderSchedule: { ...normalizeFinderSchedule(after.finderSchedule), on: true } }, keywords);

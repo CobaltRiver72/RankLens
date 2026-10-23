@@ -100,6 +100,8 @@ export interface Onboarding {
   overrideLog?: OverrideEvent[];
   /** The onboarding profile last applied to this client (apply_onboarding_profile, or Setup → Apply profile). */
   profile?: ProfileUse | null;
+  /** Map grid size from results, per Core service (grid_size_plan): the size each settled on and why. Keyed by the service's name. */
+  gridSizing?: { strongPct?: number; updatedAt?: number; services?: Record<string, import("../grid/sizePlan.ts").ServiceSizingRecord> } | null;
   updatedAt?: number;
 }
 
@@ -116,6 +118,7 @@ export function normalizeOnboarding(o: Partial<Onboarding> | null | undefined): 
     override: ov && typeof ov === "object" && typeof ov.reason === "string" && ov.reason.trim() ? { by: String(ov.by ?? ""), at: Number(ov.at) || 0, reason: ov.reason, missingAtUnlock: Array.isArray(ov.missingAtUnlock) ? ov.missingAtUnlock.map(String) : [] } : null,
     overrideLog: Array.isArray(o?.overrideLog) ? o.overrideLog : [],
     ...(o?.profile && typeof o.profile === "object" && typeof o.profile.id === "string" ? { profile: { id: o.profile.id, name: String(o.profile.name ?? o.profile.id), by: String(o.profile.by ?? ""), at: Number(o.profile.at) || 0, ...(typeof o.profile.monthlyUsd === "number" ? { monthlyUsd: o.profile.monthlyUsd } : {}) } } : {}),
+    ...(o?.gridSizing && typeof o.gridSizing === "object" && o.gridSizing.services && typeof o.gridSizing.services === "object" ? { gridSizing: o.gridSizing } : {}),
     ...(typeof o?.updatedAt === "number" ? { updatedAt: o.updatedAt } : {}),
   };
 }
@@ -178,5 +181,6 @@ export function describeState(o: Partial<Onboarding> | null | undefined) {
     gates: GATES.map((g) => ({ n: g.n, label: g.label, phase: g.phase, decided: !!s.gates?.[String(g.n)], ...(s.gates?.[String(g.n)] ? { decision: s.gates[String(g.n)].decision, by: s.gates[String(g.n)].by, at: s.gates[String(g.n)].at, ...(s.gates[String(g.n)].note ? { note: s.gates[String(g.n)].note } : {}), ...(s.gates[String(g.n)].costUsd != null ? { costUsd: s.gates[String(g.n)].costUsd } : {}) } : {}) })),
     override: s.override ?? null,
     profile: s.profile ?? null,
+    gridSizing: s.gridSizing ?? null,
   };
 }

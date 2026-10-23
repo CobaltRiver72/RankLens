@@ -30,7 +30,7 @@ export function VolumesControl({ project, data, onChanged, compact = false }: { 
     setBusy(true);
     setError("");
     try {
-      await db.project.update(project.id, { keywordVolumes: next ? { on: true, since: Date.now() } : { on: false }, updatedAt: Date.now() });
+      await db.project.update(project.id, { keywordVolumes: next ? { on: true, since: Date.now(), ...(project.keywordVolumes?.once ? { once: true } : {}) } : { ...project.keywordVolumes, on: false }, updatedAt: Date.now() });
       onChanged();
     } catch (e) {
       setError(failed(e));
@@ -105,13 +105,13 @@ export function VolumesControl({ project, data, onChanged, compact = false }: { 
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <TrendingUp className="h-5 w-5" aria-hidden />
         <span className="text-sm font-semibold">Keyword volumes</span>
-        <Chip variant={on ? "good" : "neutral"}>{on ? "On" : "Off"}</Chip>
+        <Chip variant={on ? "good" : "neutral"}>{on ? (project.keywordVolumes?.once ? "On, read once" : "On") : "Off"}</Chip>
         <span className="text-xs text-muted-foreground">Searches a month in each keyword's own city, and what ranking #1 is worth (an estimate). Paid; off until you switch it on.</span>
       </div>
       <p className="text-xs text-muted-foreground">
         {cost ? (
           <>
-            {cost.keywords} keyword{cost.keywords === 1 ? "" : "s"} in {cost.places} place{cost.places === 1 ? "" : "s"}: {cost.tasks} lookup{cost.tasks === 1 ? "" : "s"} a month, <strong className="text-foreground">{fmtMoney(cost.usd)} a month</strong> ({fmtMoney(volumesCost(1))} a lookup; up to {fmtMoney(cost.worstUsd)} if a small city has no number and falls back to its county and state).
+            {cost.keywords} keyword{cost.keywords === 1 ? "" : "s"} in {cost.places} place{cost.places === 1 ? "" : "s"}: {cost.tasks} lookup{cost.tasks === 1 ? "" : "s"} {data?.once ? "once" : "a month"}, <strong className="text-foreground">{fmtMoney(cost.usd)} {data?.once ? "one time, no monthly refresh" : "a month"}</strong> ({fmtMoney(volumesCost(1))} a lookup; up to {fmtMoney(cost.worstUsd)} if a small city has no number and falls back to its county and state).
           </>
         ) : (
           "Working out the cost…"

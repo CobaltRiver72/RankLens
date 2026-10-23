@@ -80,6 +80,18 @@ async function main() {
   assert.equal((await vaultProject()).keywordVolumes.on, false);
   log("  ok: set_keyword_volumes — off by default, the cost first, confirm to switch on, none to switch off; a refresh needs the switch and confirm");
 
+  // Read ONCE: one-time cost, no monthly refresh; the flag is kept.
+  const askOnce = await call("set_keyword_volumes", { on: true, once: true });
+  assert.equal(askOnce.wrote, false);
+  assert.equal(askOnce.once, true);
+  assert.match(askOnce.summary, /ONCE, \$0\.12 one time.*no monthly refresh/);
+  const onceOn = await call("set_keyword_volumes", { on: true, once: true, confirm: true });
+  assert.equal(onceOn.wrote, true);
+  assert.deepEqual([(await vaultProject()).keywordVolumes.on, (await vaultProject()).keywordVolumes.once], [true, true]);
+  assert.equal((await srv.app("GET", `/api/market/volumes?client=${P.id}`)).body.once, true, "the volumes route says it reads once");
+  await call("set_keyword_volumes", { on: false });
+  log("  ok: set_keyword_volumes once — a one-time cost said as one, the flag kept, the route reports it");
+
   const T = (await srv.app("POST", "/api/settings/integration-tokens", { name: "LinkMap", scopes: ["read"] })).body.token;
   const v1 = await srv.v1(T, "GET", `/api/v1/clients/${P.id}/volumes`);
   assert.equal(v1.status, 200, JSON.stringify(v1.body));

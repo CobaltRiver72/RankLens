@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 307 tools: 288 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 308 tools: 289 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -637,6 +637,7 @@ The per-client "Keyword volumes" switch (OFF for every client until the user tur
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `on` | boolean | yes |  |
+| `once` | boolean |  | true: read ONCE (each keyword is asked a single time, never refreshed monthly): a one-time cost, not a monthly one. This is how an onboarding profile switches it on. Google Ads gives one number for computer and phone together (no device split). Default false: monthly. |
 | `confirm` | boolean |  | Must be true to switch on. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
@@ -1184,7 +1185,7 @@ Phase 6 of the onboarding in one tool: a live Google check of a list of FILED ke
 
 ### `apply_onboarding_profile`
 
-Write (always call WITHOUT confirm first, say the total to Kalraj, apply only on his yes). Sets, in one go, the switches of a saved onboarding profile: Google checks (cadence, depth, computer and phone), Google Maps checks (the same schedule), the city keywords' own cadence (every 2 weeks; a keyword that already has its own cadence keeps it), the map grid's size, spacing and zoom, Business Profile reading (reviews and posts weekly; ONLY the client and the map competitors chosen for main keywords, up to the profile's cap, no nearby fill-ins, NO backfill), AI visibility Core weekly and AI per keyword, and keyword volumes when the profile has them on. The dry run lists every switch (now → set to, with what each costs a month) and the whole monthly cost, which is the sum of what the screens show for those switches; `whenFilled` adds what it comes to once the filed keywords are tracked and the 16 prompts are saved. It NEVER connects Search Console or Google Analytics (only Kalraj does, in Imports), never starts a backfill or a one-off paid read, never switches a filed keyword on, never chooses the grid's keywords (his gate 8) and never writes AI prompts (build_ai_prompts drafts them; set_ai_prompts saves them). `profile`: "standard" (default) or "light" (for small clients); the profiles are Kalraj's and are edited in the app (Client → Setup). A switch that cannot be set yet (Business Profile reading needs stored Google Maps checks) is left as it is and said so. The use is recorded on the client (onboarding_status shows which profile, when, by whom).
+Write (always call WITHOUT confirm first, say the total to Kalraj, apply only on his yes). Sets, in one go, the switches of a saved onboarding profile: Google checks (cadence, depth, computer and phone), Google Maps checks (the same schedule), the city keywords' own cadence (every 2 weeks; a keyword that already has its own cadence keeps it), the map grid's starting size, spacing and zoom (sizing it from results is grid_size_plan), Business Profile reading (reviews and posts weekly; ONLY the client and the map competitors chosen for main keywords, up to the profile's cap, no nearby fill-ins, NO backfill), AI visibility Core weekly and AI per keyword, and keyword volumes (read ONCE, no monthly refresh: a one-time cost shown apart from the monthly total). The dry run lists every switch (now → set to, with what each costs a month) and the whole monthly cost, which is the sum of what the screens show for those switches; `whenFilled` adds what it comes to once the filed keywords are tracked and the 16 prompts are saved. It NEVER connects Search Console or Google Analytics (only Kalraj does, in Imports), never starts a backfill or a one-off paid read, never switches a filed keyword on, never chooses the grid's keywords (his gate 8) and never writes AI prompts (build_ai_prompts drafts them; set_ai_prompts saves them). `profile`: "standard" (default) or "light" (for small clients); the profiles are Kalraj's and are edited in the app (Client → Setup). A switch that cannot be set yet (Business Profile reading needs stored Google Maps checks) is left as it is and said so. The use is recorded on the client (onboarding_status shows which profile, when, by whom).
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1192,6 +1193,20 @@ Write (always call WITHOUT confirm first, say the total to Kalraj, apply only on
 | `profile` | string |  | The profile: "standard" (default) or "light". By id or name. |
 | `confirm` | boolean |  | true: apply every switch. Omit: only the dry run (the list and the total). |
 | `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `grid_size_plan`
+
+Read-only and free by default: for each Core service (or the one named) it says where the sizing stands and what to do next. The rule (Kalraj's): scan the service's top 3 keywords at 7×7 (its main keyword, then money keywords, city keywords left out); STRONG = the client is in the Maps top 3 on at least `strongPct` percent of the grid's points (default 80, a setting of the onboarding profile; the average of the probe keywords); strong → the next step, one at a time (9×9, then miles further apart, then zoomed out one step), each priced first; not strong → stop. The service settles on the first step where it is NOT strong (a service weak at 7×7 stays 7×7: the work is to capture more of that grid), or on the widest step when strong all the way; that size is then used for ALL its keywords on the grid schedule. A scan already stored for a step is reused, never bought twice. With `confirm: true` it STARTS the next step's scans for the services that need them (PAID: each service's price is in the dry run, say the total to Kalraj first; needs the shop's pin confirmed; the scans take a few minutes: call again to read them and go on). With `apply: true` it writes the settled sizes to those services' scheduled keywords (free; no scan) and records every service's result and size on the client (project.onboarding.gridSizing: the size and why), which the Setup tab shows. The grid's KEYWORDS and their cadence stay Kalraj's gate 8: this never schedules a keyword.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `service` | string |  | Only this service (by name). Default: every Core service. |
+| `keywords` | string[] |  | With `service`: the keywords to scan instead of its top 3. |
+| `strongPct` | number |  | Strong = at least this percent of points in the top 3. Default: the onboarding profile's (80). |
+| `confirm` | boolean |  | true: start the next step's scans (they spend; price shown in the dry run). Omit: only the plan. |
+| `apply` | boolean |  | true: write the settled sizes to the services' scheduled keywords and record the results on the client. Free. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `gsc_sync_now`
@@ -3132,7 +3147,7 @@ Read-only. The client's record: name, domain, notes, industry, project start dat
 
 ### `onboarding_status`
 
-Read-only, free. READ THIS FIRST when onboarding or continuing a client. Returns whether tracking is ready (all required items done) and the 14 items, each done | missing | waiting_first_data | not_needed with one plain line and what it costs a month as set: Search Console, start date and baseline, shop pin, services and Core, Google rankings, Google Maps, city keywords (not_needed when the site has no location pages), competitors, map grid, Business Profile, AI visibility, AI per keyword, demand (volumes), Google Analytics (recommended, not required). Measured from stored data, never ticked by hand: 'switched on' is not enough, a first stored result is required. `missing` is what to do next. `locked` is true while tracking is not ready and Kalraj has not unlocked the client: then Monthly PR, the Link Plan, placement kits and website, Business Profile and link work in the Work Plan are refused (create_pr_release, approve_pr_release, create_link_plan_item, create_placement_kit, create_work_item and bulk_create_work_items for those kinds, apply_playbook, apply_linkmap_decision). Setup, research, reports, imports and urgent fixes stay open. Also returns the pipeline `phase` (0 to 12) with each phase's status, the ten `gates` (Kalraj's decisions: who, when, what), the onboarding `profile` last applied (which, by whom, when; null when none) and the override if Kalraj unlocked the client.
+Read-only, free. READ THIS FIRST when onboarding or continuing a client. Returns whether tracking is ready (all required items done) and the 14 items, each done | missing | waiting_first_data | not_needed with one plain line and what it costs a month as set: Search Console, start date and baseline, shop pin, services and Core, Google rankings, Google Maps, city keywords (not_needed when the site has no location pages), competitors, map grid, Business Profile, AI visibility, AI per keyword, demand (volumes), Google Analytics (recommended, not required). Measured from stored data, never ticked by hand: 'switched on' is not enough, a first stored result is required. `missing` is what to do next. `locked` is true while tracking is not ready and Kalraj has not unlocked the client: then Monthly PR, the Link Plan, placement kits and website, Business Profile and link work in the Work Plan are refused (create_pr_release, approve_pr_release, create_link_plan_item, create_placement_kit, create_work_item and bulk_create_work_items for those kinds, apply_playbook, apply_linkmap_decision). Setup, research, reports, imports and urgent fixes stay open. Also returns the pipeline `phase` (0 to 12) with each phase's status, the ten `gates` (Kalraj's decisions: who, when, what), the onboarding `profile` last applied (which, by whom, when; null when none), the map grid `gridSizing` per service (the size it settled on and why) and the override if Kalraj unlocked the client.
 
 | Field | Type | Required | Description |
 |---|---|---|---|

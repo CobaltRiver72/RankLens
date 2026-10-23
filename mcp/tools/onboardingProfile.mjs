@@ -49,7 +49,7 @@ export function registerOnboardingProfileTools(server) {
     {
       title: "Apply Kalraj's onboarding profile to a client (one dry run, one total, one confirm)",
       description:
-        "Write (always call WITHOUT confirm first, say the total to Kalraj, apply only on his yes). Sets, in one go, the switches of a saved onboarding profile: Google checks (cadence, depth, computer and phone), Google Maps checks (the same schedule), the city keywords' own cadence (every 2 weeks; a keyword that already has its own cadence keeps it), the map grid's size, spacing and zoom, Business Profile reading (reviews and posts weekly; ONLY the client and the map competitors chosen for main keywords, up to the profile's cap, no nearby fill-ins, NO backfill), AI visibility Core weekly and AI per keyword, and keyword volumes when the profile has them on. The dry run lists every switch (now → set to, with what each costs a month) and the whole monthly cost, which is the sum of what the screens show for those switches; `whenFilled` adds what it comes to once the filed keywords are tracked and the 16 prompts are saved. It NEVER connects Search Console or Google Analytics (only Kalraj does, in Imports), never starts a backfill or a one-off paid read, never switches a filed keyword on, never chooses the grid's keywords (his gate 8) and never writes AI prompts (build_ai_prompts drafts them; set_ai_prompts saves them). `profile`: \"standard\" (default) or \"light\" (for small clients); the profiles are Kalraj's and are edited in the app (Client → Setup). A switch that cannot be set yet (Business Profile reading needs stored Google Maps checks) is left as it is and said so. The use is recorded on the client (onboarding_status shows which profile, when, by whom).",
+        "Write (always call WITHOUT confirm first, say the total to Kalraj, apply only on his yes). Sets, in one go, the switches of a saved onboarding profile: Google checks (cadence, depth, computer and phone), Google Maps checks (the same schedule), the city keywords' own cadence (every 2 weeks; a keyword that already has its own cadence keeps it), the map grid's starting size, spacing and zoom (sizing it from results is grid_size_plan), Business Profile reading (reviews and posts weekly; ONLY the client and the map competitors chosen for main keywords, up to the profile's cap, no nearby fill-ins, NO backfill), AI visibility Core weekly and AI per keyword, and keyword volumes (read ONCE, no monthly refresh: a one-time cost shown apart from the monthly total). The dry run lists every switch (now → set to, with what each costs a month) and the whole monthly cost, which is the sum of what the screens show for those switches; `whenFilled` adds what it comes to once the filed keywords are tracked and the 16 prompts are saved. It NEVER connects Search Console or Google Analytics (only Kalraj does, in Imports), never starts a backfill or a one-off paid read, never switches a filed keyword on, never chooses the grid's keywords (his gate 8) and never writes AI prompts (build_ai_prompts drafts them; set_ai_prompts saves them). `profile`: \"standard\" (default) or \"light\" (for small clients); the profiles are Kalraj's and are edited in the app (Client → Setup). A switch that cannot be set yet (Business Profile reading needs stored Google Maps checks) is left as it is and said so. The use is recorded on the client (onboarding_status shows which profile, when, by whom).",
       inputSchema: {
         project: PROJECT,
         profile: z.string().optional().describe('The profile: "standard" (default) or "light". By id or name.'),
@@ -63,7 +63,7 @@ export function registerOnboardingProfileTools(server) {
       const { profiles, saved } = await loadProfiles();
       const prof = pickProfile(profiles, want);
       if (!prof) throw new Error(`No profile called "${want}": the profiles are ${profiles.map((x) => `"${x.id}" (${x.name})`).join(" and ")}.`);
-      const { tables } = await readTables(["project", "trackedKeyword", "sitePage"]);
+      const { tables } = await readTables(["project", "trackedKeyword", "sitePage", "servicePage"]);
       const p = (tables.project || []).find((x) => x.id === p0.id) ?? p0;
       const rows = (tables.trackedKeyword || []).filter((k) => k.projectId === p.id);
       const locationPageKeys = new Set((tables.sitePage || []).filter((x) => x.projectId === p.id && x.kind === "location").map((x) => pageKey(x.url)));
@@ -84,7 +84,8 @@ export function registerOnboardingProfileTools(server) {
       const plan = planProfile({
         profile: prof,
         project: p,
-        keywords: rows.map((k) => ({ id: k.id, query: k.query, status: k.status, stoppedAt: k.stoppedAt, location: k.location, device: k.device, schedule: k.schedule, depth: k.depth, pageUrl: k.pageUrl, tags: k.tags })),
+        keywords: rows.map((k) => ({ id: k.id, query: k.query, status: k.status, stoppedAt: k.stoppedAt, location: k.location, device: k.device, schedule: k.schedule, depth: k.depth, pageUrl: k.pageUrl, tags: k.tags, tier: k.tier, priority: k.priority })),
+        services: (tables.servicePage || []).filter((s) => s.projectId === p.id).map((s) => ({ name: s.name, core: !!s.core, url: s.url, mainKeyword: s.mainKeyword })),
         locationPageKeys,
         gbp,
         measured,
@@ -94,7 +95,7 @@ export function registerOnboardingProfileTools(server) {
       const view = {
         project: projectRef(p),
         profile: { id: plan.profile.id, name: plan.profile.name, savedByKalraj: saved },
-        switches: plan.lines.map((l) => ({ switch: l.label, now: l.before, setTo: l.after, changes: l.changes, monthlyUsdNow: l.beforeUsd, monthlyUsdAfter: l.afterUsd, ...(l.skipped ? { notSet: l.skipped } : {}), ...(l.note ? { note: l.note } : {}) })),
+        switches: plan.lines.map((l) => ({ switch: l.label, now: l.before, setTo: l.after, changes: l.changes, monthlyUsdNow: l.beforeUsd, monthlyUsdAfter: l.afterUsd, ...(l.oneTimeUsd != null ? { oneTimeUsd: l.oneTimeUsd } : {}), ...(l.skipped ? { notSet: l.skipped } : {}), ...(l.note ? { note: l.note } : {}) })),
         monthlyCost: {
           now: plan.beforeTotalUsd,
           after: plan.totalUsd,
@@ -103,6 +104,7 @@ export function registerOnboardingProfileTools(server) {
           whenFilled: { total: plan.whenFilled.totalUsd, filedKeywords: plan.whenFilled.filedKeywords, promptsAssumed: plan.whenFilled.promptsAssumed, note: "If every filed keyword were tracked and the AI prompts of the pattern (16) were saved. Tracking them is a separate step and costs this much more." },
           note: "Per 30 days, from the helpers the screens use: the sum of the lines in switches is the total. Nothing is read or bought now.",
         },
+        oneTimeCost: { now: plan.oneTimeUsd, whenFilled: plan.whenFilled.oneTimeUsd, note: "Spent ONCE, not a month: the read-once keyword volumes, and the first map grid scans if you size the grid (grid_size_plan shows each step's price and scans only on a confirm). Not in monthlyCost." },
         cityKeywords: { setToOwnCadence: plan.keywordSchedules.length, cadence: prof.city.cadence },
         notDone: plan.notDone,
         ...(plan.notes.length ? { notes: plan.notes } : {}),
