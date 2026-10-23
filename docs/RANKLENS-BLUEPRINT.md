@@ -733,6 +733,7 @@ stored. In long lists the chip is shown only on the exception (a **Retired** chi
   time now" isn't saved: **Scan N keywords now · $X** then **Yes, scan N keywords for $X** starts the scans. Without the confirmed
   shop pin it says so, with **Open Client → Location**. (paid: ~$0.029 a scan at 7 × 7: ~$0.13 a month weekly, $0.06 every 2
   weeks, $0.03 monthly)
+- **Keyword volumes read once** (added 2026-10-23): a client switched on by an onboarding profile reads each tracked keyword a single time (no monthly refresh; a keyword tracked later is asked once, alone). It shows "On, read once" and "$X one time, no monthly refresh", and is not in the monthly cost. Google Ads gives ONE number for computer and phone together: DataForSEO's search volume has no device field. MCP: `set_keyword_volumes` with `once: true`.
 - **Monthly extras**: **Keyword volumes** (Include; $0.06 a city a month; when saved on, **Refresh now…** then **Yes, ask now for
   $X**) and **Report screenshots** (Include, **up to N keywords**; $0.004 a picture every 28 days, "plus $0.004 for each new
   keyword's first picture"; when saved on, **Take this month's set now…** then **Yes, take N for $X**, and the pictures already
@@ -1060,6 +1061,7 @@ Business Profile and Maps". The old **Demand** tab (which cities search for whic
 | Scan now | `grid_scan` | Write (paid, confirm) |
 | Bring in a scan made in another tool (BrightLocal): dry run, then `confirm: true` | `import_grid_scan` | Write (free) |
 | Grid size, spacing, zoom (13 / 12 / 11 / 10), scheduled keywords and a frequency each (`schedule`; old `weekly` list) | `set_grid_schedule` | Write (paid, confirm) |
+| Size the grid from results per Core service (added 2026-10-23): what to scan next with its price; `confirm` starts the next step's scans; `apply` writes each service's size to its scheduled keywords and records it | `grid_size_plan` | Read / Write (paid, confirm) |
 | The four numbers, a scan on a date (imported scans included, with `source`; `source: "ranklens"` for RankLens's own; `widenedPoints` lists points asked again wider) | `grid_results` | Read |
 | Who owns the map, where they beat the client (an imported scan: the tool's competitor table) | `grid_competitors` | Read |
 | Did a change move the map | `change_outcome` | Read |
@@ -2563,11 +2565,15 @@ hold, and what they wrote in their intake form. Every other page reads it.
     **Yes, set…** sets them all in one go. It never connects Search Console or Google Analytics, never starts a backfill, never tracks a
     filed keyword, never chooses the grid's keywords (gate 8) and never writes the AI prompts (gate 10). Business Profile reading is left
     as it is until Google Maps checks are stored. **Edit profiles** (a box): per profile, Google cadence, results per check, devices, city
-    keyword cadence, grid size / miles / zoom, the Business Profile cap, and ticks for Maps, Business Profile reading, reviews, posts, AI
-    visibility, AI per keyword and keyword volumes. Standard = computer and phone, weekly, depth 20, Maps the same, city keywords every 2
-    weeks, grid 9×9 at 2 mi zoom 12, Business Profile reviews and posts (chosen competitors only, cap 15), AI Core weekly and each keyword
-    asked of AI Mode, ChatGPT, Gemini and Copilot, volumes off. Light = computer only, grid 7×7, reviews only for up to 6 businesses, no
-    AI per keyword. The profiles are kept on the server (cost store file, backed up daily); the use is recorded in `project.onboarding.profile`
+    keyword cadence, the grid's starting size / miles / zoom, "Size the map grid from results" with "Strong on the map grid means" (default 80% of points)
+    and "Keywords scanned per Core service" (default top 3), the Business Profile cap, and ticks for Maps, Business Profile reading, reviews, posts, AI
+    visibility, AI per keyword and keyword volumes (read once). Standard = computer and phone, weekly, depth 20, Maps the same, city keywords every 2
+    weeks, grid starting at 7×7 / 2 mi / zoom 12 and sized from results, Business Profile reviews and posts (chosen competitors only, cap 15), AI Core weekly and each keyword
+    asked of AI Mode, ChatGPT, Gemini and Copilot, keyword volumes ON but read once. Light = computer only, reviews only for up to 6 businesses, no
+    AI per keyword (grid and volumes as Standard). The preview shows one-time costs apart from the monthly total (the volumes pull, the first map grid scans).
+  - **Map grid size by service** (added 2026-10-23, under the profile): per Core service the size it settled on and why ("weak at 7×7: it keeps 7×7", "strong at
+    7×7 and not at 9×9: it settles on 9×9") and how many scheduled keywords it is used for. Read-only: Claude scans each step with its price shown first
+    (`grid_size_plan`) and records the result on the client. The profiles are kept on the server (cost store file, backed up daily); the use is recorded in `project.onboarding.profile`
     (which, who, when, the monthly total) and `onboarding_status` shows it. Data: `GET/PUT /api/onboarding/profiles`. MCP:
     `apply_onboarding_profile` (dry run, then `confirm: true`).
   - **The 14 things** (table; cards on a phone): each with its status (**Done**, **Missing**, **Waiting for data** (switched on, first result not stored yet), **Not

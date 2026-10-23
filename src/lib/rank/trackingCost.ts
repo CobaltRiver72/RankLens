@@ -21,7 +21,7 @@ export interface TrackingSetup {
   mapsSchedule?: MapsSchedule | null;
   finderSchedule?: FinderSchedule | null;
   mapGrid?: MapGridSetting | null;
-  keywordVolumes?: { on?: boolean } | null;
+  keywordVolumes?: { on?: boolean; once?: boolean } | null;
   reportShots?: Partial<ReportShots> | null;
 }
 
@@ -46,6 +46,12 @@ export const TRACKING_LINE_LABEL: Record<TrackingLine, string> = {
   shots: "Report screenshots",
 };
 
+/** What a read-once volumes switch spends, once, to read these tracking keywords (0 when the switch is off or is the monthly kind). */
+export function volumesOneTimeCost(setup: TrackingSetup, keywords: readonly TrackingKeyword[]): number {
+  if (!setup.keywordVolumes?.on || !setup.keywordVolumes.once) return 0;
+  return monthlyVolumesCost(keywords.filter((k) => !k.status || k.status === "active")).usd;
+}
+
 /** Each line's dollars over 30 days for this setup and these keywords (retired ones never count), and the total. */
 export function trackingMonthlyCost(setup: TrackingSetup, keywords: readonly TrackingKeyword[]): { lines: Record<TrackingLine, number>; usd: number } {
   const active = keywords.filter((k) => !k.status || k.status === "active");
@@ -54,7 +60,8 @@ export function trackingMonthlyCost(setup: TrackingSetup, keywords: readonly Tra
     maps: mapsMonthlyCost(setup, active).usd,
     finder: finderMonthlyCost(setup, active).usd,
     grid: gridMonthlyCost(setup.mapGrid, gridSchedule(setup.mapGrid)).usd,
-    volumes: setup.keywordVolumes?.on ? monthlyVolumesCost(active).usd : 0,
+    // A volumes switch that reads ONCE has no monthly cost (its one-time cost is volumesOneTimeCost).
+    volumes: setup.keywordVolumes?.on && !setup.keywordVolumes.once ? monthlyVolumesCost(active).usd : 0,
     shots: setup.reportShots?.on ? monthlyShotsCost(setup.reportShots, active.length).usd : 0,
   };
   const usd = TRACKING_LINES.reduce((n, l) => n + lines[l], 0);

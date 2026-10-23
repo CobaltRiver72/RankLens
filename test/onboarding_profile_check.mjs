@@ -10,6 +10,7 @@ import { keywordCost } from "../src/lib/ai/keywords.ts";
 import { promptProblem } from "../src/lib/ai/prompts.ts";
 import { MAX_PROMPT_CHARS, MAX_STARRED } from "../src/lib/ai/types.ts";
 import { gridMonthlyCost, gridSchedule } from "../src/lib/grid/schedule.ts";
+import { scanCost } from "../src/lib/grid/geometry.ts";
 import { trackingCost as gbpCost } from "../src/lib/gbp/tracking.ts";
 import { DEFAULT_PROFILES, applyProfilePatch, normalizeProfile, normalizeProfiles, pickProfile, planProfile, switchCosts, sumCosts } from "../src/lib/onboarding/profile.ts";
 import { describeState, normalizeOnboarding } from "../src/lib/onboarding/state.ts";
@@ -27,13 +28,16 @@ const LOC = "Alpharetta,Georgia,United States";
   assert.deepEqual(s.rank, { cadence: "weekly", depth: 20, device: "both" }, "computer and phone, weekly, depth 20");
   assert.equal(s.maps.on, true, "Maps follow the same schedule");
   assert.equal(s.city.cadence, "biweekly", "city keywords every 2 weeks");
-  assert.deepEqual(s.grid, { size: 9, spacingMiles: 2, zoom: 12 }, "grid 9×9, 2 miles, zoom 12");
+  assert.deepEqual(s.grid, { size: 7, spacingMiles: 2, zoom: 12 }, "the grid starts at 7×7, 2 miles, zoom 12 (it is sized from results: grid_size_plan)");
+  assert.deepEqual(s.gridSizing, { on: true, strongPct: 80, probes: 3 }, "strong = 80% of points in the top 3, top 3 keywords per Core service");
+  assert.deepEqual(s.volumes, { on: true, once: true }, "keyword volumes ON in both profiles, read once");
+  assert.deepEqual(DEFAULT_PROFILES.light.volumes, { on: true, once: true });
   assert.deepEqual([s.gbp.on, s.gbp.reviews, s.gbp.posts], [true, true, true], "Business Profile reviews and posts");
   assert.equal(Object.keys(s.gbp).includes("backfill"), false, "a profile has no backfill setting at all");
   assert.deepEqual([s.ai.on, s.ai.cadence, s.ai.keywords], [true, "weekly", true], "AI Core weekly and AI per keyword");
   const l = DEFAULT_PROFILES.light;
   assert.equal(l.rank.device, "desktop");
-  assert.ok(l.grid.size < s.grid.size && l.gbp.cap < s.gbp.cap && !l.ai.keywords, "the light profile is lighter");
+  assert.ok(l.gbp.cap < s.gbp.cap && !l.ai.keywords && !l.gbp.posts, "the light profile is lighter");
   // stored copies are made safe; a missing or damaged list takes the shipped ones
   assert.deepEqual(normalizeProfiles(null).map((p) => p.id), ["standard", "light"]);
   assert.deepEqual(normalizeProfiles([{ id: "light", rank: { cadence: "nonsense", depth: 7, device: "tablet" }, grid: { size: 8, spacingMiles: 99, zoom: 99 } }])[1].rank, DEFAULT_PROFILES.light.rank, "bad values fall back to the shipped ones");
@@ -63,7 +67,7 @@ const plan = (project = base, profile = DEFAULT_PROFILES.standard, o = {}) => pl
 
 // 1. The dry run lists EVERY switch, and the total is the sum of what the screens' own helpers say.
 const p1 = plan();
-assert.deepEqual(p1.lines.map((l) => l.key), ["rankings", "maps", "cityCadence", "grid", "gbp", "ai", "aiKeywords", "demand"], "every switch is listed");
+assert.deepEqual(p1.lines.map((l) => l.key), ["rankings", "maps", "cityCadence", "grid", "gridSizing", "gbp", "ai", "aiKeywords", "demand"], "every switch is listed");
 assert.equal(p1.changes, true);
 assert.equal(p1.profile.id, "standard");
 const applied = applyProfilePatch(base, p1, { by: "Kalraj", now: NOW });
@@ -85,25 +89,29 @@ assert.equal(+p1.lines.reduce((n, l) => n + l.afterUsd, 0).toFixed(2), p1.totalU
 assert.ok(p1.costs.rankings > 0 && p1.costs.maps > 0 && p1.costs.aiKeywords > 0 && p1.costs.gbp > 0, "each is priced");
 assert.equal(p1.costs.grid, undefined, "no grid keyword is scheduled (gate 8), so the grid costs nothing yet");
 assert.equal(p1.costs.ai, 0, "no prompt is saved yet, so AI Core asks nothing and costs nothing");
-ok(`dry run: 8 switches listed; total $${p1.totalUsd} a month = the sum of the screens' costs (Google $${screens.rankings.toFixed(2)}, Maps $${screens.maps.toFixed(2)}, GBP $${screens.gbp.toFixed(2)}, AI per keyword $${screens.aiKeywords.toFixed(2)})`);
+ok(`dry run: 9 switches listed; total $${p1.totalUsd} a month = the sum of the screens' costs (Google $${screens.rankings.toFixed(2)}, Maps $${screens.maps.toFixed(2)}, GBP $${screens.gbp.toFixed(2)}, AI per keyword $${screens.aiKeywords.toFixed(2)})`);
 
 // 2. What it sets: the switches as Kalraj's profile says.
 assert.deepEqual(applied.rankSchedule, { cadence: "weekly", depth: 20, device: "both" });
 assert.equal(applied.mapsSchedule.on, true);
 assert.equal(applied.mapsSchedule.cadence, undefined, "Maps on the same schedule as Google");
-assert.deepEqual([applied.mapGrid.size, applied.mapGrid.spacingMiles, applied.mapGrid.zoom], [9, 2, 12]);
+assert.deepEqual([applied.mapGrid.size, applied.mapGrid.spacingMiles, applied.mapGrid.zoom], [7, 2, 12]);
 assert.deepEqual(gridSchedule(applied.mapGrid), [], "the grid's keywords are not chosen by a profile");
 assert.deepEqual([applied.gbpTracking.on, applied.gbpTracking.reviews, applied.gbpTracking.posts, applied.gbpTracking.backfill, applied.gbpTracking.list, applied.gbpTracking.businesses], [true, true, true, false, "chosen", 9], "reviews and posts, NO backfill, the chosen list, the businesses agreed");
 assert.deepEqual([applied.aiTracking.on, applied.aiTracking.tier, applied.aiTracking.cadence, applied.aiTracking.keywords, applied.aiTracking.starredDaily], [true, "core", "weekly", true, false]);
 assert.equal(applied.aiTracking.platforms.length, 5, "Core is five platforms");
-assert.equal(applied.keywordVolumes, undefined, "volumes are not in the shipped profile");
+assert.deepEqual([applied.keywordVolumes.on, applied.keywordVolumes.once], [true, true], "volumes on, read ONCE");
+assert.equal(p1.costs.demand, undefined, "a read-once switch has no monthly cost");
+assert.ok(p1.oneTimeUsd > 0, "its one-time cost is shown apart");
+assert.equal(p1.oneTimeUsd, +(monthlyVolumesCost(tracking).usd + p1.lines.find((l) => l.key === "gridSizing").oneTimeUsd).toFixed(4), "one time = the volumes pull + the first map grid scans, never in the monthly total");
+assert.equal(p1.lines.find((l) => l.key === "demand").oneTimeUsd, monthlyVolumesCost(tracking).usd);
 assert.equal(applied.gscProperty, base.gscProperty, "Search Console is untouched");
 assert.deepEqual(applied.ga4, base.ga4, "Google Analytics is untouched");
 assert.equal(Object.keys(p1.patch).includes("gscProperty") || Object.keys(p1.patch).includes("ga4"), false, "the patch never mentions either");
 assert.equal(applied.onboarding.override.by, "Kalraj", "the override is carried over untouched");
 assert.deepEqual(p1.keywordSchedules.map((s) => s.query), ["window tint roswell ga", "ceramic coating canton ga"], "city keywords get every 2 weeks, the filed one too (ready for when it is tracked); the one with its own cadence keeps it");
 assert.ok(p1.keywordSchedules.every((s) => s.schedule.cadence === "biweekly"));
-ok("applying sets Google (weekly, depth 20, both), Maps (same), grid 9×9 2 mi zoom 12 with no grid keywords, GBP reviews and posts with no backfill, AI Core weekly and AI per keyword; it leaves Search Console and Google Analytics alone");
+ok("applying sets Google (weekly, depth 20, both), Maps (same), grid start 7×7 2 mi zoom 12 with no grid keywords, volumes read once, GBP reviews and posts with no backfill, AI Core weekly and AI per keyword; it leaves Search Console and Google Analytics alone");
 
 // 3. Filing never starts tracking: the filed keywords stay filed, and the plan says what they would add.
 assert.equal(p1.whenFilled.filedKeywords, 2);
@@ -146,10 +154,26 @@ assert.equal(light.patch.rankSchedule.device, "desktop");
 ok(`the light profile: $${light.totalUsd} a month against $${p1.totalUsd} for the same roster`);
 
 // 7. Switching volumes on in a profile is priced with the helper the screen uses.
-const vol = plan(base, { ...DEFAULT_PROFILES.standard, volumes: { on: true } });
+const vol = plan(base, { ...DEFAULT_PROFILES.standard, volumes: { on: true, once: false } });
 assert.equal(vol.costs.demand, +monthlyVolumesCost(tracking).usd.toFixed(2));
-assert.ok(vol.patch.keywordVolumes.on);
-ok("keyword volumes, when a profile has them on, are priced by the screen's helper");
+assert.ok(vol.patch.keywordVolumes.on && !vol.patch.keywordVolumes.once);
+assert.equal(vol.lines.find((l) => l.key === "demand").oneTimeUsd, undefined, "the monthly kind has no one-time cost");
+// read ONCE: no monthly line at all, the cost is one time, and nothing is asked for a keyword that is not tracking
+const once = plan(base);
+assert.equal(once.costs.demand, undefined);
+assert.equal(once.lines.find((l) => l.key === "demand").oneTimeUsd, monthlyVolumesCost(tracking).usd, "one pull of the tracking keywords");
+assert.ok(once.whenFilled.oneTimeUsd >= once.oneTimeUsd, "more once the filed keywords are tracked");
+assert.match(once.lines.find((l) => l.key === "demand").note, /no device split/, "Google's number is for computer and phone together");
+ok("keyword volumes: monthly is priced by the screen's helper; read once has NO monthly cost and a one-time cost shown apart");
+
+// the map grid sizing line: the first step's one-time price per Core service, nothing scanned
+const sized = planProfile({ profile: DEFAULT_PROFILES.standard, project: base, keywords: [{ ...kw("window tinting alpharetta", { tier: "money", tags: ["Window Tinting"] }) }, { ...kw("ppf alpharetta", { tier: "money", tags: ["Paint Protection Film"] }) }, { ...kw("ppf near me", { tags: ["Paint Protection Film"] }) }], services: [{ name: "Window Tinting", core: true }, { name: "Paint Protection Film", core: true }, { name: "Chameleon Tint" }], locationPageKeys, gbp, now: NOW });
+const gs = sized.lines.find((l) => l.key === "gridSizing");
+assert.equal(gs.changes, false, "applying a profile scans nothing");
+assert.equal(gs.oneTimeUsd, +(scanCost({ size: 7, spacingMiles: 2, zoom: 12 }, 1).usd + scanCost({ size: 7, spacingMiles: 2, zoom: 12 }, 2).usd).toFixed(4), "7×7 for 1 Window Tinting keyword and 2 PPF keywords");
+assert.equal(sized.costs.grid, undefined, "no grid cost a month: the grid's keywords are gate 8");
+assert.match(gs.note, /only on a confirm/);
+ok("map grid sizing: the first step's price per Core service is shown as one-time; applying scans nothing"); 
 
 // 8. A client already on a cadence of its own: the profile overwrites the client's schedule (that is what applying means) but the dry run shows before → after.
 const was = { ...base, rankSchedule: { cadence: "daily", depth: 100, device: "desktop" } };

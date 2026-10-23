@@ -27,6 +27,11 @@ export interface GridScheduled {
 
 /** project.mapGrid: the grid's size, spacing and zoom, and the keywords scanned on their own. */
 export interface MapGridSetting extends Partial<GridConfig> {
+  /**
+   * Keywords whose scheduled scans use their OWN grid over the client's (by roster key): what "map grid size from results" settles per service
+   * (src/lib/grid/sizePlan.ts). Any field left out is the client's. A column of its own so the screens that rewrite the schedule keep it.
+   */
+  keywordGrid?: Record<string, Partial<GridConfig>>;
   /** The old list: keywords scanned weekly. Still read; kept to the weekly ones on a write. */
   weekly?: string[];
   /** Every keyword scanned on its own, with its cadence. */
@@ -94,11 +99,24 @@ export function gridScanDue(
 export function gridMonthlyCost(
   cfg: Partial<GridConfig> | null | undefined,
   list: readonly GridScheduled[],
+  /** Keywords with a grid of their own (default: `cfg.keywordGrid`, when `cfg` is the whole project.mapGrid). */
+  own: MapGridSetting["keywordGrid"] = (cfg as MapGridSetting | null | undefined)?.keywordGrid,
 ): { usd: number; scans: number; keywords: number; perScanUsd: number; points: number } {
   const c = scanCost(normalizeGrid(cfg), 1);
   let scans = 0;
-  for (const s of list) if (isGridCadence(s.cadence)) scans += 30 / GRID_CADENCE_DAYS[s.cadence];
-  return { usd: +(scans * c.perKeywordUsd).toFixed(4), scans: +scans.toFixed(2), keywords: list.length, perScanUsd: c.perKeywordUsd, points: c.points };
+  let usd = 0;
+  for (const s of list) {
+    if (!isGridCadence(s.cadence)) continue;
+    const n = 30 / GRID_CADENCE_DAYS[s.cadence];
+    scans += n;
+    usd += n * scanCost(normalizeGrid({ ...cfg, ...(own?.[rosterKey(s.keyword)] ?? {}) }), 1).perKeywordUsd;
+  }
+  return { usd: +usd.toFixed(4), scans: +scans.toFixed(2), keywords: list.length, perScanUsd: c.perKeywordUsd, points: c.points };
+}
+
+/** The grid a keyword's scheduled scans use: the client's, with the keyword's own size, spacing or zoom over it. */
+export function keywordGridOf(g: MapGridSetting | null | undefined, keyword: string): GridConfig {
+  return normalizeGrid({ ...savedGrid(g), ...(g?.keywordGrid?.[rosterKey(keyword)] ?? {}) });
 }
 
 /** The grid setting as the API returns it: size, spacing and zoom, every scheduled keyword with its cadence, and the weekly ones (the old field). */

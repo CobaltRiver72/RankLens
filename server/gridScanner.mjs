@@ -26,7 +26,7 @@ import { isOwnListing } from "../src/lib/gbp/compare.ts";
 import { confirmedHome } from "../src/lib/serp/point.ts";
 import { projectDomain } from "../src/lib/projectDomain.ts";
 import { rosterKey } from "../src/lib/rank/types.ts";
-import { GRID_CADENCE_DAYS, gridScanDue, gridSchedule } from "../src/lib/grid/schedule.ts";
+import { GRID_CADENCE_DAYS, gridScanDue, gridSchedule, keywordGridOf } from "../src/lib/grid/schedule.ts";
 import { runScope } from "./dfsClient.mjs";
 
 const DAY = 86_400_000;
@@ -466,7 +466,9 @@ export function createGridScanner({ store, spend, maps, now = Date.now, log = co
           if (!d.due) continue;
           // One device per scan: a keyword on "both" (computer and phone) scans on the computer, as before.
           const device = (tables.trackedKeyword || []).find((k) => k.projectId === p.id && rosterKey(k.query) === rosterKey(kw))?.device === "mobile" ? "mobile" : "desktop";
-          const r = await start(p, [kw], {}, { source: "schedule", device });
+          // A keyword whose service settled on a grid of its own (map grid size from results) scans on that one.
+          const own = p.mapGrid?.keywordGrid?.[rosterKey(kw)] ? keywordGridOf(p.mapGrid, kw) : {};
+          const r = await start(p, [kw], own, { source: "schedule", device });
           if (r.started?.length) {
             out.scans += r.started.length;
             out.costUsd = +(out.costUsd + (r.costUsd ?? 0)).toFixed(6);

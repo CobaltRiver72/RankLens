@@ -375,7 +375,7 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, now 
         if (req.method === "GET" && p === "/api/market/volumes") {
           const pl = await volumes.plan(project, tracked);
           const rows = store.volumesOf(client).map((v) => ({ keyword: v.keyword, place: v.place, volume: v.volume, cpc: v.cpc, area: areaLabel(v.locationName), areaName: v.locationName, level: v.level, fetchedAt: v.fetchedAt, worth: worthPerMonth(v.volume, v.cpc) }));
-          return sendJson(res, 200, { ok: true, on: pl.cfg.on, pending: pl.pending, lastAt: pl.lastAt, due: pl.due, places: pl.places.map((x) => ({ place: x.place, keywords: x.keywords.length })), noPlace: pl.noPlace, cost: pl.cost, tasks: store.volumeTasks(client, 6).map((t) => ({ id: t.id, place: t.place, level: t.level, status: t.status, postedAt: t.postedAt, error: t.error })), volumes: rows }), true;
+          return sendJson(res, 200, { ok: true, on: pl.cfg.on, once: !!pl.cfg.once, pending: pl.pending, lastAt: pl.lastAt, due: pl.due, places: pl.places.map((x) => ({ place: x.place, keywords: x.keywords.length })), noPlace: pl.noPlace, cost: pl.cost, tasks: store.volumeTasks(client, 6).map((t) => ({ id: t.id, place: t.place, level: t.level, status: t.status, postedAt: t.postedAt, error: t.error })), volumes: rows }), true;
         }
         if (req.method === "POST" && p === "/api/market/volumes/pull") {
           const pl = await volumes.plan(project, tracked);

@@ -51,23 +51,23 @@ export function registerVolumeTools(server) {
       title: "Switch a client's keyword volumes on or off",
       description:
         "The per-client \"Keyword volumes\" switch (OFF for every client until the user turns it on): once a month the server asks Google Ads' search volume for the client's tracked keywords, one task per PLACE they are checked in ($0.06 a task of up to 1,000 keywords; a place with no number falls back to its county and state, at most two more tasks). Switching on SPENDS: without confirm: true it returns only the cost (about $0.06 a month for a client with all keywords in one city). Off needs no confirm. Agree it with the user first.",
-      inputSchema: { project: PROJECT, on: z.boolean(), confirm: z.boolean().optional().describe("Must be true to switch on."), dryRun: DRY_RUN },
+      inputSchema: { project: PROJECT, on: z.boolean(), once: z.boolean().optional().describe("true: read ONCE (each keyword is asked a single time, never refreshed monthly): a one-time cost, not a monthly one. This is how an onboarding profile switches it on. Google Ads gives one number for computer and phone together (no device split). Default false: monthly."), confirm: z.boolean().optional().describe("Must be true to switch on."), dryRun: DRY_RUN },
     },
-    guarded(async ({ project, on, confirm, dryRun }) => {
+    guarded(async ({ project, on, once, confirm, dryRun }) => {
       const p0 = await resolveProject(project);
       const { tables } = await readTables(["project", "trackedKeyword"]);
       const p = (tables.project || []).find((x) => x.id === p0.id) ?? p0;
       const tracked = (tables.trackedKeyword || []).filter((k) => k.projectId === p.id && k.status === "active");
       const cost = monthlyVolumesCost(tracked);
       if (on && (!confirm || dryRun)) {
-        return json({ project: projectRef(p), dryRun: true, wrote: false, summary: `${cost.keywords} keyword(s) in ${cost.places} place(s): ${cost.tasks} task(s) a month, $${cost.usd} (up to $${cost.worstUsd} if a small city falls back). This spends money: pass confirm: true to switch it on.`, cost });
+        return json({ project: projectRef(p), dryRun: true, wrote: false, summary: once ? `${cost.keywords} keyword(s) in ${cost.places} place(s): ${cost.tasks} task(s) ONCE, $${cost.usd} one time (up to $${cost.worstUsd} if a small city falls back), then no monthly refresh. This spends money: pass confirm: true to switch it on.` : `${cost.keywords} keyword(s) in ${cost.places} place(s): ${cost.tasks} task(s) a month, $${cost.usd} (up to $${cost.worstUsd} if a small city falls back). This spends money: pass confirm: true to switch it on.`, once: !!once, cost });
       }
       const out = await writeTables(["project"], (t) => {
         const cur = (t.project || []).find((x) => x.id === p.id);
         if (!cur) throw new Error(`${p.name} was not found.`);
-        return { ops: [{ op: "put", table: "project", row: { ...cur, keywordVolumes: on ? { on: true, since: cur.keywordVolumes?.on ? cur.keywordVolumes.since ?? clock().now : clock().now } : { ...normalizeVolumes(cur.keywordVolumes), on: false }, updatedAt: clock().now, updatedBy: CLAUDE } }] };
+        return { ops: [{ op: "put", table: "project", row: { ...cur, keywordVolumes: on ? { on: true, since: cur.keywordVolumes?.on ? cur.keywordVolumes.since ?? clock().now : clock().now, ...(once ? { once: true } : {}) } : { ...normalizeVolumes(cur.keywordVolumes), on: false }, updatedAt: clock().now, updatedBy: CLAUDE } }] };
       }, { dryRun });
-      return json({ project: projectRef(p), ...writeReport(on ? `Keyword volumes on (${cost.tasks} task(s), about $${cost.usd} a month).` : "Keyword volumes off.", out), cost, taskCost: volumesCost(1) });
+      return json({ project: projectRef(p), ...writeReport(on ? (once ? `Keyword volumes on, read once (${cost.tasks} task(s), about $${cost.usd} one time).` : `Keyword volumes on (${cost.tasks} task(s), about $${cost.usd} a month).`) : "Keyword volumes off.", out), cost, taskCost: volumesCost(1) });
     }),
   );
 }
