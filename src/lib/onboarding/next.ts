@@ -33,6 +33,8 @@ export interface Price {
   note?: string;
   /** What the whole month comes to as it would then stand, where the tool says it. */
   wholeMonthlyUsd?: number;
+  /** What the same step spends once, apart from the monthly total (the read-once volumes). */
+  oneTimeUsd?: number;
   /** Where the number came from. */
   source?: string;
 }
@@ -339,32 +341,28 @@ export function planNext(s: NextInput): NextOutput {
       if (switched && (s.switches.volumesOn || isRecordedDone(5))) return { done: true, evidence: `Google and Maps checks are on${s.switches.volumesOn ? ", keyword volumes on" : ""}.` };
       const st = priced("profileStandard");
       const li = priced("profileLight");
-      const vol = priced("volumes");
       const first = priced("firstChecks");
-      const volOn = s.switches.volumesOn;
-      const asks = (p: Price | undefined) => (p?.usd != null ? usd(p.usd + (volOn ? 0 : (vol?.usd ?? 0))) : usd(null));
+      const once = st?.oneTimeUsd;
       return {
         done: false,
-        evidence: `${s.roster.tracking} keywords tracked; the check schedule is ${s.switches.rankOn ? "on" : "off"}, Maps ${s.switches.mapsOn ? "on" : "off"}, keyword volumes ${volOn ? "on" : "off"}.`,
+        evidence: `${s.roster.tracking} keywords tracked; the check schedule is ${s.switches.rankOn ? "on" : "off"}, Maps ${s.switches.mapsOn ? "on" : "off"}, keyword volumes ${s.switches.volumesOn ? "on" : "off"}.`,
         actions: [],
         nextPaid: { what: "Apply Kalraj's onboarding profile (the switches)", usd: st?.usd ?? null, per: "month", wholeMonthlyUsd: st?.wholeMonthlyUsd },
         gate: {
-          ...baseGate(5, undefined, `Turn on tracking for ${s.project.name} with the Standard profile${volOn ? "" : " and keyword volumes"}: ${asks(st)} a month now${st?.wholeMonthlyUsd != null ? ` (${usd(st.wholeMonthlyUsd + (volOn ? 0 : (vol?.usd ?? 0)))} once every keyword is tracked and the 16 AI prompts are saved)` : ""}, and run the first Google and Maps checks now (about ${usd(first?.usd)} once, the same money the schedule spends in the next hour)? Light is ${asks(li)} a month. Say yes, light, or no.`),
+          ...baseGate(5, undefined, `Turn on tracking for ${s.project.name} with the Standard profile: ${usd(st?.usd)} a month now${st?.wholeMonthlyUsd != null ? ` (${usd(st.wholeMonthlyUsd)} once every keyword is tracked and the 16 AI prompts are saved)` : ""}${once != null ? `, plus ${usd(once)} once for keyword volumes` : ""}, and run the first Google and Maps checks now (about ${usd(first?.usd)} once, the same money the schedule spends in the next hour)? Light is ${usd(li?.usd)} a month. Say yes, light, or no.`),
           bring: [
-            { tool: "apply_onboarding_profile", args: { project: P, profile: "standard" }, kind: "dry-run", why: "Every switch it would set (now → set to, what each costs) and the whole monthly cost." },
+            { tool: "apply_onboarding_profile", args: { project: P, profile: "standard" }, kind: "dry-run", why: "Every switch it would set (now → set to, what each costs), the whole monthly cost and the one-time costs." },
             { tool: "apply_onboarding_profile", args: { project: P, profile: "light" }, kind: "dry-run", why: "The Light profile, for a small client." },
-            ...(volOn ? [] : [{ tool: "set_keyword_volumes", args: { project: P, on: true }, kind: "dry-run" as ActKind, why: "Demand (keyword volumes) is needed for Tracking ready: its price a month, answers in 1 to 3 hours." }]),
           ],
-          show: ["The profile's switches in one short list, the total a month now, and what it comes to when every filed keyword is tracked and the 16 prompts are saved (the total, never the extra alone). The keyword volumes price. The first checks' price."],
-          cost: { usd: st?.usd != null ? +(st.usd + (volOn ? 0 : (vol?.usd ?? 0))).toFixed(4) : null, per: "month", what: "the profile's switches (and keyword volumes) as the roster stands", ...(st?.wholeMonthlyUsd != null ? { wholeMonthlyUsd: +(st.wholeMonthlyUsd + (volOn ? 0 : (vol?.usd ?? 0))).toFixed(4) } : {}) },
-          record: gateRec(5, "Profile <standard|light> applied: tracking schedule on, keyword volumes on, first checks now", st?.usd ?? undefined),
+          show: ["The profile's switches in one short list, the total a month now, what it comes to when every filed keyword is tracked and the 16 prompts are saved (the total, never the extra alone), and the one-time costs. The first checks' price."],
+          cost: { usd: st?.usd ?? null, per: "month", what: "the profile's switches as the roster stands (plus its one-time costs and the first checks)", ...(st?.wholeMonthlyUsd != null ? { wholeMonthlyUsd: st.wholeMonthlyUsd } : {}) },
+          record: gateRec(5, "Profile <standard|light> applied: tracking schedule on, keyword volumes read once, first checks now", st?.usd ?? undefined),
           ifYes: [
             { tool: "apply_onboarding_profile", args: { project: P, profile: "<standard|light>", confirm: true }, kind: "paid", fill: ["profile"], why: "ONE confirm sets every switch. It never connects Search Console, never tracks a filed keyword, never chooses grid keywords, never writes the AI prompts." },
-            ...(volOn ? [] : [{ tool: "set_keyword_volumes", args: { project: P, on: true, confirm: true }, kind: "paid" as ActKind, why: "Keyword volumes on (the server pulls them on its next pass; the answers take 1 to 3 hours)." }]),
             { tool: "run_due_checks", args: { project: P }, kind: "dry-run", why: "The exact price of the first Google and Maps checks now. If it is far above what he was told, say so and ask again before the next call." },
             { tool: "run_due_checks", args: { project: P, confirm: true }, kind: "paid", why: "Run them (the competitors step needs stored checks). The server's schedule would spend the same within the hour." },
           ],
-          ifNo: "Say what each switch costs and ask once what he wants on; never switch things on and off to fix a misread (rule 8). If he wants no volumes: record phase 5 done with the note 'skipped: keyword volumes' (Demand then stays open).",
+          ifNo: "Say what each switch costs and ask once what he wants on; never switch things on and off to fix a misread (rule 8). If he does not want the volumes, record phase 5 done with the note 'skipped: keyword volumes' (Demand then stays open).",
         },
         record: null,
       };
@@ -485,7 +483,7 @@ export function planNext(s: NextInput): NextOutput {
             { tool: "grid_scan", args: { project: P, keywords: cands, confirm: true }, kind: "paid", fill: ["keywords"], why: "The test scan of each approved keyword (one scan per keyword) is the grid's first result. His yes at gate 8 covers this price." },
             { tool: "set_grid_schedule", args: { project: P, schedule: cadences, confirm: true }, kind: "paid", fill: ["schedule"], why: "Cadence per keyword (2 weekly, 1 every 2 weeks, 2 monthly). Keywords dropped above get cadence off." },
           ],
-          outside: ["When the scans have arrived (a few minutes; the verify phase checks): read grid_results for each keyword. A keyword Google answers with fewer than about 5 businesses per point does not work on a grid: set its cadence off with set_grid_schedule and say so."],
+          outside: ["The grid's SIZE comes from results: grid_size_plan (without confirm it shows where each Core service stands and the next step's price; confirm: true scans that step; apply: true writes the settled sizes). Each step is priced first and needs his yes.", "When the scans have arrived (a few minutes; the verify phase checks): read grid_results for each keyword. A keyword Google answers with fewer than about 5 businesses per point does not work on a grid: set its cadence off with set_grid_schedule and say so."],
           record: DONE_RECORD(P, 8, "Grid: <keywords, cadence, scan cost, any dropped>"),
         };
       return {

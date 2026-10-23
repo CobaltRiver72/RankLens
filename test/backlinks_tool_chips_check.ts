@@ -108,7 +108,9 @@ function chips(html: string) {
   assert(!/under Keys and tokens/.test(imports) && /Imports → Keys and tokens → API connections/.test(imports), "the key hint names the real place");
   const cols = readFileSync(new URL("../src/views/backlinks/columns.tsx", import.meta.url), "utf8");
   const filters = readFileSync(new URL("../src/views/backlinks/filterFields.ts", import.meta.url), "utf8");
-  assert(!/Ahrefs spam flag/.test(cols + filters) && /Flagged by the API/.test(cols) && /Flagged by the API/.test(filters), "'Ahrefs spam flag' is now 'Flagged by the API'");
+  // The Spam column's words come from the one spam engine (src/lib/spam/engine.ts SPAM_REASON_SHORT), which says "Flagged by the API".
+  const engine = readFileSync(new URL("../src/lib/spam/engine.ts", import.meta.url), "utf8");
+  assert(!/Ahrefs spam flag/.test(cols + filters) && /SPAM_REASON_SHORT/.test(cols) && /ahrefs: "Flagged by the API"/.test(engine) && /Flagged by the API/.test(filters), "'Ahrefs spam flag' is now 'Flagged by the API'");
 }
 
 if (failures) {

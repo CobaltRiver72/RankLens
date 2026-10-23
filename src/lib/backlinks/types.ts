@@ -335,6 +335,8 @@ export interface LinkEntity {
   verdict?: string;
   /** Why this link's site is spam (quarantine.ts), merged at READ time like `verdict`. Never stored. */
   spamReason?: "override" | "verdict" | "ahrefs";
+  /** "Looks like spam": the stricter rules (src/lib/spam/engine.ts) on this link's site, suggested only. Read-time, never stored; the link is NOT hidden. */
+  suggestedSpam?: "source" | "network" | "seo-spam";
   // classification:
   bucket: LinkBucket;
   confidence: Confidence;
@@ -385,6 +387,8 @@ export interface DomainEntity {
   verdict?: string;
   /** Why this site is spam (quarantine.ts), merged at READ time. Never stored. */
   spamReason?: "override" | "verdict" | "ahrefs";
+  /** "Looks like spam" (see LinkEntity.suggestedSpam): this site, suggested only. Read-time, never stored. */
+  suggestedSpam?: "source" | "network" | "seo-spam";
   /**
    * How many of this domain's links Ahrefs flagged "Is spam", merged at READ
    * time from the LinkEntity rows. Never stored: reconcile owns those rows.

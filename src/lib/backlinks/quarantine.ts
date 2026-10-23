@@ -22,6 +22,7 @@
 // ---------------------------------------------------------------------------
 
 import { db } from "@/lib/db";
+import { SPAM_REASON_LABEL, markReason, type MarkReason } from "@/lib/spam/engine";
 
 /** An operator override on a single domain, global across every client. */
 export interface DomainFlag {
@@ -46,7 +47,7 @@ export async function domainFlagMap(): Promise<Map<string, DomainFlag>> {
   return new Map(rows.map((r) => [r.id, r]));
 }
 
-export type QuarantineReason = "override" | "verdict" | "ahrefs" | null;
+export type QuarantineReason = MarkReason | null;
 
 export interface QuarantineInput {
   /** Ahrefs flagged at least one link from this domain. */
@@ -62,21 +63,19 @@ export interface QuarantineInput {
  * Spam tab and All Links, and three copies of it would drift.
  */
 export function quarantineReason(input: QuarantineInput): QuarantineReason {
-  if (input.flag === "clean") return null; // the operator overruled the flag
-  if (input.flag === "spam") return "override";
-  if (input.verdict === "toxic") return "verdict";
-  if ((input.spamLinks ?? 0) > 0) return "ahrefs";
-  return null;
+  return markReason({ flag: input.flag, verdict: input.verdict, spamLinks: input.spamLinks });
 }
 
 export function isQuarantined(input: QuarantineInput): boolean {
   return quarantineReason(input) !== null;
 }
 
+const sentence = (r: MarkReason) => SPAM_REASON_LABEL[r].charAt(0).toUpperCase() + SPAM_REASON_LABEL[r].slice(1);
+/** The sentence for a chip's hover: the engine's words (src/lib/spam/engine.ts), the same in every list and in the MCP. */
 export const REASON_LABEL: Record<Exclude<QuarantineReason, null>, string> = {
-  override: "You marked this domain as spam",
-  verdict: "You judged this domain toxic",
-  ahrefs: "The API (Ahrefs or DataForSEO) flagged a link from this domain as spam",
+  override: sentence("override"),
+  verdict: sentence("verdict"),
+  ahrefs: sentence("ahrefs"),
 };
 
 /**

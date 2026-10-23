@@ -3,7 +3,7 @@
 
 import * as React from "react";
 import type { PageMatch } from "@/lib/backlinks/matchPage";
-import { SPAM_REASON_LABEL, type CompetitorSpamReason } from "@/lib/market/spam";
+import { SPAM_REASON_LABEL, type CompetitorSpamReason } from "@/lib/spam/engine";
 import type { LinkSite, LinkSpam, MergedCompetitorLink } from "@/lib/market/backlinks";
 import { displayPage } from "@/lib/backlinks/matchPage";
 import { Button } from "@/components/ui/button";

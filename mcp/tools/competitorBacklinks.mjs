@@ -9,7 +9,7 @@ import { z } from "zod";
 import { json } from "../toolkit.mjs";
 import { authedFetch } from "../vaultSource.mjs";
 import { readTables } from "../vaultWrite.mjs";
-import { SPAM_REASON_LABEL, buildSpamContext, competitorSpamReason } from "../../src/lib/market/spam.ts";
+import { SPAM_REASON_LABEL, competitorSpamReasons } from "../../src/lib/spam/engine.ts";
 import { rankingPageOf, whatItTakes } from "../../src/lib/market/whatItTakes.ts";
 import { competitorClassifier } from "../../src/lib/market/competitorAnchors.ts";
 import { positionOf } from "../../src/lib/rank/competitors.ts";
@@ -57,7 +57,7 @@ function brandOf(domain) {
 }
 
 /**
- * Why each competitor referring domain is spam (lib/market/spam.ts): the operator's global flags, this client's
+ * Why each competitor referring domain is spam (lib/spam/engine.ts): the operator's global flags, this client's
  * toxic verdicts and Ahrefs' marks on its own links, plus the competitor data's own signals.
  */
 export async function spamReasons(exp, mine, domains) {
@@ -65,13 +65,7 @@ export async function spamReasons(exp, mine, domains) {
   const flags = new Map((tables.domainFlag || []).map((f) => [String(f.id).toLowerCase(), f.flag]));
   const toxic = (exp.linkVerdicts || []).filter((v) => v.subjectKind === "domain" && v.verdict === "toxic").map((v) => String(v.subjectKey).toLowerCase());
   const ahrefsSpam = [...new Set(mine.links.filter((l) => l.isSpam).map((l) => l.sourceDomainKey))];
-  const ctx = buildSpamContext(domains, { flags, toxic, ahrefsSpam });
-  const out = new Map();
-  for (const d of domains) {
-    const r = competitorSpamReason(d, ctx);
-    if (r) out.set(d.domain, r);
-  }
-  return out;
+  return competitorSpamReasons(domains, { flags, toxic, ahrefsSpam });
 }
 const spamSummary = (reasons) => {
   const by = {};

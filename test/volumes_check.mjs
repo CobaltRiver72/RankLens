@@ -406,4 +406,81 @@ const kw = (query, location = "Naples, FL") => ({ id: `p|${query}`, projectId: "
   ok("routes: refused while off; a number labelled with the area it is for and what #1 is worth; the cost first; confirm reserves $0.06 and posts");
 }
 
+// --- read ONCE (the onboarding profile): each keyword is asked a single time, never refreshed monthly -------------------------------
+{
+  const store = (await openMarketStore(path.join(dir, "once.sqlite"))).store;
+  let clock = Date.parse("2026-10-23T12:00:00Z");
+  const reserved = [];
+  const spend = { async reserve({ dataforseoUsd }) { reserved.push(dataforseoUsd); return { ok: true }; } };
+  const posts = [];
+  let n = 0;
+  const answers = new Map();
+  const provider = { available: () => true, locations: async () => LOC, async post(o) { const id = `O${++n}`; posts.push({ id, ...o }); return id; }, async get(id) { return answers.get(id) ?? { status: "pending" }; } };
+  const tracker = createVolumeTracker({ store, spend, provider, now: () => clock });
+  const once = { id: "p", name: "SFSC", keywordVolumes: { on: true, once: true } };
+  assert.deepEqual(normalizeVolumes({ on: true, once: true, since: 5 }), { on: true, since: 5, once: true }, "the flag survives normalising");
+  assert.equal(normalizeVolumes({ on: true }).once, undefined);
+  let tracked = [kw("auto detailing naples"), kw("ceramic coating naples")];
+  const tables = () => ({ project: [once], trackedKeyword: tracked });
+
+  // ON: it reads the tracking keywords once (one task per place).
+  const r1 = {};
+  await tracker.run(tables(), r1, {});
+  assert.equal(r1.volumes.posted, 1);
+  assert.deepEqual(reserved, [0.06]);
+  assert.deepEqual(posts[0].keywords, ["auto detailing naples", "ceramic coating naples"]);
+  assert.equal((await tracker.plan(once, tracked)).once, true);
+
+  // The answers come; the numbers are stored.
+  clock += 2 * HOUR;
+  answers.set("O1", { status: "ready", items: [{ keyword: "auto detailing naples", volume: 720, cpc: 4.5 }, { keyword: "ceramic coating naples", volume: 210, cpc: 12 }] });
+  await tracker.run(tables(), {}, {});
+  assert.equal(store.volumesOf("p").length, 2);
+
+  // A month later, and two months: NOTHING is asked again (no monthly refresh), and nothing is due.
+  for (const days of [30, 60, 120]) {
+    clock += days * DAY;
+    const r = {};
+    await tracker.run(tables(), r, {});
+    assert.equal(posts.length, 1, `${days} days on: no refresh`);
+    assert.equal(r.volumes, undefined);
+  }
+  const idle = await tracker.plan(once, tracked);
+  assert.equal(idle.due, false);
+  assert.equal(idle.cost.usd, 0, "nothing left to ask: no cost");
+  // the same client on the MONTHLY kind would have refreshed
+  const monthly = { ...once, keywordVolumes: { on: true } };
+  assert.equal((await tracker.plan(monthly, tracked)).due, true, "the monthly switch is due after 28 days");
+
+  // A keyword tracked LATER is asked once (only that one, one task), and the keywords already read are not asked again.
+  tracked = [...tracked, kw("window tint naples")];
+  const late = await tracker.plan(once, tracked);
+  assert.equal(late.due, true);
+  assert.equal(late.cost.keywords, 1, "only the new keyword is priced");
+  const r2 = {};
+  await tracker.run(tables(), r2, {});
+  assert.equal(r2.volumes.posted, 1);
+  assert.deepEqual(posts[1].keywords, ["window tint naples"]);
+  assert.equal(reserved.length, 2);
+  clock += 2 * HOUR;
+  answers.set("O2", { status: "ready", items: [{ keyword: "window tint naples", volume: 90, cpc: 3 }] });
+  await tracker.run(tables(), {}, {});
+  clock += 40 * DAY;
+  await tracker.run(tables(), {}, {});
+  assert.equal(posts.length, 2, "and it is never asked again");
+  // a keyword Google has no number for (city, then county, then state all empty) is stored as "no data": it counts as read and is not retried every pass
+  tracked = [...tracked, kw("obscure thing naples")];
+  for (const id of ["O3", "O4", "O5"]) answers.set(id, { status: "ready", items: [{ keyword: "obscure thing naples", volume: null, cpc: null }] });
+  for (let i = 0; i < 4; i++) {
+    await tracker.run(tables(), {}, {});
+    clock += 2 * HOUR;
+  }
+  const settled = posts.length;
+  assert.equal(settled, 5, "the keyword, then its county, then its state: three asks in all");
+  clock += 5 * DAY;
+  await tracker.run(tables(), {}, {});
+  assert.equal(posts.length, settled, "then it is read: not asked again");
+  ok("read once: tracking keywords asked a single time, never refreshed monthly; a keyword tracked later is asked once, alone; the monthly kind is unchanged");
+}
+
 console.log("volumes_check: all passed");

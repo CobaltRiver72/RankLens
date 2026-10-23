@@ -227,7 +227,8 @@ export function createOnboardingStatus(deps) {
   function costsOf(p, rows) {
     const out = {};
     try {
-      const { lines } = switchCosts({ project: p, keywords: rows.filter((r) => r.status !== "retired") });
+      const measured = Object.fromEntries(Object.entries(aiStore()?.measuredPrices?.() ?? {}).map(([k, v]) => [k, v?.usd]));
+      const { lines } = switchCosts({ project: p, keywords: rows.filter((r) => r.status !== "retired"), measured });
       const by = Object.fromEntries(lines.map((l) => [l.key, l.usd]));
       if (by.google) out.rankings = by.google;
       if (by.maps || by.finder) out.maps = (by.maps ?? 0) + (by.finder ?? 0);

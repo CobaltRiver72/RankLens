@@ -63,6 +63,7 @@ import { registerQualifyTools } from "./tools/qualify.mjs";
 import { registerOnboardingReadTools } from "./tools/onboardingReads.mjs";
 import { registerOnboardingNextTools } from "./tools/onboardingNext.mjs";
 import { registerOnboardingProfileTools } from "./tools/onboardingProfile.mjs";
+import { registerGridSizingTools } from "./tools/gridSizing.mjs";
 import { registerPinnedLinkTools } from "./tools/pinnedLinks.mjs";
 import { registerOwnListingTools } from "./tools/ownListing.mjs";
 import { registerGscControlTools } from "./tools/gscControl.mjs";
@@ -612,6 +613,8 @@ function fmtLink(e) {
     lastSeen: e.lastSeen ?? null,
     reasons: e.reasons,
     ...(e.quarantined ? { quarantined: true, quarantineReason: e.quarantineReason } : {}),
+    // "Looks like spam" (src/lib/spam/own.ts): the stricter rules on your own sites, suggested only. The link is NOT hidden or counted as spam.
+    ...(e.suggestedSpam ? { looksLikeSpam: true, looksLikeSpamReason: e.suggestedSpam, looksLikeSpamWhy: e.suggestedSpamLabel } : {}),
   };
 }
 
@@ -641,7 +644,7 @@ server.registerTool(
   {
     title: "List backlinks",
     description:
-      "Reconciled backlinks for a project (GSC × Ahrefs × Semrush × Mangools × DataForSEO), spam-quarantined domains hidden by default, paged with cursor. Optional filters (all combine): bucket (confirmed | gsc-only | crawler-unverified | crawler-indexed | crawler-not-indexed), tool (gsc | ahrefs | semrush | mangools | dataforseo = present in that tool), rel (dofollow | nofollow | ugc | sponsored), target (page URL substring); minDr/maxDr, minUr/maxUr, minTraffic/maxTraffic (the linking site's), anchorContains, referringDomain, live (live | lost | unknown), reportedLostBy (a tool), lostBefore (reported lost and last seen by this day), firstSeenFrom/To, lastSeenFrom/To, verdict (not-reviewed | reviewed | alive | unclaimed | removed | 404 | dead | toxic), indexation, spamFlag (Ahrefs' flag). sort: confidence (default) | dr | ur | traffic | first_seen | last_seen | domain, with order. Each link carries your verdict when there is one. To judge links: set_link_verdict; to move a whole site: set_domain_flag.",
+      "Reconciled backlinks for a project (GSC × Ahrefs × Semrush × Mangools × DataForSEO), spam-quarantined domains hidden by default, paged with cursor. Optional filters (all combine): bucket (confirmed | gsc-only | crawler-unverified | crawler-indexed | crawler-not-indexed), tool (gsc | ahrefs | semrush | mangools | dataforseo = present in that tool), rel (dofollow | nofollow | ugc | sponsored), target (page URL substring); minDr/maxDr, minUr/maxUr, minTraffic/maxTraffic (the linking site's), anchorContains, referringDomain, live (live | lost | unknown), reportedLostBy (a tool), lostBefore (reported lost and last seen by this day), firstSeenFrom/To, lastSeenFrom/To, verdict (not-reviewed | reviewed | alive | unclaimed | removed | 404 | dead | toxic), indexation, spamFlag (Ahrefs' flag). A link whose site only LOOKS like spam (a template network, an SEO-sales anchor, a throwaway or site-checker name: the stricter rules, suggested only) is NOT hidden and carries looksLikeSpam, looksLikeSpamReason and looksLikeSpamWhy. sort: confidence (default) | dr | ur | traffic | first_seen | last_seen | domain, with order. Each link carries your verdict when there is one. To judge links: set_link_verdict; to move a whole site: set_domain_flag.",
     inputSchema: {
       project: z.string().optional(),
       bucket: z.enum(["confirmed", "gsc-only", "crawler-unverified", "crawler-indexed", "crawler-not-indexed"]).optional(),
@@ -870,7 +873,7 @@ server.registerTool(
   {
     title: "Referring-domain summary",
     description:
-      "Per referring-domain rollup recomputed from the export: presence per tool (GSC / Ahrefs / Semrush / Mangools / DataForSEO), link counts, best Domain Rating / Authority Score, traffic, your verdict on the site, and the domain's best (most-confirmed) bucket. Optional filters (all combine): bucket, tool, minDr/maxDr, minTraffic/maxTraffic, minLinks/maxLinks, referringDomain, verdict (not-reviewed | reviewed | alive | unclaimed | removed | 404 | dead | toxic), firstSeenFrom/To, lastSeenFrom/To; sort dr (default) | traffic | links | first_seen | last_seen | domain, with order. Spam-quarantined sites hidden by default (set_domain_flag moves a site).",
+      "Per referring-domain rollup recomputed from the export: presence per tool (GSC / Ahrefs / Semrush / Mangools / DataForSEO), link counts, best Domain Rating / Authority Score, traffic, your verdict on the site, the domain's best (most-confirmed) bucket, and looksLikeSpam / looksLikeSpamReason / looksLikeSpamWhy on a site the stricter spam rules only suggest (not hidden). Optional filters (all combine): bucket, tool, minDr/maxDr, minTraffic/maxTraffic, minLinks/maxLinks, referringDomain, verdict (not-reviewed | reviewed | alive | unclaimed | removed | 404 | dead | toxic), firstSeenFrom/To, lastSeenFrom/To; sort dr (default) | traffic | links | first_seen | last_seen | domain, with order. Spam-quarantined sites hidden by default (set_domain_flag moves a site).",
     inputSchema: {
       project: z.string().optional(),
       bucket: z.enum(["confirmed", "gsc-only", "crawler-unverified", "crawler-indexed", "crawler-not-indexed"]).optional(),
@@ -922,6 +925,7 @@ server.registerTool(
         lastSeen: d.lastSeen ?? null,
         ...(d.verdict ? { verdict: d.verdict } : {}),
         ...(reasonByDomain?.has(d.domainKey) ? { quarantined: true, quarantineReason: reasonByDomain.get(d.domainKey) } : {}),
+        ...(d.suggestedSpam ? { looksLikeSpam: true, looksLikeSpamReason: d.suggestedSpam, looksLikeSpamWhy: d.suggestedSpamLabel } : {}),
       })),
       note: GSC_SAMPLING_NOTE,
     });
@@ -1187,6 +1191,7 @@ registerQualifyTools(server);
 registerOnboardingReadTools(server);
 registerOnboardingNextTools(server);
 registerOnboardingProfileTools(server);
+registerGridSizingTools(server);
 registerPinnedLinkTools(server);
 registerOwnListingTools(server);
 registerGscControlTools(server);

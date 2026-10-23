@@ -17,6 +17,7 @@ import { enrichLocal } from "../../src/lib/local/enrichLocal.ts";
 import { makeBrandMatcher } from "../../src/lib/engine/enrich.ts";
 import { gscClientForProject } from "../gscSource.mjs";
 import { readTables } from "../vaultWrite.mjs";
+import { authedFetch } from "../vaultSource.mjs";
 import { DAY, PROJECT, guarded, json, projectRef, resolveProject } from "../toolkit.mjs";
 import { market } from "./competitors.mjs";
 import { buildLocalContext } from "./local.mjs";
@@ -173,7 +174,15 @@ export function registerOnboardingReadTools(server) {
         notes.push(`The Business Profile review race and posts switches could not be read (${String(e?.message || e).slice(0, 120)}): any that is on is missing from the total.`);
       }
       const active = rows.filter((k) => k.status === "active");
-      const c = switchCosts({ project: p, keywords: rows, gbpExtras });
+      let measured = {};
+      try {
+        const res = await authedFetch(`/api/ai/settings?client=${encodeURIComponent(p.id)}`);
+        const s = await res.json().catch(() => null);
+        measured = Object.fromEntries(Object.entries(s?.measured ?? {}).map(([k, v]) => [k, v?.usd]));
+      } catch {
+        /* no measured prices: Claude and Perplexity are counted as not asked, which is what the scheduler does without them */
+      }
+      const c = switchCosts({ project: p, keywords: rows, gbpExtras, measured });
       const units = c.lines.filter((l) => l.units);
       return json({
         project: projectRef(p),

@@ -10,7 +10,8 @@ import { primaryLinkMap } from "@/lib/backlinks/primaryLink";
 import { verdictMap } from "@/lib/backlinks/verdict";
 import { domainFlagMap, quarantineReason } from "@/lib/backlinks/quarantine";
 import { splitSpam } from "@/lib/backlinks/spamView";
-import { ShowSpamToggle } from "./spamView";
+import { ShowSpamToggle, SuggestionButtons } from "./spamView";
+import { useSpamSuggestions } from "@/lib/backlinks/useSpamSuggestions";
 import { ExternalLink, Link2, ShieldCheck } from "lucide-react";
 import type { DomainEntity } from "@/lib/backlinks/types";
 import { useBacklinkImports, useLinkEntities } from "@/lib/useBacklinks";
@@ -40,7 +41,8 @@ import { DetailSheet } from "./DetailSheet";
  * The referring-domains table (Links → Sites, and the Spam tab), in one of two modes.
  *
  * "clean" is Links → Sites: spam sites are left out and counted in "Show spam (N)"; with that on they stay in, each marked Spam
- * with why. "spam" is the Spam tab: only those. It is the SAME component either way rather than a second screen, which is the
+ * with why. Sites that only LOOK like spam (the stricter rules, src/lib/spam/own.ts) stay in, with a "Looks like spam" chip. "spam" is
+ * the Spam tab: only the confirmed ones. "suggested" is the Spam tab's review list: only the "Looks like spam" ones, with Confirm spam / Not spam. It is the SAME component either way rather than a second screen, which is the
  * only way the Spam tab genuinely keeps every feature — the filters, the column set, the verdicts, the source library and the
  * export are all there by construction instead of by remembering to port them. The paid checks are the Enrich menu's
  * (Links.tsx), told which sites are on screen through `onShown`.
@@ -57,7 +59,7 @@ export function Domains({
   toolbarExtra,
 }: {
   projectId: string;
-  mode?: "clean" | "spam";
+  mode?: "clean" | "spam" | "suggested";
   /** Links → Sites: keep spam sites in the list (marked). The Spam tab ignores it: it is all spam. */
   showSpam?: boolean;
   onShowSpam?: (next: boolean) => void;
@@ -66,7 +68,8 @@ export function Domains({
   /** Controls that sit with the filters (the Show switch and Enrich menu of Links). */
   toolbarExtra?: React.ReactNode;
 }) {
-  const filterKey = mode === "spam" ? "backlinksSpam" : "backlinksDomains";
+  const filterKey = mode === "spam" ? "backlinksSpam" : mode === "suggested" ? "backlinksSuggested" : "backlinksDomains";
+  const suggestions = useSpamSuggestions(projectId);
   const { filters } = useAppState();
   const saved = (filters[filterKey] as { search?: string } | undefined) ?? {};
   const [search, setSearch] = React.useState(saved.search ?? "");
@@ -180,13 +183,19 @@ export function Domains({
       flags
         ? domainsWithVerdict.map((d) => {
             const r = quarantineReason({ spamLinks: d.spamLinks, verdict: d.verdict, flag: flags.get(d.domainKey)?.flag });
-            return r ? { ...d, spamReason: r } : d;
+            if (r) return { ...d, spamReason: r };
+            const sg = suggestions.byDomain.get(d.domainKey);
+            return sg ? { ...d, suggestedSpam: sg } : d;
           })
         : null,
-    [domainsWithVerdict, flags],
+    [domainsWithVerdict, flags, suggestions],
   );
   const { visibleDomains, spamCount } = React.useMemo(() => {
-    if (!withReason) return { visibleDomains: mode === "spam" ? [] : domainsWithVerdict, spamCount: 0 };
+    if (!withReason) return { visibleDomains: mode === "clean" ? domainsWithVerdict : [], spamCount: 0 };
+    if (mode === "suggested") {
+      const sg = withReason.filter((d) => d.suggestedSpam && !d.spamReason);
+      return { visibleDomains: sg, spamCount: sg.length };
+    }
     if (mode === "spam") {
       const spam = withReason.filter((d) => d.spamReason);
       return { visibleDomains: spam, spamCount: spam.length };
@@ -240,12 +249,14 @@ export function Domains({
   const wide = useMediaQuery(TABLE_MEDIA);
   const loading = flags === undefined;
   const empty = {
-    icon: mode === "spam" ? ShieldCheck : Link2,
-    title: mode === "spam" ? "No spam domains" : "No linking sites yet",
+    icon: mode === "clean" ? Link2 : ShieldCheck,
+    title: mode === "spam" ? "No spam domains" : mode === "suggested" ? "Nothing looks like spam" : "No linking sites yet",
     description:
       mode === "spam"
         ? "Nothing has been set aside as spam for this client."
-        : "Import a backlink export to fill this list, one row for each site that links to this client.",
+        : mode === "suggested"
+          ? "No linking site matches the stricter spam rules (a template network, an SEO-sales anchor, a throwaway or site-checker name), or you already answered them all."
+          : "Import a backlink export to fill this list, one row for each site that links to this client.",
   };
   const empty2 = mode === "clean" && spamCount > 0 ? { ...empty, title: "Only spam sites so far", description: "Turn on Show spam to see them, with why each one is spam." } : empty;
   const open = (d: DomainEntity) => {
@@ -323,8 +334,13 @@ export function Domains({
               { label: "Source library", value: <AddToSourcesButton domainKey={d.domainKey} host={d.displayHost || d.domainKey} exampleUrl={d.bestLinkUrl} /> },
               { label: "Work Plan", value: <AddDomainWorkButton host={d.displayHost || d.domainKey} /> },
               {
-                label: d.spamReason ? "Spam" : "Mark as spam",
-                value: <SpamToggleButton domainKey={d.domainKey} host={d.displayHost || d.domainKey} spamLinks={d.spamLinks} verdict={d.verdict} mode={d.spamReason ? "spam" : "clean"} />,
+                label: d.spamReason ? "Spam" : d.suggestedSpam ? "Looks like spam" : "Mark as spam",
+                value:
+                  !d.spamReason && d.suggestedSpam ? (
+                    <SuggestionButtons domainKey={d.domainKey} host={d.displayHost || d.domainKey} reason={d.suggestedSpam} />
+                  ) : (
+                    <SpamToggleButton domainKey={d.domainKey} host={d.displayHost || d.domainKey} spamLinks={d.spamLinks} verdict={d.verdict} mode={d.spamReason ? "spam" : "clean"} />
+                  ),
               },
             ]}
             onOpen={open}

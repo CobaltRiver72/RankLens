@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 307 tools: 288 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 309 tools: 290 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -637,6 +637,7 @@ The per-client "Keyword volumes" switch (OFF for every client until the user tur
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `on` | boolean | yes |  |
+| `once` | boolean |  | true: read ONCE (each keyword is asked a single time, never refreshed monthly): a one-time cost, not a monthly one. This is how an onboarding profile switches it on. Google Ads gives one number for computer and phone together (no device split). Default false: monthly. |
 | `confirm` | boolean |  | Must be true to switch on. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
@@ -1157,6 +1158,7 @@ Write (dryRun: true first). Records, on the client's record: the phase the pipel
 | `phase` | integer |  | The phase now (0 to 12). |
 | `status` | `not_started` \| `waiting_for_kalraj` \| `done` |  | That phase's status (needs phase). Default: what it was, else not_started. |
 | `note` | string |  | A line for the phase: what was done and what is next. |
+| `phases` | { phase: integer, status?: `not_started` \| `waiting_for_kalraj` \| `done`, note?: string }[] |  | Record several phases in this one call (each with its status and note); `phase` above is the same for one. Used to catch the record up with what the stored data already shows done. |
 | `gate` | { n: integer, decision: string, by: string, note?: string, costUsd?: number } |  |  |
 | `unlock` | any |  | NOT ACCEPTED. Only Kalraj unlocks a client, in the app (Client → Setup → Unlock anyway, with a reason). Passing this is refused. |
 | `override` | string |  |  |
@@ -1184,7 +1186,7 @@ Phase 6 of the onboarding in one tool: a live Google check of a list of FILED ke
 
 ### `apply_onboarding_profile`
 
-Write (always call WITHOUT confirm first, say the total to Kalraj, apply only on his yes). Sets, in one go, the switches of a saved onboarding profile: Google checks (cadence, depth, computer and phone), Google Maps checks (the same schedule), the city keywords' own cadence (every 2 weeks; a keyword that already has its own cadence keeps it), the map grid's size, spacing and zoom, Business Profile reading (reviews and posts weekly; ONLY the client and the map competitors chosen for main keywords, up to the profile's cap, no nearby fill-ins, NO backfill), AI visibility Core weekly and AI per keyword, and keyword volumes when the profile has them on. The dry run lists every switch (now → set to, with what each costs a month) and the whole monthly cost, which is the sum of what the screens show for those switches; `whenFilled` adds what it comes to once the filed keywords are tracked and the 16 prompts are saved. It NEVER connects Search Console or Google Analytics (only Kalraj does, in Imports), never starts a backfill or a one-off paid read, never switches a filed keyword on, never chooses the grid's keywords (his gate 8) and never writes AI prompts (build_ai_prompts drafts them; set_ai_prompts saves them). `profile`: "standard" (default) or "light" (for small clients); the profiles are Kalraj's and are edited in the app (Client → Setup). A switch that cannot be set yet (Business Profile reading needs stored Google Maps checks) is left as it is and said so. The use is recorded on the client (onboarding_status shows which profile, when, by whom).
+Write (always call WITHOUT confirm first, say the total to Kalraj, apply only on his yes). Sets, in one go, the switches of a saved onboarding profile: Google checks (cadence, depth, computer and phone), Google Maps checks (the same schedule), the city keywords' own cadence (every 2 weeks; a keyword that already has its own cadence keeps it), the map grid's starting size, spacing and zoom (sizing it from results is grid_size_plan), Business Profile reading (reviews and posts weekly; ONLY the client and the map competitors chosen for main keywords, up to the profile's cap, no nearby fill-ins, NO backfill), AI visibility Core weekly and AI per keyword, and keyword volumes (read ONCE, no monthly refresh: a one-time cost shown apart from the monthly total). The dry run lists every switch (now → set to, with what each costs a month) and the whole monthly cost, which is the sum of what the screens show for those switches; `whenFilled` adds what it comes to once the filed keywords are tracked and the 16 prompts are saved. It NEVER connects Search Console or Google Analytics (only Kalraj does, in Imports), never starts a backfill or a one-off paid read, never switches a filed keyword on, never chooses the grid's keywords (his gate 8) and never writes AI prompts (build_ai_prompts drafts them; set_ai_prompts saves them). `profile`: "standard" (default) or "light" (for small clients); the profiles are Kalraj's and are edited in the app (Client → Setup). A switch that cannot be set yet (Business Profile reading needs stored Google Maps checks) is left as it is and said so. The use is recorded on the client (onboarding_status shows which profile, when, by whom).
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1192,6 +1194,20 @@ Write (always call WITHOUT confirm first, say the total to Kalraj, apply only on
 | `profile` | string |  | The profile: "standard" (default) or "light". By id or name. |
 | `confirm` | boolean |  | true: apply every switch. Omit: only the dry run (the list and the total). |
 | `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `grid_size_plan`
+
+Read-only and free by default: for each Core service (or the one named) it says where the sizing stands and what to do next. The rule (Kalraj's): scan the service's top 3 keywords at 7×7 (its main keyword, then money keywords, city keywords left out); STRONG = the client is in the Maps top 3 on at least `strongPct` percent of the grid's points (default 80, a setting of the onboarding profile; the average of the probe keywords); strong → the next step, one at a time (9×9, then miles further apart, then zoomed out one step), each priced first; not strong → stop. The service settles on the first step where it is NOT strong (a service weak at 7×7 stays 7×7: the work is to capture more of that grid), or on the widest step when strong all the way; that size is then used for ALL its keywords on the grid schedule. A scan already stored for a step is reused, never bought twice. With `confirm: true` it STARTS the next step's scans for the services that need them (PAID: each service's price is in the dry run, say the total to Kalraj first; needs the shop's pin confirmed; the scans take a few minutes: call again to read them and go on). With `apply: true` it writes the settled sizes to those services' scheduled keywords (free; no scan) and records every service's result and size on the client (project.onboarding.gridSizing: the size and why), which the Setup tab shows. The grid's KEYWORDS and their cadence stay Kalraj's gate 8: this never schedules a keyword.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `service` | string |  | Only this service (by name). Default: every Core service. |
+| `keywords` | string[] |  | With `service`: the keywords to scan instead of its top 3. |
+| `strongPct` | number |  | Strong = at least this percent of points in the top 3. Default: the onboarding profile's (80). |
+| `confirm` | boolean |  | true: start the next step's scans (they spend; price shown in the dry run). Omit: only the plan. |
+| `apply` | boolean |  | true: write the settled sizes to the services' scheduled keywords and record the results on the client. Free. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `gsc_sync_now`
@@ -2761,7 +2777,7 @@ A client's recorded verdicts (alive / unclaimed / removed / 404 / dead / toxic) 
 
 ### `backlink_overview`
 
-The Backlinks overview for one client in one call: totals, classification buckets, which tools found the links and sites (and every combination), dofollow / nofollow / UGC / sponsored, link status (live / lost / unknown) and which tool reports losses, verified indexation, how many links and sites you have reviewed (your verdicts), what is quarantined as spam and why, the imports behind it (tool, report, date, rows), and 'changes since the previous import' (the app's latestImportDiff: new links and sites, and the ones no longer in the newer export, which are NOT counted as lost). Quarantined (spam) domains are left out of the counts unless excludeQuarantined is false.
+The Backlinks overview for one client in one call: totals, classification buckets, which tools found the links and sites (and every combination), dofollow / nofollow / UGC / sponsored, link status (live / lost / unknown) and which tool reports losses, verified indexation, how many links and sites you have reviewed (your verdicts), what is quarantined as spam and why, how many sites only look like spam (looksLikeSpam: suggested by the stricter rules, not hidden, not in the quarantine counts), the imports behind it (tool, report, date, rows), and 'changes since the previous import' (the app's latestImportDiff: new links and sites, and the ones no longer in the newer export, which are NOT counted as lost). Quarantined (spam) domains are left out of the counts unless excludeQuarantined is false.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -3132,7 +3148,7 @@ Read-only. The client's record: name, domain, notes, industry, project start dat
 
 ### `onboarding_status`
 
-Read-only, free. READ THIS FIRST when onboarding or continuing a client. Returns whether tracking is ready (all required items done) and the 14 items, each done | missing | waiting_first_data | not_needed with one plain line and what it costs a month as set: Search Console, start date and baseline, shop pin, services and Core, Google rankings, Google Maps, city keywords (not_needed when the site has no location pages), competitors, map grid, Business Profile, AI visibility, AI per keyword, demand (volumes), Google Analytics (recommended, not required). Measured from stored data, never ticked by hand: 'switched on' is not enough, a first stored result is required. `missing` is what to do next. `locked` is true while tracking is not ready and Kalraj has not unlocked the client: then Monthly PR, the Link Plan, placement kits and website, Business Profile and link work in the Work Plan are refused (create_pr_release, approve_pr_release, create_link_plan_item, create_placement_kit, create_work_item and bulk_create_work_items for those kinds, apply_playbook, apply_linkmap_decision). Setup, research, reports, imports and urgent fixes stay open. Also returns the pipeline `phase` (0 to 12) with each phase's status, the ten `gates` (Kalraj's decisions: who, when, what), the onboarding `profile` last applied (which, by whom, when; null when none) and the override if Kalraj unlocked the client.
+Read-only, free. READ THIS FIRST when onboarding or continuing a client. Returns whether tracking is ready (all required items done) and the 14 items, each done | missing | waiting_first_data | not_needed with one plain line and what it costs a month as set: Search Console, start date and baseline, shop pin, services and Core, Google rankings, Google Maps, city keywords (not_needed when the site has no location pages), competitors, map grid, Business Profile, AI visibility, AI per keyword, demand (volumes), Google Analytics (recommended, not required). Measured from stored data, never ticked by hand: 'switched on' is not enough, a first stored result is required. `missing` is what to do next. `locked` is true while tracking is not ready and Kalraj has not unlocked the client: then Monthly PR, the Link Plan, placement kits and website, Business Profile and link work in the Work Plan are refused (create_pr_release, approve_pr_release, create_link_plan_item, create_placement_kit, create_work_item and bulk_create_work_items for those kinds, apply_playbook, apply_linkmap_decision). Setup, research, reports, imports and urgent fixes stay open. Also returns the pipeline `phase` (0 to 12) with each phase's status, the ten `gates` (Kalraj's decisions: who, when, what), the onboarding `profile` last applied (which, by whom, when; null when none), the map grid `gridSizing` per service (the size it settled on and why) and the override if Kalraj unlocked the client.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -3166,6 +3182,14 @@ ONE call instead of one serp_snapshot per keyword. For a list of keywords (defau
 ### `tracking_cost_summary`
 
 ONE read instead of the cost split over many calls: every paid switch of the client with its cost over 30 days, and the total. Google rankings, Google Maps rank, More businesses rank, Map grid, Keyword volumes, Report screenshots (the Tracking setup screen's total), Business Profile tracking, the review race and posts-and-photos reads, AI visibility (Core, starred daily, discovery, sentiment as set), AI for each keyword, All shops nearby, and competitor backlink pulls (DataForSEO is dollars; Ahrefs, Semrush and Mangools are units and stay units, never added to the dollars). Each line comes from the function that switch's own screen uses, for the client's settings and tracked keywords as they are now, so it matches the screens (and onboarding_status's monthly costs) to the cent; totalUsd is the sum of the lines as shown (each to the cent), totalExact the same before rounding. A switch that is off has no line. Say the total to the owner before any switch is turned on; read it back after. Read-only and free.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+
+### `onboarding_next`
+
+Read-only, free. READ THIS FIRST when onboarding or continuing a client; after every phase and every gate answer, call it again. From onboarding_status and the stored data it returns: the phase (0 to 12) and what is done (a phase is done when its data is there or a session recorded it done); `actions`: the exact calls to make now, in order, with their arguments (kind read | write | dry-run: free; paid: the confirm call, never before Kalraj's yes to the cost shown; `fill` names the arguments you work out yourself); `gate`: when a decision is Kalraj's, the ONE question to ask him, the free `bring` calls that give it its evidence, what to show him, the price he is saying yes to, the `record` call (onboarding_set, by: Kalraj) and the `ifYes` calls to make after his answer; `needsKalraj`: what only he can do (connect Search Console, confirm the shop pin); `nextPaid`: the price of the next paid step (read from the tools' own dry runs); `recordWhenDone`: the onboarding_set call that records the phase done; `outside`: steps outside RankLens (the live site, the client's hub files). It never spends, writes or unlocks anything. A restarted session resumes exactly where the stored state says.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -3555,7 +3579,7 @@ KPI totals (clicks, impressions, CTR, average position) for a date range — by 
 
 ### `list_backlinks`
 
-Reconciled backlinks for a project (GSC × Ahrefs × Semrush × Mangools × DataForSEO), spam-quarantined domains hidden by default, paged with cursor. Optional filters (all combine): bucket (confirmed | gsc-only | crawler-unverified | crawler-indexed | crawler-not-indexed), tool (gsc | ahrefs | semrush | mangools | dataforseo = present in that tool), rel (dofollow | nofollow | ugc | sponsored), target (page URL substring); minDr/maxDr, minUr/maxUr, minTraffic/maxTraffic (the linking site's), anchorContains, referringDomain, live (live | lost | unknown), reportedLostBy (a tool), lostBefore (reported lost and last seen by this day), firstSeenFrom/To, lastSeenFrom/To, verdict (not-reviewed | reviewed | alive | unclaimed | removed | 404 | dead | toxic), indexation, spamFlag (Ahrefs' flag). sort: confidence (default) | dr | ur | traffic | first_seen | last_seen | domain, with order. Each link carries your verdict when there is one. To judge links: set_link_verdict; to move a whole site: set_domain_flag.
+Reconciled backlinks for a project (GSC × Ahrefs × Semrush × Mangools × DataForSEO), spam-quarantined domains hidden by default, paged with cursor. Optional filters (all combine): bucket (confirmed | gsc-only | crawler-unverified | crawler-indexed | crawler-not-indexed), tool (gsc | ahrefs | semrush | mangools | dataforseo = present in that tool), rel (dofollow | nofollow | ugc | sponsored), target (page URL substring); minDr/maxDr, minUr/maxUr, minTraffic/maxTraffic (the linking site's), anchorContains, referringDomain, live (live | lost | unknown), reportedLostBy (a tool), lostBefore (reported lost and last seen by this day), firstSeenFrom/To, lastSeenFrom/To, verdict (not-reviewed | reviewed | alive | unclaimed | removed | 404 | dead | toxic), indexation, spamFlag (Ahrefs' flag). A link whose site only LOOKS like spam (a template network, an SEO-sales anchor, a throwaway or site-checker name: the stricter rules, suggested only) is NOT hidden and carries looksLikeSpam, looksLikeSpamReason and looksLikeSpamWhy. sort: confidence (default) | dr | ur | traffic | first_seen | last_seen | domain, with order. Each link carries your verdict when there is one. To judge links: set_link_verdict; to move a whole site: set_domain_flag.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -3615,7 +3639,7 @@ What the backlinks pointing at a client say. Returns the anchor profile (share o
 
 ### `refdomain_summary`
 
-Per referring-domain rollup recomputed from the export: presence per tool (GSC / Ahrefs / Semrush / Mangools / DataForSEO), link counts, best Domain Rating / Authority Score, traffic, your verdict on the site, and the domain's best (most-confirmed) bucket. Optional filters (all combine): bucket, tool, minDr/maxDr, minTraffic/maxTraffic, minLinks/maxLinks, referringDomain, verdict (not-reviewed | reviewed | alive | unclaimed | removed | 404 | dead | toxic), firstSeenFrom/To, lastSeenFrom/To; sort dr (default) | traffic | links | first_seen | last_seen | domain, with order. Spam-quarantined sites hidden by default (set_domain_flag moves a site).
+Per referring-domain rollup recomputed from the export: presence per tool (GSC / Ahrefs / Semrush / Mangools / DataForSEO), link counts, best Domain Rating / Authority Score, traffic, your verdict on the site, the domain's best (most-confirmed) bucket, and looksLikeSpam / looksLikeSpamReason / looksLikeSpamWhy on a site the stricter spam rules only suggest (not hidden). Optional filters (all combine): bucket, tool, minDr/maxDr, minTraffic/maxTraffic, minLinks/maxLinks, referringDomain, verdict (not-reviewed | reviewed | alive | unclaimed | removed | 404 | dead | toxic), firstSeenFrom/To, lastSeenFrom/To; sort dr (default) | traffic | links | first_seen | last_seen | domain, with order. Spam-quarantined sites hidden by default (set_domain_flag moves a site).
 
 | Field | Type | Required | Description |
 |---|---|---|---|

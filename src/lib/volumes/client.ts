@@ -19,6 +19,8 @@ export interface VolumeRow {
 
 export interface VolumesResponse {
   on: boolean;
+  /** The switch reads once (no monthly refresh): the cost is a one-time cost, for the keywords with no number yet. */
+  once?: boolean;
   pending: number;
   lastAt: number | null;
   due: boolean;

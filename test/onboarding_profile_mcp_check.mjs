@@ -143,8 +143,9 @@ async function main() {
   assert.equal(g1.status, 200);
   assert.deepEqual(g1.body.profiles.map((p) => p.id), ["standard", "light"]);
   assert.equal(g1.body.saved, false);
-  assert.equal(g1.body.profiles[0].grid.size, 9);
-  const put = await realFetch(`${base}/api/onboarding/profiles`, { method: "PUT", headers: { cookie, "content-type": "application/json" }, body: JSON.stringify({ profiles: [{ ...g1.body.profiles[0], grid: { size: 9, spacingMiles: 2, zoom: 12 } }, g1.body.profiles[1]] }) });
+  assert.equal(g1.body.profiles[0].grid.size, 7);
+  assert.deepEqual(g1.body.profiles[0].volumes, { on: true, once: true });
+  const put = await realFetch(`${base}/api/onboarding/profiles`, { method: "PUT", headers: { cookie, "content-type": "application/json" }, body: JSON.stringify({ profiles: [{ ...g1.body.profiles[0], grid: { size: 7, spacingMiles: 2, zoom: 12 } }, g1.body.profiles[1]] }) });
   assert.equal(put.status, 200, await put.text());
   const g2 = await api("/api/onboarding/profiles");
   assert.equal(g2.body.saved, true);
@@ -156,7 +157,7 @@ async function main() {
   const dry = await call("apply_onboarding_profile", { project: "p-prof" });
   assert.equal(dry.dryRun, true);
   assert.equal(dry.wrote, false);
-  assert.equal(dry.switches.length, 8);
+  assert.equal(dry.switches.length, 9);
   assert.equal(dry.profile.id, "standard");
   assert.ok(dry.notDone.some((t) => /Search Console and Google Analytics/.test(t)));
   const gbpLine = dry.switches.find((s) => s.switch === "Business Profile reading");
@@ -172,7 +173,7 @@ async function main() {
   assert.equal(dry2.dryRun, true, "dryRun wins over confirm");
   assert.ok(dry2.monthlyCost.after < dry.monthlyCost.after, "light costs less");
   await call("apply_onboarding_profile", { project: "p-prof", profile: "huge" }, { expectError: true });
-  log(`  ok: 8 switches, $${dry.monthlyCost.after} a month (light $${dry2.monthlyCost.after}), nothing written`);
+  log(`  ok: 9 switches, $${dry.monthlyCost.after} a month (light $${dry2.monthlyCost.after}), nothing written`);
 
   log("\n3. confirm applies them all in one go");
   const done = await call("apply_onboarding_profile", { project: "p-prof", confirm: true });
@@ -180,7 +181,9 @@ async function main() {
   const p = (await vaultTable("project"))[0];
   assert.deepEqual(p.rankSchedule, { cadence: "weekly", depth: 20, device: "both" });
   assert.equal(p.mapsSchedule.on, true);
-  assert.deepEqual([p.mapGrid.size, p.mapGrid.spacingMiles, p.mapGrid.zoom], [9, 2, 12]);
+  assert.deepEqual([p.mapGrid.size, p.mapGrid.spacingMiles, p.mapGrid.zoom], [7, 2, 12]);
+  assert.deepEqual([p.keywordVolumes.on, p.keywordVolumes.once], [true, true], "volumes: on, read once");
+  assert.ok(dry.oneTimeCost.now >= 0 && "whenFilled" in dry.oneTimeCost);
   assert.equal(p.aiTracking.on, true);
   assert.equal(p.aiTracking.keywords, true);
   assert.equal(p.gbpTracking, undefined, "GBP waits for stored Maps checks");

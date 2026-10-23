@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import { parseBacklinkFiles, commitParsedBacklinks } from "@/lib/backlinks/importer";
 import { classifyBacklinkHeader } from "@/lib/backlinks/detect";
-import { capBadge } from "@/lib/backlinks/copy";
+import { capBadge, TOOL_PLAIN } from "@/lib/backlinks/copy";
 import type {
   ParsedBacklinkImport,
   ParsedBacklinkFile,
@@ -112,6 +112,13 @@ function requirementHint(granularity: LinkGranularity): string {
   return "Map a source / referring page URL column.";
 }
 
+/** Where to export a competitor's links in each tool (one line, shown when the dialog is opened for a tool). */
+export const EXPORT_HINT: Record<"ahrefs" | "semrush" | "mangools", string> = {
+  ahrefs: "In Ahrefs: Site Explorer → their domain → Backlinks → Export (CSV).",
+  semrush: "In Semrush: Backlink Analytics → their domain → Backlinks tab → Export (CSV).",
+  mangools: "In Mangools: LinkMiner → their domain → Export → CSV.",
+};
+
 type Phase = "idle" | "parsing" | "review" | "committing" | "summary" | "error";
 
 export function ImportBacklinksDialog({
@@ -120,6 +127,7 @@ export function ImportBacklinksDialog({
   projectId,
   onDone,
   initialOwner = "client",
+  initialTool,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
@@ -127,6 +135,8 @@ export function ImportBacklinksDialog({
   onDone?: () => void;
   /** "client", or a competitor's domain (Imports → Backlinks opens the dialog for a chosen competitor). */
   initialOwner?: string;
+  /** The tool the export should come from (the coverage grid's Upload CSV): a one-line hint on where to export it, and a warning if the file is from another tool. */
+  initialTool?: "ahrefs" | "semrush" | "mangools";
 }) {
   const [phase, setPhase] = React.useState<Phase>("idle");
   const [dragging, setDragging] = React.useState(false);
@@ -441,7 +451,8 @@ export function ImportBacklinksDialog({
             <div className="flex h-12 w-12 items-center justify-center rounded-full bg-accent text-primary">
               <Upload className="h-6 w-6" aria-hidden />
             </div>
-            <h3 className="mt-4 text-base font-semibold">Drop backlink exports here</h3>
+            <h3 className="mt-4 text-base font-semibold">{initialTool ? `Drop the ${TOOL_PLAIN[initialTool]} export here` : "Drop backlink exports here"}</h3>
+            {initialTool && <p className="mt-1 max-w-md text-sm font-medium">{EXPORT_HINT[initialTool]}</p>}
             <p className="mt-1 max-w-md text-sm text-muted-foreground">
               CSV, Excel or ZIP from Search Console, Ahrefs, Semrush or Mangools (DataForSEO comes by API). You can import several at once.
             </p>
@@ -490,6 +501,11 @@ export function ImportBacklinksDialog({
               </p>
             )}
           </div>
+        )}
+        {phase === "review" && parsed && initialTool && recognized.some((f) => f.tool !== initialTool) && (
+          <Note tone="warning">
+            You asked for a {TOOL_PLAIN[initialTool]} export, but {recognized.filter((f) => f.tool !== initialTool).map((f) => `${f.fileName} looks like ${f.tool ? TOOL_PLAIN[f.tool] : "another tool"}`).join("; ")}. It will be saved under the tool it looks like.
+          </Note>
         )}
         {phase === "review" && parsed && (
           <div className="space-y-2">

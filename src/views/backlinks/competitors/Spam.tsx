@@ -8,7 +8,7 @@ import * as React from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Loader2, ShieldAlert } from "lucide-react";
 import { TOOL_PLAIN } from "@/lib/backlinks/copy";
-import { SPAM_REASON_LABEL, type CompetitorSpamReason } from "@/lib/market/spam";
+import { SPAM_REASON_LABEL, type CompetitorSpamReason } from "@/lib/spam/engine";
 import type { LinkSite } from "@/lib/market/backlinks";
 import { DataTable, type ColumnMetaRL } from "@/components/DataTable";
 import { Button } from "@/components/ui/button";

@@ -49,6 +49,7 @@ import { Sources } from "@/views/backlinks/Sources";
 import { ActionQueue } from "@/views/backlinks/ActionQueue";
 import { ImportsTab } from "@/views/backlinks/ImportsTab";
 import { SpamTab } from "@/views/backlinks/SpamTab";
+import { useSpamSuggestions } from "@/lib/backlinks/useSpamSuggestions";
 import { FixTab } from "@/views/backlinks/FixTab";
 import { CompetitorsGroup } from "@/views/backlinks/competitors/CompetitorsGroup";
 
@@ -136,6 +137,12 @@ export function Backlinks() {
   }
 
   const isYours = place.group === "yours";
+  // "Looks like spam" waiting for a decision: a count on the Spam tab.
+  const suggestions = useSpamSuggestions(projectId);
+  const groupTabs = React.useMemo(
+    () => (place.group === "yours" ? GROUP_TABS.yours.map((t) => (t.id === "spam" ? { ...t, count: suggestions.byDomain.size } : t)) : place.group === "work" ? GROUP_TABS.work : []),
+    [place.group, suggestions.byDomain.size],
+  );
 
   return (
     <FillView>
@@ -182,7 +189,7 @@ export function Backlinks() {
       ) : (
         <>
           {place.group !== "competitors" && (
-            <Tabs label={`Backlinks: ${BACKLINK_GROUPS.find((g) => g.id === place.group)?.label}`} tabs={GROUP_TABS[place.group]} value={place.tab} onChange={(tab) => go(encodePlace({ group: place.group, tab }))} />
+            <Tabs label={`Backlinks: ${BACKLINK_GROUPS.find((g) => g.id === place.group)?.label}`} tabs={groupTabs} value={place.tab} onChange={(tab) => go(encodePlace({ group: place.group, tab }))} />
           )}
 
           {projectId && (

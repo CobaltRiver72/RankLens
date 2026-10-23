@@ -15,6 +15,7 @@ export const PER_CLIENT_FILTERS: ReadonlySet<string> = new Set([
   "backlinksPage", // Backlinks → Links to a page: the page address
   "backlinksDomains", // Backlinks → Domains: search and filters
   "backlinksSpam", // Backlinks → Spam: search and filters
+  "backlinksSuggested", // Backlinks → Spam → Looks like spam: search and filters
   "backlinksLinks", // Backlinks → All links: search and filters (anchor, domain…)
 ]);
 

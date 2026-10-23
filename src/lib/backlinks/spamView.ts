@@ -24,3 +24,6 @@ export function splitSpam<T>(rows: readonly T[], reasonOf: (row: T) => Quarantin
 
 /** The label: "Show spam (12)". */
 export const showSpamLabel = (n: number) => `Show spam (${n.toLocaleString("en-US")})`;
+
+/** The review prompt on Your links → Spam: "12 look like spam — review". */
+export const reviewLabel = (n: number) => `${n.toLocaleString("en-US")} look like spam — review`;

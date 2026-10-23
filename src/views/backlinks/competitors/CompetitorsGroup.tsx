@@ -10,6 +10,8 @@ import * as React from "react";
 import { Note } from "@/components/ui/note";
 import { Tabs } from "@/components/ui/tabs";
 import { ALL, useCompetitorList, useScope } from "./shared";
+import { ImportBacklinksDialog } from "@/views/backlinks/ImportBacklinksDialog";
+import type { PullSource } from "@/lib/market/backlinks";
 import { GetLinksDialog } from "./GetLinksDialog";
 import { ImportsTab } from "./Imports";
 import { KeepFreshDialog } from "./KeepFreshDialog";
@@ -37,7 +39,8 @@ export function CompetitorsGroup({ projectId, tab, competitor, onPlace }: { proj
   const current: CompetitorsTab = isTab(tab) ? tab : "overview";
   const pick = competitor || ALL;
   const [reload, setReload] = React.useState(0);
-  const [getLinks, setGetLinks] = React.useState<{ competitor?: string } | null>(null);
+  const [getLinks, setGetLinks] = React.useState<{ competitor?: string; source?: PullSource } | null>(null);
+  const [upload, setUpload] = React.useState<{ competitor: string; tool: "ahrefs" | "semrush" | "mangools" } | null>(null);
   const [keepFresh, setKeepFresh] = React.useState(false);
   const { scope, error } = useScope(projectId, reload);
   const competitors = useCompetitorList(projectId, scope);
@@ -76,10 +79,11 @@ export function CompetitorsGroup({ projectId, tab, competitor, onPlace }: { proj
           />
         )}
         {current === "spam" && <SpamTab projectId={projectId} competitor={pick} onCompetitor={onCompetitor} competitors={competitors} scope={scope} onSpamChanged={refresh} />}
-        {current === "imports" && <ImportsTab projectId={projectId} competitor={pick} onCompetitor={onCompetitor} competitors={competitors} reload={reload} />}
+        {current === "imports" && <ImportsTab projectId={projectId} competitor={pick} onCompetitor={onCompetitor} competitors={competitors} reload={reload} onPull={(c, tool) => setGetLinks({ competitor: c, source: tool })} onUpload={(c, tool) => setUpload({ competitor: c, tool })} />}
       </div>
 
-      <GetLinksDialog open={!!getLinks} onOpenChange={(o) => !o && setGetLinks(null)} projectId={projectId} competitors={competitors} initialCompetitor={getLinks?.competitor ?? (pick !== ALL ? pick : undefined)} onPulled={refresh} />
+      <GetLinksDialog open={!!getLinks} onOpenChange={(o) => !o && setGetLinks(null)} projectId={projectId} competitors={competitors} initialCompetitor={getLinks?.competitor ?? (pick !== ALL ? pick : undefined)} initialSource={getLinks?.source} onPulled={refresh} />
+      <ImportBacklinksDialog open={!!upload} onOpenChange={(o) => { if (!o) { setUpload(null); refresh(); } }} projectId={projectId} initialOwner={upload?.competitor ?? "client"} initialTool={upload?.tool} onDone={refresh} />
       <KeepFreshDialog open={keepFresh} onOpenChange={setKeepFresh} projectId={projectId} />
     </div>
   );

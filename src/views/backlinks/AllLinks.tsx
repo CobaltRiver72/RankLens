@@ -13,6 +13,7 @@ import { useBacklinkImports, useDomainEntities } from "@/lib/useBacklinks";
 import { verdictMap } from "@/lib/backlinks/verdict";
 import { domainFlagMap, quarantineReason } from "@/lib/backlinks/quarantine";
 import { splitSpam } from "@/lib/backlinks/spamView";
+import { useSpamSuggestions } from "@/lib/backlinks/useSpamSuggestions";
 import { ShowSpamToggle } from "./spamView";
 import { useAppState } from "@/store/appState";
 import { DataTable } from "@/components/DataTable";
@@ -209,13 +210,17 @@ export function AllLinks({
     return m;
   }, [all]);
   // Each link carries why its site is spam (merged here, for display: never stored).
+  // "Looks like spam" (the stricter rules, suggested only): the link stays in the list with a chip, nothing is hidden for it.
+  const suggestions = useSpamSuggestions(projectId);
   const withReason = React.useMemo(() => {
     if (!flags) return null;
     return allWithVerdict.map((l) => {
       const r = quarantineReason({ spamLinks: spamCountByDomain.get(l.sourceDomainKey), verdict: l.verdict, flag: flags.get(l.sourceDomainKey)?.flag });
-      return r ? { ...l, spamReason: r } : l;
+      if (r) return { ...l, spamReason: r };
+      const sg = suggestions.byDomain.get(l.sourceDomainKey);
+      return sg ? { ...l, suggestedSpam: sg } : l;
     });
-  }, [allWithVerdict, flags, spamCountByDomain]);
+  }, [allWithVerdict, flags, spamCountByDomain, suggestions]);
   const { rows: cleanLinks, spam: spamCount } = React.useMemo(
     () => (withReason ? splitSpam(withReason, (l) => l.spamReason, showSpam) : { rows: allWithVerdict, spam: 0 }),
     [withReason, allWithVerdict, showSpam],

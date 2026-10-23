@@ -13,19 +13,22 @@
 // ---------------------------------------------------------------------------
 
 import { aiCost, trackingForTier, type MeasuredPrices } from "../ai/cost.ts";
-import { keywordCost, keywordPlatformsOf } from "../ai/keywords.ts";
+import { keywordPlatformsOf } from "../ai/keywords.ts";
 import { platformOf, type PlatformId } from "../ai/platforms.ts";
 import { DEFAULT_TRACKING as AI_DEFAULT, type AiPrompt, type AiTracking, type PromptKind } from "../ai/types.ts";
 import { savedGrid } from "../grid/geometry.ts";
 import { GRID_CADENCE_LABEL, gridSchedule, withGridSchedule, type MapGridSetting } from "../grid/schedule.ts";
-import { DEFAULT_READ_CAP, MAX_BUSINESSES, normalizeTracking as gbpTracking, trackingCost as gbpCost } from "../gbp/tracking.ts";
+import { DEFAULT_READ_CAP, MAX_BUSINESSES, normalizeTracking as gbpTracking } from "../gbp/tracking.ts";
 import type { GbpTracking } from "../gbp/types.ts";
 import { keywordState } from "../rank/keywordState.ts";
 import { normalizeMapsSchedule, type MapsSchedule } from "../rank/mapsSchedule.ts";
 import { CADENCE_LABEL, DEVICE_LABEL, isDeviceChoice, normalizeSchedule, type DeviceChoice, type KeywordSchedule, type RankSchedule } from "../rank/schedule.ts";
 import { pageKey } from "../rank/trackedPositions.ts";
 import { DEFAULT_MAPS_DEPTH } from "../serp/depth.ts";
-import { trackingMonthlyCost } from "../rank/trackingCost.ts";
+import { DEFAULT_PROBES, DEFAULT_STRONG_PCT, probeKeywords, sizeLadder, stepLabel } from "../grid/sizePlan.ts";
+import { scanCost } from "../grid/geometry.ts";
+import { volumesOneTimeCost } from "../rank/trackingCost.ts";
+import { switchCosts as allSwitchCosts } from "../rank/switchCosts.ts";
 import { normalizeOnboarding, type Onboarding } from "./state.ts";
 
 // --- the profile ------------------------------------------------------------------------------------------------------------------------
@@ -49,14 +52,19 @@ export interface OnboardingProfile {
   maps: { on: boolean; depth: number };
   /** The city keywords' own cadence ("same" leaves them on the client's). */
   city: { cadence: CityCadence };
-  /** The map grid: size, miles between points, zoom. The grid's keywords are Kalraj's gate 8 and are never set here. */
+  /** The map grid's starting size, miles between points and zoom (a client's default; the sizing below steps a service up from it). The grid's keywords are Kalraj's gate 8 and are never set here. */
   grid: { size: number; spacingMiles: number; zoom: number };
+  /**
+   * Map grid size from results (src/lib/grid/sizePlan.ts): per Core service, scan its top `probes` keywords at the start size, and step up while the client is in
+   * the Maps top 3 at `strongPct` percent of the points or more. Each step is a paid scan shown first (grid_size_plan); the profile only records the rule.
+   */
+  gridSizing: { on: boolean; strongPct: number; probes: number };
   /** Business Profile reading: the client and the chosen map competitors only (no fill-ins), at most `cap` businesses. Never a backfill. */
   gbp: { on: boolean; reviews: boolean; posts: boolean; cap: number };
   /** AI visibility: the Core platforms, weekly; and each tracked keyword asked of `keywordPlatforms`. */
   ai: { on: boolean; cadence: "weekly" | "monthly"; keywords: boolean; keywordPlatforms: PlatformId[] };
-  /** Keyword volumes (monthly). */
-  volumes: { on: boolean };
+  /** Keyword volumes, read ONCE (each keyword asked a single time, never refreshed monthly): a one-time cost. Google gives one number for computer and phone together. */
+  volumes: { on: boolean; once: boolean };
 }
 
 /** The two profiles as shipped: Kalraj's defaults (brief §3, 2026-10-22) and a lighter one. Both are editable in the app. */
@@ -64,26 +72,28 @@ export const DEFAULT_PROFILES: Record<ProfileId, OnboardingProfile> = {
   standard: {
     id: "standard",
     name: "Standard",
-    summary: "Computer and phone, weekly, depth 20, Maps the same, city keywords every 2 weeks, map grid 9×9 at 2 miles, Business Profile reviews and posts, AI Core weekly and each keyword asked of the AIs.",
+    summary: "Computer and phone, weekly, depth 20, Maps the same, city keywords every 2 weeks, map grid sized from results (start 7×7 at 2 miles), Business Profile reviews and posts, AI Core weekly, each keyword asked of the AIs, keyword volumes read once.",
     rank: { cadence: "weekly", depth: 20, device: "both" },
     maps: { on: true, depth: DEFAULT_MAPS_DEPTH },
     city: { cadence: "biweekly" },
-    grid: { size: 9, spacingMiles: 2, zoom: 12 },
+    grid: { size: 7, spacingMiles: 2, zoom: 12 },
+    gridSizing: { on: true, strongPct: DEFAULT_STRONG_PCT, probes: DEFAULT_PROBES },
     gbp: { on: true, reviews: true, posts: true, cap: DEFAULT_READ_CAP },
     ai: { on: true, cadence: "weekly", keywords: true, keywordPlatforms: ["ai_mode", "chatgpt", "gemini", "copilot"] },
-    volumes: { on: false },
+    volumes: { on: true, once: true },
   },
   light: {
     id: "light",
     name: "Light",
-    summary: "For small clients: computer only, weekly, Maps the same, city keywords every 2 weeks, map grid 7×7, Business Profile reviews for a few competitors, AI Core weekly, nothing per keyword.",
+    summary: "For small clients: computer only, weekly, Maps the same, city keywords every 2 weeks, map grid sized from results (start 7×7), Business Profile reviews for a few competitors, AI Core weekly, nothing per keyword, keyword volumes read once.",
     rank: { cadence: "weekly", depth: 20, device: "desktop" },
     maps: { on: true, depth: DEFAULT_MAPS_DEPTH },
     city: { cadence: "biweekly" },
     grid: { size: 7, spacingMiles: 2, zoom: 12 },
+    gridSizing: { on: true, strongPct: DEFAULT_STRONG_PCT, probes: DEFAULT_PROBES },
     gbp: { on: true, reviews: true, posts: false, cap: 6 },
     ai: { on: true, cadence: "weekly", keywords: false, keywordPlatforms: ["ai_mode", "chatgpt", "gemini", "copilot"] },
-    volumes: { on: false },
+    volumes: { on: true, once: true },
   },
 };
 
@@ -116,9 +126,10 @@ export function normalizeProfile(raw: unknown, id: ProfileId): OnboardingProfile
     maps: { on: bool(r.maps?.on, d.maps.on), depth: num(r.maps?.depth, d.maps.depth, 10, 100) },
     city: { cadence: CITY_CADENCES.includes(r.city?.cadence) ? r.city.cadence : d.city.cadence },
     grid: { size: [3, 5, 7, 9, 11, 13, 15].includes(Number(grid.size)) ? Number(grid.size) : d.grid.size, spacingMiles: Number.isFinite(sp) && sp >= 0.1 && sp <= 10 ? Math.round(sp * 100) / 100 : d.grid.spacingMiles, zoom: num(grid.zoom, d.grid.zoom, 3, 21) },
+    gridSizing: { on: bool(r.gridSizing?.on, d.gridSizing.on), strongPct: num(r.gridSizing?.strongPct, d.gridSizing.strongPct, 50, 100), probes: num(r.gridSizing?.probes, d.gridSizing.probes, 1, 5) },
     gbp: { on: bool(gbp.on, d.gbp.on), reviews: bool(gbp.reviews, d.gbp.reviews), posts: bool(gbp.posts, d.gbp.posts), cap: num(gbp.cap, d.gbp.cap, 1, MAX_BUSINESSES) },
     ai: { on: bool(ai.on, d.ai.on), cadence: ai.cadence === "monthly" ? "monthly" : "weekly", keywords: bool(ai.keywords, d.ai.keywords), keywordPlatforms: kp },
-    volumes: { on: bool(r.volumes?.on, d.volumes.on) },
+    volumes: { on: bool(r.volumes?.on, d.volumes.on), once: bool(r.volumes?.once, d.volumes.once) },
   };
 }
 
@@ -143,7 +154,7 @@ export interface CostableProject {
   mapsSchedule?: MapsSchedule | null;
   finderSchedule?: unknown;
   mapGrid?: MapGridSetting | null;
-  keywordVolumes?: { on?: boolean } | null;
+  keywordVolumes?: { on?: boolean; once?: boolean; since?: number } | null;
   reportShots?: unknown;
   gbpTracking?: GbpTracking | null;
   aiTracking?: Partial<AiTracking> | null;
@@ -162,35 +173,25 @@ export interface CostableKeyword {
 export type SwitchCosts = Partial<Record<"rankings" | "maps" | "grid" | "demand" | "gbp" | "ai" | "aiKeywords", number>>;
 
 /**
- * The monthly cost of each switch as set, from the same helpers the screens use. `activeKeywords` are the TRACKING keywords (filed ones cost nothing).
- * GBP is priced at the businesses the owner agreed (`gbpTracking.businesses`, 10 for a switch made before the map competitors), AI at the saved prompts.
+ * The monthly cost of each switch as set, keyed as onboarding_status's items are. `activeKeywords` are the TRACKING keywords (filed ones cost
+ * nothing). It reads src/lib/rank/switchCosts.ts, the one function tracking_cost_summary and onboarding_status use, so a profile's totals and
+ * the status costs can never disagree.
  */
 export function switchCosts(p: CostableProject, activeKeywords: readonly CostableKeyword[], o: { measured?: MeasuredPrices } = {}): SwitchCosts {
   const out: SwitchCosts = {};
-  const active = activeKeywords.filter((r) => !r.status || r.status === "active");
   try {
-    const t = trackingMonthlyCost(p as Parameters<typeof trackingMonthlyCost>[0], active);
-    if (p.rankSchedule && p.rankSchedule.cadence !== "off") out.rankings = t.lines.google;
-    if (p.mapsSchedule?.on) out.maps = t.lines.maps + t.lines.finder;
-    if (t.lines.grid) out.grid = t.lines.grid;
-    if (t.lines.volumes) out.demand = t.lines.volumes;
+    const { lines } = allSwitchCosts({ project: p as Parameters<typeof allSwitchCosts>[0]["project"], keywords: activeKeywords as Parameters<typeof allSwitchCosts>[0]["keywords"], measured: o.measured });
+    const by = Object.fromEntries(lines.map((l) => [l.key, l.usd])) as Partial<Record<string, number>>;
+    // A switch that is on keeps its line even at $0 (AI Core with no prompts saved yet); one that is off has none.
+    if (by.google || (p.rankSchedule && p.rankSchedule.cadence !== "off")) out.rankings = by.google ?? 0;
+    if (by.maps || by.finder || p.mapsSchedule?.on) out.maps = (by.maps ?? 0) + (by.finder ?? 0);
+    if (by.grid) out.grid = by.grid;
+    if (by.volumes) out.demand = by.volumes;
+    if (by.gbp || p.gbpTracking?.on) out.gbp = by.gbp ?? 0;
+    if (by.ai || p.aiTracking?.on) out.ai = by.ai ?? 0;
+    if (by.aiKeywords || p.aiTracking?.keywords) out.aiKeywords = by.aiKeywords ?? 0;
   } catch {
     /* a cost that cannot be worked out is left off */
-  }
-  try {
-    if (p.gbpTracking?.on) {
-      const cfg = gbpTracking(p.gbpTracking);
-      out.gbp = gbpCost(cfg.businesses ?? 10, cfg).usd;
-    }
-  } catch {
-    /* left off */
-  }
-  try {
-    const tracking = { ...AI_DEFAULT, ...(p.aiTracking ?? {}) } as AiTracking;
-    if (p.aiTracking?.on) out.ai = aiCost(tracking, (p.aiPrompts ?? []).filter((x) => x?.active !== false), o.measured).monthlyUsd;
-    if (p.aiTracking?.keywords) out.aiKeywords = keywordCost(tracking, active, o.measured).monthlyUsd;
-  } catch {
-    /* left off */
   }
   for (const k of Object.keys(out) as (keyof SwitchCosts)[]) out[k] = +Number(out[k]).toFixed(2);
   return out;
@@ -202,6 +203,8 @@ export const sumCosts = (c: SwitchCosts): number => +Object.values(c).reduce((n,
 
 export interface ProfileKeyword extends CostableKeyword {
   id: string;
+  tier?: "money" | "supporting";
+  priority?: "low" | "medium" | "high";
   stoppedAt?: number | null;
   pageUrl?: string;
   tags?: string[];
@@ -218,7 +221,7 @@ export interface GbpPreview {
 }
 
 export interface SwitchLine {
-  key: "rankings" | "maps" | "cityCadence" | "grid" | "gbp" | "ai" | "aiKeywords" | "demand";
+  key: "rankings" | "maps" | "cityCadence" | "grid" | "gridSizing" | "gbp" | "ai" | "aiKeywords" | "demand";
   label: string;
   /** What it is now and what the profile sets, in words. */
   before: string;
@@ -232,6 +235,8 @@ export interface SwitchLine {
   /** What it costs a month before and after (0 when off). */
   beforeUsd: number;
   afterUsd: number;
+  /** A one-time cost this switch will spend (a read-once volumes pull, the first map grid scans), NOT part of the monthly total. */
+  oneTimeUsd?: number;
 }
 
 export interface ProfilePlan {
@@ -243,13 +248,15 @@ export interface ProfilePlan {
   beforeTotalUsd: number;
   deltaUsd: number;
   /** The same total if every FILED keyword were tracked and the 16 prompts of the pattern were saved: what the client costs once the roster and the prompts exist. */
-  whenFilled: { totalUsd: number; filedKeywords: number; promptsAssumed: number };
+  whenFilled: { totalUsd: number; filedKeywords: number; promptsAssumed: number; oneTimeUsd: number };
+  /** What the profile's read-once and first-step switches spend ONCE for the keywords tracking now (volumes; the first map grid scans). Not monthly. */
+  oneTimeUsd: number;
   /** True when at least one switch changes. */
   changes: boolean;
   /** Raises what is spent (a switch goes on or a cost rises): the apply needs a confirm either way; the app's button says "Yes, set up". */
   spendsMore: boolean;
   /** What is written: the project's columns and the city keywords' own cadence. */
-  patch: Partial<{ rankSchedule: RankSchedule; mapsSchedule: MapsSchedule; mapGrid: MapGridSetting; gbpTracking: GbpTracking; aiTracking: AiTracking; keywordVolumes: { on: boolean; since?: number } }>;
+  patch: Partial<{ rankSchedule: RankSchedule; mapsSchedule: MapsSchedule; mapGrid: MapGridSetting; gbpTracking: GbpTracking; aiTracking: AiTracking; keywordVolumes: { on: boolean; since?: number; once?: boolean } }>;
   keywordSchedules: { id: string; query: string; schedule: KeywordSchedule }[];
   /** Said in every dry run. */
   notDone: string[];
@@ -283,6 +290,8 @@ export function planProfile(o: {
   keywords: readonly ProfileKeyword[];
   locationPageKeys: ReadonlySet<string>;
   gbp: GbpPreview | null;
+  /** The client's services (Core ones are sized from results). */
+  services?: readonly { name: string; core?: boolean; url?: string; mainKeyword?: string }[];
   measured?: MeasuredPrices;
   now: number;
 }): ProfilePlan {
@@ -336,8 +345,9 @@ export function planProfile(o: {
   if (!same({ size: gridNow.size, spacingMiles: gridNow.spacingMiles, zoom: gridNow.zoom }, { size: gridCfg.size, spacingMiles: gridCfg.spacingMiles, zoom: gridCfg.zoom })) patch.mapGrid = gridNext;
 
   // 5. Volumes.
-  next.keywordVolumes = profile.volumes.on ? { on: true } : p.keywordVolumes?.on ? { on: false } : p.keywordVolumes ?? null;
-  if (!!p.keywordVolumes?.on !== profile.volumes.on) patch.keywordVolumes = profile.volumes.on ? { on: true, since: now } : { on: false };
+  const volOnce = profile.volumes.on && profile.volumes.once;
+  next.keywordVolumes = profile.volumes.on ? { on: true, ...(volOnce ? { once: true } : {}) } : p.keywordVolumes?.on ? { on: false } : p.keywordVolumes ?? null;
+  if (!!p.keywordVolumes?.on !== profile.volumes.on || (profile.volumes.on && !!p.keywordVolumes?.once !== volOnce)) patch.keywordVolumes = profile.volumes.on ? { on: true, since: p.keywordVolumes?.on ? p.keywordVolumes.since ?? now : now, ...(volOnce ? { once: true } : {}) } : { on: false };
 
   // 6. Business Profile reading.
   let gbpSkipped: string | undefined;
@@ -376,6 +386,22 @@ export function planProfile(o: {
   const allActive = withCity([...tracking, ...filed.map((k) => ({ ...k, status: "active" }))]);
   const filledProject: CostableProject = { ...next, aiPrompts: prompts.length >= 16 ? prompts : patternPrompts() };
   const filledTotal = sumCosts(switchCosts(filledProject, allActive, { measured: o.measured }));
+
+  // One-time costs: the read-once volumes pull, and the first map grid scans (each Core service's top keywords at the start size). Never in the monthly total.
+  const volOneTime = volumesOneTimeCost(next as Parameters<typeof volumesOneTimeCost>[0], trackingAfter);
+  const volOneTimeFilled = volumesOneTimeCost(next as Parameters<typeof volumesOneTimeCost>[0], allActive);
+  const coreServices = (o.services ?? []).filter((s) => s.core);
+  const isCity = (r: { pageUrl?: string; tags?: string[] }) => isCityKeyword(r, o.locationPageKeys);
+  const firstStep = sizeLadder({ spacingMiles: profile.grid.spacingMiles, zoom: profile.grid.zoom })[0];
+  const sizing = coreServices.map((s) => {
+    const probes = probeKeywords(s, tracking as Parameters<typeof probeKeywords>[1], isCity, profile.gridSizing.probes);
+    const probesFilled = probeKeywords(s, allActive as Parameters<typeof probeKeywords>[1], isCity, profile.gridSizing.probes);
+    return { name: s.name, probes, probesFilled };
+  });
+  const gridFirstUsd = +sizing.reduce((n, s) => n + scanCost(firstStep, s.probes.length).usd, 0).toFixed(4);
+  const gridFirstFilledUsd = +sizing.reduce((n, s) => n + scanCost(firstStep, s.probesFilled.length).usd, 0).toFixed(4);
+  const oneTimeUsd = +(volOneTime + (profile.gridSizing.on ? gridFirstUsd : 0)).toFixed(4);
+  const oneTimeFilledUsd = +(volOneTimeFilled + (profile.gridSizing.on ? gridFirstFilledUsd : 0)).toFixed(4);
 
   lines.push({
     key: "rankings",
@@ -416,7 +442,20 @@ export function planProfile(o: {
     changes: !!patch.mapGrid,
     beforeUsd: beforeCosts.grid ?? 0,
     afterUsd: afterCosts.grid ?? 0,
-    note: gridSchedule(p.mapGrid).length ? `${gridSchedule(p.mapGrid).length} keyword(s) scanned (${gridSchedule(p.mapGrid).map((g) => `${g.keyword}: ${GRID_CADENCE_LABEL[g.cadence].toLowerCase()}`).join("; ")}).` : "Size only: which keywords are scanned, and how often, is Kalraj's gate 8, so nothing is scanned until they are chosen.",
+    note: gridSchedule(p.mapGrid).length ? `${gridSchedule(p.mapGrid).length} keyword(s) scanned (${gridSchedule(p.mapGrid).map((g) => `${g.keyword}: ${GRID_CADENCE_LABEL[g.cadence].toLowerCase()}`).join("; ")}).` : "The client's starting size. Which keywords are scanned, and how often, is Kalraj's gate 8, so nothing is scanned until they are chosen.",
+  });
+  lines.push({
+    key: "gridSizing",
+    label: "Map grid size from results",
+    before: p.onboarding?.gridSizing?.services && Object.keys(p.onboarding.gridSizing.services).length ? `${Object.keys(p.onboarding.gridSizing.services).length} service(s) sized` : "Not sized yet",
+    after: profile.gridSizing.on ? `Per Core service: scan its top ${profile.gridSizing.probes} keywords at ${stepLabel(firstStep)}, step up while the client is in the top 3 at ${profile.gridSizing.strongPct}% of points or more` : "Off",
+    changes: false,
+    beforeUsd: 0,
+    afterUsd: 0,
+    ...(profile.gridSizing.on ? { oneTimeUsd: gridFirstUsd } : {}),
+    note: profile.gridSizing.on
+      ? `Nothing is scanned by applying the profile: grid_size_plan shows each step's price and scans only on a confirm. The first step for ${sizing.filter((s) => s.probes.length).length} Core service(s) is ${usdText(gridFirstUsd)} one time${gridFirstFilledUsd > gridFirstUsd ? ` (${usdText(gridFirstFilledUsd)} once their keywords are tracked)` : ""}; each wider step costs more.`
+      : "Not used: the grid keeps the client's size.",
   });
   lines.push({
     key: "gbp",
@@ -452,11 +491,12 @@ export function planProfile(o: {
   lines.push({
     key: "demand",
     label: "Keyword volumes",
-    before: p.keywordVolumes?.on ? "On, monthly" : "Off",
-    after: profile.volumes.on ? "On, monthly" : "Off",
+    before: p.keywordVolumes?.on ? (p.keywordVolumes.once ? "On, read once" : "On, monthly") : "Off",
+    after: profile.volumes.on ? (volOnce ? "On, read once" : "On, monthly") : "Off",
     changes: !!patch.keywordVolumes,
     beforeUsd: beforeCosts.demand ?? 0,
     afterUsd: afterCosts.demand ?? 0,
+    ...(volOnce ? { oneTimeUsd: volOneTime, note: `Read ONCE: each tracked keyword is asked a single time (${volOneTime > 0 ? `${usdText(volOneTime)} one time for the ${tracking.length} tracking now` : "nothing is tracking yet, so nothing is asked yet"}), never refreshed monthly, so it is not in the monthly total. Google gives one number for computer and phone together: there is no device split.` } : {}),
   });
 
   const changes = lines.some((l) => l.changes);
@@ -469,15 +509,16 @@ export function planProfile(o: {
     totalUsd: total,
     beforeTotalUsd: beforeTotal,
     deltaUsd: +(total - beforeTotal).toFixed(2),
-    whenFilled: { totalUsd: filledTotal, filedKeywords: filed.length, promptsAssumed: prompts.length >= 16 ? prompts.length : 16 },
+    whenFilled: { totalUsd: filledTotal, filedKeywords: filed.length, promptsAssumed: prompts.length >= 16 ? prompts.length : 16, oneTimeUsd: oneTimeFilledUsd },
+    oneTimeUsd,
     changes,
     spendsMore,
     patch,
     keywordSchedules,
     notDone: [
       "Search Console and Google Analytics are not connected: only Kalraj connects them (Imports).",
-      "No backfill and no one-off paid read is started: the switches take effect on the scheduler's next pass, inside the daily limits.",
-      "The map grid's keywords (gate 8) and the AI prompts (gate 10) are not set: build_ai_prompts drafts the prompts for review.",
+      "No backfill and no map grid scan is started. The switches take effect on the scheduler's next pass, inside the daily limits; the read-once keyword volumes are asked a single time when keywords are tracking.",
+      "The map grid's keywords (gate 8) and the AI prompts (gate 10) are not set: build_ai_prompts drafts the prompts for review, and grid_size_plan sizes the grid step by step with each price shown first.",
     ],
     notes,
   };

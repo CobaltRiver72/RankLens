@@ -1,6 +1,6 @@
 // ---------------------------------------------------------------------------
 // Which of a client's competitor-linking sites are spam, and which sites the client already has links from, for the market store's link
-// routes (GET /api/market/backlinks/links). The rule is the app's and the MCP's, not a new one: src/lib/market/spam.ts (competitorSpamReason),
+// routes (GET /api/market/backlinks/links). The rule is the app's and the MCP's, not a new one: src/lib/spam/engine.ts (competitorSpamReason),
 // fed the way useCompetitorSpam (the app) and spamReasons (mcp/tools/competitorBacklinks.mjs) feed it: the operator's global spam / not-spam
 // marks, this client's toxic verdicts, Ahrefs' flags on the client's own links, and the competitor data's own signals. `ours` is the
 // client's referring domains as the link gap reads them (src/lib/market/linkGap.ts), so "clientHasLink" is decided the way the gap decides.

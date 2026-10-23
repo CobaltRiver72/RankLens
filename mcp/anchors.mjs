@@ -9,21 +9,19 @@
 //   1. the operator's global override (domainFlag "clean" beats all; "spam" quarantines)
 //   2. their per-client verdict "toxic" on the domain (or on the link)
 //   3. Ahrefs' "Is spam" on any link from the domain
-// Restated here because that file imports the browser database; the rule is
-// four lines and the unit test in test/mcp_write_check.mjs pins it.
+// It is src/lib/spam/engine.ts's markReason (that file is pure; lib/backlinks/quarantine.ts imports the browser database), and the unit test in
+// test/mcp_write_check.mjs pins it. The stricter rules (template network, SEO-sales anchor, throwaway name) only SUGGEST for your own links:
+// `suggestedSpam` on a link, never hidden (src/lib/spam/own.ts).
 // ---------------------------------------------------------------------------
 
 import { reconcileBacklinks } from "./engine.mjs";
 import { gsc, gscStoreAvailable, resolveGscClient } from "./gscSource.mjs";
 import { readTables } from "./vaultWrite.mjs";
+import { SPAM_REASON_LABEL, markReason } from "../src/lib/spam/engine.ts";
+import { ownSpamResult } from "../src/lib/spam/own.ts";
+import { projectDomain } from "../src/lib/projectDomain.ts";
 
-export function quarantineReason({ flag, verdict, spamLinks }) {
-  if (flag === "clean") return null;
-  if (flag === "spam") return "override";
-  if (verdict === "toxic") return "verdict";
-  if ((spamLinks ?? 0) > 0) return "ahrefs";
-  return null;
-}
+export const quarantineReason = ({ flag, verdict, spamLinks }) => markReason({ flag, verdict, spamLinks });
 
 /**
  * Reconciled links for an export-shaped project, each marked with
@@ -33,7 +31,7 @@ export function quarantineReason({ flag, verdict, spamLinks }) {
 export async function linksWithQuarantine(exp) {
   const reconciled = reconcileBacklinks(exp);
   const { hasData, gscTruncated } = reconciled;
-  const { tables } = await readTables(["domainFlag", "domainMetricsResult", "linkVerdict"]);
+  const { tables } = await readTables(["domainFlag", "domainMetricsResult", "linkVerdict", "spamReview"]);
   // DR and traffic the app has on file for a domain (a paid Ahrefs check, or a
   // Marketplace import) fill the fields the exports left empty, by the app's
   // own rules (metricsCore.ts: exact host, newest answer, import values never
@@ -77,8 +75,21 @@ export async function linksWithQuarantine(exp) {
     // The operator's own verdict on the link, else the one on its site (inherited), as the app's All links shows them.
     return { ...l, verdict: verdict ?? null, verdictFrom: verdict ? (own ? "link" : "domain") : null, quarantined: !!reason, quarantineReason: reason };
   });
-  const domainsMarked = domains.map((d) => ({ ...d, verdict: verdicts.get(`domain|${d.domainKey}`) ?? null }));
-  return { links: marked, domains: domainsMarked, hasData, gscTruncated, reasonByDomain, flags };
+  // "Looks like spam": the stricter rules on your own sites, suggested only (the link stays in every list). Sites you answered Not spam
+  // (spamReview) are never suggested again.
+  const dismissed = (tables.spamReview || []).filter((r) => r.status === "dismissed").map((r) => String(r.id).toLowerCase());
+  const { suggested } = ownSpamResult(marked, { clientDomain: projectDomain(exp.project) ?? "", flags, dismissed });
+  const suggestedByDomain = new Map([...suggested].filter(([dk]) => !reasonByDomain.has(dk)));
+  const withSuggestion = marked.map((l) => {
+    const r = suggestedByDomain.get(l.sourceDomainKey);
+    return r ? { ...l, suggestedSpam: r, suggestedSpamLabel: SPAM_REASON_LABEL[r] } : l;
+  });
+  const domainsMarked = domains.map((d) => ({
+    ...d,
+    verdict: verdicts.get(`domain|${d.domainKey}`) ?? null,
+    ...(suggestedByDomain.has(d.domainKey) ? { suggestedSpam: suggestedByDomain.get(d.domainKey), suggestedSpamLabel: SPAM_REASON_LABEL[suggestedByDomain.get(d.domainKey)] } : {}),
+  }));
+  return { links: withSuggestion, domains: domainsMarked, hasData, gscTruncated, reasonByDomain, suggestedByDomain, flags };
 }
 
 /**

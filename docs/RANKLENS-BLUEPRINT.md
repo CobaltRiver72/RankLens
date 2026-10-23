@@ -733,6 +733,7 @@ stored. In long lists the chip is shown only on the exception (a **Retired** chi
   time now" isn't saved: **Scan N keywords now · $X** then **Yes, scan N keywords for $X** starts the scans. Without the confirmed
   shop pin it says so, with **Open Client → Location**. (paid: ~$0.029 a scan at 7 × 7: ~$0.13 a month weekly, $0.06 every 2
   weeks, $0.03 monthly)
+- **Keyword volumes read once** (added 2026-10-23): a client switched on by an onboarding profile reads each tracked keyword a single time (no monthly refresh; a keyword tracked later is asked once, alone). It shows "On, read once" and "$X one time, no monthly refresh", and is not in the monthly cost. Google Ads gives ONE number for computer and phone together: DataForSEO's search volume has no device field. MCP: `set_keyword_volumes` with `once: true`.
 - **Monthly extras**: **Keyword volumes** (Include; $0.06 a city a month; when saved on, **Refresh now…** then **Yes, ask now for
   $X**) and **Report screenshots** (Include, **up to N keywords**; $0.004 a picture every 28 days, "plus $0.004 for each new
   keyword's first picture"; when saved on, **Take this month's set now…** then **Yes, take N for $X**, and the pictures already
@@ -1060,6 +1061,7 @@ Business Profile and Maps". The old **Demand** tab (which cities search for whic
 | Scan now | `grid_scan` | Write (paid, confirm) |
 | Bring in a scan made in another tool (BrightLocal): dry run, then `confirm: true` | `import_grid_scan` | Write (free) |
 | Grid size, spacing, zoom (13 / 12 / 11 / 10), scheduled keywords and a frequency each (`schedule`; old `weekly` list) | `set_grid_schedule` | Write (paid, confirm) |
+| Size the grid from results per Core service (added 2026-10-23): what to scan next with its price; `confirm` starts the next step's scans; `apply` writes each service's size to its scheduled keywords and records it | `grid_size_plan` | Read / Write (paid, confirm) |
 | The four numbers, a scan on a date (imported scans included, with `source`; `source: "ranklens"` for RankLens's own; `widenedPoints` lists points asked again wider) | `grid_results` | Read |
 | Who owns the map, where they beat the client (an imported scan: the tool's competitor table) | `grid_competitors` | Read |
 | Did a change move the map | `change_outcome` | Read |
@@ -1779,6 +1781,12 @@ follow-up work.
 - **Show spam (N)**: one checkbox, the same words on every list of your links (Links, Anchors, Pages) and on Compare. Off by default,
   one setting for all of them. Off leaves spam out and counts it; on keeps those rows in, each with a red **Spam** chip and the reason on
   hover (you marked it, you judged it toxic, or the API flagged a link). There is no "Hide spam" or "Include spam" any more.
+- **Looks like spam** (one spam engine, `src/lib/spam/*`, the same rules and words in the app, the server and the MCP): on YOUR links the
+  stricter rules (a template network: the same long anchor on 3+ sites; an SEO-sales anchor; a throwaway or site-checker domain name) only
+  **suggest**. Those links are NOT hidden: they stay in Links (every Show) with an amber **Looks like spam** chip (the reason on hover and, on
+  Sites, beside it) and there is a **Looks like spam** filter on Sites and on Pages / Links. Two answers: **Confirm spam** (it becomes your mark,
+  hidden like any spam, every client) and **Not spam** (dismissed, stored in `spamReview`, never suggested again; it writes no global mark).
+  Competitors keep the stricter rules as hiding rules. Suggestions are derived each time, never written onto a link.
 
 *Header buttons*
 - **Settings**: the local companion's URL and token with **Test connection**, the index-check service (None, DataForSEO with Standard
@@ -1835,6 +1843,8 @@ follow-up work.
   columns.
 
 *Your links → Spam*
+- **N look like spam — review** (only when there are some; the same N is on the Spam tab): the Sites table of the sites the stricter rules
+  suggest, each with the reason and **Confirm spam** / **Not spam**. Confirming moves it to **Spam sites** below.
 - **Spam sites**: the Sites table, spam only: why each is spam (you marked it, your toxic verdict, flagged by the API) and **Not spam**
   (puts the site back for every client).
 - **Spam pointed at made-up pages** (moved from Compare): sites sending links to pages the client doesn't have, with **Mark all N as spam**
@@ -1887,7 +1897,15 @@ follow-up work.
 - *Spam*: the competitors' spam linking sites with **Why it is spam** (the API flagged it, a template network, SEO-sales anchors, a throwaway or
   checker name, or your mark), the competitors each one links to, links, rating, **Found by**, and **Not spam**. Under the picker:
   spam sites per competitor (click one to open it) and a count per reason.
-- *Imports*: every competitor pull and upload (competitor, tool, links or linking sites, rows, date the data is as of, when added, from the API or the
+- *Imports*: on top, the **Coverage** grid: one row per competitor on the client's list, columns **Ahrefs · Semrush · Mangools · DataForSEO** (the
+  round tool letters). A filled cell has the rows and the date of the current import ("linking sites" for a Semrush/Ahrefs referring-domains
+  report); a faint dashed one means that tool has nothing for that competitor. Each row says "N of 4"; competitors with the most gaps come first;
+  **Missing a tool** filters to the ones with a gap. Each cell has **Pull** (**Refresh** when filled), which opens Get links set to that competitor
+  and tool with the price first (nothing is spent until its own confirm; off with "No API key — Imports → Keys and tokens → API connections" when the
+  tool has no key), and **Upload CSV**, which opens Import backlinks set to that competitor with a one-line hint on where to export it in that tool
+  (a warning if the file turns out to be another tool's). DataForSEO has no export file: Pull only. Phone: one card per competitor with the four
+  tools in a row. Below the grid, the full list (**Import history**):
+  every competitor pull and upload (competitor, tool as its letter and name, links or linking sites, rows, date the data is as of, when added, from the API or the
   file), read-only. **Counted** marks the ones the totals use; an older import of the same competitor, tool and report is **Older** history.
 - Links in: **Competitors → a competitor → See their backlinks** opens that competitor's Links; a keyword's **Backlink gap** and **What it
   takes** have **Open in Backlinks** (one chosen competitor → its Links; several → the Link gap for all competitors).
@@ -1964,6 +1982,7 @@ own tables. "Not in the GSC export" is never written as "Google ignores it".
 | Anchor profile and top anchors | `anchor_report` | Read |
 | Links to one page | `links_to_page` | Read |
 | Set a verdict on a link or domain | `set_link_verdict`, `list_link_verdicts` | Write / Read |
+| See which sites only look like spam (suggested by the stricter rules, not hidden) | `list_backlinks` / `refdomain_summary` (`looksLikeSpam`, `looksLikeSpamReason`, `looksLikeSpamWhy`), `backlink_overview` (`looksLikeSpam`) | Read |
 | Mark spam or not spam, undo it | `set_domain_flag`, `undo_domain_flag`, `list_domain_flags`, `quarantine` | Write / Read |
 | Injected spam sites | `injected_domains` (then `set_domain_flag`) | Read |
 | Domain Rating, read only (not saved) | `check_domain_dr` | Read |
@@ -2546,11 +2565,15 @@ hold, and what they wrote in their intake form. Every other page reads it.
     **Yes, set…** sets them all in one go. It never connects Search Console or Google Analytics, never starts a backfill, never tracks a
     filed keyword, never chooses the grid's keywords (gate 8) and never writes the AI prompts (gate 10). Business Profile reading is left
     as it is until Google Maps checks are stored. **Edit profiles** (a box): per profile, Google cadence, results per check, devices, city
-    keyword cadence, grid size / miles / zoom, the Business Profile cap, and ticks for Maps, Business Profile reading, reviews, posts, AI
-    visibility, AI per keyword and keyword volumes. Standard = computer and phone, weekly, depth 20, Maps the same, city keywords every 2
-    weeks, grid 9×9 at 2 mi zoom 12, Business Profile reviews and posts (chosen competitors only, cap 15), AI Core weekly and each keyword
-    asked of AI Mode, ChatGPT, Gemini and Copilot, volumes off. Light = computer only, grid 7×7, reviews only for up to 6 businesses, no
-    AI per keyword. The profiles are kept on the server (cost store file, backed up daily); the use is recorded in `project.onboarding.profile`
+    keyword cadence, the grid's starting size / miles / zoom, "Size the map grid from results" with "Strong on the map grid means" (default 80% of points)
+    and "Keywords scanned per Core service" (default top 3), the Business Profile cap, and ticks for Maps, Business Profile reading, reviews, posts, AI
+    visibility, AI per keyword and keyword volumes (read once). Standard = computer and phone, weekly, depth 20, Maps the same, city keywords every 2
+    weeks, grid starting at 7×7 / 2 mi / zoom 12 and sized from results, Business Profile reviews and posts (chosen competitors only, cap 15), AI Core weekly and each keyword
+    asked of AI Mode, ChatGPT, Gemini and Copilot, keyword volumes ON but read once. Light = computer only, reviews only for up to 6 businesses, no
+    AI per keyword (grid and volumes as Standard). The preview shows one-time costs apart from the monthly total (the volumes pull, the first map grid scans).
+  - **Map grid size by service** (added 2026-10-23, under the profile): per Core service the size it settled on and why ("weak at 7×7: it keeps 7×7", "strong at
+    7×7 and not at 9×9: it settles on 9×9") and how many scheduled keywords it is used for. Read-only: Claude scans each step with its price shown first
+    (`grid_size_plan`) and records the result on the client. The profiles are kept on the server (cost store file, backed up daily); the use is recorded in `project.onboarding.profile`
     (which, who, when, the monthly total) and `onboarding_status` shows it. Data: `GET/PUT /api/onboarding/profiles`. MCP:
     `apply_onboarding_profile` (dry run, then `confirm: true`).
   - **The 14 things** (table; cards on a phone): each with its status (**Done**, **Missing**, **Waiting for data** (switched on, first result not stored yet), **Not

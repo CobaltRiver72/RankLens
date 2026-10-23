@@ -20,9 +20,14 @@ import { toSerpLocation } from "../serp/location.ts";
 export interface VolumesConfig {
   on: boolean;
   since?: number;
+  /**
+   * Read ONCE: each tracked keyword is asked a single time, when it first has no stored number, and never refreshed (no monthly pull). The onboarding
+   * profile switches volumes on this way: a one-time cost, not a monthly one. Google Ads gives one number for computer and phone together (no device split).
+   */
+  once?: boolean;
 }
 
-export const normalizeVolumes = (v: Partial<VolumesConfig> | null | undefined): VolumesConfig => ({ on: !!v?.on, ...(v?.since ? { since: v.since } : {}) });
+export const normalizeVolumes = (v: Partial<VolumesConfig> | null | undefined): VolumesConfig => ({ on: !!v?.on, ...(v?.since ? { since: v.since } : {}), ...(v?.once ? { once: true } : {}) });
 
 /** A month's refresh: one pull every 28 days. */
 export const EVERY_DAYS = 28;
@@ -132,6 +137,11 @@ export function monthlyVolumesCost(tracked: readonly TrackedLike[]): { places: n
   const keywords = g.groups.reduce((n, x) => n + x.keywords.length, 0);
   const tasks = g.groups.reduce((n, x) => n + Math.ceil(x.keywords.length / KEYWORDS_PER_TASK), 0);
   return { places: g.groups.length, keywords, tasks, usd: volumesCost(tasks), worstUsd: volumesCost(tasks * 3) };
+}
+
+/** The tracked keywords that have no stored number yet (a keyword already read, even with "no data", is not asked again): what a read-once switch still asks. */
+export function keywordsNotRead<K extends TrackedLike & { query: string }>(tracked: readonly K[], stored: readonly { keyword: string; place?: string }[], keyOf: (q: string) => string): K[] {
+  return tracked.filter((k) => !volumeFor(stored as { keyword: string; place?: string }[], k, keyOf));
 }
 
 export interface StoredVolume {

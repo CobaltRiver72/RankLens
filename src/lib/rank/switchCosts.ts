@@ -18,8 +18,9 @@
 
 import { trackingMonthlyCost, type TrackingKeyword, type TrackingSetup } from "./trackingCost.ts";
 import { trackingCost as gbpCost, readCap, normalizeTracking as gbpTracking } from "../gbp/tracking.ts";
-import { aiCost, monthlySpend } from "../ai/cost.ts";
-import { keywordCost } from "../ai/keywords.ts";
+import { aiCost, monthlySpend, type MeasuredPrices } from "../ai/cost.ts";
+import { keywordCost, keywordPlatformsOf } from "../ai/keywords.ts";
+import { platformOf, type PlatformId } from "../ai/platforms.ts";
 import { DEFAULT_TRACKING as AI_DEFAULT, type AiPrompt } from "../ai/types.ts";
 import { areaCostPerMonth, normalizeArea } from "../area/area.ts";
 import { monthlyPullCost, competitorsOf, type CompetitorPullSchedule } from "../market/pullSchedule.ts";
@@ -59,12 +60,14 @@ export interface SwitchInputs {
   keywords: readonly (TrackingKeyword & { projectId?: string; competitors?: { domain: string }[] })[];
   /** The two Business Profile extras switches, as the server prices them (read from /api/gbpx/switches). Absent = not read. */
   gbpExtras?: Partial<Record<"reviews" | "posts", { on?: boolean; monthlyUsd?: number; costWords?: string }>> | null;
+  /** The AI prices measured from real runs, when the caller has them (the onboarding profile does); absent = the list prices. */
+  measured?: MeasuredPrices;
 }
 
 const cents = (n: number) => +Number(n).toFixed(2);
 const dollars = (n: number) => +Number(n).toFixed(4);
 
-export function switchCosts({ project: p, keywords, gbpExtras }: SwitchInputs): SwitchCosts {
+export function switchCosts({ project: p, keywords, gbpExtras, measured }: SwitchInputs): SwitchCosts {
   const active = keywords.filter((k) => !k.status || k.status === "active");
   const lines: SwitchLine[] = [];
   const add = (l: SwitchLine) => {
@@ -88,15 +91,19 @@ export function switchCosts({ project: p, keywords, gbpExtras }: SwitchInputs): 
     if (s?.on) add({ key: f === "reviews" ? "gbpReviewRace" : "gbpPosts", label: f === "reviews" ? "Business Profile review race" : "Business Profile posts and photos", usd: Number(s.monthlyUsd) || 0, detail: s.costWords ?? "monthly read" });
   }
 
-  const tracking = { ...AI_DEFAULT, ...(p.aiTracking ?? {}) } as typeof AI_DEFAULT;
+  // Claude and Perplexity are never asked until a pilot has measured their price (server/aiScheduler.mjs usable / usableKeywords): an
+  // unmeasured one costs nothing, so it is left out here exactly as the scheduler leaves it out of the runs.
+  const runs = (id: PlatformId) => !platformOf(id)?.needsPilot || measured?.[id] != null;
+  const set = { ...AI_DEFAULT, ...(p.aiTracking ?? {}) } as typeof AI_DEFAULT;
+  const tracking = { ...set, platforms: set.platforms.filter(runs), keywordPlatforms: keywordPlatformsOf(set).filter(runs) } as typeof AI_DEFAULT;
   const prompts = (p.aiPrompts ?? []).filter((x) => x?.active !== false);
-  const ai = aiCost(tracking, prompts);
+  const ai = aiCost(tracking, prompts, measured);
   const aiUsd = monthlySpend(tracking, ai);
   if (aiUsd > 0) {
     const parts = [tracking.on ? `${prompts.length} prompts, ${tracking.cadence}` : null, ai.dailyUsd ? "starred daily runs" : null, ai.mentionsUsd ? "monthly discovery" : null, ai.sentimentUsd ? "sentiment" : null].filter(Boolean);
     add({ key: "ai", label: "AI visibility", usd: aiUsd, detail: parts.join(", ") });
   }
-  if (p.aiTracking?.keywords) add({ key: "aiKeywords", label: "AI for each keyword", usd: keywordCost(tracking, active).monthlyUsd, detail: `${active.length} tracked keywords asked as typed` });
+  if (p.aiTracking?.keywords) add({ key: "aiKeywords", label: "AI for each keyword", usd: keywordCost(tracking, active, measured).monthlyUsd, detail: `${active.length} tracked keywords asked as typed` });
 
   const area = normalizeArea(p.areaShops);
   if (area.on) add({ key: "area", label: "All shops nearby", usd: areaCostPerMonth(), detail: "a monthly pull of every shop within the radius (the most it can cost)" });

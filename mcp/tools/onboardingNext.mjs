@@ -183,14 +183,9 @@ export function registerOnboardingNextTools(server) {
       if (n === 5 && !first.actions.length) {
         for (const [key, profile] of [["profileStandard", "standard"], ["profileLight", "light"]]) {
           const r = await dry("apply_onboarding_profile", { project: p.id, profile });
-          if (r?.monthlyCost) prices[key] = { usd: r.monthlyCost.after ?? null, per: "month", wholeMonthlyUsd: r.monthlyCost.whenFilled?.total, source: "apply_onboarding_profile dry run" };
+          if (r?.monthlyCost) prices[key] = { usd: r.monthlyCost.after ?? null, per: "month", wholeMonthlyUsd: r.monthlyCost.whenFilled?.total, ...(r.oneTimeCost?.now != null ? { oneTimeUsd: r.oneTimeCost.now } : {}), source: "apply_onboarding_profile dry run" };
           // The first round of Google and Maps checks is about a week of the weekly schedule.
           if (key === "profileStandard" && r?.monthlyCost?.bySwitch) prices.firstChecks = { usd: +(((r.monthlyCost.bySwitch.rankings ?? 0) + (r.monthlyCost.bySwitch.maps ?? 0)) * (7 / 30)).toFixed(4), per: "once", note: "about one week of the weekly Google and Maps checks", source: "apply_onboarding_profile dry run" };
-        }
-        if (!input.switches.volumesOn) {
-          const v = await dry("set_keyword_volumes", { project: p.id, on: true });
-          const usd = priceIn(v, ["cost.usd"]);
-          if (usd != null) prices.volumes = { usd, per: "month", source: "set_keyword_volumes dry run" };
         }
       }
       if (n === 6 && !qualify && gsc.connected) {
