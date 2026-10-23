@@ -942,7 +942,7 @@ async function handleRequestInner(req, res) {
       if (!marketApi) return json(res, 503, { ok: false, code: "market-starting" });
       if (req.method === "POST") {
         // A run spends: 10 a minute. A backlinks upload is many small chunks: room for a big export.
-        const isRun = pathname === "/api/market/run" || pathname === "/api/market/backlinks/pull";
+        const isRun = pathname === "/api/market/run" || pathname === "/api/market/backlinks/pull" || pathname === "/api/market/serp-jobs/start";
         const retryS = isRun ? overLimit(`${ip}:market`, 10, 60 * 1000) : overLimit(`${ip}:market-upload`, 600, 60 * 1000);
         if (retryS) return rateLimited(res, retryS);
       }
@@ -1650,7 +1650,18 @@ async function startMarket() {
       rankSchedulerRef = scheduler;
       console.log("[ranklens] market     store on; rank schedule on (only clients whose schedule is switched on)");
     }
-    marketApi = createMarketApi({ store: opened.store, scheduler, sendJson: json, overview: getMarketOverview, spend: companion.spend, gbp: gbpTracker, grid: gridScanner, area: areaTracker, volumes: volumeTracker, shots: shotTracker, readTables: async (names) => (await M0.createInProcessVault(vault.handle, "market-api").read(names))?.tables ?? {}, readProject: async (id) => (((await M0.createInProcessVault(vault.handle, "market-api").read(["project"]))?.tables.project) || []).find((p) => p.id === id && !p.trashedAt) ?? null, mapsLive: (await import("./rankScheduler.mjs")).dataforseoMapsLive() });
+    // Google check jobs for Claude's tools (run_serp_check, qualify_keywords): a state file and the market store keep every paid task id, so a restart reads
+    // the answers by id instead of losing or re-buying them.
+    let serpJobs = null;
+    await optionalStart("Google check jobs", async () => {
+      const R2 = await import("./rankScheduler.mjs");
+      const M2 = await import("./placementMonitor.mjs");
+      const SJ = await import("./serpJobs.mjs");
+      serpJobs = SJ.createSerpJobs({ vault: M2.createInProcessVault(vault.handle, "serp-jobs"), store: opened.store, spend: companion.spend, serp: R2.dataforseoSerp(), stateFile: path.join(STATE_DIR, "market", "serp-jobs.json") });
+      void serpJobs.resume().then((r) => r.resumed && console.log(`[ranklens] serp jobs  picked up ${r.resumed} job(s) after the restart`)).catch((e) => console.warn("[ranklens] serp jobs  resume failed:", e?.message || e));
+      serpJobs.startSweep();
+    });
+    marketApi = createMarketApi({ store: opened.store, scheduler, sendJson: json, serpJobs, overview: getMarketOverview, spend: companion.spend, gbp: gbpTracker, grid: gridScanner, area: areaTracker, volumes: volumeTracker, shots: shotTracker, readTables: async (names) => (await M0.createInProcessVault(vault.handle, "market-api").read(names))?.tables ?? {}, readProject: async (id) => (((await M0.createInProcessVault(vault.handle, "market-api").read(["project"]))?.tables.project) || []).find((p) => p.id === id && !p.trashedAt) ?? null, mapsLive: (await import("./rankScheduler.mjs")).dataforseoMapsLive() });
     marketState = "on";
   } catch (e) {
     marketState = "unavailable";

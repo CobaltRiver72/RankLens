@@ -243,22 +243,37 @@ export function registerCompetitorTools(server) {
     {
       title: "A client's rank-check schedule",
       description:
-        "Read-only: a client's schedule (off until switched on), the cost over 30 days, each keyword's effective cadence and why any can't be checked (no location), what is due right now and its cost, and the scheduler's last runs on the server.",
-      inputSchema: { project: PROJECT },
+        "Read-only: a client's schedule (off until switched on), the cost over 30 days, each keyword's effective cadence and why any can't be checked (no location), what is due right now and its cost, and the scheduler's last runs on the server. summary: true replaces the one row per keyword with counts (how many keywords are checked how often, on which devices, how deep) and lists only the keywords that cannot be checked: use it on a big client (120 keywords is 120 rows).",
+      inputSchema: { project: PROJECT, summary: z.boolean().optional().describe("true: counts instead of one row per keyword. The schedule, costs, due-now and server blocks are the same.") },
     },
-    guarded(async ({ project }) => {
+    guarded(async ({ project, summary }) => {
       const { p, tables } = await freshProject(project);
       const roster = (tables.trackedKeyword || []).filter((k) => k.projectId === p.id && k.status === "active");
       const [status, preview] = await Promise.all([market("status").catch((e) => ({ error: e.message })), market(`preview?client=${encodeURIComponent(p.id)}`).catch((e) => ({ error: e.message }))]);
+      const keywordRows = roster.map((k) => {
+        const e = effectiveSchedule(p, k);
+        return { keyword: k.query, everyDays: e?.everyDays ?? null, ...(e ? { devices: e.devices } : {}), ...(k.schedule ? { ownCadence: k.schedule } : {}), ...(e && unschedulable(k) ? { cannotCheck: unschedulable(k) } : {}) };
+      });
+      // The counts the summary gives instead of the rows: how often, on which devices, how deep, and the few that cannot be checked.
+      const bump = (m, key) => ((m[key] = (m[key] ?? 0) + 1), m);
+      const keywordSummary = () => {
+        const every = {};
+        const devs = {};
+        const depth = {};
+        for (const k of roster) {
+          const e = effectiveSchedule(p, k);
+          bump(every, e ? `every ${e.everyDays} day${e.everyDays === 1 ? "" : "s"}${k.schedule ? " (its own)" : ""}` : "not scheduled");
+          bump(devs, e ? e.devices.map((d) => (d === "mobile" ? "phone" : "computer")).join(" + ") : "not scheduled");
+          bump(depth, `top ${e?.depth ?? p.rankSchedule?.depth ?? 20}`);
+        }
+        return { tracking: roster.length, checkedEvery: every, devices: devs, depth, cannotCheck: keywordRows.filter((r) => r.cannotCheck).map((r) => ({ keyword: r.keyword, why: r.cannotCheck })) };
+      };
       return json({
         project: projectRef(p),
         schedule: p.rankSchedule ?? { cadence: "off" },
         costOver30Days: monthlyCost(p, roster),
         mapsSchedule: { on: !!p.mapsSchedule?.on, depth: normalizeMapsSchedule(p.mapsSchedule).depth, cadence: normalizeMapsSchedule(p.mapsSchedule).cadence ?? "same", howOften: listCadenceText(normalizeMapsSchedule(p.mapsSchedule).cadence, p.rankSchedule), costOver30Days: mapsMonthlyCost({ ...p, mapsSchedule: { ...normalizeMapsSchedule(p.mapsSchedule), on: true } }, roster) },
-        keywords: roster.map((k) => {
-          const e = effectiveSchedule(p, k);
-          return { keyword: k.query, everyDays: e?.everyDays ?? null, ...(e ? { devices: e.devices } : {}), ...(k.schedule ? { ownCadence: k.schedule } : {}), ...(e && unschedulable(k) ? { cannotCheck: unschedulable(k) } : {}) };
-        }),
+        ...(summary ? { keywordSummary: keywordSummary() } : { keywords: keywordRows }),
         dueNow: preview.error ? { error: preview.error } : { keywords: preview.due, costUsd: preview.costUsd },
         competitorPulls: (() => {
           const ps = p.competitorPulls ?? DEFAULT_PULL_SCHEDULE;

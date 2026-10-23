@@ -19,6 +19,7 @@ import { CURSOR, DAY, DRY_RUN, EVIDENCE, PAGE_SIZE, PROJECT, guarded, json, pagi
 import { annotationsInRange } from "./annotations.mjs";
 import { toSerpLocation } from "../../src/lib/serp/location.ts";
 import { authedFetch } from "../vaultSource.mjs";
+import { assertCanSpend, planChecks, readSerpJob, serpJobReport, startSerpJob, waitForJob, whoOf } from "../serpJob.mjs";
 import { mapsPositionOut, moversExtras, trackedWithPositions } from "./rankTable.mjs";
 import { mapsIdentity, mapsPositionRead } from "../../src/lib/rank/mapsPosition.ts";
 import { clientKeywordLocation } from "../../src/lib/rank/keywordLocation.ts";
@@ -31,29 +32,7 @@ import { rosterSummary } from "../../src/lib/rank/rosterSummary.ts";
 import { lsaOf } from "../../src/lib/serp/lsa.ts";
 import { devicesOf, effectiveSchedule, keywordDevices, monthlyCost } from "../../src/lib/rank/schedule.ts";
 import { DEFAULT_SERP_DEPTH, LEGACY_SERP_DEPTH, compactSerpItems, normalizeSerpDepth, serpCheckCost } from "../../src/lib/serp/depth.ts";
-/** A check this recent for the same keyword, location and device is not bought again unless asked. */
-const SERP_FRESH_MS = 12 * 60 * 60 * 1000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-/** Post one serp-check job to the hosted companion and wait for its results. The server adds the DataForSEO login. */
-async function runSerpJob(items, meta) {
-  const post = await authedFetch("/api/companion/v1/jobs", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ kind: "serp-check", items, provider: { name: "dataforseo", mode: "standard" }, ...(meta ? { meta } : {}) }),
-  });
-  const started = await post.json().catch(() => null);
-  if (!post.ok || !started?.jobId) throw new Error(`The SERP check could not start: HTTP ${post.status}${started?.error ? ` — ${started.error}` : ""}`);
-  const deadline = Date.now() + 10 * 60 * 1000;
-  for (;;) {
-    await sleep(2000);
-    const r = await authedFetch(`/api/companion/v1/jobs/${encodeURIComponent(started.jobId)}`);
-    const body = await r.json().catch(() => null);
-    if (r.ok && (body?.status === "done" || body?.status === "error")) return { jobId: started.jobId, ...body };
-    if (r.status === 404) throw new Error("The companion lost the SERP job (it restarted); results already bought could not be collected.");
-    if (Date.now() > deadline) throw new Error(`The SERP job ${started.jobId} is still running after 10 minutes; open SERP Explorer in the app to collect it.`);
-  }
-}
 
 const DEVICE = z.enum(["desktop", "mobile"]);
 /** What a keyword or a check run is on: a computer, a phone, or both (a check on each). */
@@ -725,7 +704,7 @@ export function registerRankTools(server) {
     {
       title: "Run a SERP check",
       description:
-        'Check real Google results (DataForSEO) for a client\'s keywords — by default its tracked keywords, each at its saved location and device. Without confirm: true it only returns the plan and the estimated cost (it spends DataForSEO money). Keywords checked at the same location and device in the last 12 hours are skipped unless recheck. Results are saved as SERP checks, visible in SERP Explorer and serp_snapshot.',
+        'Check real Google results (DataForSEO) for a client\'s keywords — by default its tracked keywords, each at its saved location and device. Without confirm: true it only returns the plan and the estimated cost (it spends DataForSEO money). Keywords checked at the same location and device in the last 12 hours are skipped unless recheck. With confirm: true the checks run as ONE background job on the server (it survives a restart; every paid answer is stored once and none is lost): this tool waits up to waitSeconds (default 60) and answers with the results if they are in, otherwise with the job id and its progress. Read a running or finished job again with jobId (free). Results are saved as SERP checks, visible in SERP Explorer, serp_snapshot and positions_table. For a list of keywords to judge against a rule ("track if in the top 50 on either device") use qualify_keywords.',
       inputSchema: {
         project: PROJECT,
         keywords: z.union([z.literal("tracked"), z.array(z.string().min(1)).min(1).max(100)]).optional().describe('"tracked" (default) or a list of keywords.'),
@@ -735,11 +714,14 @@ export function registerRankTools(server) {
         recheck: z.boolean().optional().describe("Also re-buy keywords checked in the last 12 hours."),
         dryRun: DRY_RUN.describe("true: return the plan and estimated cost only. Same as leaving confirm off."),
         confirm: z.boolean().optional().describe("Must be true to actually run: real checks cost money."),
+        jobId: z.string().optional().describe("Read a job started earlier (progress, and the results so far). Free; nothing is bought."),
+        waitSeconds: z.number().int().min(0).max(240).optional().describe("How long to wait for the answers before replying with the job's progress (default 60). The job goes on either way."),
       },
     },
-    guarded(async ({ project, keywords, location, device, depth: depthIn, recheck, dryRun, confirm }) => {
-      const depth = normalizeSerpDepth(depthIn ?? DEFAULT_SERP_DEPTH);
+    guarded(async ({ project, keywords, location, device, depth: depthIn, recheck, dryRun, confirm, jobId, waitSeconds }) => {
       const p = await resolveProject(project);
+      if (jobId) return json({ project: projectRef(p), ...serpJobReport(await readSerpJob(jobId), p) });
+      const depth = normalizeSerpDepth(depthIn ?? DEFAULT_SERP_DEPTH);
       const { tables } = await readTables(["project", "trackedKeyword", "serpCheck"]);
       const roster = (tables.trackedKeyword || []).filter((k) => k.projectId === p.id && k.status === "active");
       // The devices a keyword is checked on: the caller's override, else its own device, else the CLIENT's (it was skipped here, so a phone
@@ -759,38 +741,15 @@ export function registerRankTools(server) {
 
       // A keyword with a confirmed shop pin, or a point of its own, is checked from that exact spot, not the city's middle.
       // A location the caller names overrides this: they asked for that place.
-      const pointFor = (kw) => (override ? null : resolveCheckPoint(tables.project?.find?.((x) => x.id === p.id) ?? p, roster.find((k) => rosterKey(k.query) === rosterKey(kw))));
-      const since = Date.now() - SERP_FRESH_MS;
-      const groups = new Map();
-      const skipped = [];
-      for (const w of wanted) {
-        const loc = override ?? toSerpLocation(w.location);
-        if (!loc) {
-          skipped.push({ keyword: w.keyword, reason: w.location ? `cannot read the saved location "${w.location}"` : "no location saved — pass location" });
-          continue;
-        }
-        for (const dev of w.devices) {
-          const fresh = !recheck && (tables.serpCheck || []).some(
-            // A shallower check does not answer a deeper question.
-            (c) => c.projectId === p.id && !c.error && c.checkedAt >= since && c.device === dev && (c.depth ?? LEGACY_SERP_DEPTH) >= depth && rosterKey(c.keyword) === rosterKey(w.keyword) && (loc.locationCode != null ? c.locationCode === loc.locationCode : (c.locationName || "").toLowerCase() === loc.locationName.toLowerCase()),
-          );
-          if (fresh) {
-            skipped.push({ keyword: w.keyword, device: dev, reason: `checked here on a ${dev === "mobile" ? "phone" : "computer"} to the top ${depth} or deeper in the last 12 hours (pass recheck to buy again)` });
-            continue;
-          }
-          const key = `${loc.locationName}|${dev}`;
-          if (!groups.has(key)) groups.set(key, { ...loc, device: dev, keywords: [] });
-          groups.get(key).keywords.push(w.keyword);
-        }
-      }
-      const count = [...groups.values()].reduce((n, g) => n + g.keywords.length, 0);
+      const planned = planChecks({ p: client, tables, roster, wanted, override, depth, recheck });
+      const count = planned.count;
       const plan = {
         checks: count,
         depth,
-        costPerKeywordUsd: serpCheckCost(depth),
-        estimatedCostUsd: +(count * serpCheckCost(depth)).toFixed(4),
-        groups: [...groups.values()].map((g) => ({ location: g.locationName, scope: g.scope, device: g.device, keywords: g.keywords, checkedFrom: Object.fromEntries(g.keywords.map((kw) => [kw, checkedFromLabel(pointFor(kw), g.locationName)])) })),
-        skipped,
+        costPerKeywordUsd: planned.costPerCheckUsd,
+        estimatedCostUsd: planned.estimatedCostUsd,
+        groups: planned.groups,
+        skipped: planned.skipped,
       };
       if (dryRun || !confirm || count === 0) {
         return json({
@@ -801,62 +760,10 @@ export function registerRankTools(server) {
           plan,
         });
       }
-
-      const domain = projectDomain(p);
-      const saved = [];
-      const errors = [];
-      for (const g of groups.values()) {
-        const origins = {};
-        const items = g.keywords.map((keyword, i) => {
-          const pt = pointFor(keyword);
-          origins[String(i)] = pt ? { kind: pt.kind, label: pt.label, lat: pt.lat, lng: pt.lng } : { kind: "city-center", label: checkedFromLabel(null, g.locationName) };
-          return { id: String(i), keyword, ...(pt ? { locationCoordinate: organicCoordinate(pt) } : g.locationCode != null ? { locationCode: g.locationCode } : { locationName: g.locationName }), device: g.device, depth };
-        });
-        let job;
-        try {
-          job = await runSerpJob(items, { client: p.id, action: "Claude: run_serp_check", label: `Claude check: ${g.keywords.length} keyword${g.keywords.length === 1 ? "" : "s"}, ${g.locationName.split(",")[0]}` });
-        } catch (e) {
-          errors.push(`${g.locationName} (${g.device}): ${e?.message || e}`);
-          continue;
-        }
-        const rows = (job.results || []).map((r) => ({
-          id: `${job.jobId}|${r.id}`,
-          projectId: p.id,
-          keyword: r.keyword,
-          locationScope: g.scope,
-          locationCode: g.locationCode,
-          locationName: g.locationName,
-          device: g.device,
-          checkedAt: r.checkedAt || Date.now(),
-          // Page one in full, deeper pages as rank + domain: the vault syncs whole.
-          items: compactSerpItems(r.items ?? [], domain),
-          itemTypes: r.itemTypes ?? [],
-          depth,
-          ...(r.proof?.checkUrl ? { checkUrl: r.proof.checkUrl } : {}),
-          ...(r.proof?.sent ? { askedLocation: r.proof.sent } : {}),
-          ...(r.proof?.used ? { usedLocation: r.proof.used } : {}),
-          ...(r.proof?.seDomain ? { seDomain: r.proof.seDomain } : {}),
-          ...(r.proof?.resultsCount != null ? { resultsCount: r.proof.resultsCount } : {}),
-          checkedFrom: origins[r.id],
-          ...(r.taskId ? { taskId: r.taskId } : {}),
-          ...(r.error ? { error: r.error } : {}),
-          createdBy: CLAUDE,
-        }));
-        if (rows.length) {
-          await writeTables(["serpCheck"], () => ({ ops: rows.map((row) => ({ op: "insert", table: "serpCheck", row })) }));
-          for (const row of rows) saved.push({ keyword: row.keyword, location: row.locationName, device: row.device, ...(row.error ? { error: row.error } : positionInSerp(row, domain)) });
-        }
-        if (job.status === "error") errors.push(`${g.locationName}: ${job.error || "the job failed"}`);
-      }
-      return json({
-        project: projectRef(p),
-        summary: `Ran ${saved.length} SERP check(s)${errors.length ? `; ${errors.length} problem(s)` : ""}. Saved to SERP Explorer.`,
-        dryRun: false,
-        wrote: saved.length > 0,
-        results: saved,
-        ...(errors.length ? { errors } : {}),
-        skipped,
-      });
+      await assertCanSpend(plan.estimatedCostUsd);
+      const { job, already } = await startSerpJob({ client: p.id, kind: "check", action: "Claude: run_serp_check", label: `Claude check: ${count} check${count === 1 ? "" : "s"}`, depth, who: whoOf(client), source: "claude-mcp", entries: planned.entries });
+      const waited = await waitForJob(job.id, (waitSeconds ?? 60) * 1000);
+      return json({ project: projectRef(p), ...(already ? { note: "A check job for this client was already running, so nothing new was bought: this is that job." } : {}), ...serpJobReport(waited, p), skipped: planned.skipped });
     }),
   );
 

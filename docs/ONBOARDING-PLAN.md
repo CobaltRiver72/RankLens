@@ -74,6 +74,10 @@ paid switch. A new session picks up where the last one stopped. What makes that 
 | 9 | **"Checked from" per keyword** made explicit in setup (shop pin / city center / both). | Live check vs Search Console disagree (12) | accuracy |
 | 10 | **Spend day in Pacific time** for the "today" total, not UTC. | Total drops mid-evening (11) | clarity |
 
+**Built 2026-10-23 (#3, #4, #5):** `qualify_keywords` (price first, one background job that survives a restart, a compact table, `apply` tracks
+the passes), `city_keyword_candidates`, `positions_table`, `rank_schedule` `summary: true`, `tracking_cost_summary`; `run_serp_check` now runs
+as the same background job. See the SERP Tracker section of `docs/RANKLENS-BLUEPRINT.md` and `server/serpJobs.mjs`.
+
 Already built since the brief (reuse, don't rebuild):
 - the SERP "Check now" runs in the background with progress, and paid answers are recovered after a restart (the MCP `run_serp_check`
   path must use the same, see #3);

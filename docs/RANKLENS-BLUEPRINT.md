@@ -752,6 +752,13 @@ stored. In long lists the chip is shown only on the exception (a **Retired** chi
 4. Open a money keyword: choose 3–4 competitors, then **What it takes** and **Add N to Link Plan** for the links you agree with.
 5. After a relaunch or big change, use **Compare around a date** with that date and lead with clicks.
 
+*Background checks for Claude* (2026-10-23, `docs/ONBOARDING-PLAN.md` Part 2 #3). A paid run started by Claude (`run_serp_check`,
+`qualify_keywords`) is one job on the server (`server/serpJobs.mjs`), not a long call: it is written to a state file before anything
+is paid for, every DataForSEO task id is written down the moment the tasks are posted (also in the market store's task ledger), each
+answer is stored once as a SERP check (the market store and SERP Explorer) and a restart reads the open tasks again by id for free
+(a task that was mid-send at the crash is marked, never sent twice; a task still open at its deadline is picked up by a free sweep
+every 10 minutes for 3 days). A second start for the same client while one runs returns that job: never a second purchase.
+
 **For Claude (MCP).**
 
 | Task | Tool(s) | Read/Write |
@@ -767,6 +774,10 @@ stored. In long lists the chip is shown only on the exception (a **Retired** chi
 | Local Finder switch, its frequency (`cadence`) and ranks | `set_local_finder`, `local_finder_ranks` | Write (paid, confirm) / Read |
 | Map grid keywords and a frequency each (`schedule`), "One time now" | `set_grid_schedule`, `grid_scan` | Write (paid, confirm) |
 | "Check now…" (what is due) | `run_due_checks` | Write (paid, confirm) |
+| **Qualify a list of filed keywords with a live check** (default rule: track if found in the top 50 on either device, check every 2 weeks): the first call is the price; `confirm: true` starts ONE background job on the server (survives a restart, no paid answer lost, one job at a time per client); `jobId` reads the compact table (keyword, device, position, ranking page, map pack, pass / fail); `jobId` + `apply: true` tracks only the passes with one dry run and one total monthly cost | `qualify_keywords` (the same background job and recovery as `run_serp_check`; `rule`: `topN`, `devices` either / all, `cadence`, `mapPackPasses`) | Write (paid, confirm; apply: confirm) |
+| Positions of a list of keywords on each device, from the stored checks (keyword, device, position, page, map pack) | `positions_table` (instead of one `serp_snapshot` each) | Read |
+| The schedule in a few lines (counts by cadence, device, depth; only the keywords that cannot be checked are listed) | `rank_schedule` with `summary: true` | Read |
+| Every paid switch of the client over 30 days and the total (the screens' own functions, to the cent) | `tracking_cost_summary` (the Tracking setup lines, GBP, review race, posts, AI, AI per keyword, All shops nearby, competitor pulls) | Read |
 | Keyword volumes switch, numbers, "Refresh now" | `set_keyword_volumes`, `keyword_volumes` (`refresh` + `confirm`) | Write (paid) / Read |
 | Report screenshots switch, "Take this month's set", the pictures | `set_report_screenshots`, `take_screenshot_set`, `serp_screenshots` | Write (paid) / Read |
 | Position over time (both lines), URL swaps, the Maps position and its history | `rank_history` (`mapsPosition`; `summary: true` by week or month for long ranges, `limit` for the newest days) | Read |
@@ -781,7 +792,7 @@ stored. In long lists the chip is shown only on the exception (a **Retired** chi
 | Add the plan rows to the Link Plan | `create_link_plan_item` (one per row) | Write |
 | Backlink gap | `backlink_gap` | Read |
 | Page changes: ask LinkMap, read, act | `request_linkmap_score` (`score_page`), `linkmap_results`, `linkmap_decisions`, `apply_linkmap_decision` | Write / Read / Write |
-| This keyword's checks, Check again | `list_serp_checks`, `run_serp_check` | Read / Write (paid, confirm) |
+| This keyword's checks, Check again | `list_serp_checks`, `run_serp_check` (with `confirm: true` it runs as a background job on the server and waits a minute; `jobId` reads it back) | Read / Write (paid, confirm) |
 | Compare around a date (before/after, mix held fixed, entered/left top 10) | `rank_movers`, `gsc_history` | Read |
 | Save as relaunch date | `add_annotation` (kind launch), `update_annotation` | Write |
 | Google updates inside a window | `list_google_updates` | Read |
@@ -791,8 +802,8 @@ stored. In long lists the chip is shown only on the exception (a **Retired** chi
   Search Console store instead (`gsc_history`, `rank_movers`; `gsc_sync_now` refreshes a connected client), so the numbers are
   there, but the browser copy can't be filled from the MCP.
 - **Export** (CSV file) of the tracked table and the comparison table. The MCP returns the same rows as data, not a file.
-- The Tracking setup's one-call total before → after: the MCP has each switch's own cost (`rank_schedule`, and each `set_*` dry
-  run), not one call for the whole form.
+- The Tracking setup form's before → after in one call: `tracking_cost_summary` gives every switch's cost and the total as the
+  client is set now; a change's before → after is each `set_*` dry run (or the bulk keyword tools' `cost`).
 - The client's **Keyword location** has no tool of its own (by the brief, the MCP stays as it is): `update_tracked_keyword`
   sets one keyword's location, and `add_tracked_keyword` gives new keywords the client default.
 - **Per service location** (Client → Services, "PPF: Wilmington, NC"): not built. Keywords take the client default; a service's
@@ -2650,6 +2661,8 @@ hold, and what they wrote in their intake form. Every other page reads it.
 | Add or change a service (name, confirm, page, brands, keywords, tiers, notes, Core, main keyword) | `upsert_service` | Write |
 | Pages to pick from | `list_site_pages` | Read |
 | Track a keyword / mark money | `add_tracked_keyword` (`tier: money`), `update_tracked_keyword` | Write |
+| City keyword candidates for every location page in one call (queries naming the city, 5+ impressions over all stored days, automotive services only; flags: already on the roster, ranking on the wrong page) | `city_keyword_candidates` (then `add_tracked_keywords` with `track: false`, then `qualify_keywords`) | Read |
+| What the client's paid switches cost over 30 days, per switch and in total | `tracking_cost_summary` (the same lines `onboarding_status` reads for its monthly costs) | Read |
 | Retire a tracked keyword | `update_tracked_keyword` (`status: retired`) | Write |
 | Read profiles | `profile_entries` | Read |
 | Seed the standard profile rows | `seed_profiles` | Write |
