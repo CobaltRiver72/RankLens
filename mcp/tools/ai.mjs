@@ -81,15 +81,19 @@ export function registerAiTools(server) {
     {
       title: "Save a client's AI-visibility prompts",
       description:
-        "Write (dryRun: true first, show the user, run it only on their yes). Replaces the client's saved prompt list with the one given (at most 60; at most 5 starred = run daily; text at most 500 characters; never the agency's name or 'disavow'). It changes ONLY the list and never switches AI tracking on or off. With tracking OFF it spends nothing (nothing is sent until the user switches tracking on in the app). With tracking ON more prompts mean more runs and a higher monthly cost: the dry run shows the monthly cost before and after, and the save needs confirm: true when it rises. Ids are made from the text, so the same prompt keeps its history, and a prompt kept from the old list keeps its other fields (platforms, keyword).",
+        "Write (dryRun: true first, show the user, run it only on their yes). Replaces the client's saved prompt list with the one given (at most 60; at most 5 starred = run daily; text at most 500 characters; never the agency's name or 'disavow'). It changes ONLY the list (and the aliases, when passed) and never switches AI tracking on or off. With tracking OFF it spends nothing (nothing is sent until the user switches tracking on in the app). With tracking ON more prompts mean more runs and a higher monthly cost: the dry run shows the monthly cost before and after, and the save needs confirm: true when it rises. Ids are made from the text, so the same prompt keeps its history, and a prompt kept from the old list keeps its other fields (platforms, keyword). Optional `aliases` (from build_ai_prompts) ADD names that count as the client and each competitor; nothing already saved is removed.",
       inputSchema: {
         project: PROJECT,
         prompts: z.array(z.object({ text: z.string().min(1).max(500), kind: KIND, starred: z.boolean().optional(), active: z.boolean().optional() })).max(MAX_PROMPTS),
+        aliases: z
+          .object({ client: z.array(z.string().min(1).max(120)).max(30).optional(), competitors: z.record(z.string(), z.array(z.string().min(1).max(120)).max(30)).optional() })
+          .optional()
+          .describe("Names that count as the client and as each competitor (by domain) in an AI answer, from build_ai_prompts. ADDED to the saved aliases (nothing already saved is removed). Omit to leave them."),
         dryRun: DRY_RUN,
         confirm: z.boolean().optional().describe("true: save even though, with tracking ON, the monthly cost rises (after the user's yes)."),
       },
     },
-    guarded(async ({ project, prompts, dryRun, confirm }) => {
+    guarded(async ({ project, prompts, aliases, dryRun, confirm }) => {
       const p = await resolveProject(project);
       const old = await savedPrompts(p.id);
       const seen = new Set();
@@ -120,7 +124,14 @@ export function registerAiTools(server) {
         (t) => {
           const cur = (t.project || []).find((x) => x.id === p.id);
           if (!cur) throw new Error("The client is gone.");
-          return { ops: [{ op: "put", table: "project", row: { ...cur, aiPrompts: rows, updatedBy: CLAUDE, updatedAt: c.now } }] };
+          // Aliases are added to, never replaced: a name already saved stays.
+          const have = cur.aiAliases ?? {};
+          const lcSet = (xs) => new Set((xs ?? []).map((x) => String(x).trim().toLowerCase()));
+          const addTo = (list, more) => [...(list ?? []), ...(more ?? []).filter((x) => !lcSet(list).has(String(x).trim().toLowerCase())).map((x) => String(x).trim())];
+          const merged = aliases
+            ? { ...have, ...(aliases.client ? { client: addTo(have.client, aliases.client) } : {}), ...(aliases.competitors ? { competitors: Object.fromEntries([...new Set([...Object.keys(have.competitors ?? {}), ...Object.keys(aliases.competitors)])].map((d) => [d, addTo(have.competitors?.[d], aliases.competitors[d])])) } : {}) }
+            : have;
+          return { ops: [{ op: "put", table: "project", row: { ...cur, aiPrompts: rows, ...(aliases ? { aiAliases: merged } : {}), updatedBy: CLAUDE, updatedAt: c.now } }] };
         },
         { dryRun: dryRun || needsConfirm },
       );

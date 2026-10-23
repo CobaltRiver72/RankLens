@@ -15,11 +15,7 @@ import { startedDay } from "../src/lib/report/startDate.ts";
 import { rosterKey } from "../src/lib/rank/types.ts";
 import { pageKey } from "../src/lib/rank/trackedPositions.ts";
 import { gridSchedule } from "../src/lib/grid/schedule.ts";
-import { trackingMonthlyCost } from "../src/lib/rank/trackingCost.ts";
-import { trackingCost as gbpCost, readCap, normalizeTracking as gbpTracking } from "../src/lib/gbp/tracking.ts";
-import { aiCost } from "../src/lib/ai/cost.ts";
-import { keywordCost } from "../src/lib/ai/keywords.ts";
-import { DEFAULT_TRACKING as AI_DEFAULT } from "../src/lib/ai/types.ts";
+import { switchCosts } from "../src/lib/onboarding/profile.ts";
 
 const TABLES = ["project", "servicePage", "trackedKeyword", "sitePage"];
 
@@ -224,33 +220,9 @@ export function createOnboardingStatus(deps) {
     return facts;
   }
 
-  /** What each switch costs a month as it is set (the same helpers the screens use); a switch that is off has no cost line. */
+  /** What each switch costs a month as it is set (src/lib/onboarding/profile.ts switchCosts: the same helpers the screens use, and the ones a profile adds up); a switch that is off has no cost line. */
   function costsOf(p, rows) {
-    const out = {};
-    const active = rows.filter((r) => r.status !== "retired");
-    try {
-      const t = trackingMonthlyCost(p, active);
-      if (p.rankSchedule && p.rankSchedule.cadence !== "off") out.rankings = t.lines.google;
-      if (p.mapsSchedule?.on) out.maps = t.lines.maps + t.lines.finder;
-      if (t.lines.grid) out.grid = t.lines.grid;
-      if (t.lines.volumes) out.demand = t.lines.volumes;
-    } catch {
-      /* a cost that cannot be worked out is left off */
-    }
-    try {
-      if (p.gbpTracking?.on) out.gbp = gbpCost(readCap(p.gbpTracking), gbpTracking(p.gbpTracking)).usd;
-    } catch {
-      /* left off */
-    }
-    try {
-      const tracking = { ...AI_DEFAULT, ...(p.aiTracking ?? {}) };
-      if (p.aiTracking?.on) out.ai = aiCost(tracking, (p.aiPrompts ?? []).filter((x) => x?.active !== false)).monthlyUsd;
-      if (p.aiTracking?.keywords) out.aiKeywords = keywordCost(tracking, active).monthlyUsd;
-    } catch {
-      /* left off */
-    }
-    for (const k of Object.keys(out)) out[k] = +Number(out[k]).toFixed(2);
-    return out;
+    return switchCosts(p, rows.filter((r) => r.status !== "retired"));
   }
 
   function build(p, s) {

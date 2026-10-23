@@ -141,4 +141,10 @@ export interface GbpTracking {
    * competitors existed: 10, what it was agreed at. Choosing more map competitors never raises it; the owner agrees the new cost first.
    */
   businesses?: number;
+  /**
+   * Who is read besides the client. "chosen": ONLY the map competitors the owner chose for the main keywords, nothing filled in (up to the
+   * cap in `businesses`). Absent or "auto": those first, then the main competitors and the map pack's busiest few, to fill the cap (what a
+   * switch made before 2026-10-23 does; it brought in unrelated listings).
+   */
+  list?: "chosen" | "auto";
 }

@@ -93,15 +93,24 @@ export function gbpCompare(store, project, at = Date.now(), keywords = []) {
  * (each business once, however many keywords chose it); the main competitors (in BOTH the organic and the map top 10); the map
  * pack's top few. At most MAX_BUSINESSES (25), each with a cid (a listing without one cannot be read).
  */
-export function businessesFor(store, project, keywords = [], { max = readCap(project.gbpTracking) } = {}) {
+export function businessesFor(store, project, keywords = [], { max = readCap(project.gbpTracking), list = project.gbpTracking?.list } = {}) {
   const { maps, id, bothKeys } = viewOf(store, project);
-  if (!maps.length) return { businesses: [], hasMaps: false, chosen: 0 };
+  if (!maps.length) return { businesses: [], hasMaps: false, chosen: 0, chosenTotal: 0, list: list === "chosen" ? "chosen" : "auto" };
   const chosen = chosenForMoney(keywords);
   // While the switch is ON the read stops at what the owner agreed at its second click (readCap): choosing more map competitors does
   // not spend more until the owner agrees the new cost. Asking what a switch would cost (preview) uses the full MAX_BUSINESSES.
-  const picked = selectBusinesses(collectBusinesses(maps, id), bothKeys, { max: Math.min(max, MAX_BUSINESSES), chosen }).filter((b) => b.cid);
+  const chosenOnly = list === "chosen";
+  const picked = selectBusinesses(collectBusinesses(maps, id), bothKeys, { max: Math.min(max, MAX_BUSINESSES), chosen, chosenOnly }).filter((b) => b.cid);
   const chosenCids = new Set(chosen.map((c) => c.cid));
-  return { businesses: picked.map((b) => ({ cid: b.cid, name: b.name, isYou: b.isYou, domain: b.domain, ...(chosenCids.has(b.cid) ? { chosen: true } : {}) })), hasMaps: true, chosen: picked.filter((b) => chosenCids.has(b.cid)).length };
+  const chosenRead = picked.filter((b) => chosenCids.has(b.cid)).length;
+  return {
+    businesses: picked.map((b) => ({ cid: b.cid, name: b.name, isYou: b.isYou, domain: b.domain, ...(chosenCids.has(b.cid) ? { chosen: true } : {}) })),
+    hasMaps: true,
+    chosen: chosenRead,
+    // How many were chosen in all (the ones the cap left out are the difference), and which list this is.
+    chosenTotal: chosenCids.size,
+    list: chosenOnly ? "chosen" : "auto",
+  };
 }
 
 /**
@@ -263,8 +272,10 @@ export function createGbpTracker({ store, spend, provider, now = Date.now, log =
     plan,
     /** The businesses and the monthly cost for a client, as the switch shows them (whether or not it is on). */
     preview(project, tracking = project.gbpTracking, keywords = []) {
-      const { businesses, hasMaps, chosen } = businessesFor(store, project, keywords, { max: MAX_BUSINESSES });
-      return { hasMaps, businesses, chosen, cost: trackingCost(businesses.length, tracking) };
+      // The proposed switch decides the list and the cap (an explicit list reads at most `businesses`); asking what a switch costs otherwise uses the full 25.
+      const cfg = normalizeTracking(tracking);
+      const { businesses, hasMaps, chosen, chosenTotal, list } = businessesFor(store, project, keywords, { max: cfg.list === "chosen" && cfg.businesses ? cfg.businesses : MAX_BUSINESSES, list: cfg.list });
+      return { hasMaps, businesses, chosen, chosenTotal, list, cost: trackingCost(businesses.length, tracking) };
     },
     /**
      * One pass over the clients whose switch is on. `projectId` limits it to one; `force` reads everything now, due or not.

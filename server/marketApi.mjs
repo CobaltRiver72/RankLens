@@ -20,7 +20,7 @@
 // Google Business Profile (phase L1; the paid reads only for clients whose "GBP tracking" switch is on):
 // GET  /api/market/gbp/compare?client=       the Business profiles table, "what to fix", the switch's state and cost
 // GET  /api/market/gbp/gap?client=&keyword=  the profile gap of one keyword against the map competitors chosen for it (Part G)
-// GET  /api/market/gbp/plan?client=[&reviews=0&posts=0&backfill=1]   who would be read and the monthly cost of that choice. Spends nothing.
+// GET  /api/market/gbp/plan?client=[&reviews=0&posts=0&backfill=1&list=chosen&cap=N]   who would be read and the monthly cost of that choice. Spends nothing.
 // GET  /api/market/gbp/reviews?client=&cid=[&unansweredOnly=1&limit=]   a business's stored reviews and their numbers
 // GET  /api/market/gbp/history?client=&cid=  a business's profile snapshots, oldest first
 // POST /api/market/gbp/run?client=[&confirm=1]   read what is due NOW (the switch must be on). Without confirm=1 only the cost. SPENDS.
@@ -278,7 +278,8 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, now 
         }
         if (req.method === "GET" && p === "/api/market/gbp/plan") {
           if (!gbp) return sendJson(res, 503, { ok: false, code: "gbp-off", message: "Business profile reads aren't set up on this server." }), true;
-          const proposed = { on: true, reviews: q("reviews") !== "0", posts: q("posts") !== "0", backfill: q("backfill") === "1" };
+          const cap = Math.floor(Number(q("cap")));
+          const proposed = { on: true, reviews: q("reviews") !== "0", posts: q("posts") !== "0", backfill: q("backfill") === "1", ...(q("list") === "chosen" ? { list: "chosen" } : {}), ...(Number.isFinite(cap) && cap >= 1 ? { businesses: cap } : {}) };
           const pv = gbp.preview(project, proposed, keywords);
           return sendJson(res, 200, { ok: true, ...pv, proposed }), true;
         }

@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 301 tools: 282 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 303 tools: 284 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -552,7 +552,7 @@ Set where a tracked keyword's Google checks are run from: `home` (the confirmed 
 
 ### `set_gbp_tracking`
 
-The per-client "GBP tracking" switch (OFF for every client until the user turns it on). On: every day the server reads a profile snapshot of the client and its main competitors (DataForSEO Business Data, about $0.0015 each), weekly their newest reviews with the owner's replies (about $0.0015) and posts (about $0.002), inside the daily spend ceiling; changes become dated events. Switching on SPENDS: without confirm: true it returns only who would be read and the monthly cost (about $0.40 for six businesses). `backfill` also reads the last 200 reviews of each business once (about $0.09 for six). Off needs no confirm. Agree it with the user first.
+The per-client "GBP tracking" switch (OFF for every client until the user turns it on). On: every day the server reads a profile snapshot of the client and the businesses it compares with (DataForSEO Business Data, about $0.0015 each), weekly their newest reviews with the owner's replies (about $0.0015) and posts (about $0.002), inside the daily spend ceiling; changes become dated events. WHO is read: `list: "chosen"` reads ONLY the client and the map competitors the owner chose for the main keywords (set_keyword_map_competitors), nothing filled in, at most `cap` businesses in all (the default whenever any are chosen); `list: "auto"` also fills up with the main competitors and the map pack's busiest few (unrelated listings can come in). Switching on SPENDS: without confirm: true it returns only who would be read, who the cap left out, and the monthly cost (about $0.40 for six businesses). `backfill` also reads the last 200 reviews of each business once (about $0.09 for six). Off needs no confirm. Agree it with the user first.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -561,6 +561,8 @@ The per-client "GBP tracking" switch (OFF for every client until the user turns 
 | `reviews` | boolean |  | Read reviews weekly (default true). |
 | `posts` | boolean |  | Read posts weekly (default true). |
 | `backfill` | boolean |  | Also read each business's last 200 reviews once (default false). |
+| `list` | `chosen` \| `auto` |  | Who is read: "chosen" = only the client and the chosen map competitors (no fill-ins); "auto" = those, then nearby businesses to fill the cap. Default: chosen when any map competitors are chosen, else auto. |
+| `cap` | integer |  | The most businesses read in all, the client included (1 to 25). Default 25 for auto; for chosen, as many as are chosen up to 25. |
 | `confirm` | boolean |  | Must be true to switch on. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
@@ -1156,6 +1158,18 @@ Write (dryRun: true first). Records, on the client's record: the phase the pipel
 | `gate` | { n: integer, decision: string, by: string, note?: string, costUsd?: number } |  |  |
 | `unlock` | any |  | NOT ACCEPTED. Only Kalraj unlocks a client, in the app (Client → Setup → Unlock anyway, with a reason). Passing this is refused. |
 | `override` | string |  |  |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `apply_onboarding_profile`
+
+Write (always call WITHOUT confirm first, say the total to Kalraj, apply only on his yes). Sets, in one go, the switches of a saved onboarding profile: Google checks (cadence, depth, computer and phone), Google Maps checks (the same schedule), the city keywords' own cadence (every 2 weeks; a keyword that already has its own cadence keeps it), the map grid's size, spacing and zoom, Business Profile reading (reviews and posts weekly; ONLY the client and the map competitors chosen for main keywords, up to the profile's cap, no nearby fill-ins, NO backfill), AI visibility Core weekly and AI per keyword, and keyword volumes when the profile has them on. The dry run lists every switch (now → set to, with what each costs a month) and the whole monthly cost, which is the sum of what the screens show for those switches; `whenFilled` adds what it comes to once the filed keywords are tracked and the 16 prompts are saved. It NEVER connects Search Console or Google Analytics (only Kalraj does, in Imports), never starts a backfill or a one-off paid read, never switches a filed keyword on, never chooses the grid's keywords (his gate 8) and never writes AI prompts (build_ai_prompts drafts them; set_ai_prompts saves them). `profile`: "standard" (default) or "light" (for small clients); the profiles are Kalraj's and are edited in the app (Client → Setup). A switch that cannot be set yet (Business Profile reading needs stored Google Maps checks) is left as it is and said so. The use is recorded on the client (onboarding_status shows which profile, when, by whom).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `profile` | string |  | The profile: "standard" (default) or "light". By id or name. |
+| `confirm` | boolean |  | true: apply every switch. Omit: only the dry run (the list and the total). |
 | `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
@@ -2429,12 +2443,13 @@ Read-only. Prompts generated from the client's tracked keywords (service + city 
 
 ### `set_ai_prompts`
 
-Write (dryRun: true first, show the user, run it only on their yes). Replaces the client's saved prompt list with the one given (at most 60; at most 5 starred = run daily; text at most 500 characters; never the agency's name or 'disavow'). It changes ONLY the list and never switches AI tracking on or off. With tracking OFF it spends nothing (nothing is sent until the user switches tracking on in the app). With tracking ON more prompts mean more runs and a higher monthly cost: the dry run shows the monthly cost before and after, and the save needs confirm: true when it rises. Ids are made from the text, so the same prompt keeps its history, and a prompt kept from the old list keeps its other fields (platforms, keyword).
+Write (dryRun: true first, show the user, run it only on their yes). Replaces the client's saved prompt list with the one given (at most 60; at most 5 starred = run daily; text at most 500 characters; never the agency's name or 'disavow'). It changes ONLY the list (and the aliases, when passed) and never switches AI tracking on or off. With tracking OFF it spends nothing (nothing is sent until the user switches tracking on in the app). With tracking ON more prompts mean more runs and a higher monthly cost: the dry run shows the monthly cost before and after, and the save needs confirm: true when it rises. Ids are made from the text, so the same prompt keeps its history, and a prompt kept from the old list keeps its other fields (platforms, keyword). Optional `aliases` (from build_ai_prompts) ADD names that count as the client and each competitor; nothing already saved is removed.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `prompts` | { text: string, kind: `commercial` \| `question` \| `brand` \| `compare` \| `near-me`, starred?: boolean, active?: boolean }[] | yes |  |
+| `aliases` | { client?: string[], competitors?: object } |  | Names that count as the client and as each competitor (by domain) in an AI answer, from build_ai_prompts. ADDED to the saved aliases (nothing already saved is removed). Omit to leave them. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 | `confirm` | boolean |  | true: save even though, with tracking ON, the monthly cost rises (after the user's yes). |
 
@@ -3095,7 +3110,15 @@ Read-only. The client's record: name, domain, notes, industry, project start dat
 
 ### `onboarding_status`
 
-Read-only, free. READ THIS FIRST when onboarding or continuing a client. Returns whether tracking is ready (all required items done) and the 14 items, each done | missing | waiting_first_data | not_needed with one plain line and what it costs a month as set: Search Console, start date and baseline, shop pin, services and Core, Google rankings, Google Maps, city keywords (not_needed when the site has no location pages), competitors, map grid, Business Profile, AI visibility, AI per keyword, demand (volumes), Google Analytics (recommended, not required). Measured from stored data, never ticked by hand: 'switched on' is not enough, a first stored result is required. `missing` is what to do next. `locked` is true while tracking is not ready and Kalraj has not unlocked the client: then Monthly PR, the Link Plan, placement kits and website, Business Profile and link work in the Work Plan are refused (create_pr_release, approve_pr_release, create_link_plan_item, create_placement_kit, create_work_item and bulk_create_work_items for those kinds, apply_playbook, apply_linkmap_decision). Setup, research, reports, imports and urgent fixes stay open. Also returns the pipeline `phase` (0 to 12) with each phase's status, the ten `gates` (Kalraj's decisions: who, when, what) and the override if Kalraj unlocked the client.
+Read-only, free. READ THIS FIRST when onboarding or continuing a client. Returns whether tracking is ready (all required items done) and the 14 items, each done | missing | waiting_first_data | not_needed with one plain line and what it costs a month as set: Search Console, start date and baseline, shop pin, services and Core, Google rankings, Google Maps, city keywords (not_needed when the site has no location pages), competitors, map grid, Business Profile, AI visibility, AI per keyword, demand (volumes), Google Analytics (recommended, not required). Measured from stored data, never ticked by hand: 'switched on' is not enough, a first stored result is required. `missing` is what to do next. `locked` is true while tracking is not ready and Kalraj has not unlocked the client: then Monthly PR, the Link Plan, placement kits and website, Business Profile and link work in the Work Plan are refused (create_pr_release, approve_pr_release, create_link_plan_item, create_placement_kit, create_work_item and bulk_create_work_items for those kinds, apply_playbook, apply_linkmap_decision). Setup, research, reports, imports and urgent fixes stay open. Also returns the pipeline `phase` (0 to 12) with each phase's status, the ten `gates` (Kalraj's decisions: who, when, what), the onboarding `profile` last applied (which, by whom, when; null when none) and the override if Kalraj unlocked the client.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+
+### `build_ai_prompts`
+
+Read-only and free: nothing is saved or sent. Drafts the hand-written pattern Kalraj uses instead of the mechanical suggestions: 16 prompts, 6 best / who to hire (3 in the home city for the Core services, 3 asking who to hire in the other cities served), 3 cost, 3 near me, 2 compare (service against service, brand against brand), 2 brand (about the client by name; not counted in share of voice), with the 5 highest-value starred (run daily). Built from the client's Core services (the first three), its home city and the cities it serves, the brands its services use and the competitors chosen for it; it also fills the aliases (the names that count as the client and as each competitor). Returns the prompts with why each is there, the mix, the aliases it would add, what it was built from and what was missing. Show the draft to Kalraj; on his yes save it with set_ai_prompts (use `saveWith`: the prompts, and `aliases`). It never switches AI tracking on.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -3301,7 +3324,7 @@ Read-only, free. The alarm on Today's Focus: Google is sending a client's site t
 
 ### `spend_status`
 
-Read-only. What the server's spend guard has counted today (UTC) for DataForSEO (dollars), Ahrefs (units) and AI-visibility runs (dollars, also inside the DataForSEO total), against the daily ceilings, with what is left, and which provider keys are set (true/false only: no key is ever shown). Look here before any paid run: a request is refused once used + its cost goes over a ceiling. Resets at midnight UTC.
+Read-only. What the server's spend guard has counted today (a Pacific-time day, America/Los_Angeles) for DataForSEO (dollars), Ahrefs (units) and AI-visibility runs (dollars, also inside the DataForSEO total), against the daily ceilings, with what is left, and which provider keys are set (true/false only: no key is ever shown). Look here before any paid run: a request is refused once used + its cost goes over a ceiling. Resets at midnight Pacific, not UTC (the stored timestamps are unchanged).
 
 _No input._
 

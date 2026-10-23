@@ -882,7 +882,7 @@ each check cost. It is also where you run a one-off check of any keyword.
 | Save a picture of a check | `screenshot_of_check`, `save_serp_screenshot` | Write (paid, confirm) |
 | See pictures kept | `serp_screenshots`, `file_link` | Read |
 | This month's Google-check spend | `cost_report`, `list_costs` | Read |
-| Today's spend against the daily ceiling | `spend_status` | Read |
+| Today's spend against the daily ceiling (a Pacific day: it rolls over at midnight America/Los_Angeles, not UTC) | `spend_status` | Read |
 | LinkMap's requested checks | `linkmap_workspace` (what: requests), then `run_serp_check` (depth 10) | Read / Write (paid, confirm) |
 | Checks set aside and what changed between checks | `serp_changes` | Read |
 
@@ -1189,8 +1189,11 @@ which date, how the client's Google Business Profile compares, and every shop ne
   Maps check, or one you're not in, says so and claims nothing. Evidence for the owner to weigh; RankLens changes no profile. Client → Business
   has a one-line version under the categories.
 - **GBP tracking** (On/Off badge):
-  - Options: **Reviews (weekly)**, **Posts (weekly)**, **Also read the last 200 reviews once**. It shows who would be read and the
-    cost.
+  - Options: **Reviews (weekly)**, **Posts (weekly)**, **Also read the last 200 reviews once**, and (added 2026-10-23) **Only the map
+    competitors I chose: no nearby fill-ins** with **Most businesses read** (5 to 25, the client included). An explicit list reads only the
+    client and the map competitors chosen for the main keywords, in the order chosen, never the nearby businesses that used to fill the
+    count; it says how many chosen ones the cap leaves out. It is the default for a new switch when any are chosen; a switch made before
+    keeps what it was agreed at. It shows who would be read and the cost.
   - **Switch on** then **Yes, spend about $X a month**. (paid: ~$0.40 a month for 6 businesses; the 200-review backfill ~$0.09
     once; asks first)
   - When on: **Read now…** then **Yes, read now for $X** (paid, asks first), **Save options**, **Switch off**.
@@ -1236,7 +1239,7 @@ which date, how the client's Google Business Profile compares, and every shop ne
 | Gap by keyword | `gbp_gap` (after `set_keyword_map_competitors`) | Read |
 | Shown as: the category Google shows you under per search, the top 3/10, and what rivals show that you don't list | `category_by_search` (`project`, `service`) | Read |
 | A business's profile, reviews, changes | `gbp_history`, `gbp_reviews`, `gbp_changes` | Read |
-| GBP tracking switch and options (also "Read all N") | `set_gbp_tracking` | Write (paid, confirm) |
+| GBP tracking switch and options (also "Read all N"; the explicit list and cap) | `set_gbp_tracking` (`list: chosen`, `cap`) | Write (paid, confirm) |
 | Read now | `gbp_read_now` | Write (paid, confirm) |
 | All shops nearby switch and radius | `set_area_shops` | Write (paid, confirm) |
 | Pull now | `area_pull_now` | Write (paid, confirm) |
@@ -1304,6 +1307,12 @@ and Claude and Perplexity after a price check), how high, whether its site is ci
   named, but not tracked**.
 
 *Settings tab* (nothing is saved until **Save settings**; leaving with unsaved edits asks first)
+- **Draft the 16** (Questions card, added 2026-10-23): Kalraj's hand-written pattern drafted from the client's Core services, home city and other
+  cities, the brands its services use and the chosen competitors: 6 best / who to hire (3 in the home city for the Core services, 3 asking
+  who to hire in the other cities), 3 cost, 3 near me, 2 compare (service against service, brand against brand), 2 brand; 5 starred. Shows
+  the list with its kinds, the notes (no Core service picked, no cities, no competitors) and the names it would add as aliases. **Use
+  these** replaces the questions below with the draft (a question already there keeps its platforms and keyword) and adds the aliases;
+  **nothing is saved until Save settings**. MCP: `build_ai_prompts` (a draft; saving is `set_ai_prompts`, which now also takes `aliases`).
 - **Track AI visibility for this client** checkbox, with the monthly cost as set.
 - **Platforms**:
   - Tier: **Core**, **Standard**, **Full**, **Custom**.
@@ -1326,7 +1335,7 @@ and Claude and Perplexity after a price check), how high, whether its site is ci
   **Check for answers now** collects finished answers.
 
 **How to use it.**
-1. Open **Settings**, press **Suggest from tracked keywords**, keep the good questions, edit them, and star up to 5 key ones.
+1. Open **Settings**, press **Draft the 16** (or **Suggest from tracked keywords**), keep the good questions, edit them, and star up to 5 key ones.
 2. Choose **Core**, tick **Track AI visibility**, **Save settings** and agree the monthly price.
 3. After the first cycle, read **Overview**: named in N of M, by platform.
 4. Use **Competitors** to see who is named instead, and **Sources** to plan links on cited sites the client isn't on.
@@ -1348,7 +1357,8 @@ and Claude and Perplexity after a price check), how high, whether its site is ci
 | Competitors in AI answers | `ai_competitors` | Read |
 | Saved prompts, switch state, tier, cost | `ai_prompts` | Read |
 | Suggest prompts | `suggest_ai_prompts` | Read |
-| Save the prompt list (text, kind, star, on) | `set_ai_prompts` | Write (confirm if cost rises) |
+| Draft Kalraj's 16 prompts and the aliases (Draft the 16) | `build_ai_prompts` | Read |
+| Save the prompt list (text, kind, star, on) and add aliases | `set_ai_prompts` | Write (confirm if cost rises) |
 | Switch, tier, platforms, samples, cycle, starred daily, extras | `set_ai_tracking` | Write (paid, confirm) |
 | Names that count as the client and competitors | `update_project` (`aiAliases`) | Write |
 | Claude and Perplexity price check | `run_ai_pilot` | Write (paid, confirm) |
@@ -2516,6 +2526,22 @@ hold, and what they wrote in their intake form. Every other page reads it.
     what was missing, and the Change Log shows it ("Tracking setup: unlocked by Kalraj: <reason> (missing then: …)"). Once unlocked the
     card becomes a note with **Lock again**. Only Kalraj, in the app: the MCP cannot unlock, and the server refuses a tool write that
     touches it.
+  - **Onboarding profile** (added 2026-10-23, `docs/ONBOARDING-PLAN.md` Part 2 #6): Kalraj's defaults, saved once, applied to this client
+    with ONE confirm. Shows "<Profile> applied by <who> on <date>, $X a month then" (or "No profile has been applied to this client yet"),
+    a **Standard / Light** switch, and **Apply profile…**, which opens a preview: every switch (Google checks, Google Maps checks, City
+    keywords, Map grid, Business Profile reading, AI visibility (Core), AI per keyword, Keyword volumes) with a chip (**Changes**, **Already
+    so**, **Not set**), "now → set to" and what each costs a month, then **Whole monthly cost** as the roster stands (now → after), what it
+    comes to once the filed keywords are tracked and 16 AI prompts are saved, and what it never does. **Set N switch(es) · $X a month** then
+    **Yes, set…** sets them all in one go. It never connects Search Console or Google Analytics, never starts a backfill, never tracks a
+    filed keyword, never chooses the grid's keywords (gate 8) and never writes the AI prompts (gate 10). Business Profile reading is left
+    as it is until Google Maps checks are stored. **Edit profiles** (a box): per profile, Google cadence, results per check, devices, city
+    keyword cadence, grid size / miles / zoom, the Business Profile cap, and ticks for Maps, Business Profile reading, reviews, posts, AI
+    visibility, AI per keyword and keyword volumes. Standard = computer and phone, weekly, depth 20, Maps the same, city keywords every 2
+    weeks, grid 9×9 at 2 mi zoom 12, Business Profile reviews and posts (chosen competitors only, cap 15), AI Core weekly and each keyword
+    asked of AI Mode, ChatGPT, Gemini and Copilot, volumes off. Light = computer only, grid 7×7, reviews only for up to 6 businesses, no
+    AI per keyword. The profiles are kept on the server (cost store file, backed up daily); the use is recorded in `project.onboarding.profile`
+    (which, who, when, the monthly total) and `onboarding_status` shows it. Data: `GET/PUT /api/onboarding/profiles`. MCP:
+    `apply_onboarding_profile` (dry run, then `confirm: true`).
   - **The 14 things** (table; cards on a phone): each with its status (**Done**, **Missing**, **Waiting for data** (switched on, first result not stored yet), **Not
     needed**), one plain line on what is there or what is missing, what it costs a month, and **Set it up** (opens the screen and tab that
     does it; **Open** when done). Click a row to open it. **Read again** re-reads from the stores now (otherwise the server keeps an answer
@@ -2533,8 +2559,8 @@ hold, and what they wrote in their intake form. Every other page reads it.
     with who decided, when, what, and what he approved to spend. Claude records them through `onboarding_set` as he decides.
   - Data: `GET /api/onboarding/status?client=` (the 14 items, the lock, the phase, the gates, the override), `GET /api/onboarding/summary`
     (every client, for Portfolio). The state is one column on the client's record (`project.onboarding`).
-  - MCP: `onboarding_status` (read it first when onboarding or continuing a client) and `onboarding_set` (the phase and the gates; never
-    an unlock). Locked MCP writes refuse with "Tracking isn't ready for <client>: missing X, Y".
+  - MCP: `onboarding_status` (read it first when onboarding or continuing a client; it also shows the profile applied) and `onboarding_set` (the phase and the gates; never
+    an unlock), `apply_onboarding_profile` (the profile: dry run, then confirm) and `build_ai_prompts`. Locked MCP writes refuse with "Tracking isn't ready for <client>: missing X, Y".
 - **Service areas** tab (added 2026-10-20): every filed keyword no service holds, under the page it targets, with the same **Money**
   and **Track** switches as Services (one keyword list for all of RankLens). **City pages**: one card per location page from the
   sitemap ("Milton", with its service pages nested under it), each with its keywords, an add box (files the keyword on that page,
@@ -2981,6 +3007,7 @@ the same tools. Internal: it never goes in a client's report.
     replaces, where the price came from, date checked, **Counts in the saving** tick, note.
   - A price checked more than 90 days ago shows in amber.
 - Nothing on this page spends money.
+- **The spend day** (changed 2026-10-23): the server's "today" total and the daily ceilings (DataForSEO, Ahrefs, Semrush, Mangools, AI) count a **Pacific** calendar day, rolling over at midnight America/Los_Angeles (daylight saving included), not UTC, so the total no longer drops at 5 pm or 4 pm Pacific. Only the day's label moved: stored timestamps are UTC as before. The daily spend log's days (kept forever) are Pacific days from 23 Oct 2026; earlier ones were UTC days.
 
 **How to use it.**
 1. Once, on **Ledger**, add every subscription you pay (Ahrefs, Semrush, hosting, Claude) as a monthly or yearly line, shared unless
@@ -3050,7 +3077,7 @@ shown). Nothing here makes a paid call.
 | Add, rename, retire or restore a platform | `set_platforms` | Write |
 | The month's client × platform grid and what is missing | `platform_costs` | Read |
 | Fill grid cells from a billing report | `set_platform_costs` | Write |
-| Today's DataForSEO, Ahrefs and AI spend against the daily ceilings | `spend_status` | Read |
+| Today's DataForSEO, Ahrefs and AI spend against the daily ceilings (the day rolls over at midnight Pacific, America/Los_Angeles, not UTC; stored timestamps are unchanged) | `spend_status` | Read |
 | What DataForSEO charged for a month, by client, feature and who asked, the red flags, and the calls behind them | `dataforseo_spend` | Read |
 | Each run with the account balance before and after it, its drop, what it charged and its flag | `dataforseo_runs` | Read |
 | Charged against expected for DataForSEO, inside the month's report | `cost_report` (`dataforseoChargedVsExpected`) | Read |
