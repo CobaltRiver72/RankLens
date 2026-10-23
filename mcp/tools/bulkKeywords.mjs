@@ -215,7 +215,7 @@ export function registerBulkKeywordTools(server) {
         return { ops, results, skipped, roster, proj };
       };
 
-      return finish({ p, tables, scheduled, plan, confirm, dryRun, verb: "add", noun: "file" });
+      return json(await finish({ p, tables, scheduled, plan, confirm, dryRun, verb: "add", noun: "file" }));
     }),
   );
 
@@ -235,7 +235,68 @@ export function registerBulkKeywordTools(server) {
         dryRun: DRY_RUN,
       },
     },
-    guarded(async ({ project, keywords, defaults = {}, confirm, dryRun }) => {
+    guarded(async (a) => json(await updateTrackedKeywordsData(a))),
+  );
+
+  // ---------------------------------------------------------------- untrack
+  server.registerTool(
+    "untrack_keywords",
+    {
+      title: "Stop tracking many keywords at once",
+      description:
+        `Stop the scheduled checks of up to ${MAX_KEYWORDS} keywords in ONE call. They become RETIRED: every stored check, position and note stays, nothing is deleted (RankLens has no delete for keywords or history), and tracking can be switched on again later. Keywords that are filed or already retired are skipped. ` +
+        "ONE dry run by default: the keywords that would stop and the monthly cost they stop spending (the Tracking setup screen's own total, before → after over 30 days). Pass confirm: true to apply. Only on the owner's say-so: a stop is a decision of his, and the bulk tools are not for switching things off and on again to fix a misread.",
+      inputSchema: {
+        project: PROJECT,
+        keywords: z.array(z.string().min(1).max(300)).min(1).max(MAX_KEYWORDS),
+        confirm: z.boolean().optional().describe("true applies the list. Without it nothing is written (the dry run)."),
+        dryRun: DRY_RUN,
+      },
+    },
+    guarded(async ({ project, keywords, confirm, dryRun }) => {
+      const { p, tables, scheduled } = await context(project);
+      const plan = (t) => {
+        const roster = rosterOf(t, p);
+        const proj = (t.project || []).find((x) => x.id === p.id) ?? p;
+        const { now } = clock();
+        const seen = new Set();
+        const results = [];
+        const skipped = [];
+        const ops = [];
+        for (const kw of keywords) {
+          const key = rosterKey(kw);
+          const skip = (code, reason) => skipped.push({ keyword: kw, code, reason });
+          if (!key) {
+            skip("empty", "the keyword is empty");
+            continue;
+          }
+          if (seen.has(key)) {
+            skip("duplicate-in-list", "listed twice in this call");
+            continue;
+          }
+          seen.add(key);
+          const prior = findRow(roster, key);
+          if (!prior) {
+            skip("not-on-roster", "not on the client's list");
+            continue;
+          }
+          if (prior.status !== "active") {
+            skip("not-tracking", `already ${keywordState(prior, scheduled.has(key))}: nothing is being checked`);
+            continue;
+          }
+          const row = stoppedRow(prior, now, CLAUDE);
+          results.push({ it: { keyword: kw }, key, prior, row });
+          ops.push({ op: "put", table: "trackedKeyword", row });
+        }
+        return { ops, results, skipped, roster, proj };
+      };
+      return json(await finish({ p, tables, scheduled, plan, confirm, dryRun, verb: "untrack", noun: "stop" }));
+    }),
+  );
+}
+
+/** update_tracked_keywords' work, as data: one dry run, or the whole list written with confirm. qualify_keywords' apply step calls it, so tracking the passes is the same bulk write. */
+export async function updateTrackedKeywordsData({ project, keywords, defaults = {}, confirm, dryRun }) {
       const { p, tables, services, scheduled } = await context(project);
       const items = keywords.map((it) => ({ ...defaults, ...it }));
       const froms = await resolveCheckFroms(p, items);
@@ -298,65 +359,7 @@ export function registerBulkKeywordTools(server) {
         return { ops, results, skipped, roster, proj };
       };
 
-      return finish({ p, tables, scheduled, plan, confirm, dryRun, verb: "update", noun: "change" });
-    }),
-  );
-
-  // ---------------------------------------------------------------- untrack
-  server.registerTool(
-    "untrack_keywords",
-    {
-      title: "Stop tracking many keywords at once",
-      description:
-        `Stop the scheduled checks of up to ${MAX_KEYWORDS} keywords in ONE call. They become RETIRED: every stored check, position and note stays, nothing is deleted (RankLens has no delete for keywords or history), and tracking can be switched on again later. Keywords that are filed or already retired are skipped. ` +
-        "ONE dry run by default: the keywords that would stop and the monthly cost they stop spending (the Tracking setup screen's own total, before → after over 30 days). Pass confirm: true to apply. Only on the owner's say-so: a stop is a decision of his, and the bulk tools are not for switching things off and on again to fix a misread.",
-      inputSchema: {
-        project: PROJECT,
-        keywords: z.array(z.string().min(1).max(300)).min(1).max(MAX_KEYWORDS),
-        confirm: z.boolean().optional().describe("true applies the list. Without it nothing is written (the dry run)."),
-        dryRun: DRY_RUN,
-      },
-    },
-    guarded(async ({ project, keywords, confirm, dryRun }) => {
-      const { p, tables, scheduled } = await context(project);
-      const plan = (t) => {
-        const roster = rosterOf(t, p);
-        const proj = (t.project || []).find((x) => x.id === p.id) ?? p;
-        const { now } = clock();
-        const seen = new Set();
-        const results = [];
-        const skipped = [];
-        const ops = [];
-        for (const kw of keywords) {
-          const key = rosterKey(kw);
-          const skip = (code, reason) => skipped.push({ keyword: kw, code, reason });
-          if (!key) {
-            skip("empty", "the keyword is empty");
-            continue;
-          }
-          if (seen.has(key)) {
-            skip("duplicate-in-list", "listed twice in this call");
-            continue;
-          }
-          seen.add(key);
-          const prior = findRow(roster, key);
-          if (!prior) {
-            skip("not-on-roster", "not on the client's list");
-            continue;
-          }
-          if (prior.status !== "active") {
-            skip("not-tracking", `already ${keywordState(prior, scheduled.has(key))}: nothing is being checked`);
-            continue;
-          }
-          const row = stoppedRow(prior, now, CLAUDE);
-          results.push({ it: { keyword: kw }, key, prior, row });
-          ops.push({ op: "put", table: "trackedKeyword", row });
-        }
-        return { ops, results, skipped, roster, proj };
-      };
-      return finish({ p, tables, scheduled, plan, confirm, dryRun, verb: "untrack", noun: "stop" });
-    }),
-  );
+  return finish({ p, tables, scheduled, plan, confirm, dryRun, verb: "update", noun: "change" });
 }
 
 /**
@@ -436,5 +439,5 @@ async function finish({ p, tables, scheduled, plan, confirm, dryRun, verb, noun 
     skipped,
     ...(warnings.length ? { warnings } : {}),
   };
-  return json({ project: projectRef(p), ...body });
+  return { project: projectRef(p), ...body };
 }

@@ -38,7 +38,7 @@ function previousRange(start, end) {
  * can never quietly drift onto different rules for the same client (round-6
  * rule: keywords_by_city moves onto local_grid's own engine).
  */
-async function buildLocalContext(a) {
+export async function buildLocalContext(a) {
   const p = await resolveProject(a.project);
   const client = await gscClientForProject(p.id);
   if (!client) throw new Error(`${p.name} has no Search Console history in the lifetime store, so there is no local demand to read.`);

@@ -23,7 +23,7 @@ export interface OurPagesSitePage {
   kind?: string;
 }
 
-function pathSegments(url: string): string[] {
+export function pathSegments(url: string): string[] {
   try {
     return new URL(url).pathname.split("/").filter(Boolean);
   } catch {
@@ -32,7 +32,7 @@ function pathSegments(url: string): string[] {
 }
 
 /** "estero-fl" -> {name: "estero", state: "FL"}. "estero" (no suffix) -> {name: "estero"}. A real slug convention ("/area-we-serve/estero-fl/") puts the state right on the place segment — the gazetteer's own name doesn't include it, so it has to come off before the lookup, not after. */
-function splitTrailingState(seg: string): { name: string; state?: string } {
+export function splitTrailingState(seg: string): { name: string; state?: string } {
   const m = /^(.*)-([a-z]{2})$/i.exec(seg);
   const abbr = m?.[2]?.toLowerCase();
   if (m && abbr && STATE_ABBR[abbr]) return { name: m[1], state: abbr.toUpperCase() };

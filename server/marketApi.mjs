@@ -121,7 +121,7 @@ async function readBody(req) {
   }
 }
 
-export function createMarketApi({ store, scheduler, sendJson, spend = null, now = Date.now, mapsLive = null, geocoder = createGeocoder(), gbp = null, grid = null, area = null, volumes = null, shots = null, readTables = null, readProject = null, overview = null, pullDeps = {}, competitorSpam = null }) {
+export function createMarketApi({ store, scheduler, sendJson, spend = null, now = Date.now, mapsLive = null, geocoder = createGeocoder(), gbp = null, grid = null, area = null, volumes = null, shots = null, readTables = null, readProject = null, overview = null, pullDeps = {}, competitorSpam = null, serpJobs = null }) {
   const days = (url, dflt) => {
     const n = Number(url.searchParams.get("days"));
     return Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), 3650) : dflt;
@@ -520,6 +520,36 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, now 
         }
         void scheduler.run({ projectId: client, force: url.searchParams.get("force") === "1" }).catch(() => {});
         return sendJson(res, 202, { ok: true, started: true, progress: scheduler.progress(client) }), true;
+      }
+      // Google check jobs for Claude's tools (server/serpJobs.mjs): run_serp_check and qualify_keywords. A job runs here in the background, survives a restart,
+      // and every answer is stored once. The caller follows GET /api/market/serp-jobs?job=.
+      if (p === "/api/market/serp-jobs/start" && req.method === "POST") {
+        if (!serpJobs) return sendJson(res, 503, { ok: false, code: "serp-jobs-off", message: "Google check jobs aren't available on this server." }), true;
+        const body = await readBody(req);
+        if (!spend) return sendJson(res, 503, { ok: false, code: "no-spend-guard", message: "Paid checks aren't available on this server (no spend guard)." }), true;
+        try {
+          const r = await serpJobs.start({ ...body, client: body.client || client });
+          return sendJson(res, r.already ? 200 : 202, { ok: true, started: !r.already, alreadyRunning: r.already, job: r.job }), true;
+        } catch (e) {
+          if (e?.status) return sendJson(res, e.status, { ok: false, code: e.code || "bad-request", message: e.message }), true;
+          throw e;
+        }
+      }
+      if (p === "/api/market/serp-jobs" && req.method === "GET") {
+        if (!serpJobs) return sendJson(res, 503, { ok: false, code: "serp-jobs-off" }), true;
+        const id = opt(url, "job");
+        if (id) {
+          const job = serpJobs.get(id);
+          return job ? sendJson(res, 200, { ok: true, job }) : sendJson(res, 404, { ok: false, code: "no-such-job", message: "No Google check job with that id (the server keeps the last 40)." }), true;
+        }
+        if (!needClient()) return true;
+        return sendJson(res, 200, { ok: true, jobs: serpJobs.list(client).map(({ entries, ...j }) => ({ ...j, entries: entries.length })) }), true;
+      }
+      if (p === "/api/market/serp-jobs/applied" && req.method === "POST") {
+        if (!serpJobs) return sendJson(res, 503, { ok: false, code: "serp-jobs-off" }), true;
+        const body = await readBody(req);
+        const job = serpJobs.markApplied(String(body.job || ""), { keywords: Array.isArray(body.keywords) ? body.keywords.slice(0, 1000).map(String) : [], by: String(body.by || "claude") });
+        return job ? sendJson(res, 200, { ok: true, job }) : sendJson(res, 404, { ok: false, code: "no-such-job" }), true;
       }
       // How the client's Google checks are going: due, posted (paid), answered (stored), failed, done.
       if (req.method === "GET" && p === "/api/market/run/progress") {
