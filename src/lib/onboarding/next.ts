@@ -641,8 +641,8 @@ export function planNext(s: NextInput): NextOutput {
   if (current === null || !cur)
     return { ...base, state: "done", summary: `Onboarding is finished for ${s.project.name}: ${s.ready ? `Tracking is ready (${s.doneCount} of ${s.total}).` : `${s.doneCount} of ${s.total} items done; left: ${list(s.missing)}.`}`, phase: { n: 12, label: PHASES[12].label, status: "done" }, evidence: [], actions: [], outside: [], gate: null, needsKalraj: [], nextPaid: null, recordWhenDone: null, revisit: [] };
 
-  // Phases the data shows done but nobody recorded: ONE onboarding_set call catches the record up (the Setup tab and the next session read it).
-  const catchUp = rows.filter((r) => r.n < current! && r.state === "done" && !isRecordedDone(r.n));
+  // Phases the data shows done but nobody recorded: ONE onboarding_set call at the verify step catches the record up (the Setup tab reads it).
+  const catchUp = current >= 11 ? rows.filter((r) => r.n < current! && r.state === "done" && !isRecordedDone(r.n)) : [];
   const catchUpAct: Act[] = catchUp.length
     ? [{ tool: "onboarding_set", args: { project: P, phases: catchUp.map((r) => ({ phase: r.n, status: "done", note: String(r.note ?? "").slice(0, 300) })) }, kind: "write", why: "Catch the record up with what the stored data already shows done (one call)." }]
     : [];

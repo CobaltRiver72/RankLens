@@ -526,11 +526,11 @@ try {
     await srv.app("POST", `/api/ai/tick?client=${PROJECT}`);
   }
   let end;
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < 3; i++) {
     await serverPasses();
     end = await call("onboarding_next", { project: PROJECT }, { count: false });
     if (end.tracking.ready) break;
-    await new Promise((r) => setTimeout(r, 4000));
+    await new Promise((r) => setTimeout(r, 2000));
   }
   const status = await call("onboarding_status", { project: PROJECT }, { count: false });
   console.log(`  Tracking: ${status.doneCount} of ${status.total}${status.ready ? " (ready)" : `; left: ${status.missing.map((m) => `${m.label} (${m.status})`).join(", ")}`}`);
