@@ -376,10 +376,67 @@ async function main() {
   assert.match(imp, /Pulled from the API/, "an API pull says so");
   assert.match(imp, /Linking sites/, "a referring-domains import says what it is");
   assert.match(imp, /Counted/);
+
+  // ---- Imports → coverage grid: which of the four tools holds each competitor's links, and the two ways to fill a gap ----
+  const grid = () => ev(`return [...document.querySelectorAll('[data-testid="coverage-grid"] [data-competitor]')].map(r=>({c:r.dataset.competitor, have:(r.innerText.match(/(\\d) of 4/)||[])[1], tools:Object.fromEntries([...r.querySelectorAll('div[data-tool]')].map(t=>[t.dataset.tool,t.dataset.present])), text:r.innerText}))`);
+  const rowsNow = await grid();
+  assert.deepEqual(rowsNow.map((r) => r.c), [R4, R3, R2, R1], `competitors with the most gaps come first: ${JSON.stringify(rowsNow.map((r) => r.c))}`);
+  const by = Object.fromEntries(rowsNow.map((r) => [r.c, r]));
+  assert.deepEqual(by[R1].tools, { ahrefs: "true", semrush: "false", mangools: "false", dataforseo: "true" }, "rival-one: Ahrefs and DataForSEO");
+  assert.equal(by[R1].have, "2");
+  assert.deepEqual(by[R2].tools, { ahrefs: "true", semrush: "false", mangools: "false", dataforseo: "false" }, "rival-two: Ahrefs only");
+  assert.deepEqual(by[R3].tools, { ahrefs: "false", semrush: "true", mangools: "false", dataforseo: "false" }, "rival-three: a Semrush linking-sites report");
+  assert.match(by[R3].text, /3 linking sites/, "a linking-sites report says so");
+  assert.match(by[R3].text, /12 Oct 2026/, "the cell carries the data's date");
+  assert.equal(by[R4].have, "0");
+  assert.ok(Object.values(by[R4].tools).every((v) => v === "false"), "a competitor with no import is empty in all four");
+  assert.match(by[R1].text, /\b8\b[\s\S]*\b4\b/, "the rows of each current import are in the cells");
+  assert.match(by[R2].text, /Refresh/, "a filled cell offers Refresh");
+  assert.match(by[R4].text, /Pull/, "an empty cell offers Pull");
+  // Only DataForSEO has a key on this server: Pull is off for the others and says where to add the key; DataForSEO has no export file.
+  const btn = (label) => `[...document.querySelectorAll('main button')].find(b=>b.getAttribute('aria-label')===${JSON.stringify(label)})`;
+  assert.equal(await ev(`return ${btn(`Pull ${R4} from Ahrefs`)}.disabled`), true, "Pull is off for a tool with no key");
+  assert.match(await ev(`return ${btn(`Pull ${R4} from Ahrefs`)}.title`), /No API key — Imports → Keys and tokens → API connections/);
+  assert.equal(await ev(`return !!${btn(`Upload DataForSEO CSV for ${R4}`)}`), false, "DataForSEO has no CSV upload");
+  assert.equal(await ev(`return ${btn(`Pull ${R4} from DataForSEO`)}.disabled`), false, "Pull is on where the key is set");
+  await ev(clickText("Missing a tool"));
+  assert.equal((await grid()).length, 4, "every competitor is missing a tool here, so the filter keeps all four");
+  await sweep("imports 1280px");
+  await shot("competitors-imports-coverage-1280");
+  // Pull: opens Get links on that competitor and tool, with the price first; nothing is pulled.
+  await ev(`${btn(`Pull ${R2} from DataForSEO`)}.click(); await new Promise(r=>setTimeout(r,500)); return 1`);
+  await until(() => ev(`return !!document.querySelector('[role="dialog"]')`), "the Get links dialog from the grid");
+  await until(() => ev(`return /Price:\\s*\\S+/.test(document.querySelector('[role="dialog"]').innerText) && !/working it out/.test(document.querySelector('[role="dialog"]').innerText)`), "a price in the pre-set dialog");
+  const preset = await ev(`const d=document.querySelector('[role="dialog"]'); return {title:d.querySelector('h2')?.textContent, selects:[...d.querySelectorAll('select')].map(s=>s.value), text:d.innerText}`);
+  assert.match(preset.title, /Get links/);
+  assert.ok(preset.selects.includes(R2) && preset.selects.includes("dataforseo"), `the dialog is set to ${R2} and DataForSEO: ${JSON.stringify(preset.selects)}`);
+  assert.match(preset.text, /Price:.*\$/, "the price is shown first");
+  assert.ok(!requests.some((r) => /\/backlinks\/pull\?.*confirm=1/.test(r)), "nothing was pulled from the grid");
+  await ev(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'})); await new Promise(r=>setTimeout(r,500)); return 1`);
+  // Upload CSV: opens the Import backlinks dialog for that competitor and tool, with the one-line hint.
+  await ev(`${btn(`Upload Semrush CSV for ${R4}`)}.click(); await new Promise(r=>setTimeout(r,500)); return 1`);
+  await until(() => ev(`return !!document.querySelector('[role="dialog"]')`), "the Import backlinks dialog from the grid");
+  const up = await ev(`return document.querySelector('[role="dialog"]').innerText`);
+  assert.match(up, /Drop the Semrush export here/);
+  assert.match(up, /In Semrush: Backlink Analytics/, "the hint says where to export it");
+  const csv = path.join(tmp, "rival.csv");
+  fs.writeFileSync(csv, "Source url,Target url,Anchor,Page ascore\nhttps://a.example/post,https://rival-nodata.invalid/,Rival,40\n");
+  const doc = await cdp("DOM.getDocument", { depth: 1 });
+  const input = await cdp("DOM.querySelector", { nodeId: doc.root.nodeId, selector: '[role="dialog"] input[type="file"]' });
+  await cdp("DOM.setFileInputFiles", { files: [csv], nodeId: input.nodeId });
+  await until(() => ev(`return /Whose links are these/.test(document.querySelector('[role="dialog"]').innerText)`), "the review step");
+  const owner = await ev(`const d=document.querySelector('[role="dialog"]'); return [...d.querySelectorAll('select')].map(s=>s.value).concat([...d.querySelectorAll('input')].map(i=>i.value))`);
+  assert.ok(owner.includes(R4), `the upload is set to ${R4}: ${JSON.stringify(owner)}`);
+  assert.ok(!requests.some((r) => /POST .*\/backlinks\/(import|commit)/.test(r)), "nothing was saved by opening it");
+  await ev(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'})); await new Promise(r=>setTimeout(r,500)); return 1`);
+  ok("Imports coverage grid: present/missing per tool with rows and date, gaps first, Missing a tool filter, Pull opens Get links pre-set (price first, nothing spent), Upload CSV opens the import pre-set with its hint");
   for (const w of [800, 390]) {
     await width(w, w === 390 ? 812 : 900);
     await sleep(500);
     await sweep(`imports ${w}px`);
+    const cards = await grid();
+    assert.equal(cards.length, 4, `${w}px: one card per competitor`);
+    assert.ok(cards.every((c) => Object.keys(c.tools).length === 4), `${w}px: four tool icons in each card`);
     await shot(`competitors-imports-${w}`);
   }
   await width(1280);

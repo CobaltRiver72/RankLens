@@ -1866,7 +1866,15 @@ follow-up work.
 - *Spam*: the competitors' spam linking sites with **Why it is spam** (the API flagged it, a template network, SEO-sales anchors, a throwaway or
   checker name, or your mark), the competitors each one links to, links, rating, **Found by**, and **Not spam**. Under the picker:
   spam sites per competitor (click one to open it) and a count per reason.
-- *Imports*: every competitor pull and upload (competitor, tool, links or linking sites, rows, date the data is as of, when added, from the API or the
+- *Imports*: on top, the **Coverage** grid: one row per competitor on the client's list, columns **Ahrefs · Semrush · Mangools · DataForSEO** (the
+  round tool letters). A filled cell has the rows and the date of the current import ("linking sites" for a Semrush/Ahrefs referring-domains
+  report); a faint dashed one means that tool has nothing for that competitor. Each row says "N of 4"; competitors with the most gaps come first;
+  **Missing a tool** filters to the ones with a gap. Each cell has **Pull** (**Refresh** when filled), which opens Get links set to that competitor
+  and tool with the price first (nothing is spent until its own confirm; off with "No API key — Imports → Keys and tokens → API connections" when the
+  tool has no key), and **Upload CSV**, which opens Import backlinks set to that competitor with a one-line hint on where to export it in that tool
+  (a warning if the file turns out to be another tool's). DataForSEO has no export file: Pull only. Phone: one card per competitor with the four
+  tools in a row. Below the grid, the full list (**Import history**):
+  every competitor pull and upload (competitor, tool as its letter and name, links or linking sites, rows, date the data is as of, when added, from the API or the
   file), read-only. **Counted** marks the ones the totals use; an older import of the same competitor, tool and report is **Older** history.
 - Links in: **Competitors → a competitor → See their backlinks** opens that competitor's Links; a keyword's **Backlink gap** and **What it
   takes** have **Open in Backlinks** (one chosen competitor → its Links; several → the Link gap for all competitors).
