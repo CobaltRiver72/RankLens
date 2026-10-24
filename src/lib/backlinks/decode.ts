@@ -58,3 +58,19 @@ export function decodeSmart(buf: ArrayBuffer): { text: string; encoding: string 
   const text = new TextDecoder(decoderLabel(encoding)).decode(bytes);
   return { text, encoding };
 }
+
+/**
+ * The delimiter, read from the header line. Papa's own guess looks at the data rows too, and an Ahrefs "UTF-16 for Excel"
+ * export (tab-separated) whose titles and context are full of commas was read as comma-separated: every row broke and the
+ * file came back "Unrecognized" (So Fresh So Clean, 2026-10-23). A header never holds a comma inside a column name.
+ */
+export function headerDelimiter(text: string): string {
+  const first = text.slice(0, 20000).split(/\r?\n/).find((l) => l.trim()) ?? "";
+  const count = (ch: string) => first.split(ch).length - 1;
+  const tabs = count("\t");
+  const commas = count(",");
+  const semis = count(";");
+  if (tabs > 0 && tabs >= commas && tabs >= semis) return "\t";
+  if (semis > commas) return ";";
+  return commas > 0 ? "," : "";
+}

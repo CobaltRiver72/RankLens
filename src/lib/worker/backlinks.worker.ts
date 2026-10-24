@@ -7,7 +7,7 @@
 import Papa from "papaparse";
 import * as XLSX from "xlsx";
 import JSZip from "jszip";
-import { decodeSmart } from "@/lib/backlinks/decode";
+import { decodeSmart, headerDelimiter } from "@/lib/backlinks/decode";
 import {
   classifyBacklinkHeader,
   detectBacklinkTable,
@@ -51,7 +51,7 @@ function isZip(buffer: ArrayBuffer): boolean {
 }
 
 function parseCsvText(text: string): string[][] {
-  const out = Papa.parse<string[]>(text, { header: false, skipEmptyLines: "greedy", delimiter: "" });
+  const out = Papa.parse<string[]>(text, { header: false, skipEmptyLines: "greedy", delimiter: headerDelimiter(text) });
   return (out.data as string[][]).filter((r) => Array.isArray(r));
 }
 
