@@ -161,6 +161,15 @@ if (!PUBLIC_BASE_URL) {
   console.warn("[ranklens] PUBLIC_BASE_URL is not set — CSRF origin checks fall back to Sec-Fetch-Site only.");
 }
 
+// Emergency, once (2026-10-27): the link tables (~800 MB) leave the vault file before anything reads it (server/vaultSplit.mjs).
+try {
+  const { splitBigTables } = await import("./vaultSplit.mjs");
+  const r = await splitBigTables({ vaultFile: path.join(VAULT_DIR, "ranklens-vault.json"), outDir: path.join(VAULT_DIR, "..", "vault-split") });
+  if (!r.done && r.reason !== "vault small" && r.reason !== "already split") console.warn(`[vault] split skipped: ${r.reason}`);
+} catch (e) {
+  console.error(`[vault] split FAILED, vault left as it was: ${e?.message || e}`);
+}
+
 const vault = createVaultRoutes({
   dataDir: VAULT_DIR,
   gzipBackups: true,
