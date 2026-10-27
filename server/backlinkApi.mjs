@@ -61,7 +61,7 @@ async function readJson(req) {
 export function createBacklinkApi({ store, migration = null, unavailableReason = "the backlink store did not open", sendJson }) {
   const num = (v, dflt) => (v != null && v !== "" && Number.isFinite(Number(v)) ? Number(v) : dflt);
 
-  async function handle(req, res, url) {
+  async function route(req, res, url) {
     const p = url.pathname;
     const q = url.searchParams;
     const method = req.method || "GET";
@@ -181,6 +181,12 @@ export function createBacklinkApi({ store, migration = null, unavailableReason =
       if (status >= 500) console.warn(`[backlinks] ${p}: ${e?.message || e}`);
       return sendJson(res, status, { ok: false, code: e?.code || "error", message: String(e?.message || e), ...(e?.stored !== undefined ? { stored: e.stored, sent: e.sent } : {}) });
     }
+  }
+
+  /** Every path under /api/backlinks answers here; true tells the caller the response is done. */
+  async function handle(req, res, url) {
+    await route(req, res, url);
+    return true;
   }
 
   return { handle, MAX_CHUNK };

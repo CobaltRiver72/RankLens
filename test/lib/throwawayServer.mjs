@@ -32,6 +32,8 @@ export async function startThrowawayServer({ env = {}, password = "throwaway che
       GOOGLE_OAUTH_CLIENT_SECRET: "",
       RANKLENS_GSC_INGEST: "0",
       RANKLENS_PLACEMENT_MONITOR: "0",
+      // The vault's backlink rows are moved into their own store by the move below, when a test seeds some (putVault), never on a timer.
+      RANKLENS_BACKLINK_MIGRATE: "0",
       RANKLENS_RANK_SCHEDULER: "0",
       DATAFORSEO_LOGIN: "",
       DATAFORSEO_PASSWORD: "",
@@ -60,12 +62,28 @@ export async function startThrowawayServer({ env = {}, password = "throwaway che
     log: () => log,
     /** Put a whole vault (a browser's snapshot) on the server. */
     async putVault(data) {
+      const seeded = Array.isArray(data.backlinkRow) && data.backlinkRow.length > 0;
+      // A vault that carries backlink rows is what an older build saved, and the server refuses it once the rows are in their own store: a test
+      // that seeds rows puts them where the app now keeps them, by the same move the live server makes (server/backlinkMigrate.mjs).
+      if (seeded) await fetch(`${base}/api/backlinks/migrate/rollback?confirm=1`, { method: "POST", headers: same });
       const counts = Object.fromEntries(Object.entries(data).map(([k, v]) => [k, v.length]));
       // A vault that already has data wants the version a browser last saw (428 otherwise); the first put needs none.
       const meta = await (await fetch(`${base}/__vault/meta`, { headers: { cookie } })).json().catch(() => null);
       const baseHeader = typeof meta?.mtimeMs === "number" ? { "x-vault-base-mtime": String(meta.mtimeMs) } : {};
       const r = await fetch(`${base}/__vault/snapshot`, { method: "PUT", headers: { cookie, "content-type": "application/json", "content-encoding": "gzip", "x-vault-counts": JSON.stringify(counts), ...baseHeader }, body: zlib.gzipSync(JSON.stringify(data)) });
-      return { status: r.status, body: await r.json() };
+      const out = { status: r.status, body: await r.json() };
+      if (seeded && r.status === 200) {
+        const m = await fetch(`${base}/api/backlinks/migrate?confirm=1`, { method: "POST", headers: same });
+        if (m.status !== 202) throw new Error(`the backlink move did not start: ${m.status} ${await m.text()}`);
+        for (const end = Date.now() + 60_000; ; ) {
+          const st = await (await fetch(`${base}/api/backlinks/migrate`, { headers: same })).json();
+          if (st.state === "done" || st.moved) break;
+          if (st.state === "failed") throw new Error(`the backlink move failed: ${st.error}`);
+          if (Date.now() > end) throw new Error("the backlink move did not finish");
+          await new Promise((res) => setTimeout(res, 50));
+        }
+      }
+      return out;
     },
     /** A call the way the app makes it: signed in, from the page. */
     async app(method, p, body) {

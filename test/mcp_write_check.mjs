@@ -10,6 +10,7 @@
 //
 // Run: node test/mcp_write_check.mjs          (Node 22.18+, mcp/node_modules installed)
 //      VERBOSE=1 node test/mcp_write_check.mjs   to print every tool's answer
+import { afterSeed, beforeSeed } from "./lib/moveBacklinks.mjs";
 import assert from "node:assert/strict";
 import { UNLOCKED } from "./lib/unlocked.mjs";
 import { spawn } from "node:child_process";
@@ -138,6 +139,13 @@ async function browserGet() {
   return r.json();
 }
 async function browserPut(data, mtime) {
+  const seeded = Array.isArray(data.backlinkRow) && data.backlinkRow.length > 0;
+  if (seeded) await beforeSeed(base, browserCookie);
+  const out = await browserPutRaw(data, mtime);
+  if (seeded && out.status === 200) await afterSeed(base, browserCookie);
+  return out;
+}
+async function browserPutRaw(data, mtime) {
   const body = zlib.gzipSync(JSON.stringify(data));
   const counts = Object.fromEntries(Object.entries(data).map(([k, v]) => [k, v.length]));
   const r = await realFetch(`${base}/__vault/snapshot`, {

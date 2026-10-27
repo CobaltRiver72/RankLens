@@ -29,7 +29,29 @@ export function setBacklinkRowSource(rowsFn, revFn) {
 }
 
 const KEEP = 3; // clients whose rows are held at once
-const held = new Map(); // `${projectId}|${scope}` → { rev, key, rows }
+const held = new Map(); // `${projectId}|${scope}` → { rev, key, rows, released }
+
+/** Point an export's `backlinkRows` at a held entry. Not enumerable (a copy of the export does not drag the rows along); reading it after the entry was released says so, never an empty list. */
+function attach(exp, entry) {
+  Object.defineProperty(exp, "backlinkRows", {
+    configurable: true,
+    enumerable: false,
+    get() {
+      if (entry.released) throw new Error("That client's backlink rows were released from memory to make room for other clients: run the tool again.");
+      return entry.rows;
+    },
+    set(v) {
+      Object.defineProperty(exp, "backlinkRows", { value: v, writable: true, configurable: true, enumerable: true });
+      Object.defineProperty(exp, "__rowEntry", { value: null, configurable: true, enumerable: false, writable: true });
+    },
+  });
+  Object.defineProperty(exp, "__rowEntry", { value: entry, configurable: true, enumerable: false, writable: true });
+}
+
+function release(entry) {
+  entry.released = true;
+  entry.rows = null;
+}
 
 async function httpRev(projectId) {
   const res = await authedFetch(`/api/backlinks/rev?client=${encodeURIComponent(projectId)}`, {}, { waitOn429: true });
@@ -68,29 +90,24 @@ async function httpRows(projectId, importIds) {
  */
 export async function ensureBacklinkRows(exp, { all = false } = {}) {
   if (!exp?.project?.id) return exp;
-  if (Array.isArray(exp.backlinkRows) && exp.backlinkRows.length > 0 && !exp.__rowsFromStore) return exp; // rows already here (a file, a dev vault)
+  const own = exp.__rowEntry;
+  // Rows already here that did not come from the store (a downloaded export file, a dev vault, an older server): left alone.
+  if (!own && Array.isArray(exp.backlinkRows) && exp.backlinkRows.length > 0) return exp;
   const imports = Array.isArray(exp.backlinkImports) ? exp.backlinkImports : [];
   if (!imports.length) return exp;
   const wanted = all ? imports : currentBacklinkSet(imports);
   const ids = wanted.map((i) => i.id).sort();
   const scope = all ? "all" : "cur";
   const hk = `${exp.project.id}|${scope}`;
-
-  let rev;
-  try {
-    rev = revOf ? revOf(exp.project.id) : await httpRev(exp.project.id);
-  } catch (e) {
-    if (exp.__rowsFromStore) return exp;
-    throw e;
-  }
-  if (rev == null) return exp; // no store here
   const key = ids.join(",");
+
+  const rev = revOf ? revOf(exp.project.id) : await httpRev(exp.project.id);
+  if (rev == null) return exp; // no store on this server: the vault holds the rows, as it did
   const hit = held.get(hk);
-  if (hit && hit.rev === rev && hit.key === key) {
+  if (hit && !hit.released && hit.rev === rev && hit.key === key) {
     held.delete(hk);
     held.set(hk, hit); // most recent last
-    exp.backlinkRows = hit.rows;
-    exp.__rowsFromStore = true;
+    attach(exp, hit);
     return exp;
   }
   const rows = source ? await source(exp.project.id, ids) : await httpRows(exp.project.id, ids);
@@ -100,16 +117,21 @@ export async function ensureBacklinkRows(exp, { all = false } = {}) {
         "They are moved out of the vault when the server starts (GET /api/backlinks/migrate says where that stands): try again in a few minutes, and say so if it stays this way.",
     );
   }
-  held.set(hk, { rev, key, rows });
-  while (held.size > KEEP) held.delete(held.keys().next().value);
-  exp.backlinkRows = rows;
-  // Not enumerable: a copy of the export (spread, JSON) does not drag the rows along, and a later read can tell these came from the store.
-  Object.defineProperty(exp, "__rowsFromStore", { value: true, enumerable: false, configurable: true, writable: true });
+  if (hit) release(hit);
+  const entry = { rev, key, rows, released: false };
+  held.set(hk, entry);
+  while (held.size > KEEP) {
+    const oldest = held.keys().next().value;
+    release(held.get(oldest));
+    held.delete(oldest);
+  }
+  attach(exp, entry);
   return exp;
 }
 
 /** Forget what is held (a test, or after a write the caller made itself). */
 export function clearBacklinkRowCache() {
+  for (const e of held.values()) release(e);
   held.clear();
 }
 

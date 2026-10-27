@@ -66,18 +66,19 @@ export function createBacklinkMigration({ vault, store, log = console }) {
   }
 
   /** Compare each import's rows in the store with what the vault held. Returns the problems found (empty: all match). */
-  function verify(seen) {
+  async function verify(seen) {
     const problems = [];
     const idSum = (importId) => {
       let n = 0;
       let sum = 0;
-      for (const r of store.db.prepare("SELECT id FROM backlink_row WHERE import_id = ?").iterate(importId)) {
+      for (const r of store.db.prepare("SELECT id FROM backlink_row WHERE import_id = ? ORDER BY seq").iterate(importId)) {
         n++;
         sum = (sum + fnv32(r.id)) >>> 0;
       }
       return { n, sum };
     };
     for (const [importId, v] of seen) {
+      await new Promise((r) => setImmediate(r)); // an import at a time: the event loop gets its turn
       const got = idSum(importId);
       if (got.n !== v.count || got.sum !== v.sum) problems.push({ importId, projectId: v.projectId, vault: v.count, store: got.n, ids: got.sum === v.sum ? "match" : "differ" });
     }
@@ -121,8 +122,11 @@ export function createBacklinkMigration({ vault, store, log = console }) {
     const flush = () => {
       for (const [importId, rows] of pending) {
         if (!known.has(importId)) {
-          // The rows came before their import's record (or the import is gone): a stub, completed or replaced below.
-          store.upsertImport({ id: importId, projectId: String(rows[0].projectId ?? ""), rowCount: 0 }, { source: "vault-stub" });
+          // The import's own record when the vault's backlinkImport came first in the file (it does: tables are written in schema order), so every
+          // row lands with its import's tool at once. Otherwise a stub (the rows came first, or the import is gone), replaced below.
+          const rec = imports.get(importId);
+          if (rec && typeof rec.projectId === "string") store.upsertImport(rec, { source: "vault" });
+          else store.upsertImport({ id: importId, projectId: String(rows[0].projectId ?? ""), rowCount: 0 }, { source: "vault-stub" });
           known.add(importId);
         }
         store.addRows(importId, rows);
@@ -189,12 +193,10 @@ export function createBacklinkMigration({ vault, store, log = console }) {
       }
       // An import the vault lists with no rows at all is recorded too (a manual-links import that is still empty).
       for (const [importId, rec] of imports) if (!seen.has(importId) && typeof rec.projectId === "string") store.upsertImport(rec, { source: "vault" });
-      // Rows whose import is not in the vault: kept, in a retired import of their own, so no row is lost and none is shown.
-      for (const o of orphans) {
-        store.upsertImport({ id: o.importId, projectId: o.projectId, tool: null, reportType: "orphan", rowCount: o.rows, label: "rows without an import (moved from the vault)" }, { source: "vault-orphan" });
-        store.retireImport(o.importId, "orphan");
-      }
-      const problems = verify(seen);
+      // Rows whose import is not in the vault keep an import record of their own (no tool, report "orphan"), so no row is lost. They stay readable by
+      // client / domain / URL as they were in the vault, but no import list or reconcile names them (those start from the vault's import records).
+      for (const o of orphans) store.upsertImport({ id: o.importId, projectId: o.projectId, tool: null, reportType: "orphan", rowCount: o.rows, label: "rows without an import (moved from the vault)" }, { source: "vault-orphan" });
+      const problems = await verify(seen);
       // Sampled rows, compared whole (the JSON the store keeps against the parsed row from the vault).
       const sampleBad = [];
       for (const row of samples) {
@@ -239,7 +241,7 @@ export function createBacklinkMigration({ vault, store, log = console }) {
       if ((await h.mtime()) !== m0) throw Object.assign(new Error("the vault changed during the move"), { code: "changed", report });
       state.phase = "swap";
       const nextCounts = Object.fromEntries(Object.entries(scan.tables).map(([name, v]) => [name, name === TABLE ? 0 : v.rows]));
-      for (const importId of seen.keys()) if (!orphans.some((o) => o.importId === importId)) store.commitImport(importId, {});
+      for (const importId of seen.keys()) store.commitImport(importId, {});
       await h.swapIn(staged, nextCounts);
       report.vaultBytesAfter = after.bytes;
       store.setMeta(MOVED_KEY, new Date().toISOString());

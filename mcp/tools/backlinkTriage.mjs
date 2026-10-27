@@ -205,7 +205,7 @@ async function scanDomains(exps, wanted, { single = false } = {}) {
   // The rows live in the backlink store, not the export: one client's are read when asked (single); across every client the store is asked
   // which clients a site is in, without reading any rows. Exports that carry their rows (a file, a dev vault) are scanned as before.
   if (single) await Promise.all(exps.map((e) => ensureBacklinkRows(e)));
-  if (!exps.some((e) => (e.backlinkRows ?? []).length) && !single) {
+  if (!exps.some((e) => !e.__rowEntry && (e.backlinkRows ?? []).length) && !single) {
     const candidates = wanted ? [...wanted] : [];
     const lookup = candidates.length ? await domainLookup(candidates) : { present: new Set(), clients: new Map(), noStore: false };
     const byKey = new Map();

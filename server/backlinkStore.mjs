@@ -55,7 +55,8 @@ CREATE TABLE IF NOT EXISTS backlink_row (
   target_url_key TEXT,
   json TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS backlink_row_import ON backlink_row (import_id, seq);
+-- covering for the two things done per import: rows in order (seq) and a check of every id (the move's verification), neither touching the row itself
+CREATE INDEX IF NOT EXISTS backlink_row_import ON backlink_row (import_id, seq, id);
 CREATE INDEX IF NOT EXISTS backlink_row_domain ON backlink_row (project, source_domain);
 CREATE INDEX IF NOT EXISTS backlink_row_domain_any ON backlink_row (source_domain);
 CREATE INDEX IF NOT EXISTS backlink_row_source ON backlink_row (project, source_url_key);
@@ -134,14 +135,16 @@ function create(db, file, DatabaseSync) {
       if (!rec || typeof rec.id !== "string" || !rec.id) throw Object.assign(new Error("an import needs an id"), { code: "bad-import" });
       if (typeof rec.projectId !== "string" || !rec.projectId) throw Object.assign(new Error("an import needs a projectId"), { code: "bad-import" });
       tx(() => {
+        const prev = prep("SELECT tool FROM backlink_import WHERE id = ?").get(rec.id);
         prep(
           `INSERT INTO backlink_import (id, project, tool, report_type, as_of, imported_at, content_hash, declared_rows, source, json)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(id) DO UPDATE SET tool = excluded.tool, report_type = excluded.report_type, as_of = excluded.as_of,
              imported_at = excluded.imported_at, content_hash = excluded.content_hash, declared_rows = excluded.declared_rows, json = excluded.json`,
         ).run(rec.id, rec.projectId, s(rec.tool), s(rec.reportType), s(rec.asOf), Number.isFinite(rec.importedAt) ? Math.floor(rec.importedAt) : null, s(rec.contentHash), Math.max(0, Math.floor(Number(rec.rowCount) || 0)), source, JSON.stringify(rec));
-        // Rows stored before the record arrived (a stub made while a move ran) take the import's tool.
-        prep("UPDATE backlink_row SET tool = ? WHERE import_id = ? AND tool IS NOT ?").run(s(rec.tool), rec.id, s(rec.tool));
+        // Rows stored under a stub (made while a move ran, before the import's record was read) take the import's tool. Only when it changed: this is
+        // a write of every row of the import.
+        if (prev && prev.tool !== s(rec.tool)) prep("UPDATE backlink_row SET tool = ? WHERE import_id = ?").run(s(rec.tool), rec.id);
         bump(rec.projectId);
       });
     },

@@ -808,7 +808,7 @@ async function handleRequestInner(req, res) {
     if (pathname.startsWith("/api/backlinks/")) {
       // An import is many chunks of 2,000 rows: room for the biggest export; a move of the vault's rows is one at a time.
       if (req.method === "POST") {
-        const retryS = pathname.startsWith("/api/backlinks/migrate") ? overLimit(`${ip}:blmove`, 5, 60 * 1000) : overLimit(`${ip}:blupload`, 1200, 60 * 1000);
+        const retryS = pathname.startsWith("/api/backlinks/migrate") ? overLimit(`${ip}:blmove`, 60, 60 * 1000) : overLimit(`${ip}:blupload`, 1200, 60 * 1000);
         if (retryS) return rateLimited(res, retryS);
       }
       if (backlinkApi && (await backlinkApi.handle(req, res, url))) return;

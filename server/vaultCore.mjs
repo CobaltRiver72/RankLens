@@ -39,6 +39,7 @@ import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import { applyPatch, isTableName, tableSpans, tablesBody, validateOps } from "./vaultPatch.mjs";
 import { hashesOffThread } from "./vaultHashes.mjs";
+import { scanVault } from "./vaultScan.mjs";
 import { actorOf, createActivityLog, cursorOf } from "./activityLog.mjs";
 import { checkGuards, guardSlices, guardSlicesOfFile, refusal } from "./vaultGuards.mjs";
 import { overrideViolation } from "./onboardingGuard.mjs";
@@ -419,9 +420,14 @@ export function createVaultRoutes(opts) {
     if (live === null) return null;
     const sc = await readSidecar();
     if (sc && Math.abs(sc.mtimeMs - live) <= 1) return sc.tables;
-    const buf = await fs.readFile(file).catch(() => null);
-    if (buf === null) return null;
-    const counts = countsOf(buf);
+    // Streamed, not read whole: at 450 MB+ the file as one Buffer is most of a small host's memory, and counting it in one go held the event loop for seconds.
+    let counts = null;
+    try {
+      const scanned = await scanVault(file);
+      counts = Object.fromEntries(Object.entries(scanned.tables).map(([name, t]) => [name, t.rows]));
+    } catch {
+      counts = null;
+    }
     if (counts) await writeSidecar(live, counts).catch(() => {});
     return counts;
   }
