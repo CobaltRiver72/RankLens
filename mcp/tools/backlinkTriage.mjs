@@ -16,6 +16,7 @@ import { projectDomain, normalizeDomain } from "../../src/lib/projectDomain.ts";
 import { canonicalUrlKey, lenientUrlKey } from "../../src/lib/backlinks/urlKey.ts";
 import { injectedDomains } from "../../src/lib/backlinks/injected.ts";
 import { loadFromVault } from "../vaultSource.mjs";
+import { domainLookup, ensureBacklinkRows } from "../linkRows.mjs";
 import { gsc, gscStoreAvailable, resolveGscClient } from "../gscSource.mjs";
 import { CLAUDE, clock, readTables, writeTables } from "../vaultWrite.mjs";
 import { CURSOR, DRY_RUN, EVIDENCE, PAGE_SIZE, PROJECT, guarded, json, paginate, projectRef, writeReport } from "../toolkit.mjs";
@@ -200,7 +201,19 @@ export function usedFilters(a, shape) {
 // --- finding a domain's key and the clients it is in -----------------------------------
 
 /** Every sourceDomainKey in the backlink rows → { projectId → { links:Set, rows } } for the wanted keys, and all keys seen. */
-function scanDomains(exps, wanted) {
+async function scanDomains(exps, wanted, { single = false } = {}) {
+  // The rows live in the backlink store, not the export: one client's are read when asked (single); across every client the store is asked
+  // which clients a site is in, without reading any rows. Exports that carry their rows (a file, a dev vault) are scanned as before.
+  if (single) await Promise.all(exps.map((e) => ensureBacklinkRows(e)));
+  if (!exps.some((e) => (e.backlinkRows ?? []).length) && !single) {
+    const candidates = wanted ? [...wanted] : [];
+    const lookup = candidates.length ? await domainLookup(candidates) : { present: new Set(), clients: new Map(), noStore: false };
+    const byKey = new Map();
+    for (const [d, list] of lookup.clients) byKey.set(d, new Map(list.map((c) => [c.projectId, { links: { size: c.links }, rows: c.rows }])));
+    // `known` answers one name at a time from the store (a Set of every domain in 338,000 rows is not carried around).
+    const known = { has: async (k) => (await domainLookup([k])).present.has(k) };
+    return { known, byKey };
+  }
   const known = new Set();
   const byKey = new Map(); // key → Map(projectId → { links:Set<string>, rows:number })
   for (const e of exps) {
@@ -235,11 +248,11 @@ async function registrable(host) {
 async function domainKeyFor(input, known) {
   const host = normalizeDomain(String(input).trim());
   if (!host) throw new Error(`"${input}" is not a web address (give a domain like example.com).`);
-  if (known.has(host)) return host;
+  if (await known.has(host)) return host;
   const parts = host.split(".");
   for (let i = 1; i < parts.length - 1; i++) {
     const tail = parts.slice(i).join(".");
-    if (known.has(tail)) return tail;
+    if (await known.has(tail)) return tail;
   }
   return (await registrable(host)) ?? host;
 }
@@ -306,7 +319,7 @@ export function registerBacklinkTriageTools(server, h) {
       const asked = [...new Set([...(domains ?? []), ...(domain ? [domain] : [])].map((d) => String(d).trim()).filter(Boolean))];
       if (!asked.length) throw new Error("Pass domain or domains.");
       const exps = await loadFromVault();
-      const { known } = scanDomains(exps, null);
+      const { known } = await scanDomains(exps, null);
       const keys = [];
       for (const d of asked) {
         const k = await domainKeyFor(d, known);
@@ -318,7 +331,7 @@ export function registerBacklinkTriageTools(server, h) {
         const hit = flag === "spam" && [...own.keys()].find((d) => d === k || d.endsWith(`.${k}`) || k.endsWith(`.${d}`));
         if (hit) throw new Error(`${k} is ${own.get(hit).name}'s own site (${hit}): not marked spam.`);
       }
-      const { byKey } = scanDomains(exps, new Set(keys));
+      const { byKey } = await scanDomains(exps, new Set(keys));
       const byProject = new Map(exps.map((e) => [e.project.id, e.project]));
       const apply = confirm === true && !dryRun;
       const now = clock().now;
@@ -389,13 +402,13 @@ export function registerBacklinkTriageTools(server, h) {
       const asked = [...new Set([...(domains ?? []), ...(domain ? [domain] : [])].map((d) => String(d).trim()).filter(Boolean))];
       if (!asked.length) throw new Error("Pass domain or domains.");
       const exps = await loadFromVault();
-      const { known } = scanDomains(exps, null);
+      const { known } = await scanDomains(exps, null);
       const keys = [];
       for (const d of asked) {
         const k = await domainKeyFor(d, known);
         if (!keys.includes(k)) keys.push(k);
       }
-      const { byKey } = scanDomains(exps, new Set(keys));
+      const { byKey } = await scanDomains(exps, new Set(keys));
       const byProject = new Map(exps.map((e) => [e.project.id, e.project]));
       const apply = confirm === true && !dryRun;
       const now = clock().now;
@@ -489,12 +502,13 @@ export function registerBacklinkTriageTools(server, h) {
       if (!!domain === !!url) throw new Error("Pass exactly one of domain (a verdict on the whole site) or url (on one link).");
       const exp = await h.resolveExp(project);
       const p = exp.project;
+      await ensureBacklinkRows(exp);
       const rows = exp.backlinkRows ?? [];
       let kind;
       let key;
       if (domain) {
         kind = "domain";
-        const { known } = scanDomains([exp], null);
+        const { known } = await scanDomains([exp], null, { single: true });
         key = await domainKeyFor(domain, known);
         if (!known.has(key)) throw new Error(`${key} has no links in ${p.name}'s backlink data, so there is nothing to give a verdict on.`);
       } else {
@@ -672,7 +686,7 @@ export function registerBacklinkTriageTools(server, h) {
         imports: (exp.backlinkImports ?? [])
           .map((i) => ({ tool: i.tool, report: i.reportType, asOf: i.asOf, rows: i.rowCount ?? (exp.backlinkRows ?? []).filter((r) => r.importId === i.id).length, truncated: i.truncated === true ? true : undefined }))
           .sort((a, b) => String(b.asOf).localeCompare(String(a.asOf))),
-        changesSincePreviousImport: importDiff(exp),
+        changesSincePreviousImport: await ensureBacklinkRows(exp, { all: true }).then(() => importDiff(exp)),
         source: "this client's imported backlink reports, reconciled as the app does (GSC × Ahrefs × Semrush × Mangools × DataForSEO).",
       });
     }),

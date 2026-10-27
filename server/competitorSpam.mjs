@@ -18,13 +18,12 @@ import { clientDomainSet } from "../src/lib/market/linkGap.ts";
 export function createCompetitorSpam({ readTables }) {
   return async function competitorSpam(project, domains) {
     const [{ linksWithQuarantine }, { spamReasons }, { __splitByProject }] = await Promise.all([import("../mcp/anchors.mjs"), import("../mcp/tools/competitorBacklinks.mjs"), import("../mcp/vaultSource.mjs")]);
-    const names = ["backlinkImport", "backlinkRow", "verificationResult", "linkVerdict", "backlinkMeta"];
+    const names = ["backlinkImport", "verificationResult", "linkVerdict", "backlinkMeta"];
     const tables = await readTables(names);
     const mine = (rows) => (rows || []).filter((r) => r && r.projectId === project.id);
     const exp = __splitByProject({
       project: [project],
       backlinkImport: mine(tables.backlinkImport),
-      backlinkRow: mine(tables.backlinkRow),
       verificationResult: mine(tables.verificationResult),
       linkVerdict: mine(tables.linkVerdict),
       backlinkMeta: (tables.backlinkMeta || []).filter((m) => m?.id === project.id),

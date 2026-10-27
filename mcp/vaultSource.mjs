@@ -62,7 +62,6 @@ const KEEP = {
   tag: "tags",
   annotation: "annotations",
   backlinkImport: "backlinkImports",
-  backlinkRow: "backlinkRows",
   verificationResult: "verificationResults",
   linkAction: "linkActions",
   workItem: "workItems",
@@ -172,6 +171,10 @@ function splitByProject(snapshot) {
       if (b) b[key].push(r);
     }
   }
+
+  // The raw backlink rows are NOT in the vault any more (server/backlinkStore.mjs): every client starts with none, and the tools that read them ask
+  // the store for ONE client's rows when they need them (mcp/linkRows.mjs). Fetching the table here is what grew past what a string can hold.
+  for (const bucket of out.values()) bucket.backlinkRows = [];
 
   // playbook is global rather than project-scoped, so every project gets the
   // whole set — a workItem's playbookId must resolve for the campaign tools.

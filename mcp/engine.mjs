@@ -139,7 +139,7 @@ const setTier = (acc, t) => {
 };
 
 /** Latest import per (tool + reportType + targetScope) — mirrors importer.ts currentSet(). */
-function currentBacklinkSet(imports) {
+export function currentBacklinkSet(imports) {
   const best = new Map();
   const isNewer = (a, b) => {
     const da = Date.parse(a.asOf);

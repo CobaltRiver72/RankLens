@@ -56,6 +56,7 @@ import { withDfsContext } from "./dfsClient.mjs";
 import { openGscStore } from "./gscStore.mjs";
 import { createGscIngest } from "./gscIngest.mjs";
 import { createGscApi } from "./gscApi.mjs";
+import { createBacklinkApi } from "./backlinkApi.mjs";
 import { createGscReader } from "./gscReader.mjs";
 import { historyOf } from "./gscHistory.mjs";
 import { createGscWriter } from "./gscWriter.mjs";
@@ -171,6 +172,8 @@ const vault = createVaultRoutes({
   maxInflatedBytes: MAX_INFLATED_BYTES,
   // The issue history (historyStore.mjs): the vault hands over the issue rows a save changed. The recorder starts after listen(); until then nothing is recorded.
   onIssueRows: (change) => issueRecorder?.onIssueRows(change),
+  // Where the backlink rows are (backlinkMigrate.mjs): until they are in the backlink store a save without them waits; once they are, a save that carries them is refused.
+  backlinkMove: () => backlinkMigration?.move() ?? null,
 });
 const statics = createStatic(DIST);
 // API keys saved in the app (apiKeys.mjs) go into process.env BEFORE anything reads it.
@@ -218,6 +221,10 @@ const companion = createCompanionMount({ token: COMPANION_TOKEN, stateDir: STATE
 // 503 and nothing else is affected.
 const GSC_DIR = path.join(STATE_DIR, "gsc");
 let gscApi = null;
+// The backlink rows' own store (backlinkStore.mjs), its routes and the one-time move of the vault's rows into it (backlinkMigrate.mjs).
+let backlinkStoreRef = null;
+let backlinkApi = null;
+let backlinkMigration = null;
 let placesApi = null;
 let gscStoreOpen = false;
 // Google Analytics (GA4): its own lifetime store, ga4/ga4.sqlite (ga4Store.mjs). Same rule as GSC: until it is open /api/ga4 answers 503.
@@ -292,6 +299,7 @@ const WATCH_FILE = path.join(STATE_DIR, "watch", "watch.sqlite");
 const COSTS_FILE = path.join(STATE_DIR, "costs", "costs.sqlite");
 const HISTORY_FILE = path.join(STATE_DIR, "history", "history.sqlite");
 const GSC_FILE = path.join(GSC_DIR, "gsc.sqlite");
+const BACKLINKS_FILE = path.join(STATE_DIR, "backlinks", "backlinks.sqlite");
 const GA4_FILE = path.join(GA4_DIR, "ga4.sqlite");
 const offsite = createOffsiteBackup({
   config: r2ConfigFromEnv(),
@@ -359,7 +367,7 @@ const offsite = createOffsiteBackup({
     const stage = path.join(OFFSITE_DIR, "stage");
     await fs.mkdir(stage, { recursive: true });
     const staged = [];
-    for (const [name, file] of [["market.sqlite", MARKET_FILE], ["ai.sqlite", AI_FILE], ["places.sqlite", PLACES_FILE], ["watch.sqlite", WATCH_FILE], ["ga4.sqlite", GA4_FILE]]) {
+    for (const [name, file] of [["market.sqlite", MARKET_FILE], ["ai.sqlite", AI_FILE], ["places.sqlite", PLACES_FILE], ["watch.sqlite", WATCH_FILE], ["ga4.sqlite", GA4_FILE], ["backlinks.sqlite", BACKLINKS_FILE]]) {
       if (!(await fs.stat(file).then(() => true, () => false))) continue;
       try {
         const dest = path.join(stage, name);
@@ -401,7 +409,7 @@ const offsite = createOffsiteBackup({
   },
 });
 // The monthly restore test (restoreDrill.mjs), the monthly size check (sizeWatch.mjs) and the archive made before a client is deleted for good (clientArchive.mjs).
-const liveStoreFiles = () => ({ "gsc.sqlite": GSC_FILE, "ga4.sqlite": GA4_FILE, "reports.sqlite": REPORTS_FILE, "costs.sqlite": COSTS_FILE, "history.sqlite": HISTORY_FILE, "market.sqlite": MARKET_FILE, "ai.sqlite": AI_FILE, "places.sqlite": PLACES_FILE, "watch.sqlite": WATCH_FILE });
+const liveStoreFiles = () => ({ "gsc.sqlite": GSC_FILE, "ga4.sqlite": GA4_FILE, "reports.sqlite": REPORTS_FILE, "costs.sqlite": COSTS_FILE, "history.sqlite": HISTORY_FILE, "market.sqlite": MARKET_FILE, "ai.sqlite": AI_FILE, "places.sqlite": PLACES_FILE, "watch.sqlite": WATCH_FILE, "backlinks.sqlite": BACKLINKS_FILE });
 const restoreDrill = createRestoreDrill({ offsite, scratchRoot: path.join(OFFSITE_DIR, "scratch"), live: liveStoreFiles, busy: () => offsite.status().running });
 const sizeWatch = createSizeWatch({ offsite, dirs: [STATE_DIR, VAULT_DIR], stores: liveStoreFiles });
 const clientArchiver = createClientArchiver({
@@ -794,6 +802,17 @@ async function handleRequestInner(req, res) {
       if (req.method === "POST" && overLimit(`${ip}:ga4post`, 10, 60 * 1000)) return rateLimited(res, 60);
       if (ga4Api && (await ga4Api.handle(req, res, url))) return;
       return json(res, 503, { ok: false, code: "ga4-store-starting" });
+    }
+
+    // A client's backlink rows (backlinkApi.mjs): the browser's imports write chunks here, every reader pages or streams from here.
+    if (pathname.startsWith("/api/backlinks/")) {
+      // An import is many chunks of 2,000 rows: room for the biggest export; a move of the vault's rows is one at a time.
+      if (req.method === "POST") {
+        const retryS = pathname.startsWith("/api/backlinks/migrate") ? overLimit(`${ip}:blmove`, 5, 60 * 1000) : overLimit(`${ip}:blupload`, 1200, 60 * 1000);
+        if (retryS) return rateLimited(res, retryS);
+      }
+      if (backlinkApi && (await backlinkApi.handle(req, res, url))) return;
+      return json(res, 503, { ok: false, code: "backlink-store-starting" });
     }
 
     if (pathname.startsWith("/api/gsc/")) {
@@ -1723,6 +1742,10 @@ async function main() {
   // Never between the process and listen(): without the store the app still
   // serves everything else, so a failure here is logged and served as "store
   // unavailable" instead of leaving the site down.
+  await openBacklinks().catch((e) => {
+    console.error("[ranklens] backlink store failed to start:", e);
+    backlinkApi = createBacklinkApi({ store: null, unavailableReason: `failed to start: ${e?.message || e}`, sendJson: json });
+  });
   await openGsc().catch((e) => {
     console.error("[ranklens] GSC store failed to start:", e);
     const reason = `failed to start: ${e?.message || e}`;
@@ -1797,6 +1820,65 @@ async function startUrlInspection() {
     console.log("[ranklens] indexing   URL Inspection weekly for connected clients (free, paced, at most 2,000 a day per property)");
   } catch (e) {
     console.error("[ranklens] URL Inspection failed to start:", e);
+  }
+}
+
+/**
+ * Open the backlink store (backlinkStore.mjs), serve it at /api/backlinks, keep a daily copy (one file a day, the last two kept: the offsite set holds the
+ * history), and move the vault's backlink rows into it once (backlinkMigrate.mjs): a minute after start, only when the vault still holds them. The move
+ * is safe to repeat and leaves the vault alone when anything does not match; RANKLENS_BACKLINK_MIGRATE=0 turns the automatic start off (POST
+ * /api/backlinks/migrate?confirm=1 runs it by hand).
+ */
+async function openBacklinks() {
+  const { openBacklinkStore } = await import("./backlinkStore.mjs");
+  const { createBacklinkMigration } = await import("./backlinkMigrate.mjs");
+  const opened = await openBacklinkStore(BACKLINKS_FILE);
+  if (!opened.ok) {
+    console.warn(`[ranklens] backlinks  store unavailable: ${opened.reason}`);
+    backlinkApi = createBacklinkApi({ store: null, unavailableReason: opened.reason, sendJson: json });
+    return;
+  }
+  const store = opened.store;
+  backlinkStoreRef = store;
+  backlinkMigration = createBacklinkMigration({ vault, store });
+  backlinkApi = createBacklinkApi({ store, migration: backlinkMigration, sendJson: json });
+  // The read API and the other in-process readers reach a client's rows straight from the store (a fetch to ourselves would buffer the whole answer).
+  const { setBacklinkRowSource } = await import("../mcp/linkRows.mjs");
+  setBacklinkRowSource(
+    async (projectId, importIds) => {
+      const rows = [];
+      for (const r of store.iterRows(projectId, { importIds })) {
+        rows.push(r);
+        if (rows.length % 2000 === 0) await new Promise((res) => setImmediate(res));
+      }
+      return rows;
+    },
+    (projectId) => store.rev(projectId),
+  );
+  console.log(`[ranklens] backlinks  ${store.file} (${store.totalRows()} rows, ${Math.round(store.sizeBytes() / 1e6)} MB)${backlinkMigration.moved() ? "" : ", the vault's rows are not moved yet"}`);
+
+  // The daily local copy, paced and checked, off the main thread (the same copy the offsite set uses for its other databases).
+  const backupDir = path.join(path.dirname(BACKLINKS_FILE), "backups");
+  const dailyCopy = async () => {
+    try {
+      const today = new Date().toISOString().slice(0, 10);
+      const dest = path.join(backupDir, `backlinks-${today}.sqlite`);
+      if (await fs.stat(dest).then(() => true, () => false)) return;
+      await backupPaced(BACKLINKS_FILE, dest, { targetMBps: Number(process.env.RANKLENS_GSC_BACKUP_MBPS) || 5, check: "integrity" });
+      const kept = (await fs.readdir(backupDir)).filter((f) => /^backlinks-\d{4}-\d{2}-\d{2}\.sqlite$/.test(f)).sort();
+      for (const f of kept.slice(0, Math.max(0, kept.length - 2))) await fs.rm(path.join(backupDir, f), { force: true });
+      console.log(`[ranklens] backlinks  daily copy ${path.basename(dest)}`);
+    } catch (e) {
+      console.warn(`[ranklens] backlinks  the daily copy failed: ${e?.message || e}`);
+    }
+  };
+  setTimeout(() => void dailyCopy(), 15 * 60 * 1000).unref();
+  setInterval(() => void dailyCopy(), 60 * 60 * 1000).unref();
+
+  if (!/^(0|false|off|no)$/i.test((process.env.RANKLENS_BACKLINK_MIGRATE ?? "").trim()) && !backlinkMigration.moved()) {
+    setTimeout(() => {
+      backlinkMigration.run().catch((e) => console.warn(`[ranklens] backlinks  the move did not complete (${e?.code || "error"}): ${e?.message || e}`));
+    }, 60_000).unref();
   }
 }
 

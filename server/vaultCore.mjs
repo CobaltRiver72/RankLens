@@ -66,7 +66,7 @@ const BACKUP_KEEP_TAGGED_UNDER_PRESSURE = 10; // the byte ceiling never evicts t
 // reconstruction below is untouched and every existing local backup filename
 // still matches. `.gz` is a new third group, for hosted (compressed) backups.
 const BACKUP_NAME_RE =
-  /^ranklens-vault\.(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z)(?:\.(pre-shrink|pre-restore))?\.json(\.gz)?$/;
+  /^ranklens-vault\.(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z)(?:\.(pre-shrink|pre-restore|pre-move))?\.json(\.gz)?$/;
 
 /** Total bytes allowed under backups/ before the oldest untagged ones are evicted. */
 const BACKUPS_MAX_BYTES = 5 * 1024 * 1024 * 1024;
@@ -105,6 +105,12 @@ const LOCAL_ONLY_TABLES = new Set(["viewState", "marketplaceImportRun", "rankFac
  * some takes a pre-shrink backup like any other table.
  */
 const FILE_IMPORT_TABLES = ["queryRow", "pageRow", "queryPageRow", "dateRow", "deviceRow", "countryRow"];
+
+/**
+ * Tables whose rows live in a server store of their own, not in the vault (backlinkStore.mjs): the backlink rows. Once they are moved
+ * (opts.backlinkMove().moved) a browser's save no longer carries them, and a save that still does is from a build that predates the move.
+ */
+export const MOVED_TABLES = ["backlinkRow"];
 
 /**
  * Top-level keys that are sync bookkeeping, not tables — today only
@@ -272,6 +278,8 @@ export function countsOf(data) {
  * @param {() => boolean} [opts.readOnly]   503 every write while true
  * @param {number}  [opts.maxPutBytes]      hard cap on the bytes RECEIVED; socket destroyed above it
  * @param {number}  [opts.maxInflatedBytes] hard cap on the bytes a gzipped body INFLATES to
+ * @param {() => ({ moved: boolean, running?: boolean } | null)} [opts.backlinkMove] where the backlink rows are (MOVED_TABLES): not moved yet, being moved, or in their own store.
+ *                                          Unset (dev, tests): the vault is judged as before.
  * @param {(change: object) => void} [opts.onIssueRows] called after a save lands that may have changed issues: { source: "app", prev, next } (the
  *                                          issue table's bytes before and after a whole-vault save) or { source: "mcp", results, actor } (a
  *                                          patch's per-row results). The issue history is written from it (historyStore.mjs). Never throws.
@@ -1159,6 +1167,24 @@ export function createVaultRoutes(opts) {
           actual = nextCounts = carry.counts;
         }
 
+        // GATE 4a — where the backlink rows live (MOVED_TABLES). They moved out of the vault into backlinkStore.mjs; a browser of the new build
+        // leaves them out of its save. Not moved yet (or being moved right now): a save without them would erase them from the vault, so it waits
+        // until they are in the store. Moved: a save that still carries rows is from a build that predates the move, and would put them back.
+        const move = opts.backlinkMove?.();
+        if (move) {
+          const live = (await liveCounts()) ?? {};
+          for (const t of MOVED_TABLES) {
+            if (!move.moved && actual[t] === undefined && (live[t] ?? 0) > 0) {
+              console.warn(`[vault] REFUSED a write without ${t}: its ${live[t]} rows are not in the backlink store yet`);
+              return sendJson(res, 409, { ok: false, code: "backlinks-not-moved", table: t, rows: live[t], running: !!move.running });
+            }
+            if (move.moved && (actual[t] ?? 0) > 0) {
+              console.warn(`[vault] REFUSED a write carrying ${actual[t]} ${t} rows: they live in the backlink store now`);
+              return sendJson(res, 409, { ok: false, code: "backlinks-moved", table: t, rows: actual[t] });
+            }
+          }
+        }
+
         // GATE 4 — shrink refusal. Only the three unambiguous catastrophes; an
         // ordinary delete must still be able to persist, or the client's retry
         // loop spins forever and (per vault.ts) that browser also stops
@@ -1413,5 +1439,36 @@ export function createVaultRoutes(opts) {
     });
   }
 
-  return { handle, sweepTmp, sendJson, checkpoint, activity, paths: { dataDir, file, backupsDir } };
+  /**
+   * Run `fn` with the vault locked against every other writer (a PUT, a patch, a restore, the daily copy), for work that rewrites the live file
+   * from the file itself: the backlink rows' move out of it. `fn` gets what it needs and nothing of the lock's internals:
+   *   file, dataDir, mtime(), liveCounts(), backupOutgoing(tag) (a gzip copy of the live file, streamed), tmpPath(dir, base), swapIn(staged, counts)
+   * swapIn renames a staged file (written by `fn` into dataDir) over the live vault, after flushing it, and refreshes the counts the shrink gate reads.
+   */
+  function exclusive(fn) {
+    return withWriteLock(() =>
+      fn({
+        file,
+        dataDir,
+        mtime,
+        liveCounts,
+        tmpPath,
+        backupOutgoing: async (tag) => {
+          const counts = await liveCounts();
+          await writeBackup({ path: file }, tag, counts);
+          return counts;
+        },
+        swapIn: async (staged, counts) => {
+          await syncFile(staged);
+          await fs.rename(staged, file);
+          const m = (await mtime()) ?? 0;
+          await writeSidecar(m, counts);
+          guardCache = null;
+          return m;
+        },
+      }),
+    );
+  }
+
+  return { handle, sweepTmp, sendJson, checkpoint, activity, exclusive, paths: { dataDir, file, backupsDir } };
 }

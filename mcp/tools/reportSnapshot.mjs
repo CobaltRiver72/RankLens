@@ -18,14 +18,13 @@ export const specQuery = (spec) => (spec.kind === "month" ? `kind=month&month=${
 
 /** Referring domains the client has, spam left out, with the first day each was seen (null: no backlink data at all). */
 async function referringDomains(p, asOf) {
-  const names = ["backlinkImport", "backlinkRow", "verificationResult", "linkVerdict", "backlinkMeta"];
+  const names = ["backlinkImport", "verificationResult", "linkVerdict", "backlinkMeta"];
   const { tables } = await readTables(names);
   const mine = (rows) => (rows || []).filter((r) => r && r.projectId === p.id);
-  if (!mine(tables.backlinkRow).length) return null;
+  if (!mine(tables.backlinkImport).length) return null; // the rows themselves are read from the backlink store (linksWithQuarantine)
   const [exp] = __splitByProject({
     project: [p],
     backlinkImport: mine(tables.backlinkImport),
-    backlinkRow: mine(tables.backlinkRow),
     verificationResult: mine(tables.verificationResult),
     linkVerdict: mine(tables.linkVerdict),
     backlinkMeta: (tables.backlinkMeta || []).filter((m) => m?.id === p.id),

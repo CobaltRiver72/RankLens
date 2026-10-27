@@ -16,6 +16,7 @@ import { loadFromVault, vaultConfigured, invalidateVaultCache, vaultCacheAge } f
 import { gscStoreAvailable, gscClients, resolveGscClient, gsc, makeEnricher, excluderFor, excludedQueriesFor, summaryWithoutExcluded, withoutExcluded } from "./gscSource.mjs";
 import { CURSOR, PAGE_SIZE, json, matchProject, paginate, refuseTrashedForWrites, resolveProject as resolveProjectRow } from "./toolkit.mjs";
 import { anchorClassifier, linksWithQuarantine } from "./anchors.mjs";
+import { ensureBacklinkRows } from "./linkRows.mjs";
 import { readTables } from "./vaultWrite.mjs";
 import { annotationsInRange, registerAnnotationTools } from "./tools/annotations.mjs";
 import { registerWorkTools } from "./tools/work.mjs";
@@ -627,6 +628,7 @@ async function quarantinedLinks(p) {
   try {
     return await linksWithQuarantine(p);
   } catch {
+    await ensureBacklinkRows(p).catch(() => {});
     const r = reconcileBacklinks(p);
     return { ...r, links: r.links.map((l) => ({ ...l, quarantined: false, quarantineReason: null })) };
   }
@@ -826,6 +828,7 @@ server.registerTool(
     const gscImport = (p.backlinkImports ?? [])
       .filter((i) => i.reportType === "gsc_top_target_pages")
       .sort((a, b) => String(b.asOf).localeCompare(String(a.asOf)) || b.importedAt - a.importedAt)[0];
+    await ensureBacklinkRows(p);
     const gscTargets = gscImport ? (p.backlinkRows ?? []).filter((r) => r.importId === gscImport.id) : [];
     const result = L.linksToPage({
       pageKey,

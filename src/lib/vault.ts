@@ -134,8 +134,13 @@ const LOCK_NAME = "ranklens-vault-sync";
  * every save that leaves them out, minus those of a client or snapshot the save
  * deletes (FILE_IMPORT_TABLES in server/vaultCore.mjs). A pull applies only
  * synced tables, so they never come back down either.
+ *
+ * The backlink rows (`backlinkRow`) are excluded too, for the same reason and a harder one: 338,000 of them (~540 MB) passed what a browser can
+ * save and what any reader can hold. They live in the server's backlink store (server/backlinkStore.mjs, src/lib/backlinks/rowStore.ts); the
+ * vault keeps each import's small record (`backlinkImport`). The rows still in this browser's own database are uploaded to the store once, when
+ * the store lacks them, and never deleted. The server refuses a save that carries rows (an older build) once they are moved.
  */
-const UNSYNCED_TABLES = new Set(["viewState", "marketplaceImportRun", "rankFact", "queryRow", "pageRow", "queryPageRow", "dateRow", "deviceRow", "countryRow", LOG, OUTBOX]);
+const UNSYNCED_TABLES = new Set(["viewState", "marketplaceImportRun", "rankFact", "queryRow", "pageRow", "queryPageRow", "dateRow", "deviceRow", "countryRow", "backlinkRow", LOG, OUTBOX]);
 function syncTables(): Table[] {
   return db.tables.filter((t) => !UNSYNCED_TABLES.has(t.name));
 }

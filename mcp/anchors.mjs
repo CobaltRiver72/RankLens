@@ -15,6 +15,7 @@
 // ---------------------------------------------------------------------------
 
 import { reconcileBacklinks } from "./engine.mjs";
+import { ensureBacklinkRows } from "./linkRows.mjs";
 import { gsc, gscStoreAvailable, resolveGscClient } from "./gscSource.mjs";
 import { readTables } from "./vaultWrite.mjs";
 import { SPAM_REASON_LABEL, markReason } from "../src/lib/spam/engine.ts";
@@ -29,6 +30,7 @@ export const quarantineReason = ({ flag, verdict, spamLinks }) => markReason({ f
  * @param {object} exp  export-shaped project (vaultSource splitByProject)
  */
 export async function linksWithQuarantine(exp) {
+  await ensureBacklinkRows(exp); // the rows live in the backlink store, not the vault (mcp/linkRows.mjs)
   const reconciled = reconcileBacklinks(exp);
   const { hasData, gscTruncated } = reconciled;
   const { tables } = await readTables(["domainFlag", "domainMetricsResult", "linkVerdict", "spamReview"]);

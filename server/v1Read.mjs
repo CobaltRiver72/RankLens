@@ -112,14 +112,13 @@ export function createV1Read({ vault, store, sendJson, now = Date.now, gsc = () 
   const envelope = (p) => ({ ok: true, schemaVersion: SCHEMA_VERSION, client: { id: p.id, name: p.name, domain: projectDomain(p) ?? null }, asOf: iso(now()) });
   const forClient = (rows, p) => (rows || []).filter((r) => r && r.projectId === p.id);
 
-  /** The MCP's export shape for ONE client, from just the tables the link reading needs. */
+  /** The MCP's export shape for ONE client, from just the tables the link reading needs. The backlink rows come from the backlink store, per client, when a link read asks (mcp/linkRows.mjs). */
   async function expFor(p) {
-    const names = ["backlinkImport", "backlinkRow", "verificationResult", "linkVerdict", "backlinkMeta"];
+    const names = ["backlinkImport", "verificationResult", "linkVerdict", "backlinkMeta"];
     const { tables } = await readTables(["project", ...names]);
     const split = __splitByProject({
       project: [p],
       backlinkImport: forClient(tables.backlinkImport, p),
-      backlinkRow: forClient(tables.backlinkRow, p),
       verificationResult: forClient(tables.verificationResult, p),
       linkVerdict: forClient(tables.linkVerdict, p),
       backlinkMeta: (tables.backlinkMeta || []).filter((m) => m?.id === p.id),
