@@ -295,7 +295,19 @@ export function MapGrid() {
   const ownNow = hasOwnGrid(project?.mapGrid, keyword);
   const ownGrids = project?.mapGrid?.keywordGrid;
   const scheduled = gridSchedule(project?.mapGrid);
-  const kws = React.useMemo(() => [...(tracked ?? [])].sort((a, b) => (a.tier === "money" ? 0 : 1) - (b.tier === "money" ? 0 : 1) || a.query.localeCompare(b.query)), [tracked]);
+  // Where every keyword stands (scheduled, scanned, BrightLocal only, never), for the keyword list. Read again when a scan ends.
+  const [kwStates, setKwStates] = React.useState<GridKeywordState[]>([]);
+  // The tracked keywords, plus every keyword with stored scans or imports (a retired keyword, or a client no longer worked for,
+  // keeps its map history readable: NVS Customs, 2026-10-27, showed "No tracked keywords" over 60 stored scans).
+  const kws = React.useMemo(() => {
+    const active = [...(tracked ?? [])].sort((a, b) => (a.tier === "money" ? 0 : 1) - (b.tier === "money" ? 0 : 1) || a.query.localeCompare(b.query));
+    const seen = new Set(active.map((k) => rosterKey(k.query)));
+    const stored = kwStates
+      .filter((s) => (s.scans > 0 || s.lastImportedAt) && !seen.has(rosterKey(s.keyword)))
+      .map((s) => ({ query: s.keyword, tier: undefined as string | undefined }))
+      .sort((a, b) => a.query.localeCompare(b.query));
+    return [...active.map((k) => ({ query: k.query, tier: k.tier as string | undefined })), ...stored];
+  }, [tracked, kwStates]);
   // Opened from a link that names a keyword (the Keyword page's "Open Map grid"): start on it.
   const wanted = React.useRef<string | null>(null);
   React.useEffect(() => {
@@ -311,8 +323,6 @@ export function MapGrid() {
     } else if (!keyword) setKeyword(kws[0].query);
   }, [kws, keyword]);
 
-  // Where every keyword stands (scheduled, scanned, BrightLocal only, never), for the keyword list. Read again when a scan ends.
-  const [kwStates, setKwStates] = React.useState<GridKeywordState[]>([]);
   React.useEffect(() => {
     if (!projectId || !home) return;
     let alive = true;
@@ -461,7 +471,7 @@ export function MapGrid() {
       />
     );
   }
-  if (!kws.length) return <EmptyState icon={MapPin} title="No tracked keywords" description="Track a keyword in SERP Tracker first; a scan checks one keyword from every point." />;
+  if (!kws.length) return <EmptyState icon={MapPin} title="No tracked keywords" description="Track a keyword in SERP Tracker first (or import a BrightLocal grid); a scan checks one keyword from every point." />;
 
   // An older scan is drawn with ITS size and spacing, not today's setting.
   const scanSize = detail?.scan.size ?? eff.size;
