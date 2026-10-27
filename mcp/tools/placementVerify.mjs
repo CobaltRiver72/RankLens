@@ -11,6 +11,7 @@ import { fileLink, uploadFile } from "../filesSource.mjs";
 import { authedFetch } from "../vaultSource.mjs";
 import { DEDUPE, DRY_RUN, EVIDENCE, allProjects, guarded, json, matchProject, projectRef, refuseTrashed, writeReport } from "../toolkit.mjs";
 import { showPlanItem } from "./marketplace.mjs";
+import { placementFetch } from "../placementFetch.mjs";
 
 const hostPath = (u) => {
   try {
@@ -63,7 +64,7 @@ export function registerPlacementVerifyTools(server) {
       const domain = projectDomain(p);
       if (!domain) throw new Error(`${p.name} has no domain on file.`);
 
-      const detailed = await checkPlacementDetailed(url, domain, { targetPage: item.targetPage, anchorText: item.anchorText });
+      const detailed = await checkPlacementDetailed(url, domain, { targetPage: item.targetPage, anchorText: item.anchorText, fetchImpl: placementFetch() });
       const check = detailed.result;
       if (check.outcome === "unreachable") {
         return json({ project: projectRef(p), liveUrl: url, check, saved: false, note: `The page could not be fetched (${check.error}); nothing was recorded.` });

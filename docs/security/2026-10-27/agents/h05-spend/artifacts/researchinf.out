@@ -1,0 +1,25 @@
+[
+ {
+  "rows": 8000,
+  "planShownUnits": 21000,
+  "stopped": "daily Ahrefs ceiling reached (0/50000 units used; this request needs 168000)",
+  "requests": [],
+  "unitsCountedByGuard": 0
+ },
+ {
+  "rows": 100000,
+  "planShownUnits": 21000,
+  "stopped": "daily Ahrefs ceiling reached (0/50000 units used; this request needs 2100000)",
+  "requests": [],
+  "unitsCountedByGuard": 0
+ },
+ {
+  "rows": null,
+  "planShownUnits": 21000,
+  "stopped": null,
+  "requests": [
+   "Infinity"
+  ],
+  "unitsCountedByGuard": 0
+ }
+]

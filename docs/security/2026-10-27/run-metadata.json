@@ -1,0 +1,57 @@
+{
+  "run_id": "run-1-2026-10-27",
+  "repo": "RankLens",
+  "target": "/Users/kalrajvirk/Claude/RankLens/.claude/worktrees/elegant-wozniak-b78e64",
+  "source_ref": {
+    "commit": "5153d9cb057487599662a8734084fda2cf48567e",
+    "branch": "claude/security-audit-2d2c5c",
+    "worktree_dirty": false
+  },
+  "profile": "standard",
+  "scope_paths": [
+    "server/",
+    "mcp/",
+    "companion/",
+    "src/",
+    "public/",
+    "index.html",
+    "package.json",
+    "package-lock.json",
+    "scripts/",
+    "tools/",
+    ".claude/",
+    "git history (secrets)"
+  ],
+  "budget": null,
+  "execution_policy": "sandboxed-source-and-local-only",
+  "selected_companion_files": [
+    "WEB-PROTOCOL-AND-AUTH.md",
+    "CLIENT-SIDE.md",
+    "SUPPLY-CHAIN-AND-RELEASE.md",
+    "RESOURCE-EXHAUSTION-AND-AVAILABILITY.md",
+    "DATA-ISOLATION-AND-LIFECYCLE.md",
+    "AI-AND-LLM.md",
+    "PROTOCOLS-RPC-AND-MESSAGING.md"
+  ],
+  "prior_run_paths": [],
+  "shared_file_owners": {
+    "run-metadata.json": "parent",
+    "architecture.md": "parent",
+    "coverage-ledger.json": "parent",
+    "findings.json": "parent",
+    "REPORT.md": "parent",
+    "FINDINGS-DETAIL.md": "parent",
+    "NEEDS-VALIDATION.md": "parent"
+  },
+  "run_status": "complete",
+  "notes": "Output dir placed inside the target at the owner's explicit request (docs/security/2026-10-27/); agents/<id>/scratch is never committed. No live server contact. Prior non-skill audit: docs/AUDIT-2026-09-24.md (not a compatible ledger; no prior skill runs).",
+  "agents_spent": {
+    "reconnaissance": 4,
+    "hunter_assignments": 23,
+    "critics": 3,
+    "candidate_verifiers": 13,
+    "record_verifiers": 13
+  },
+  "final_critic": "stop: true, no missing units, no reassignments",
+  "hunter_waves": 4
+}

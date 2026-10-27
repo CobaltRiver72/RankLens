@@ -22,7 +22,13 @@ export const ruleBroken = ruleBrokenBy;
  */
 export function guardPayload(payload) {
   const withheld = [];
-  const walk = (v, path) => {
+  // A result stored before the depth cap (lmQueue.checkPayload) may nest deeper than a call stack allows: past MAX_DEPTH the rest is withheld, not walked.
+  const MAX_DEPTH = 64;
+  const walk = (v, path, depth = 0) => {
+    if (depth > MAX_DEPTH && v && typeof v === "object") {
+      withheld.push({ path, code: "too-deep" });
+      return WITHHELD;
+    }
     if (typeof v === "string") {
       const code = ruleBroken(v);
       if (code) {
@@ -31,7 +37,7 @@ export function guardPayload(payload) {
       }
       return v;
     }
-    if (Array.isArray(v)) return v.map((x, i) => walk(x, `${path}[${i}]`));
+    if (Array.isArray(v)) return v.map((x, i) => walk(x, `${path}[${i}]`, depth + 1));
     if (v && typeof v === "object") {
       // Object KEYS are displayed too (factor names): a key that breaks a rule is renamed, and its value still guarded.
       const out = {};
@@ -41,7 +47,7 @@ export function guardPayload(payload) {
         if (code) withheld.push({ path: `${path}{key}`, code });
         let name = code ? `withheld-${++n}` : k;
         while (name in out) name += "_";
-        out[name] = walk(x, path ? `${path}.${name}` : name);
+        out[name] = walk(x, path ? `${path}.${name}` : name, depth + 1);
       }
       return out;
     }

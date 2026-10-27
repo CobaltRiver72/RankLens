@@ -22,6 +22,7 @@ import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
 import { inspectSqlite } from "./gscBackup.mjs";
 import { countsOf } from "./vaultCore.mjs";
+import { manifestKey, placeInside } from "./backupNames.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /** Live stores bigger than this are not row-counted against the restored copy (a count reads the whole file). */
@@ -154,9 +155,18 @@ export function createRestoreDrill({ offsite, scratchRoot, live = () => ({}), mb
         throw new Error(`not enough free disk space for the test (${Math.round((Number(info.bavail) * Number(info.bsize)) / 1e6)} MB free, about ${Math.round((need * 1.2) / 1e6)} MB needed)`);
       }
       for (const f of manifest.files) {
-        result.files.push(await checkFile(f, path.join(scratch, f.name)));
+        // The manifest comes back from R2: a name is a plain file name and lands directly inside the scratch folder, or the test fails (backupNames.mjs).
+        let dest;
+        try {
+          dest = placeInside(scratch, f.name);
+          manifestKey(f.key);
+        } catch (e) {
+          result.files.push({ name: String(f.name).slice(0, 80), ok: false, problems: [e?.message || String(e)], notes: [] });
+          continue;
+        }
+        result.files.push(await checkFile(f, dest));
         // The file is checked: free its space before the next one comes down.
-        await fsp.rm(path.join(scratch, f.name), { force: true });
+        await fsp.rm(dest, { force: true });
       }
       for (const f of result.files) for (const p of f.problems) result.problems.push(`${f.name}: ${p}`);
       result.ok = result.problems.length === 0;

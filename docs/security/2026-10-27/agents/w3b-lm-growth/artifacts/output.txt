@@ -1,0 +1,53 @@
+{
+ "patchBytesEach": 256000,
+ "patches": [
+  {
+   "stored": 25,
+   "MB": 6.1,
+   "patchesOf_ms": 14,
+   "guardPayload_ms": 61
+  },
+  {
+   "stored": 50,
+   "MB": 12.2,
+   "patchesOf_ms": 23,
+   "guardPayload_ms": 111
+  },
+  {
+   "stored": 100,
+   "MB": 24.4,
+   "patchesOf_ms": 46,
+   "guardPayload_ms": 220
+  }
+ ],
+ "addRequests": [
+  {
+   "post": 0,
+   "openBefore": 0,
+   "addRequests_ms": 1
+  },
+  {
+   "post": 33,
+   "openBefore": 1650,
+   "addRequests_ms": 4
+  },
+  {
+   "post": 66,
+   "openBefore": 3300,
+   "addRequests_ms": 7.2
+  },
+  {
+   "post": 99,
+   "openBefore": 4950,
+   "addRequests_ms": 11.2
+  }
+ ],
+ "reconcile": {
+  "open": 5000,
+  "requestsOf_ms": 26,
+  "newestCheck_loop_ms": 11,
+  "appEndpointGuard_ms": 227
+ }
+}
+(node:52644) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)

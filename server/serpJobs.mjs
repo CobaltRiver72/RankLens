@@ -16,11 +16,13 @@
 // the tools, which have no browser to remember them.
 // ---------------------------------------------------------------------------
 
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { compactSerpItems, serpCheckCost } from "../src/lib/serp/depth.ts";
 import { readSerp, mapPackWord } from "../src/lib/rank/serpRead.ts";
 import { runScope, withDfsContext } from "./dfsClient.mjs";
+import { canonical } from "./paidConfirm.mjs";
 
 const MINUTE = 60_000;
 const DAY = 86_400_000;
@@ -282,6 +284,19 @@ export function createSerpJobs({ vault, store, spend, serp, stateFile, now = Dat
     save();
   }
 
+  /**
+   * What `start(spec)` would buy and what it would cost, without starting anything: the price the confirm token (paidConfirm.mjs) is bound to, and the
+   * parameters it covers (the client, the kind, the depth and a fingerprint of the entries, so a token for one list is no good for another).
+   */
+  function quote(spec) {
+    const kind = spec.kind === "qualify" ? "qualify" : "check";
+    const depth = Math.max(10, Math.min(100, Math.round(Number(spec.depth) / 10) * 10 || 20));
+    const entries = Array.isArray(spec.entries) ? spec.entries.slice(0, 2000) : [];
+    const buying = entries.filter((e) => !e.reuse).length;
+    const entriesHash = crypto.createHash("sha256").update(canonical(entries.map((e) => [e.keyword, e.location ?? "", e.device ?? "", e.coordinate ?? "", e.scope ?? "", e.locationCode ?? null, !!e.reuse]))).digest("base64url");
+    return { costUsd: +(buying * serpCheckCost(depth)).toFixed(6), buying, params: { client: String(spec.client || ""), kind, depth, entries: entriesHash } };
+  }
+
   /** Start (or, when the client already has a job running, return that one) a job. Nothing is posted before the spend ceiling says yes. */
   async function start(spec) {
     load();
@@ -428,6 +443,7 @@ export function createSerpJobs({ vault, store, spend, serp, stateFile, now = Dat
   let timer = null;
   return {
     start,
+    quote,
     resume,
     sweepLate,
     flush,

@@ -228,7 +228,10 @@ export function safeNext(next) {
     const probe = "https://ranklens.invalid";
     const u = new URL(next, probe);
     if (u.origin !== probe) return "/";
-    return u.pathname + u.search + u.hash;
+    // Checked AGAIN after normalisation: the URL parser resolves dot segments, so "/.//evil.com" has a pathname of "//evil.com" and "/a/..//evil.com"
+    // the same (security audit 2026-10-27). What goes back to the browser must itself be a single-slash path.
+    const out = u.pathname + u.search + u.hash;
+    return /^\/(?![/\\])/.test(out) && !/[\u0000-\u001f\u007f\\]/.test(out) ? out : "/";
   } catch {
     return "/";
   }

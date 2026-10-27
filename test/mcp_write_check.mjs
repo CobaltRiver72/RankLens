@@ -169,6 +169,8 @@ async function connectMcp() {
   process.env.RANKLENS_URL = base;
   process.env.RANKLENS_PASSWORD = PASSWORD;
   const { server } = await import("../mcp/server.mjs");
+  // The placement tools read pages through the guarded fetch (no loopback): this check's fixture page IS on loopback, so it gets a plain fetch.
+  (await import("../mcp/placementFetch.mjs")).placementNet.fetchImpl = (u, init = {}) => fetch(u, { ...init, redirect: "follow" });
   const { Client } = await import("../mcp/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js");
   const { InMemoryTransport } = await import("../mcp/node_modules/@modelcontextprotocol/sdk/dist/esm/inMemory.js");
   const [a, b] = InMemoryTransport.createLinkedPair();

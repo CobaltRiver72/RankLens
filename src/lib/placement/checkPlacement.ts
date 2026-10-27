@@ -243,13 +243,19 @@ export interface DetailedCheck {
   best: PageLink | null;
 }
 
+const refuseUnguardedFetch: PageFetcher = async () => {
+  throw new Error("no guarded fetch was supplied");
+};
+
 /**
  * checkPlacement, and the page and links it read — what a live version and its
  * link context are made from. checkPlacement itself returns `.result` and
  * nothing else, unchanged.
  */
 export async function checkPlacementDetailed(liveUrl: string, clientDomain: string, opts: CheckOptions = {}): Promise<DetailedCheck> {
-  const { targetPage, anchorText, fetchImpl = fetch as unknown as PageFetcher, timeoutMs = 20_000 } = opts;
+  // No default: the global fetch reaches loopback, the LAN and link-local addresses (security audit 2026-10-27). Every caller passes the guarded fetch
+  // (server/placementWorker.mjs createPageFetch, server/placementMonitor.mjs guardedFetch); one that forgets gets an unreachable page, not a request.
+  const { targetPage, anchorText, fetchImpl = refuseUnguardedFetch, timeoutMs = 20_000 } = opts;
   const checkedAt = Date.now();
   let res: FetchedPage;
   try {

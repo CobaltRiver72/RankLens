@@ -15,6 +15,7 @@ import { authedFetch } from "../vaultSource.mjs";
 import { excludedQueriesFor, excluderFor, gsc, gscClientForProject, makeEnricher } from "../gscSource.mjs";
 import { market } from "./competitors.mjs";
 import { spendSnapshot } from "./health.mjs";
+import { CONFIRM_TOKEN, NEEDS_TOKEN, QUOTE_HEADERS, confirmHeaders, quoteOf } from "../paidConfirm.mjs";
 
 const q = encodeURIComponent;
 const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
@@ -22,8 +23,8 @@ const DAY = 86_400_000;
 const dayOf = (s) => Math.floor(Date.parse(`${s}T00:00:00Z`) / DAY);
 const fromDay = (n) => new Date(n * DAY).toISOString().slice(0, 10);
 
-async function api(method, pathAndQuery, body) {
-  const res = await authedFetch(pathAndQuery, { method, headers: body ? { "content-type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
+async function api(method, pathAndQuery, body, headers = {}) {
+  const res = await authedFetch(pathAndQuery, { method, headers: { ...(body ? { "content-type": "application/json" } : {}), ...headers }, body: body ? JSON.stringify(body) : undefined });
   const out = await res.json().catch(() => null);
   if (!res.ok || out?.ok === false) {
     const e = new Error(out?.message || `HTTP ${res.status}${out?.code ? ` (${out.code})` : ""}`);
@@ -146,18 +147,20 @@ export function registerReportAdminTools(server) {
       title: "Run the AI scheduler's pass for a client now",
       description:
         "SPENDS only what the client's AI tracking switch and schedule already allow (it reads finished answers, queues what is due and posts it), so without confirm: true it only previews: whether tracking is ON, what is queued, the cost as set and today's AI spend left. Refused while AI tracking is OFF for the client: this never switches it on. Goes through the server's spend guard.",
-      inputSchema: { project: PROJECT, dryRun: DRY_RUN, confirm: z.boolean().optional().describe("true: run the pass, after the user has seen the preview and said yes.") },
+      inputSchema: { project: PROJECT, dryRun: DRY_RUN, confirm: z.boolean().optional().describe("true: run the pass, after the user has seen the preview and said yes."), confirmToken: CONFIRM_TOKEN },
     },
-    guarded(async ({ project, dryRun, confirm }) => {
+    guarded(async ({ project, dryRun, confirm, confirmToken }) => {
       const p = await resolveProject(project);
       const s = await api("GET", `/api/ai/settings?client=${q(p.id)}`);
       if (!s.tracking?.on) throw new Error(`AI tracking is off for ${p.name}. The user switches it on in the app (it shows the cost); this never does.`);
       const spend = await spendSnapshot();
       const view = { project: projectRef(p), status: s.status, costAsSet: s.cost, spendToday: { aiUsedUsd: spend.ai.usedUsd, aiCeilingUsd: spend.ai.ceilingUsd, aiLeftUsd: spend.ai.leftUsd, dataforseoLeftUsd: spend.dataforseo.leftUsd } };
-      if (!confirm || dryRun) {
-        return json({ ...view, needsConfirm: !dryRun, ...writeReport(`${dryRun ? "Would" : "Nothing sent. This would"} run the AI scheduler's pass for ${p.name}: ${s.status?.queued ?? 0} run(s) are queued, the plan costs about $${(s.cost?.monthlyUsd ?? 0).toFixed(2)} a month as set; ${spend.ai.leftUsd >= 0 ? `$${spend.ai.leftUsd.toFixed(2)}` : "$0"} of today's AI ceiling is left.${dryRun ? "" : " Pass confirm: true after the user's yes."}`, { dryRun: true, wrote: false, changes: [] }) });
+      if (!confirm || dryRun || !confirmToken) {
+        // The server's signed quote for this pass (it runs nothing): the confirmed call has to carry it back (server/paidConfirm.mjs).
+        const quote = quoteOf(await api("POST", `/api/ai/tick?client=${q(p.id)}`, undefined, QUOTE_HEADERS).catch(() => null));
+        return json({ ...view, ...(quote ? { confirmToken: quote.confirmToken, confirmTokenExpiresAt: quote.expiresAt } : {}), ...(confirm && !dryRun && !confirmToken ? { tokenNote: NEEDS_TOKEN } : {}), needsConfirm: !dryRun, ...writeReport(`${dryRun ? "Would" : "Nothing sent. This would"} run the AI scheduler's pass for ${p.name}: ${s.status?.queued ?? 0} run(s) are queued, the plan costs about $${(s.cost?.monthlyUsd ?? 0).toFixed(2)} a month as set; ${spend.ai.leftUsd >= 0 ? `$${spend.ai.leftUsd.toFixed(2)}` : "$0"} of today's AI ceiling is left.${dryRun ? "" : " Pass confirm: true after the user's yes."}`, { dryRun: true, wrote: false, changes: [] }) });
       }
-      const r = await api("POST", `/api/ai/tick?client=${q(p.id)}`);
+      const r = await api("POST", `/api/ai/tick?client=${q(p.id)}`, undefined, confirmHeaders(confirmToken));
       return json({ ...view, ...writeReport("The AI scheduler's pass ran.", { dryRun: false, wrote: true, changes: [r.run ?? {}] }), run: r.run ?? null });
     }),
   );

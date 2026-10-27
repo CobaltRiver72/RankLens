@@ -71,8 +71,8 @@ export function clientTop(rowsIn, n, categoryOf) {
 
 const cellOf = (v) => {
   const s = String(v ?? "");
-  const safe = /^[=+\-@]/.test(s) ? `'${s}` : s;
-  return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+  const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+  return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 };
 const plainCsv = (cols, list) => [cols.join(","), ...list.map((r) => cols.map((c) => cellOf(r[c])).join(","))].join("\n");
 
@@ -82,8 +82,8 @@ export function toCsv(list) {
     const v = c === "topClients" ? r.topClients.map((x) => `${x.name} (${x.impressions})`).join(" | ") : (r[c] ?? "");
     const s = String(v);
     // A cell starting with = + - @ is a formula to a spreadsheet: prefix it so it stays text.
-    const safe = /^[=+\-@]/.test(s) ? `'${s}` : s;
-    return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+    const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+    return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
   };
   return [cols.join(","), ...list.map((r) => cols.map((c) => cell(r, c)).join(","))].join("\n");
 }

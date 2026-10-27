@@ -20,7 +20,7 @@ const isAcme = (html) => /Acme Marketing/.test(html) && !/shop\s*positioner/i.te
   const { store } = await openReportStore(":memory:");
   const tables = { project: [{ id: "c1", name: "Gulf Coast Tint and Detail" }, { id: "c2", name: "Second Shop" }], reportAgency: [ACME] };
   const bodies = [];
-  const svc = createReportService({
+  const svc = createReportService({ liveTtlMs: 0,
     store,
     vault: { read: async () => ({ tables }) },
     buildFor: async () => monthlyReport(),

@@ -34,3 +34,6 @@ client-data/
 # the natural place to put it is the one place it must never go. Prefer a
 # user-scoped MCP config (outside the repo) instead; this is belt-and-braces.
 .mcp.json
+
+# Claude Code local settings (they pre-approve commands; never commit)
+.claude/settings.local.json

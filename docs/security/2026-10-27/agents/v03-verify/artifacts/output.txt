@@ -1,0 +1,5 @@
+A drill: precious existed before: true | exists after: false | ok: true | problems: []
+ok  ../ESCAPED-restore.txt  0.0 MB
+set 2026-10-27 restored to /private/tmp/claude-501/-Users-kalrajvirk-Claude-RankLens--claude-worktrees-elegant-wozniak-b78e64/90a19ff0-9fbd-420b-8e88-20c3697100b9/scratchpad/agents/v03-verify/scratch/work/restore-parent/restore
+B r2-restore exit code: 0
+B escaped file in parent of --out: true | inside --out: false | content: "attacker body\n"

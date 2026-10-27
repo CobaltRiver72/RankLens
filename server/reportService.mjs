@@ -49,7 +49,7 @@ function guardedHtml(report, preparedBy, brand = SP_BRAND) {
  *   sendJson: Function, now?: () => number, log?: Console,
  * }} o
  */
-export function createReportService({ store, vault, buildFor, evidence = null, snapshotFor, patterns = async () => null, costs = null, overviewAt = null, sendJson, now = Date.now, log = console }) {
+export function createReportService({ store, vault, buildFor, evidence = null, snapshotFor, patterns = async () => null, costs = null, overviewAt = null, sendJson, now = Date.now, log = console, liveTtlMs = 30_000 }) {
   let timer = null;
   let baselineTimer = null;
   let summaryTimer = null;
@@ -60,10 +60,39 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
    * Whose name this client's reports carry (docs/REPORT-BRAND.md): Shop Positioner unless the client record picked one of the agencies (vault table
    * reportAgency). A missing, hidden-and-gone or invalid choice is Shop Positioner.
    */
-  async function brandOf(clientId) {
-    const snap = await vault.read(["project", "reportAgency"]);
+  async function brandOf(clientId, snap = null) {
+    snap ??= await vault.read(["project", "reportAgency"]);
     const p = snap?.tables.project?.find((x) => x && x.id === clientId);
     return resolveBrand(choiceOf(p), snap?.tables.reportAgency ?? []);
+  }
+  /**
+   * What the PUBLIC /r/<token> route needs from the vault (which clients exist and aren't in the trash, each one's brand choice, the agencies), kept small
+   * and remembered for `liveTtlMs`. The route is open to anyone holding a link, and a vault read loads the whole vault file (hundreds of MB): it must not
+   * cost one read per visitor. One read at most per period, shared by every concurrent visitor; a stale copy is served while ONE refresh runs in the
+   * background, so after the first load the route never waits on the vault. A client moved to the trash stops being served within the period.
+   * `liveTtlMs: 0` reads every time (tests).
+   */
+  let live = null; // { at, snap }
+  let liveLoad = null;
+  function loadLive() {
+    liveLoad ??= (async () => {
+      try {
+        const snap = await vault.read(["project", "reportAgency"]);
+        const project = (snap?.tables.project ?? []).filter((x) => x && x.id).map((x) => ({ id: x.id, trashedAt: x.trashedAt ?? null, deletedAt: x.deletedAt ?? null, reportBrand: x.reportBrand }));
+        live = { at: now(), snap: { tables: { project, reportAgency: snap?.tables.reportAgency ?? [] } } };
+        return live.snap;
+      } finally {
+        liveLoad = null;
+      }
+    })();
+    return liveLoad;
+  }
+  async function liveSnap() {
+    if (live && liveTtlMs > 0) {
+      if (now() - live.at >= liveTtlMs) loadLive().catch((e) => log.warn?.(`[reports] could not refresh the link check: ${e?.message || e}`));
+      return live.snap;
+    }
+    return loadLive();
   }
   const DRAW = { monthly: renderReportHtml, since: renderSinceHtml, year: renderYearHtml };
   const markOf = (html) => ({ key: /<meta name="report-brand" content="([^"]*)"/.exec(html ?? "")?.[1] ?? null, name: /<meta name="report-brand-name" content="([^"]*)"/.exec(html ?? "")?.[1] ?? null });
@@ -72,9 +101,9 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
    * CURRENT brand. A draft drawn in another brand than the client's current one is drawn again too. An approved report that has a brand mark stays exactly as it
    * was (approving locks it). Nothing is written: the stored row is untouched. `brand` says whose name the page carries.
    */
-  async function present(kind, r) {
+  async function present(kind, r, snap = null) {
     if (!r) return r;
-    const cur = await brandOf(r.client);
+    const cur = await brandOf(r.client, snap);
     if (!r.html) return { ...r, brand: brandLabel(cur) };
     const mark = markOf(r.html);
     if (r.report && (!mark.key || (mark.key !== brandKey(cur) && r.status !== "approved"))) {
@@ -559,10 +588,10 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
   async function shared(token) {
     const hit = store.byToken(token);
     if (!hit) return null;
-    const snap = await vault.read(["project"]);
-    if (!(snap?.tables.project ?? []).some((p) => p && p.id === hit.client && !p.trashedAt && !p.deletedAt)) return null;
+    const snap = await liveSnap(); // never a per-visitor read of the vault: see liveSnap
+    if (!snap.tables.project.some((p) => p.id === hit.client && !p.trashedAt && !p.deletedAt)) return null;
     // A page stored before the brands existed is drawn in the client's current brand; an approved page with a brand mark is served as stored.
-    return hit.kind ? { ...hit, ...(await present(hit.kind, { ...hit, status: "approved" })) } : hit;
+    return hit.kind ? { ...hit, ...(await present(hit.kind, { ...hit, status: "approved" }, snap)) } : hit;
   }
 
   const shareOf = (r) => (r?.shareToken ? { token: r.shareToken, path: `/r/${r.shareToken}` } : null);

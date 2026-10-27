@@ -1,0 +1,3 @@
+time,client,feature,what,depth,source,expected,charged,over expected,status,task id,run,endpoint
+2025-10-09T08:53:20.000Z,c1,SERP check,"=HYPERLINK(""http://127.0.0.1/x"",""click"")",10,LinkMap's own call (reported),,0.01,,ok,t1,,/v3/x
+

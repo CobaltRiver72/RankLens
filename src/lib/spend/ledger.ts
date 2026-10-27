@@ -12,6 +12,8 @@
 // Pure: the server, the MCP and the Costs screen load it.
 // ---------------------------------------------------------------------------
 
+import { escapeCell } from "../export.ts";
+
 /** A call or run where charged is over expected by more than this share AND at least OVER_MIN dollars is red. */
 export const OVER_PCT = 0.1;
 export const OVER_MIN = 0.0005;
@@ -506,10 +508,9 @@ export function alertsFrom(summary: MonthSummary): { kind: MonthFlag["kind"]; cl
 
 /** CSV for a list of calls (the Costs page's export). */
 export function callsCsv(rows: readonly SpendRow[], clientName: (c: string) => string = (c) => c): string {
-  const esc = (v: unknown) => {
-    const s = v == null ? "" : String(v);
-    return /[",\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
-  };
+  // escapeCell (src/lib/export.ts): quotes, and a leading = + - @ tab or CR gets a quote in front so a spreadsheet does not run it as a formula. The
+  // "what", the client and the endpoint can carry text an integration token or a keyword supplied (security audit 2026-10-27).
+  const esc = escapeCell;
   const head = ["time", "client", "feature", "what", "depth", "source", "expected", "charged", "over expected", "status", "task id", "run", "endpoint"];
   const lines = rows.map((r) => [new Date(r.at).toISOString(), clientName(r.client), featureName(r.feature), r.what, r.depth ?? "", sourceText(r.source, r.sourceDetail), r.expected ?? "", r.charged, rowOver(r) ? "yes" : "", STATUS_LABEL[r.status], r.taskId ?? "", r.runId ?? "", r.endpoint].map(esc).join(","));
   return [head.join(","), ...lines].join("\n") + "\n";

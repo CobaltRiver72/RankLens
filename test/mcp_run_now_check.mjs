@@ -102,7 +102,9 @@ try {
   const off = await call("run_due_checks", { project: "p2" });
   assert.equal(off.preview.due, 0);
   assert.match(off.note, /rank schedule is off/);
-  assert.equal((await call("run_due_checks", { project: "p2", confirm: true })).preview.due, 0, "run now never switches a schedule on");
+  assert.ok(off.preview.confirmToken, "the preview carries the server's signed quote");
+  assert.match(await call("run_due_checks", { project: "p2", confirm: true }, true), /confirmToken/, "confirm: true alone is refused: the token from the preview is needed");
+  assert.equal((await call("run_due_checks", { project: "p2", confirm: true, confirmToken: off.preview.confirmToken })).preview.due, 0, "run now never switches a schedule on");
   assert.equal(((await srv.app("GET", "/__vault/tables?names=project")).body.tables.project).find((x) => x.id === "p2").rankSchedule, undefined);
   ok("run_due_checks: a preview (runs, cost, today's spend left) and nothing sent without confirm; an off schedule stays off");
 
@@ -110,13 +112,16 @@ try {
   const big = await call("run_due_checks", { project: "p3" });
   assert.equal(big.estimatedCostUsd, +(10 * one).toFixed(4));
   assert.match(big.summary, /more than is left/);
-  const refused = await call("run_due_checks", { project: "p3", confirm: true }, true);
+  const refused = await call("run_due_checks", { project: "p3", confirm: true, confirmToken: big.preview.confirmToken }, true);
   assert.match(refused, /only \$0\.005 is left|only \$0\.00 is left|is left of today's/);
   assert.equal(dfsCalls, 0, "refused before the server was asked");
   ok("run_due_checks: confirm is refused when the cost is more than what is left today, before anything is sent");
 
   // --- confirm: the server is asked, through its spend guard
-  const go = await call("run_due_checks", { project: "p1", confirm: true });
+  assert.equal(dfsCalls, 0);
+  assert.match(await call("run_due_checks", { project: "p1", confirm: true }, true), /confirmToken/, "no token, no run");
+  assert.equal(dfsCalls, 0, "refused before anything reached DataForSEO");
+  const go = await call("run_due_checks", { project: "p1", confirm: true, confirmToken: pv.preview.confirmToken });
   assert.equal(go.wrote, true);
   assert.equal(go.result.summary.due, 3);
   assert.ok(dfsCalls > 0, "with confirm the server did go to DataForSEO");

@@ -51,7 +51,7 @@ try {
   };
   const projects = [{ id: "c1", name: "Alpha" }, { id: "c3", name: "Broken" }, { id: "c4", name: "Gone", trashedAt: 1 }];
   const builds = [];
-  const svc = createReportService({
+  const svc = createReportService({ liveTtlMs: 0,
     store,
     vault: { read: async () => ({ tables: { project: projects } }) },
     overviewAt,

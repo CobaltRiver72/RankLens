@@ -1,0 +1,19 @@
+GET /v1/health {"Host":"127.0.0.1:P"} => 200 acao=- {"app":"ranklens-companion","version":"0.7.0","capabilities":["live-check","serp:dataforse
+GET /v1/health {"Host":"localhost:P"} => 200 acao=- {"app":"ranklens-companion","version":"0.7.0","capabilities":["live-check","serp:dataforse
+GET /v1/health {"Host":"evil.com:P"} => 403 acao=- {"error":"Forbidden host"}
+GET /v1/health {"Host":"127.0.0.1.evil.com"} => 403 acao=- {"error":"Forbidden host"}
+GET /v1/health {"Host":"localhost.evil.com"} => 403 acao=- {"error":"Forbidden host"}
+GET /v1/health {"Host":"foo.localhost"} => 403 acao=- {"error":"Forbidden host"}
+[companion] rejected Origin https://evil.com — restart with: node companion/server.mjs --origin https://evil.com
+GET /v1/health {"Host":"127.0.0.1:P","Origin":"https://evil.com"} => 403 acao=- {"error":"Origin not allowed"}
+[companion] rejected Origin http://localhost.evil.com — restart with: node companion/server.mjs --origin http://localhost.evil.com
+GET /v1/health {"Host":"127.0.0.1:P","Origin":"http://localhost.evil.com"} => 403 acao=- {"error":"Origin not allowed"}
+GET /v1/health {"Host":"127.0.0.1:P","Origin":"http://localhost:9999"} => 200 acao=http://localhost:9999 {"app":"ranklens-companion","version":"0.7.0","capabilities":["live-check","serp:dataforse
+GET /v1/health {"Host":"127.0.0.1:P","Authorization":"Bearer xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"} => 200 acao=- {"app":"ranklens-companion","version":"0.7.0","capabilities":["live-check","serp:dataforse
+GET //evil.com/v1/health {"Host":"127.0.0.1:P"} => 200 acao=- {"app":"ranklens-companion","version":"0.7.0","capabilities":["live-check","serp:dataforse
+GET /v1/jobs/x {"Host":"127.0.0.1:P"} => 401 acao=- {"error":"Unauthorized"}
+GET /v1/health/clients {"Host":"127.0.0.1:P"} => 401 acao=- {"error":"Unauthorized"}
+[companion] rejected preflight Origin https://evil.com — restart with: node companion/server.mjs --origin https://evil.com
+OPTIONS /v1/jobs {"Host":"127.0.0.1:P","Origin":"https://evil.com"} => 403 acao=- 
+OPTIONS /v1/jobs {"Host":"127.0.0.1:P","Origin":"http://127.0.0.1:5173"} => 204 acao=http://127.0.0.1:5173 
+POST /v1/jobs {"Host":"127.0.0.1:P","Origin":"http://127.0.0.1:5173","content-type":"text/plain"} => 401 acao=http://127.0.0.1:5173 {"error":"Unauthorized"}

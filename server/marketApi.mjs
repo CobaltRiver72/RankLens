@@ -121,7 +121,7 @@ async function readBody(req) {
   }
 }
 
-export function createMarketApi({ store, scheduler, sendJson, spend = null, now = Date.now, mapsLive = null, geocoder = createGeocoder(), gbp = null, grid = null, area = null, volumes = null, shots = null, readTables = null, readProject = null, overview = null, pullDeps = {}, competitorSpam = null, serpJobs = null }) {
+export function createMarketApi({ store, scheduler, sendJson, spend = null, paid = null, now = Date.now, mapsLive = null, geocoder = createGeocoder(), gbp = null, grid = null, area = null, volumes = null, shots = null, readTables = null, readProject = null, overview = null, pullDeps = {}, competitorSpam = null, serpJobs = null }) {
   const days = (url, dflt) => {
     const n = Number(url.searchParams.get("days"));
     return Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), 3650) : dflt;
@@ -544,6 +544,13 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, now 
       if (req.method === "POST" && p === "/api/market/run") {
         if (!needClient()) return true;
         if (!scheduler) return sendJson(res, 503, { ok: false, code: "scheduler-off", message: "The rank schedule is off on this server (RANKLENS_RANK_SCHEDULER)." }), true;
+        // From Claude's MCP: a quote first, then the run with the token the quote gave (server/paidConfirm.mjs). A person in the app is not gated.
+        const force = url.searchParams.get("force") === "1";
+        if (paid) {
+          const pv = await scheduler.preview({ projectId: client, force });
+          const held = paid.gate(req, { route: "POST /api/market/run", params: { client, force }, priceUsd: pv.costUsd, summary: `${pv.due ?? 0} organic, ${pv.mapsDue ?? 0} map pack${pv.finderDue ? `, ${pv.finderDue} Local Finder` : ""} check(s) due` });
+          if (held) return sendJson(res, held.status, held.body), true;
+        }
         // In the background: the checks take minutes (the standard queue) and a proxy gives up on a request long before that (it
         // answered 504 and the app said the check did not run while it was running). The app follows GET /api/market/run/progress.
         if (url.searchParams.get("wait") === "1") {
@@ -560,7 +567,14 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, now 
         const body = await readBody(req);
         if (!spend) return sendJson(res, 503, { ok: false, code: "no-spend-guard", message: "Paid checks aren't available on this server (no spend guard)." }), true;
         try {
-          const r = await serpJobs.start({ ...body, client: body.client || client });
+          const spec = { ...body, client: body.client || client };
+          // From Claude's MCP: a quote first, then the start with the token the quote gave (server/paidConfirm.mjs). A person in the app is not gated.
+          if (paid) {
+            const q = serpJobs.quote(spec);
+            const held = paid.gate(req, { route: "POST /api/market/serp-jobs/start", params: q.params, priceUsd: q.costUsd, summary: `${q.buying} Google check(s)` });
+            if (held) return sendJson(res, held.status, held.body), true;
+          }
+          const r = await serpJobs.start(spec);
           return sendJson(res, r.already ? 200 : 202, { ok: true, started: !r.already, alreadyRunning: r.already, job: r.job }), true;
         } catch (e) {
           if (e?.status) return sendJson(res, e.status, { ok: false, code: e.code || "bad-request", message: e.message }), true;

@@ -1,0 +1,6 @@
+parseNamedWarranties("1" x 10000) 109 ms
+parseNamedPrices("a" + " " x 10000 + "x $5") 152 ms
+parseNamedWarranties("1" x 20000) 443 ms
+parseNamedPrices("a" + " " x 20000 + "x $5") 604 ms
+parseNamedWarranties("1" x 40000) 1762 ms
+parseNamedPrices("a" + " " x 40000 + "x $5") 2413 ms

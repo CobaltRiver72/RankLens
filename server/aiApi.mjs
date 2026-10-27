@@ -50,7 +50,7 @@ const DAY = 86_400_000;
 /**
  * @param {{ store: any, scheduler: any, marketStore?: any, competitorNames?: (projectId: string) => Map<string, string>, vault: { read(names: string[]): Promise<{ tables: Record<string, any[]> } | null> }, sendJson: Function, env?: NodeJS.ProcessEnv, now?: () => number }} o
  */
-export function createAiApi({ store, scheduler, vault, sendJson, marketStore = null, competitorNames = null, env = process.env, now = Date.now }) {
+export function createAiApi({ store, scheduler, vault, sendJson, marketStore = null, competitorNames = null, paid = null, env = process.env, now = Date.now }) {
   async function load(clientId) {
     if (!clientId) throw bad(400, "client-required", "?client=<project id> is required");
     const snap = await vault.read(["project", "trackedKeyword"]);
@@ -355,6 +355,12 @@ export function createAiApi({ store, scheduler, vault, sendJson, marketStore = n
       if (req.method === "POST" && path === "/api/ai/tick") {
         // The scheduler's normal pass now (read finished answers, queue what is due, post): nothing beyond what the switch and the schedule already allow.
         const { p } = await load(client);
+        // From Claude's MCP: a quote first, then the pass with the token the quote gave (server/paidConfirm.mjs). A person in the app is not gated.
+        if (paid) {
+          const pv = await scheduler.preview(p.id);
+          const held = paid.gate(req, { route: "POST /api/ai/tick", params: { client: p.id }, priceUsd: pv?.cost?.cycleUsd ?? 0, summary: `${pv?.due ?? 0} AI run(s) due` });
+          if (held) return sendJson(res, held.status, held.body), true;
+        }
         return sendJson(res, 200, { ok: true, run: await scheduler.tick({ clientId: p.id }) }), true;
       }
       if (req.method === "POST" && path === "/api/ai/run") {
