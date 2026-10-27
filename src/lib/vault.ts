@@ -66,6 +66,16 @@ import type {
 } from "dexie";
 import { db } from "@/lib/db";
 import { OUTBOX, personEditsFor, personWriteNow, tracksTable } from "@/lib/personLog";
+import {
+  addPending,
+  createSyncInfoStore,
+  newPendingTally,
+  summarizePending,
+  type PayloadStat,
+  type PendingSummary,
+  type SyncInfo,
+  type TableSize,
+} from "@/lib/vaultSyncInfo";
 
 const BASE = "/__vault";
 // Short on purpose — "even a single vendor edit should be saved instantly"
@@ -437,6 +447,38 @@ export function getSyncDetail(): string | null {
   return statusDetail;
 }
 
+// --- what the sidebar's hover shows (pure parts: src/lib/vaultSyncInfo.ts) -------
+
+/** The last save body built, the last save that worked and the last refusal. Recorded as a save is built/answered: reading it costs nothing. */
+const syncInfo = createSyncInfoStore();
+export function getSyncInfo(): SyncInfo {
+  return syncInfo.get();
+}
+export function subscribeSyncInfo(fn: (info: SyncInfo) => void): () => void {
+  return syncInfo.subscribe(fn);
+}
+
+/** Stop counting here: a pending log this long is a bulk import, and the hover says "at least". */
+const PENDING_COUNT_CAP = 200_000;
+/**
+ * The change log's pending entries per table, and when the oldest was made. Called only while the hover is open. It walks the `pending` index
+ * once and keeps nothing but the table name and time of each entry.
+ */
+export async function getPendingSummary(): Promise<PendingSummary> {
+  const tally = newPendingTally();
+  try {
+    await vaultLog()
+      .where("pending")
+      .equals(1)
+      .until(() => tally.total >= PENDING_COUNT_CAP)
+      .each((e) => addPending(tally, e.table, e.seq));
+    tally.capped = tally.total >= PENDING_COUNT_CAP;
+  } catch {
+    /* an unreadable log reads as "nothing pending"; the status itself already says what is wrong */
+  }
+  return summarizePending(tally);
+}
+
 // --- internal state ---------------------------------------------------------
 
 let started = false;
@@ -754,17 +796,22 @@ function describe(e: unknown): string {
  */
 async function buildBody(): Promise<{ body: Blob; gzipped: boolean; counts: Record<string, number> }> {
   const counts: Record<string, number> = {};
+  const sizes: TableSize[] = [];
   let raw = new Blob(["{"]);
   let sep = "";
   const append = (name: string, rows: readonly unknown[]) => {
-    raw = new Blob([raw, `${sep}${JSON.stringify(name)}:`, JSON.stringify(rows)]);
+    const json = JSON.stringify(rows);
+    raw = new Blob([raw, `${sep}${JSON.stringify(name)}:`, json]);
     sep = ",";
     counts[name] = rows.length;
+    sizes.push({ table: name, rows: rows.length, bytes: json.length }); // for the sidebar hover
   };
   for (const t of syncTables()) append(t.name, await t.toArray());
   append(TOMBSTONES, await tombstonesForDump());
   raw = new Blob([raw, "}"]);
   const gz = await gzipBlob(raw);
+  const stat: PayloadStat = { at: Date.now(), tables: sizes, rawBytes: raw.size, sentBytes: (gz ?? raw).size, gzipped: !!gz };
+  syncInfo.built(stat);
   return gz ? { body: gz, gzipped: true, counts } : { body: raw, gzipped: false, counts };
 }
 
@@ -1321,6 +1368,7 @@ async function putOnce(): Promise<number | "stale"> {
   if (allowShrinkOnce) headers["X-Vault-Allow-Shrink"] = "1";
   try {
     const r = await api<SnapResp>(`${BASE}/snapshot`, { method: "PUT", headers, body }, putTimeout(body.size));
+    syncInfo.saved(Date.now());
     return typeof r.mtimeMs === "number" ? r.mtimeMs : lastMtime;
   } catch (e) {
     if (e instanceof VaultHttpError && (e.status === 412 || e.status === 428)) return "stale";
@@ -1411,6 +1459,13 @@ async function doSave(force = false): Promise<boolean> {
  * faster than the server asked. Every branch keeps the changes pending.
  */
 function failed(e: unknown): void {
+  // For the sidebar hover: the refusal in the server's own words, before it is classified below.
+  syncInfo.failed(
+    e instanceof VaultHttpError
+      ? { status: e.status, code: e.code, detail: e.detail }
+      : { name: e instanceof Error ? e.name : null },
+    Date.now(),
+  );
   if (e instanceof VaultHttpError) {
     if (isAuthError(e)) {
       signedOut = true; // the poll keeps probing, and resumes the save once signed in

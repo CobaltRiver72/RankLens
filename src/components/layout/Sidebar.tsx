@@ -46,6 +46,7 @@ import { TRASH_DAYS } from "@/lib/projects";
 import { EnrichmentRulesDialog } from "@/components/EnrichmentRulesDialog";
 import { LocalPlacesDialog } from "@/components/LocalPlacesDialog";
 import { plainClick, urlFor } from "@/lib/navHistory";
+import { SyncHover } from "@/components/layout/SyncHoverCard";
 
 type NavItem = { key: ViewKey; label: string; icon: typeof LayoutDashboard };
 
@@ -282,7 +283,8 @@ function SyncStatus({ status }: { status: SyncStatusValue }) {
   const reviewable = typeof block === "object" && block !== null && (block as { code?: unknown }).code === "shrink-refused";
   const action = "shrink-0 rounded-md px-1.5 py-0.5 font-medium text-foreground hover:bg-accent";
   return (
-    <div className="mt-3 flex items-center gap-1.5 px-1 text-xs text-muted-foreground" title={title}>
+    <SyncHover status={status} explain={title}>
+    <div className="mt-3 flex items-center gap-1.5 rounded-md px-1 text-xs text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" tabIndex={0}>
       <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", dot)} />
       <span className="min-w-0 flex-1 truncate">{label}</span>
       {status === "outdated" && (
@@ -297,6 +299,7 @@ function SyncStatus({ status }: { status: SyncStatusValue }) {
       )}
       {reviewable && <ShrinkDialog open={reviewOpen} onOpenChange={setReviewOpen} />}
     </div>
+    </SyncHover>
   );
 }
 
