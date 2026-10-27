@@ -61,7 +61,7 @@ export function createSpendApi({ ledger, vault, balance, measurer = null, sendJs
       if (p.trashedAt || p.deletedAt) continue;
       try {
         const kws = keywords.filter((k) => k && k.projectId === p.id);
-        const t = trackingMonthlyCost(p, kws.map((k) => ({ query: k.query, status: k.status, location: k.location, device: k.device, schedule: k.schedule })));
+        const t = trackingMonthlyCost(p, kws.map((k) => ({ query: k.query, status: k.status, location: k.location, device: k.device, schedule: k.schedule, depth: k.depth, depthAuto: k.depthAuto })));
         plan[p.id] = { usd: t.usd, lines: t.lines };
       } catch {
         /* a client whose setup cannot be priced has no plan: it is simply not judged against one */

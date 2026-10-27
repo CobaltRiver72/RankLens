@@ -146,7 +146,7 @@ function requestItems(chunk, g, maps) {
  *   maxPerRun?: number,
  * }} o
  */
-export function createRankScheduler({ vault, store, spend, serp, maps = null, finder = null, shots = null, gbp = null, grid = null, area = null, volumes = null, pullCompetitor = null, paidChecks = null, stateFile, now = Date.now, log = console, maxPerRun = 2000 }) {
+export function createRankScheduler({ vault, store, spend, serp, maps = null, finder = null, shots = null, gbp = null, grid = null, area = null, volumes = null, pullCompetitor = null, paidChecks = null, adaptDepths = null, stateFile, now = Date.now, log = console, maxPerRun = 2000 }) {
   let state = { version: 1, runs: [] };
   /**
    * The Google checks of the run going on now, per client: how many are due, posted (paid, written down) and answered (stored), so the
@@ -962,6 +962,11 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
       run.error = String(e?.message || e);
       return run;
     } finally {
+      // Each keyword's depth follows its ranking after the new checks are stored (server/depthAdapter.mjs).
+      if (adaptDepths) {
+        const d = await adaptDepths.run();
+        if (d?.changed) run.depthChanged = d.changed;
+      }
       await syncChanges(run);
       state.lastRunAt = ranAt;
       state.lastRun = run;
@@ -1004,6 +1009,11 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
 
   return {
     run,
+    /** Copy the hand-made checks from the vault into the store now (the app's own checks), instead of at the next hourly pass. */
+    async mirrorNow() {
+      await load();
+      return mirror();
+    },
     resumeLists,
     /** Is a pass running now, and this client's Google checks in it (or in the last 10 minutes): total, posted, answered, failed, done. */
     progress(client) {
@@ -1037,6 +1047,7 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
         store: store.stats(),
         suspectBackfill: state.suspectBackfill ?? null,
         changeLog: state.events ?? null,
+        depth: adaptDepths?.status?.() ?? null,
       };
     },
     /** Every 15 minutes: cheap when nothing is due (two small vault reads). */

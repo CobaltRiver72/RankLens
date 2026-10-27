@@ -26,6 +26,7 @@ import { cn } from "@/lib/utils";
 import { fmtAgo, fmtMoney } from "@/lib/ui/format";
 import { CADENCE_LABEL, DEFAULT_RANK_SCHEDULE, DEVICE_CHOICES, DEVICE_LABEL, OWN_CADENCES, deviceChoiceOf, devicesOf, normalizeSchedule, scheduleText, unschedulable, type DeviceChoice, type OwnCadence, type RankCadence } from "@/lib/rank/schedule";
 import { keywordState } from "@/lib/rank/keywordState";
+import { autoDepthExtra, autoDepthOn } from "@/lib/rank/adaptiveDepth";
 import { useScheduledKeys } from "@/components/KeywordStateChip";
 import { mapsMonthlyCost, normalizeMapsSchedule } from "@/lib/rank/mapsSchedule";
 import { finderMonthlyCost, normalizeFinderSchedule } from "@/lib/rank/finderSchedule";
@@ -59,6 +60,8 @@ interface Draft {
   depth: number;
   /** What the client's keywords are checked on when a keyword has no device of its own: a computer, a phone, or both. */
   device: DeviceChoice;
+  /** "Adjust depth automatically": a keyword's own depth follows its ranking (lib/rank/adaptiveDepth.ts). */
+  autoDepth: boolean;
   maps: boolean;
   mapsCadence: ListCadence;
   finder: boolean;
@@ -79,6 +82,7 @@ function draftOf(p: Project): Draft {
     everyDays: r?.everyDays ?? 3,
     depth: r?.depth ?? DEFAULT_RANK_SCHEDULE.depth ?? 20,
     device: r?.device ?? "desktop",
+    autoDepth: autoDepthOn(r),
     maps: !!p.mapsSchedule?.on,
     mapsCadence: normalizeMapsSchedule(p.mapsSchedule).cadence ?? "same",
     finder: !!p.finderSchedule?.on,
@@ -91,7 +95,7 @@ function draftOf(p: Project): Draft {
 }
 
 /** The draft with the parts that mean nothing left out (an off schedule's depth, a custom gap when not custom), so two drafts compare. */
-const canonGoogle = (d: Draft) => (d.cadence === "off" ? `off|${d.device}` : `${d.cadence}|${d.cadence === "custom" ? d.everyDays : ""}|${d.depth}|${d.device}`);
+const canonGoogle = (d: Draft) => (d.cadence === "off" ? `off|${d.device}|${d.autoDepth}` : `${d.cadence}|${d.cadence === "custom" ? d.everyDays : ""}|${d.depth}|${d.device}|${d.autoDepth}`);
 const canonGrid = (d: Draft) => JSON.stringify(Object.entries(d.grid).sort(([a], [b]) => a.localeCompare(b)));
 const canonShots = (d: Draft) => (d.shots ? `on|${d.shotsMax}` : "off");
 
@@ -101,7 +105,7 @@ function applyDraft(p: Project, d: Draft, saved: Draft, labelOf: (key: string) =
   let invalid: string | null = null;
   if (canonGoogle(d) !== canonGoogle(saved)) {
     try {
-      patch.rankSchedule = normalizeSchedule({ cadence: d.cadence, everyDays: d.everyDays, depth: d.depth, device: d.device });
+      patch.rankSchedule = normalizeSchedule({ cadence: d.cadence, everyDays: d.everyDays, depth: d.depth, device: d.device, autoDepth: d.autoDepth });
     } catch (e) {
       invalid = e instanceof Error ? e.message : String(e);
     }
@@ -215,6 +219,7 @@ export function TrackingSetup({ projectId, onChanged }: { projectId: string; onC
   const after: Setup = { ...project, ...applied.patch };
   const change = trackingCostChange(project, after, keywords, keywordsAfter);
   const lines = trackingMonthlyCost(after, keywordsAfter).lines;
+  const autoExtra = autoDepthExtra(after, keywordsAfter);
   const ready = keywords.filter((k) => !unschedulable(k)).length;
   const missing = keywords.length - ready;
   const googleOn = d.cadence !== "off";
@@ -341,6 +346,21 @@ export function TrackingSetup({ projectId, onChanged }: { projectId: string; onC
           </div>
         </div>
         {googleOn && <DeviceHint projectId={projectId} device={d.device} />}
+        <div className="space-y-1">
+          <CheckRow checked={d.autoDepth} onChange={(v) => set({ autoDepth: v })} label={<span className="font-medium">Adjust depth automatically</span>} />
+          <div className="flex flex-wrap items-center gap-1 pl-6 text-xs text-muted-foreground">
+            {autoExtra.keywords > 0 ? (
+              <>
+                auto depth adds <span className="font-medium text-foreground">{money(autoExtra.usd)}</span> a month ({plural(autoExtra.keywords, "keyword")} read deeper than the client's top {d.depth})
+              </>
+            ) : d.autoDepth ? (
+              "no keyword is read deeper than the client's depth by it now"
+            ) : (
+              "off: every keyword reads its own depth, or the client's"
+            )}
+            <InfoNote id="info-autodepth">After each Google check, a keyword found below the depth it reads (say #67 while it reads the top 20) is read deeper from then on: top 50 or 100, whichever leaves it room. When it climbs back and stays for two scheduled checks it steps back down, never below the client's depth. A keyword that drops out is looked for one step deeper; not found even at 100, it goes back to the client's depth. A depth you set by hand on a keyword is never changed. DataForSEO bills per 10 results, so a deeper keyword costs more every check.</InfoNote>
+          </div>
+        </div>
         <FiledKeywords project={project} setup={after} tracking={keywordsAfter} roster={roster ?? []} scheduled={scheduled} />
         <KeywordTicks
           keywords={keywords}

@@ -25,4 +25,11 @@ assert.equal(s.label, null, "nothing checked: nothing said");
 ok("Maps not checked: only Google is judged; found on both or not checked: no mark");
 assert.deepEqual([deeperDepth(10), deeperDepth(20), deeperDepth(50), deeperDepth(100)], [50, 50, 100, 100]);
 ok("a deeper re-check reads the top 50, then the top 100");
+// Adaptive depth sent it back to the client's depth after the top 100 found nothing: it stays "not in the top 100", no deeper re-check offered.
+{
+  const f = findState({ google: { position: null, depth: 20 }, maps: { position: 2, depth: 100 }, notIn100: true });
+  assert.equal(f.googleDeeper, false);
+  assert.equal(f.label, "Not in Google's top 100");
+  assert.equal(findState({ google: { position: 14, depth: 20 }, notIn100: true }).label, null, "found again: nothing missing");
+}
 console.log("find state checks passed");

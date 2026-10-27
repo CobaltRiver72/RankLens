@@ -306,6 +306,7 @@ Check real Google results (DataForSEO) for a client's keywords — by default it
 | `recheck` | boolean |  | Also re-buy keywords checked in the last 12 hours. |
 | `dryRun` | boolean |  | true: return the plan and estimated cost only. Same as leaving confirm off. |
 | `confirm` | boolean |  | Must be true to actually run: real checks cost money. |
+| `confirmToken` | string |  | The confirmToken from this tool's preview (a quote the server signed for exactly this action and price, good for 15 minutes). Required with confirm: true on a paid action: run the preview first, say the price to the owner, then pass it back after their yes. |
 | `jobId` | string |  | Read a job started earlier (progress, and the results so far). Free; nothing is bought. |
 | `waitSeconds` | integer |  | How long to wait for the answers before replying with the job's progress (default 60). The job goes on either way. |
 
@@ -1182,6 +1183,7 @@ Phase 6 of the onboarding in one tool: a live Google check of a list of FILED ke
 | `rule` | { topN?: integer, devices?: `either` \| `all`, cadence?: `daily` \| `weekly` \| `biweekly` \| `monthly`, mapPackPasses?: boolean } |  |  |
 | `recheck` | boolean |  | Also re-buy keywords checked in the last 12 hours (default: reuse them). |
 | `confirm` | boolean |  | Step 2: really run the checks (they cost money). Step 3 (with apply): really track the passes. |
+| `confirmToken` | string |  | The confirmToken from this tool's preview (a quote the server signed for exactly this action and price, good for 15 minutes). Required with confirm: true on a paid action: run the preview first, say the price to the owner, then pass it back after their yes. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 | `jobId` | string |  | Read a job (the table so far), or with apply: true track its passes. |
 | `apply` | boolean |  | With jobId: track the passes. Without confirm only the cost. |
@@ -1244,6 +1246,7 @@ SPENDS DataForSEO money, so without confirm: true it only previews: how many key
 | `force` | boolean |  | true: every scheduled keyword now, not only the due ones. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 | `confirm` | boolean |  | true: really run it, after the user has seen the preview and said yes. Without it nothing is sent or spent. |
+| `confirmToken` | string |  | The confirmToken from this tool's preview (a quote the server signed for exactly this action and price, good for 15 minutes). Required with confirm: true on a paid action: run the preview first, say the price to the owner, then pass it back after their yes. |
 
 ### `gbp_read_now`
 
@@ -1438,6 +1441,7 @@ SPENDS only what the client's AI tracking switch and schedule already allow (it 
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 | `confirm` | boolean |  | true: run the pass, after the user has seen the preview and said yes. |
+| `confirmToken` | string |  | The confirmToken from this tool's preview (a quote the server signed for exactly this action and price, good for 15 minutes). Required with confirm: true on a paid action: run the preview first, say the price to the owner, then pass it back after their yes. |
 
 ### `update_annotation`
 
@@ -1670,7 +1674,7 @@ The results page from a SERP check (DataForSEO) for a keyword: top organic resul
 
 ### `set_keyword_depth`
 
-Set how deep ONE tracked keyword's scheduled SERP checks read (10–100 in tens), over the client's depth (set_rank_schedule), or null to follow the client again. For a keyword the client is not found for at the client's depth: check it once deeper first (run_serp_check with depth 30/50/100 and recheck: true), and if it shows up at #34, track it at 40 or 50; the other keywords stay as they are. DataForSEO bills per 10 results, so a deeper keyword costs more every check: anything that raises the monthly cost needs confirm: true (without it, only the cost before → after). Less, or null, saves at once. Agree it with the user first.
+Set how deep ONE tracked keyword's scheduled SERP checks read (10–100 in tens), over the client's depth (set_rank_schedule), or null to follow the client again. For a keyword the client is not found for at the client's depth: check it once deeper first (run_serp_check with depth 30/50/100 and recheck: true), and if it shows up at #34, track it at 40 or 50; the other keywords stay as they are. DataForSEO bills per 10 results, so a deeper keyword costs more every check: anything that raises the monthly cost needs confirm: true (without it, only the cost before → after). Less, or null, saves at once. Agree it with the user first. A depth set here is MANUAL: the automatic depth (set_rank_schedule autoDepth) never changes it; null hands the keyword back to the client's depth and the automatic one.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2092,7 +2096,7 @@ Read-only, from the market store (every Google check, by hand or scheduled): for
 
 ### `rank_schedule`
 
-Read-only: a client's schedule (off until switched on), the cost over 30 days, each keyword's effective cadence and why any can't be checked (no location), what is due right now and its cost, and the scheduler's last runs on the server. summary: true replaces the one row per keyword with counts (how many keywords are checked how often, on which devices, how deep) and lists only the keywords that cannot be checked: use it on a big client (120 keywords is 120 rows).
+Read-only: a client's schedule (off until switched on), the cost over 30 days, each keyword's effective cadence, how deep its checks read and whether that depth is the client's, set by hand (manual) or set by the app (auto: depthAuto says from → to, when and why), whether "Adjust depth automatically" is on and what it adds a month, and why any can't be checked (no location), what is due right now and its cost, and the scheduler's last runs on the server. summary: true replaces the one row per keyword with counts (how many keywords are checked how often, on which devices, how deep) and lists only the keywords that cannot be checked: use it on a big client (120 keywords is 120 rows).
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2108,7 +2112,8 @@ Switch a client's scheduled Google checks on or off and set the cadence (daily /
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `cadence` | `off` \| `daily` \| `weekly` \| `biweekly` \| `monthly` \| `custom` \| `inherit` | yes | "inherit" (with keyword only): reset the keyword to the client's own cadence. |
 | `everyDays` | integer |  | For "custom". |
-| `depth` | integer |  | Results read per check (client schedule only). Default 20. |
+| `depth` | integer |  | Results read per check (client schedule only). Default 20. This is the client's depth: with autoDepth on, a keyword found deeper is read deeper by itself (see set_keyword_depth). |
+| `autoDepth` | boolean |  | "Adjust depth automatically" (client schedule only, on unless switched off): after each Google check a keyword found below its depth is read deeper (top 50 or 100), and steps back down when it climbs back for two scheduled checks, never below the client's depth. A depth set by hand is never changed. The extra checks cost more: rank_schedule says what it adds. Omit to keep the saved choice. |
 | `device` | `desktop` \| `mobile` \| `both` |  | For keywords with no device of their own (client schedule only): a computer, a phone, or "both" (a check on each: twice the checks and twice the cost, Maps and More businesses checks follow). |
 | `keyword` | string |  | Set this keyword's own cadence instead of the client's. |
 | `confirm` | boolean |  | Must be true to save a schedule that spends. |

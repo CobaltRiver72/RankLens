@@ -10,7 +10,7 @@ import fs from "node:fs/promises";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 import { scanVault } from "./vaultScan.mjs";
 
-/** @returns {Promise<{ mtimeMs: number, hashes: Record<string, string> } | null>} null when the file is missing or unreadable */
+/** @returns {Promise<{ mtimeMs: number, hashes: Record<string, string>, sizes: Record<string, { rows: number, bytes: number }> } | null>} null when the file is missing or unreadable. `sizes` is each table's rows and JSON bytes, from the same scan (the sidebar's sync hover reads them). */
 export function hashesOffThread(file, { timeoutMs = 60_000 } = {}) {
   return new Promise((resolve) => {
     let w;
@@ -40,9 +40,9 @@ async function inProcess(file) {
   try {
     const st = await fh.stat();
     // Streamed from the open handle: the file is never held (it was ~500 MB, and the worker held all of it to hash it).
-    if (st.size === 0) return { mtimeMs: st.mtimeMs, hashes: {} };
-    const { hashes } = await scanVault("", { source: fh.createReadStream({ autoClose: false }), hash: true });
-    return { mtimeMs: st.mtimeMs, hashes };
+    if (st.size === 0) return { mtimeMs: st.mtimeMs, hashes: {}, sizes: {} };
+    const { hashes, tables } = await scanVault("", { source: fh.createReadStream({ autoClose: false }), hash: true });
+    return { mtimeMs: st.mtimeMs, hashes, sizes: Object.fromEntries(Object.entries(tables).map(([name, t]) => [name, { rows: t.rows, bytes: t.bytes }])) };
   } finally {
     await fh.close().catch(() => {});
   }

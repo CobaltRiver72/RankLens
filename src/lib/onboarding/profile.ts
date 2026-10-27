@@ -308,7 +308,7 @@ export function planProfile(o: {
   const next: CostableProject = { ...p };
 
   // 1. Google checks.
-  const rank = normalizeSchedule({ cadence: profile.rank.cadence, depth: profile.rank.depth, device: profile.rank.device });
+  const rank = normalizeSchedule({ cadence: profile.rank.cadence, depth: profile.rank.depth, device: profile.rank.device, autoDepth: p.rankSchedule?.autoDepth });
   next.rankSchedule = rank;
   if (!same(p.rankSchedule ?? null, rank)) patch.rankSchedule = rank;
 

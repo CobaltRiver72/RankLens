@@ -22,6 +22,7 @@ import {
   CompanionHttpError,
 } from "@/lib/backlinks/companionClient";
 import type { SerpCheck, SerpCheckedFrom, SerpResultItem, SerpDevice, SerpLocationScope } from "@/lib/serp/types";
+import { adaptDepths } from "@/lib/market/client";
 import { DEFAULT_SERP_DEPTH, LEGACY_SERP_DEPTH, compactSerpItems, normalizeSerpDepth, serpCheckCost } from "@/lib/serp/depth";
 import { projectDomain } from "@/lib/projectDomain";
 
@@ -501,7 +502,10 @@ export async function runSerpChecks(input: RunSerpChecksInput, onProgress?: Prog
   const collected = collectSerpJob(job);
   const unwatch = onProgress ? watchSerpJob(jobId, onProgress) : () => {};
   try {
-    return await collected;
+    const outcome = await collected;
+    // The rows reach the server through the vault a few seconds later: then each keyword's depth follows what the check found (lib/rank/adaptiveDepth.ts).
+    if (outcome.checked > 0) setTimeout(() => void adaptDepths(), 20_000);
+    return outcome;
   } finally {
     unwatch();
   }

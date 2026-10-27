@@ -63,7 +63,7 @@ const tooLate = (e) => /timed out/i.test(String(e ?? ""));
  *   actor?: string,
  * }} o
  */
-export function createSerpJobs({ vault, store, spend, serp, stateFile, now = Date.now, log = console, actor = "claude" }) {
+export function createSerpJobs({ vault, store, spend, serp, stateFile, now = Date.now, log = console, actor = "claude", adaptDepths = null }) {
   /** @type {{ version: 1, jobs: any[] }} */
   let state = { version: 1, jobs: [] };
   let loaded = false;
@@ -282,6 +282,8 @@ export function createSerpJobs({ vault, store, spend, serp, stateFile, now = Dat
     job.status = open.length ? "waiting" : "done";
     if (!open.length) job.finishedAt = now();
     save();
+    // The answers are stored: each keyword's depth follows its ranking (server/depthAdapter.mjs). Never holds the job up.
+    void adaptDepths?.run().catch?.(() => {});
   }
 
   /**

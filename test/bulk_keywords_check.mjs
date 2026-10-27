@@ -39,7 +39,7 @@ const oneOff = { id: "manual-1", projectId: P.id, keyword: "tint alpharetta", lo
   assert.equal(keywordState({ status: "retired", stoppedAt: 5 }), "retired");
   assert.equal(keywordState({ status: "retired" }, true), "retired", "a scheduled check stored: it was tracked once");
 
-  assert.deepEqual(rosterPatch({ cadence: "biweekly", device: "both", depth: 50 }), { schedule: { cadence: "biweekly" }, device: "both", depth: 50 });
+  assert.deepEqual(rosterPatch({ cadence: "biweekly", device: "both", depth: 50 }), { schedule: { cadence: "biweekly" }, device: "both", depth: 50, depthAuto: undefined }, "a depth set by hand also clears the note of an automatic one (it is then manual)");
   assert.deepEqual(rosterPatch({ cadence: "custom", everyDays: 3 }).schedule, { cadence: "custom", everyDays: 3 });
   assert.throws(() => rosterPatch({ cadence: "custom" }), /everyDays/);
   assert.throws(() => rosterPatch({ everyDays: 3 }), /everyDays goes with/);

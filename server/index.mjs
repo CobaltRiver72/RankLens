@@ -294,6 +294,7 @@ let spendLedger = null;
 let apiUseLog = null;
 // For the top bar's activity circle (server/activityApi.mjs): the rank scheduler and the change Log, once they are up.
 let rankSchedulerRef = null;
+let depthAdapter = null;
 let changeLogRef = null;
 let activityApi = null;
 let spendApi = null;
@@ -1682,12 +1683,18 @@ async function startMarket() {
         }
       })();
     }
+    // Each keyword's depth follows its ranking after checks are stored (src/lib/rank/adaptiveDepth.ts): one pass over the store, shared by the scheduler, Claude's jobs and the app's checks.
+    await optionalStart("adaptive depth", async () => {
+      const MD = await import("./placementMonitor.mjs");
+      depthAdapter = (await import("./depthAdapter.mjs")).createDepthAdapter({ vault: MD.createInProcessVault(vault.handle, "depth-auto"), store: opened.store, stateFile: path.join(STATE_DIR, "market", "depth-auto.json") });
+    });
     if (/^(0|false|off|no)$/i.test((process.env.RANKLENS_RANK_SCHEDULER ?? "").trim())) {
       console.log(`[ranklens] market     store on; rank schedule off (RANKLENS_RANK_SCHEDULER=${process.env.RANKLENS_RANK_SCHEDULER})`);
     } else {
       const R = await import("./rankScheduler.mjs");
       const M = await import("./placementMonitor.mjs");
       scheduler = R.createRankScheduler({
+        adaptDepths: depthAdapter,
         vault: M.createInProcessVault(vault.handle, R.SCHEDULE_ACTOR),
         store: opened.store,
         spend: companion.spend,
@@ -1716,11 +1723,11 @@ async function startMarket() {
       const R2 = await import("./rankScheduler.mjs");
       const M2 = await import("./placementMonitor.mjs");
       const SJ = await import("./serpJobs.mjs");
-      serpJobs = SJ.createSerpJobs({ vault: M2.createInProcessVault(vault.handle, "serp-jobs"), store: opened.store, spend: companion.spend, serp: R2.dataforseoSerp(), stateFile: path.join(STATE_DIR, "market", "serp-jobs.json") });
+      serpJobs = SJ.createSerpJobs({ adaptDepths: depthAdapter, vault: M2.createInProcessVault(vault.handle, "serp-jobs"), store: opened.store, spend: companion.spend, serp: R2.dataforseoSerp(), stateFile: path.join(STATE_DIR, "market", "serp-jobs.json") });
       void serpJobs.resume().then((r) => r.resumed && console.log(`[ranklens] serp jobs  picked up ${r.resumed} job(s) after the restart`)).catch((e) => console.warn("[ranklens] serp jobs  resume failed:", e?.message || e));
       serpJobs.startSweep();
     });
-    marketApi = createMarketApi({ store: opened.store, scheduler, sendJson: json, paid, serpJobs, overview: getMarketOverview, spend: companion.spend, gbp: gbpTracker, grid: gridScanner, area: areaTracker, volumes: volumeTracker, shots: shotTracker, readTables: async (names) => (await M0.createInProcessVault(vault.handle, "market-api").read(names))?.tables ?? {}, readProject: async (id) => (((await M0.createInProcessVault(vault.handle, "market-api").read(["project"]))?.tables.project) || []).find((p) => p.id === id && !p.trashedAt) ?? null, mapsLive: (await import("./rankScheduler.mjs")).dataforseoMapsLive() });
+    marketApi = createMarketApi({ store: opened.store, scheduler, adaptDepths: depthAdapter, sendJson: json, paid, serpJobs, overview: getMarketOverview, spend: companion.spend, gbp: gbpTracker, grid: gridScanner, area: areaTracker, volumes: volumeTracker, shots: shotTracker, readTables: async (names) => (await M0.createInProcessVault(vault.handle, "market-api").read(names))?.tables ?? {}, readProject: async (id) => (((await M0.createInProcessVault(vault.handle, "market-api").read(["project"]))?.tables.project) || []).find((p) => p.id === id && !p.trashedAt) ?? null, mapsLive: (await import("./rankScheduler.mjs")).dataforseoMapsLive() });
     marketState = "on";
   } catch (e) {
     marketState = "unavailable";

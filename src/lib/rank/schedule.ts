@@ -34,6 +34,8 @@ export interface RankSchedule {
   depth?: number;
   /** Used when a keyword has no device of its own. "both" = a computer check AND a phone check (twice the checks). */
   device?: DeviceChoice;
+  /** "Adjust depth automatically" (lib/rank/adaptiveDepth.ts): a keyword's own depth follows its ranking. On unless false. */
+  autoDepth?: boolean;
 }
 
 /** One device a check runs on (DataForSEO's `device`). */
@@ -208,5 +210,6 @@ export function normalizeSchedule(s: Partial<RankSchedule> | null | undefined): 
   }
   const dev = s?.device;
   if (isDeviceChoice(dev)) out.device = dev;
+  if (s?.autoDepth === false) out.autoDepth = false;
   return out;
 }

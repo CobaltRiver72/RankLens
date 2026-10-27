@@ -121,7 +121,7 @@ async function readBody(req) {
   }
 }
 
-export function createMarketApi({ store, scheduler, sendJson, spend = null, paid = null, now = Date.now, mapsLive = null, geocoder = createGeocoder(), gbp = null, grid = null, area = null, volumes = null, shots = null, readTables = null, readProject = null, overview = null, pullDeps = {}, competitorSpam = null, serpJobs = null }) {
+export function createMarketApi({ store, scheduler, sendJson, spend = null, paid = null, now = Date.now, mapsLive = null, geocoder = createGeocoder(), gbp = null, grid = null, area = null, volumes = null, shots = null, readTables = null, readProject = null, overview = null, pullDeps = {}, competitorSpam = null, serpJobs = null, adaptDepths = null }) {
   const days = (url, dflt) => {
     const n = Number(url.searchParams.get("days"));
     return Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), 3650) : dflt;
@@ -559,6 +559,13 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
         }
         void scheduler.run({ projectId: client, force: url.searchParams.get("force") === "1" }).catch(() => {});
         return sendJson(res, 202, { ok: true, started: true, progress: scheduler.progress(client) }), true;
+      }
+      // After the app's own Google checks (SERP Explorer, Check again): copy them into the store and let each keyword's depth follow its ranking.
+      if (req.method === "POST" && p === "/api/market/adapt-depth") {
+        if (!adaptDepths) return sendJson(res, 200, { ok: true, off: true }), true;
+        await scheduler?.mirrorNow?.().catch(() => {});
+        const r = await adaptDepths.run();
+        return sendJson(res, 200, { ok: true, changed: r?.changed ?? 0 }), true;
       }
       // Google check jobs for Claude's tools (server/serpJobs.mjs): run_serp_check and qualify_keywords. A job runs here in the background, survives a restart,
       // and every answer is stored once. The caller follows GET /api/market/serp-jobs?job=.

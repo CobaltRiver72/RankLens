@@ -1,21 +1,33 @@
 // ---------------------------------------------------------------------------
-// The hover on the sidebar's sync indicator: what is waiting to upload, the last save that worked, the last refusal and what to do about it.
-// Its numbers come from src/lib/vault.ts (recorded as each save is built and answered; the pending count is read from the change log only
-// while this card is open) and its wording from src/lib/vaultSyncInfo.ts, which has the tests.
+// The hover on the sidebar's sync indicator: one line on top ("Everything saved · 2 min ago", "3 tables waiting · 1,204 rows", "Save refused: …"),
+// then each data type (what the server holds, what waits, what is uploading, when it was last saved), the backlinks store, the size of a save,
+// the last good save and the last refusal with what to do about it.
+// Its numbers come from src/lib/vault.ts (recorded as each save is built and answered) and, ONLY while this card is open and once for each
+// save that finishes (never on a timer): the change log's pending count, the server's per-table sizes (/__vault/meta?tables=1) and the
+// backlink store's state (/api/backlinks/state). Its wording is src/lib/vaultSyncInfo.ts, which has the tests.
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
 import * as Tooltip from "@radix-ui/react-tooltip";
-import { getPendingSummary, getSyncInfo, subscribeSyncInfo, type SyncStatus } from "@/lib/vault";
+import { getPendingSummary, getServerTables, getSyncInfo, subscribeSyncInfo, type SyncStatus } from "@/lib/vault";
+import { getBacklinkSync } from "@/lib/backlinks/syncState";
 import {
-  activityOf,
+  MAX_TABLES_SHOWN,
+  backlinkLines,
   biggestTables,
+  buildTableRows,
   formatBytes,
   formatRows,
+  limitList,
   refusalAdvice,
+  syncHeadline,
   tableLabel,
+  tableStatusWords,
+  type BacklinkSync,
   type PendingSummary,
+  type ServerTable,
   type SyncInfo,
+  type Tone,
 } from "@/lib/vaultSyncInfo";
 import { fmtAgo, fmtDateTime } from "@/lib/ui/format";
 import { useOwnerZone } from "@/lib/ui/useOwnerZone";
@@ -51,6 +63,27 @@ function TableLines({ rows }: { rows: { name: string; left: string; right?: stri
   );
 }
 
+const TONE: Record<Tone, string> = { good: "text-good", warning: "text-warning", bad: "text-bad", info: "text-info" };
+
+/** One data type: its name with what the server holds, then what waits, what uploads and when it was last saved. */
+function TableRows({ rows, now }: { rows: ReturnType<typeof buildTableRows>; now: number }) {
+  const { shown, more } = limitList(rows, MAX_TABLES_SHOWN);
+  return (
+    <ul className="space-y-1.5">
+      {shown.map((r) => (
+        <li key={r.table} className="tabular-nums">
+          <div className="flex items-baseline justify-between gap-3">
+            <span className="min-w-0 truncate font-mono text-[11px]">{tableLabel(r.table)}</span>
+            <span className="shrink-0 text-muted-foreground">{r.server ? `${formatRows(r.server.rows)} · ${formatBytes(r.server.bytes)}` : "not on the server"}</span>
+          </div>
+          <div className={cn("text-[11px]", r.waiting + r.uploading > 0 ? "text-foreground" : "text-muted-foreground")}>{tableStatusWords(r, now)}</div>
+        </li>
+      ))}
+      {more > 0 && <li className="text-muted-foreground">+{more} more data types</li>}
+    </ul>
+  );
+}
+
 function When({ at, now }: { at: number; now: number }) {
   return (
     <>
@@ -63,6 +96,8 @@ function CardBody({ status, explain }: { status: SyncStatus; explain: string }) 
   useOwnerZone(); // re-draw the times when the owner's zone changes
   const info = useSyncInfo();
   const [pending, setPending] = React.useState<PendingSummary | null>(null);
+  const [serverTables, setServerTables] = React.useState<Record<string, ServerTable> | null | undefined>(undefined);
+  const [backlinks, setBacklinks] = React.useState<BacklinkSync | null>(null);
   const [now, setNow] = React.useState(() => Date.now());
   React.useEffect(() => {
     const t = window.setInterval(() => setNow(Date.now()), 15_000);
@@ -76,9 +111,20 @@ function CardBody({ status, explain }: { status: SyncStatus; explain: string }) 
       live = false;
     };
   }, [status, info.lastSave?.at]);
+  // What the server holds, and the backlink store: read when the card opens and after each finished save, never on a timer.
+  React.useEffect(() => {
+    let live = true;
+    void getServerTables().then((t) => live && setServerTables(t));
+    void getBacklinkSync().then((b) => live && setBacklinks(b));
+    return () => {
+      live = false;
+    };
+  }, [info.lastSave?.at]);
 
   const refusal = info.lastRefusal;
-  const activity = activityOf(status, pending ? pending.total : null, refusal);
+  const headline = syncHeadline({ status, pending, lastSaveAt: info.lastSave?.at ?? null, refusal, now });
+  const tableRows = buildTableRows({ server: serverTables ?? null, pending, tableSaved: info.tableSaved });
+  const bl = backlinkLines(backlinks);
   const advice = refusal ? refusalAdvice(refusal) : null;
   const resolved = !!refusal && refusal.resolvedAt != null;
   const big = biggestTables(info.lastPayload);
@@ -88,8 +134,30 @@ function CardBody({ status, explain }: { status: SyncStatus; explain: string }) 
   return (
     <div className="max-h-[min(34rem,calc(100vh-2rem))] w-[22rem] max-w-[calc(100vw-1rem)] overflow-y-auto text-xs leading-snug">
       <Section title="Now">
-        <p className="font-medium text-foreground">{activity.text}</p>
+        <p className={cn("text-sm font-semibold", TONE[headline.tone])}>{headline.text}</p>
         <p className="mt-1 whitespace-pre-line text-muted-foreground">{explain}</p>
+      </Section>
+
+      <Section title="Each data type">
+        {serverTables === undefined && pending === null ? (
+          <p className="text-muted-foreground">Counting…</p>
+        ) : tableRows.length === 0 ? (
+          <p className="text-muted-foreground">{serverTables === null ? "The server did not say what it holds." : "Nothing stored yet."}</p>
+        ) : (
+          <>
+            <TableRows rows={tableRows} now={now} />
+            {serverTables === null && <p className="mt-1 text-muted-foreground">The server did not say what it holds, so only what waits here is shown.</p>}
+          </>
+        )}
+      </Section>
+
+      <Section title="Backlinks store">
+        {bl.lines.map((l, i) => (
+          <p key={l} className={cn(i === 0 ? "font-medium text-foreground" : "text-muted-foreground", i > 0 && bl.tone === "warning" && "text-foreground")}>
+            {l}
+          </p>
+        ))}
+        <p className="mt-0.5 text-muted-foreground">Their rows live in the server's own store, not in the backup below.</p>
       </Section>
 
       <Section title="Waiting to upload">
@@ -109,10 +177,6 @@ function CardBody({ status, explain }: { status: SyncStatus; explain: string }) 
               )}
               .
             </p>
-            <div className="mt-1">
-              <TableLines rows={pending.tables.map((t) => ({ name: tableLabel(t.table), left: formatRows(t.rows) }))} />
-              {pending.more > 0 && <p className="mt-0.5 text-muted-foreground">+{pending.more} more ({formatRows(pending.moreRows)})</p>}
-            </div>
           </>
         )}
         {payload ? (

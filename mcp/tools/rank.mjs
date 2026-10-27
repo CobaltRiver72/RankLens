@@ -29,6 +29,7 @@ import { organicCoordinate, resolveCheckPoint, checkedFromLabel } from "../../sr
 import { KEYWORD_CADENCES, addedRow, rosterPatch, withStatus } from "../../src/lib/rank/rosterRow.ts";
 import { keywordState, SCHEDULED_CHECK_PREFIX } from "../../src/lib/rank/keywordState.ts";
 import { rosterSummary } from "../../src/lib/rank/rosterSummary.ts";
+import { isManualDepth } from "../../src/lib/rank/adaptiveDepth.ts";
 
 import { lsaOf } from "../../src/lib/serp/lsa.ts";
 import { devicesOf, effectiveSchedule, keywordDevices, monthlyCost } from "../../src/lib/rank/schedule.ts";
@@ -144,6 +145,9 @@ export const showTracked = (k, hasSerp, hadScheduled = false) => ({
   ...(k.device ? { devices: devicesOf(k.device) } : {}),
   /** Results its tracked checks read when not the client's (set_keyword_depth); null = the client's. */
   checkDepth: k.depth ?? null,
+  // Whether that depth was set by a person ("manual") or by the app after a check ("auto"; depthAuto says from → to, when and why), or is the client's.
+  depthSetBy: k.depth == null ? "client" : isManualDepth(k) ? "manual" : "auto",
+  ...(k.depthAuto ? { depthAuto: { from: k.depthAuto.from, to: k.depthAuto.to, at: iso(k.depthAuto.at), reason: k.depthAuto.reason } } : {}),
   priority: k.priority ?? null,
   tags: k.tags ?? [],
   sources: ["gsc", ...(hasSerp ? ["dataforseo"] : [])],
@@ -643,7 +647,7 @@ export function registerRankTools(server) {
     {
       title: "How many Google results one keyword's tracked checks read",
       description:
-        "Set how deep ONE tracked keyword's scheduled SERP checks read (10–100 in tens), over the client's depth (set_rank_schedule), or null to follow the client again. For a keyword the client is not found for at the client's depth: check it once deeper first (run_serp_check with depth 30/50/100 and recheck: true), and if it shows up at #34, track it at 40 or 50; the other keywords stay as they are. DataForSEO bills per 10 results, so a deeper keyword costs more every check: anything that raises the monthly cost needs confirm: true (without it, only the cost before → after). Less, or null, saves at once. Agree it with the user first.",
+        "Set how deep ONE tracked keyword's scheduled SERP checks read (10–100 in tens), over the client's depth (set_rank_schedule), or null to follow the client again. For a keyword the client is not found for at the client's depth: check it once deeper first (run_serp_check with depth 30/50/100 and recheck: true), and if it shows up at #34, track it at 40 or 50; the other keywords stay as they are. DataForSEO bills per 10 results, so a deeper keyword costs more every check: anything that raises the monthly cost needs confirm: true (without it, only the cost before → after). Less, or null, saves at once. Agree it with the user first. A depth set here is MANUAL: the automatic depth (set_rank_schedule autoDepth) never changes it; null hands the keyword back to the client's depth and the automatic one.",
       inputSchema: {
         project: PROJECT,
         keyword: z.string(),
@@ -667,7 +671,7 @@ export function registerRankTools(server) {
       if (dryRun || (after > before + 1e-9 && !confirm)) {
         return json({ project: projectRef(p), dryRun: true, wrote: false, summary: `${what}${after > before + 1e-9 ? " This spends more: pass confirm: true to save it." : ""}`, costOver30Days: { before, after } });
       }
-      const { out, row } = await patchTracked(project, keyword, { depth: next }, false);
+      const { out, row } = await patchTracked(project, keyword, { depth: next, depthAuto: undefined }, false);
       return json({ project: projectRef(p), ...writeReport(what, out), keyword: showTracked(row, false), costOver30Days: { before, after } });
     }),
   );

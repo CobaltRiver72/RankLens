@@ -30,6 +30,7 @@ import type { KeywordMapCompetitor } from "./mapCompetitors.ts";
 import type { DeviceChoice, KeywordSchedule } from "./schedule.ts";
 import type { CheckFrom } from "../serp/point.ts";
 import type { Provenance } from "../provenance.ts";
+import type { DepthAuto } from "./adaptiveDepth.ts";
 
 /** One keyword's Search Console metrics for one single day. */
 export interface RankFact {
@@ -104,6 +105,11 @@ export interface TrackedKeyword extends Provenance {
    * when the client reads the top 20 is tracked at 40 or 50, the others stay at 20. Absent = the client's.
    */
   depth?: number;
+  /**
+   * The last automatic change of the depth above (lib/rank/adaptiveDepth.ts): { from, to, at, reason }. A `depth` it matches was put there
+   * by the app; any other `depth` was set by hand and is never changed automatically. A person setting a depth removes this note.
+   */
+  depthAuto?: DepthAuto;
   /**
    * When tracking was stopped (the app's untrack, the MCP's untrack_keywords). A "retired" row without it was never tracked: it is
    * FILED (lib/rank/keywordState.ts). History and checks stay either way.

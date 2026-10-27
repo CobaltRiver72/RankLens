@@ -868,6 +868,20 @@ function createMarketStore(db, file) {
     return prep("UPDATE serp_check SET note = ? WHERE id = ? AND note IS NULL").run(String(note).slice(0, 500), String(id)).changes > 0;
   }
 
+  /**
+   * Good organic checks stored after a row position (the cursor the depth adapter keeps, src/lib/rank/adaptiveDepth.ts), oldest stored first,
+   * with their results. A row's position only grows as checks are added, so a check mirrored in late (made earlier, stored now) is still after it.
+   */
+  function organicChecksAfter(cursor, { since = 0, limit = 5000 } = {}) {
+    return prep("SELECT rowid AS rid, * FROM serp_check WHERE rowid > ? AND checked_at >= ? AND kind = 'organic' AND error IS NULL AND suspect IS NULL ORDER BY rowid LIMIT ?")
+      .all(Number(cursor) || 0, Number(since) || 0, limit)
+      .map((r) => ({ ...rowOut(r, 100), rid: r.rid, project: r.project }));
+  }
+  /** The position of the newest stored check (the depth adapter's first cursor), 0 when there is none. */
+  function lastCheckCursor() {
+    return Number(prep("SELECT MAX(rowid) AS m FROM serp_check").get()?.m) || 0;
+  }
+
   /** Every good scheduled check of a client from a time on, oldest first, with results — for the one-time re-read of history. */
   function scheduledChecks(project, { from = 0, kind = "organic" } = {}) {
     return prep("SELECT * FROM serp_check WHERE project = ? AND kind = ? AND source = 'schedule' AND error IS NULL AND checked_at >= ? ORDER BY checked_at").all(String(project), kind, from).map((r) => ({ ...r, items: itemsOf(r.id, 500) }));
@@ -1551,5 +1565,5 @@ function createMarketStore(db, file) {
     return r?.at ?? null;
   }
 
-  return { file, db, addCheck, has, latest, newestCheck, history, positions, lastChecked, failedChecks, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, createScan, importGridScan, importedMeta, addGridPoints, addScanCost, setWidening, scanKeywords, addGridTasks, gridTasksOf, finishGridTask, runningScans, scanProgress, addListTask, pendingListTasks, finishListTask, taskKnown, finishScan, markGridBaselines, scansOf, scanById, scanPoints, lastScans, failStaleScans, recentScans, addVolumeTask, pendingVolumeTasks, volumeTasks, finishVolumeTask, putVolumes, volumesOf, checkRow, addShot, shotOf, shotsOf, shotKeywords, lastShotSetAt, putArea, areaShops, areaPulls, firstAreaPull, suspectsBefore, markSuspect, noteCheck, removeStrayChecks, goodChecksSince, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, mergedFor, competitorSummaries, competitorImports, competitorDomains, competitorLinks, addInternal, internalOf, close: () => db.close() };
+  return { file, db, addCheck, has, latest, newestCheck, history, positions, lastChecked, failedChecks, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, createScan, importGridScan, importedMeta, addGridPoints, addScanCost, setWidening, scanKeywords, addGridTasks, gridTasksOf, finishGridTask, runningScans, scanProgress, addListTask, pendingListTasks, finishListTask, taskKnown, finishScan, markGridBaselines, scansOf, scanById, scanPoints, lastScans, failStaleScans, recentScans, addVolumeTask, pendingVolumeTasks, volumeTasks, finishVolumeTask, putVolumes, volumesOf, checkRow, addShot, shotOf, shotsOf, shotKeywords, lastShotSetAt, putArea, areaShops, areaPulls, firstAreaPull, suspectsBefore, markSuspect, noteCheck, removeStrayChecks, goodChecksSince, organicChecksAfter, lastCheckCursor, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, mergedFor, competitorSummaries, competitorImports, competitorDomains, competitorLinks, addInternal, internalOf, close: () => db.close() };
 }

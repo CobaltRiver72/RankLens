@@ -10,7 +10,7 @@ import type { FieldDiff } from "./types.ts";
 type Row = Record<string, unknown>;
 
 /** Fields that change on every write and say nothing. */
-const NOISE = new Set(["updatedAt", "updatedBy", "createdAt", "createdBy", "id", "projectId", "dedupeKey", "trackingReadySince"]);
+const NOISE = new Set(["depthAuto", "updatedAt", "updatedBy", "createdAt", "createdBy", "id", "projectId", "dedupeKey", "trackingReadySince"]);
 
 const LABELS: Record<string, string> = {
   name: "Name",
@@ -61,6 +61,7 @@ const LABELS: Record<string, string> = {
   status: "Status",
   location: "Place",
   device: "Device",
+  depth: "Google results read",
   competitors: "Competitors",
 };
 

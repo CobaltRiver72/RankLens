@@ -319,6 +319,9 @@ export function entriesFromActivity(rows: readonly ActivityRow[], o: { projectId
     if (r.table === "workItem") kind = kindOfWork(row?.kind as string | undefined);
     let title = `${verb} ${noun(r.table)}: ${name}`;
     if (r.table === "workItem" && changes.some((c) => c.field === "status" && c.to === "done")) title = `Marked work done: ${name}`;
+    // An automatic depth change (server/depthAdapter.mjs): the keyword, the depth before → after, and why.
+    const auto = r.table === "trackedKeyword" && r.status === "updated" ? (r.after?.depthAuto as { from?: number; to?: number; reason?: string; at?: number } | undefined) : undefined;
+    if (auto && typeof auto.from === "number" && typeof auto.to === "number" && JSON.stringify(auto) !== JSON.stringify((r.before as Row | null)?.depthAuto)) title = `Depth for ${name}: top ${auto.from} → top ${auto.to} (auto, ${auto.reason ?? "ranking changed"})`;
     if (r.table === "linkPlanItem" && changes.some((c) => c.field === "status" && /live|verified/.test(c.to))) title = `Link live: ${name}`;
     const e: Internal = { id: base, at: r.at, kind, ...hand, title, ...(changes.length ? { changes } : {}), ...(subject ? { subject } : {}), ref, source: "activity" };
     // Many like things at once (an import of tracked keywords) read as one entry.

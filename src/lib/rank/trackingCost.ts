@@ -13,6 +13,7 @@ import { monthlyCost, type DeviceChoice, type KeywordSchedule, type RankSchedule
 import { mapsMonthlyCost, type MapsSchedule } from "./mapsSchedule.ts";
 import { finderMonthlyCost, type FinderSchedule } from "./finderSchedule.ts";
 import { gridMonthlyCost, gridSchedule, type MapGridSetting } from "../grid/schedule.ts";
+import type { DepthAuto } from "./adaptiveDepth.ts";
 import { monthlyVolumesCost } from "../volumes/volumes.ts";
 import { monthlyShotsCost, type ReportShots } from "../shots/shots.ts";
 
@@ -33,6 +34,8 @@ export interface TrackingKeyword {
   schedule?: KeywordSchedule | null;
   /** The keyword's own depth over the client's (monthlyCost reads it). */
   depth?: number | null;
+  /** The note of the keyword's last automatic depth change: it says whether `depth` was set by the app or by hand (lib/rank/adaptiveDepth.ts). */
+  depthAuto?: DepthAuto | null;
 }
 
 export type TrackingLine = "google" | "maps" | "finder" | "grid" | "volumes" | "shots";

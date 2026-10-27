@@ -9,10 +9,21 @@
 // Run: TSX_TSCONFIG_PATH=./tsconfig.app.json node_modules/.bin/tsx test/sync_hover_check.ts
 import "fake-indexeddb/auto";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+// @ts-expect-error plain .mjs
+import { hashesOffThread } from "../server/vaultHashes.mjs";
 import {
   MAX_TABLES_SHOWN,
   activityOf,
   addPending,
+  agoWords,
+  backlinkLines,
+  buildTableRows,
+  summarizeBacklinks,
+  syncHeadline,
+  tableStatusWords,
   biggestTables,
   classifyFailure,
   createSyncInfoStore,
@@ -238,7 +249,7 @@ await test("store: a built save is the payload; saved() turns it into the last s
   const s = createSyncInfoStore();
   const seen: unknown[] = [];
   s.subscribe((i) => seen.push(i));
-  assert.deepEqual(s.get(), { lastPayload: null, lastSave: null, lastRefusal: null });
+  assert.deepEqual(s.get(), { lastPayload: null, lastSave: null, lastRefusal: null, uploading: null, tableSaved: {} });
   s.built(payload(3));
   assert.equal(s.get().lastPayload?.sentBytes, 12_000_000);
   assert.equal(s.get().lastSave, null, "building is not saving");
@@ -357,6 +368,157 @@ await test("vault.ts records table sizes, the pending tables, a refusal and its 
   assert.equal(vault.getSyncInfo().lastRefusal?.status, null);
   assert.equal(vault.getSyncInfo().lastRefusal?.resolvedAt, null);
   assert.ok(puts >= 3);
+});
+
+
+// ---- the detailed card (2026-10-27): one line on top, each data type, the backlinks store --------------------------------------------------------
+const NOW = Date.parse("2026-10-27T12:00:00Z");
+const pend = (rows: Record<string, number>, uploading: Record<string, number> = {}, capped = false) => {
+  const t = newPendingTally();
+  for (const [table, n] of Object.entries(rows)) for (let i = 0; i < n; i++) addPending(t, table, NOW - 1000 + i, (uploading[table] ?? 0) > i ? NOW : null);
+  t.capped = capped;
+  return summarizePending(t);
+};
+const head = (o: Partial<Parameters<typeof syncHeadline>[0]> = {}) => syncHeadline({ status: "synced", pending: pend({}), lastSaveAt: NOW - 2 * 60_000, refusal: null, now: NOW, ...o });
+
+await test("the top line: everything saved, with how long ago", () => {
+  assert.deepEqual(head(), { tone: "good", text: "Everything saved · 2 min ago" });
+  assert.equal(head({ lastSaveAt: NOW - 20_000 }).text, "Everything saved · just now");
+  assert.equal(head({ lastSaveAt: NOW - 3 * 3_600_000 }).text, "Everything saved · 3 h ago");
+  assert.equal(head({ lastSaveAt: null }).text, "Everything saved", "no save from this tab yet: no time is made up");
+  assert.equal(head({ pending: null }).text, "Checking what is waiting…");
+});
+
+await test("the top line: tables waiting and their rows", () => {
+  assert.deepEqual(head({ pending: pend({ project: 3, trackedKeyword: 1200, gamePlanItem: 1 }) }), { tone: "warning", text: "3 tables waiting · 1,204 rows" });
+  assert.equal(head({ pending: pend({ project: 1 }) }).text, "1 table waiting · 1 row");
+  assert.equal(head({ pending: pend({ project: 5 }, {}, true) }).text, "at least 1 table waiting · 5 rows");
+});
+
+await test("the top line: saving now says how much is on its way", () => {
+  assert.equal(head({ status: "saving", pending: pend({ project: 4, issue: 2 }, { project: 4 }) }).text, "Saving now · 4 rows");
+  assert.equal(head({ status: "saving", pending: pend({}) }).text, "Saving now");
+  assert.equal(head({ status: "saving", pending: pend({ issue: 2 }) }).text, "Saving now · 2 rows", "no cutoff known: what is pending");
+});
+
+await test("the top line: a refusal is named in words, not a code", () => {
+  const tooLarge = refusal({ code: "too-large", status: 413, sentBytes: 90e6 });
+  const h = head({ status: "error", refusal: tooLarge, pending: pend({ project: 2 }) });
+  assert.deepEqual(h, { tone: "bad", text: "Save refused: the save was too large for the server" });
+  assert.equal(head({ status: "blocked", refusal: refusal({ code: "shrink-refused", status: 409 }) }).text, "Save refused: the save would delete a lot of rows");
+  assert.equal(head({ status: "error", refusal: refusal({ code: "backlinks-moved", status: 409 }) }).text, "Save refused: this tab is an older version of the app");
+  // A resolved refusal is history: the line is the state now.
+  assert.equal(head({ refusal: refusal({ code: "too-large", resolvedAt: NOW - 1000 }) }).text, "Everything saved · 2 min ago");
+});
+
+await test("the top line: offline is not a refusal, and the held changes are counted", () => {
+  const net = refusal({ code: "network", status: null });
+  assert.deepEqual(head({ status: "error", refusal: net, pending: pend({ project: 3, issue: 1 }) }), { tone: "warning", text: "Offline · 2 tables waiting · 4 rows" });
+  assert.equal(head({ status: "unavailable", pending: pend({}) }).text, "Offline · changes wait here");
+  assert.equal(head({ status: "outdated", pending: pend({ project: 2 }) }).text, "Saving is paused: reload this tab · 1 table waiting · 2 rows");
+  assert.equal(head({ status: "signed-out", pending: pend({}) }).text, "Saving is paused: signed out");
+});
+
+await test("agoWords", () => {
+  assert.equal(agoWords(NOW - 90_000, NOW), "2 min ago");
+  assert.equal(agoWords(NOW - 5 * 86_400_000, NOW), "5 days ago");
+  assert.equal(agoWords(null, NOW), "never");
+});
+
+await test("each data type: server rows and size, what waits, what uploads, when it was last saved", () => {
+  const rows = buildTableRows({
+    server: { project: { rows: 18, bytes: 90_000 }, trackedKeyword: { rows: 1500, bytes: 600_000 }, serpCheck: { rows: 4000, bytes: 9_000_000 }, annotation: { rows: 0, bytes: 2 } },
+    pending: pend({ trackedKeyword: 6, project: 2 }, { trackedKeyword: 4 }),
+    tableSaved: { project: { at: NOW - 3_600_000, rows: 1 }, serpCheck: { at: NOW - 86_400_000, rows: 40 } },
+  });
+  assert.deepEqual(rows.map((r) => r.table), ["trackedKeyword", "project", "serpCheck"], "tables with something waiting first (the busiest), then the biggest; an empty one is left out");
+  const kw = rows[0];
+  assert.equal(kw.waiting, 2, "6 changed, 4 of them in the save in flight");
+  assert.equal(kw.uploading, 4);
+  assert.equal(kw.savedAt, null);
+  assert.equal(tableStatusWords(kw, NOW), "uploading 4 rows · waiting 2 rows · no change saved from this browser");
+  assert.equal(tableStatusWords(rows[1], NOW), "waiting 2 rows · saved 1 h ago");
+  assert.equal(tableStatusWords(rows[2], NOW), "nothing waiting · saved 24 h ago");
+  // The server could not be asked: only what waits here is listed, with no invented numbers.
+  const local = buildTableRows({ server: null, pending: pend({ project: 1 }), tableSaved: {} });
+  assert.deepEqual(local.map((r) => [r.table, r.server]), [["project", null]]);
+  assert.deepEqual(buildTableRows({ server: null, pending: null, tableSaved: {} }), []);
+});
+
+await test("the pending count tells uploading from waiting by the save's cutoff", () => {
+  const t = newPendingTally();
+  addPending(t, "issue", 100, 150);
+  addPending(t, "issue", 120, 150);
+  addPending(t, "issue", 160, 150);
+  addPending(t, "project", 200, null);
+  const s = summarizePending(t);
+  assert.equal(s.total, 4);
+  assert.equal(s.uploading, 2);
+  assert.deepEqual(s.all.find((x) => x.table === "issue"), { table: "issue", rows: 3, uploading: 2 });
+  assert.equal(s.all.find((x) => x.table === "project")!.uploading, 0);
+});
+
+await test("the store records the last save of each table, and a save in flight", () => {
+  let kept: Record<string, { at: number; rows: number }> = { old: { at: 5, rows: 2 } };
+  const store = createSyncInfoStore({ load: () => kept, save: (v) => void (kept = v) });
+  assert.deepEqual(store.get().tableSaved, { old: { at: 5, rows: 2 } }, "read back from storage");
+  assert.equal(store.get().uploading, null);
+  store.uploadStarted(1000);
+  assert.deepEqual(store.get().uploading, { cutoff: 1000 });
+  store.tablesSaved({ project: 3, issue: 0 }, 2000);
+  store.saved(2000);
+  assert.equal(store.get().uploading, null, "a finished save is no longer in flight");
+  assert.deepEqual(store.get().tableSaved.project, { at: 2000, rows: 3 });
+  assert.equal(store.get().tableSaved.issue, undefined, "a table with no rows in the save is not stamped");
+  assert.deepEqual(kept.project, { at: 2000, rows: 3 }, "kept for the next load");
+  store.uploadStarted(3000);
+  store.failed({ status: 413, code: "too-large" }, 3500);
+  assert.equal(store.get().uploading, null, "a refused save is not uploading");
+});
+
+await test("the backlinks store: which imports are pushed and which are only in this browser", () => {
+  const server = [
+    { id: "a", storedRows: 1000, complete: true, retired: false },
+    { id: "b", storedRows: 200, complete: false, retired: false },
+    { id: "c", storedRows: 50, complete: true, retired: true },
+    { id: "d", storedRows: 10, complete: true, retired: false },
+  ];
+  const local = [
+    { id: "a", label: "Ahrefs · July", rows: 1000 }, // pushed
+    { id: "b", label: "Semrush · Aug", rows: 500 }, // the server holds 200 of 500, not complete
+    { id: "e", label: "BrightLocal · Oct", rows: 300 }, // the server has never heard of it
+    { id: "c", label: "Retired", rows: 50 }, // retired on the server: nothing to send
+    { id: "f", label: "Empty record", rows: 0 }, // nothing to send
+  ];
+  const b = summarizeBacklinks(local, server, "server");
+  assert.equal(b.serverImports, 3, "retired imports are not counted");
+  assert.equal(b.serverRows, 1210);
+  assert.equal(b.onlyHere.imports, 2);
+  assert.equal(b.onlyHere.rows, 300 + 300, "300 missing of b, all 300 of e");
+  assert.deepEqual(b.onlyHere.labels, ["Semrush · Aug", "BrightLocal · Oct"]);
+  const lines = backlinkLines(b);
+  assert.equal(lines.tone, "warning");
+  assert.equal(lines.lines[0], "3 imports on the server · 1,210 rows");
+  assert.equal(lines.lines[1], "2 imports only in this browser (600 rows not on the server yet): Semrush · Aug, BrightLocal · Oct.");
+  const clean = backlinkLines(summarizeBacklinks([{ id: "a", rows: 1000 }], server, "server"));
+  assert.deepEqual(clean, { tone: "good", lines: ["3 imports on the server · 1,210 rows", "Every import in this browser is on the server."] });
+  assert.equal(backlinkLines(summarizeBacklinks([{ id: "a", rows: 10 }], null, "server")).tone, "warning", "the store did not answer: said so, nothing guessed");
+  assert.match(backlinkLines(summarizeBacklinks([{ id: "a", rows: 10 }], null, "local")).lines[0], /no backlink store/);
+  assert.equal(backlinkLines(null).lines[0], "Reading the backlinks store…");
+});
+
+
+await test("the server's per-table rows and size come from the scan it already makes for the fingerprints", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vault-sizes-"));
+  const file = path.join(dir, "vault.json");
+  fs.writeFileSync(file, JSON.stringify({ project: [{ id: "a" }, { id: "b" }], issue: [], trackedKeyword: [{ id: "k", query: "ppf" }] }));
+  const h = await hashesOffThread(file);
+  assert.equal(h.sizes.project.rows, 2);
+  assert.equal(h.sizes.issue.rows, 0);
+  assert.equal(h.sizes.trackedKeyword.rows, 1);
+  assert.ok(h.sizes.project.bytes > 10 && h.sizes.project.bytes < 60, `the table's own JSON bytes (${h.sizes.project.bytes})`);
+  assert.ok(h.hashes.project, "the fingerprints are unchanged");
+  fs.rmSync(dir, { recursive: true, force: true });
 });
 
 if (failures) {

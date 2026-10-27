@@ -73,6 +73,7 @@ import {
   summarizePending,
   type PayloadStat,
   type PendingSummary,
+  type ServerTable,
   type SyncInfo,
   type TableSize,
 } from "@/lib/vaultSyncInfo";
@@ -454,7 +455,25 @@ export function getSyncDetail(): string | null {
 // --- what the sidebar's hover shows (pure parts: src/lib/vaultSyncInfo.ts) -------
 
 /** The last save body built, the last save that worked and the last refusal. Recorded as a save is built/answered: reading it costs nothing. */
-const syncInfo = createSyncInfoStore();
+const TABLE_SAVED_KEY = "ranklens:sync-table-saved";
+const syncInfo = createSyncInfoStore({
+  // The last save that carried each table survives a reload (a per-browser fact, like the pending log). Storage may be blocked: then it lives in memory.
+  load() {
+    try {
+      const v = JSON.parse(localStorage.getItem(TABLE_SAVED_KEY) || "{}");
+      return v && typeof v === "object" && !Array.isArray(v) ? v : {};
+    } catch {
+      return {};
+    }
+  },
+  save(v) {
+    try {
+      localStorage.setItem(TABLE_SAVED_KEY, JSON.stringify(v));
+    } catch {
+      /* private window or blocked storage: the card still shows this tab's saves */
+    }
+  },
+});
 export function getSyncInfo(): SyncInfo {
   return syncInfo.get();
 }
@@ -470,17 +489,32 @@ const PENDING_COUNT_CAP = 200_000;
  */
 export async function getPendingSummary(): Promise<PendingSummary> {
   const tally = newPendingTally();
+  // A save in flight carries the changes written before its cutoff: those are "uploading now", the rest "waiting".
+  const uploadingBefore = syncInfo.get().uploading?.cutoff ?? null;
   try {
     await vaultLog()
       .where("pending")
       .equals(1)
       .until(() => tally.total >= PENDING_COUNT_CAP)
-      .each((e) => addPending(tally, e.table, e.seq));
+      .each((e) => addPending(tally, e.table, e.seq, uploadingBefore));
     tally.capped = tally.total >= PENDING_COUNT_CAP;
   } catch {
     /* an unreadable log reads as "nothing pending"; the status itself already says what is wrong */
   }
   return summarizePending(tally);
+}
+
+/**
+ * What the server holds of each table (rows and the table's size), from the vault's own scan of its file: computed once per version of the
+ * vault on the server and cached there, so this is cheap. Called only while the hover is open. Null when the server cannot say.
+ */
+export async function getServerTables(): Promise<Record<string, ServerTable> | null> {
+  try {
+    const r = await api<{ tableSizes?: Record<string, ServerTable> }>(`${BASE}/meta?tables=1`, {}, 20_000);
+    return r.tableSizes && typeof r.tableSizes === "object" ? r.tableSizes : null;
+  } catch {
+    return null;
+  }
 }
 
 // --- internal state ---------------------------------------------------------
@@ -1398,6 +1432,10 @@ async function confirmSaved(cutoff: number, mtime: number): Promise<void> {
   await db.transaction("rw", log, async () => {
     const carried = (await log.where("pending").equals(1).toArray()).filter((e) => e.seq < cutoff);
     if (carried.length) {
+      // For the hover: which tables this save carried changes of, and how many rows.
+      const byTable: Record<string, number> = {};
+      for (const e of carried) byTable[e.table] = (byTable[e.table] ?? 0) + 1;
+      syncInfo.tablesSaved(byTable, Date.now());
       const parents = new Set(
         (await log.where("table").anyOf([...PARENT_TABLES]).toArray()).filter((e) => e.op === "delete").map((e) => e.id),
       );
@@ -1432,6 +1470,7 @@ async function doSave(force = false): Promise<boolean> {
     for (let round = 0; round < MERGE_ROUNDS; round++) {
       setStatus("saving");
       const cutoff = Date.now();
+      syncInfo.uploadStarted(cutoff); // for the hover: what is in this save is "uploading now"
       const out = await putOnce();
       if (out === "stale") {
         // Another writer landed since our base. Merge theirs under our pending

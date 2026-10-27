@@ -57,6 +57,7 @@ import { SearchInput } from "@/components/ui/toolbar";
 import { TableFrame } from "@/components/ui/table-frame";
 import { COL_W, ROW_H, TABLE_MEDIA } from "@/lib/ui/sizes";
 import { fmtAgo, fmtDate, fmtMoney, fmtDateTime } from "@/lib/ui/format";
+import { depthNoteOf } from "@/lib/rank/depthAutoView";
 import { lsaOf } from "@/lib/serp/lsa";
 import { projectDomain } from "@/lib/projectDomain";
 import { CheckNow } from "@/views/rank/CheckNow";
@@ -222,6 +223,7 @@ const findOf = (r: Row) =>
   findState({
     google: r.g ? { position: googlePos(r), depth: r.g.depth } : null,
     maps: r.mp ? { position: r.mp.position, depth: r.mp.depth } : null,
+    notIn100: r.k.depthAuto?.kind === "gone",
   });
 const finderPos = (r: Row) =>
   r.f && (r.own || r.project)
@@ -661,6 +663,11 @@ function KeywordCell({ r }: { r: Row }) {
           ) : null;
         })()}
       </div>
+      {k.depthAuto && (
+        <div className="truncate text-[11px] text-muted-foreground" title="This keyword's Google checks read deeper (or back to the client's depth) because of where it ranked: Keyword → Settings → Depth.">
+          {depthNoteOf(k.depthAuto)}
+        </div>
+      )}
       <div className="truncate text-xs text-muted-foreground" title={k.pageUrl}>
         {second && <span className="text-foreground/70">{second}</span>}
         {second && k.pageUrl ? " · " : ""}

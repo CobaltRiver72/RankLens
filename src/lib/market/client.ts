@@ -200,3 +200,15 @@ export async function findListing(projectId: string, who: { domain?: string; nam
 
 /** A place name → points (OpenStreetMap), best first. */
 export const geocode = (q: string) => get<{ results: { lat: number; lng: number; label: string }[] }>(`geocode?q=${encodeURIComponent(q)}`).then((b) => b.results);
+
+/**
+ * After the app's own Google checks: the server copies them into its store and lets each keyword's depth follow its ranking
+ * (server/depthAdapter.mjs). Best effort, never throws: the scheduler's next pass does the same when this fails.
+ */
+export async function adaptDepths(): Promise<void> {
+  try {
+    await fetch("/api/market/adapt-depth", { method: "POST" });
+  } catch {
+    /* the scheduler's own pass picks it up */
+  }
+}

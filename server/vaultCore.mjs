@@ -870,6 +870,8 @@ export function createVaultRoutes(opts) {
         if (h) {
           body.mtimeMs = h.mtimeMs;
           body.tableHashes = h.hashes;
+          // What each table holds, from the same scan: the sidebar's sync hover shows rows and size already on the server.
+          if (h.sizes) body.tableSizes = h.sizes;
         }
       }
       return sendJson(res, 200, body);

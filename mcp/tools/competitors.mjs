@@ -11,9 +11,11 @@
 //                             Switching on or making it more frequent SPENDS: without confirm it only shows the cost.
 import { z } from "zod";
 import { rosterKey } from "../../src/lib/rank/types.ts";
+import { normalizeSerpDepth } from "../../src/lib/serp/depth.ts";
 import { normalizeDomain, projectDomain } from "../../src/lib/projectDomain.ts";
 import { positionOf, suggestCompetitors, topDomains, topOrganicPick, withCompetitors } from "../../src/lib/rank/competitors.ts";
 import { CADENCE_LABEL, DEVICE_LABEL, effectiveSchedule, monthlyCost, normalizeSchedule, unschedulable } from "../../src/lib/rank/schedule.ts";
+import { autoDepthExtra, autoDepthOn, isManualDepth } from "../../src/lib/rank/adaptiveDepth.ts";
 import { mapsMonthlyCost, normalizeMapsSchedule } from "../../src/lib/rank/mapsSchedule.ts";
 import { finderMonthlyCost } from "../../src/lib/rank/finderSchedule.ts";
 import { mapsPositionOf } from "../../src/lib/market/competitorsView.ts";
@@ -243,7 +245,7 @@ export function registerCompetitorTools(server) {
     {
       title: "A client's rank-check schedule",
       description:
-        "Read-only: a client's schedule (off until switched on), the cost over 30 days, each keyword's effective cadence and why any can't be checked (no location), what is due right now and its cost, and the scheduler's last runs on the server. summary: true replaces the one row per keyword with counts (how many keywords are checked how often, on which devices, how deep) and lists only the keywords that cannot be checked: use it on a big client (120 keywords is 120 rows).",
+        "Read-only: a client's schedule (off until switched on), the cost over 30 days, each keyword's effective cadence, how deep its checks read and whether that depth is the client's, set by hand (manual) or set by the app (auto: depthAuto says from → to, when and why), whether \"Adjust depth automatically\" is on and what it adds a month, and why any can't be checked (no location), what is due right now and its cost, and the scheduler's last runs on the server. summary: true replaces the one row per keyword with counts (how many keywords are checked how often, on which devices, how deep) and lists only the keywords that cannot be checked: use it on a big client (120 keywords is 120 rows).",
       inputSchema: { project: PROJECT, summary: z.boolean().optional().describe("true: counts instead of one row per keyword. The schedule, costs, due-now and server blocks are the same.") },
     },
     guarded(async ({ project, summary }) => {
@@ -252,7 +254,17 @@ export function registerCompetitorTools(server) {
       const [status, preview] = await Promise.all([market("status").catch((e) => ({ error: e.message })), market(`preview?client=${encodeURIComponent(p.id)}`).catch((e) => ({ error: e.message }))]);
       const keywordRows = roster.map((k) => {
         const e = effectiveSchedule(p, k);
-        return { keyword: k.query, everyDays: e?.everyDays ?? null, ...(e ? { devices: e.devices } : {}), ...(k.schedule ? { ownCadence: k.schedule } : {}), ...(e && unschedulable(k) ? { cannotCheck: unschedulable(k) } : {}) };
+        return {
+          keyword: k.query,
+          everyDays: e?.everyDays ?? null,
+          ...(e ? { devices: e.devices } : {}),
+          ...(k.schedule ? { ownCadence: k.schedule } : {}),
+          // How deep its checks read, and whether the app set that (auto: found deeper, or climbed back) or a person did (manual).
+          depth: e?.depth ?? normalizeSerpDepth(k.depth ?? p.rankSchedule?.depth ?? 20),
+          depthSetBy: k.depth == null ? "client" : isManualDepth(k) ? "manual" : "auto",
+          ...(k.depthAuto ? { depthAuto: { from: k.depthAuto.from, to: k.depthAuto.to, at: iso(k.depthAuto.at), reason: k.depthAuto.reason } } : {}),
+          ...(e && unschedulable(k) ? { cannotCheck: unschedulable(k) } : {}),
+        };
       });
       // The counts the summary gives instead of the rows: how often, on which devices, how deep, and the few that cannot be checked.
       const bump = (m, key) => ((m[key] = (m[key] ?? 0) + 1), m);
@@ -271,6 +283,8 @@ export function registerCompetitorTools(server) {
       return json({
         project: projectRef(p),
         schedule: p.rankSchedule ?? { cadence: "off" },
+        // "Adjust depth automatically" (on unless switched off): keywords found deeper than their depth are read deeper, and step back down when they climb.
+        autoDepth: { on: autoDepthOn(p.rankSchedule), keywordsRaised: autoDepthExtra(p, roster).keywords, addsOver30Days: autoDepthExtra(p, roster).usd },
         costOver30Days: monthlyCost(p, roster),
         mapsSchedule: { on: !!p.mapsSchedule?.on, depth: normalizeMapsSchedule(p.mapsSchedule).depth, cadence: normalizeMapsSchedule(p.mapsSchedule).cadence ?? "same", howOften: listCadenceText(normalizeMapsSchedule(p.mapsSchedule).cadence, p.rankSchedule), costOver30Days: mapsMonthlyCost({ ...p, mapsSchedule: { ...normalizeMapsSchedule(p.mapsSchedule), on: true } }, roster) },
         ...(summary ? { keywordSummary: keywordSummary() } : { keywords: keywordRows }),
@@ -295,20 +309,21 @@ export function registerCompetitorTools(server) {
         project: PROJECT,
         cadence: CADENCE_OR_SAME.describe('"inherit" (with keyword only): reset the keyword to the client\'s own cadence.'),
         everyDays: z.number().int().min(1).max(90).optional().describe('For "custom".'),
-        depth: z.number().int().min(10).max(100).optional().describe("Results read per check (client schedule only). Default 20."),
+        depth: z.number().int().min(10).max(100).optional().describe("Results read per check (client schedule only). Default 20. This is the client's depth: with autoDepth on, a keyword found deeper is read deeper by itself (see set_keyword_depth)."),
+        autoDepth: z.boolean().optional().describe('"Adjust depth automatically" (client schedule only, on unless switched off): after each Google check a keyword found below its depth is read deeper (top 50 or 100), and steps back down when it climbs back for two scheduled checks, never below the client\'s depth. A depth set by hand is never changed. The extra checks cost more: rank_schedule says what it adds. Omit to keep the saved choice.'),
         device: z.enum(["desktop", "mobile", "both"]).optional().describe('For keywords with no device of their own (client schedule only): a computer, a phone, or "both" (a check on each: twice the checks and twice the cost, Maps and More businesses checks follow).'),
         keyword: z.string().optional().describe("Set this keyword's own cadence instead of the client's."),
         confirm: z.boolean().optional().describe("Must be true to save a schedule that spends."),
         dryRun: DRY_RUN,
       },
     },
-    guarded(async ({ project, cadence, everyDays, depth, device, keyword, confirm, dryRun }) => {
+    guarded(async ({ project, cadence, everyDays, depth, autoDepth, device, keyword, confirm, dryRun }) => {
       const { p: p0, tables } = await freshProject(project);
       if (cadence === "inherit" && !keyword) throw new Error('cadence "inherit" resets one keyword to the client\'s schedule: pass keyword.');
       const inherit = cadence === "inherit";
       // What isn't passed keeps the client's saved value (a cadence change alone used to reset depth and device to the defaults).
       const was = keyword ? {} : p0.rankSchedule ?? {};
-      const sched = normalizeSchedule({ cadence: inherit ? "off" : cadence, everyDays: everyDays ?? was.everyDays, depth: depth ?? was.depth, device: device ?? was.device });
+      const sched = normalizeSchedule({ cadence: inherit ? "off" : cadence, everyDays: everyDays ?? was.everyDays, depth: depth ?? was.depth, device: device ?? was.device, autoDepth: autoDepth ?? was.autoDepth });
       const roster = (tables.trackedKeyword || []).filter((k) => k.projectId === p0.id && k.status === "active");
       const beforeCost = monthlyCost(p0, roster);
       let after;

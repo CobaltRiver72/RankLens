@@ -16,6 +16,7 @@
 // Pure: the server, the MCP and the tests load it.
 // ---------------------------------------------------------------------------
 
+import { autoDepthExtra } from "./adaptiveDepth.ts";
 import { trackingMonthlyCost, type TrackingKeyword, type TrackingSetup } from "./trackingCost.ts";
 import { trackingCost as gbpCost, readCap, normalizeTracking as gbpTracking } from "../gbp/tracking.ts";
 import { aiCost, monthlySpend, type MeasuredPrices } from "../ai/cost.ts";
@@ -75,7 +76,9 @@ export function switchCosts({ project: p, keywords, gbpExtras, measured }: Switc
   };
 
   const t = trackingMonthlyCost(p, active);
-  add({ key: "google", label: "Google rankings", usd: t.lines.google, detail: "SERP checks on each keyword's schedule, every device it is set to" });
+  // Each keyword is priced at its own depth (monthlyCost reads it); what the automatic depths add is said, so it is never a surprise.
+  const autoExtra = autoDepthExtra(p, active);
+  add({ key: "google", label: "Google rankings", usd: t.lines.google, detail: `SERP checks on each keyword's schedule, every device it is set to${autoExtra.keywords && autoExtra.usd > 0 ? `; auto depth adds $${autoExtra.usd.toFixed(2)} a month` : ""}` });
   add({ key: "maps", label: "Google Maps rank", usd: t.lines.maps, detail: "a Google Maps check of each tracked keyword" });
   add({ key: "finder", label: "More businesses rank", usd: t.lines.finder, detail: "the Local Finder list behind the 3-pack" });
   add({ key: "grid", label: "Map grid", usd: t.lines.grid, detail: "scheduled map grid scans" });

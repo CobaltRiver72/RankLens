@@ -696,7 +696,7 @@ would take to pass them, and its check history.
 - **Checks** tab: **How often this keyword is checked** (Same as the client, Daily, Weekly, Every 2 weeks, Monthly, Off; with no
   location a link back to Overview to set one); **How many Google results its checks read** (Same as the client (top N), Top 10,
   20, 30, 40, 50 or 100, with this keyword's monthly cost; deeper asks first: **Yes, read the top 50 · about $X a month, was $Y**;
-  when a check found the client deeper than the tracked checks read, "found you at #34 … **Track at top 40**"); **This keyword's SERP checks** (grouped history with **Check again**, see SERP
+  when a check found the client deeper than the tracked checks read, "found you at #34 … **Track at top 40**"; the note of an automatic change, "Depth 100 · auto, found at #67 on 27 Oct", and "Set by hand: never changed automatically" for a depth chosen here); **This keyword's SERP checks** (grouped history with **Check again**, see SERP
   Explorer); **Open SERP Explorer**.
 
 *Three states* (2026-10-22). A keyword on the client's list is in exactly one, said the same everywhere (the Keyword page header,
@@ -730,6 +730,24 @@ stored. In long lists the chip is shown only on the exception (a **Retired** chi
     checks and twice the price**, and Google Maps rank and More businesses rank follow it, so the footer's monthly total (before →
     after) roughly doubles those three lines and the save asks a second click. Each device is due on its own: a fresh computer check
     never hides a stale phone one. Precision Auto Styling (71 keywords, weekly): Google $0.37 → $0.74 and Maps $0.18 → $0.36 a month.
+  - **Adjust depth automatically** (2026-10-27, on by default, per client): a keyword's own depth follows its ranking. After any good
+    Google check (scheduled, Check now, Re-check Google deeper, Claude's `run_serp_check`) a keyword found below the depth it reads
+    (say #67 while it reads the top 20) is read deeper from then on: top 50 or 100, the smallest step that leaves it room (a place
+    needs to be within 75% of the step: #45 at 50 goes to 100). When it climbs back and stays inside a smaller step for two
+    **scheduled** checks in a row (#13 then #14) it steps back down, to the client's depth or the smallest step with room, never
+    below the client's depth. A keyword that was found and drops out of its depth is looked for one step deeper each check; not found
+    even at 100 it goes back to the client's depth and reads "not in Google's top 100" (the Re-check Google deeper offer is not made
+    again for it). A keyword never found stays at the client's depth: reading deeper for nothing costs. A depth chosen by hand
+    (keyword → Checks, or `set_keyword_depth`) is never changed automatically, and picking "Same as the client" gives the keyword
+    back to the automatic depth. The row under the switch says **auto depth adds $X a month (N keywords read deeper than the
+    client's top 20)**: the same cost function as the footer prices each keyword at its own depth, so Tracking setup,
+    `tracking_cost_summary` and the onboarding costs agree. Each change is written on the keyword (`depthAuto`: from, to, when,
+    why), shown as "Depth 100 · auto, found at #67 on 27 Oct" under the keyword on the SERP Tracker row and the Checks tab, and listed
+    in the Change Log ("Depth for ppf: top 20 → top 100 (auto, found at #67)", by the schedule). The server does this in one pass
+    after checks are stored (scheduler pass, Claude's jobs, the app's own checks about 20 seconds after they finish). Switching the
+    client's setting off stops all of it and keeps the depths as they are. **For Claude:** `list_tracked_keywords` and
+    `rank_schedule` give each keyword's `depth`/`checkDepth`, `depthSetBy` (client, manual or auto) and `depthAuto`; `rank_schedule`
+    gives `autoDepth` (on, keywords raised, what it adds over 30 days); `set_rank_schedule` takes `autoDepth`.
   - **Filed keywords** (2026-10-22), under the keyword ticks: "38 filed (not tracked) · 3 retired", **Show their settings** lists each
     filed keyword with the cadence, device and depth it will have once tracking is switched on (its own, or "client's (Weekly)"),
     and says "Tracking all 38 would add about $X a month at the settings below" (the same cost function as the footer, with every
@@ -3450,6 +3468,13 @@ board, the competitor lists and the note layer. One read per part; the parts loa
 out, Save refused, Backup unavailable, or New version.
 
 **On the page.**
+- **Hover** (2026-10-27) for the detail, one line on top: "Everything saved · 2 min ago", "3 tables waiting · 1,204 rows", "Saving now ·
+  1,204 rows", "Offline · 3 tables waiting" or "Save refused: the save was too large for the server". Under it: **Each data type**
+  (per table: rows and size already on the server, rows waiting, rows uploading now, and when a change of it was last saved), the
+  **Backlinks store** (imports on the server and rows, and which imports are only in this browser, from `/api/backlinks/state`), the
+  size of a save, the last good save and the last refusal with what to do. The per-table numbers are read only while the card is
+  open and once after each finished save (the change log's pending count, the server's `/__vault/meta?tables=1`, the backlinks
+  state): nothing polls.
 - **Reload** when a new version is deployed (the tab stops saving until you reload).
 - **Review** when a save would remove many rows: OK saves it, Cancel keeps it on hold.
 

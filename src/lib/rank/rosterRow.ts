@@ -49,7 +49,11 @@ export function rosterPatch(a: RosterFields): Partial<TrackedKeyword> {
       } else out.schedule = { cadence: a.cadence as RankCadence } satisfies KeywordSchedule;
     }
   } else if (a.everyDays !== undefined) throw new Error('everyDays goes with cadence "custom"');
-  if (a.depth !== undefined) out.depth = a.depth === null ? undefined : normalizeSerpDepth(a.depth);
+  // A depth set by hand is the owner's: the note of an automatic change goes (lib/rank/adaptiveDepth.ts), so it is never changed automatically.
+  if (a.depth !== undefined) {
+    out.depth = a.depth === null ? undefined : normalizeSerpDepth(a.depth);
+    out.depthAuto = undefined;
+  }
   if (a.checkFrom !== undefined) out.checkFrom = a.checkFrom ?? undefined;
   return out as Partial<TrackedKeyword>;
 }
