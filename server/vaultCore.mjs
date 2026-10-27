@@ -412,6 +412,7 @@ export function createVaultRoutes(opts) {
    * memory (a restart loop). Concurrent askers share one read; a version that moved on during the read is read again.
    * Released when the file changes. The real fix is moving the link tables out (docs/ARCHITECTURE-PLAN.md).
    */
+  const TABLE_READ_MAX_BYTES = Number(process.env.RANKLENS_TABLE_READ_MAX_BYTES) || 64 * 1024 * 1024;
   let liveBuf = null; // { mtimeMs, buf }
   let liveBufInflight = null;
   async function liveBuffer() {
@@ -1321,6 +1322,13 @@ export function createVaultRoutes(opts) {
         // the browser falls back to a full pull.
         const h = hashCache?.mtimeMs === st.mtimeMs ? hashCache : await hashesNow();
         if (h?.mtimeMs === st.mtimeMs) extra = { tableHashes: h.hashes };
+      }
+      // A table too big to send as one string is refused, not built (2026-10-27): backlinkRow (~414 MB) and linkEntity (~304 MB)
+      // made a 400+ MB string per read and ran the 4 GB plan out of memory. Back when the link tables move out of the vault.
+      const spans = tableSpans(buf)?.spans;
+      const tooBig = spans ? names.filter((n) => { const sp = spans.get(n); return sp && sp.end - sp.start > TABLE_READ_MAX_BYTES; }) : [];
+      if (tooBig.length) {
+        return sendJson(res, 503, { ok: false, code: "table-too-large", tables: tooBig, error: `${tooBig.join(", ")} too large to read right now; the link tables are moving to their own store.` });
       }
       const body = tablesBody(buf, names, st.mtimeMs, extra);
       if (!body) return sendJson(res, 500, { ok: false, code: "vault-unreadable" });
