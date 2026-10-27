@@ -131,9 +131,10 @@ function envBytes(name, dflt) {
   console.warn(`[ranklens] ${name}=${JSON.stringify(raw)} is not a positive number — using ${dflt}`);
   return dflt;
 }
-// 192 MB on the wire (gzip): the vault passed 64 MB compressed on 2026-10-27 with the clients' backlink imports, and every browser
-// save was refused as too large. The 1 GB inflated cap below still guards memory. Backlink rows belong in a server store, not the vault.
-const MAX_PUT_BYTES = envBytes("RANKLENS_MAX_PUT_BYTES", 192 * 1024 * 1024);
+// 64 MB on the wire (gzip). Raised to 192 MB on 2026-10-27 so a refused browser save could land; it did, and then every
+// accepted ~800 MB save ran the 4 GB Hostinger plan out of memory (restart loop). Back to 64 MB until the backlink and
+// entity tables leave the vault (docs/ARCHITECTURE-PLAN.md): a refusal is cheap, the data from that save is on the server.
+const MAX_PUT_BYTES = envBytes("RANKLENS_MAX_PUT_BYTES", 64 * 1024 * 1024);
 const MAX_INFLATED_BYTES = envBytes("RANKLENS_MAX_INFLATED_BYTES", 1024 * 1024 * 1024);
 
 // Injected into every proxied companion call after the cookie check, so the
@@ -159,6 +160,15 @@ if (fatal.length) {
 }
 if (!PUBLIC_BASE_URL) {
   console.warn("[ranklens] PUBLIC_BASE_URL is not set — CSRF origin checks fall back to Sec-Fetch-Site only.");
+}
+
+// Emergency, once (2026-10-27): the link tables (~800 MB) leave the vault file before anything reads it (server/vaultSplit.mjs).
+try {
+  const { splitBigTables } = await import("./vaultSplit.mjs");
+  const r = await splitBigTables({ vaultFile: path.join(VAULT_DIR, "ranklens-vault.json"), outDir: path.join(VAULT_DIR, "..", "vault-split") });
+  if (!r.done && r.reason !== "vault small" && r.reason !== "already split") console.warn(`[vault] split skipped: ${r.reason}`);
+} catch (e) {
+  console.error(`[vault] split FAILED, vault left as it was: ${e?.message || e}`);
 }
 
 const vault = createVaultRoutes({
