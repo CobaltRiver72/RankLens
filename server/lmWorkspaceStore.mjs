@@ -67,6 +67,13 @@ export const PATCH_BYTES = 256 * 1024;
 export const REVISION_BYTES = 100 * 1024;
 export const REQUESTS_PER_POST = 50;
 export const LAYERS = ["core", "inner", "outer"];
+/** How much of each table one client may hold (security audit 2026-10-27): nothing here is ever deleted and every read loads a client's rows, so a token that posts without end must meet a wall. */
+export const MAX_OPEN_REQUESTS = 500;
+export const MAX_PATCHES = 2000;
+export const MAX_REVISIONS_PER_ITEM = 500;
+export const MAX_OPEN_REVISIONS = 2000;
+const full = (what, n) => Object.assign(new Error(`this client already holds ${n} ${what}: no more are kept until some are dealt with`), { status: 409, code: "client-cap" });
+
 const E = (status, message, code = "bad-request") => Object.assign(new Error(message), { status, code });
 const isObj = (v) => v && typeof v === "object" && !Array.isArray(v);
 const str = (v, name, { min = 0, max }) => {
@@ -232,6 +239,7 @@ export function createWorkspaceStore({ db, now = Date.now }) {
             skipped.push({ query: s.query, reason: "checked-recently" });
             continue;
           }
+          if (open.size >= MAX_OPEN_REQUESTS) throw full("open searches", MAX_OPEN_REQUESTS);
           const id = crypto.randomUUID();
           prep("INSERT INTO serp_request (id, client, query, location, device, why, page, state, asked_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'asked', ?)").run(id, String(client), s.query, s.location ?? null, s.device, s.why ?? null, s.page ?? null, t);
           const row = prep("SELECT * FROM serp_request WHERE id = ?").get(id);
@@ -269,6 +277,7 @@ export function createWorkspaceStore({ db, now = Date.now }) {
       const c = checkPatch(body);
       const old = prep("SELECT id FROM page_patch WHERE client = ? AND patch_id = ?").get(String(client), c.patchId);
       if (old) return { id: old.id, duplicate: true };
+      if (Number(prep("SELECT COUNT(*) AS n FROM page_patch WHERE client = ?").get(String(client)).n) >= MAX_PATCHES) throw full("page patches", MAX_PATCHES);
       const r = prep("INSERT INTO page_patch (client, patch_id, page, page_key, handed_over_at, received_at, keyword, version, layer, body) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(String(client), c.patchId, c.page, c.pageKey, c.handedOverAt, now(), c.keyword ?? null, c.version ?? null, c.layer ?? null, JSON.stringify(body));
       return { id: Number(r.lastInsertRowid), duplicate: false, handedOverAt: c.handedOverAt };
     },
@@ -287,6 +296,8 @@ export function createWorkspaceStore({ db, now = Date.now }) {
       const hash = sha(`${c.title}\n${c.text}`);
       const old = prep("SELECT id FROM kit_revision WHERE client = ? AND item_id = ? AND hash = ?").get(String(client), String(itemId), hash);
       if (old) return { id: old.id, duplicate: true };
+      if (Number(prep("SELECT COUNT(*) AS n FROM kit_revision WHERE client = ? AND item_id = ?").get(String(client), String(itemId)).n) >= MAX_REVISIONS_PER_ITEM) throw full("revisions of this item", MAX_REVISIONS_PER_ITEM);
+      if (Number(prep("SELECT COUNT(*) AS n FROM kit_revision WHERE client = ? AND state = 'open'").get(String(client)).n) >= MAX_OPEN_REVISIONS) throw full("open revisions", MAX_OPEN_REVISIONS);
       const id = crypto.randomUUID();
       prep("INSERT INTO kit_revision (id, client, item_id, received_at, title, text, anchor, note, scores, hash, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open')").run(id, String(client), String(itemId), now(), c.title, c.text, c.anchor ?? null, c.note ?? null, c.scores ? JSON.stringify(c.scores) : null, hash);
       return { id, duplicate: false };

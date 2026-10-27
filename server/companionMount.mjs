@@ -11,11 +11,13 @@
 // leaking it — which also means companionClient.ts needs no changes at all.
 // ---------------------------------------------------------------------------
 
+import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { serpDepth } from "../companion/providers/dataforseo.mjs";
 import { ORGANIC_PER_10 } from "../src/lib/dataforseo/prices.ts";
 import { SPEND_RESETS, spendDay } from "./spendDay.mjs";
+import { canonical } from "./paidConfirm.mjs";
 
 const PREFIX = "/api/companion";
 
@@ -237,7 +239,7 @@ export function estimateCost(body) {
   return {};
 }
 
-export function createCompanionMount({ token, stateDir, sendJson }) {
+export function createCompanionMount({ token, stateDir, sendJson, paid = null }) {
   const spend = createSpendGuard(stateDir);
   let handlePromise = null;
 
@@ -276,10 +278,18 @@ export function createCompanionMount({ token, stateDir, sendJson }) {
   async function handle(req, res, pathname, search) {
     if (!pathname.startsWith(`${PREFIX}/`)) return false;
 
-    const rewritten = pathname.slice(PREFIX.length) + (search || "");
+    // The path is made canonical ONCE, here, and everything below (the spend guard, the companion's own router) sees only that. The companion
+    // re-parses req.url with WHATWG URL, where a leading "//" is a host and "/./", "/../" and "\\" are dot segments and slashes: a guard keyed on the raw
+    // string ("//x/v1/jobs" does not start with "/v1/jobs") let a paid job through without reserving the daily ceiling (security audit 2026-10-27).
+    const canon = canonicalSub(pathname, search);
+    if (!canon) {
+      sendJson(res, 404, { error: "Not found", code: "not-found" });
+      return true;
+    }
+    const rewritten = canon.path + canon.search;
 
     // Spend ceiling, before the request reaches anything that costs money.
-    if (req.method === "POST" && rewritten.startsWith("/v1/jobs")) {
+    if (req.method === "POST" && (canon.path === "/v1/jobs" || canon.path.startsWith("/v1/jobs/"))) {
       let raw;
       try {
         raw = await readJson(req);
@@ -294,7 +304,23 @@ export function createCompanionMount({ token, stateDir, sendJson }) {
         sendJson(res, 400, { error: "body must be a JSON object", code: "bad-body" });
         return true;
       }
-      const verdict = await spend.reserve(estimateCost(raw));
+      const est = estimateCost(raw);
+      // From Claude's MCP, a job that costs money needs the confirm token its quote gave (server/paidConfirm.mjs). Free jobs and a person in the app are not gated.
+      if (paid) {
+        const usd = num(est.dataforseoUsd);
+        const held = paid.gate(req, {
+          route: "POST /api/companion/v1/jobs",
+          params: { kind: raw.kind, provider: raw.provider?.name ?? null, mode: raw.provider?.mode ?? null, items: crypto.createHash("sha256").update(canonical(raw.items ?? [])).digest("base64url") },
+          priceUsd: usd > 0 ? usd : num(est.ahrefsUnits),
+          unit: usd > 0 ? "usd" : "Ahrefs units",
+          summary: `${raw.kind} for ${Array.isArray(raw.items) ? raw.items.length : 0} item(s)`,
+        });
+        if (held) {
+          sendJson(res, held.status, held.body);
+          return true;
+        }
+      }
+      const verdict = await spend.reserve(est);
       if (!verdict.ok) {
         sendJson(res, 429, { error: verdict.reason, code: "spend-ceiling" });
         return true;
@@ -311,6 +337,23 @@ export function createCompanionMount({ token, stateDir, sendJson }) {
   }
 
   return { handle, warm, spend, PREFIX };
+}
+
+/**
+ * The companion path of a request, canonical: the prefix cut off, then parsed the way the companion's router parses it (dot segments resolved, "\\"
+ * read as "/"), runs of "/" collapsed. null when the result is not a path below the prefix.
+ */
+export function canonicalSub(pathname, search = "") {
+  let u;
+  try {
+    // An absolute URL, so a leading "//" stays part of the path here instead of becoming a host.
+    u = new URL(`http://localhost${pathname}${search || ""}`);
+  } catch {
+    return null;
+  }
+  const full = u.pathname.replace(/\/{2,}/g, "/");
+  if (!full.startsWith(`${PREFIX}/`)) return null;
+  return { path: full.slice(PREFIX.length), search: u.search };
 }
 
 function readJson(req) {

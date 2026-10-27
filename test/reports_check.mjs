@@ -54,7 +54,7 @@ const rejects = async (fn, status, re) => assert.rejects(Promise.resolve().then(
     const projects = [{ id: "c1", name: "Alpha" }, { id: "c2", name: "Beta" }, { id: "c3", name: "Gone", trashedAt: 1 }];
     const calls = [];
     const evidenceCalls = [];
-    const svc = createReportService({
+    const svc = createReportService({ liveTtlMs: 0,
       store,
       vault: { read: async () => ({ tables: { project: projects } }) },
       buildFor: async (p, month, o) => {
@@ -194,7 +194,7 @@ try {
   const { store } = await openReportStore(":memory:");
   let gate = null;
   let started = null;
-  const svc = createReportService({
+  const svc = createReportService({ liveTtlMs: 0,
     store,
     vault: { read: async () => ({ tables: { project: [{ id: "c1", name: "Alpha" }] } }) },
     buildFor: async (p, month) => {
@@ -226,7 +226,7 @@ try {
 {
   const { store } = await openReportStore(":memory:");
   const projects = [{ id: "c1", name: "Alpha" }];
-  const svc = createReportService({ store, vault: { read: async () => ({ tables: { project: projects } }) }, buildFor: async () => ({}), sendJson: () => {}, log: { warn() {} } });
+  const svc = createReportService({ liveTtlMs: 0, store, vault: { read: async () => ({ tables: { project: projects } }) }, buildFor: async () => ({}), sendJson: () => {}, log: { warn() {} } });
   store.saveDraft({ client: "c1", month: "2026-09", report: { headline: ["x"] }, html: "<p>ok</p>" });
   const token = store.approve({ client: "c1", month: "2026-09" }).shareToken;
   assert.equal((await svc.shared(token))?.html, "<p>ok</p>");

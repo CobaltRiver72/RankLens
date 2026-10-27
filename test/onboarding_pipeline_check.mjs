@@ -320,6 +320,9 @@ class Session {
         assert.ok(dryTools.has(a.tool) || a.tool === "add_tracked_keywords" && dryTools.has("add_tracked_keywords"), `a paid call (${a.tool}) was made without its price being asked first`);
         paidLog.push({ name: a.tool, seq: fake.lastSeq(), at: calls.length + 1 });
         args = { ...args, confirm: true };
+        // The server-signed confirm token (server/paidConfirm.mjs) comes from the dry run of the same tool, as it does for the real model.
+        const quoted = this.ev[a.tool]?.confirmToken ?? this.ev[a.tool]?.preview?.confirmToken;
+        if (quoted && ["run_due_checks", "qualify_keywords", "ai_tick", "run_serp_check"].includes(a.tool)) args.confirmToken = quoted;
       } else if (a.kind === "dry-run" && PAID_TOOLS.has(a.tool)) {
         dryTools.add(a.tool);
       }

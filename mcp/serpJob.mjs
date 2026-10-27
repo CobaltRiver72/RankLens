@@ -9,6 +9,7 @@ import { organicCoordinate, resolveCheckPoint, checkedFromLabel } from "../src/l
 import { readSerp, mapPackWord } from "../src/lib/rank/serpRead.ts";
 import { judgeAll } from "../src/lib/rank/qualify.ts";
 import { authedFetch } from "./vaultSource.mjs";
+import { QUOTE_HEADERS, confirmHeaders, quoteOf } from "./paidConfirm.mjs";
 import { spendSnapshot } from "./tools/health.mjs";
 
 /** A check this recent for the same keyword, location, device and depth is not bought again unless asked. */
@@ -67,8 +68,8 @@ export function planChecks({ p, tables, roster, wanted, override, depth, recheck
 
 // ---- the job on the server ----------------------------------------------------------------------------------------
 
-async function call(method, pathAndQuery, body) {
-  const res = await authedFetch(pathAndQuery, { method, ...(body ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}) });
+async function call(method, pathAndQuery, body, headers = {}) {
+  const res = await authedFetch(pathAndQuery, { method, headers: { ...(body ? { "content-type": "application/json" } : {}), ...headers }, ...(body ? { body: JSON.stringify(body) } : {}) });
   const out = await res.json().catch(() => null);
   if (!res.ok || out?.ok === false) {
     const e = new Error(out?.message || out?.reason || out?.error || `HTTP ${res.status}${out?.code ? ` (${out.code})` : ""}`);
@@ -80,9 +81,13 @@ async function call(method, pathAndQuery, body) {
 }
 
 /** Start a job on the server. A client that already has one running gets that one back (`already`), never a second purchase. */
-export async function startSerpJob(spec) {
-  const r = await call("POST", `/api/market/serp-jobs/start?client=${encodeURIComponent(spec.client)}`, spec);
+export async function startSerpJob(spec, { confirmToken } = {}) {
+  const r = await call("POST", `/api/market/serp-jobs/start?client=${encodeURIComponent(spec.client)}`, spec, confirmHeaders(confirmToken));
   return { job: r.job, already: !!r.alreadyRunning };
+}
+/** The server's signed quote for starting this job (it starts nothing): `{ confirmToken, expiresAt, priceUsd }`, or null. Same spec as startSerpJob. */
+export async function quoteSerpJob(spec) {
+  return quoteOf(await call("POST", `/api/market/serp-jobs/start?client=${encodeURIComponent(spec.client)}`, spec, QUOTE_HEADERS).catch(() => null));
 }
 export async function readSerpJob(id) {
   return (await call("GET", `/api/market/serp-jobs?job=${encodeURIComponent(id)}`)).job;

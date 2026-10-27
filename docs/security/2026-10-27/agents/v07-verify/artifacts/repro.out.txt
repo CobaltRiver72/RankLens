@@ -1,0 +1,26 @@
+(node:52140) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:52140) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:52140) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:52140) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:52140) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+ {
+  "before": "0/10"
+ },
+ {
+  "p": "/api/companion/v1/jobs",
+  "status": 429,
+  "text": "{\"error\":\"daily Ahrefs ceiling reached (0/10 units used; this request needs 250)\",\"code\":\"spend-ceiling\"}",
+  "spendAfter": "0/10"
+ },
+ {
+  "p": "/api/companion//x/v1/jobs",
+  "status": 200,
+  "text": "{\"jobId\":\"09bb9d19-44e7-4744-8e70-393763a5da70\",\"estimated\":{\"requests\":25,\"usd\":0,\"units\":250}}",
+  "spendAfter": "0/10"
+ }
+]

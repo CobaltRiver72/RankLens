@@ -1,0 +1,44 @@
+127.0.0.1                                net: true syn: true
+::ffff:127.0.0.1                         net: true syn: true
+::ffff:7f00:1                            net: true syn: true
+::127.0.0.1                              net: false syn: true
+::7f00:1                                 net: false syn: true
+0:0:0:0:0:ffff:7f00:1                    net: true syn: true
+::ffff:169.254.169.254                   net: true syn: true
+64:ff9b::7f00:1                          net: true syn: true
+2002:7f00:1::                            net: true syn: true
+fd00::1                                  net: true syn: true
+fe80::1                                  net: true syn: true
+::                                       net: true syn: true
+::1                                      net: true syn: true
+10.1.2.3                                 net: true syn: true
+169.254.169.254                          net: true syn: true
+100.64.0.1                               net: true syn: true
+255.255.255.255                          net: true syn: true
+192.0.0.170                              net: true syn: true
+198.19.0.1                               net: true syn: true
+8.8.8.8                                  net: false syn: false
+2606:4700::1111                          net: false syn: false
+::ffff:0:7f00:1                          net: false syn: true
+2001:0:4136:e378:8000:63bf:3fff:fdd2     net: true syn: true
+fec0::1                                  net: false syn: true
+::ffff:8.8.8.8                           net: false syn: false
+1.2.3.4%eth0                             net: false syn: true
+safeFetch http://2130706433/ -> ERR_BLOCKED_ADDRESS Refused: 127.0.0.1 resolves to 127.0.0.1, which is not a public addres
+  assertPublicUrl private address refused
+safeFetch http://0x7f.1/ -> ERR_BLOCKED_ADDRESS Refused: 127.0.0.1 resolves to 127.0.0.1, which is not a public addres
+  assertPublicUrl private address refused
+safeFetch http://127.1/ -> ERR_BLOCKED_ADDRESS Refused: 127.0.0.1 resolves to 127.0.0.1, which is not a public addres
+  assertPublicUrl private address refused
+safeFetch http://[::ffff:127.0.0.1]/ -> ERR_BLOCKED_ADDRESS Refused: ::ffff:7f00:1 resolves to ::ffff:7f00:1, which is not a publi
+  assertPublicUrl private address refused
+safeFetch http://[::ffff:7f00:1]:80/ -> ERR_BLOCKED_ADDRESS Refused: ::ffff:7f00:1 resolves to ::ffff:7f00:1, which is not a publi
+  assertPublicUrl private address refused
+safeFetch http://localhost./ -> ENOTFOUND getaddrinfo ENOTFOUND localhost.
+  assertPublicUrl private host refused
+safeFetch http://foo.localhost/ -> ENOTFOUND getaddrinfo ENOTFOUND foo.localhost
+  assertPublicUrl private host refused
+safeFetch http://0/ -> ERR_BLOCKED_ADDRESS Refused: 0.0.0.0 resolves to 0.0.0.0, which is not a public address
+  assertPublicUrl private address refused
+safeFetch http://017700000001/ -> ERR_BLOCKED_ADDRESS Refused: 127.0.0.1 resolves to 127.0.0.1, which is not a public addres
+  assertPublicUrl private address refused

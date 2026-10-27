@@ -782,7 +782,7 @@ every 10 minutes for 3 days). A second start for the same client while one runs 
 | Google Maps rank switch and its frequency (`cadence`: same / daily / weekly / biweekly / monthly) | `set_maps_schedule` | Write (paid, confirm) |
 | Local Finder switch, its frequency (`cadence`) and ranks | `set_local_finder`, `local_finder_ranks` | Write (paid, confirm) / Read |
 | Map grid keywords and a frequency each (`schedule`), "One time now" | `set_grid_schedule`, `grid_scan` | Write (paid, confirm) |
-| "Check now…" (what is due) | `run_due_checks` | Write (paid, confirm) |
+| "Check now…" (what is due) | `run_due_checks` | Write (paid, confirm + the server-signed `confirmToken` from its preview) |
 | **Qualify a list of filed keywords with a live check** (default rule: track if found in the top 50 on either device, check every 2 weeks): the first call is the price; `confirm: true` starts ONE background job on the server (survives a restart, no paid answer lost, one job at a time per client); `jobId` reads the compact table (keyword, device, position, ranking page, map pack, pass / fail); `jobId` + `apply: true` tracks only the passes with one dry run and one total monthly cost | `qualify_keywords` (the same background job and recovery as `run_serp_check`; `rule`: `topN`, `devices` either / all, `cadence`, `mapPackPasses`) | Write (paid, confirm; apply: confirm) |
 | Positions of a list of keywords on each device, from the stored checks (keyword, device, position, page, map pack) | `positions_table` (instead of one `serp_snapshot` each) | Read |
 | The schedule in a few lines (counts by cadence, device, depth; only the keywords that cannot be checked are listed) | `rank_schedule` with `summary: true` | Read |
@@ -1396,7 +1396,7 @@ and Claude and Perplexity after a price check), how high, whether its site is ci
 | Names that count as the client and competitors | `update_project` (`aiAliases`) | Write |
 | Claude and Perplexity price check | `run_ai_pilot` | Write (paid, confirm) |
 | Run now | `run_ai_check` | Write (paid, confirm) |
-| Check for answers now | `ai_tick` | Write (confirm) |
+| Check for answers now | `ai_tick` | Write (confirm + the server-signed `confirmToken` from its preview) |
 
 **Not in the MCP yet.** None found.
 

@@ -1,0 +1,2 @@
+global-fetch path: 200 verified htmlBytes 81 marker true hits 1
+safeFetch: ERR_BLOCKED_ADDRESS hits+ 0

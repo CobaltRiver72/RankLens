@@ -1,0 +1,5 @@
+wire bytes 6099
+complete ok true
+read threw RangeError Maximum call stack size exceeded
+(node:52019) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)

@@ -1,0 +1,15 @@
+after_restart_status_usd: 24
+after_restart_reserve_2usd_ok: false
+parallel_ok_count: 25
+negative_reserve_ok: true
+nan_reserve_ok: true
+total_after_odd: 0
+concurrent_start_already_flags: [false,false]
+reserved_total_usd: 0.024
+tasks_posted: 4
+depth_NaN: {"depth":20,"cost":0.0012}
+depth_-50: {"depth":10,"cost":0.0006}
+depth_1000000000: {"depth":100,"cost":0.006}
+depth_abc: {"depth":20,"cost":0.0012}
+depth_null: {"depth":20,"cost":0.0012}
+depth_14: {"depth":10,"cost":0.0006}

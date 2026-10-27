@@ -19,7 +19,8 @@ import { CURSOR, DAY, DRY_RUN, EVIDENCE, PAGE_SIZE, PROJECT, guarded, json, pagi
 import { annotationsInRange } from "./annotations.mjs";
 import { toSerpLocation } from "../../src/lib/serp/location.ts";
 import { authedFetch } from "../vaultSource.mjs";
-import { assertCanSpend, planChecks, readSerpJob, serpJobReport, startSerpJob, waitForJob, whoOf } from "../serpJob.mjs";
+import { assertCanSpend, planChecks, quoteSerpJob, readSerpJob, serpJobReport, startSerpJob, waitForJob, whoOf } from "../serpJob.mjs";
+import { CONFIRM_TOKEN, NEEDS_TOKEN } from "../paidConfirm.mjs";
 import { mapsPositionOut, moversExtras, trackedWithPositions } from "./rankTable.mjs";
 import { mapsIdentity, mapsPositionRead } from "../../src/lib/rank/mapsPosition.ts";
 import { clientKeywordLocation } from "../../src/lib/rank/keywordLocation.ts";
@@ -714,11 +715,12 @@ export function registerRankTools(server) {
         recheck: z.boolean().optional().describe("Also re-buy keywords checked in the last 12 hours."),
         dryRun: DRY_RUN.describe("true: return the plan and estimated cost only. Same as leaving confirm off."),
         confirm: z.boolean().optional().describe("Must be true to actually run: real checks cost money."),
+        confirmToken: CONFIRM_TOKEN,
         jobId: z.string().optional().describe("Read a job started earlier (progress, and the results so far). Free; nothing is bought."),
         waitSeconds: z.number().int().min(0).max(240).optional().describe("How long to wait for the answers before replying with the job's progress (default 60). The job goes on either way."),
       },
     },
-    guarded(async ({ project, keywords, location, device, depth: depthIn, recheck, dryRun, confirm, jobId, waitSeconds }) => {
+    guarded(async ({ project, keywords, location, device, depth: depthIn, recheck, dryRun, confirm, confirmToken, jobId, waitSeconds }) => {
       const p = await resolveProject(project);
       if (jobId) return json({ project: projectRef(p), ...serpJobReport(await readSerpJob(jobId), p) });
       const depth = normalizeSerpDepth(depthIn ?? DEFAULT_SERP_DEPTH);
@@ -751,17 +753,22 @@ export function registerRankTools(server) {
         groups: planned.groups,
         skipped: planned.skipped,
       };
-      if (dryRun || !confirm || count === 0) {
+      const spec = { client: p.id, kind: "check", action: "Claude: run_serp_check", label: `Claude check: ${count} check${count === 1 ? "" : "s"}`, depth, who: whoOf(client), source: "claude-mcp", entries: planned.entries };
+      if (dryRun || !confirm || count === 0 || !confirmToken) {
+        // The server's signed quote for exactly this job: the confirmed call has to carry it back (server/paidConfirm.mjs).
+        const quote = count > 0 ? await quoteSerpJob(spec) : null;
         return json({
           project: projectRef(p),
-          summary: count === 0 ? "Nothing to check." : `Would run ${count} SERP check(s) reading the top ${depth}, about $${plan.estimatedCostUsd} on DataForSEO's standard queue. Nothing was run — pass confirm: true to run it.`,
+          summary: count === 0 ? "Nothing to check." : `Would run ${count} SERP check(s) reading the top ${depth}, about $${plan.estimatedCostUsd} on DataForSEO's standard queue. Nothing was run — say the price to the owner, then pass confirm: true with the confirmToken.`,
           dryRun: true,
           wrote: false,
           plan,
+          ...(quote ? { confirmToken: quote.confirmToken, confirmTokenExpiresAt: quote.expiresAt } : {}),
+          ...(confirm && !dryRun && count > 0 && !confirmToken ? { tokenNote: NEEDS_TOKEN } : {}),
         });
       }
       await assertCanSpend(plan.estimatedCostUsd);
-      const { job, already } = await startSerpJob({ client: p.id, kind: "check", action: "Claude: run_serp_check", label: `Claude check: ${count} check${count === 1 ? "" : "s"}`, depth, who: whoOf(client), source: "claude-mcp", entries: planned.entries });
+      const { job, already } = await startSerpJob(spec, { confirmToken });
       const waited = await waitForJob(job.id, (waitSeconds ?? 60) * 1000);
       return json({ project: projectRef(p), ...(already ? { note: "A check job for this client was already running, so nothing new was bought: this is that job." } : {}), ...serpJobReport(waited, p), skipped: planned.skipped });
     }),

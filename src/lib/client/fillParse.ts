@@ -26,12 +26,26 @@ export interface ParsedTier {
   notes?: string;
 }
 
+/**
+ * The longest intake answer these parsers read. A client types the answers (and imports them as a file), so a long run of one character must not
+ * freeze the operator's tab (security audit 2026-10-27): longer is refused, like every other "not a list" shape here. 8000 characters is several
+ * times the longest real add-on price list seen.
+ */
+export const MAX_ANSWER_CHARS = 8000;
+
+/** `s` without the characters `edge` matches at either end. A loop, not `/[…]+$/`, which is quadratic on a long run that is not at the end. */
+function trimEdges(s: string, lead: RegExp, trail: RegExp = lead): string {
+  let a = 0;
+  let b = s.length;
+  while (a < b && lead.test(s[a])) a++;
+  while (b > a && trail.test(s[b - 1])) b--;
+  return s.slice(a, b);
+}
+const SEPARATOR = /[\s,;]/;
+
 /** Strip the connectives a list picks up: "and Premium" → "Premium". */
 function tidy(s: string): string {
-  return s
-    .replace(/^[\s,;]*(?:and|or|both)\s+/i, "")
-    .replace(/^[\s,;]+|[\s,;]+$/g, "")
-    .trim();
+  return trimEdges(trimEdges(s, SEPARATOR, /[]/).replace(/^(?:and|or|both)\s+/i, ""), SEPARATOR).trim();
 }
 
 const NOISE = new Set([
@@ -74,6 +88,7 @@ function meaningful(s: string, max = 60): boolean {
  * coating. A price nobody marked as money is not a price this will publish.
  */
 export function parseNamedPrices(text: string): ParsedTier[] | undefined {
+  if (text.length > MAX_ANSWER_CHARS) return undefined;
   // Ends on a digit, so the comma after "$400," is punctuation rather than
   // part of the price; takes any decimals and a "k", so "$1.5k" is fifteen
   // hundred rather than "$1" with ".5k, Premium" as the next tier's name.
@@ -82,7 +97,7 @@ export function parseNamedPrices(text: string): ParsedTier[] | undefined {
   const rangeEnd = /^\s*(?:-|–|—|to)\s*[$£€]?\s?[\d,]*\d(?:\.\d+)?(?:\s?k\b)?/i;
   // A floor or a ceiling the client put in front of the price.
   const qualifier = /\s*\b(from|starting at|starts at|as low as|up to)$/i;
-  const trimName = (s: string) => tidy(s.replace(/^[\s,;/|+&\-–—]+/, "").replace(/[\s:.\-–—]+$/, ""));
+  const trimName = (s: string) => tidy(trimEdges(s, /[\s,;/|+&\-–—]/, /[\s:.\-–—]/));
 
   const hits = [...text.matchAll(re)];
   if (hits.length === 0) return undefined;
@@ -105,9 +120,11 @@ export function parseNamedPrices(text: string): ParsedTier[] | undefined {
     from = at + h[0].length + tail.length;
     // "Standard starting at $400" is a floor on Standard, not a tier called
     // "Standard starting at" with an exact price of $400.
-    const q = qualifier.exec(name);
+    // Only the last few characters can hold the qualifier: matching it against the whole name is quadratic on a long run of spaces.
+    const nameEnd = name.slice(-40);
+    const q = qualifier.exec(nameEnd);
     if (q) {
-      name = trimName(name.slice(0, q.index));
+      name = trimName(name.slice(0, name.length - nameEnd.length + q.index));
       price = `${q[1].toLowerCase()} ${price}`;
     }
     // A price with no name before it, or a name that starts inside a number,
@@ -164,8 +181,10 @@ export function parseLabelledPackages(text: string): ParsedTier[] | undefined {
  * per-tier one, and is handled by the caller.
  */
 export function parseNamedWarranties(text: string): ParsedTier[] | undefined {
+  if (text.length > MAX_ANSWER_CHARS) return undefined;
   const out: ParsedTier[] = [];
-  const re = /((?:limited\s+)?(?:lifetime|\d+)\s*[-\s]?(?:years?|yrs?)?)\s+on\s+([A-Za-z][A-Za-z0-9 &'/+-]{1,40}?)(?=\s+and\s+|\s*[,;]|$)/gi;
+  // (?<!\d): a match starts at the beginning of a number, not at every digit of a long run (that was quadratic).
+  const re = /((?<!\d)(?:limited\s+)?(?:lifetime|\d+)\s*[-\s]?(?:years?|yrs?)?)\s+on\s+([A-Za-z][A-Za-z0-9 &'/+-]{1,40}?)(?=\s+and\s+|\s*[,;]|$)/gi;
   let m: RegExpExecArray | null;
   while ((m = re.exec(text))) {
     const name = tidy(m[2]);

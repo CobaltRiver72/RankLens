@@ -1,0 +1,9 @@
+ok  ../ESCAPED-restore.txt  0.0 MB
+set 2026-10-27 restored to <scratch>/work/restore-parent/restore
+r2-restore exit 0 
+escaped file exists outside --out: true | inside out: false
+2026-10-27T17:08:28.003Z pulling set 2026-10-27: 1 files
+ERR ENOENT: no such file or directory, open '<scratch>/work/pull-parent/backups/sets/2026-10-27/manifest.json'
+pull exit 0 
+pull has sets/ESCAPED-restore.txt.gz true
+pull has sets/2026-10-27/ESCAPED-restore.txt.gz false

@@ -15,13 +15,14 @@ import { projectDomain } from "../../src/lib/projectDomain.ts";
 import { readTables } from "../vaultWrite.mjs";
 import { DRY_RUN, PROJECT, guarded, json, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
 import { authedFetch } from "../vaultSource.mjs";
+import { CONFIRM_TOKEN, NEEDS_TOKEN, QUOTE_HEADERS, confirmHeaders, quoteOf } from "../paidConfirm.mjs";
 import { spendSnapshot } from "./health.mjs";
 
 const q = encodeURIComponent;
 
 /** One call to the server, parsed. A refusal keeps the server's own words. */
-async function call(method, pathAndQuery) {
-  const res = await authedFetch(pathAndQuery, { method });
+async function call(method, pathAndQuery, headers = {}) {
+  const res = await authedFetch(pathAndQuery, { method, headers });
   const body = await res.json().catch(() => null);
   if (!res.ok || body?.ok === false) {
     const e = new Error(body?.message || body?.reason || body?.error || `HTTP ${res.status}${body?.code ? ` (${body.code})` : ""}`);
@@ -40,7 +41,7 @@ const CONFIRM = z.boolean().optional().describe("true: really run it, after the 
  * The shared shape of a paid run: preview first, then (with confirm) the run. `preview()` must cost nothing.
  * @returns the JSON the tool answers with
  */
-async function paidRun({ p, what, preview, costOf, run, confirm, dryRun, extra = {} }) {
+async function paidRun({ p, what, preview, costOf, run, confirm, dryRun, extra = {}, needsToken = false }) {
   const pv = await preview();
   const cost = +costOf(pv) || 0;
   const spend = await spendSnapshot();
@@ -58,6 +59,7 @@ async function paidRun({ p, what, preview, costOf, run, confirm, dryRun, extra =
       ),
     };
   }
+  if (needsToken) throw new Error(NEEDS_TOKEN);
   if (!spend.dataforseo.keySet) throw new Error("There is no DataForSEO key on the server (the user saves it in the app), so nothing can run.");
   if (over) throw new Error(`This would cost up to ${usd(cost)} and only ${usd(left)} is left of today's ${usd(spend.dataforseo.ceilingUsd)} DataForSEO ceiling. Nothing was run.`);
   const out = await run();
@@ -75,9 +77,9 @@ export function registerRunNowTools(server) {
       title: "Run a client's scheduled Google checks now",
       description:
         "SPENDS DataForSEO money, so without confirm: true it only previews: how many keywords are due (organic, map pack, Local Finder), the cost, today's spend and what is left. Then confirm: true runs them through the server's spend guard. Only what the client's schedule covers: a rank schedule, map pack or Local Finder switch that is OFF stays off (this never switches anything on; the user does that in the app, which shows the monthly cost). force: true checks every scheduled keyword now, due or not. The run may also read Google Business Profile and report screenshots if they are due and switched on (not in this estimate). For checking specific keywords outside the schedule use run_serp_check.",
-      inputSchema: { project: PROJECT, force: z.boolean().optional().describe("true: every scheduled keyword now, not only the due ones."), dryRun: DRY_RUN, confirm: CONFIRM },
+      inputSchema: { project: PROJECT, force: z.boolean().optional().describe("true: every scheduled keyword now, not only the due ones."), dryRun: DRY_RUN, confirm: CONFIRM, confirmToken: CONFIRM_TOKEN },
     },
-    guarded(async ({ project, force, dryRun, confirm }) => {
+    guarded(async ({ project, force, dryRun, confirm, confirmToken }) => {
       const p = await resolveProject(project);
       const row = ((await readTables(["project"])).tables.project || []).find((x) => x.id === p.id) ?? p;
       const sched = { rankSchedule: row.rankSchedule?.cadence ?? "off", mapsSchedule: !!row.mapsSchedule?.on, finderSchedule: !!row.finderSchedule?.on };
@@ -88,13 +90,15 @@ export function registerRunNowTools(server) {
         preview: async () => {
           const b = await call("GET", `/api/market/preview?client=${q(p.id)}${f}`);
           const { ok, ...rest } = b;
-          return rest;
+          // The server's own quote for this run (it never runs anything): the token the confirmed call must carry.
+          const qt = quoteOf(await call("POST", `/api/market/run?client=${q(p.id)}${f}`, QUOTE_HEADERS).catch(() => null));
+          return qt ? { ...rest, confirmToken: qt.confirmToken, confirmTokenExpiresAt: qt.expiresAt } : rest;
         },
         costOf: (pv) => pv.costUsd,
         run: async () => {
           // The run goes on in the background on the server (a long request was cut off by the proxy); follow its progress for up to
           // 4 minutes, then report where it is. Every posted check is written down, so nothing paid for is lost if this stops watching.
-          const b = await call("POST", `/api/market/run?client=${q(p.id)}${f}`);
+          const b = await call("POST", `/api/market/run?client=${q(p.id)}${f}`, confirmHeaders(confirmToken));
           if (b.run) {
             const r = b.run;
             return { summary: { due: r.due, checked: r.checked, failed: r.failed, costUsd: r.costUsd, stopped: r.stopped ?? null }, run: r };
@@ -114,6 +118,7 @@ export function registerRunNowTools(server) {
         },
         confirm,
         dryRun,
+        needsToken: !confirmToken,
         extra: { switches: sched },
       });
       if (out.preview && !out.preview.due && !out.preview.mapsDue && !out.preview.finderDue && !confirm) out.note = sched.rankSchedule === "off" ? "Nothing is due: this client's rank schedule is off (the user switches it on in the app)." : "Nothing is due right now. Pass force: true to check every scheduled keyword anyway.";

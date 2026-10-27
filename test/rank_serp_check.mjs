@@ -97,8 +97,8 @@ await new Promise((r) => site.listen(0, "127.0.0.1", r));
 const host = "127.0.0.1";
 const base = `http://${host}:${site.address().port}`;
 // The local fixture's host (127.0.0.1) stands in for the client's domain.
-const viaRedirect = await checkPlacement(`${base}/page-redirect`, host, { targetPage: `${base}/target/`, anchorText: "film" });
-const toHome = await checkPlacement(`${base}/page-home`, host, { targetPage: `${base}/target/`, anchorText: "film" });
+const viaRedirect = await checkPlacement(`${base}/page-redirect`, host, { targetPage: `${base}/target/`, anchorText: "film", fetchImpl: fetch });
+const toHome = await checkPlacement(`${base}/page-home`, host, { targetPage: `${base}/target/`, anchorText: "film", fetchImpl: fetch });
 site.close();
 assert.equal(viaRedirect.outcome, "verified", "a link that redirects to the target page is the placement");
 assert.equal(toHome.outcome, "wrong-target");

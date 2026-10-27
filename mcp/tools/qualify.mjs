@@ -14,7 +14,8 @@ import { toSerpLocation } from "../../src/lib/serp/location.ts";
 import { DEFAULT_QUALIFY_RULE, QUALIFY_CADENCES, judgeAll, normalizeRule, ruleText } from "../../src/lib/rank/qualify.ts";
 import { readTables } from "../vaultWrite.mjs";
 import { DRY_RUN, PROJECT, guarded, json, projectRef, resolveProject } from "../toolkit.mjs";
-import { assertCanSpend, cellsOf, markJobApplied, planChecks, progressOf, readSerpJob, resultTable, settled, startSerpJob, waitForJob, whoOf } from "../serpJob.mjs";
+import { assertCanSpend, cellsOf, markJobApplied, planChecks, progressOf, quoteSerpJob, readSerpJob, resultTable, settled, startSerpJob, waitForJob, whoOf } from "../serpJob.mjs";
+import { CONFIRM_TOKEN, NEEDS_TOKEN } from "../paidConfirm.mjs";
 import { updateTrackedKeywordsData } from "./bulkKeywords.mjs";
 import { keywordState } from "../../src/lib/rank/keywordState.ts";
 
@@ -86,13 +87,14 @@ export function registerQualifyTools(server) {
         rule: RULE.optional(),
         recheck: z.boolean().optional().describe("Also re-buy keywords checked in the last 12 hours (default: reuse them)."),
         confirm: z.boolean().optional().describe("Step 2: really run the checks (they cost money). Step 3 (with apply): really track the passes."),
+        confirmToken: CONFIRM_TOKEN,
         dryRun: DRY_RUN,
         jobId: z.string().optional().describe("Read a job (the table so far), or with apply: true track its passes."),
         apply: z.boolean().optional().describe("With jobId: track the passes. Without confirm only the cost."),
         waitSeconds: z.number().int().min(0).max(240).optional().describe("How long to wait for the answers before replying with progress (default 45). The job goes on either way."),
       },
     },
-    guarded(async ({ project, keywords, devices = "both", depth: depthIn, location, rule: ruleIn, recheck, confirm, dryRun, jobId, apply, waitSeconds }) => {
+    guarded(async ({ project, keywords, devices = "both", depth: depthIn, location, rule: ruleIn, recheck, confirm, confirmToken, dryRun, jobId, apply, waitSeconds }) => {
       const p = await resolveProject(project);
 
       // ---- reading a job, or applying its passes ---------------------------------------------------------------------
@@ -161,10 +163,26 @@ export function registerQualifyTools(server) {
         ...(notFiled.length ? { notOnTheRoster: notFiled, note: `${plural(notFiled.length, "keyword is", "keywords are")} not on the roster: it can be checked, but apply will not track it until it is filed (add_tracked_keywords).` } : {}),
         alreadyTracking: wanted.filter((w) => stateOf(w) === "tracking").map((w) => w.keyword),
       };
-      if (!confirm || dryRun || (planned.count === 0 && planned.reused === 0)) {
+      const spec = {
+        client: p.id,
+        kind: "qualify",
+        action: "Claude: qualify_keywords",
+        label: `Claude qualify: ${plural(wanted.length, "keyword", "keywords")}, top ${depth}`,
+        depth,
+        rule,
+        who: whoOf(client),
+        source: "claude-mcp",
+        entries: planned.entries,
+      };
+      // Buying something needs the server's signed quote for exactly this job (server/paidConfirm.mjs); reading what is stored does not.
+      const mustQuote = planned.count > 0;
+      if (!confirm || dryRun || (planned.count === 0 && planned.reused === 0) || (mustQuote && !confirmToken)) {
+        const quote = mustQuote ? await quoteSerpJob(spec) : null;
         return json({
           project: projectRef(p),
           dryRun: true,
+          ...(quote ? { confirmToken: quote.confirmToken, confirmTokenExpiresAt: quote.expiresAt } : {}),
+          ...(confirm && !dryRun && mustQuote && !confirmToken ? { tokenNote: NEEDS_TOKEN } : {}),
           wrote: false,
           needsConfirm: planned.count > 0,
           summary:
@@ -179,17 +197,7 @@ export function registerQualifyTools(server) {
 
       // ---- confirmed: one background job -----------------------------------------------------------------------------
       if (planned.count > 0) await assertCanSpend(planned.estimatedCostUsd);
-      const { job, already } = await startSerpJob({
-        client: p.id,
-        kind: "qualify",
-        action: "Claude: qualify_keywords",
-        label: `Claude qualify: ${plural(wanted.length, "keyword", "keywords")}, top ${depth}`,
-        depth,
-        rule,
-        who: whoOf(client),
-        source: "claude-mcp",
-        entries: planned.entries,
-      });
+      const { job, already } = await startSerpJob(spec, { confirmToken });
       const waited = await waitForJob(job.id, (waitSeconds ?? 45) * 1000);
       return json({
         project: projectRef(p),

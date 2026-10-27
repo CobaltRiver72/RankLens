@@ -1,0 +1,2 @@
+MCP-path (default fetch): internal hits = ["/internal-path"] finalUrl = http://127.0.0.1:62779/internal-path status = 200 html has marker = true found = true
+server-path (safeFetch): internal hits = [] outcome = unreachable error = fetch failed: Refused: 127.0.0.1 resolves to 127.0.0.1, which is not a public address

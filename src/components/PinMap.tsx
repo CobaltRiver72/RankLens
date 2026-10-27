@@ -78,6 +78,8 @@ export function PinMap({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Leaflet sets a string tooltip as innerHTML, and a label can be a business name from Google Maps: hand it a text node instead.
+  const tipOf = (t: string) => Object.assign(document.createElement("span"), { textContent: t });
   function draw() {
     const s = state.current;
     if (!s) return;
@@ -93,7 +95,7 @@ export function PinMap({
           iconAnchor: [d / 2, d / 2],
         });
         const dm = s.L.marker([m.lat, m.lng], { icon: dot, title: m.label, keyboard: true }).addTo(s.layer);
-        if (m.label) dm.bindTooltip(m.label);
+        if (m.label) dm.bindTooltip(tipOf(m.label));
         dm.on("click", () => cb.current.onPick?.(m.id));
         continue;
       }
@@ -105,7 +107,7 @@ export function PinMap({
         iconAnchor: shop ? [11, 11] : [7, 7],
       });
       const mk = s.L.marker([m.lat, m.lng], { icon, draggable: !!m.draggable, title: m.label, keyboard: true }).addTo(s.layer);
-      if (m.label) mk.bindTooltip(m.label);
+      if (m.label) mk.bindTooltip(tipOf(m.label));
       mk.on("dragend", () => {
         const ll = mk.getLatLng();
         cb.current.onMove?.(m.id, { lat: ll.lat, lng: ll.lng });

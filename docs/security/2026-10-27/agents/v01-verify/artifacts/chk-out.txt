@@ -1,0 +1,8 @@
+"/.//evil.example/x" -> "//evil.example/x"
+"/a/..//h" -> "//h"
+"/%2e//h" -> "//h"
+"/..//h" -> "//h"
+"//e" -> "/"
+"/\\e" -> "/"
+"/ok?x=1" -> "/ok?x=1"
+"/.//evil.example/x?q#h" -> "//evil.example/x?q#h"

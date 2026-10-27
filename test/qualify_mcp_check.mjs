@@ -180,10 +180,18 @@ try {
   ok("the first call is the price: checks × the standard queue, the reuse of a fresh check, recheck, depth must reach the rule, nothing recorded");
 
   // 2. confirm with no DataForSEO key: refused before anything is sent
-  const refused = await call("qualify_keywords", { project: P.id, keywords: KEYWORDS, confirm: true }, { expectError: true });
+  // confirm: true alone is not enough: the server-signed quote from the preview has to come back with it (server/paidConfirm.mjs)
+  const quoted = await call("qualify_keywords", { project: P.id, keywords: KEYWORDS });
+  assert.ok(quoted.confirmToken, "the preview carries the server's quote");
+  const noToken = await call("qualify_keywords", { project: P.id, keywords: KEYWORDS, confirm: true });
+  assert.equal(noToken.dryRun, true, "confirm without the token is only the preview again");
+  assert.equal(jobsFile().length, 1, "and no job");
+  const refused = await call("qualify_keywords", { project: P.id, keywords: KEYWORDS, confirm: true, confirmToken: quoted.confirmToken }, { expectError: true });
   assert.match(refused, /no DataForSEO key/);
   assert.equal(jobsFile().length, 1, "and still no job");
-  const serpRefused = await call("run_serp_check", { project: P.id, keywords: ["ppf canton ga"], location: "Canton, GA", recheck: true, confirm: true }, { expectError: true });
+  const serpQuoted = await call("run_serp_check", { project: P.id, keywords: ["ppf canton ga"], location: "Canton, GA", recheck: true });
+  assert.ok(serpQuoted.confirmToken);
+  const serpRefused = await call("run_serp_check", { project: P.id, keywords: ["ppf canton ga"], location: "Canton, GA", recheck: true, confirm: true, confirmToken: serpQuoted.confirmToken }, { expectError: true });
   assert.match(serpRefused, /no DataForSEO key/, "run_serp_check goes through the same guard");
   const serpDry = await call("run_serp_check", { project: P.id, keywords: ["ppf canton ga"], location: "Canton, GA", device: "both", recheck: true });
   assert.equal(serpDry.plan.checks, 2);

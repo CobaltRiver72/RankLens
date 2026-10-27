@@ -1,0 +1,5 @@
+complete accepted: {"resultId":"01M5Z6GF9K3KB44ZBV2FM8RV4S"} payload bytes: 6089
+latestResults rows: 1
+guardResult THROWS: RangeError Maximum call stack size exceeded
+(node:48530) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)

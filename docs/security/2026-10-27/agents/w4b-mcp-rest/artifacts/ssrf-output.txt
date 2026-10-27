@@ -1,0 +1,38 @@
+{
+ "direct": {
+  "outcome": "verified",
+  "status": 200,
+  "htmlHasMarker": true,
+  "htmlLen": 116
+ },
+ "viaRedirect": {
+  "outcome": "verified",
+  "status": 200,
+  "finalUrl": "http://127.0.0.1:50505/admin",
+  "htmlHasMarker": true,
+  "htmlLen": 116
+ },
+ "closedPort": {
+  "outcome": "unreachable",
+  "status": null,
+  "error": "fetch failed: fetch failed",
+  "htmlHasMarker": false,
+  "htmlLen": 0
+ },
+ "hits": [
+  {
+   "svc": "internal",
+   "url": "/direct",
+   "ua": "Mozilla/5.0 (compatible; RankLens link check)"
+  },
+  {
+   "svc": "publisher",
+   "url": "/post"
+  },
+  {
+   "svc": "internal",
+   "url": "/admin",
+   "ua": "Mozilla/5.0 (compatible; RankLens link check)"
+  }
+ ]
+}

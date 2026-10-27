@@ -125,7 +125,9 @@ try {
   assert.equal(tickPv.needsConfirm, true);
   assert.match(tickPv.summary, /Pass confirm: true/);
   await call("ai_tick", { project: "p-b" }, true);
-  const tick = await call("ai_tick", { project: "p-a", confirm: true });
+  assert.ok(tickPv.confirmToken, "the preview carries the server's signed quote");
+  assert.match((await call("ai_tick", { project: "p-a", confirm: true })).tokenNote, /confirmToken/, "no token: only the preview again, with the reason");
+  const tick = await call("ai_tick", { project: "p-a", confirm: true, confirmToken: tickPv.confirmToken });
   assert.equal(tick.wrote, true);
   const sam = await call("set_ai_tracking", { project: "p-a", samples: { chatgpt: 3 }, dryRun: true });
   assert.equal(sam.wouldBe?.samples?.chatgpt ?? sam.changes?.[0]?.after?.aiTracking?.samples?.chatgpt, 3);

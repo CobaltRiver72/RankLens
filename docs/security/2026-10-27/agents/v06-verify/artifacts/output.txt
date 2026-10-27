@@ -1,0 +1,28 @@
+[ranklens] PUBLIC_BASE_URL is not set — CSRF origin checks fall back to Sec-Fetch-Site only.
+(node:32245) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:32245) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[ranklens] GSC store  /private/tmp/claude-501/-Users-kalrajvirk-Claude-RankLens--claude-worktrees-elegant-wozniak-b78e64/90a19ff0-9fbd-420b-8e88-20c3697100b9/scratchpad/agents/v06-verify/scratch/rl-igf0qb/gsc/gsc.sqlite (0 MB, reads on a worker thread, writes on a worker thread)
+(node:32245) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:32245) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[ranklens] GA4 store  /private/tmp/claude-501/-Users-kalrajvirk-Claude-RankLens--claude-worktrees-elegant-wozniak-b78e64/90a19ff0-9fbd-420b-8e88-20c3697100b9/scratchpad/agents/v06-verify/scratch/rl-igf0qb/ga4/ga4.sqlite (0 MB, reads on a worker thread, writes on a worker thread)
+[ranklens] places store /Users/kalrajvirk/Claude/RankLens/.claude/worktrees/elegant-wozniak-b78e64/server/data/places.sqlite
+[ranklens] files      off (not set up: RANKLENS_R2_ACCOUNT_ID, RANKLENS_R2_ACCESS_KEY_ID, RANKLENS_R2_SECRET_ACCESS_KEY missing)
+[ranklens] offsite    off (not set up: RANKLENS_R2_ACCOUNT_ID, RANKLENS_R2_ACCESS_KEY_ID, RANKLENS_R2_SECRET_ACCESS_KEY missing)
+[ranklens] listening on :32684
+[ranklens] vault dir  /private/tmp/claude-501/-Users-kalrajvirk-Claude-RankLens--claude-worktrees-elegant-wozniak-b78e64/90a19ff0-9fbd-420b-8e88-20c3697100b9/scratchpad/agents/v06-verify/scratch/rl-igf0qb/vault
+[ranklens] dist dir   /Users/kalrajvirk/Claude/RankLens/.claude/worktrees/elegant-wozniak-b78e64/dist
+[ranklens] public url (unset)
+[ranklens] placement  re-check off (RANKLENS_PLACEMENT_MONITOR=0)
+[ranklens] indexing   URL Inspection weekly for connected clients (free, paced, at most 2,000 a day per property)
+[ranklens] history    issue history on (0 events kept)
+[ranklens] page watch store on; weekly reads on (each client's target pages and top pages, free)
+[ranklens] ai         store on; runs on (only clients whose AI tracking is switched on)
+[ranklens] market     store on; rank schedule off (RANKLENS_RANK_SCHEDULER=0)
+(node:32245) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[ranklens] costs      ledger on; daily spend log on (0 earlier days brought in)
+[["owner first login (no cookie)",302],["stranger wrong #1 (no cookie)",401],["stranger wrong #2 (no cookie)",401],["stranger wrong #3 (no cookie)",401],["stranger wrong #4 (no cookie)",401],["stranger wrong #5 (no cookie)",401],["correct pw, no device cookie (MCP / new browser)",429],["correct pw, with device cookie",302]]

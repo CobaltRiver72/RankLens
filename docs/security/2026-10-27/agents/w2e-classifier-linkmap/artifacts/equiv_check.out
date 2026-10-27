@@ -1,0 +1,15 @@
+compared 25121 addresses; disagreements: 14
+::2 net.mjs=false syndication=true
+::7f00:1 net.mjs=false syndication=true
+::127.0.0.1 net.mjs=false syndication=true
+::ffff:0:7f00:1 net.mjs=false syndication=true
+::ffff:0:127.0.0.1 net.mjs=false syndication=true
+64:ff9b::8.8.8.8 net.mjs=true syndication=false
+2002:0808:0808::1 net.mjs=true syndication=false
+3fff::1 net.mjs=false syndication=true
+fec0::1 net.mjs=false syndication=true
+4000::1 net.mjs=false syndication=true
+5f00::1 net.mjs=false syndication=true
+8000::1 net.mjs=false syndication=true
+e000::1 net.mjs=false syndication=true
+1::1 net.mjs=false syndication=true

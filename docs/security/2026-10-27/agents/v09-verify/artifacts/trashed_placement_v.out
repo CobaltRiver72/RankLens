@@ -1,0 +1,15 @@
+{
+ "summary": {
+  "due": 2,
+  "checked": 2,
+  "indexed": 2
+ },
+ "pageFetchedFor": [
+  "https://blog1.example/a",
+  "https://blog2.example/b"
+ ],
+ "paidIndexQueryFor": [
+  "https://blog1.example/a",
+  "https://blog2.example/b"
+ ]
+}

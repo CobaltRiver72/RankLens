@@ -32,6 +32,7 @@ import { fileURLToPath } from "node:url";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const { createR2Client } = await import(path.join(HERE, "../../server/r2Client.mjs"));
 const { r2ConfigFromEnv } = await import(path.join(HERE, "../../server/offsiteBackup.mjs"));
+const { manifestKey, placeInside } = await import(path.join(HERE, "../../server/backupNames.mjs"));
 
 const args = process.argv.slice(2);
 const dryRun = args.includes("--dry-run");
@@ -80,7 +81,7 @@ async function pullSet(date) {
   log(`pulling set ${date}: ${manifest.files.length} files`);
   if (dryRun) return true;
   try {
-    for (const f of manifest.files) await download(f.key, path.join(dir, `${f.name}.gz`), f);
+    for (const f of manifest.files) await download(manifestKey(f.key), placeInside(dir, f.name, ".gz"), f); // names and keys from the manifest are checked (backupNames.mjs)
   } catch (e) {
     await fsp.rm(dir, { recursive: true, force: true });
     throw e;

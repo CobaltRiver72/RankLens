@@ -378,7 +378,9 @@ export function createPlacementMonitor({ vault, files = null, indexer = null, ch
 
   /** Every placement that could be re-checked, with what it needs. */
   function targetsOf(tables) {
-    const projects = new Map((tables.project || []).map((p) => [p.id, p]));
+    // A client in the trash (or deleted) is not watched: no page fetch, no paid index query, no alert for up to 30 days of trash. Every other scheduler skips them too.
+    // Its state is dropped like a cancelled placement's, so a restored client is simply due again.
+    const projects = new Map((tables.project || []).filter((p) => p && !p.trashedAt && !p.deletedAt).map((p) => [p.id, p]));
     const releases = new Map((tables.prRelease || []).map((r) => [r.id, r]));
     const out = [];
     for (const item of tables.linkPlanItem || []) {

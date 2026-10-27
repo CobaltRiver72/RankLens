@@ -12,6 +12,7 @@ import { CLAUDE, clock, randomId, readTables, writeTables } from "../vaultWrite.
 import { assertTrackingReady } from "../onboardingLock.mjs";
 import { CURSOR, DEDUPE, DRY_RUN, EVIDENCE, MONTH, PAGE_SIZE, PROJECT, allProjects, guarded, json, matchProject, paginate, projectRef, refuseTrashed, resolveProject, writeReport } from "../toolkit.mjs";
 import { pageKey } from "./rank.mjs";
+import { placementFetch } from "../placementFetch.mjs";
 import { anchorMatch, checkPlacement, decodeEntities, extractLinks } from "../../src/lib/placement/checkPlacement.ts";
 import { MAX_EXACT_PER_MONTH, MAX_EXACT_SHARE, SHARE_RULE_FROM } from "../../src/lib/placement/checks.ts";
 import { planPressure } from "../../src/lib/placement/kit.ts";
@@ -457,7 +458,7 @@ export function registerMarketplaceTools(server) {
       if (!p) throw new Error("Pass project or planItemId so the client's domain is known.");
       const domain = projectDomain(p);
       if (!domain) throw new Error(`${p.name} has no domain on file.`);
-      const check = await checkPlacement(liveUrl, domain, { targetPage: item?.targetPage, anchorText: item?.anchorText });
+      const check = await checkPlacement(liveUrl, domain, { targetPage: item?.targetPage, anchorText: item?.anchorText, fetchImpl: placementFetch() });
       if (!item) return json({ project: projectRef(p), liveUrl, check, saved: false, note: "No plan item matched; nothing was saved." });
       const out = await writeTables(
         ["linkPlanItem", "annotation"],

@@ -1,0 +1,3 @@
+before: "pre-existing dummy file\n"
+victim exists after: false
+run ok: true

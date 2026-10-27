@@ -1,0 +1,1 @@
+{"vaultFileBytes":20016361,"unknownTokenBytesRead":0,"validTokenFileReads":2,"validTokenBytesRead":40032722,"ratioToFile":2,"ms":80}

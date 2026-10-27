@@ -1,0 +1,1508 @@
+{
+ "authn.login-next-dot-segment-open-redirect": {
+  "proposed_verdict": "confirmed",
+  "fingerprint": "authn.login-next-dot-segment-open-redirect",
+  "title": "Login redirect target can be made protocol-relative (//host) through dot segments, an open redirect after sign-in",
+  "description": "safeNext() checks the raw next value starts with a single slash, then rebuilds it from URL.pathname. The WHATWG URL parser removes dot segments, so /.//evil.example/x becomes the pathname //evil.example/x. After a real sign-in the server answers 302 with Location //evil.example/x, which the browser reads as another site. The login page also writes the normalized value into its hidden next field.",
+  "root_cause": "safeNext validates the input string before normalization, then returns the normalized pathname without re-checking that it still starts with a single slash.",
+  "intended_behavior": "Only a path on this site (or /) is returned, as the function's own comment states: no value may reach the browser as a protocol-relative URL.",
+  "trace": [
+   {
+    "kind": "entrypoint",
+    "file": "server/index.mjs",
+    "line": 610,
+    "scope": "GET /login",
+    "description": "The next query parameter goes to loginPage(); the form echoes safeNext(next) in a hidden field."
+   },
+   {
+    "kind": "propagation",
+    "file": "server/index.mjs",
+    "line": 638,
+    "scope": "POST /auth/login",
+    "description": "next = safeNext(form.get('next')) read from the posted form."
+   },
+   {
+    "kind": "propagation",
+    "file": "server/auth.mjs",
+    "line": 231,
+    "scope": "safeNext",
+    "description": "Returns u.pathname + u.search + u.hash after new URL(next, probe); dot-segment removal yields //evil.example/x while u.origin still equals the probe."
+   },
+   {
+    "kind": "sink",
+    "file": "server/index.mjs",
+    "line": 657,
+    "scope": "POST /auth/login",
+    "description": "res.setHeader('Location', next) on the 302 sent after a correct password."
+   }
+  ],
+  "evidence": [
+   {
+    "file": "server/auth.mjs",
+    "line": 225,
+    "description": "Prefix regex /^\\/(?![/\\\\])/ is applied to the unnormalized input, so /.// passes."
+   },
+   {
+    "file": "server/auth.mjs",
+    "line": 228,
+    "description": "The origin comparison cannot detect the problem because the host of //evil.example only appears after serialization, not in the parsed origin."
+   }
+  ],
+  "conditions": [
+   {
+    "kind": "user_interaction",
+    "description": "The operator opens a crafted link https://<app>/login?next=/.//attacker.example/ and signs in with the real password."
+   },
+   {
+    "kind": "authentication_level",
+    "description": "The attacker needs no access; the redirect only fires after the operator's own successful sign-in."
+   }
+  ],
+  "execution": {
+   "attacker_perspective": "A third party who can get the operator to click a link to the real login page.",
+   "payloads": [
+    "next=/.//evil.example/x (query on GET /login, or form field on POST /auth/login)"
+   ],
+   "instructions": [
+    "Run the server in the sandbox on a loopback port with a dummy password and state dir.",
+    "GET /login?next=/.//evil.example/x and read the hidden next input.",
+    "POST /auth/login with the dummy password and next=/.//evil.example/x using redirect manual and read Location."
+   ],
+   "observed_result": "Hidden field value was //evil.example/x. POST returned 302 with Location //evil.example/x. A function-level run shows /a/..//h, /%2e//h and /..//h also return //h."
+  },
+  "remediation": {
+   "strategy": "After normalization, reject any result that does not match /^\\/(?![/\\\\])/ (or return only a fixed allow-list of in-app paths); add a regression test for /.//x, /a/..//x and /%2e//x.",
+   "code_changes": [
+    {
+     "file_name": "server/auth.mjs",
+     "fixed_code": "    const out = u.pathname + u.search + u.hash;\n    return /^\\/(?![/\\\\])/.test(out) ? out : \"/\";"
+    }
+   ]
+  },
+  "severity": {
+   "likelihood": {
+    "score": "low",
+    "reason": "Needs the operator to follow a crafted link and then sign in; single operator."
+   },
+   "impact": {
+    "score": "low",
+    "reason": "Sends the operator to an attacker page after login for a password-phishing second prompt; no credential or session is disclosed by the redirect itself."
+   },
+   "overall_severity": "low"
+  },
+  "confidence": {
+   "score": "high",
+   "reason": "Reproduced locally through the real handler; the behaviour is deterministic URL parsing."
+  },
+  "_hunter": "h01-auth-session"
+ },
+ "ssrf.mcp-placement-check-unguarded-global-fetch": {
+  "proposed_verdict": "confirmed",
+  "fingerprint": "ssrf.mcp-placement-check-unguarded-global-fetch",
+  "title": "MCP link-placement tools fetch any URL with the unguarded global fetch, including loopback and LAN",
+  "description": "The MCP tools record_live_version (placementVerify.mjs) and verify_link_placement (marketplace.mjs) call checkPlacement with no fetchImpl, so the shared check falls back to Node's global fetch. liveUrl is a free tool argument (any z.string().url()) and redirects are followed. The server's weekly monitor and the MCP syndication tool use the guarded safeFetch, but these two MCP tools do not. A prompt-injected model, or a plan item whose liveUrl was set to an internal address, can make the operator's laptop request loopback, LAN or other internal HTTP services. record_live_version then stores the response HTML as a gzipped snapshot in the file store and the article text and links in a placementVersion row, so internal page content is retained and readable.",
+  "root_cause": "checkPlacementDetailed defaults fetchImpl to global fetch; the MCP call sites do not inject the pinned guarded fetch (companion/net.mjs safeFetch via createPageFetch) that the server and the MCP syndication path use.",
+  "intended_behavior": "Every fetch of a third-party placement URL, and of each redirect hop and each followed client link, refuses non-public addresses at connect time and caps body size and time, whichever process runs the check.",
+  "trace": [
+   {
+    "kind": "entrypoint",
+    "file": "mcp/tools/placementVerify.mjs",
+    "line": 66,
+    "scope": "record_live_version handler",
+    "description": "liveUrl (tool argument, or the plan item's liveUrl) is passed to checkPlacementDetailed with no fetchImpl."
+   },
+   {
+    "kind": "propagation",
+    "file": "mcp/tools/marketplace.mjs",
+    "line": 460,
+    "scope": "verify_link_placement handler",
+    "description": "Same call, same missing fetchImpl."
+   },
+   {
+    "kind": "propagation",
+    "file": "src/lib/placement/checkPlacement.ts",
+    "line": 252,
+    "scope": "checkPlacementDetailed",
+    "description": "fetchImpl defaults to the global fetch; the page is fetched with redirect: follow and the whole body is read before the 5 MB slice."
+   },
+   {
+    "kind": "sink",
+    "file": "src/lib/placement/checkPlacement.ts",
+    "line": 256,
+    "scope": "checkPlacementDetailed",
+    "description": "Request is made to the supplied URL, including http://127.0.0.1:port or private addresses; the response HTML is kept and returned as detailed.html, then gzipped into the file store by placementVerify.mjs."
+   }
+  ],
+  "evidence": [
+   {
+    "file": "server/placementWorker.mjs",
+    "line": 33,
+    "description": "The server copy injects createPageFetch -> safeFetch; the MCP call sites do not."
+   },
+   {
+    "file": "companion/net.mjs",
+    "line": 146,
+    "description": "safeFetch is the guard that is missing on the MCP path; harness shows it refuses the same loopback URL."
+   },
+   {
+    "file": "mcp/tools/placementVerify.mjs",
+    "line": 66,
+    "description": "No fetchImpl or address guard around the call."
+   }
+  ],
+  "conditions": [
+   {
+    "kind": "user_interaction",
+    "description": "The model must be induced (for example by injected text in ingested content) to call record_live_version or verify_link_placement with an internal liveUrl, or a plan item's liveUrl must already hold one; the operator's own deliberate use is not a boundary crossing."
+   },
+   {
+    "kind": "network_routing",
+    "description": "The MCP process runs on the operator's laptop, so loopback and the operator's LAN are reachable; cloud metadata only matters if the MCP is run on a cloud host."
+   },
+   {
+    "kind": "authentication_level",
+    "description": "Requires an active MCP session (operator-equivalent). The lower-trust principal is the prompt-injected model, not an outside caller."
+   }
+  ],
+  "execution": {
+   "attacker_perspective": "A prompt-injected model, or whoever sets a plan item's liveUrl, wants the operator's machine to read an internal HTTP page.",
+   "payloads": [
+    "checkPlacementDetailed('http://127.0.0.1:<port>/internal', 'client.example', {})"
+   ],
+   "instructions": [
+    "Start a loopback HTTP server that returns a small HTML page and counts requests, inside the sandbox.",
+    "Call checkPlacementDetailed with that URL and no fetchImpl, as the MCP tools do.",
+    "Call companion/net.mjs safeFetch with the same URL for comparison."
+   ],
+   "observed_result": "MCP-path (global fetch): status 200, outcome verified, html captured 89 bytes, internal hits 1. safeFetch: ERR_BLOCKED_ADDRESS, internal hits 0."
+  },
+  "remediation": {
+   "strategy": "Have the MCP placement tools pass a guarded fetch (server/placementWorker.mjs createPageFetch, as the MCP syndication tool already does through createGuardedFetch), and make checkPlacementDetailed require a fetchImpl instead of defaulting to global fetch. Add a regression test that the MCP tool path refuses a loopback URL.",
+   "code_changes": []
+  },
+  "severity": {
+   "likelihood": {
+    "score": "low",
+    "reason": "Needs a prompt-injected model or a poisoned plan item on the operator's own laptop; the operator is otherwise trusted."
+   },
+   "impact": {
+    "score": "low",
+    "reason": "Single GET to an internal address with the HTML retained and visible; no write, no credentials sent, loopback and LAN only on a laptop."
+   },
+   "overall_severity": "low"
+  },
+  "confidence": {
+   "score": "medium",
+   "reason": "Source path and bounded loopback check are clear; whether a model can be induced to pass the URL depends on the MCP client setup."
+  },
+  "_hunter": "h04-ssrf"
+ },
+ "backup.restore-drill-manifest-name-path-traversal": {
+  "proposed_verdict": "confirmed",
+  "fingerprint": "backup.restore-drill-manifest-name-path-traversal",
+  "title": "R2 backup manifest file names are used unvalidated as local paths in the restore test (arbitrary file write then delete)",
+  "description": "The monthly (and on-demand) restore test downloads each file listed in an R2 set manifest into a scratch directory using path.join(scratch, f.name), then deletes it. The manifest is read back from the bucket and its file names are never validated. A name such as ../../x makes the drill write a gunzipped, attacker-chosen body (it only has to match the sha256 the same manifest declares) to a path outside the scratch directory and then fsp.rm it. Anyone who can write to the ranklens-backups bucket (a leaked R2 write key, or the Cloudflare account) can therefore make the app server overwrite or delete files it can write, including the vault, the SQLite stores and the secrets folder. The operator laptop script scripts/r2-restore.mjs has the same join and leaves the written file in place.",
+  "root_cause": "f.name from the R2 manifest JSON is passed to path.join with no basename or containment check, and the same unvalidated value is used for the write (createWriteStream) and the cleanup rm.",
+  "intended_behavior": "A restore test reads only from R2 and works inside its own scratch directory; the contents of the bucket must not choose which local paths are written or removed.",
+  "trace": [
+   {
+    "kind": "entrypoint",
+    "file": "server/restoreDrill.mjs",
+    "line": 185,
+    "scope": "tick()",
+    "description": "The monthly timer (started at index.mjs:1756) and POST /api/backup/offsite/restore-test (index.mjs:981) both call runOnce()."
+   },
+   {
+    "kind": "propagation",
+    "file": "server/offsiteBackup.mjs",
+    "line": 609,
+    "scope": "manifest()",
+    "description": "The manifest is parsed from R2 sets/<date>/manifest.json and returned as is."
+   },
+   {
+    "kind": "propagation",
+    "file": "server/restoreDrill.mjs",
+    "line": 157,
+    "scope": "run()",
+    "description": "checkFile(f, path.join(scratch, f.name)) with f.name straight from the manifest."
+   },
+   {
+    "kind": "sink",
+    "file": "server/restoreDrill.mjs",
+    "line": 159,
+    "scope": "run()",
+    "description": "fsp.rm(path.join(scratch, f.name), { force: true }) removes the file written through createWriteStream(dest) at line 67, outside the scratch directory."
+   }
+  ],
+  "evidence": [
+   {
+    "file": "server/restoreDrill.mjs",
+    "line": 67,
+    "description": "createWriteStream(dest) writes the gunzipped object to the manifest-chosen path."
+   },
+   {
+    "file": "server/restoreDrill.mjs",
+    "line": 90,
+    "description": "Only a sha256 and size from the same manifest are compared, so an attacker-supplied manifest passes."
+   },
+   {
+    "file": "scripts/r2-restore.mjs",
+    "line": 55,
+    "description": "Same unvalidated path.join(out, f.name); the file is kept (no rm), so it is an arbitrary file write on the operator machine."
+   }
+  ],
+  "conditions": [
+   {
+    "kind": "third_party_dependency",
+    "description": "The attacker can write objects into the ranklens-backups bucket (R2 write credential or Cloudflare account access); this is a separate credential from the app host."
+   },
+   {
+    "kind": "timing_dependency",
+    "description": "The restore test runs on the 2nd of each month, or when the owner presses the restore-test button."
+   },
+   {
+    "kind": "system_configuration",
+    "description": "R2 backup is configured (RANKLENS_R2_* set); the server process can write the target path."
+   }
+  ],
+  "execution": {
+   "attacker_perspective": "Holder of a write credential for the backup bucket, not the app host.",
+   "payloads": [
+    "manifest.json files[0] = { name: \"../../precious.txt\", key: <gz object>, sha256: <sha of body>, rawBytes: <len> }"
+   ],
+   "instructions": [
+    "In the sandbox, createRestoreDrill() is built with a fake in-memory offsite whose manifest holds the payload above.",
+    "A dummy file precious.txt is placed in the directory two levels above the per-run scratch folder.",
+    "runOnce({date}) is called and the dummy file is checked afterwards."
+   ],
+   "observed_result": "The dummy file existed before the run and was gone afterwards; the run reported ok:true with no problems."
+  },
+  "remediation": {
+   "strategy": "Reject manifest entries whose name is not a plain file name, and use the validated name for the write and the rm; in r2-restore.mjs apply the same check. Also require f.key to start with sets/<date>/.",
+   "code_changes": [
+    {
+     "file_name": "server/restoreDrill.mjs",
+     "fixed_code": "const safeName = (n) => { if (typeof n !== 'string' || n !== path.basename(n) || !/^[A-Za-z0-9._-]+$/.test(n) || n === '.' || n === '..') throw new Error(`manifest file name is not allowed: ${String(n).slice(0, 80)}`); return n; };\n// in run(): const dest = path.join(scratch, safeName(f.name));"
+    }
+   ]
+  },
+  "severity": {
+   "likelihood": {
+    "score": "low",
+    "reason": "Needs write access to the R2 bucket, which is a different credential from the app, plus the monthly or button-triggered drill."
+   },
+   "impact": {
+    "score": "medium",
+    "reason": "The bucket side can remove or overwrite any file the server process can write, including the vault and stores; the written body is deleted again at once, so the lasting effect is deletion."
+   },
+   "overall_severity": "low"
+  },
+  "confidence": {
+   "score": "high",
+   "reason": "Observed locally with the real createRestoreDrill code and a fake in-memory R2; no validation exists anywhere on the path."
+  },
+  "_hunter": "h06-oauth-backup"
+ },
+ "xss.leaflet-tooltip-innerhtml-third-party-names": {
+  "proposed_verdict": "needs_validation",
+  "fingerprint": "xss.leaflet-tooltip-innerhtml-third-party-names",
+  "title": "Map tooltips render third-party Google Maps business names as HTML",
+  "description": "PinMap hands each marker's label string to Leaflet bindTooltip. Leaflet 1.9.4 writes a string tooltip with node.innerHTML. Labels include business names that Google Maps returns for area shops, the #1 business at each grid point, and listing candidates, all authored by third parties. A business named with HTML tags is injected into the operator's page when the tooltip opens. The CSP meta blocks inline event handlers and script, so the expected effect is HTML/style injection and UI spoofing, not script execution.",
+  "claimed_root_cause": "Third-party text is passed to a Leaflet API that interprets strings as HTML, with no escaping of the label before bindTooltip.",
+  "trace": [
+   {
+    "kind": "entrypoint",
+    "file": "src/views/competitors/AreaShops.tsx",
+    "line": 267,
+    "scope": "markers map",
+    "description": "Marker label is built from s.title, the Google Maps business name from the area-shops pull."
+   },
+   {
+    "kind": "entrypoint",
+    "file": "src/views/local/gridParts.tsx",
+    "line": 57,
+    "scope": "gridMarkers",
+    "description": "Dot tooltip label includes the #1 business title for a grid point (detail.businesses[...].title)."
+   },
+   {
+    "kind": "propagation",
+    "file": "src/components/PinMap.tsx",
+    "line": 96,
+    "scope": "draw",
+    "description": "Label is passed unescaped to dm.bindTooltip(m.label) (line 108 does the same for pins). The dot text is escaped locally but the tooltip is not."
+   },
+   {
+    "kind": "sink",
+    "file": "node_modules/leaflet/dist/leaflet-src.esm.js",
+    "line": 10028,
+    "scope": "DivOverlay._updateContent",
+    "description": "A string content is assigned with node.innerHTML = content."
+   }
+  ],
+  "evidence": [
+   {
+    "file": "src/components/PinMap.tsx",
+    "line": 91,
+    "description": "The sibling divIcon html escapes m.text with a local esc(), showing the author knew the HTML path, but m.label is not escaped."
+   },
+   {
+    "file": "server/csp.mjs",
+    "line": 56,
+    "description": "Strongest control: default-src 'self' with no script-src override, so inline handlers and script injected via innerHTML do not run. img-src is limited to self, data, OSM and R2."
+   },
+   {
+    "file": "src/views/client/Location.tsx",
+    "line": 103,
+    "description": "A third variant: listing candidates' l.title go to the same tooltip."
+   }
+  ],
+  "blockers": [
+   "No DOM implementation or browser is installed, so rendering of an injected tooltip was not observed locally.",
+   "Whether real Google Maps names can contain '<' or '>' is a provider fact outside source."
+  ],
+  "validation_plan": {
+   "local": "In a local browser against a throwaway vault, give an area-shop or grid #1 business a dummy title such as <b style=\"position:fixed;inset:0;background:red\">x</b> and hover its marker. Check that the markup renders and that an <img onerror> variant is blocked by the CSP meta. Fix: bindTooltip(Object.assign(document.createElement('span'), {textContent: m.label})).",
+   "deployment": "Owner check: search the area-shops or grid data for any stored business title containing '<' or '>' as the stored data shows."
+  },
+  "_hunter": "h08-xss-render"
+ },
+ "ssrf.mcp-placement-check-unguarded-fetch": {
+  "proposed_verdict": "confirmed",
+  "fingerprint": "ssrf.mcp-placement-check-unguarded-fetch",
+  "title": "MCP link-check tools fetch model- or publisher-chosen URLs with an unguarded global fetch (SSRF from the operator's machine)",
+  "description": "record_live_version and verify_link_placement take a liveUrl and pass it to checkPlacementDetailed/checkPlacement. That function uses the global fetch with redirect follow and no private-address check. The MCP process runs on the operator's laptop, so a prompt-injected tool call, or any third-party publisher page that 302-redirects, makes it send GET requests to loopback or LAN services; the response is read, stored as a gzipped snapshot in the file store (record_live_version), and a reachable/unreachable error tells the model what is listening. add_syndication_urls and the server's weekly monitor use a guarded fetch; these two tools do not.",
+  "root_cause": "checkPlacement.ts defaults fetchImpl to the unguarded global fetch (line 252) and follows redirects (lines 210, 257); the two MCP tools never pass the guarded fetch that server/placementMonitor.mjs createGuardedFetch or server/syndication.mjs assertPublicUrl provide.",
+  "intended_behavior": "Every outbound fetch of a URL not fixed by the app must refuse private, loopback and link-local addresses at every redirect hop, as add_syndication_urls (makeCheckLink with assertPublicUrl) and the server placement monitor already do.",
+  "trace": [
+   {
+    "kind": "entrypoint",
+    "file": "mcp/tools/placementVerify.mjs",
+    "line": 47,
+    "scope": "record_live_version inputSchema",
+    "description": "liveUrl is z.string().url(): any http(s) URL, including http://127.0.0.1 or a LAN address, is accepted; it may also come from item.liveUrl."
+   },
+   {
+    "kind": "propagation",
+    "file": "mcp/tools/placementVerify.mjs",
+    "line": 66,
+    "scope": "record_live_version handler",
+    "description": "checkPlacementDetailed(url, domain, ...) is called with no fetchImpl, so the default applies, including under dryRun."
+   },
+   {
+    "kind": "propagation",
+    "file": "mcp/tools/marketplace.mjs",
+    "line": 460,
+    "scope": "verify_link_placement handler",
+    "description": "Same: checkPlacement(liveUrl, domain, ...) with no fetchImpl; liveUrl is z.string().url() at line 443."
+   },
+   {
+    "kind": "sink",
+    "file": "src/lib/placement/checkPlacement.ts",
+    "line": 256,
+    "scope": "checkPlacementDetailed",
+    "description": "fetchImpl = global fetch (line 252) called with redirect: follow; the body (5 MB) is read and, in record_live_version, gzipped and uploaded via uploadFile (placementVerify.mjs line 80)."
+   }
+  ],
+  "evidence": [
+   {
+    "file": "src/lib/placement/checkPlacement.ts",
+    "line": 252,
+    "description": "default fetchImpl = fetch, no address guard anywhere in this file."
+   },
+   {
+    "file": "mcp/tools/pr.mjs",
+    "line": 400,
+    "description": "Strongest visible control exists for the sibling tool: makeCheckLink(checkPlacement, netOpts()) uses assertPublicUrl; the two tools above skip it."
+   },
+   {
+    "file": "server/placementMonitor.mjs",
+    "line": 90,
+    "description": "createGuardedFetch (public-address check each hop) exists and is used server-side but not imported by the MCP tools."
+   }
+  ],
+  "conditions": [
+   {
+    "kind": "environmental_dependency",
+    "description": "The MCP process runs where loopback or LAN services exist (the operator's laptop runs the app's local companion and the LinkMap worker per project notes); no effect on a host with nothing internal listening."
+   },
+   {
+    "kind": "user_interaction",
+    "description": "A tool call is made, either by a prompt-injected model or by the operator verifying a placement on a third-party page that redirects to an internal address."
+   },
+   {
+    "kind": "data_state",
+    "description": "For a stored snapshot the target must be reachable and the client's domain-matching link need not be present (outcome lost still stores the page)."
+   }
+  ],
+  "execution": {
+   "attacker_perspective": "A third-party publisher whose page the operator verifies, or injected text that steers the model's liveUrl argument.",
+   "payloads": [
+    "liveUrl=http://127.0.0.1:<port>/direct",
+    "publisher page answering 302 Location: http://127.0.0.1:<port>/admin"
+   ],
+   "instructions": [
+    "In the sandbox, start two loopback HTTP servers (an 'internal' one returning a marker page and a 'publisher' one that redirects to it).",
+    "Import checkPlacementDetailed from src/lib/placement/checkPlacement.ts (the function both tools call unchanged) and call it with the direct URL, the redirecting URL and a closed port.",
+    "Compare the servers' request logs and the returned html/outcome."
+   ],
+   "observed_result": "Both calls fetched the internal loopback service (hits logged with the RankLens link check user agent), returned status 200 and the page HTML containing the marker; the closed port returned outcome unreachable with a fetch-failed error."
+  },
+  "remediation": {
+   "strategy": "Make the guarded fetch the default for these tools: pass createGuardedFetch() (or build the checker with makeCheckLink) from record_live_version and verify_link_placement, and drop the unguarded default in checkPlacement.ts so a caller must supply a fetcher. Add a test that a loopback liveUrl and a redirect to loopback are refused."
+  },
+  "severity": {
+   "likelihood": {
+    "score": "medium",
+    "reason": "Reachable by a normal tool call; a redirect needs only a hostile publisher page the operator legitimately checks."
+   },
+   "impact": {
+    "score": "low",
+    "reason": "Blind GET with stored-but-not-returned body and a reachability oracle; no write primitive shown."
+   },
+   "overall_severity": "low"
+  },
+  "confidence": {
+   "score": "high",
+   "reason": "The shared function was exercised locally with loopback services and redirect; the two tool call sites were read and pass no fetcher."
+  },
+  "_hunter": "w4b-mcp-rest"
+ },
+ "backup.r2-manifest-file-name-path-traversal": {
+  "proposed_verdict": "confirmed",
+  "fingerprint": "backup.r2-manifest-file-name-path-traversal",
+  "title": "R2 backup-set manifest file names are joined to a local path unchecked (path traversal in r2-restore.mjs and pull.mjs)",
+  "description": "scripts/r2-restore.mjs and tools/backup-pull/pull.mjs read manifest.json from the R2 bucket and write each downloaded object to path.join(<dir>, f.name) with no name validation or containment check. A manifest naming '../x' writes outside the chosen --out/--dir folder; content is whatever object f.key points to (the sha256 in the manifest is attacker-chosen too, so it passes). Anyone who can write the ranklens-backups bucket (the hosted server holds a write token) can thereby write files on the operator's Mac when a restore or the weekly launchd pull runs. server/restoreDrill.mjs on the server has the same pattern (path.join(scratch, f.name) then write and rm force), reported under uncovered.",
+  "root_cause": "The manifest is treated as trusted data; f.name is used as a path component without basename/allow-list validation or a resolved-path-inside-root check, and f.key is not required to sit under sets/<date>/.",
+  "intended_behavior": "Every file of a set lands inside the target folder under its own plain name, whatever the manifest says; a manifest with a name that is not a plain file name is refused.",
+  "trace": [
+   {
+    "kind": "entrypoint",
+    "file": "scripts/r2-restore.mjs",
+    "line": 49,
+    "scope": "top-level",
+    "description": "Reads sets/<date>/manifest.json from R2 and JSON.parses it; names and keys in it are not validated."
+   },
+   {
+    "kind": "propagation",
+    "file": "scripts/r2-restore.mjs",
+    "line": 55,
+    "scope": "for (const f of manifest.files)",
+    "description": "dest = path.join(out, f.name): '..' segments in f.name escape out."
+   },
+   {
+    "kind": "sink",
+    "file": "scripts/r2-restore.mjs",
+    "line": 63,
+    "scope": "pipeline(...)",
+    "description": "fs.createWriteStream(dest) writes the gunzipped R2 object (f.key) to the escaped path, then compares the hash with the attacker-supplied manifest value."
+   }
+  ],
+  "evidence": [
+   {
+    "file": "tools/backup-pull/pull.mjs",
+    "line": 83,
+    "description": "Same flaw in the weekly automated pull: download(f.key, path.join(dir, `${f.name}.gz`), f); observed to write <dir>/sets/ESCAPED-restore.txt.gz, one level above the set folder (the .gz suffix limits it to *.gz files)."
+   },
+   {
+    "file": "server/restoreDrill.mjs",
+    "line": 157,
+    "description": "Server-side monthly restore drill does checkFile(f, path.join(scratch, f.name)) and fsp.rm(path.join(scratch, f.name), {force:true}) on the same untrusted manifest."
+   },
+   {
+    "file": "server/offsiteBackup.mjs",
+    "line": 93,
+    "description": "BUCKET_RE only pins the bucket name; nothing signs or authenticates manifest contents beyond R2 write access."
+   }
+  ],
+  "conditions": [
+   {
+    "kind": "third_party_dependency",
+    "description": "The attacker must be able to write objects in the ranklens-backups R2 bucket (for example by stealing the read/write token held in the Hostinger env, or a compromised app server)."
+   },
+   {
+    "kind": "user_interaction",
+    "description": "The operator runs scripts/r2-restore.mjs (manual, no suffix restriction) or the launchd weekly tools/backup-pull/pull.mjs runs (automatic, writes only *.gz-suffixed names) against the poisoned set."
+   },
+   {
+    "kind": "data_state",
+    "description": "The poisoned set must be the one picked: 'latest' for r2-restore, newest and each first-of-month set for pull.mjs."
+   }
+  ],
+  "execution": {
+   "attacker_perspective": "Holder of an R2 write token for the backup bucket, with no access to the operator's Mac.",
+   "payloads": [
+    "manifest.json {\"files\":[{\"name\":\"../ESCAPED-restore.txt\",\"key\":\"sets/2026-10-27/payload.gz\",\"sha256\":\"<sha256 of unpacked bytes>\",\"rawBytes\":<n>}]} plus the gzipped object sets/2026-10-27/payload.gz"
+   ],
+   "instructions": [
+    "Start the loopback fake R2 in harness.mjs (RANKLENS_R2_ENDPOINT override) inside the sandbox with scratch-only writes.",
+    "Import scripts/r2-restore.mjs with argv --date latest --out <scratch>/work/restore-parent/restore.",
+    "Check whether ESCAPED-restore.txt exists in the parent of --out.",
+    "Import tools/backup-pull/pull.mjs --dir <scratch>/work/pull-parent/backups and check where ESCAPED-restore.txt.gz lands."
+   ],
+   "observed_result": "r2-restore printed 'ok ../ESCAPED-restore.txt', exit 0; the file was created in the parent of --out and not inside it. pull.mjs wrote sets/ESCAPED-restore.txt.gz outside the set folder <dir>/sets/<date>/ (then failed writing manifest.json)."
+  },
+  "remediation": {
+   "strategy": "Validate manifest entries before use: require f.name to match /^[A-Za-z0-9][A-Za-z0-9._-]*$/ (no separators), f.key to start with sets/<date>/ and equal that prefix plus f.name+'.gz', and after path.resolve require the destination to be inside the root; apply the same in server/restoreDrill.mjs. Ideally also have the server write f.name from the fixed source list, not from R2.",
+   "code_changes": [
+    {
+     "file_name": "scripts/r2-restore.mjs",
+     "fixed_code": "if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(f.name)) throw new Error(`refusing manifest name ${JSON.stringify(f.name)}`);\nconst dest = path.join(out, f.name);\nif (path.dirname(path.resolve(dest)) !== path.resolve(out)) throw new Error('name escapes --out');"
+    }
+   ]
+  },
+  "severity": {
+   "likelihood": {
+    "score": "low",
+    "reason": "Needs a stolen or abused R2 write token (or server compromise) and the operator running a restore or the weekly pull on the poisoned set."
+   },
+   "impact": {
+    "score": "medium",
+    "reason": "Arbitrary file write as the operator on the Mac via r2-restore (e.g. a shell startup file); only *.gz-suffixed names via the automatic pull."
+   },
+   "overall_severity": "low"
+  },
+  "confidence": {
+   "score": "high",
+   "reason": "Observed locally against a loopback fake R2 for r2-restore.mjs and pull.mjs; the end-to-end path from a real bucket is source-visible and identical except for the endpoint."
+  },
+  "_hunter": "h10-obvious-supply"
+ },
+ "dos.public-report-link-full-vault-read": {
+  "proposed_verdict": "confirmed",
+  "fingerprint": "dos.public-report-link-full-vault-read",
+  "title": "Public report link triggers two full-vault file reads per request",
+  "description": "GET /r/<token> needs no sign-in. For a valid approved-report token, the handler reads the vault's project table twice through the in-process vault, and each read loads the entire vault file into memory and scans it. Anyone holding a share link (the shop owner, staff, or anyone the link is forwarded to) can repeat it at 60 requests a minute per address with no concurrency limit, which multiplies the vault's size into process memory and event-loop time and can take the whole app down.",
+  "root_cause": "A public, link-keyed route is served by code written for authenticated internal use: vault.read() maps to /__vault/tables, which does fh.readFile() on the whole vault file and tableSpans() over it on every call, with no memo, single-flight or concurrency bound. The route's only guard is a per-IP count of 60/min.",
+  "intended_behavior": "A report-link visitor should cost O(report size): a store lookup plus at most a small cached project-existence check, never a read proportional to all clients' data.",
+  "trace": [
+   {
+    "kind": "entrypoint",
+    "file": "server/index.mjs",
+    "line": 678,
+    "scope": "handleRequestInner /r/<token>",
+    "description": "GET /r/<token> handled before the session gate; only guard is overLimit(ip:rshare, 60, 60s)."
+   },
+   {
+    "kind": "propagation",
+    "file": "server/index.mjs",
+    "line": 689,
+    "scope": "handleRequestInner",
+    "description": "Calls reportsApi.shared(token); the cheap indexed byToken lookup is the only thing that rejects an unknown token."
+   },
+   {
+    "kind": "propagation",
+    "file": "server/reportService.mjs",
+    "line": 562,
+    "scope": "shared",
+    "description": "For a valid token, reads vault.read(['project']) to check the client is not trashed, then present() runs brandOf() which reads vault.read(['project','reportAgency']) again (line 64)."
+   },
+   {
+    "kind": "propagation",
+    "file": "server/placementMonitor.mjs",
+    "line": 220,
+    "scope": "createInProcessVault.read",
+    "description": "Turns the read into an in-process GET /__vault/tables call straight to vault.handle, bypassing index.mjs's vault rate buckets."
+   },
+   {
+    "kind": "sink",
+    "file": "server/vaultCore.mjs",
+    "line": 1283,
+    "scope": "readTables",
+    "description": "fh.readFile() loads the entire vault file, then tablesBody -> tableSpans scans every byte synchronously to slice out a few tables."
+   }
+  ],
+  "evidence": [
+   {
+    "file": "server/vaultCore.mjs",
+    "line": 1283,
+    "description": "const buf = await fh.readFile(): whole-file read per call, no cache keyed on mtime for table bytes (only table hashes are cached)."
+   },
+   {
+    "file": "server/vaultPatch.mjs",
+    "line": 200,
+    "description": "tablesBody runs tableSpans(buf) over the full buffer on the main thread before slicing."
+   },
+   {
+    "file": "server/index.mjs",
+    "line": 681,
+    "description": "Only limiter on the route is per-IP request count; no in-flight cap. The auth-fail path never reaches the vault because byToken returns null first."
+   },
+   {
+    "file": "server/reportService.mjs",
+    "line": 64,
+    "description": "Second whole-file read per hit via brandOf inside present()."
+   }
+  ],
+  "conditions": [
+   {
+    "kind": "authentication_level",
+    "description": "Needs a valid approved-report share token (192-bit); no session. Lower-trust holders: the client's staff, anyone the link is forwarded to, a leaked link."
+   },
+   {
+    "kind": "data_state",
+    "description": "Impact scales with the vault file size (architecture notes about 500 MB in production, so about 1 GB read per hit, two sequential 500 MB buffers); the in-flight vault shrink reduces but does not remove the multiplier."
+   },
+   {
+    "kind": "environmental_dependency",
+    "description": "Peak memory depends on concurrent connections (no cap in source) against the host's memory limit (4 GB per owner notes), and on any CDN or platform concurrency limit in front, which are outside the repository."
+   }
+  ],
+  "execution": {
+   "attacker_perspective": "A holder of one /r/<token> link, unauthenticated, repeating GET /r/<token>.",
+   "payloads": [
+    "GET /r/<valid 32-char token> with no cookie (modelled by svc.shared(token) against the real vault routes)"
+   ],
+   "instructions": [
+    "Create a dummy vault file of about 20 MB in a scratch directory with createVaultRoutes.",
+    "Create an in-memory report store with one approved report and its share token.",
+    "Wrap FileHandle.prototype.readFile to count bytes, call createReportService(...).shared(token) once for an unknown token and once for the valid token, in the offline sandbox."
+   ],
+   "observed_result": "Unknown token: 0 bytes read. Valid token: 2 whole-file reads, 40,032,722 bytes for a 20,016,361-byte vault (ratio 2.00), 80 ms for 20 MB. Only one request was made; no concurrency or stress was applied."
+  },
+  "remediation": {
+   "strategy": "Do not read the vault on the public route. Keep the trashed/deleted flag in the report store (or a small memo of non-trashed client ids refreshed at most every 30-60 s, single-flight, keyed on vault mtime), pass the already-read project and reportAgency rows into present() so there is one read, and cap in-flight /r/ requests (for example 4) returning 503 beyond that.",
+   "code_changes": [
+    {
+     "file_name": "server/reportService.mjs",
+     "fixed_code": "// shared(): replace the two vault.read calls with a memoised, single-flight lookup, e.g. const live = await memo60s(() => vault.read(['project','reportAgency'])); reuse `live` for the project check and the brand, and add an in-flight counter in the /r/ handler that answers 503 above a small limit."
+    }
+   ]
+  },
+  "severity": {
+   "likelihood": {
+    "score": "medium",
+    "reason": "Needs a valid share link, which clients and their staff hold by design, plus a modest number of concurrent requests; no special skill."
+   },
+   "impact": {
+    "score": "medium",
+    "reason": "Whole-process memory spike and multi-second event-loop stalls (every client's data and the job queue share the process); recovery is a platform restart. Magnitude depends on the deployed vault size."
+   },
+   "overall_severity": "medium"
+  },
+  "confidence": {
+   "score": "medium",
+   "reason": "Per-hit double full-file read is measured locally; the exact production vault size, host memory ceiling and any CDN concurrency limit were not observable offline."
+  },
+  "_hunter": "h11-dos-memory"
+ },
+ "dos.login-shared-throttle-bucket-lockout": {
+  "proposed_verdict": "needs_validation",
+  "_hunter": "parent-from-h01-h11-hardening",
+  "fingerprint": "dos.login-shared-throttle-bucket-lockout",
+  "title": "Anyone can lock the owner (and the MCP) out of sign-in if the app sees every visitor as one address",
+  "description": "POST /auth/login keys its 5-attempts-per-15-minutes throttle on the signed rl_device cookie when present, else on the socket peer address. With RANKLENS_TRUSTED_PROXIES at its default of 0 and the app behind Hostinger's proxy, every unauthenticated visitor shares one key. Five wrong passwords from a stranger then make the next 15 minutes of login attempts return 429 for any client without a device cookie: a new browser, a private window and the MCP server, which logs in by password with no device cookie. Repeating five requests every 15 minutes keeps it up. A browser that already has a device cookie is unaffected. The behaviour is known and was accepted by the developer as a trade-off against password brute force.",
+  "claimed_root_cause": "The login throttle key falls back to the socket peer address, which behind a reverse proxy is the proxy, and the trusted-proxy count that would recover the real client address is left at 0 because the hosting hop count is unverified.",
+  "trace": [
+   {
+    "kind": "entrypoint",
+    "file": "server/index.mjs",
+    "line": 613,
+    "scope": "POST /auth/login",
+    "description": "Unauthenticated request; throttle key chosen at line 618 from the device cookie or the client IP."
+   },
+   {
+    "kind": "propagation",
+    "file": "server/clientIp.mjs",
+    "line": 42,
+    "scope": "clientIp",
+    "description": "With trusted<=0 the function returns the socket peer, which is the proxy when one sits in front."
+   },
+   {
+    "kind": "sink",
+    "file": "server/auth.mjs",
+    "line": 194,
+    "scope": "reserveLoginAttempt",
+    "description": "Spends one of five attempts for the shared key before the password is checked, so a stranger consumes the owner's attempts."
+   }
+  ],
+  "evidence": [
+   {
+    "file": "server/index.mjs",
+    "line": 618,
+    "description": "throttleKey = device ? device:<id> : ip. Only browsers with a signed device cookie escape the shared bucket."
+   },
+   {
+    "file": "mcp/vaultSource.mjs",
+    "line": 130,
+    "description": "The MCP logs in with the password and no device cookie, so it uses the shared bucket."
+   },
+   {
+    "file": "docs/AUDIT-2026-09-24.md",
+    "line": 57,
+    "description": "The earlier audit recorded the shared-bucket lockout and the device-cookie mitigation."
+   }
+  ],
+  "blockers": [
+   "Whether Hostinger presents every visitor to the app as one socket address is a hosting fact that is not in the repository.",
+   "The deployed value of RANKLENS_TRUSTED_PROXIES is not in the repository (docs say it stayed at 0 because the hop count is unverified)."
+  ],
+  "validation_plan": {
+   "local": "In the sandbox, start the throwaway server (default RANKLENS_TRUSTED_PROXIES=0), send 5 wrong passwords to POST /auth/login without a device cookie, then send the correct dummy password without a cookie and expect 429; repeat with a signed rl_device cookie and expect a normal 302.",
+   "deployment": "Owner check: in hPanel read RANKLENS_TRUSTED_PROXIES, and compare the address recorded for one of your own sign-ins (Settings, Sign-ins list) with your real public address; if every row shows the same proxy address, the shared bucket is real. If so, set RANKLENS_TRUSTED_PROXIES to the verified hop count."
+  }
+ },
+ "spend.companion-proxy-scheme-relative-path-skips-ceiling": {
+  "proposed_verdict": "confirmed",
+  "fingerprint": "spend.companion-proxy-scheme-relative-path-skips-ceiling",
+  "title": "Scheme-relative path through /api/companion skips the daily paid-job spend ceiling",
+  "description": "The app mount only reserves the DataForSEO/Ahrefs daily ceiling when the rewritten path starts with '/v1/jobs'. The companion router then re-parses the same string with new URL(req.url,'http://localhost'), so a request to /api/companion//<any-host>/v1/jobs is rewritten to '//<host>/v1/jobs', is not reserved, yet is dispatched as POST /v1/jobs. The job is created and billed to the provider with no ceiling check and no count. Only the per-IP 10/min job bucket still applies.",
+  "root_cause": "Two components canonicalise the path differently: companionMount.mjs uses a prefix test on a raw string slice, companion/server.mjs uses WHATWG URL parsing in which a leading '//' makes the first segment a host.",
+  "intended_behavior": "Every POST that the companion dispatches as /v1/jobs must first pass spend.reserve(estimateCost(body)); the file comment says the ceiling is 'not optional once provider keys are server-side'.",
+  "trace": [
+   {
+    "kind": "entrypoint",
+    "file": "server/index.mjs",
+    "line": 776,
+    "scope": "handleRequestInner",
+    "description": "Any session-authenticated path beginning /api/companion/ (including a double slash) is forwarded to companion.handle."
+   },
+   {
+    "kind": "propagation",
+    "file": "server/companionMount.mjs",
+    "line": 279,
+    "scope": "handle",
+    "description": "rewritten = pathname.slice('/api/companion'.length) gives '//x/v1/jobs'."
+   },
+   {
+    "kind": "propagation",
+    "file": "server/companionMount.mjs",
+    "line": 282,
+    "scope": "handle",
+    "description": "startsWith('/v1/jobs') is false, so readJson/estimateCost/spend.reserve are skipped; req.url = rewritten and the bearer token is injected (line 306-307)."
+   },
+   {
+    "kind": "sink",
+    "file": "companion/server.mjs",
+    "line": 753,
+    "scope": "handle",
+    "description": "new URL('//x/v1/jobs','http://localhost').pathname === '/v1/jobs', so the paid POST /v1/jobs branch runs and processJob starts provider calls."
+   }
+  ],
+  "evidence": [
+   {
+    "file": "server/companionMount.mjs",
+    "line": 282,
+    "description": "Guard keyed on the unparsed string prefix."
+   },
+   {
+    "file": "companion/server.mjs",
+    "line": 681,
+    "description": "Router re-parses req.url with new URL, accepting scheme-relative targets."
+   },
+   {
+    "file": "server/index.mjs",
+    "line": 788,
+    "description": "Only the per-IP job bucket (10/min) remains; it is not a spend control."
+   }
+  ],
+  "conditions": [
+   {
+    "kind": "authentication_level",
+    "description": "A valid rl_session cookie and same-site request (sameSiteWrite): the operator, a hijacked session, or script running in the operator's origin. No lower-trust principal was found that can choose this path: the SPA and mcp/tools/imports.mjs use fixed paths."
+   },
+   {
+    "kind": "system_configuration",
+    "description": "A provider key configured server-side (or supplied in the body) so the job does real work; the ceiling is the only per-day cap on these routes."
+   }
+  ],
+  "execution": {
+   "attacker_perspective": "A holder of the operator's authenticated session who requests the double-slash path.",
+   "payloads": [
+    "POST /api/companion//x/v1/jobs {\"kind\":\"domain-traffic\",\"provider\":{\"name\":\"ahrefs\",\"apiKey\":\"dummy\"},\"items\":[25 x {\"id\":..,\"domain\":..}]} with MAX_AHREFS_UNITS_PER_DAY=10"
+   ],
+   "instructions": [
+    "Run agents/w2b-companion-proxy/artifacts/proxy_bypass.mjs under the sandbox wrapper: it imports server/index.mjs in-process on loopback with a dummy password, no provider keys and tiny ceilings, logs in, and posts the same body to the normal and the double-slash path, reading /api/spend after each."
+   ],
+   "observed_result": "Normal path: 429 'daily Ahrefs ceiling reached (0/10 units used; this request needs 250)'. Double-slash path: 200 with a jobId and estimated units 250; /api/spend ahrefsUnits stays 0. Same for a serp-check: '//localhost/v1/jobs' and '//x/v1/jobs' returned 200 while '/v1/jobs/' returned 429 once the 0.01 USD ceiling was used, and dataforseoUsd was not incremented by the bypassed jobs."
+  },
+  "remediation": {
+   "strategy": "Canonicalise once, in the mount, with the same parser the router uses, and refuse anything that is not a plain single-slash /v1/... path; guard on the canonical path.",
+   "code_changes": [
+    {
+     "file_name": "server/companionMount.mjs",
+     "fixed_code": "const rewritten = pathname.slice(PREFIX.length) + (search || \"\");\nif (!/^\\/v1\\/[^\\\\]*$/.test(pathname.slice(PREFIX.length)) || pathname.includes(\"//\")) { sendJson(res, 404, { error: \"Not found\", code: \"not-found\" }); return true; }\nconst canon = new URL(rewritten, \"http://localhost\");\nif (canon.pathname !== pathname.slice(PREFIX.length)) { sendJson(res, 404, { error: \"Not found\", code: \"not-found\" }); return true; }\n// then test canon.pathname === \"/v1/jobs\" for the guard; add a regression test posting to /api/companion//x/v1/jobs over a tiny ceiling and expecting 404/429."
+    }
+   ]
+  },
+  "severity": {
+   "likelihood": {
+    "score": "low",
+    "reason": "Needs an authenticated same-site request that deliberately uses a malformed path; nothing in the app or MCP produces it."
+   },
+   "impact": {
+    "score": "medium",
+    "reason": "Removes the only daily cap on paid Ahrefs/DataForSEO jobs for that session; body limit is 5 MB per request at 10 requests per minute."
+   },
+   "overall_severity": "low"
+  },
+  "confidence": {
+   "score": "high",
+   "reason": "Reproduced locally against the real server code with a dummy ceiling; the divergence is visible in two adjacent source lines."
+  },
+  "_hunter": "w2b-companion-proxy"
+ },
+ "output.spend-calls-csv-formula-injection": {
+  "proposed_verdict": "confirmed",
+  "fingerprint": "output.spend-calls-csv-formula-injection",
+  "title": "DataForSEO calls CSV export does not neutralise spreadsheet formulas",
+  "description": "GET /api/costs/spend/calls?format=csv writes the 'what' text of every call (keyword text, or free text a LinkMap integration token reports through POST /api/v1/spend) into a CSV with only RFC-4180 quoting. A value beginning with '=' stays a formula cell when the operator opens the file in a spreadsheet.",
+  "root_cause": "callsCsv() escapes quotes, commas and newlines but does not prefix cells starting with = + - @ tab or CR.",
+  "intended_behavior": "Exported cells that originate from third-party or integration text are inert data when opened in a spreadsheet.",
+  "trace": [
+   {
+    "kind": "entrypoint",
+    "file": "server/spendApi.mjs",
+    "line": 262,
+    "scope": "v1Routes POST /api/v1/spend",
+    "description": "A results-scope integration token (when the spend-report switch is on) posts items with free-text 'what'."
+   },
+   {
+    "kind": "propagation",
+    "file": "server/spendLedger.mjs",
+    "line": 584,
+    "scope": "reportExternal",
+    "description": "text(it.what,200) is stored without character filtering."
+   },
+   {
+    "kind": "propagation",
+    "file": "server/spendApi.mjs",
+    "line": 207,
+    "scope": "handle",
+    "description": "The CSV branch passes ledger.allRows(f) to callsCsv."
+   },
+   {
+    "kind": "sink",
+    "file": "src/lib/spend/ledger.ts",
+    "line": 514,
+    "scope": "callsCsv",
+    "description": "The 'what' column goes through esc(), which only quotes."
+   }
+  ],
+  "evidence": [
+   {
+    "file": "src/lib/spend/ledger.ts",
+    "line": 509,
+    "description": "esc() has no formula-prefix guard."
+   }
+  ],
+  "conditions": [
+   {
+    "kind": "system_configuration",
+    "description": "The LinkMap spend-report switch is ON (default OFF), or a keyword string beginning with '=' is tracked."
+   },
+   {
+    "kind": "user_interaction",
+    "description": "The operator downloads the CSV and opens it in a spreadsheet application that evaluates formulas."
+   }
+  ],
+  "execution": {
+   "attacker_perspective": "An integration-token holder with scope results, or an author of a tracked keyword string.",
+   "payloads": [
+    "what: =HYPERLINK(\"http://127.0.0.1/x\",\"click\")"
+   ],
+   "instructions": [
+    "Run agents/w2b-companion-proxy/artifacts/csv_check.mjs under the sandbox wrapper: it calls callsCsv on one row whose 'what' starts with '='."
+   ],
+   "observed_result": "The output row contains the cell \"=HYPERLINK(\"\"http://127.0.0.1/x\"\",\"\"click\"\")\" , which a spreadsheet treats as a formula."
+  },
+  "remediation": {
+   "strategy": "In esc(), prefix a single quote (or a tab) to any string cell whose first character is =, +, -, @, tab or CR before quoting; apply the same helper to every CSV export.",
+   "code_changes": [
+    {
+     "file_name": "src/lib/spend/ledger.ts",
+     "fixed_code": "const s0 = v == null ? \"\" : String(v);\nconst s = /^[=+\\-@\\t\\r]/.test(s0) && typeof v === \"string\" ? \"'\" + s0 : s0;"
+    }
+   ]
+  },
+  "severity": {
+   "likelihood": {
+    "score": "low",
+    "reason": "Requires the switch to be on (default off) or a hostile keyword, plus the operator opening the file in a spreadsheet."
+   },
+   "impact": {
+    "score": "low",
+    "reason": "A spreadsheet formula running on the operator's machine, such as a hyperlink or external reference; no server-side effect."
+   },
+   "overall_severity": "low"
+  },
+  "confidence": {
+   "score": "medium",
+   "reason": "Output demonstrated locally; whether a given spreadsheet application evaluates the cell is client behaviour."
+  },
+  "_hunter": "w2b-companion-proxy"
+ },
+ "availability.shared-peer-bucket-unauth-routes": {
+  "proposed_verdict": "needs_validation",
+  "fingerprint": "availability.shared-peer-bucket-unauth-routes",
+  "title": "Unauthenticated per-address buckets may collapse into one shared bucket behind Hostinger's proxy",
+  "description": "The login throttle, the /r/<token> limit (60 per minute, counting every hit) and the bad-bearer limit are keyed by the socket peer address because RANKLENS_TRUSTED_PROXIES defaults to 0. If Hostinger's proxy is the TCP peer, any internet visitor shares one bucket with everyone: five wrong passwords lock every browser without an rl_device cookie and the MCP (its signIn() sends no device cookie) out for 15 minutes, and 61 requests a minute to /r/anything makes every report-link visitor get 429. The code comments accept the login lockout; the /r/ and MCP effects are not mentioned.",
+  "claimed_root_cause": "Rate-limit identity is the socket peer; the deployed peer is not visible in source, and /r/ counts valid hits as well as misses.",
+  "trace": [
+   {
+    "kind": "entrypoint",
+    "file": "server/index.mjs",
+    "line": 679,
+    "scope": "GET /r/<token>",
+    "description": "overLimit(`${ip}:rshare`, 60, 60s) is charged before the token is looked up, for hits and misses alike"
+   },
+   {
+    "kind": "propagation",
+    "file": "server/clientIp.mjs",
+    "line": 42,
+    "scope": "clientIp",
+    "description": "with trusted<=0 returns req.socket.remoteAddress, whatever sits in front"
+   },
+   {
+    "kind": "propagation",
+    "file": "server/index.mjs",
+    "line": 618,
+    "scope": "POST /auth/login",
+    "description": "throttleKey = device:<signed id> if the cookie is present, else the shared ip"
+   },
+   {
+    "kind": "sink",
+    "file": "mcp/vaultSource.mjs",
+    "line": 129,
+    "scope": "signIn",
+    "description": "MCP posts the password with no rl_device cookie, so it uses the shared bucket and gets HTTP 429 while an outsider burns it"
+   }
+  ],
+  "evidence": [
+   {
+    "file": "server/clientIp.mjs",
+    "line": 29,
+    "description": "comment states that behind a proxy everyone shares one bucket and five bad passwords lock the door for all"
+   },
+   {
+    "file": "server/auth.mjs",
+    "line": 194,
+    "description": "reserveLoginAttempt counts per key, 5 per 15 min, in memory"
+   },
+   {
+    "file": "server/v1Api.mjs",
+    "line": 49,
+    "description": "contrast: v1 limit charges failures only, so valid tokens are not starved"
+   }
+  ],
+  "blockers": [
+   "The TCP peer address Hostinger's LiteSpeed Node runner presents to the app (proxy address vs real client) is not in source",
+   "Value of RANKLENS_TRUSTED_PROXIES in hPanel is not in source"
+  ],
+  "validation_plan": {
+   "deployment": "Owner opens the app's sign-in log (signins, shows the socket peer beside the last X-Forwarded-For hop) and compares a sign-in from his phone and from his laptop: if the socket peer is identical for both and is not his address, the buckets are shared. Also read RANKLENS_TRUSTED_PROXIES in hPanel. Do not probe the live site.",
+   "local": "Unit-test clientIp/bucket keys with two requests that have the same socket peer and different X-Forwarded-For; then add a test that /r/ charges only misses and that the MCP login can present a device cookie."
+  },
+  "_hunter": "w2d-lifecycle-deploy"
+ },
+ "lifecycle.placement-monitor-ignores-trashed-client": {
+  "proposed_verdict": "confirmed",
+  "fingerprint": "lifecycle.placement-monitor-ignores-trashed-client",
+  "title": "Weekly placement re-check ignores the trash: a trashed client's links are still fetched and paid-index-checked",
+  "description": "server/placementMonitor.mjs builds its target list from every linkPlanItem and syndication row whose project still exists in the project table. A client moved to the trash keeps its project row (trashedAt and purgeAt set), so for up to 30 days the monitor still fetches third-party pages, spends DataForSEO index queries (about $0.002 each, up to 25 per pass, monthly per URL), writes placementVersion rows and R2 snapshots, and keeps raising alerts in /api/placement/alerts. Every other scheduler skips trashed clients.",
+  "root_cause": "targetsOf() tests that the project exists but not project.trashedAt (or deletedAt).",
+  "intended_behavior": "Trash means stop all scheduled and paid work for the client (the research, GBP-extras, rank, AI, grid, page-watch and GA4 schedulers all filter trashedAt); restoring resumes it.",
+  "trace": [
+   {
+    "kind": "entrypoint",
+    "file": "server/index.mjs",
+    "line": 1124,
+    "scope": "startPlacementMonitor",
+    "description": "monitor created with the in-process vault and a DataForSEO indexer; hourly timer"
+   },
+   {
+    "kind": "propagation",
+    "file": "server/placementMonitor.mjs",
+    "line": 489,
+    "scope": "runOnce",
+    "description": "reads project, linkPlanItem, syndication tables, including trashed projects"
+   },
+   {
+    "kind": "propagation",
+    "file": "server/placementMonitor.mjs",
+    "line": 386,
+    "scope": "targetsOf",
+    "description": "p = projects.get(item.projectId); only !p or no domain skips; trashedAt never tested"
+   },
+   {
+    "kind": "sink",
+    "file": "server/placementMonitor.mjs",
+    "line": 579,
+    "scope": "runOnce",
+    "description": "indexer(t.url) runs the paid DataForSEO site: query for the trashed client's URL, after the page was fetched and before vault writes and alerts"
+   }
+  ],
+  "evidence": [
+   {
+    "file": "server/index.mjs",
+    "line": 1555,
+    "description": "sibling: research readProject filters !p.trashedAt"
+   },
+   {
+    "file": "server/index.mjs",
+    "line": 1300,
+    "description": "sibling: page watch lists only !p.trashedAt && !p.deletedAt projects"
+   },
+   {
+    "file": "server/placementMonitor.mjs",
+    "line": 497,
+    "description": "the 'client gone' cleanup of state only drops placements whose project row is absent, so a trashed client's state is kept"
+   }
+  ],
+  "conditions": [
+   {
+    "kind": "authentication_level",
+    "description": "No attacker: the operator trashes a client (src/lib/projects.ts trashProject); the timer does the rest."
+   },
+   {
+    "kind": "data_state",
+    "description": "Trashed client has a linkPlanItem with a liveUrl and status live/verified/wrong-target/lost, or a syndication row."
+   },
+   {
+    "kind": "system_configuration",
+    "description": "RANKLENS_PLACEMENT_MONITOR not off (default on) and a DataForSEO key set for the paid part."
+   }
+  ],
+  "execution": {
+   "attacker_perspective": "Not attacker driven; operator-owned cost and scheduled work crossing the trash boundary.",
+   "payloads": [
+    "tables.project=[{id:'live'},{id:'trashed',trashedAt:<now-1d>}], one verified linkPlanItem each, fake check and indexer"
+   ],
+   "instructions": [
+    "Run agents/w2d-lifecycle-deploy/artifacts/trashed_placement_evidence.txt harness under the offline sandbox (in-memory vault, check and indexer fakes, no network)"
+   ],
+   "observed_result": "due 2, checked 2, indexed 2: the page fetch and the paid index query were issued for both blog1.example (live client) and blog2.example (trashed client)."
+  },
+  "remediation": {
+   "strategy": "Skip trashed/deleted projects in targetsOf (so state for them is cleaned or paused like the other schedulers) and in indexNow; keep a restore path by not penalising due-ness.",
+   "code_changes": [
+    {
+     "file_name": "server/placementMonitor.mjs",
+     "fixed_code": "const p = projects.get(item.projectId);\n      if (!p || p.trashedAt || p.deletedAt) continue; // in the trash: no fetches, no paid index checks, no alerts\n      const domain = projectDomain(p);\n      if (!domain) continue;\n// (same two-line guard for the syndication loop)"
+    }
+   ]
+  },
+  "severity": {
+   "likelihood": {
+    "score": "medium",
+    "reason": "Happens on every trashed client that has live placements; no special action needed."
+   },
+   "impact": {
+    "score": "low",
+    "reason": "Cents of DataForSEO spend (inside the daily ceiling), free page fetches, stale alerts and writes for up to 30 days; no data exposure."
+   },
+   "overall_severity": "low"
+  },
+  "confidence": {
+   "score": "high",
+   "reason": "Source read plus a bounded local run showing the fetch and the paid-index call for a trashed project."
+  },
+  "_hunter": "w2d-lifecycle-deploy"
+ },
+ "ssrf.mcp-placement-check-unguarded-redirect": {
+  "proposed_verdict": "confirmed",
+  "fingerprint": "ssrf.mcp-placement-check-unguarded-redirect",
+  "title": "MCP link-placement checks follow redirects to loopback and LAN addresses (unguarded global fetch)",
+  "description": "The MCP tools verify_link_placement and record_live_version fetch a third-party page with the global fetch and redirect:follow, while the server's weekly placement check uses the pinned, address-guarded safeFetch. A hostile placement page (or a spam backlink page) can 302 to http://127.0.0.1:port or a LAN address; the MCP process on the operator's machine follows it, reads the body, and record_live_version stores that body as the page snapshot in the file store and as the live version text.",
+  "root_cause": "src/lib/placement/checkPlacement.ts defaults fetchImpl to the global fetch and the two MCP callers pass none, so none of the private-range checks that every server fetcher relies on apply.",
+  "intended_behavior": "Every fetch of a URL the operator does not control goes through companion/net.mjs safeFetch (public addresses only, checked on the connecting socket, on every redirect hop), as the server worker, page watch, evidence and syndication paths do.",
+  "trace": [
+   {
+    "kind": "entrypoint",
+    "file": "mcp/tools/placementVerify.mjs",
+    "line": 66,
+    "scope": "record_live_version handler",
+    "description": "checkPlacementDetailed(url, domain, {targetPage, anchorText}) with no fetchImpl; url is the plan item's liveUrl (a third-party page)."
+   },
+   {
+    "kind": "propagation",
+    "file": "src/lib/placement/checkPlacement.ts",
+    "line": 252,
+    "scope": "checkPlacementDetailed",
+    "description": "fetchImpl defaults to the global fetch; the request is made with redirect: \"follow\" (line 257)."
+   },
+   {
+    "kind": "propagation",
+    "file": "mcp/tools/marketplace.mjs",
+    "line": 460,
+    "scope": "verify_link_placement handler",
+    "description": "Same unguarded call through checkPlacement."
+   },
+   {
+    "kind": "sink",
+    "file": "mcp/tools/placementVerify.mjs",
+    "line": 80,
+    "scope": "record_live_version snapshot",
+    "description": "The body of whatever the redirect landed on is gzipped and uploaded to the file store (and read into the live version)."
+   }
+  ],
+  "evidence": [
+   {
+    "file": "server/placementWorker.mjs",
+    "line": 33,
+    "description": "The server's equivalent check uses createPageFetch on safeFetch (address checked on the connecting socket on every hop)."
+   },
+   {
+    "file": "mcp/tools/pr.mjs",
+    "line": 400,
+    "description": "The MCP's syndication check injects the guarded fetch via makeCheckLink, so only the two placement tools are unguarded."
+   },
+   {
+    "file": "companion/net.mjs",
+    "line": 101,
+    "description": "guardedLookup/requestOnce is the control that is missing on this path."
+   }
+  ],
+  "conditions": [
+   {
+    "kind": "user_interaction",
+    "description": "The operator (or Claude on their request) runs verify_link_placement or record_live_version on a page whose author controls its redirect (a purchased guest-post host, a spam backlink page)."
+   },
+   {
+    "kind": "environmental_dependency",
+    "description": "The MCP runs as a local stdio process on the operator's machine, so loopback and LAN services of that machine are reachable; the hosted server is not affected."
+   }
+  ],
+  "execution": {
+   "attacker_perspective": "Author of a third-party page the operator verifies.",
+   "payloads": [
+    "hostile page: HTTP 302 Location: http://127.0.0.1:<port>/internal-path"
+   ],
+   "instructions": [
+    "Start two loopback servers (hostile redirecting to internal) inside the sandbox.",
+    "Call checkPlacementDetailed(hostileUrl, 'client.example', {}) with its default fetch, as the MCP tools do.",
+    "Compare with performCheck from server/placementWorker.mjs on the same URL."
+   ],
+   "observed_result": "MCP path: internal server received GET /internal-path, finalUrl was the internal URL, status 200, body read. Server path: refused with 'Refused: 127.0.0.1 resolves to 127.0.0.1, which is not a public address'."
+  },
+  "remediation": {
+   "strategy": "Pass the guarded fetch in the MCP placement tools (createPageFetch from server/placementWorker.mjs) or make checkPlacementDetailed require an injected fetchImpl.",
+   "code_changes": [
+    {
+     "file_name": "mcp/tools/placementVerify.mjs",
+     "fixed_code": "import { createPageFetch } from \"../../server/placementWorker.mjs\";\n...\nconst detailed = await checkPlacementDetailed(url, domain, { targetPage: item.targetPage, anchorText: item.anchorText, fetchImpl: createPageFetch() });"
+    },
+    {
+     "file_name": "mcp/tools/marketplace.mjs",
+     "fixed_code": "const check = await checkPlacement(liveUrl, domain, { targetPage: item?.targetPage, anchorText: item?.anchorText, fetchImpl: createPageFetch() });"
+    }
+   ]
+  },
+  "severity": {
+   "likelihood": {
+    "score": "low",
+    "reason": "Needs the operator to verify a URL on a hostile page and a service worth hitting on the operator's own machine."
+   },
+   "impact": {
+    "score": "low",
+    "reason": "A GET from the operator's machine to loopback/LAN; the attacker does not read the response (it is stored in the operator's own vault and file store)."
+   },
+   "overall_severity": "low"
+  },
+  "confidence": {
+   "score": "high",
+   "reason": "Observed locally against a loopback fixture; the contrast with the guarded server path was observed in the same run."
+  },
+  "_hunter": "w2e-classifier-linkmap"
+ },
+ "dos.lmguard-guardpayload-unbounded-recursion": {
+  "proposed_verdict": "confirmed",
+  "fingerprint": "dos.lmguard-guardpayload-unbounded-recursion",
+  "title": "A small, deeply nested LinkMap result passes the store's size cap but makes every guarded read of that client's results return 500",
+  "description": "A holder of a jobs plus results integration token can complete a leased job with a schema-valid result carrying an extra field nested a few thousand levels deep (about 6 KB). checkPayload only caps JSON.stringify size and shape, so it is stored. guardPayload, which every app, MCP and /decisions read runs over the payload, recurses per level and throws RangeError, so those reads fail with 500 for that client and result kind until a newer result for the same subject replaces it.",
+  "root_cause": "guardPayload walk() is recursive with no depth bound and checkPayload never limits nesting depth, so the store accepts payloads the read guard cannot process.",
+  "intended_behavior": "Anything the store accepts can always be read back; excess nesting is refused at write (400) or handled without recursion on read.",
+  "trace": [
+   {
+    "kind": "entrypoint",
+    "file": "server/lmApi.mjs",
+    "line": 146,
+    "scope": "POST /api/v1/jobs/:id/complete",
+    "description": "A token with jobs and results scopes posts result for a job it leased."
+   },
+   {
+    "kind": "propagation",
+    "file": "server/lmQueue.mjs",
+    "line": 160,
+    "scope": "checkPayload",
+    "description": "Only JSON.stringify length (256 KB / 1 MB) and top-level shape are checked; depth is not."
+   },
+   {
+    "kind": "propagation",
+    "file": "server/lmQueue.mjs",
+    "line": 442,
+    "scope": "complete",
+    "description": "The payload is stored as received."
+   },
+   {
+    "kind": "sink",
+    "file": "server/lmGuard.mjs",
+    "line": 34,
+    "scope": "guardPayload walk",
+    "description": "Unbounded recursion over arrays and objects throws RangeError; the callers (lmApi.mjs:362 and :283) turn it into a 500."
+   }
+  ],
+  "evidence": [
+   {
+    "file": "server/lmApi.mjs",
+    "line": 362,
+    "description": "GET /api/linkmap/results maps every row through guardResult; GET /api/v1/clients/:id/decisions does the same at line 283."
+   }
+  ],
+  "conditions": [
+   {
+    "kind": "authentication_level",
+    "description": "An integration token with jobs and results scopes (no per-client scope), and a client whose Send to LinkMap switch is on with a queued job."
+   },
+   {
+    "kind": "data_state",
+    "description": "Persists until a newer result for the same subject exists."
+   }
+  ],
+  "execution": {
+   "attacker_perspective": "Holder of a LinkMap integration token.",
+   "payloads": [
+    "{ schemaVersion: 1, value: 0.5, verdict: 'buy', reasons: [], suggestions: [], extra: [[[...3000 levels...]]] }"
+   ],
+   "instructions": [
+    "Create an in-memory lmQueue, enqueue and claim a score_placement job.",
+    "queue.complete(job.id, {worker, lease}, {result: payload}).",
+    "Run queue.latestResults(client, kind).map(guardResult), the read path of lmApi.mjs:362."
+   ],
+   "observed_result": "complete accepted a 6,089-byte payload; guardResult threw RangeError: Maximum call stack size exceeded."
+  },
+  "remediation": {
+   "strategy": "Reject payloads nested deeper than about 32 levels in checkPayload, and/or make guardPayload depth-limited or iterative.",
+   "code_changes": [
+    {
+     "file_name": "server/lmQueue.mjs",
+     "fixed_code": "const depth = (v, d = 0) => (d > 32 ? d : v && typeof v === 'object' ? Math.max(0, ...Object.values(v).map((x) => depth(x, d + 1))) + 0 : d);\nif (depth(payload) > 32) throw E(400, 'bad-request', 'result is nested too deeply');"
+    }
+   ]
+  },
+  "severity": {
+   "likelihood": {
+    "score": "low",
+    "reason": "Requires a leaked or abused jobs plus results integration token (the token holder is LinkMap itself, which is semi-trusted)."
+   },
+   "impact": {
+    "score": "low",
+    "reason": "Per-client, per-kind loss of the LinkMap panels, MCP linkmap reads and LinkMap's own /decisions read; no data loss, no crash (the error is caught), self-heals on a newer result."
+   },
+   "overall_severity": "low"
+  },
+  "confidence": {
+   "score": "high",
+   "reason": "Observed with the real lmQueue and lmGuard modules in the sandbox."
+  },
+  "_hunter": "w2e-classifier-linkmap"
+ },
+ "resource.lm-workspace-tables-uncapped-per-client": {
+  "proposed_verdict": "confirmed",
+  "fingerprint": "resource.lm-workspace-tables-uncapped-per-client",
+  "title": "LinkMap workspace tables (serp_request, page_patch, kit_revision) have no per-client or total cap and are read in full on every timeline/change-log/list read",
+  "description": "A holder of an integration token with the results scope can POST page patches (up to 256 KB each, unique patchId), edited-article revisions (up to 100 KB, unique text) and SERP requests (50 per post) for a client whose Send to LinkMap switch is on. Nothing limits the number of rows per client or in total, nothing is ever deleted, and no delete route exists. Reads load every row of the client: patchesOf parses every stored body and runs guardPayload over every string on each Timeline, change-log, Did-it-work and GET page-patches read; the app's serp-requests endpoint and openRevisions return the whole table unpaged. Cost grows linearly with rows on the operator's single event loop and memory, and the rows also grow the market SQLite file that the daily off-server backup carries.",
+  "root_cause": "The write paths addPatch, addRevision and addRequests enforce only per-item byte limits and per-post counts, never a per-client or global row/byte budget, and the read helpers (patchesOf, requestsOf, openRevisions, reconcile) are unpaged SELECTs over all rows that then do synchronous JSON.parse and per-string rule checks; paging in /api/v1 is applied by array slice after the full load.",
+  "intended_behavior": "A semi-trusted integration token should only be able to add a bounded amount of data per client, and every read the owner depends on (Timeline, change log, Did it work) should cost a bounded amount of work regardless of how many rows a token has written.",
+  "trace": [
+   {
+    "kind": "entrypoint",
+    "file": "server/lmWorkspace.mjs",
+    "line": 197,
+    "scope": "POST /api/v1/clients/:id/page-patches (scope results)",
+    "description": "Token with results scope posts a body up to 300 KB; only checks needOn(p) (switch on) and readJsonBody cap."
+   },
+   {
+    "kind": "propagation",
+    "file": "server/lmWorkspaceStore.mjs",
+    "line": 98,
+    "scope": "checkPatch",
+    "description": "Caps the single patch at 256 KB and requires a unique patchId; there is no count or aggregate limit."
+   },
+   {
+    "kind": "propagation",
+    "file": "server/lmWorkspaceStore.mjs",
+    "line": 268,
+    "scope": "addPatch",
+    "description": "Inserts the whole body (JSON.stringify(body), unknown keys included) for every new patchId; same shape in addRevision (line 285) and addRequests (line 217)."
+   },
+   {
+    "kind": "propagation",
+    "file": "server/lmWorkspaceStore.mjs",
+    "line": 276,
+    "scope": "patchesOf",
+    "description": "SELECT * of every patch for the client, JSON.parse of each body, no LIMIT."
+   },
+   {
+    "kind": "sink",
+    "file": "server/learnData.mjs",
+    "line": 109,
+    "scope": "events() on Timeline / Did it work",
+    "description": "guardPayload(patchStore().patchesOf(clientId)) walks every string of every patch synchronously on each read; server/changeLog.mjs:92 does the same; lmWorkspace.mjs:210 GET page-patches loads all rows then slices."
+   }
+  ],
+  "evidence": [
+   {
+    "file": "server/integrationTokens.mjs",
+    "line": 29,
+    "description": "Only limit on a token is 120 requests per minute; no per-client scope, no byte budget."
+   },
+   {
+    "file": "server/v1Paging.mjs",
+    "line": 10,
+    "description": "pageOf slices an already fully loaded array."
+   },
+   {
+    "file": "server/lmWorkspaceStore.mjs",
+    "line": 223,
+    "description": "addRequests loads all open rows of the client into a Map on every POST, so open requests also grow without bound (a duplicate is only skipped when the same query/location/device is already open)."
+   },
+   {
+    "file": "server/lmWorkspace.mjs",
+    "line": 243,
+    "description": "App GET /api/linkmap/serp-requests returns all open requests unpaged; reconcile (line 93) loops every open row calling newestCheck."
+   }
+  ],
+  "conditions": [
+   {
+    "kind": "authentication_level",
+    "description": "A valid integration token with the results scope (LinkMap's worker token, or a leaked copy)."
+   },
+   {
+    "kind": "system_configuration",
+    "description": "The target client has the Send to LinkMap switch on (the live SFSC client does) and the market store is available."
+   },
+   {
+    "kind": "data_state",
+    "description": "For revisions the client must have a Link Plan item id; patches and requests need nothing else."
+   }
+  ],
+  "execution": {
+   "attacker_perspective": "Holder of an integration token with the results scope, posting valid patches at the 120 requests per minute allowed.",
+   "payloads": [
+    "addPatch(client, { schemaVersion:1, patchId:'p<N>', page:'https://a.example/p', handedOverAt:'2026-10-01', summary:'s', changes:[300 x {type,what}], pad:'x...' }) with total JSON about 256000 bytes",
+    "addRequests(client, 50 x { query:'q <post> <k>', device:'desktop', why:500 chars, page:1900 chars }) repeated"
+   ],
+   "instructions": [
+    "Run harness.mjs inside the sandbox: opens a throwaway market store, adds unique near-256 KB patches (25, 50, 100) and times patchesOf plus guardPayload (the Timeline/change-log path).",
+    "Then adds 5000 open serp requests in posts of 50 and times addRequests, requestsOf, the reconcile newestCheck loop and the app endpoint's guardPayload."
+   ],
+   "observed_result": "All 100 unique 256000-byte patches accepted with no refusal (24.4 MB); patchesOf+guardPayload cost scaled linearly: 25 patches 75 ms, 50 patches 134 ms, 100 patches 266 ms (about 2.7 ms per patch). 5000 open requests accepted; addRequests per post grew 1 ms to 11 ms with open count (quadratic in total), app endpoint guard 227 ms. At the 120/min token limit, about 7,200 patches (1.8 GB) per hour extrapolates to about 19 s of blocked event loop per Timeline read and about 1.8 GB of rows loaded in memory per read (extrapolation, not run)."
+  },
+  "remediation": {
+   "strategy": "Add a per-client cap (for example 500 open requests, 2000 patches, 500 revisions per item) and a global byte budget in addPatch, addRevision and addRequests, answering 409/429 when exceeded. Make the read paths bounded: push LIMIT/OFFSET into SQL, store and select only the normalised fields (summary, changes, scores) rather than the full body, and have learnData/changeLog read only a recent window or a cached, guarded list. Page /api/linkmap/serp-requests and /api/linkmap/revisions.",
+   "code_changes": []
+  },
+  "severity": {
+   "likelihood": {
+    "score": "low",
+    "reason": "Needs the LinkMap integration token (or a compromised worker) and the Send to LinkMap switch on; the token is a semi-trusted component."
+   },
+   "impact": {
+    "score": "medium",
+    "reason": "Persistent, undeletable growth of the market SQLite and its off-server backup, and operator-page reads that block the single event loop and load all rows into a memory-limited process; recovery needs manual SQL."
+   },
+   "overall_severity": "low"
+  },
+  "confidence": {
+   "score": "medium",
+   "reason": "Missing caps and unpaged reads are proven in source and growth curve is measured locally; the memory/disk breakpoint on Hostinger is extrapolated and not tested."
+  },
+  "_hunter": "w3b-lm-growth"
+ },
+ "resource.intake-answer-parsers-quadratic-regex": {
+  "proposed_verdict": "confirmed",
+  "fingerprint": "resource.intake-answer-parsers-quadratic-regex",
+  "title": "Intake-answer parsers backtrack quadratically on a client's long answer and freeze the operator's tab",
+  "description": "planFill runs parseNamedWarranties and parseNamedPrices on the warranty, pricing and add-on intake answers with no length cap. A long run of digits (warranty) or a long whitespace run between a name and a price (pricing) makes the regexes quadratic. The answers are typed by the client shop in the intake form and imported as a file, so a client can make the operator's browser tab unresponsive whenever the operator presses the Fill from intake button for that client.",
+  "root_cause": "Unanchored-start regexes with a greedy quantifier that is retried from every position: /((?:limited\\s+)?(?:lifetime|\\d+)\\s*[-\\s]?(?:years?|yrs?)?)\\s+on\\s+.../gi in parseNamedWarranties and /[\\s:.\\-–—]+$/ (and tidy's /[\\s,;]+$/) in parseNamedPrices.trimName. Unlike parseTierNames (160) and parseProductLines (300), these two functions have no input length guard.",
+  "intended_behavior": "Parsing an intake answer costs time linear in its length, or the parser refuses answers longer than any real warranty or price list.",
+  "trace": [
+   {
+    "kind": "entrypoint",
+    "file": "src/views/client/FillFromIntake.tsx",
+    "line": 63,
+    "scope": "look()",
+    "description": "Operator clicks Fill from intake; planFill(projectId) reads every stored intake answer for the client."
+   },
+   {
+    "kind": "propagation",
+    "file": "src/lib/client/fill.ts",
+    "line": 375,
+    "scope": "planFill",
+    "description": "warranty.answer (and pricing/addons answers at lines 367-369) is passed to the parsers with no size check."
+   },
+   {
+    "kind": "sink",
+    "file": "src/lib/client/fillParse.ts",
+    "line": 168,
+    "scope": "parseNamedWarranties",
+    "description": "The /\\d+\\s*...\\s+on\\s+/ regex is retried at every digit of a long digit run (quadratic); parseNamedPrices.trimName at line 85 and tidy at line 33 do the same on whitespace runs."
+   }
+  ],
+  "evidence": [
+   {
+    "file": "src/lib/client/fillParse.ts",
+    "line": 168,
+    "description": "No length cap on text before the global regex loop."
+   },
+   {
+    "file": "src/lib/client/fillParse.ts",
+    "line": 85,
+    "description": "trimName strips a trailing separator run with an unanchored-start $ regex."
+   },
+   {
+    "file": "src/lib/client/intakeRules.ts",
+    "line": 203,
+    "description": "validateIntakeFile only checks that answer is a string; no length limit on imported answers."
+   }
+  ],
+  "conditions": [
+   {
+    "kind": "third_party_dependency",
+    "description": "A client shop's intake answer (imported by the operator from the intake export file) must contain a very long single-character run in a warranty or pricing field; the external form's own length limit is not visible in this repository."
+   },
+   {
+    "kind": "user_interaction",
+    "description": "The operator opens that client and presses Fill from intake (planFill is not run automatically)."
+   }
+  ],
+  "execution": {
+   "attacker_perspective": "A client shop whose intake answers are imported into the operator's RankLens.",
+   "payloads": [
+    "parseNamedWarranties('1'.repeat(40000))",
+    "parseNamedPrices('a' + ' '.repeat(40000) + 'x $5')"
+   ],
+   "instructions": [
+    "Import fillParse.ts in node inside the offline sandbox with dummy strings only.",
+    "Time the two calls for n = 10000, 20000, 40000.",
+    "Observe that each doubling of n roughly quadruples the time."
+   ],
+   "observed_result": "parseNamedWarranties: 109 ms, 443 ms, 1762 ms; parseNamedPrices: 152 ms, 604 ms, 2413 ms for n = 10k, 20k, 40k. Extrapolates to about 3 minutes at 400,000 characters."
+  },
+  "remediation": {
+   "strategy": "Refuse over-long answers before parsing, as parseTierNames and parseProductLines already do, and make the trailing-run strips linear.",
+   "code_changes": [
+    {
+     "file_name": "src/lib/client/fillParse.ts",
+     "fixed_code": "// at the top of parseNamedWarranties and parseNamedPrices:\nif (text.length > 2000) return undefined;\n// and in trimName / tidy, strip trailing separators with a loop over the end index instead of /[...]+$/."
+    }
+   ]
+  },
+  "severity": {
+   "likelihood": {
+    "score": "low",
+    "reason": "Needs a client to submit a very long run, and the operator to import it and then press an optional button."
+   },
+   "impact": {
+    "score": "low",
+    "reason": "Freezes one operator browser tab until closed; nothing is corrupted or disclosed, and no other user is affected."
+   },
+   "overall_severity": "low"
+  },
+  "confidence": {
+   "score": "medium",
+   "reason": "The quadratic time is observed locally on the real parser; the only unobserved fact is whether the external intake form caps answer length."
+  },
+  "_hunter": "w4d-listing-generators"
+ }
+}

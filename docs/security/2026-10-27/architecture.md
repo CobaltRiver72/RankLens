@@ -1,0 +1,34 @@
+# RankLens architecture summary (security audit, run 2026-10-27)
+
+**Source ref:** `5153d9c` on `claude/security-audit-2d2c5c` (clean worktree). **Profile:** standard. No prior skill run exists (`docs/AUDIT-2026-09-24.md` is an older non-skill audit; it is not a compatible ledger).
+
+## Product, principals, protected resources
+RankLens is one agency owner's SEO tool for ~42 client shops. Principals: (1) the single **operator**, authenticated by one shared password and a signed, stateless `rl_session` cookie (`server/auth.mjs`); (2) the **MCP server** (`mcp/`), which signs in with the same password and is therefore indistinguishable from the operator (`mcp/vaultSource.mjs`); (3) **integration-token holders** (LinkMap) using `Bearer rl_…` on `/api/v1/*` with scopes `read|jobs|results` and no per-client scope (`server/integrationTokens.mjs`, `v1Api.mjs`); (4) **report-link visitors** on `/r/<token>`; (5) the **Google OAuth callback** (state-gated, skips the cookie gate); (6) unauthenticated visitors; (7) third-party content authors whose data RankLens ingests (competitor sites, GBP listings, backlink exports, CSV/XLSX/ZIP the owner imports). Protected resources: the JSON vault with all clients' data (~500 MB), GSC/GA4 SQLite stores and Google refresh token, paid provider keys (DataForSEO, Ahrefs, Semrush, Mangools, Serper, LinkDetective) in `STATE_DIR/secrets`, R2 backups and files, operator-owned spend, and approved-report links. There is **no per-client authorization**: the operator and every `read` token see all clients.
+
+## Comparable-software baseline
+A single-tenant, single-password self-hosted dashboard (Grafana-lite / Metabase-single-user): accepted trade-offs are one shared credential, no RBAC, in-process rate limits. This calibrates severity (a single-operator app has no tenant boundary to cross) but not any demonstrated defect.
+
+## Stack, deployment, offline limits
+Plain-ESM Node (>=22, `node:sqlite`, type-stripped `src/lib/*.ts`) HTTP server `server/index.mjs` (one router `handleRequestInner`, also invoked in-process by `server/inProcessFetch.mjs`); React 18 + Vite SPA in `src/` (served from `dist/`); `mcp/` stdio MCP server (separate `package.json`, `node_modules` absent locally); `companion/` provider/OAuth module mounted in-process (`server/companionMount.mjs`). Deploys to Hostinger Node hosting (CDN swaps the CSP header; CSP also in an HTML meta tag, `server/csp.mjs`). State in `RANKLENS_STATE_DIR`. Throwaway local server recipe: `test/lib/throwawayServer.mjs` (fake password hash, random session secret, empty provider keys). macOS `sandbox-exec` is available and is the run's enforcement layer (loopback only, scratch-only writes, empty env, ulimits). `npm install`/`npm audit`/dev server are prohibited (network or real data).
+
+## Entry surfaces and key paths
+- Unauthenticated: `/healthz`, `/auth/me`, `/login`, `POST /auth/login` (throttle + scrypt), `/auth/logout`, `/r/<token>`, `/api/v1/*` (bearer), OAuth callback `GET /api/companion/v1/gsc/callback`.
+- Session-gated (`server/index.mjs:708+`): `/__vault/*` (meta, snapshot GET/PUT gzip up to 192 MB wire / 1 GB inflated, tables, patch, activity, backups, restore), `/api/companion/*`, `/api/ga4|gsc|places|files|placement|settings/*|ai|reports|costs|evidence|linkmap|gbpx|research|market|backup/*|watch|history|onboarding|learn|spend`, SPA static.
+- Outbound fetchers (SSRF): `companion/net.mjs`, `server/placementMonitor.mjs`, page watch, site inventory, redirect tracing, screenshots (`server/shots.mjs`), GBP/website reads, syndication, URL inspection, backlink pulls.
+- Paid-spend paths: `/api/companion/v1/jobs*` (daily ceilings in `server/companionMount.mjs`), market/research/GBP-extras/AI routes with `confirm=1` query flags, schedulers.
+- Rendering sinks: client report HTML (`server/reportService.mjs`, `reportData.mjs`, `/r/`), SPA components, imported CSV/XLSX rows, MCP tool output (LLM context).
+
+## Trust boundaries and strongest visible control
+Internet→app: password + HMAC cookie, SameSite=Lax, `sameSiteWrite` (Sec-Fetch-Site/Origin), login attempt reservation. Internet→`/api/v1`: sha256-stored 256-bit tokens, 120/min per token, 30 failures/min per IP. Operator→providers: daily ceilings (jobs only) + `confirm=1` flags. Process→outbound web: guarded fetch with private-range block (`RANKLENS_ALLOW_PRIVATE_FETCH` off). Browser→vault: preconditions, shrink refusal, sentinel gate, inflate cap. Deployment-dependent (not in repo): `RANKLENS_TRUSTED_PROXIES` (default 0 → one shared IP bucket), `PUBLIC_BASE_URL`, CDN header handling, env values, R2 policy, Google console scopes.
+
+## Starting paths
+`server/index.mjs`, `server/auth.mjs`, `server/signins.mjs`, `server/vaultCore.mjs` (+`vaultGuards|vaultPatch|vaultHashes`), `server/integrationTokens.mjs`, `server/v1*.mjs`, `server/lm*.mjs`, `server/companionMount.mjs`, `companion/{net,gsc,server}.mjs`, `server/{spendLedger,apiKeys,filesApi,filesStore,shots,placementMonitor,reportService,reportStore,offsiteBackup,clientArchive,static,csp}.mjs`, `mcp/{server,vaultSource,vaultWrite,parseExports}.mjs`, `mcp/tools/`, `src/`.
+
+## Recon leads for hunters to confirm or refute (not findings)
+MCP tools `verify_link_placement`/`marketplace` call `src/lib/placement/checkPlacement.ts` with an unguarded global `fetch` (`mcp/tools/placementVerify.mjs:66`); `src/lib/worker/backlinks.worker.ts:78-90` has no unzip cap (MCP import inherits it); `xlsx` 0.18.5 parses untrusted files in the browser worker and MCP Node process; `src/lib/spend/ledger.ts:508` `callsCsv` lacks a formula guard; `src/lib/report/skin.ts:255` interpolates `lang` unescaped; several `<a href>` bypass `safeHref`; `server/syndication.mjs:94` resolve-then-fetch relies on pinned fetch in the caller; `.claude/settings.local.json` is tracked; session cookie/CSRF "browser-only" checks are header-based; integration tokens have no per-client scope or expiry; OAuth `state` is one global pending value.
+
+## Prior coverage gaps
+None (first skill run). Not read by recon: `server/csp.mjs` internals, `server/static.mjs` path handling, `server/vaultCore.mjs` internals, `scripts/vault-pull.mjs` spawn arguments — assigned below.
+
+## Companion selection (from ATTACK-CLASSES.md)
+WEB-PROTOCOL-AND-AUTH (sessions, cookies, CSRF, API-key scope, OAuth binding), CLIENT-SIDE (DOM XSS, storage, CORS, clickjacking), SUPPLY-CHAIN-AND-RELEASE (dependencies, plugin/tool trust), RESOURCE-EXHAUSTION-AND-AVAILABILITY (vault memory, pre-auth work, operator-owned spend), DATA-ISOLATION-AND-LIFECYCLE (export/backup/restore, soft-delete/share links), AI-AND-LLM (MCP tool args, ingested content, confirmation binding), PROTOCOLS-RPC-AND-MESSAGING (LinkMap job queue replay/lease). Not selected: MEMORY-SAFETY-AND-BINARY (no native code), CLOUD-AND-DEPLOYMENT (no IaC in repo), DESKTOP-MOBILE-AND-LOCAL-IPC (no native app; the localhost companion's Host/Origin check is covered under WEB-PROTOCOL).

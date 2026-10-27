@@ -152,10 +152,27 @@ export function checkSubject(kind, subject) {
   return s;
 }
 
+/** The deepest a result (or any LinkMap text tree) may nest. Real results are 5–6 levels; lmGuard's reads stop at the same depth. */
+export const MAX_PAYLOAD_DEPTH = 32;
+
+/** Does this JSON value nest deeper than `max` levels? Iterative: it cannot overflow the stack however deep the value is. */
+export function nestedDeeperThan(value, max) {
+  const stack = [[value, 1]];
+  while (stack.length) {
+    const [v, d] = stack.pop();
+    if (!v || typeof v !== "object") continue;
+    if (d > max) return true;
+    for (const x of Array.isArray(v) ? v : Object.values(v)) if (x && typeof x === "object") stack.push([x, d + 1]);
+  }
+  return false;
+}
+
 /** The results' shape as far as RankLens relies on it (LinkMap owns the formula): checked, not interpreted. */
 export function checkPayload(kind, payload) {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw E(400, "bad-request", "result must be an object");
   if (payload.schemaVersion !== 1) throw E(400, "bad-request", "result.schemaVersion must be 1");
+  // Depth first, with no recursion: a few KB nested thousands of levels deep passed the size cap and then made every guarded read of it fail (RangeError → 500).
+  if (nestedDeeperThan(payload, MAX_PAYLOAD_DEPTH)) throw E(400, "bad-request", `result is nested more than ${MAX_PAYLOAD_DEPTH} levels deep`);
   const cap = kind === "score_page" ? MAX_PAGE_PAYLOAD_BYTES : MAX_PAYLOAD_BYTES;
   if (Buffer.byteLength(JSON.stringify(payload)) > cap) throw E(413, "too-large", `result is over ${cap === MAX_PAYLOAD_BYTES ? "256 KB" : "1 MB"}`);
   const isObj = (v) => v && typeof v === "object" && !Array.isArray(v);

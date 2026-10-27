@@ -52,6 +52,8 @@ import { clientIp as ipOf } from "./clientIp.mjs";
 import { createStatic } from "./static.mjs";
 import { CSP_HEADER } from "./csp.mjs";
 import { createCompanionMount } from "./companionMount.mjs";
+import { createPaidConfirm, isQuoteRequest } from "./paidConfirm.mjs";
+import { createInFlightCap } from "./inFlight.mjs";
 import { withDfsContext } from "./dfsClient.mjs";
 import { openGscStore } from "./gscStore.mjs";
 import { createGscIngest } from "./gscIngest.mjs";
@@ -221,7 +223,9 @@ const integrationTokensApi = createIntegrationTokensApi({ tokens: integrationTok
 const v1Api = createV1Api({ tokens: integrationTokens, sendJson: json });
 v1Api.add({ method: "GET", path: /^\/api\/v1\/me$/, scope: null, handler: ({ res, token }) => json(res, 200, { ok: true, schemaVersion: 1, token: { name: token.name, scopes: token.scopes } }) });
 
-const companion = createCompanionMount({ token: COMPANION_TOKEN, stateDir: STATE_DIR, sendJson: json });
+// The confirm token for paid actions asked for by Claude's MCP tools (paidConfirm.mjs). Keyed on the session secret, so a restart keeps tokens valid.
+const paid = createPaidConfirm({ secret: SESSION_SECRET || crypto.randomBytes(32) });
+const companion = createCompanionMount({ token: COMPANION_TOKEN, stateDir: STATE_DIR, sendJson: json, paid });
 
 // The lifetime Search Console store. Opened in main() because opening is
 // async; until then (and on a runtime without node:sqlite) /api/gsc answers
@@ -266,6 +270,7 @@ let evidence = null;
 // Stored client reports (reportStore.mjs, reportService.mjs): drafts, approval, private links.
 let reportStore = null;
 let reportsApi = null;
+const rShareCap = createInFlightCap(8); // public /r/<token> pages being looked up at once
 // The page watch's routes (pageWatch.mjs), set up after listen().
 let watchApi = null;
 // The issue history (historyStore.mjs): its store, the recorder the vault's save hook calls, and its routes.
@@ -688,15 +693,29 @@ async function handleRequestInner(req, res) {
     if (pathname.startsWith("/r/") && req.method === "GET") {
       const retryS = overLimit(`${ip}:rshare`, 60, 60 * 1000);
       if (retryS) return rateLimited(res, retryS);
+      // At most a few at once, whoever they are: the page is a stored report, and a burst of links must not pile up in memory. Beyond it, 503 and try again.
+      const rShareDone = rShareCap.enter();
+      if (!rShareDone) {
+        res.statusCode = 503;
+        res.setHeader("Retry-After", "2");
+        res.setHeader("Content-Type", "text/plain; charset=utf-8");
+        res.setHeader("X-Robots-Tag", "noindex, nofollow");
+        return void res.end("Busy, try again in a moment");
+      }
       let token = pathname.slice(3);
       try {
         token = decodeURIComponent(token).trim();
       } catch {
         token = "";
       }
+      let hit;
+      try {
+        hit = reportsApi?.shared ? await reportsApi.shared(token).catch(() => null) : reportStore?.byToken(token);
+      } finally {
+        rShareDone();
+      }
       // Through the report service: a deleted or trashed client's links stop working (a restored client's work again). A build without
       // shared() (session C's side not merged yet) reads the store as before.
-      const hit = reportsApi?.shared ? await reportsApi.shared(token).catch(() => null) : reportStore?.byToken(token);
       if (!hit) {
         res.statusCode = 404;
         res.setHeader("Content-Type", "text/plain; charset=utf-8");
@@ -784,7 +803,7 @@ async function handleRequestInner(req, res) {
     }
 
     if (pathname.startsWith("/api/companion/")) {
-      const isJob = req.method === "POST" && pathname.includes("/v1/jobs");
+      const isJob = req.method === "POST" && pathname.includes("/v1/jobs") && !isQuoteRequest(req);
       // LinkDetective has its own bucket. It shared one with the Ahrefs usage
       // probe at 10/min, and a bulk pricing run is ~250 lookups of 100 domains
       // each — so every run spent most of its life waiting out 429s the
@@ -954,7 +973,8 @@ async function handleRequestInner(req, res) {
       if (!marketApi) return json(res, 503, { ok: false, code: "market-starting" });
       if (req.method === "POST") {
         // A run spends: 10 a minute. A backlinks upload is many small chunks: room for a big export.
-        const isRun = pathname === "/api/market/run" || pathname === "/api/market/backlinks/pull" || pathname === "/api/market/serp-jobs/start";
+        // A quote request (x-ranklens-quote, paidConfirm.mjs) never runs anything, so it does not use up the spend bucket.
+        const isRun = (pathname === "/api/market/run" || pathname === "/api/market/backlinks/pull" || pathname === "/api/market/serp-jobs/start") && !isQuoteRequest(req);
         const retryS = isRun ? overLimit(`${ip}:market`, 10, 60 * 1000) : overLimit(`${ip}:market-upload`, 600, 60 * 1000);
         if (retryS) return rateLimited(res, retryS);
       }
@@ -1274,7 +1294,7 @@ async function startAi(marketStore) {
       return out;
     };
     const scheduler = createAiScheduler({ vault: vaultReader, store: opened.store, spend: companion.spend, competitorNames: names });
-    aiApi = createAiApi({ store: opened.store, scheduler, vault: vaultReader, sendJson: json, marketStore, competitorNames: names });
+    aiApi = createAiApi({ store: opened.store, scheduler, vault: vaultReader, sendJson: json, marketStore, competitorNames: names, paid });
     v1Api.add(...aiApi.v1Routes);
     marketUp.ai = true;
     if (/^(0|false|off|no)$/i.test((process.env.RANKLENS_AI ?? "").trim())) console.log("[ranklens] ai         store on; runs off (RANKLENS_AI=0)");
@@ -1681,7 +1701,7 @@ async function startMarket() {
       void serpJobs.resume().then((r) => r.resumed && console.log(`[ranklens] serp jobs  picked up ${r.resumed} job(s) after the restart`)).catch((e) => console.warn("[ranklens] serp jobs  resume failed:", e?.message || e));
       serpJobs.startSweep();
     });
-    marketApi = createMarketApi({ store: opened.store, scheduler, sendJson: json, serpJobs, overview: getMarketOverview, spend: companion.spend, gbp: gbpTracker, grid: gridScanner, area: areaTracker, volumes: volumeTracker, shots: shotTracker, readTables: async (names) => (await M0.createInProcessVault(vault.handle, "market-api").read(names))?.tables ?? {}, readProject: async (id) => (((await M0.createInProcessVault(vault.handle, "market-api").read(["project"]))?.tables.project) || []).find((p) => p.id === id && !p.trashedAt) ?? null, mapsLive: (await import("./rankScheduler.mjs")).dataforseoMapsLive() });
+    marketApi = createMarketApi({ store: opened.store, scheduler, sendJson: json, paid, serpJobs, overview: getMarketOverview, spend: companion.spend, gbp: gbpTracker, grid: gridScanner, area: areaTracker, volumes: volumeTracker, shots: shotTracker, readTables: async (names) => (await M0.createInProcessVault(vault.handle, "market-api").read(names))?.tables ?? {}, readProject: async (id) => (((await M0.createInProcessVault(vault.handle, "market-api").read(["project"]))?.tables.project) || []).find((p) => p.id === id && !p.trashedAt) ?? null, mapsLive: (await import("./rankScheduler.mjs")).dataforseoMapsLive() });
     marketState = "on";
   } catch (e) {
     marketState = "unavailable";

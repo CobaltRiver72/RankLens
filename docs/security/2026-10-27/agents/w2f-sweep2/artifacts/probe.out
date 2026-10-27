@@ -1,0 +1,243 @@
+[
+ {
+  "label": "healthz",
+  "status": 200,
+  "ct": "application/json",
+  "acao": null,
+  "xpb": null,
+  "csp": true,
+  "body": "{\"app\":\"ranklens\",\"startedAt\":1793122121752,\"uptimeS\":0,\"market\":\"on\",\"up\":{\"linkmapRead\":true,\"linkmapQueue\":true,\"ai\":true,\"evidence\":true,\"reports\":true,\"cos"
+ },
+ {
+  "label": "auth/me",
+  "status": 200,
+  "ct": "application/json",
+  "acao": null,
+  "xpb": null,
+  "csp": true,
+  "body": "{\"authed\":false}"
+ },
+ {
+  "label": "env",
+  "status": 302,
+  "ct": null,
+  "acao": null,
+  "xpb": null,
+  "csp": true,
+  "body": ""
+ },
+ {
+  "label": "debug",
+  "status": 302,
+  "ct": null,
+  "acao": null,
+  "xpb": null,
+  "csp": true,
+  "body": ""
+ },
+ {
+  "label": "metrics",
+  "status": 302,
+  "ct": null,
+  "acao": null,
+  "xpb": null,
+  "csp": true,
+  "body": ""
+ },
+ {
+  "label": "admin",
+  "status": 302,
+  "ct": null,
+  "acao": null,
+  "xpb": null,
+  "csp": true,
+  "body": ""
+ },
+ {
+  "label": "config",
+  "status": 302,
+  "ct": null,
+  "acao": null,
+  "xpb": null,
+  "csp": true,
+  "body": ""
+ },
+ {
+  "label": "status",
+  "status": 302,
+  "ct": null,
+  "acao": null,
+  "xpb": null,
+  "csp": true,
+  "body": ""
+ },
+ {
+  "label": "api/config",
+  "status": 401,
+  "ct": "application/json",
+  "acao": null,
+  "xpb": null,
+  "csp": true,
+  "body": "{\"ok\":false,\"code\":\"unauthenticated\"}"
+ },
+ {
+  "label": "vault meta unauth",
+  "status": 401,
+  "ct": "application/json",
+  "acao": null,
+  "xpb": null,
+  "csp": true,
+  "body": "{\"ok\":false,\"code\":\"unauthenticated\"}"
+ },
+ {
+  "label": "api/providers unauth",
+  "status": 401,
+  "ct": "application/json",
+  "acao": null,
+  "xpb": null,
+  "csp": true,
+  "body": "{\"ok\":false,\"code\":\"unauthenticated\"}"
+ },
+ {
+  "label": "v1 no token",
+  "status": 401,
+  "ct": "application/json",
+  "acao": null,
+  "xpb": null,
+  "csp": true,
+  "body": "{\"ok\":false,\"code\":\"unauthenticated\"}"
+ },
+ {
+  "label": "v1 bad token",
+  "status": 401,
+  "ct": "application/json",
+  "acao": null,
+  "xpb": null,
+  "csp": true,
+  "body": "{\"ok\":false,\"code\":\"unauthenticated\"}"
+ },
+ {
+  "label": "r bad",
+  "status": 404,
+  "ct": "text/plain; charset=utf-8",
+  "acao": null,
+  "xpb": null,
+  "csp": true,
+  "body": "Not found"
+ },
+ {
+  "label": "r malformed",
+  "status": 404,
+  "ct": "text/plain; charset=utf-8",
+  "acao": null,
+  "xpb": null,
+  "csp": true,
+  "body": "Not found"
+ },
+ {
+  "label": "static traversal",
+  "status": 302,
+  "ct": null,
+  "acao": null,
+  "xpb": null,
+  "csp": true,
+  "body": ""
+ },
+ {
+  "label": "static src",
+  "status": 302,
+  "ct": null,
+  "acao": null,
+  "xpb": null,
+  "csp": true,
+  "body": ""
+ },
+ {
+  "label": "login",
+  "status": 200,
+  "ct": "text/html; charset=utf-8",
+  "acao": null,
+  "xpb": null,
+  "csp": true,
+  "body": "<!doctype html>\n<html lang=\"en\"><head>\n<meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'self'; img-src 'self' data: https:"
+ },
+ {
+  "label": "options",
+  "status": 401,
+  "ct": "application/json",
+  "acao": null,
+  "xpb": null,
+  "csp": true,
+  "body": "{\"ok\":false,\"code\":\"unauthenticated\"}"
+ },
+ {
+  "label": "cors probe authed-less",
+  "status": 200,
+  "ct": "application/json",
+  "acao": null,
+  "xpb": null,
+  "csp": true,
+  "body": "{\"app\":\"ranklens\",\"startedAt\":1793122121752,\"uptimeS\":0,\"market\":\"on\",\"up\":{\"linkmapRead\":true,\"linkmapQueue\":true,\"ai\":true,\"evidence\":true,\"reports\":true,\"cos"
+ },
+ {
+  "label": "callback bad state",
+  "status": 200,
+  "ct": "text/html; charset=utf-8",
+  "acao": null,
+  "xpb": null,
+  "csp": true,
+  "body": "<!doctype html><html><head><meta charset=\"utf-8\"><title>Connection failed — RankLens</title></head>\n<body style=\"font-family:system-ui,-apple-system,sans-serif;"
+ },
+ {
+  "label": "callback err xss",
+  "status": 200,
+  "ct": "text/html; charset=utf-8",
+  "acao": null,
+  "xpb": null,
+  "csp": true,
+  "body": "<!doctype html><html><head><meta charset=\"utf-8\"><title>Connection failed — RankLens</title></head>\n<body style=\"font-family:system-ui,-apple-system,sans-serif;"
+ },
+ {
+  "label": "login post bad body",
+  "status": 401,
+  "ct": "text/html; charset=utf-8",
+  "acao": null,
+  "xpb": null,
+  "csp": true,
+  "body": "<!doctype html>\n<html lang=\"en\"><head>\n<meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'self'; img-src 'self' data: https:"
+ },
+ {
+  "label": "TRACE",
+  "err": "'TRACE' HTTP method is unsupported."
+ },
+ {
+  "label": "api unknown unauth",
+  "status": 401,
+  "ct": "application/json",
+  "acao": null,
+  "xpb": null,
+  "csp": true,
+  "body": "{\"ok\":false,\"code\":\"unauthenticated\"}"
+ },
+ {
+  "label": "authed learn",
+  "status": 200,
+  "body": "null"
+ },
+ {
+  "label": "authed evidence",
+  "status": 200,
+  "body": "{\"ok\":true,\"run\":{\"clients\":0,\"created\":0,\"marked\":0,\"redirectsTested\":0,\"note\":\"no vault yet\"}}"
+ },
+ {
+  "label": "files bad",
+  "status": 404,
+  "body": "{\"ok\":false,\"code\":\"not-found\"}"
+ },
+ {
+  "label": "v1 clients no tok",
+  "status": 401,
+  "body": "{\"ok\":false,\"code\":\"unauthenticated\"}"
+ }
+]
+LOG-HAS-SECRET-WORDS: ["[ranklens] files      off (not set up: RANKLENS_R2_ACCOUNT_ID, RANKLENS_R2_ACCESS_KEY_ID, RANKLENS_R2_SECRET_ACCESS_KEY missing)","[ranklens] offsite    off (not set up: RANKLENS_R2_ACCOUNT_ID, RANKLENS_R2_ACCESS_KEY_ID, RANKLENS_R2_SECRET_ACCESS_KEY missing)"]

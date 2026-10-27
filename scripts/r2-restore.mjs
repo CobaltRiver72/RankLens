@@ -16,6 +16,7 @@ import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createR2Client } from "../server/r2Client.mjs";
 import { r2ConfigFromEnv, groupSets } from "../server/offsiteBackup.mjs";
+import { manifestKey, placeInside } from "../server/backupNames.mjs";
 
 const args = process.argv.slice(2);
 const arg = (name, dflt) => {
@@ -52,7 +53,9 @@ fs.writeFileSync(path.join(out, "manifest.json"), JSON.stringify(manifest, null,
 
 let bad = 0;
 for (const f of manifest.files) {
-  const dest = path.join(out, f.name);
+  // A name from the manifest is a plain file name and lands directly inside --out; its key is an object of this set (server/backupNames.mjs).
+  const dest = placeInside(out, f.name);
+  manifestKey(f.key);
   const hash = createHash("sha256");
   const tap = new Transform({
     transform(chunk, _e, cb) {
