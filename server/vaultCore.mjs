@@ -32,6 +32,7 @@
 
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
+import { once } from "node:events";
 import { createReadStream, createWriteStream } from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
@@ -1312,28 +1313,83 @@ export function createVaultRoutes(opts) {
     }
     try {
       const st = await fh.stat();
-      const buf = await fh.readFile();
-      // With ?hashes=1, the fingerprints of these exact bytes: the caller can
-      // check nothing else changed between its meta read and this one.
+      // The named tables, streamed out of the file as they are read: the file is never held whole (a 500 MB Buffer per request is what a small host
+      // runs out of), and a big table is written out as it arrives rather than built as one string.
       let extra = null;
       if (q.get("hashes") === "1") {
-        // Off the main thread, like /meta. If the file moved on meanwhile the
-        // fingerprints no longer describe these bytes: sent without them, and
-        // the browser falls back to a full pull.
+        // Off the main thread, like /meta. If the file moved on meanwhile the fingerprints no longer describe these bytes: sent without them, and the
+        // browser falls back to a full pull.
         const h = hashCache?.mtimeMs === st.mtimeMs ? hashCache : await hashesNow();
         if (h?.mtimeMs === st.mtimeMs) extra = { tableHashes: h.hashes };
       }
-      const body = tablesBody(buf, names, st.mtimeMs, extra);
-      if (!body) return sendJson(res, 500, { ok: false, code: "vault-unreadable" });
       res.statusCode = 200;
       res.setHeader("Content-Type", "application/json");
       res.setHeader("Cache-Control", "no-store");
-      // The vendor directory alone is tens of MB of repetitive JSON.
-      if (body.length > 64 * 1024 && /\bgzip\b/.test(String(req.headers["accept-encoding"] || ""))) {
+      const gzipOut = /\bgzip\b/.test(String(req.headers["accept-encoding"] || ""));
+      let sink = res;
+      let finished = Promise.resolve();
+      if (gzipOut) {
         res.setHeader("Content-Encoding", "gzip");
-        return void res.end(await gzip(body));
+        sink = zlib.createGzip();
+        finished = once(res, "finish");
+        sink.pipe(res);
+        sink.on("error", () => res.destroy());
       }
-      return void res.end(body);
+      const head = extra ? `{"ok":true,"mtimeMs":${st.mtimeMs},${JSON.stringify(extra).slice(1, -1)},"tables":{` : `{"ok":true,"mtimeMs":${st.mtimeMs},"tables":{`;
+      sink.write(head);
+      // Tables come out in file order; each is opened when its first row arrives and every name asked for appears once (an absent or empty one is []).
+      const wanted = new Set(names.filter((n) => n !== undefined));
+      const opened = new Set();
+      let first = true;
+      let pending = [];
+      let pendingBytes = 0;
+      let current = null;
+      const emit = (piece) => {
+        pending.push(piece);
+        pendingBytes += piece.length;
+      };
+      const open = (name) => {
+        emit(`${first ? "" : ","}${JSON.stringify(name)}:[`);
+        first = false;
+        opened.add(name);
+      };
+      const flush = async () => {
+        if (!pending.length) return;
+        const chunk = pending.join("");
+        pending = [];
+        pendingBytes = 0;
+        if (!sink.write(chunk)) await once(sink, "drain");
+      };
+      const result = await scanVault("", {
+        source: fh.createReadStream({ autoClose: false }),
+        extract: wanted,
+        strip: [],
+        onRow: (table, json) => {
+          if (current !== table) {
+            if (current !== null) emit("]");
+            open(table);
+            current = table;
+            emit(json);
+          } else emit(`,${json}`);
+        },
+        afterChunk: async () => {
+          if (pendingBytes > 1 << 20) await flush();
+        },
+      }).catch((e) => e);
+      if (result instanceof Error) {
+        console.warn(`[vault] could not read tables ${names.join(",")}: ${result.message}`);
+        sink.destroy?.();
+        res.destroy();
+        return;
+      }
+      if (current !== null) emit("]");
+      // A table asked for with no rows, or not in the file: an empty list, as before.
+      for (const name of names) if (!opened.has(name)) (open(name), emit("]"));
+      emit("}}");
+      await flush();
+      sink.end();
+      await finished;
+      return;
     } finally {
       await fh.close().catch(() => {});
     }

@@ -240,6 +240,26 @@ const sizeBefore = fs.statSync(vaultFile).size;
   ok("gate: after the move a save without rows lands and one carrying rows is refused (backlinks-moved); a second move is a no-op");
 }
 
+// --- 3b. table reads are streamed -----------------------------------------------------------------------------------------------------------
+{
+  const { tableHashes } = await import("../server/vaultPatch.mjs");
+  const names = "workItem,linkEntity,emptyTable,notInTheFile,~tombstones,backlinkRow";
+  for (const gz of [true, false]) {
+    const r = await fetch(`${base}/__vault/tables?names=${encodeURIComponent(names)}&hashes=1`, { headers: gz ? { "accept-encoding": "gzip" } : { "accept-encoding": "identity" } });
+    const body = await r.json();
+    assert.equal(body.ok, true);
+    assert.deepEqual(body.tables.workItem, VAULT.workItem);
+    assert.deepEqual(body.tables.linkEntity, VAULT.linkEntity);
+    assert.deepEqual(body.tables["~tombstones"], VAULT["~tombstones"]);
+    assert.deepEqual([body.tables.emptyTable, body.tables.notInTheFile, body.tables.backlinkRow], [[], [], []], "empty, absent and moved tables read as []");
+    assert.equal(body.mtimeMs, await meta());
+    const old = tableHashes(fs.readFileSync(vaultFile));
+    assert.deepEqual(body.tableHashes, old, "the streamed fingerprints are the ones the whole-file walk makes");
+  }
+  assert.equal((await fetch(`${base}/__vault/tables?names=${encodeURIComponent("bad name!")}`)).status, 400);
+  ok("tables: /__vault/tables is streamed from the open file (gzip and plain, absent/empty tables as []), and its fingerprints equal the whole-file walk's");
+}
+
 // --- 4. the routes -------------------------------------------------------------------------------------------------------------------------
 const get = async (p, h = {}) => {
   const r = await fetch(`${base}${p}`, { headers: h });

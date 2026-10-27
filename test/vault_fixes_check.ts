@@ -745,6 +745,9 @@ async function v12Backoff(): Promise<void> {
     ["503 readonly", () => json(503, { ok: false, code: "readonly" }), 1],
     ["429 Retry-After: 60", () => json(429, { ok: false, code: "rate-limited", retryAfterMs: 60000 }, { "Retry-After": "60" }), 1],
     ["500 (backs off 0.2, 0.4, 0.8 … s)", () => json(500, { ok: false }), 5],
+    ["413 too large (exponential from 30 s)", () => json(413, { ok: false, code: "too-large" }), 1],
+    ["409 backlinks-not-moved (the server is moving the rows)", () => json(409, { ok: false, code: "backlinks-not-moved", table: "backlinkRow", rows: 5 }), 1],
+    ["409 backlinks-moved (an older tab: reload, no retry)", () => json(409, { ok: false, code: "backlinks-moved", table: "backlinkRow", rows: 5 }), 1],
   ] as const) {
     fresh().write({ project: [P("P", "c")] });
     const a = await openTab(new Device("A"));
@@ -755,8 +758,11 @@ async function v12Backoff(): Promise<void> {
       await a.db.project.update("P", { notes: `keystroke ${i}` }); // edits do not break the backoff
       await sleep(400);
     }
+    // Nothing that is not the retry's own timer may re-send the snapshot inside the backoff (a hidden tab's flush, a bulk import's end).
+    await a.vault.flushSync();
+    await a.vault.flushSync();
     const n = server.puts(a).length;
-    check(n <= maxPuts, `[${label}] ${n} PUT(s) in ~2.5 s (at most ${maxPuts})`);
+    check(n <= maxPuts, `[${label}] ${n} PUT(s) in ~2.5 s (at most ${maxPuts}), flushSync included`);
     server.inject = null;
     closeTab(a);
   }

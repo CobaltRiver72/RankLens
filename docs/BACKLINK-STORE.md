@@ -68,6 +68,18 @@ LinkMap pulls a client's links, competitor gap and what-it-takes one after anoth
 
 Frozen shapes are untouched (`test/v1_read_cache_check.mjs` compares warm and cold answers). Timing on a fixture (60k backlink rows of one client, 60k metrics, 20k vendors, 262k + 164k entities in the vault), cold → warm: `/links` 1,820 → 26 ms, `/competitors/links?gap=1` 59 → 21 ms, `/what-it-takes` 789 → 260 ms.
 
+## Memory (Hostinger's 4.1 GB limit was hit three times on 2026-10-27)
+
+Nothing new parses the vault whole:
+
+- the move (`backlinkMigrate.mjs`) and the vault's own row counts (`liveCounts`, when the sidecar is stale) stream the file through `vaultScan.mjs` in 1 MB chunks (measured: +20–50 MB RSS for a 632 MB vault; the old whole-file counting held it all and stalled the loop for seconds);
+- `GET /__vault/tables` (the MCP, the read API, every in-process reader) now streams the named tables out of one open handle instead of reading the whole file into a Buffer and walking it; `hashes=1` fingerprints are streamed too (`vaultHashes.mjs`, identical values to the old whole-file walk, asserted in `test/backlink_store_check.mjs`);
+- every backlink read is one client's rows from the store (paged or NDJSON).
+
+Still whole-file, for the architecture plan (not part 1): a browser PUT (`putSnapshot` reads the body into a Buffer, `carryFileImports`, the guard slices), `POST /__vault/patch` (`applyPatch`) and the daily backup's counts.
+
+**Browser save retries** (`src/lib/vault.ts`): after any refusal the next attempt waits — exponential with ±20% jitter, from 5 s for a plain failure and from 30 s for a 413 or `backlinks-not-moved`, capped at 5 minutes, never faster than the server's Retry-After. Nothing else re-sends the snapshot inside that wait (a hidden tab's flush, a bulk import's end: `retryNotBefore`); only the retry's own timer or the owner (`retrySyncNow`, "allow shrink") does. `backlinks-moved` (an older tab) stops saving and asks for a reload instead of retrying.
+
 ## Backups
 
 - Daily local copy: `backlinks/backups/backlinks-YYYY-MM-DD.sqlite` (paced, integrity-checked, last two kept).

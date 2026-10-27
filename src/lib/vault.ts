@@ -1345,10 +1345,17 @@ export function getLastBlock(): unknown {
 let allowShrinkOnce = false;
 export function allowShrinkOnNextSave(): void {
   allowShrinkOnce = true;
+  retryNotBefore = 0;
   lastBlock = null;
   blockedBy = null;
   blockDetail = null;
   void saveNow();
+}
+
+/** The owner's own "try again now": skips the backoff after a refusal (everything else waits for its retry timer). */
+export function retrySyncNow(): Promise<boolean> {
+  retryNotBefore = 0;
+  return saveNow();
 }
 
 /** One PUT of the whole snapshot. The body lives only inside this call, so a retry never holds two. */
@@ -1441,6 +1448,7 @@ async function doSave(force = false): Promise<boolean> {
       blockDetail = null;
       lastBlock = null;
       consecutiveFailures = 0;
+      retryNotBefore = 0;
       await confirmSaved(cutoff, out);
       dirty = (await countPending()) > 0;
       refreshStatus();
@@ -1511,11 +1519,27 @@ function failed(e: unknown): void {
       return;
     }
     if (e.status === 413) {
+      // Exponential, from half a minute to RETRY_MAX_MS: every attempt is the whole snapshot (tens of MB gzipped) that the server then refuses, and a
+      // server short of memory is better left alone than hit with the same body again.
+      consecutiveFailures += 1;
       blockedBy = "too-large";
       lastBlock = e.detail ?? { code: "too-large" };
-      blockDetail = "The server refused this save as too large. Nothing was overwritten; it will try again in a few minutes.";
+      const wait = backoffMs(consecutiveFailures, e.retryAfterMs, 30 * 1000);
+      blockDetail = `The server refused this save as too large. Nothing was overwritten; it will try again in ${Math.round(wait / 60000) >= 1 ? `${Math.round(wait / 60000)} min` : `${Math.round(wait / 1000)} s`}.`;
       setStatus("blocked", blockDetail);
-      scheduleRetry(RETRY_MAX_MS);
+      scheduleRetry(wait);
+      return;
+    }
+    // The backlink rows moved out of the vault into the server's backlink store (server/backlinkMigrate.mjs).
+    if (e.status === 409 && e.code === "backlinks-moved") {
+      markOutdated("This tab is an older version of RankLens: the backlink rows now live in their own store on the server. Reload this tab; your unsaved changes are kept and will save after the reload.");
+      return;
+    }
+    if (e.status === 409 && e.code === "backlinks-not-moved") {
+      consecutiveFailures += 1;
+      const wait = backoffMs(consecutiveFailures, e.retryAfterMs, 30 * 1000);
+      setStatus("unavailable", "The server is moving the backlink rows into their own store. Your changes are kept here and will save when it is done.");
+      scheduleRetry(wait);
       return;
     }
     if (e.status === 503 && e.code === "readonly") {
@@ -1559,12 +1583,22 @@ function refreshStatus(): void {
   else setStatus("synced");
 }
 
+/**
+ * No save attempt (a hidden tab's flush, a bulk import's flush, anything but this retry's own timer or the owner pressing a button) starts before this
+ * time. Without it every one of those re-sent the whole snapshot straight after a refusal, whatever the backoff said.
+ */
+let retryNotBefore = 0;
+
 function scheduleRetry(ms: number): void {
   if (retryTimer) clearTimeout(retryTimer);
+  // ±20% on the longer waits, so several tabs and devices refused together do not come back together.
+  const wait = ms >= 10_000 ? Math.round(ms * (0.8 + Math.random() * 0.4)) : ms;
+  retryNotBefore = Date.now() + wait;
   retryTimer = setTimeout(() => {
     retryTimer = null;
+    retryNotBefore = 0;
     void saveNow();
-  }, ms);
+  }, wait);
 }
 
 function scheduleSave(): void {
@@ -1601,6 +1635,8 @@ function exclusive<T>(fn: () => Promise<T>): Promise<T> {
 let queuedSave: Promise<boolean> | null = null;
 function saveNow(force = false): Promise<boolean> {
   if (!enabled || !ready) return Promise.resolve(false);
+  // Inside a backoff: the retry timer carries every change made meanwhile. (A forced save is the owner's own action.)
+  if (!force && retryNotBefore && Date.now() < retryNotBefore) return Promise.resolve(false);
   if (queuedSave && !force) return queuedSave;
   const p = exclusive(() => {
     queuedSave = null; // changes made from here on need another save

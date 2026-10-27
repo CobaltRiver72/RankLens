@@ -164,6 +164,7 @@ export function createBacklinkMigration({ vault, store, log = console }) {
 
     const staged = dryRun ? null : h.tmpPath(dataDir, "ranklens-vault");
     const out = staged ? fs.createWriteStream(staged) : null;
+    out?.on("error", () => {}); // a failed scan destroys it mid-write: that is reported by the scan's own error, not as an unhandled one
     let scan;
     try {
       scan = await scanVault(file, { extract: [TABLE, IMPORTS], strip: [TABLE], onRow, afterChunk, out });

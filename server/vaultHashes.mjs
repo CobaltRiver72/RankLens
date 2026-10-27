@@ -1,6 +1,6 @@
 // ---------------------------------------------------------------------------
 // The vault's per-table fingerprints (vaultPatch.mjs tableHashes), computed on
-// a worker thread. Walking and hashing a 78 MB vault is ~160 ms of CPU on a
+// a worker thread, streamed (vaultScan.mjs). Walking and hashing a 78 MB vault is ~160 ms of CPU on a
 // Mac and roughly half a second on Hostinger — on the main thread, a stall for
 // every request, once per vault version. Here it costs the event loop nothing.
 // Falls back to computing in-process if a worker cannot start.
@@ -8,7 +8,7 @@
 
 import fs from "node:fs/promises";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
-import { tableHashes } from "./vaultPatch.mjs";
+import { scanVault } from "./vaultScan.mjs";
 
 /** @returns {Promise<{ mtimeMs: number, hashes: Record<string, string> } | null>} null when the file is missing or unreadable */
 export function hashesOffThread(file, { timeoutMs = 60_000 } = {}) {
@@ -39,8 +39,10 @@ async function inProcess(file) {
   if (!fh) return null;
   try {
     const st = await fh.stat();
-    const hashes = tableHashes(await fh.readFile());
-    return hashes ? { mtimeMs: st.mtimeMs, hashes } : null;
+    // Streamed from the open handle: the file is never held (it was ~500 MB, and the worker held all of it to hash it).
+    if (st.size === 0) return { mtimeMs: st.mtimeMs, hashes: {} };
+    const { hashes } = await scanVault("", { source: fh.createReadStream({ autoClose: false }), hash: true });
+    return { mtimeMs: st.mtimeMs, hashes };
   } finally {
     await fh.close().catch(() => {});
   }

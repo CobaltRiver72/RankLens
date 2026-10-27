@@ -339,7 +339,8 @@ await test("vault.ts records table sizes, the pending tables, a refusal and its 
 
   // It goes through on a later attempt: the refusal is kept and marked resolved.
   mode = "ok";
-  assert.equal(await vault.flushSync(), true);
+  assert.equal(await vault.flushSync(), false, "inside the backoff a flush does not re-send the snapshot");
+  assert.equal(await vault.retrySyncNow(), true, "the owner's own retry goes through");
   const done = vault.getSyncInfo();
   assert.ok(done.lastSave!.at >= first.lastSave!.at);
   assert.equal(done.lastRefusal?.code, "too-large");

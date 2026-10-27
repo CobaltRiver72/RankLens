@@ -13,6 +13,7 @@
 // ---------------------------------------------------------------------------
 
 import { createReadStream } from "node:fs";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 
 const QUOTE = 0x22, BSLASH = 0x5c, COMMA = 0x2c, COLON = 0x3a;
@@ -30,8 +31,11 @@ const bad = (message, code = "bad-vault") => Object.assign(new Error(message), {
  *   afterChunk?: () => (void | Promise<void>),
  *   out?: import("node:stream").Writable | null,
  *   highWaterMark?: number,
- * }} [opts]
- * @returns {Promise<{ bytes: number, tables: Record<string, { rows: number, bytes: number }>, extracted: Record<string, number> }>}
+ *   source?: import("node:stream").Readable,
+ *   hash?: boolean,
+ * }} [opts]  source: read this stream instead of opening `file` (one open handle, so the bytes are those of the mtime that was read).
+ *            hash: also return `hashes`, a fingerprint per top-level value (the same as vaultPatch.tableHashes, without holding the file).
+ * @returns {Promise<{ bytes: number, tables: Record<string, { rows: number, bytes: number }>, extracted: Record<string, number>, hashes: Record<string, string> }>}
  */
 export async function scanVault(file, opts = {}) {
   const extract = opts.extract instanceof Set ? opts.extract : new Set(opts.extract ?? []);
@@ -62,10 +66,19 @@ export async function scanVault(file, opts = {}) {
 
   const tables = {};
   const extracted = {};
+  const hashes = {};
+  let hashObj = null; // the running fingerprint of the value being read
+  let segStart = 0; // where, in the current chunk, the bytes not yet hashed begin
 
-  const endValue = (endOffset) => {
+  // `localEnd`: the end of the value within this chunk (exclusive).
+  const endValue = (endOffset, localEnd) => {
     if (!valueOpen) return;
     tables[curKey] = { rows: rowsHere, bytes: endOffset - valueStart };
+    if (hashObj) {
+      hashObj.update(buf.subarray(segStart, localEnd));
+      hashes[curKey] = hashObj.digest("base64url").slice(0, 20);
+      hashObj = null;
+    }
     valueOpen = false;
   };
   // The first thing of an element of an array: counted as a row.
@@ -75,10 +88,13 @@ export async function scanVault(file, opts = {}) {
     if (extracting && !isObject) throw bad(`${curKey} holds something other than objects`);
   };
 
-  const stream = createReadStream(file, { highWaterMark: opts.highWaterMark ?? 1024 * 1024 });
+  const stream = opts.source ?? createReadStream(file, { highWaterMark: opts.highWaterMark ?? 1024 * 1024 });
+  let buf = null; // the current chunk (endValue reads it)
   try {
-    for await (const buf of stream) {
+    for await (const chunk of stream) {
+      buf = chunk;
       const n = buf.length;
+      if (hashObj) segStart = 0; // a value still open from the chunk before
       emitStart = 0;
       if (elemActive) elemStart = 0;
       for (let i = 0; i < n; i++) {
@@ -125,12 +141,12 @@ export async function scanVault(file, opts = {}) {
           }
           if (c === COLON) continue;
           if (c === COMMA) {
-            endValue(pos + i);
+            endValue(pos + i, i);
             expectKey = true;
             continue;
           }
           if (c === RBRACE) {
-            endValue(pos + i);
+            endValue(pos + i, i);
             depth = 0;
             closed = true;
             continue;
@@ -140,6 +156,10 @@ export async function scanVault(file, opts = {}) {
           valueOpen = true;
           valueStart = pos + i;
           rowsHere = 0;
+          if (opts.hash) {
+            hashObj = createHash("sha1");
+            segStart = i;
+          }
           objectValue = false;
           if (c === LBRACK) {
             depth = 2;
@@ -197,7 +217,7 @@ export async function scanVault(file, opts = {}) {
             }
             objectValue = false;
             needElem = false;
-            endValue(pos + i + 1);
+            endValue(pos + i + 1, i + 1);
           }
           continue;
         }
@@ -207,6 +227,7 @@ export async function scanVault(file, opts = {}) {
         }
         if (depth === 2 && !objectValue && needElem) elementBegins(false); // a number or a literal
       }
+      if (hashObj) hashObj.update(buf.subarray(segStart, n));
       if (elemActive) elemParts.push(buf.subarray(elemStart, n));
       if (out && !suppress) {
         const piece = buf.subarray(emitStart, n);
@@ -219,5 +240,5 @@ export async function scanVault(file, opts = {}) {
     stream.destroy();
   }
   if (!closed || inStr || elemActive || depth !== 0) throw bad("the vault file is truncated or not well formed");
-  return { bytes: pos, tables, extracted };
+  return { bytes: pos, tables, extracted, hashes };
 }
