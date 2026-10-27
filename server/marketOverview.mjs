@@ -365,5 +365,11 @@ export function createMarketOverview({ store, ai = () => null, readTables, learn
       return { asOf: new Date(now()).toISOString(), clients };
     });
 
-  return { overview, fleet, collect };
+  /**
+   * One client's overview as of `at` (ms; null: now), for the Share of market snapshots (src/lib/market/share.ts). Slim: the places, markets, who is ahead
+   * and the coverage, none of the causes, moves or timelines. A read of what is stored: nothing here spends. Not cached (a snapshot is taken once).
+   */
+  const overviewAt = async (clientId, at = null) => buildOverview(await collect(clientId, { at, slim: true }));
+
+  return { overview, fleet, collect, overviewAt };
 }

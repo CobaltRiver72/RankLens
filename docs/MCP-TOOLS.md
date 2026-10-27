@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 309 tools: 290 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 310 tools: 291 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -1944,7 +1944,7 @@ Read-only: proposes next month's Work Plan for a client, each item with the reas
 
 ### `client_report`
 
-Read-only. The monthly report RankLens built for a client and month (it builds every client's by itself on the 4th as a draft): its status (draft = waiting for the owner's review, approved = locked), the headline, the report as data (Search Console traffic, Rankings (each tracked search on a computer, a phone and the Google map, a month ago and at the start of the work, with the biggest moves), the Business Profile against the top 3 (`gbp`: reviews, replies, posts, photos, checklist, visits from the profile, fake listings, rating over time), AI answers for the main searches (`aiKeywords`) and who the AI tools name, work completed in plain lines, did it work at 28 / 56 / 90 days, links and press, AI visibility, changes in Google's results, next month, notes on the numbers) and, with includeHtml, the printable page. Nothing is composed here: if none has been built for that month it says so (build a draft with build_client_report). Drafts are the owner's to review: do not describe a draft as final, and never send a report anywhere. Approving is the owner's click, never yours.
+Read-only. The monthly report RankLens built for a client and month (it builds every client's by itself on the 4th as a draft): its status (draft = waiting for the owner's review, approved = locked), the headline, the report as data (Search Console traffic, Rankings (each tracked search on a computer, a phone and the Google map, a month ago and at the start of the work, with the biggest moves), the Business Profile against the top 3 (`gbp`: reviews, replies, posts, photos, checklist, visits from the profile, fake listings, rating over time), AI answers for the main searches (`aiKeywords`) and who the AI tools name, `marketShare` ("Your share of the market": per market the five places the client's reading, the change since last month or "first month", who leads each; places not measured are left out; `hidden` lists parts the owner took out of the page), work completed in plain lines, did it work at 28 / 56 / 90 days, links and press, AI visibility, changes in Google's results, next month, notes on the numbers) and, with includeHtml, the printable page. Nothing is composed here: if none has been built for that month it says so (build a draft with build_client_report). Drafts are the owner's to review: do not describe a draft as final, and never send a report anywhere. Approving is the owner's click, never yours.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2952,6 +2952,16 @@ The month's client × platform grid: for each active client the amount entered o
 | `month` | string | yes | The month to read (yyyy-mm). Not a month that has not started. |
 | `platform` | string |  | Only this platform (id or name). |
 | `missingNames` | integer |  | How many client names to list per platform under `missing` (default 40). |
+
+### `market_share`
+
+Read-only, nothing is called or spent. The Market overview frozen once a month (server-side, kept for good, backed up): per market (a service in an area) the client's reading in each place (Google results, map pack, map grid, AI answers, Google's AI Overview: `value` 0..1, `label`, `leader` = who leads there, `youLead`), the market's `share` (0..100: the mean of the measured places; null when fewer than 2 are measured), an `overall` share (markets weighted by searches a month), and what was `notMeasured` (never a zero; with what switching a place on costs). `view` is the same with each change against the month before: `move` is up, down, same or first (no history). It is what the monthly client report's "Your share of the market" section sends (client_report: `report.marketShare`). `kind`: final = the month's end, frozen; sofar = the month still running; unavailable = nothing stored to rebuild it from (`note` says why); `backfilled` = rebuilt later from stored data. Default month: the one running. A past month that was never stored says so (`stored: false`): its snapshot is rebuilt from stored data only, by the owner's Run on the Market page.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `month` | string |  | The month (yyyy-mm); default the month running (read now, "so far"). |
+| `view` | boolean |  | Return `view` (each change against the month before) instead of the raw snapshot (default true; false returns the snapshot). |
 
 ### `market_overview`
 

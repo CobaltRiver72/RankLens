@@ -415,6 +415,7 @@ sends a report.
 **Where the data comes from.**
 - Monthly report: built on the server from the Search Console store, the rank checks, the Work Log, links and press, AI visibility,
   changes in Google's results and the authority history (free to build; nothing is bought for a report).
+- Your share of the market (a section of the monthly report): the stored monthly Share of market snapshots (see Market) of the report's month and the month before (free).
 - Since we started: the client's locked starting point (written from the start date in Client → Business) against today's numbers (free).
 - Year in review: the frozen monthly summaries (one per finished month since the start) (free).
 - All clients: every client's starting point against its newest monthly summary, built on demand and never stored (free).
@@ -426,6 +427,7 @@ sends a report.
   - A line saying how many reports are ready for review, how many are not built, and what the last automatic pass did.
   - **Client list** with a chip each: None, Draft, Approved. Click one to open it.
   - Not built: **Build the draft** (free).
+  - Draft with a share-of-market part: a box **Include "Your share of the market" in this report** (ticked by default). Untick it and the draft is rebuilt without that part (page, headline and honest part); a rebuild keeps it out. Approved reports are locked. Claude never approves.
   - Draft: **Rebuild draft** (reads today's numbers again; your headline edits stay), **Download PDF** (the main button), **Full screen**, **Approve**.
   - **Download PDF** opens the browser's print window with the file name already filled in; choose Save as PDF there (a browser cannot save the PDF by itself without a PDF library or server-side Chrome). The name is the report page's title: `NVS-Customs-October-2026-SEO-Report` (Since we started: `…-Since-We-Started-Report-October-2026`; Year in review: `…-Year-2026-Review`; All clients: `RankLens-Portfolio-October-2026`). The private link page has the same title. The rule is `src/lib/reports/fileName.ts` (`test/report_filename_check.ts`).
   - **Full screen**: the report fills the window (the same page as the frame) with Download PDF and Close; Esc closes it.
@@ -475,7 +477,7 @@ sends a report.
 | Task | Tool(s) | Read/Write |
 |---|---|---|
 | Month list with each client's status and headline (and save the pages as HTML files) | `client_reports` (outDir) | Read |
-| Read one monthly report (data and printable page) | `client_report` | Read |
+| Read one monthly report (data and printable page; `report.marketShare` is the share-of-market section, `report.hidden` what you took out) | `client_report` | Read |
 | See the agencies a report can carry; choose a client's report brand (dry run, then `confirm: true`) | `list_agencies`, `set_report_brand` | Read, Write |
 | The figures behind the report's Authority and traffic section (and to read or switch on the monthly read) | `authority_history` | Read (pull and switch spend, with confirm) |
 | Build or rebuild a draft | `build_client_report` (refused once approved) | Write |
@@ -524,6 +526,11 @@ shows who beats the client, why, and what to do next. Market itself never spends
     city). Costs are for a client with 16 keywords; the card shows this client's own figure. The button does not spend: it opens the page
     that holds the switch (SERP Tracker → Tracking setup, GMB → Map grid, or AI Visibility → Settings), which shows the estimate and asks a second click.
     AI Overview rides on the AI Core switch.
+- *Share of market* (above the Scoreboard): how much of each market the client holds, month by month: the same numbers the monthly report sends.
+  - **Month**: the month still running ("so far") and every stored month. **Fill in earlier months**: rebuilds the months that were never stored, from what is already stored (checks, grid scans, AI answers); nothing is bought. A month that cannot be rebuilt says why.
+  - One line: the overall share (markets weighted by searches a month; equal when no volumes), and its change against last month.
+  - One row per market: **Share** (the mean of the places read, 0 to 100%; "Too few read" under two places), the five places (Google results, Google Maps, Map grid, AI · questions, AI Overview) each as the reading with ↑/↓, "no change" or "first month" and last month's reading, and **Who leads**. A place nobody reads says "Not measured" here; the client's copy leaves it out. Under 1100 px each market is a card.
+  - Taken once a month on the server (the month so far about daily; frozen at the month's end), kept for good and backed up with the reports store.
 - *Scoreboard* (one row per market, money markets first)
   - Market name, its tier, how many searches, and the monthly searches and what the top spot is worth (when volumes are on). "Not enough
     measured" when fewer than two places have a reading.
@@ -566,6 +573,7 @@ shows who beats the client, why, and what to do next. Market itself never spends
 | The whole page (coverage, scoreboard, competitors, causes, moves) | `market_overview` (sections; `market` for one) | Read |
 | Did it work? timeline | `market_overview` (sections: timeline) | Read |
 | Who owns what, by service | `competitor_map` | Read |
+| Share of market, a month (the report's numbers), with the change since last month | `market_share` (month) | Read |
 | Every client's markets at once | `market_fleet` | Read |
 | Cell proof: SERP check | `serp_snapshot`, `list_serp_checks` | Read |
 | Cell proof: map grid | `grid_results`, `grid_competitors` | Read |

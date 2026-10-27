@@ -1,0 +1,139 @@
+// ---------------------------------------------------------------------------
+// "Your share of the market" in the monthly client report (docs/REPORTS-PLAN.md): for each market (a service in an area) how much of it the shop holds, the
+// five places a customer finds a shop as a row each, what changed since last month, and who leads each place.
+//
+// Built from the stored snapshots (src/lib/market/share.ts) of the report's month and the month before: nothing is read or spent here. A place that was not
+// measured is LEFT OUT of the client copy (the Market page shows it); a market with no share is left out too. A client reads shop-owner words: no jargon,
+// no em dashes, and a figure we do not have is never a zero. The text passes the same plain-words rules as every other part of the report.
+// ---------------------------------------------------------------------------
+
+import { SHARE_PLACES, viewOf, type MarketView, type PlaceView, type ShareMove, type ShareSnapshot, type SharePlace } from "../market/share.ts";
+import { esc } from "./brand/parts.ts";
+import { plainText as P } from "./brand/plain.ts";
+
+/** How many markets get a block of their own; the rest are counted. */
+export const MAX_MARKET_BLOCKS = 6;
+
+export const SHARE_PLACE_WORD: Record<SharePlace, string> = {
+  organic: "Google results",
+  mapPack: "Google map",
+  grid: "Map grid",
+  ai: "AI answers",
+  aiOverview: "Google's AI box",
+};
+
+export interface MarketShareRow {
+  place: SharePlace;
+  word: string;
+  /** Where the shop stands: "#4", "top 3 at 22% of points", "named in 2 of 9 answers". */
+  now: string;
+  /** Last month's reading, when there is one. */
+  was: string | null;
+  move: ShareMove;
+  /** Who leads this place ("You", a business and why, or null when no one stands out). */
+  leader: { you: boolean; name?: string; why?: string } | null;
+}
+export interface MarketShareBlock {
+  id: string;
+  title: string;
+  /** 0..100. */
+  share: number;
+  was: number | null;
+  move: ShareMove;
+  rows: MarketShareRow[];
+}
+export interface MarketSharePart {
+  month: string;
+  /** The month the changes are against; null: this is the first month. */
+  against: string | null;
+  /** The month still running: the numbers are "so far". */
+  sofar: boolean;
+  overall: { share: number; was: number | null; move: ShareMove; markets: number };
+  /** The sentence on top of the section. */
+  line: string;
+  markets: MarketShareBlock[];
+  /** Markets that have a share but are not drawn (past MAX_MARKET_BLOCKS). */
+  more: number;
+}
+
+const WORD_MOVE: Record<"up" | "down", string> = { up: "up", down: "down" };
+
+/** "You hold about 24% of the PPF in Naples market, up from 18%." One market names it; several say "Across your 3 markets". */
+export function overallLine(o: MarketSharePart["overall"], title: string | null): string {
+  const base = o.markets > 1 || !title ? `Across your ${o.markets} markets you hold about ${o.share}% of the market` : `You hold about ${o.share}% of the ${title} market`;
+  if (o.was == null) return `${base}. This is the first month we have measured it, so there is nothing to compare with yet.`;
+  if (o.move === "up" || o.move === "down") return `${base}, ${WORD_MOVE[o.move]} from ${o.was}% last month.`;
+  return `${base}, about the same as last month (${o.was}%).`;
+}
+
+const rowOf = (p: PlaceView): MarketShareRow => ({
+  place: p.place as SharePlace,
+  word: SHARE_PLACE_WORD[p.place as SharePlace],
+  now: p.label,
+  was: p.before?.label ?? null,
+  move: p.move,
+  leader: p.youLead ? { you: true } : p.leader ? { you: false, name: p.leader.name, why: p.leader.why } : null,
+});
+
+const blockOf = (m: MarketView): MarketShareBlock => ({
+  id: m.id,
+  title: m.title,
+  share: m.share as number,
+  was: m.shareBefore,
+  move: m.move,
+  rows: m.places.filter((p) => (SHARE_PLACES as readonly string[]).includes(p.place) && p.measured).map(rowOf),
+});
+
+/**
+ * The report part from the month's snapshot and the one before. Null when the month has no snapshot, it is "unavailable", or no market has a share: the report
+ * then has no section (never an empty one).
+ */
+export function buildMarketShare(now: ShareSnapshot | null | undefined, before: ShareSnapshot | null | undefined): MarketSharePart | null {
+  if (!now || now.kind === "unavailable") return null;
+  const v = viewOf(now, before ?? null);
+  const have = v.markets.filter((m) => m.share != null);
+  if (!have.length || v.overall.share == null) return null;
+  const blocks = have.slice(0, MAX_MARKET_BLOCKS).map(blockOf);
+  const overall = { share: v.overall.share, was: v.overall.before, move: v.overall.move, markets: v.overall.markets };
+  // One market named: its title; several: "Across your N markets".
+  const line = overallLine(overall, have.length === 1 ? have[0].title : null);
+  return { month: now.month, against: v.against?.month ?? null, sofar: now.kind === "sofar", overall, line, markets: blocks, more: Math.max(0, have.length - blocks.length) };
+}
+
+/** The headline lines this part gives the report's opening. */
+export function marketShareHeadline(p: MarketSharePart | null | undefined): { s: number; t: string }[] {
+  return p ? [{ s: p.overall.move === "down" ? 56 : 52, t: p.line }] : [];
+}
+
+/** What went the wrong way (the honest part). */
+export function marketShareDeclines(p: MarketSharePart | null | undefined): string[] {
+  if (!p) return [];
+  return p.markets.filter((m) => m.move === "down" && m.was != null).map((m) => `Your share of the ${m.title} market is about ${m.share}%, down from ${m.was}%.`);
+}
+
+const MOVE_TEXT: Record<ShareMove, string> = { up: "↑ Up", down: "↓ Down", same: "No change", first: "First month" };
+const MOVE_CLASS: Record<ShareMove, string> = { up: "good", down: "bad", same: "was", first: "was" };
+
+const table = (head: string, rows: string) => `<div class="table-wrap"><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
+
+function leaderHtml(l: MarketShareRow["leader"]): string {
+  if (!l) return '<span class="was">No one stands out</span>';
+  if (l.you) return "<strong>You</strong>";
+  return `${esc(l.name)} <span class="sub">${esc(P(l.why ?? ""))}</span>`;
+}
+
+/** The section: the overall line, then one short block per market. */
+export function renderMarketShareHtml(p: MarketSharePart): string {
+  const blocks = p.markets
+    .map((m) => {
+      const change = m.move === "up" || m.move === "down" ? `, ${WORD_MOVE[m.move]} from ${m.was}%` : m.move === "same" ? `, no change from last month` : "";
+      const rows = m.rows
+        .map((r) => `<tr><td>${esc(r.word)}</td><td class="now n">${esc(P(r.now))}</td><td class="n ${MOVE_CLASS[r.move]}">${esc(MOVE_TEXT[r.move])}${r.was && (r.move === "up" || r.move === "down") ? ` <span class="sub">(was ${esc(P(r.was))})</span>` : ""}</td><td>${leaderHtml(r.leader)}</td></tr>`)
+        .join("");
+      return `<h3>${esc(m.title)}: about ${m.share}%${esc(change)}</h3>${table('<th>Where</th><th class="n">Where you stand</th><th class="n">Against last month</th><th>Who leads</th>', rows)}`;
+    })
+    .join("");
+  const more = p.more ? `<p class="sub">And ${p.more} more market${p.more === 1 ? "" : "s"}, which RankLens tracks the same way.</p>` : "";
+  const note = p.sofar ? "These are the numbers so far this month." : "";
+  return `<section><h2>Your share of the market</h2><p class="sub">${esc(P(p.line))} A market is one service in one area, like the one a customer types into Google. Your share is how well you show across the places a customer finds a shop: Google, the Google map, the map grid, the AI tools and Google's AI box. ${esc(note)}</p>${blocks}${more}</section>`;
+}

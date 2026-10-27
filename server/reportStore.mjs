@@ -54,6 +54,22 @@ CREATE TABLE IF NOT EXISTS monthly_summary (
 CREATE TRIGGER IF NOT EXISTS monthly_summary_frozen BEFORE UPDATE ON monthly_summary
 BEGIN SELECT RAISE(ABORT, 'a monthly summary is frozen'); END;
 
+-- Share of market (docs/MARKET-PLAN.md): each client's Market overview frozen once a month (src/lib/market/share.ts), so the Market page and the client report can
+-- say what a client holds against last month. A month still running is "sofar" and is replaced as it goes; at the month's end it becomes "final" and is frozen. A
+-- month nothing could be rebuilt for is "unavailable" (and says why). One year or more is kept, and nothing is ever deleted.
+CREATE TABLE IF NOT EXISTS market_share (
+  client TEXT NOT NULL,
+  month TEXT NOT NULL,                -- yyyy-mm
+  kind TEXT NOT NULL,                 -- final | sofar | unavailable
+  taken_at INTEGER NOT NULL,
+  snapshot TEXT NOT NULL,
+  PRIMARY KEY (client, month)
+);
+CREATE TRIGGER IF NOT EXISTS market_share_frozen BEFORE UPDATE ON market_share WHEN OLD.kind = 'final'
+BEGIN SELECT RAISE(ABORT, 'a final market share is frozen'); END;
+CREATE TRIGGER IF NOT EXISTS market_share_kept BEFORE DELETE ON market_share
+BEGIN SELECT RAISE(ABORT, 'market share snapshots are never deleted'); END;
+
 -- "Since we started": baseline against now, one page. A draft can be rebuilt; an approved one is locked, like a monthly report.
 CREATE TABLE IF NOT EXISTS since_report (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -150,6 +166,7 @@ function create(db) {
     } : null;
   const baselineRow = (r) => (r ? { id: r.id, client: r.client, startedOn: r.started_on, takenAt: r.taken_at, status: r.status, replacedAt: r.replaced_at ?? null, replacedBy: r.replaced_by ?? null, snapshot: parse(r.snapshot, null) } : null);
   const summaryRow = (r) => (r ? { client: r.client, month: r.month, takenAt: r.taken_at, snapshot: parse(r.snapshot, null) } : null);
+  const shareRow = (r) => (r ? { client: r.client, month: r.month, kind: r.kind, takenAt: r.taken_at, snapshot: parse(r.snapshot, null) } : null);
   const pageRow = (r, { body = false } = {}) =>
     r ? {
       id: r.id,
@@ -301,6 +318,31 @@ function create(db) {
     saveSummary({ client, month, snapshot, now = Date.now() }) {
       const r = prep("INSERT OR IGNORE INTO monthly_summary (client, month, taken_at, snapshot) VALUES (?, ?, ?, ?)").run(String(client), String(month), now, JSON.stringify(snapshot));
       return { summary: summaryRow(prep("SELECT * FROM monthly_summary WHERE client = ? AND month = ?").get(String(client), String(month))), created: Number(r.changes) > 0 };
+    },
+
+    // --- share of market: one snapshot per client and month ---------------------------------------------------------------------
+    marketShare: {
+      get: (client, month) => shareRow(prep("SELECT * FROM market_share WHERE client = ? AND month = ?").get(String(client), String(month))),
+      /** The client's months, newest first (no snapshot bodies). */
+      months: (client) => prep("SELECT client, month, kind, taken_at FROM market_share WHERE client = ? ORDER BY month DESC").all(String(client)).map((r) => ({ month: r.month, kind: r.kind, takenAt: r.taken_at })),
+      /** Every client's months: { client → [{ month, kind, takenAt }…] }. */
+      all() {
+        const out = {};
+        for (const r of prep("SELECT client, month, kind, taken_at FROM market_share ORDER BY month").all()) (out[r.client] ??= []).push({ month: r.month, kind: r.kind, takenAt: r.taken_at });
+        return out;
+      },
+      /**
+       * Write a month's snapshot. A final one is frozen for good (a second save changes nothing). A sofar one is replaced by a newer sofar or by the final.
+       * An unavailable one is replaced by anything, and never replaces a sofar or a final. Returns the row now stored and whether this save wrote it.
+       */
+      save({ client, month, kind, snapshot, now = Date.now() }) {
+        const cur = prep("SELECT * FROM market_share WHERE client = ? AND month = ?").get(String(client), String(month));
+        if (cur && (cur.kind === "final" || (kind === "unavailable" && cur.kind !== "unavailable"))) return { share: shareRow(cur), written: false };
+        const json = JSON.stringify(snapshot);
+        if (cur) prep("UPDATE market_share SET kind = ?, taken_at = ?, snapshot = ? WHERE client = ? AND month = ?").run(kind, now, json, String(client), String(month));
+        else prep("INSERT INTO market_share (client, month, kind, taken_at, snapshot) VALUES (?, ?, ?, ?, ?)").run(String(client), String(month), kind, now, json);
+        return { share: shareRow(prep("SELECT * FROM market_share WHERE client = ? AND month = ?").get(String(client), String(month))), written: true };
+      },
     },
 
     // --- "Since we started" and "Year in review": one stored page per client, draft until approved ---------------------------------------
