@@ -406,13 +406,47 @@ export function createVaultRoutes(opts) {
    * process restart — and on a platform that restarts the process for you, that
    * is precisely the moment a bad deploy would be publishing something wrong.
    */
+  /**
+   * The live file's bytes, read once per version and shared (2026-10-27): the vault reached ~830 MB, and every
+   * /__vault/tables read, patch and count loaded the whole file afresh; a few at once ran the 4 GB Hostinger plan out of
+   * memory (a restart loop). Concurrent askers share one read; a version that moved on during the read is read again.
+   * Released when the file changes. The real fix is moving the link tables out (docs/ARCHITECTURE-PLAN.md).
+   */
+  let liveBuf = null; // { mtimeMs, buf }
+  let liveBufInflight = null;
+  async function liveBuffer() {
+    for (let i = 0; i < 3; i++) {
+      const m = await mtime();
+      if (m === null) return null;
+      if (liveBuf && liveBuf.mtimeMs === m) return liveBuf;
+      if (!liveBufInflight) {
+        liveBuf = null; // let the old version go before reading the new one
+        liveBufInflight = (async () => {
+          const before = await mtime();
+          const buf = await fs.readFile(file).catch(() => null);
+          const after = await mtime();
+          return buf && before === after ? { mtimeMs: after, buf } : null;
+        })().finally(() => {
+          liveBufInflight = null;
+        });
+      }
+      const got = await liveBufInflight;
+      if (got && got.mtimeMs === (await mtime())) {
+        liveBuf = got;
+        return got;
+      }
+    }
+    return null;
+  }
+
   async function liveCounts() {
     const live = await mtime();
     if (live === null) return null;
     const sc = await readSidecar();
     if (sc && Math.abs(sc.mtimeMs - live) <= 1) return sc.tables;
-    const buf = await fs.readFile(file).catch(() => null);
-    if (buf === null) return null;
+    const lb = await liveBuffer();
+    if (!lb || lb.mtimeMs !== live) return null;
+    const buf = lb.buf;
     const counts = countsOf(buf);
     if (counts) await writeSidecar(live, counts).catch(() => {});
     return counts;
@@ -1011,7 +1045,8 @@ export function createVaultRoutes(opts) {
     const prev = await liveCounts();
     const names = FILE_IMPORT_TABLES.filter((t) => counts[t] === undefined && (prev?.[t] ?? 0) > 0);
     if (!names.length) return null;
-    const live = await fs.readFile(file);
+    const live = (await liveBuffer())?.buf;
+    if (!live) return null;
     const ls = tableSpans(live);
     const buf = Buffer.isBuffer(payload) ? payload : Buffer.from(payload, "utf8");
     const ps = tableSpans(buf);
@@ -1272,15 +1307,11 @@ export function createVaultRoutes(opts) {
     if (!names.length || names.length > 32 || !names.every((n) => isTableName(n) || n === "~tombstones")) {
       return sendJson(res, 400, { ok: false, code: "bad-names", error: "names must be 1–32 comma-separated table names" });
     }
-    let fh;
-    try {
-      fh = await fs.open(file, "r");
-    } catch {
-      return sendJson(res, 404, { ok: false, exists: false });
-    }
-    try {
-      const st = await fh.stat();
-      const buf = await fh.readFile();
+    const lb = await liveBuffer();
+    if (!lb) return sendJson(res, 404, { ok: false, exists: false });
+    {
+      const st = { mtimeMs: lb.mtimeMs };
+      const buf = lb.buf;
       // With ?hashes=1, the fingerprints of these exact bytes: the caller can
       // check nothing else changed between its meta read and this one.
       let extra = null;
@@ -1302,8 +1333,6 @@ export function createVaultRoutes(opts) {
         return void res.end(await gzip(body));
       }
       return void res.end(body);
-    } finally {
-      await fh.close().catch(() => {});
     }
   }
 
@@ -1335,7 +1364,7 @@ export function createVaultRoutes(opts) {
       if (live === null) return sendJson(res, 409, { ok: false, code: "no-vault", error: "nothing has been saved to this vault yet" });
       const late = preconditionFailure(req, live);
       if (late) return sendJson(res, late.status, late.body);
-      const current = await fs.readFile(file);
+      const current = (await liveBuffer())?.buf ?? (await fs.readFile(file));
       // "Unlock anyway" is Kalraj's, in the app: a patch (the MCP's route) never changes a client's tracking-first override.
       const locked = overrideViolation(current, ops);
       if (locked) return sendJson(res, 409, { ok: false, code: "onboarding-override", error: locked.message, projectId: locked.projectId });
