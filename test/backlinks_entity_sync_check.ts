@@ -75,7 +75,7 @@ async function main(): Promise<void> {
   await project("pl");
   await importBacklinkFiles("pl", [{ name: "client.com-backlinks_a.csv", buffer: utf8(csv([["https://a.com/1", "a"]], "2026-09-20")) }]);
   const before = await keys("pl");
-  eq(await syncEntities(), { rebuilt: 0, trusted: 0, failed: 0 }, "local backend: nothing to do");
+  eq(await syncEntities(), { rebuilt: 0, trusted: 0, failed: 0, waiting: 0 }, "local backend: nothing to do");
   eq(await keys("pl"), before, "…and its entities are untouched");
 
   const opened = await openBacklinkStore(":memory:");
@@ -96,7 +96,7 @@ async function main(): Promise<void> {
     const r0 = await syncEntities();
     eq([r0.rebuilt, r0.trusted], [0, 2], "entities already here (this client's and the local-backend one above), built after the newest import: trusted once");
     assert(!!mem.get("ranklens:entitySig:pe"), "…and the signature recorded");
-    eq(await syncEntities(), { rebuilt: 0, trusted: 0, failed: 0 }, "a second pass has nothing to do");
+    eq(await syncEntities(), { rebuilt: 0, trusted: 0, failed: 0, waiting: 0 }, "a second pass has nothing to do");
 
     // A new device: the vault brought the import record (small), not the entities.
     await db.linkEntity.where("projectId").equals("pe").delete();
@@ -105,6 +105,13 @@ async function main(): Promise<void> {
     eq([r1.rebuilt, r1.failed], [1, 0], "missing entities are rebuilt");
     eq(await keys("pe"), ["a.com/1", "b.com/1"], "…from the server's rows, the same links");
     assert((await db.domainEntity.where("projectId").equals("pe").count()) > 0, "…and the referring domains");
+
+    // Rows not in the store yet (the server still moving them in): not built from nothing.
+    await project("pw");
+    await db.backlinkImport.add({ id: "pw-imp", projectId: "pw", tool: "ahrefs", reportType: "ahrefs_backlinks", targetScope: "site", asOf: "2026-09-01", importedAt: now, rowCount: 500, label: "w", contentHash: "w", columnsDetected: [], unmappedHeaders: [], formatConfidence: "exact", duplicatesMerged: 0, skippedRows: 0, truncated: false, fileName: "w.csv" } as never);
+    eq((await syncEntities()).waiting, 1, "a client whose import lists rows the store does not have yet waits");
+    eq(await keys("pw"), [], "…and is not built from nothing");
+    await db.backlinkImport.delete("pw-imp");
 
     // An import made on another device: its record arrives in the vault, its rows are in the store, the entities here are stale.
     const rec = { id: "other-device-import", projectId: "pe", tool: "semrush", reportType: "semrush_backlinks", targetScope: "site", asOf: "2026-10-01", importedAt: now + 1000, rowCount: 1, label: "other", contentHash: "h", columnsDetected: [], unmappedHeaders: [], formatConfidence: "exact", duplicatesMerged: 0, skippedRows: 0, truncated: false, fileName: "x.csv" };
@@ -117,7 +124,7 @@ async function main(): Promise<void> {
     const r2 = await syncEntities();
     eq(r2.rebuilt, 1, "a client whose data changed elsewhere is rebuilt");
     assert((await keys("pe")).includes("z.com/1"), "…and has the new link");
-    eq(await syncEntities(), { rebuilt: 0, trusted: 0, failed: 0 }, "then it is quiet again");
+    eq(await syncEntities(), { rebuilt: 0, trusted: 0, failed: 0, waiting: 0 }, "then it is quiet again");
   } finally {
     server.close();
     rs.configureRowStore({});

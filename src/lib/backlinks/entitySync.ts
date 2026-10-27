@@ -12,7 +12,7 @@
 import { db } from "@/lib/db";
 import { vaultSettled } from "@/lib/vault";
 import { currentSet, recomputeBacklinks } from "@/lib/backlinks/importer";
-import { serverRev } from "@/lib/backlinks/rowStore";
+import { countByImport, serverRev } from "@/lib/backlinks/rowStore";
 import { startBacklinkRowSync } from "@/lib/backlinks/rowSyncStart";
 
 const KEY = "ranklens:entitySig:";
@@ -49,11 +49,13 @@ export interface EntitySyncResult {
   rebuilt: number;
   trusted: number;
   failed: number;
+  /** Clients whose rows are not in the store yet (the server is still moving them in): left for the next load, not built from nothing. */
+  waiting: number;
 }
 
 /** Rebuild what is missing or out of date, one client at a time. */
 export async function syncEntities(onProgress?: (msg: string) => void): Promise<EntitySyncResult> {
-  const out: EntitySyncResult = { rebuilt: 0, trusted: 0, failed: 0 };
+  const out: EntitySyncResult = { rebuilt: 0, trusted: 0, failed: 0, waiting: 0 };
   const projects = await db.project.toArray();
   for (const p of projects) {
     if (p.trashedAt) continue;
@@ -72,6 +74,19 @@ export async function syncEntities(onProgress?: (msg: string) => void): Promise<
         out.trusted++;
         continue;
       }
+    }
+    // Never build a client's entities from rows that are not there yet: an import that lists rows and has none stored is the server still moving them in.
+    const current = currentSet(await db.backlinkImport.where("projectId").equals(p.id).toArray());
+    let notThere = false;
+    for (const imp of current) {
+      if ((imp.rowCount ?? 0) > 0 && (await countByImport(p.id, imp.id)) === 0) {
+        notThere = true;
+        break;
+      }
+    }
+    if (notThere) {
+      out.waiting++;
+      continue;
     }
     try {
       onProgress?.(`Rebuilding ${p.name}'s links…`);
@@ -98,7 +113,7 @@ export async function startBacklinkEntitySync(): Promise<void> {
     if (verdict !== "hydrated" && verdict !== "seeded") return;
     await startBacklinkRowSync();
     const r = await syncEntities();
-    if (r.rebuilt || r.failed) console.info(`[backlinks] links rebuilt: ${r.rebuilt} client(s)${r.failed ? `, ${r.failed} failed (retried next load)` : ""}`);
+    if (r.rebuilt || r.failed || r.waiting) console.info(`[backlinks] links rebuilt: ${r.rebuilt} client(s)${r.failed ? `, ${r.failed} failed` : ""}${r.waiting ? `, ${r.waiting} waiting for their rows to reach the server` : ""} (the rest next load)`);
   } catch (e) {
     console.warn("[backlinks] the link rebuild stopped", e);
   }

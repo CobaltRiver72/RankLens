@@ -1850,7 +1850,7 @@ async function openBacklinks() {
   }
   const store = opened.store;
   backlinkStoreRef = store;
-  backlinkMigration = createBacklinkMigration({ vault, store });
+  backlinkMigration = createBacklinkMigration({ vault, store, splitDir: path.join(VAULT_DIR, "..", "vault-split") });
   backlinkApi = createBacklinkApi({ store, migration: backlinkMigration, sendJson: json });
   // The read API and the other in-process readers reach a client's rows straight from the store (a fetch to ourselves would buffer the whole answer).
   const { setBacklinkRowSource } = await import("../mcp/linkRows.mjs");

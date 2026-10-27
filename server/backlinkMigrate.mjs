@@ -6,6 +6,8 @@
 // (vaultScan.mjs: 1 MB chunks, a row at a time — never one string, never the table in memory):
 //   1. a full gzip copy of the vault is taken first (the usual backups/ checkpoint tagged "pre-move", plus a hard link to it under
 //      pre-backlink-move/ that no pruning rule ever touches);
+//   (If the emergency split (vaultSplit.mjs) already took the big tables out of the vault, their rows come from <splitDir>/backlinkRow.json the same
+//   way, one row at a time, checked against the manifest's row and byte counts; the vault then has none left to give and this pass finishes the job.)
 //   2. every `backlinkRow` goes into the store (each import's record from `backlinkImport` with it) while the vault is being rewritten
 //      to a staged file without those rows and without linkEntity / domainEntity — everything else, `backlinkImport` included, passes through
 //      byte for byte (the dropped derived tables stay in the pre-move copy);
@@ -23,6 +25,7 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import zlib from "node:zlib";
 import { once } from "node:events";
+import { Readable } from "node:stream";
 import { scanVault } from "./vaultScan.mjs";
 
 const TABLE = "backlinkRow";
@@ -47,14 +50,42 @@ const MOVED_KEY = "vault_rows_moved_at";
  * @param {{
  *   vault: { exclusive: Function, paths: { dataDir: string, file: string, backupsDir: string } },
  *   store: ReturnType<typeof import("./backlinkStore.mjs").openBacklinkStore> extends Promise<infer R> ? (R extends { store: infer S } ? S : never) : never,
+ *   splitDir?: string | null,   where the emergency split (vaultSplit.mjs) put the big tables: <dir>/manifest.json and <dir>/backlinkRow.json
  *   log?: { log: Function, warn: Function },
  * }} deps
  */
-export function createBacklinkMigration({ vault, store, log = console }) {
+export function createBacklinkMigration({ vault, store, splitDir = null, log = console }) {
   const state = { state: "idle", startedAt: null, finishedAt: null, phase: null, rowsDone: 0, rowsTotal: null, error: null, report: null };
   let running = null;
 
   const moved = () => store.meta(MOVED_KEY) != null;
+
+  /**
+   * The rows the emergency split (vaultSplit.mjs, 2026-10-27) wrote out of the vault: <splitDir>/backlinkRow.json, the table's JSON array byte for byte,
+   * with the rows and bytes it holds in manifest.json. Null when there was no split (the rows are still in the vault, or there are none).
+   */
+  async function splitSource() {
+    if (!splitDir) return null;
+    const manifest = await fsp.readFile(path.join(splitDir, "manifest.json"), "utf8").then(JSON.parse).catch(() => null);
+    const m = manifest?.done ? manifest.moved?.[TABLE] : null;
+    if (!m?.file) return null;
+    const file = path.join(splitDir, m.file);
+    const st = await fsp.stat(file).catch(() => null);
+    if (!st) throw Object.assign(new Error(`the split file ${file} named in the manifest is missing`), { code: "split-missing" });
+    if (typeof m.bytes === "number" && st.size !== m.bytes) throw Object.assign(new Error(`the split file is ${st.size} bytes, the manifest says ${m.bytes}`), { code: "split-size" });
+    return { file, rows: typeof m.rows === "number" ? m.rows : null, bytes: st.size };
+  }
+
+  /** The split file as a vault-shaped stream — {"backlinkRow": <the array> } — so the same streaming scan reads it a row at a time. */
+  function splitStream(file) {
+    return Readable.from(
+      (async function* () {
+        yield Buffer.from(`{"${TABLE}":`);
+        for await (const chunk of fs.createReadStream(file, { highWaterMark: 1024 * 1024 })) yield chunk;
+        yield Buffer.from("}");
+      })(),
+    );
+  }
 
   /** Where the rows are, for the vault's gate (vaultCore opts.backlinkMove). */
   const move = () => ({ moved: moved(), running: state.state === "running" });
@@ -66,7 +97,8 @@ export function createBacklinkMigration({ vault, store, log = console }) {
     const tables = Object.entries(r.tables)
       .map(([name, v]) => ({ name, rows: v.rows, bytes: v.bytes }))
       .sort((a, b) => b.bytes - a.bytes);
-    return { vaultBytes: r.bytes, scannedMs: Date.now() - t, moved: moved(), movedAt: store.meta(MOVED_KEY), tables, storeRows: store.totalRows() };
+    const split = await splitSource().catch((e) => ({ error: String(e?.message || e) }));
+    return { vaultBytes: r.bytes, scannedMs: Date.now() - t, moved: moved(), movedAt: store.meta(MOVED_KEY), tables, storeRows: store.totalRows(), split };
   }
 
   /** Compare each import's rows in the store with what the vault held. Returns the problems found (empty: all match). */
@@ -95,7 +127,8 @@ export function createBacklinkMigration({ vault, store, log = console }) {
     const m0 = await h.mtime();
     if (m0 === null) throw Object.assign(new Error("there is no vault to move rows out of"), { code: "no-vault" });
     const counts = await h.liveCounts();
-    state.rowsTotal = counts?.[TABLE] ?? null;
+    const split = await splitSource();
+    state.rowsTotal = (counts?.[TABLE] ?? 0) + (split?.rows ?? 0) || null;
 
     // 1. The full copy first. Never pruned: a hard link under pre-backlink-move/.
     let backup = null;
@@ -170,8 +203,15 @@ export function createBacklinkMigration({ vault, store, log = console }) {
     const out = staged ? fs.createWriteStream(staged) : null;
     out?.on("error", () => {}); // a failed scan destroys it mid-write: that is reported by the scan's own error, not as an unhandled one
     let scan;
+    let splitScan = null;
     try {
       scan = await scanVault(file, { extract: [TABLE, IMPORTS], strip: [TABLE, ...DERIVED], onRow, afterChunk, out });
+      // The emergency split's rows (the vault itself holds none now): the same rows, the same checks, read a row at a time from the split file.
+      if (split) {
+        state.phase = "copy-split";
+        const sr = await scanVault("", { source: splitStream(split.file), extract: [TABLE], onRow, afterChunk });
+        splitScan = { rows: sr.extracted[TABLE] ?? 0, bytes: sr.tables[TABLE]?.bytes ?? 0 };
+      }
       flush();
       state.rowsDone = n;
       if (out) {
@@ -208,8 +248,11 @@ export function createBacklinkMigration({ vault, store, log = console }) {
         const got = store.db.prepare("SELECT json FROM backlink_row WHERE id = ?").get(String(row.id));
         if (!got || JSON.stringify(JSON.parse(got.json)) !== JSON.stringify({ ...row, importId: row.importId, projectId: row.projectId })) sampleBad.push(row.id);
       }
-      const total = scan.tables[TABLE]?.rows ?? 0;
+      const total = (scan.tables[TABLE]?.rows ?? 0) + (splitScan?.rows ?? 0);
       if (total !== n) problems.push({ table: TABLE, vault: total, copied: n });
+      // The split file against its manifest: the rows and the bytes the split wrote must be the ones read back.
+      if (split && split.rows !== null && split.rows !== splitScan.rows) problems.push({ table: TABLE, manifestRows: split.rows, splitFileRows: splitScan.rows });
+      if (split && split.bytes !== splitScan.bytes) problems.push({ table: TABLE, manifestBytes: split.bytes, splitFileBytes: splitScan.bytes });
       const report = {
         rows: n,
         imports: seen.size,
@@ -217,6 +260,7 @@ export function createBacklinkMigration({ vault, store, log = console }) {
         orphanImports: orphans,
         byProject: Object.fromEntries([...seen.values()].reduce((m, v) => m.set(v.projectId, (m.get(v.projectId) ?? 0) + v.count), new Map())),
         vaultBytesBefore: scan.bytes,
+        fromSplit: split ? { file: path.basename(split.file), rows: splitScan.rows, bytes: split.bytes, manifestRows: split.rows } : null,
         mismatches: problems,
         sampleChecked: samples.length,
         sampleMismatches: sampleBad,

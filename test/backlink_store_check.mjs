@@ -347,6 +347,49 @@ const get = async (p, h = {}) => {
   ok("MCP reader: one client's rows over HTTP/NDJSON equal the vault's rows after reconcile; all-imports; released clients say so; domain lookup across clients");
 }
 
+// --- 5b. after the emergency split (server/vaultSplit.mjs): the rows come from vault-split/backlinkRow.json --------------------------------------
+{
+  const { splitBigTables } = await import("../server/vaultSplit.mjs");
+  const root = path.join(tmp, "split-live");
+  const vdir = path.join(root, "vault");
+  const sdir = path.join(root, "vault-split");
+  writeVault(vdir);
+  const r = await splitBigTables({ vaultFile: path.join(vdir, "ranklens-vault.json"), outDir: sdir, thresholdBytes: 1024, log() {} });
+  assert.equal(r.done, true);
+  const slim = JSON.parse(fs.readFileSync(path.join(vdir, "ranklens-vault.json"), "utf8"));
+  assert.equal(slim.backlinkRow.length, 0, "the vault holds no rows after the split");
+  assert.equal(slim.backlinkImport.length, IMPORTS.length, "…but still the import records");
+
+  const s3 = (await openBacklinkStore(":memory:")).store;
+  let m3;
+  const v3 = createVaultRoutes({ dataDir: vdir, gzipBackups: true, requirePrecondition: true, refuseShrink: true, backlinkMove: () => m3?.move() ?? null });
+  m3 = createBacklinkMigration({ vault: v3, store: s3, splitDir: sdir, log: { log() {}, warn() {} } });
+  const plan = await m3.plan();
+  assert.equal(plan.split.rows, ROWS.length, "the plan sees the split file and its manifest");
+
+  // A manifest that does not match its file stops the move, the vault and the split files untouched.
+  const manifestFile = path.join(sdir, "manifest.json");
+  const manifest = JSON.parse(fs.readFileSync(manifestFile, "utf8"));
+  fs.writeFileSync(manifestFile, JSON.stringify({ ...manifest, moved: { ...manifest.moved, backlinkRow: { ...manifest.moved.backlinkRow, rows: ROWS.length + 5 } } }));
+  const shaBefore = crypto.createHash("sha256").update(fs.readFileSync(path.join(vdir, "ranklens-vault.json"))).digest("hex");
+  await assert.rejects(m3.run(), (e) => e.code === "verify-failed" && e.report.mismatches.some((x) => x.manifestRows === ROWS.length + 5));
+  assert.equal(m3.moved(), false);
+  assert.equal(crypto.createHash("sha256").update(fs.readFileSync(path.join(vdir, "ranklens-vault.json"))).digest("hex"), shaBefore, "a refused move leaves the vault as it was");
+  fs.writeFileSync(manifestFile, JSON.stringify(manifest));
+
+  const rep = await m3.run();
+  assert.equal(rep.rows, ROWS.length, "every row of the split file went in");
+  assert.deepEqual(rep.mismatches, []);
+  assert.equal(rep.fromSplit.rows, ROWS.length);
+  for (const p of PROJECTS) assert.equal(s3.countRows(p.id), ROWS.filter((x) => x.projectId === p.id).length, `${p.id}: rows per client`);
+  for (const imp of IMPORTS) assert.equal(s3.storedRows(imp.id), ROWS.filter((x) => x.importId === imp.id).length, `${imp.id}: rows per import`);
+  assert.equal(s3.imports("p-a").length, 5, "the imports are complete and visible");
+  assert.equal(m3.moved(), true);
+  assert.ok(fs.existsSync(path.join(sdir, "backlinkRow.json")), "the split file is kept, never deleted");
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(vdir, "ranklens-vault.json"), "utf8")).workItem, VAULT.workItem);
+  ok(`after the emergency split: ${rep.rows} rows imported from vault-split/backlinkRow.json, checked against the manifest (a wrong manifest refuses the move), vault and split files untouched on failure`);
+}
+
 // --- 6. a move that cannot verify leaves the vault alone -----------------------------------------------------------------------------------
 {
   const dir2 = path.join(tmp, "live2");

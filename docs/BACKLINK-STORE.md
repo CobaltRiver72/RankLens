@@ -48,6 +48,12 @@ Measured on a synthetic vault shaped like the real one (632 MB: 262k `linkEntity
 - not moved yet and a save **without** `backlinkRow` arrives while the live vault holds rows → **409 `backlinks-not-moved`** (the new build deployed before the move finished; the browser keeps retrying and the sidebar hover says why);
 - moved and a save **with** `backlinkRow` rows arrives (a tab still running the old build) → **409 `backlinks-moved`** ("reload this tab").
 
+### After the emergency split (server/vaultSplit.mjs, main 6a2f719)
+
+On the live server the vault was already split at boot: `backlinkRow`, `linkEntity` and `domainEntity` are `[]` in the vault, their arrays are in `<STATE_DIR>/vault-split/<table>.json` with a `manifest.json` (rows, bytes), and the full original is `vault-split/ranklens-vault.before-split-<stamp>.json`. The move reads the rows from `vault-split/backlinkRow.json` (the table's array, streamed a row at a time through the same scan, never one string), takes the import records from the vault's `backlinkImport`, and checks the split file against its manifest (row count AND byte count) as well as the per-import counts and id fingerprints in the store. A manifest that does not match its file stops the move with the vault untouched. The split files and the full copy are never deleted. `GET /api/backlinks/migrate?plan=1` shows the split file and its manifest counts.
+
+A browser of the new build reads rows from the store, so its Backlinks screens work as soon as the move has run; until then they show nothing for a client whose rows are not in the store yet (and the entity rebuild waits for them instead of building empty ones).
+
 ### Rolling back
 
 1. `POST /__vault/backups/restore {"name":"ranklens-vault.<stamp>.pre-move.json.gz"}` (the name is in `GET /api/backlinks/migrate` → `report.backup`, and in `pre-backlink-move/`): the vault has its rows again;
