@@ -130,9 +130,10 @@ function envBytes(name, dflt) {
   console.warn(`[ranklens] ${name}=${JSON.stringify(raw)} is not a positive number — using ${dflt}`);
   return dflt;
 }
-// 192 MB on the wire (gzip): the vault passed 64 MB compressed on 2026-10-27 with the clients' backlink imports, and every browser
-// save was refused as too large. The 1 GB inflated cap below still guards memory. Backlink rows belong in a server store, not the vault.
-const MAX_PUT_BYTES = envBytes("RANKLENS_MAX_PUT_BYTES", 192 * 1024 * 1024);
+// 64 MB on the wire (gzip). Raised to 192 MB on 2026-10-27 so a refused browser save could land; it did, and then every
+// accepted ~800 MB save ran the 4 GB Hostinger plan out of memory (restart loop). Back to 64 MB until the backlink and
+// entity tables leave the vault (docs/ARCHITECTURE-PLAN.md): a refusal is cheap, the data from that save is on the server.
+const MAX_PUT_BYTES = envBytes("RANKLENS_MAX_PUT_BYTES", 64 * 1024 * 1024);
 const MAX_INFLATED_BYTES = envBytes("RANKLENS_MAX_INFLATED_BYTES", 1024 * 1024 * 1024);
 
 // Injected into every proxied companion call after the cookie check, so the
