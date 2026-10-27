@@ -1,4 +1,5 @@
 import { db } from "@/lib/db";
+import { rowsByProject } from "@/lib/backlinks/rowStore";
 
 /** Serialize a full project (all snapshots + rows + plan/tags/annotations) for the MCP bridge. */
 export async function exportProjectData(projectId: string): Promise<object> {
@@ -20,7 +21,7 @@ export async function exportProjectData(projectId: string): Promise<object> {
     db.tag.where("projectId").equals(projectId).toArray(),
     db.annotation.where("projectId").equals(projectId).toArray(),
     db.backlinkImport.where("projectId").equals(projectId).toArray(),
-    db.backlinkRow.where("projectId").equals(projectId).toArray(),
+    rowsByProject(projectId), // server mode: read from the server's backlink store
     db.verificationResult.where("projectId").equals(projectId).toArray(),
     db.linkAction.where("projectId").equals(projectId).toArray(),
     db.workItem.where("projectId").equals(projectId).toArray(),

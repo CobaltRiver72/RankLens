@@ -18,6 +18,7 @@
 
 import { db, uid } from "@/lib/db";
 import { recomputeBacklinks } from "@/lib/backlinks/importer";
+import { addRows, beginImport, commitImport, rowBackend } from "@/lib/backlinks/rowStore";
 import type {
   BacklinkImport,
   BacklinkRow,
@@ -92,8 +93,25 @@ export async function restoreBacklinksFromExport(
     projectId,
   }));
 
-  await bulkInsert(db.backlinkImport, imports);
-  await bulkInsert(db.backlinkRow, rows);
+  if ((await rowBackend()) === "server") {
+    // The rows go to the server's backlink store, import by import (record, rows, commit); the small records stay in Dexie.
+    const byImport = new Map<string, BacklinkRow[]>();
+    for (const r of rows) {
+      const list = byImport.get(r.importId) ?? [];
+      list.push(r);
+      byImport.set(r.importId, list);
+    }
+    for (const imp of imports) {
+      const mine = byImport.get(imp.id) ?? [];
+      await beginImport(imp, "server");
+      await addRows(imp.id, mine, { mode: "server" });
+      await commitImport(imp.id, mine.length, [], "server");
+    }
+    await bulkInsert(db.backlinkImport, imports);
+  } else {
+    await bulkInsert(db.backlinkImport, imports);
+    await bulkInsert(db.backlinkRow, rows);
+  }
   await bulkInsert(db.verificationResult, verifications);
   await bulkInsert(db.linkAction, actions);
 

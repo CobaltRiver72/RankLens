@@ -26,6 +26,7 @@
 import { db, uid } from "@/lib/db";
 import { keysForUrl } from "./canonical";
 import { recomputeBacklinks } from "./importer";
+import { addRows, beginImport, commitImport, countByImport, ensureImportOnServer, rowBackend, rowsByImport } from "./rowStore";
 import type { BacklinkImport, BacklinkRow } from "./types";
 
 const MANUAL_SCOPE = "manual";
@@ -157,6 +158,34 @@ export interface AddManualResult {
  * GSC's own sample-links report is, so they reconcile the same way instead of
  * needing a special case.
  */
+/** The rows the manual import already holds (server mode: first makes sure the server has them all, so the count below is the whole list). */
+async function existingRows(imp: BacklinkImport): Promise<BacklinkRow[]> {
+  if ((await rowBackend()) === "server") await ensureImportOnServer(imp);
+  return rowsByImport(imp.projectId, imp.id);
+}
+
+/** Add rows to the manual import and bring its record's count up to date (rows on the server in server mode, Dexie otherwise). */
+async function appendRows(imp: BacklinkImport, rows: BacklinkRow[]): Promise<void> {
+  if ((await rowBackend()) === "server") {
+    const stored = await addRows(imp.id, rows, { mode: "server" });
+    const rec: BacklinkImport = { ...imp, rowCount: stored, importedAt: Date.now(), asOf: today() };
+    await beginImport(rec, "server");
+    await commitImport(imp.id, stored, [], "server");
+    await db.backlinkImport.update(imp.id, { rowCount: stored, importedAt: rec.importedAt, asOf: rec.asOf });
+    return;
+  }
+  await db.transaction("rw", [db.backlinkImport, db.backlinkRow], async () => {
+    await db.backlinkRow.bulkAdd(rows);
+    await db.backlinkImport.update(imp.id, {
+      // Counted inside the transaction: `existing` was read before it, and a
+      // concurrent add would make that arithmetic wrong.
+      rowCount: await db.backlinkRow.where("importId").equals(imp.id).count(),
+      importedAt: Date.now(),
+      asOf: today(),
+    });
+  });
+}
+
 /**
  * Add links that each carry their own target page.
  *
@@ -170,7 +199,7 @@ export async function addManualLinkPairs(
   opts: { onProgress?: (pct: number, msg: string) => void } = {},
 ): Promise<AddManualResult> {
   const imp = await getOrCreateManualImport(projectId);
-  const existing = await db.backlinkRow.where("importId").equals(imp.id).toArray();
+  const existing = await existingRows(imp);
   const have = new Set(existing.map((r) => r.sourceUrlKey).filter(Boolean) as string[]);
 
   const rows: BacklinkRow[] = [];
@@ -203,16 +232,7 @@ export async function addManualLinkPairs(
   }
 
   if (rows.length > 0) {
-    await db.transaction("rw", [db.backlinkImport, db.backlinkRow], async () => {
-      await db.backlinkRow.bulkAdd(rows);
-      await db.backlinkImport.update(imp.id, {
-        // Counted inside the transaction: `existing` was read before it, and a
-        // concurrent add would make that arithmetic wrong.
-        rowCount: await db.backlinkRow.where("importId").equals(imp.id).count(),
-        importedAt: Date.now(),
-        asOf: today(),
-      });
-    });
+    await appendRows(imp, rows);
   }
 
   const { links, domains } = await recomputeBacklinks(projectId, opts.onProgress);
@@ -227,7 +247,7 @@ export async function addManualLinks(
   const { urls, rejected } = parseLinkLines(text);
   const imp = await getOrCreateManualImport(projectId);
 
-  const existing = await db.backlinkRow.where("importId").equals(imp.id).toArray();
+  const existing = await existingRows(imp);
   const have = new Set(existing.map((r) => r.sourceUrlKey).filter(Boolean) as string[]);
 
   const tgt = opts.targetUrl ? keysForUrl(opts.targetUrl) : null;
@@ -258,16 +278,7 @@ export async function addManualLinks(
   }
 
   if (rows.length > 0) {
-    await db.transaction("rw", [db.backlinkImport, db.backlinkRow], async () => {
-      await db.backlinkRow.bulkAdd(rows);
-      await db.backlinkImport.update(imp.id, {
-        // Counted inside the transaction: `existing` was read before it, and a
-        // concurrent add would make that arithmetic wrong.
-        rowCount: await db.backlinkRow.where("importId").equals(imp.id).count(),
-        importedAt: Date.now(),
-        asOf: today(),
-      });
-    });
+    await appendRows(imp, rows);
   }
 
   // Reconcile even when nothing was added: cheap, and it keeps the caller from
@@ -282,5 +293,5 @@ export async function manualLinkCount(projectId: string): Promise<number> {
     (i) => i.tool === "manual" && i.reportType === "manual_links",
   );
   if (!imp) return 0;
-  return db.backlinkRow.where("importId").equals(imp.id).count();
+  return countByImport(projectId, imp.id);
 }

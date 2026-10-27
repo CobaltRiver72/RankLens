@@ -15,6 +15,7 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { useLiveQuery } from "dexie-react-hooks";
 import { ArrowRight, ExternalLink, Info, Search, X } from "lucide-react";
 import { db } from "@/lib/db";
+import { rowsByImport } from "@/lib/backlinks/rowStore";
 import { projectDomain } from "@/lib/projectDomain";
 import { ANCHOR_LABEL, ANCHOR_TYPES } from "@/lib/backlinks/anchors";
 import { linkedPages, linksToPage, pageKeyFor, type PageDomain, type PageLink } from "@/lib/backlinks/linksToPage";
@@ -102,7 +103,7 @@ export function PageLinks({ projectId }: { projectId: string }) {
   const gscTargets = useLiveQuery(async () => {
     const imports = (await db.backlinkImport.where("projectId").equals(projectId).toArray()).filter((i) => i.reportType === "gsc_top_target_pages");
     const newest = imports.sort((a, b) => b.asOf.localeCompare(a.asOf) || b.importedAt - a.importedAt)[0];
-    return newest ? { asOf: newest.asOf, rows: await db.backlinkRow.where("importId").equals(newest.id).toArray() } : null;
+    return newest ? { asOf: newest.asOf, rows: await rowsByImport(projectId, newest.id) } : null;
   }, [projectId]);
 
   const site = project ? projectDomain(project) : undefined;

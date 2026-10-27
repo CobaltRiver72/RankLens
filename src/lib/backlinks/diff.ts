@@ -16,6 +16,7 @@
 // ---------------------------------------------------------------------------
 
 import { db } from "@/lib/db";
+import { rowsByImport } from "@/lib/backlinks/rowStore";
 import type { BacklinkImport, BacklinkReportType, BacklinkRow, BacklinkTool } from "@/lib/backlinks/types";
 
 export interface KeyDiff {
@@ -117,8 +118,8 @@ export async function latestImportDiff(projectId: string): Promise<ImportDiff | 
   const prev = group[1];
 
   const [prevRows, curRows] = await Promise.all([
-    db.backlinkRow.where("importId").equals(prev.id).toArray(),
-    db.backlinkRow.where("importId").equals(cur.id).toArray(),
+    rowsByImport(prev.projectId, prev.id),
+    rowsByImport(cur.projectId, cur.id),
   ]);
 
   return {

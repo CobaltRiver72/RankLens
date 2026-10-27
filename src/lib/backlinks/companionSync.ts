@@ -16,6 +16,7 @@ import { db, type Project, type LinkEntity } from "@/lib/db";
 import { companionPost } from "@/lib/backlinks/companionClient";
 import { getCompanionToken, getVerifyConfig, isProxiedCompanion } from "@/lib/backlinks/verifyConfig";
 import { ensureApiClientId } from "@/lib/apiClientId";
+import { rowsOfImports } from "@/lib/backlinks/rowStore";
 import { rulesFor } from "@/lib/rules";
 import { canonicalHost, hostAliases, metricsHost } from "@/lib/metricsCache";
 
@@ -200,7 +201,7 @@ export async function pushBacklinksSnapshot(projectId: string): Promise<void> {
     const { currentSet } = await import("@/lib/backlinks/importer");
     const inUse = new Set(currentSet(await db.backlinkImport.where("projectId").equals(projectId).toArray()).map((i) => i.id));
     const [allRows, entities, domainEntities, ownMetrics] = await Promise.all([
-      db.backlinkRow.where("projectId").equals(projectId).toArray(),
+      rowsOfImports(projectId, [...inUse]),
       db.linkEntity.where("projectId").equals(projectId).toArray(),
       db.domainEntity.where("projectId").equals(projectId).toArray(),
       db.domainMetricsResult.where("projectId").equals(projectId).toArray(),

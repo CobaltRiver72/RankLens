@@ -6,6 +6,7 @@ import { DetailProvider } from "./store/detail";
 import { initVault } from "./lib/vault";
 import { startPersonLog } from "./lib/personLog";
 import { runOneTimeCleanup } from "./lib/oneTimeCleanup";
+import { startBacklinkRowSync } from "./lib/backlinks/rowSyncStart";
 import { setProviderCaps } from "./lib/backlinks/verifyConfig";
 import { isBackgroundPreloading } from "./lib/backgroundPreload";
 import "./index.css";
@@ -79,6 +80,7 @@ void fetch("/api/providers", { cache: "no-store" })
     void initVault();
     startPersonLog();
     void runOneTimeCleanup();
+    void startBacklinkRowSync();
   });
 
 // Dev-only operator handle for the marketplace's one-shot backfills. Behind

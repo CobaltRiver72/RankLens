@@ -22,6 +22,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { ExternalLink, Filter, Info } from "lucide-react";
 import { db } from "@/lib/db";
+import { rowsBySourceUrlKeys } from "@/lib/backlinks/rowStore";
 import type { BacklinkRow, LinkEntity } from "@/lib/backlinks/types";
 import { useDomainEntities, useLinkEntities } from "@/lib/useBacklinks";
 import { fillMetricGaps, indexMetricRows } from "@/lib/metricsCache";
@@ -581,19 +582,8 @@ function useRawRows(projectId: string, sourceUrlKeys: string[]): Map<string, Bac
   const keyList = sourceUrlKeys.join("\n");
   return useLiveQuery(async () => {
     const keys = keyList ? keyList.split("\n") : [];
-    const out = new Map<string, BacklinkRow[]>();
-    // One keyed read per referring page, on the [projectId+sourceUrlKey] index.
-    const rows = await db.backlinkRow
-      .where("[projectId+sourceUrlKey]")
-      .anyOf(keys.map((k) => [projectId, k]))
-      .toArray();
-    for (const r of rows) {
-      if (!r.sourceUrlKey) continue;
-      const list = out.get(r.sourceUrlKey) ?? [];
-      list.push(r);
-      out.set(r.sourceUrlKey, list);
-    }
-    return out;
+    // One keyed read per referring page: the server's backlink store (or Dexie's [projectId+sourceUrlKey] index without one).
+    return rowsBySourceUrlKeys(projectId, keys);
   }, [projectId, keyList]);
 }
 

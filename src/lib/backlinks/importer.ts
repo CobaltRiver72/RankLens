@@ -13,6 +13,7 @@ import { db, uid } from "@/lib/db";
 import { keysForDomain, domainKeys } from "@/lib/backlinks/canonical";
 import { scopeFromName } from "@/lib/backlinks/detect";
 import { pushBacklinksSnapshot } from "@/lib/backlinks/companionSync";
+import { addRows, beginImport, commitImport, retireImport, rowBackend, rowsByImport } from "@/lib/backlinks/rowStore";
 import type {
   BacklinkImport,
   BacklinkImportFileResult,
@@ -172,7 +173,7 @@ function projectDomainKey(gscProperty?: string): string {
   return keysForDomain(prop).domainKey;
 }
 
-/** Delete a stored import and all its raw rows (used by replace-in-place + explicit delete). */
+/** Delete a stored import and its raw rows in Dexie (explicit delete, local backend). */
 async function deleteImportAndRows(importId: string): Promise<void> {
   await db.transaction("rw", [db.backlinkImport, db.backlinkRow], async () => {
     await db.backlinkRow.where("importId").equals(importId).delete();
@@ -199,7 +200,11 @@ export async function commitParsedBacklinks(
   let totalRows = 0;
   let skippedRows = 0;
 
-  onProgress?.(2, "Saving to local database…");
+  // Where the rows go: the server's backlink store when there is one (the vault cannot hold them), else Dexie as before.
+  const mode = await rowBackend();
+  onProgress?.(2, mode === "server" ? "Saving…" : "Saving to local database…");
+  let fileNo = 0;
+  const fileTotal = Math.max(1, parsed.files.length);
 
   for (const { file, scope: targetScope } of mergeBatchParts(parsed.files)) {
     skippedRows += file.skippedRows;
@@ -299,15 +304,36 @@ export async function commitParsedBacklinks(
     };
     const rows: BacklinkRow[] = file.rows.map((r) => ({ id: uid(), importId, projectId, ...r }));
 
-    await db.transaction("rw", [db.backlinkImport, db.backlinkRow], async () => {
-      // Atomic replace: old import goes away only if the new one lands.
-      for (const p of priors) {
-        await db.backlinkRow.where("importId").equals(p.id).delete();
-        await db.backlinkImport.delete(p.id);
-      }
-      await db.backlinkImport.add(importRec);
-      await bulkInsert(db.backlinkRow, rows);
-    });
+    if (mode === "server") {
+      // The rows go to the server's store. The import is invisible there until it is committed, and the imports it replaces are retired
+      // in the same step: nothing is retired unless every row arrived. Only then does the Dexie record change (it is small).
+      // The replaced imports' own rows, if Dexie holds any, are left alone.
+      const base = 5 + Math.floor((85 * fileNo) / fileTotal);
+      const span = Math.max(1, Math.floor(85 / fileTotal));
+      const send = (done: number, total: number): void => {
+        const pct = total ? Math.round((done / total) * 100) : 100;
+        onProgress?.(base + Math.floor((span * pct) / 100), `Sending rows to the server… ${pct}%`);
+      };
+      send(0, rows.length);
+      await beginImport(importRec, mode);
+      await addRows(importId, rows, { onProgress: send, mode });
+      await commitImport(importId, rows.length, priors.map((p) => p.id), mode);
+      await db.transaction("rw", [db.backlinkImport], async () => {
+        for (const p of priors) await db.backlinkImport.delete(p.id);
+        await db.backlinkImport.add(importRec);
+      });
+    } else {
+      await db.transaction("rw", [db.backlinkImport, db.backlinkRow], async () => {
+        // Atomic replace: old import goes away only if the new one lands.
+        for (const p of priors) {
+          await db.backlinkRow.where("importId").equals(p.id).delete();
+          await db.backlinkImport.delete(p.id);
+        }
+        await db.backlinkImport.add(importRec);
+        await bulkInsert(db.backlinkRow, rows);
+      });
+    }
+    fileNo++;
 
     totalRows += rows.length;
     fileResults.push({
@@ -418,7 +444,7 @@ async function recomputeInner(
 
     const imports: ReconcileInputImport[] = [];
     for (const imp of current) {
-      const rows = await db.backlinkRow.where("importId").equals(imp.id).toArray();
+      const rows = await rowsByImport(projectId, imp.id);
       imports.push({ import: imp, rows });
     }
     const verifications = await db.verificationResult.where("projectId").equals(projectId).toArray();
@@ -499,6 +525,8 @@ export async function importBacklinkFiles(
 export async function deleteBacklinkImport(importId: string): Promise<void> {
   const imp = await db.backlinkImport.get(importId);
   if (!imp) return;
+  // Server backend: retire it there first (nothing is deleted on the server; reads skip it). If that fails, nothing is removed here.
+  if ((await rowBackend()) === "server") await retireImport(importId, "server");
   await deleteImportAndRows(importId);
   await recomputeBacklinks(imp.projectId);
 }

@@ -13,6 +13,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { ExternalLink, Star, ShieldCheck, Loader2, Pin, Plus } from "lucide-react";
 import type { BacklinkRow, DomainEntity, LinkEntity } from "@/lib/backlinks/types";
 import { db } from "@/lib/db";
+import { rowsBySourceUrlKey } from "@/lib/backlinks/rowStore";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
@@ -97,11 +98,9 @@ function useRawRowsForLink(projectId: string | null, sourceUrlKey: string): Back
   return (
     useLiveQuery(
       () =>
-        // A keyed read on the [projectId+sourceUrlKey] index (db v23), not a
-        // scan of every raw row the project has.
-        projectId && sourceUrlKey
-          ? db.backlinkRow.where("[projectId+sourceUrlKey]").equals([projectId, sourceUrlKey]).toArray()
-          : [],
+        // A keyed read (the server's backlink store, or the [projectId+sourceUrlKey]
+        // index (db v23) without one), not a scan of every raw row the project has.
+        projectId && sourceUrlKey ? rowsBySourceUrlKey(projectId, sourceUrlKey) : [],
       [projectId, sourceUrlKey],
     ) ?? []
   );
