@@ -15,11 +15,16 @@ On 2026-10-27 the vault held 193 imports and 338,218 rows (~1.6 KB each, ~540 MB
 |---|---|---|
 | `backlinkRow` (the rows) | **backlink store** | one row per parsed link, the app's `BacklinkRow` whole in `json`, indexed by client, import, tool, source domain, source URL key, target URL key |
 | `backlinkImport` (193 small records) | vault + Dexie, and a copy in the store | the "pointer" per import: tool, report, as-of, content hash, `rowCount`. The vault keeps these. |
-| `linkEntity`, `domainEntity`, `backlinkMeta`, `verificationResult`, `linkVerdict` | vault + Dexie, unchanged | spam marks, verdicts and quarantine work as before |
+| `linkEntity` (304 MB, 262k rows), `domainEntity` (86 MB, 164k) | **out of the vault**: each browser's own Dexie only | DERIVED from the rows (reconcile). Dropped from the vault by the move (the pre-move copy keeps them); nothing is stored on the server (every server reader reconciles per client from the store, cached by the client's `rev`). Each browser rebuilds its own: see below. |
+| `backlinkMeta`, `verificationResult`, `linkVerdict` | vault + Dexie, unchanged | spam marks, verdicts and quarantine work as before |
 
 Nothing is ever deleted: a replaced or removed import is **retired** in the store (its rows stay stored; reads skip it). A row is keyed by its id, so storing it twice (a retried chunk, a second browser) replaces it.
 
 Files: `server/backlinkStore.mjs` (the store), `server/backlinkApi.mjs` (`/api/backlinks/*`, the contract is its header comment), `server/vaultScan.mjs` (streaming pass over the vault file), `server/backlinkMigrate.mjs` (the one-time move), `mcp/linkRows.mjs` (readers ask for ONE client's rows), `src/lib/backlinks/rowStore.ts` (the browser's one door: server backend, with Dexie as the local backend for `vite dev` and tests).
+
+### The derived tables (`src/lib/backlinks/entitySync.ts`)
+
+`linkEntity` / `domainEntity` are written only by the importer's recompute and read only by the app's screens, so they are no longer synced (`UNSYNCED_TABLES`). In the background, after the vault's first sync and the row upload, one client at a time: a client with imports but no entities here (a new device) is rebuilt from the store's rows; a client whose signature (the store's `rev` for it, its current imports, how many link checks exist) differs from the one recorded when this browser last built them is rebuilt; entities already here that were built after the newest import and never recorded (this browser's own, from before the move) are trusted once. Every import still recomputes at once, as before. A device that rebuilds shows a client's Backlinks screens empty until its turn comes (a client with 8k rows is seconds).
 
 ## The one-time move (server)
 
@@ -86,9 +91,9 @@ Still whole-file, for the architecture plan (not part 1): a browser PUT (`putSna
 - The R2 offsite set includes `backlinks.sqlite.gz` (same paced online backup as `market.sqlite`), and `liveStoreFiles` (restore drill, size check) knows it.
 - Nothing is trimmed.
 
-## Not moved (decision for Kalraj)
+## What the vault is after the move
 
-After the move the vault still holds `linkEntity` (261,949 rows) and `domainEntity` (164,147): the reconcile output, derived from the rows. Server-side readers do not use them (they reconcile from the store), but the app does, and they still sync. They are roughly half of what the vault weighs now and grow with every import. Options when wanted: make them per-browser (like `rankFact`) and recompute from the store per client, or move them into this same store keyed by client + `project_rev`. `linkVendor` (25.7k rows) is next.
+828 MB raw on 2026-10-27: `backlinkRow` 414 MB, `linkEntity` 304 MB, `domainEntity` 86 MB, `linkVendor` 10.6 MB, everything else ~30,000 rows. The move takes out the first three (804 MB); what is left is `linkVendor` and the small tables, a few tens of MB at most (the move's report lists every table's rows and bytes: `GET /api/backlinks/migrate`, `report.tables`). `linkVendor` (25.7k rows) is the next biggest.
 
 ## Offsite size
 

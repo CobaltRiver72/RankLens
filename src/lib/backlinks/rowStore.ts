@@ -357,6 +357,17 @@ export async function rowsBySourceUrlKeys(projectId: string, keys: readonly stri
   return out;
 }
 
+/** The server's write counter for a client's backlink rows (changes with every import, retirement or row write); null without a server store. */
+export async function serverRev(projectId: string): Promise<number | null> {
+  if ((await rowBackend()) !== "server") return null;
+  try {
+    const r = await request<{ rev?: number }>(`/api/backlinks/rev?${qs({ client: projectId })}`);
+    return typeof r.rev === "number" ? r.rev : null;
+  } catch {
+    return null;
+  }
+}
+
 /** How many rows an import holds (server: stored rows; the larger of that and this browser's own copy). */
 export async function countByImport(projectId: string, importId: string): Promise<number> {
   const localN = await db.backlinkRow.where("importId").equals(importId).count();

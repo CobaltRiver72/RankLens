@@ -145,12 +145,16 @@ const LOCK_NAME = "ranklens-vault-sync";
  * deletes (FILE_IMPORT_TABLES in server/vaultCore.mjs). A pull applies only
  * synced tables, so they never come back down either.
  *
+ * The reconciled links and domains (`linkEntity`, `domainEntity`: 304 MB and 86 MB of an 828 MB vault) are excluded as well: they are DERIVED from the
+ * backlink rows, so each browser keeps its own and rebuilds them from the rows when they are missing or out of date (src/lib/backlinks/entitySync.ts);
+ * the server reconciles per client from the store for every reader.
+ *
  * The backlink rows (`backlinkRow`) are excluded too, for the same reason and a harder one: 338,000 of them (~540 MB) passed what a browser can
  * save and what any reader can hold. They live in the server's backlink store (server/backlinkStore.mjs, src/lib/backlinks/rowStore.ts); the
  * vault keeps each import's small record (`backlinkImport`). The rows still in this browser's own database are uploaded to the store once, when
  * the store lacks them, and never deleted. The server refuses a save that carries rows (an older build) once they are moved.
  */
-const UNSYNCED_TABLES = new Set(["viewState", "marketplaceImportRun", "rankFact", "queryRow", "pageRow", "queryPageRow", "dateRow", "deviceRow", "countryRow", "backlinkRow", LOG, OUTBOX]);
+const UNSYNCED_TABLES = new Set(["viewState", "marketplaceImportRun", "rankFact", "queryRow", "pageRow", "queryPageRow", "dateRow", "deviceRow", "countryRow", "backlinkRow", "linkEntity", "domainEntity", LOG, OUTBOX]);
 function syncTables(): Table[] {
   return db.tables.filter((t) => !UNSYNCED_TABLES.has(t.name));
 }

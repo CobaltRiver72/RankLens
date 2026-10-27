@@ -82,10 +82,10 @@ const BACKUPS_MAX_BYTES = 5 * 1024 * 1024 * 1024;
  * Ahrefs checks were paid for and when, and a row missing from it is quota
  * that can be spent twice — so a shrink there is a bug by definition, and it
  * is now also the fastest-growing table in the vault (CSV imports mirror
- * DR/traffic into it). domainEntity is the reconciled referring-domain set
- * each of those checks hangs off.
+ * DR/traffic into it). (domainEntity, the reconciled referring-domain set, was
+ * guarded too until 2026-10-27, when it left the vault: see MOVED_TABLES.)
  */
-export const SHRINK_GUARDED_TABLES = ["linkVendor", "domainMetricsResult", "domainEntity"];
+export const SHRINK_GUARDED_TABLES = ["linkVendor", "domainMetricsResult"];
 
 /**
  * Tables a browser keeps to itself and never uploads (see UNSYNCED_TABLES in
@@ -109,10 +109,15 @@ const LOCAL_ONLY_TABLES = new Set(["viewState", "marketplaceImportRun", "rankFac
 const FILE_IMPORT_TABLES = ["queryRow", "pageRow", "queryPageRow", "dateRow", "deviceRow", "countryRow"];
 
 /**
- * Tables whose rows live in a server store of their own, not in the vault (backlinkStore.mjs): the backlink rows. Once they are moved
- * (opts.backlinkMove().moved) a browser's save no longer carries them, and a save that still does is from a build that predates the move.
+ * Tables that are no longer in the vault. Once the move has run (opts.backlinkMove().moved) a browser's save no longer carries them, and a
+ * save that still does is from a build that predates the move.
+ *   backlinkRow    the raw backlink rows: they live in the server's backlink store (backlinkStore.mjs)
+ *   linkEntity     the reconciled links and referring domains: DERIVED from those rows (src/lib/backlinks/reconcile.ts), so not stored anywhere on the
+ *   domainEntity   server; each browser keeps its own in Dexie and rebuilds them from the rows (src/lib/backlinks/entitySync.ts), and every server-side
+ *                  reader reconciles from the store. The pre-move backup of the vault holds the old copies.
+ * 828 MB on 2026-10-27: 414 MB, 304 MB and 86 MB of it.
  */
-export const MOVED_TABLES = ["backlinkRow"];
+export const MOVED_TABLES = ["backlinkRow", "linkEntity", "domainEntity"];
 
 /**
  * Top-level keys that are sync bookkeeping, not tables — today only

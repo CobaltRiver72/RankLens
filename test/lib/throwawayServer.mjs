@@ -62,7 +62,7 @@ export async function startThrowawayServer({ env = {}, password = "throwaway che
     log: () => log,
     /** Put a whole vault (a browser's snapshot) on the server. */
     async putVault(data) {
-      const seeded = Array.isArray(data.backlinkRow) && data.backlinkRow.length > 0;
+      const seeded = ["backlinkRow", "linkEntity", "domainEntity"].some((t) => Array.isArray(data[t]) && data[t].length > 0);
       // A vault that carries backlink rows is what an older build saved, and the server refuses it once the rows are in their own store: a test
       // that seeds rows puts them where the app now keeps them, by the same move the live server makes (server/backlinkMigrate.mjs).
       if (seeded) await fetch(`${base}/api/backlinks/migrate/rollback?confirm=1`, { method: "POST", headers: same });

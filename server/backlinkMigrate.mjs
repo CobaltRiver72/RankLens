@@ -1,14 +1,16 @@
 // ---------------------------------------------------------------------------
-// The one-time move of the backlink rows out of the vault into the backlink store (backlinkStore.mjs).
+// The one-time move of the backlink rows out of the vault into the backlink store (backlinkStore.mjs), and the drop of the two tables derived from
+// them (linkEntity, domainEntity: 304 MB and 86 MB of the 828 MB vault; each browser rebuilds its own from the rows, the server reconciles per client).
 //
 // Done with the vault locked against every other writer (vaultCore.mjs `exclusive`), in ONE streaming pass over the live file
 // (vaultScan.mjs: 1 MB chunks, a row at a time — never one string, never the table in memory):
 //   1. a full gzip copy of the vault is taken first (the usual backups/ checkpoint tagged "pre-move", plus a hard link to it under
 //      pre-backlink-move/ that no pruning rule ever touches);
 //   2. every `backlinkRow` goes into the store (each import's record from `backlinkImport` with it) while the vault is being rewritten
-//      to a staged file without those rows — everything else, `backlinkImport` included, passes through byte for byte;
+//      to a staged file without those rows and without linkEntity / domainEntity — everything else, `backlinkImport` included, passes through
+//      byte for byte (the dropped derived tables stay in the pre-move copy);
 //   3. per import, the rows in the store are counted and fingerprinted (their ids) and must equal what the vault held; the staged file is
-//      scanned again and every table's row count must equal the live one's (backlinkRow: 0);
+//      scanned again and every table's row count must equal the live one's (the three moved tables: 0);
 //   4. only then is the staged file renamed over the live vault and the move recorded in the store (`vault_rows_moved_at`).
 // Any failure before step 4 leaves the vault exactly as it was (rows already copied stay in the store: harmless, a re-run replaces them by id).
 //
@@ -24,6 +26,8 @@ import { once } from "node:events";
 import { scanVault } from "./vaultScan.mjs";
 
 const TABLE = "backlinkRow";
+/** Leave the vault with the rows: derived from them, so they are dropped (the pre-move copy keeps them), not stored. */
+const DERIVED = ["linkEntity", "domainEntity"];
 const IMPORTS = "backlinkImport";
 const BATCH = 500;
 
@@ -167,7 +171,7 @@ export function createBacklinkMigration({ vault, store, log = console }) {
     out?.on("error", () => {}); // a failed scan destroys it mid-write: that is reported by the scan's own error, not as an unhandled one
     let scan;
     try {
-      scan = await scanVault(file, { extract: [TABLE, IMPORTS], strip: [TABLE], onRow, afterChunk, out });
+      scan = await scanVault(file, { extract: [TABLE, IMPORTS], strip: [TABLE, ...DERIVED], onRow, afterChunk, out });
       flush();
       state.rowsDone = n;
       if (out) {
@@ -217,6 +221,7 @@ export function createBacklinkMigration({ vault, store, log = console }) {
         sampleChecked: samples.length,
         sampleMismatches: sampleBad,
         tables: scan.tables,
+        droppedDerived: Object.fromEntries(DERIVED.map((n) => [n, scan.tables[n] ?? { rows: 0, bytes: 0 }])),
         backup,
         dryRun,
         ms: Date.now() - startedAt,
@@ -232,7 +237,7 @@ export function createBacklinkMigration({ vault, store, log = console }) {
       const after = await scanVault(staged, {});
       const bad = [];
       for (const [name, v] of Object.entries(scan.tables)) {
-        const want = name === TABLE ? 0 : v.rows;
+        const want = name === TABLE || DERIVED.includes(name) ? 0 : v.rows;
         if ((after.tables[name]?.rows ?? -1) !== want) bad.push({ table: name, want, got: after.tables[name]?.rows ?? null });
       }
       for (const name of Object.keys(after.tables)) if (!(name in scan.tables)) bad.push({ table: name, want: null, got: after.tables[name].rows });
@@ -241,7 +246,7 @@ export function createBacklinkMigration({ vault, store, log = console }) {
       // 4. Swap it in: only if no save landed since the pass began (the lock held, so none can have; checked anyway).
       if ((await h.mtime()) !== m0) throw Object.assign(new Error("the vault changed during the move"), { code: "changed", report });
       state.phase = "swap";
-      const nextCounts = Object.fromEntries(Object.entries(scan.tables).map(([name, v]) => [name, name === TABLE ? 0 : v.rows]));
+      const nextCounts = Object.fromEntries(Object.entries(scan.tables).map(([name, v]) => [name, name === TABLE || DERIVED.includes(name) ? 0 : v.rows]));
       for (const importId of seen.keys()) store.commitImport(importId, {});
       await h.swapIn(staged, nextCounts);
       report.vaultBytesAfter = after.bytes;

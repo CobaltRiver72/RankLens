@@ -162,7 +162,7 @@ const vaultFile = path.join(dataDir, "ranklens-vault.json");
 
 {
   // Before the move: a save without the rows would erase them from the vault, so it waits.
-  const { backlinkRow: _drop, ...without } = VAULT;
+  const { backlinkRow: _drop, linkEntity: _l, domainEntity: _d2, ...without } = VAULT;
   const r = await putVault(without, await meta());
   assert.equal(r.status, 409);
   assert.equal(r.body.code, "backlinks-not-moved");
@@ -209,11 +209,13 @@ const sizeBefore = fs.statSync(vaultFile).size;
 
   // The vault: everything else untouched, the rows gone, much smaller.
   const after = JSON.parse(fs.readFileSync(vaultFile, "utf8"));
-  assert.deepEqual(after, { ...VAULT, backlinkRow: [] });
+  assert.deepEqual(after, { ...VAULT, backlinkRow: [], linkEntity: [], domainEntity: [] }, "the rows and the two tables derived from them are gone, everything else is as it was");
+  assert.deepEqual(report.droppedDerived.linkEntity.rows, VAULT.linkEntity.length);
+  assert.deepEqual(report.droppedDerived.domainEntity.rows, VAULT.domainEntity.length);
   const sizeAfter = fs.statSync(vaultFile).size;
   assert.ok(sizeAfter < sizeBefore * 0.1, `the vault is ${Math.round(sizeBefore / 1e6)} MB → ${Math.round(sizeAfter / 1e3)} KB`);
   const counts = JSON.parse(fs.readFileSync(path.join(dataDir, "vault-counts.json"), "utf8"));
-  assert.equal(counts.tables.backlinkRow, 0);
+  assert.deepEqual([counts.tables.backlinkRow, counts.tables.linkEntity, counts.tables.domainEntity], [0, 0, 0]);
   assert.equal(counts.tables.workItem, 1);
 
   // The full copy taken first: readable, and exactly the vault as it was; one never pruned.
@@ -230,13 +232,16 @@ const sizeBefore = fs.statSync(vaultFile).size;
 {
   assert.deepEqual((await migration.run()).alreadyMoved, true, "a second run does nothing");
   // After the move: a save of the new shape lands; one that still carries rows (an older build) is refused.
-  const { backlinkRow: _d, ...without } = VAULT;
+  const { backlinkRow: _d, linkEntity: _le, domainEntity: _de, ...without } = VAULT;
   const good = await putVault(without, await meta());
   assert.equal(good.status, 200, JSON.stringify(good.body));
   const old = await putVault({ ...without, backlinkRow: ROWS.slice(0, 5) }, await meta());
   assert.equal(old.status, 409);
   assert.equal(old.body.code, "backlinks-moved");
-  assert.equal(JSON.parse(fs.readFileSync(vaultFile, "utf8")).backlinkRow, undefined, "…and the vault stays rowless");
+  assert.equal((JSON.parse(fs.readFileSync(vaultFile, "utf8")).backlinkRow ?? []).length, 0, "…and the vault stays rowless");
+  const oldEntities = await putVault({ ...without, linkEntity: VAULT.linkEntity.slice(0, 3) }, await meta());
+  assert.equal(oldEntities.status, 409, "an older build's derived tables are refused too");
+  assert.equal(oldEntities.body.code, "backlinks-moved");
   ok("gate: after the move a save without rows lands and one carrying rows is refused (backlinks-moved); a second move is a no-op");
 }
 
@@ -249,7 +254,7 @@ const sizeBefore = fs.statSync(vaultFile).size;
     const body = await r.json();
     assert.equal(body.ok, true);
     assert.deepEqual(body.tables.workItem, VAULT.workItem);
-    assert.deepEqual(body.tables.linkEntity, VAULT.linkEntity);
+    assert.deepEqual(body.tables.linkEntity, [], "a dropped table reads as []");
     assert.deepEqual(body.tables["~tombstones"], VAULT["~tombstones"]);
     assert.deepEqual([body.tables.emptyTable, body.tables.notInTheFile, body.tables.backlinkRow], [[], [], []], "empty, absent and moved tables read as []");
     assert.equal(body.mtimeMs, await meta());

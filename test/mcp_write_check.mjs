@@ -139,7 +139,7 @@ async function browserGet() {
   return r.json();
 }
 async function browserPut(data, mtime) {
-  const seeded = Array.isArray(data.backlinkRow) && data.backlinkRow.length > 0;
+  const seeded = ["backlinkRow", "linkEntity", "domainEntity"].some((t) => Array.isArray(data[t]) && data[t].length > 0);
   if (seeded) await beforeSeed(base, browserCookie);
   const out = await browserPutRaw(data, mtime);
   if (seeded && out.status === 200) await afterSeed(base, browserCookie);
