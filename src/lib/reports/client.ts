@@ -46,6 +46,23 @@ export const reportBuild = (client: string, month: string, preparedBy?: string) 
 export const reportHeadline = (client: string, month: string, lines: string[]) => call<{ report: StoredReport }>("POST", `/headline?client=${q(client)}&month=${q(month)}`, { lines });
 export const reportApprove = (client: string, month: string) => call<{ report: StoredReport }>("POST", `/approve?client=${q(client)}&month=${q(month)}`, { confirm: true });
 export const reportShare = (client: string, month: string, action: "new" | "revoke") => call<{ report: StoredReport }>("POST", `/share?client=${q(client)}&month=${q(month)}`, { action });
+/** Take a part out of a draft ("marketShare") or put it back: the draft is rebuilt so its headline and honest part agree. */
+export const reportSection = (client: string, month: string, section: "marketShare", hidden: boolean) => call<{ report: StoredReport }>("POST", `/section?client=${q(client)}&month=${q(month)}`, { section, hidden });
+
+// --- share of market: the stored monthly snapshots (src/lib/market/share.ts) ---
+import type { ShareKind, ShareSnapshot, ShareView } from "@/lib/market/share";
+export interface MarketShareRead {
+  month: string;
+  stored: boolean;
+  kind: ShareKind | null;
+  takenAt: number | null;
+  snapshot: ShareSnapshot | null;
+  view: ShareView | null;
+  months: { month: string; kind: ShareKind; takenAt: number }[];
+}
+export const marketShareRead = (client: string, month?: string) => call<MarketShareRead>("GET", `/market-share?client=${q(client)}${month ? `&month=${q(month)}` : ""}`);
+/** Take this month "so far" and rebuild the earlier months that were never stored, from what is stored (nothing is bought). */
+export const marketShareRun = (client: string, months = 12) => call<MarketShareRead & { run: { taken: number; kept: number } }>("POST", `/market-share/run?client=${q(client)}&months=${months}`);
 export const reportBuildAll = () => call<{ run: { month: string; built: number; failed: number; skipped: number } }>("POST", "/build-all");
 
 // --- the baseline, the monthly summaries and "Since we started" (docs/DATA-PLAN.md §5.2, §6) ---

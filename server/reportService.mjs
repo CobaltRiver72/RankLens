@@ -15,8 +15,16 @@ import { SP_BRAND, brandKey, brandLabel, choiceOf, resolveBrand } from "../src/l
 import { readJsonBody } from "./v1Api.mjs";
 import { MONTH_RE, Locked } from "./reportStore.mjs";
 import { startedDay } from "../src/lib/report/startDate.ts";
+import { hasReading, monthBefore, snapshotOf, unavailableSnapshot, viewOf } from "../src/lib/market/share.ts";
 
 const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+/** Months before last month the background pass rebuilds a share snapshot for when none is stored (from stored data only); the button goes further. */
+const SHARE_BACKFILL_MONTHS = 6;
+/** A month still running is re-read when its snapshot is older than this. */
+const SHARE_SOFAR_EVERY = 20 * HOUR;
+/** The parts of a report the owner can take out before approving it. */
+const HIDEABLE = new Set(["marketShare"]);
 const TABLES = ["project", "workItem", "linkPlanItem", "prRelease", "syndication", "issue", "annotation", "googleUpdate", "trackedKeyword"];
 const bad = (status, code, message) => Object.assign(new Error(message), { status, code });
 const ym = (ms) => new Date(ms).toISOString().slice(0, 7);
@@ -37,10 +45,11 @@ function guardedHtml(report, preparedBy, brand = SP_BRAND) {
  *   patterns?: () => Promise<{ label: string, measured: number, gains: number, typical?: string | null }[] | null>,
  *   costs?: (() => Promise<import("../src/lib/costs/report.ts").CostsSection | null>) | null,
  *   snapshotFor?: (project: object, spec: object, o: { tables: object, today: string, takenAt: number, prefer?: object[] }) => Promise<object>,
+ *   overviewAt?: ((clientId: string, at: number | null) => Promise<import("../src/lib/market/types.ts").MarketOverview>) | null,
  *   sendJson: Function, now?: () => number, log?: Console,
  * }} o
  */
-export function createReportService({ store, vault, buildFor, evidence = null, snapshotFor, patterns = async () => null, costs = null, sendJson, now = Date.now, log = console }) {
+export function createReportService({ store, vault, buildFor, evidence = null, snapshotFor, patterns = async () => null, costs = null, overviewAt = null, sendJson, now = Date.now, log = console }) {
   let timer = null;
   let baselineTimer = null;
   let summaryTimer = null;
@@ -87,13 +96,13 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
     return p;
   }
   /** The default builder: the same code the MCP's report used, run inside the server on the vault's tables. */
-  async function defaultBuild(p, month, { preparedBy } = {}) {
+  async function defaultBuild(p, month, { preparedBy, share = null, hidden = [] } = {}) {
     const { reportFor } = await import("../mcp/tools/clientReport.mjs");
     const { readTables, clearTableCache } = await import("../mcp/vaultWrite.mjs");
     // A report is built from the vault as it is now, not from a table read a moment ago (the Work Log was just written by the evidence run).
     clearTableCache();
     const { tables } = await readTables(TABLES);
-    return reportFor({ ...p, domain: projectDomain(p) ?? undefined }, { month, today: new Date(now()).toISOString().slice(0, 10), preparedBy, tables, withResults: true });
+    return reportFor({ ...p, domain: projectDomain(p) ?? undefined }, { month, today: new Date(now()).toISOString().slice(0, 10), preparedBy, tables, withResults: true, share, hidden });
   }
   const make = buildFor ?? defaultBuild;
   // The owner's own headline replaces the built one on the page; the built one is kept (`builtHeadline`) so it can come back.
@@ -200,6 +209,122 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
   }
   let summaryRun = null;
   const summaryTick = (o) => (summaryRun ??= summaryTickOnce(o).finally(() => (summaryRun = null)));
+
+  // --- share of market: the Market overview frozen once a month (src/lib/market/share.ts, docs/MARKET-PLAN.md) ---
+  const monthEndMs = (month) => Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 1) - 1;
+
+  /**
+   * Take one month's snapshot and store it. The month still running is "sofar" (the overview as it is now). A finished month is "final": the last "sofar" taken
+   * in its final days when there is one, else the overview rebuilt as of the month's end from what is stored (marked `backfilled`). Never a paid call. A month
+   * with nothing to read is stored as "unavailable" with the reason. A final one is never touched again.
+   */
+  function takeShare({ clientId, month }) {
+    return once(`share|${clientId}|${month}`, async () => {
+      const have = store.marketShare.get(clientId, month);
+      if (have?.kind === "final") return have;
+      const p = await project(clientId);
+      const who = { id: p.id, name: p.name };
+      const running = month >= ym(now());
+      if (!overviewAt) return store.marketShare.save({ client: clientId, month, kind: "unavailable", snapshot: unavailableSnapshot(who, month, "The market overview is not running on this server.", new Date(now()).toISOString()), now: now() }).share;
+      // A month that has ended: the "sofar" taken in its last days IS its end-of-month reading.
+      if (!running && have?.kind === "sofar" && have.takenAt >= monthEndMs(month) - 3 * DAY && have.snapshot) {
+        return store.marketShare.save({ client: clientId, month, kind: "final", snapshot: { ...have.snapshot, kind: "final" }, now: have.takenAt }).share;
+      }
+      let snapshot;
+      try {
+        const at = running ? null : monthEndMs(month);
+        const o = await overviewAt(clientId, at);
+        snapshot = snapshotOf(o, { month, kind: running ? "sofar" : "final", ...(running ? {} : { backfilled: true }) });
+        if (!hasReading(snapshot)) snapshot = unavailableSnapshot(who, month, o.markets.length ? "No search of this client was read in two or more places in this month." : "This client had no tracked searches to group into markets.", o.asOf);
+      } catch (e) {
+        snapshot = unavailableSnapshot(who, month, `The month could not be rebuilt: ${String(e?.message || e).slice(0, 160)}`, new Date(now()).toISOString());
+      }
+      return store.marketShare.save({ client: clientId, month, kind: snapshot.kind, snapshot, now: now() }).share;
+    });
+  }
+
+  /** A month's stored snapshot, taken first when there is none (or, for the month running, when it is older than `maxAgeMs`). Null when it cannot be had. */
+  async function ensureShare(clientId, month, { maxAgeMs = null, allowTake = true } = {}) {
+    let row = store.marketShare.get(clientId, month);
+    const stale = row?.kind === "sofar" && maxAgeMs != null && now() - row.takenAt > maxAgeMs;
+    if ((!row || stale || (row.kind === "sofar" && month < ym(now()))) && allowTake) {
+      try {
+        row = await takeShare({ clientId, month });
+      } catch (e) {
+        log.warn?.(`[reports] market share ${clientId} ${month}: ${e?.message || e}`);
+      }
+    }
+    return row ?? null;
+  }
+
+  /** The snapshots a report for `month` reads: the month's, and the month before's. The month before is taken only when it is missing. */
+  async function shareFor(clientId, month) {
+    const nowRow = await ensureShare(clientId, month, { maxAgeMs: HOUR });
+    const beforeRow = await ensureShare(clientId, monthBefore(month));
+    return { now: nowRow?.snapshot ?? null, before: beforeRow?.snapshot ?? null };
+  }
+
+  /** The Market page's and the MCP's read: a month's snapshot with its changes against the month before, and which months are stored. */
+  async function shareRead({ clientId, month }) {
+    const cur = ym(now());
+    const m = month || cur;
+    if (!MONTH_RE.test(m)) throw bad(400, "bad-request", "month=yyyy-mm");
+    if (m > cur) throw bad(400, "bad-request", "That month hasn't started yet.");
+    await project(clientId);
+    // The month running is taken on first read; an older month is only read (a rebuild is the owner's button: POST /api/reports/market-share/run).
+    const row = await ensureShare(clientId, m, { maxAgeMs: DAY, allowTake: m === cur });
+    const beforeRow = store.marketShare.get(clientId, monthBefore(m));
+    return {
+      month: m,
+      stored: !!row,
+      kind: row?.kind ?? null,
+      takenAt: row?.takenAt ?? null,
+      snapshot: row?.snapshot ?? null,
+      view: row?.snapshot ? viewOf(row.snapshot, beforeRow?.snapshot ?? null) : null,
+      months: store.marketShare.months(clientId),
+    };
+  }
+
+  /** Take the running month and every missing earlier one, up to `months` back (from what is stored; free). Final months already stored are never touched. */
+  async function shareRun({ clientId, months = SHARE_BACKFILL_MONTHS }) {
+    const out = { taken: 0, kept: 0 };
+    const cur = ym(now());
+    const want = [cur];
+    for (let i = 0, m = cur; i < Math.min(Math.max(1, months), 24); i++) want.push((m = monthBefore(m)));
+    for (const month of want) {
+      const have = store.marketShare.get(clientId, month);
+      // Kept: a final month, a month that was found unavailable, and a month still running that was read lately.
+      if (have && (have.kind === "final" || have.kind === "unavailable" || (month === cur && now() - have.takenAt < SHARE_SOFAR_EVERY))) {
+        out.kept++;
+        continue;
+      }
+      await takeShare({ clientId, month });
+      out.taken++;
+      await new Promise((r) => setImmediate(r));
+    }
+    return out;
+  }
+
+  /** The background pass: every active client gets this month "so far" (about daily), last month frozen, and up to SHARE_BACKFILL_MONTHS earlier months from what is stored. */
+  let shareRunning = null;
+  function shareTick() {
+    return (shareRunning ??= (async () => {
+      const out = { clients: 0, taken: 0, failed: 0 };
+      if (!overviewAt) return out;
+      const projects = ((await vault.read(["project"]))?.tables.project ?? []).filter((x) => x && !x.trashedAt && !x.deletedAt);
+      for (const p of projects) {
+        try {
+          const r = await shareRun({ clientId: p.id });
+          out.clients++;
+          out.taken += r.taken;
+        } catch (e) {
+          out.failed++;
+          log.warn?.(`[reports] market share for ${p.name}: ${e?.message || e}`);
+        }
+      }
+      return out;
+    })().finally(() => (shareRunning = null)));
+  }
 
   /** The page a "Since we started" report is saved as: it must pass the same hard rules as every report. */
   function guardedSinceHtml(report, brand = SP_BRAND) {
@@ -313,7 +438,7 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
   }
 
   /** Build (or rebuild) a client's draft for a month. An approved report is refused. */
-  async function build({ clientId, month, preparedBy }) {
+  async function build({ clientId, month, preparedBy, hidden: hide }) {
     if (!MONTH_RE.test(month)) throw bad(400, "bad-request", "month=yyyy-mm is required");
     if (month > ym(now())) throw bad(400, "bad-request", "That month hasn't started yet.");
     const key = `${clientId}|${month}`;
@@ -329,7 +454,10 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
         log.warn?.(`[reports] evidence before the report: ${e?.message || e}`);
       }
       const prepared = typeof preparedBy === "string" ? preparedBy.trim().slice(0, 120) || null : (cur?.preparedBy ?? null);
-      const built = await make(p, month, { preparedBy: prepared ?? undefined });
+      // Parts the owner took out stay out across rebuilds (an explicit list, from the section toggle, replaces them).
+      const hidden = Array.isArray(hide) ? hide.filter((x) => HIDEABLE.has(x)) : (cur?.report?.hidden ?? []).filter((x) => HIDEABLE.has(x));
+      const share = await shareFor(clientId, month).catch(() => null);
+      const built = await make(p, month, { preparedBy: prepared ?? undefined, share, hidden });
       // The owner's headline as it is NOW, not as it was before the build: one saved while this build ran would otherwise be written over.
       const edit = store.get(clientId, month, { body: true })?.headlineEdit ?? null;
       const report = withEdit(built, edit);
@@ -337,6 +465,17 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
     })().finally(() => building.delete(key));
     building.set(key, run);
     return run;
+  }
+
+  /** Take a part out of a draft report, or put it back (the draft is rebuilt so its headline and honest part agree). An approved report is locked. */
+  async function setSection({ clientId, month, section, hidden }) {
+    if (!HIDEABLE.has(section)) throw bad(400, "bad-request", `section must be one of: ${[...HIDEABLE].join(", ")}`);
+    const cur = store.get(clientId, month, { body: true });
+    if (!cur) throw bad(404, "not-found", "That report hasn't been built yet.");
+    if (cur.status === "approved") throw new Locked();
+    const was = (cur.report?.hidden ?? []).filter((x) => HIDEABLE.has(x));
+    const next = hidden ? [...new Set([...was, section])] : was.filter((x) => x !== section);
+    return build({ clientId, month, hidden: next });
   }
 
   /** The owner's own headline (1–5 lines, each passing the hard rules); an empty list goes back to the built headline. */
@@ -446,6 +585,21 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
         const b = await readJsonBody(req, 10_000);
         return sendJson(res, 200, { ok: true, report: one(await present("monthly", await build({ clientId: client, month, preparedBy: b.preparedBy }))) }), true;
       }
+      if (req.method === "POST" && p === "/api/reports/section") {
+        if (!client) throw bad(400, "client-required", "?client=<project id> is required");
+        const b = await readJsonBody(req, 10_000);
+        return sendJson(res, 200, { ok: true, report: one(await present("monthly", await setSection({ clientId: client, month, section: b.section, hidden: b.hidden !== false }))) }), true;
+      }
+      // --- share of market: the Market page, the report and the MCP read the same stored snapshots ---
+      if (p === "/api/reports/market-share" || p === "/api/reports/market-share/run") {
+        if (!client) throw bad(400, "client-required", "?client=<project id> is required");
+        if (req.method === "GET" && p === "/api/reports/market-share") return sendJson(res, 200, { ok: true, ...(await shareRead({ clientId: client, month: url.searchParams.get("month") ?? "" })) }), true;
+        if (req.method === "POST" && p === "/api/reports/market-share/run") {
+          const months = Number(url.searchParams.get("months") ?? SHARE_BACKFILL_MONTHS);
+          const run = await shareRun({ clientId: client, months: Number.isFinite(months) ? months : SHARE_BACKFILL_MONTHS });
+          return sendJson(res, 200, { ok: true, run, ...(await shareRead({ clientId: client, month: "" })) }), true;
+        }
+      }
       if (req.method === "POST" && p === "/api/reports/headline") {
         if (!client) throw bad(400, "client-required", "?client=<project id> is required");
         const b = await readJsonBody(req, 20_000);
@@ -530,6 +684,10 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
 
   return {
     build,
+    setSection,
+    shareRead,
+    shareRun,
+    shareTick,
     editHeadline,
     shared,
     list,
@@ -549,12 +707,15 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
       timer.unref?.();
       // A saved start date gets its baseline within minutes; the monthly summaries are written from the 4th (the same pass as the draft reports).
       const goBaseline = () => void baselineTick().catch((e) => log.warn?.(`[reports] baselines: ${e?.message || e}`));
+      const goShare = () => void shareTick().catch((e) => log.warn?.(`[reports] market share: ${e?.message || e}`));
       const goSummary = () => void summaryTick().catch((e) => log.warn?.(`[reports] summaries: ${e?.message || e}`));
       setTimeout(goBaseline, 2 * 60_000).unref?.();
       setTimeout(goSummary, firstAfterMs + 60_000).unref?.();
+      // The market share snapshots: first pass a few minutes after the boot (the overview is read from stored data, a client at a time), then every pass of the reports timer.
+      setTimeout(goShare, firstAfterMs + 3 * 60_000).unref?.();
       baselineTimer = setInterval(goBaseline, 10 * 60_000);
       baselineTimer.unref?.();
-      summaryTimer = setInterval(goSummary, everyMs);
+      summaryTimer = setInterval(() => (goSummary(), goShare()), everyMs);
       summaryTimer.unref?.();
     },
     stop() {

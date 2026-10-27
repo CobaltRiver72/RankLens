@@ -1539,7 +1539,7 @@ async function startMarket() {
       const opened2 = await openReportStore(path.join(STATE_DIR, "reports", "reports.sqlite"));
       if (!opened2.ok) throw new Error(opened2.reason);
       reportStore = opened2.store;
-      const svc = createReportService({ store: opened2.store, vault: M2.createInProcessVault(vault.handle, "reports"), evidence, costs: async () => (costApi ? await costApi.portfolioSection() : null), patterns: async () => (await (await getLearnData()).playbook({ client: "all" })).patterns, /* the playbook table (docs/DATA-PLAN.md §5.5): Year in review and the CEO portfolio */ sendJson: json });
+      const svc = createReportService({ store: opened2.store, vault: M2.createInProcessVault(vault.handle, "reports"), evidence, costs: async () => (costApi ? await costApi.portfolioSection() : null), patterns: async () => (await (await getLearnData()).playbook({ client: "all" })).patterns, /* the playbook table (docs/DATA-PLAN.md §5.5): Year in review and the CEO portfolio */ /* Share of market snapshots (src/lib/market/share.ts): the overview as of a day, from what is stored */ overviewAt: async (clientId, at) => (await getMarketOverview()).overviewAt(clientId, at), sendJson: json });
       reportsApi = svc;
       if (!/^(0|false|off|no)$/i.test((process.env.RANKLENS_REPORTS ?? "").trim())) svc.start();
     });

@@ -39,6 +39,7 @@ import { TO_CONFIRM, figure, pageName, plainText as P, prettyLocation } from "./
 import { buildDidItWork, buildWorkGroups, defaultLine, groupPhrase, plannedPhrase, type DidItWork, type WorkGroup } from "./workGroups.ts";
 import { safeLine } from "./evidence.ts";
 import { ruleBrokenBy } from "../placement/guards.ts";
+import { marketShareDeclines, marketShareHeadline, renderMarketShareHtml, type MarketSharePart } from "./marketShare.ts";
 import { analyticsHeadline, buildAnalytics, renderAnalyticsHtml, type AnalyticsInput, type AnalyticsPart } from "./analytics.ts";
 
 export interface Totals {
@@ -136,6 +137,10 @@ export interface ReportInput {
   gbp?: GbpReportPart | null;
   /** Each tracked search typed to the AI tools and read off Google's AI box, against the month before (src/lib/report/aiSearch.ts). Absent: no section. */
   aiKeywords?: AiKeywordsPart | null;
+  /** How much of each market the client holds, with the change since last month (src/lib/report/marketShare.ts), from the stored snapshots. Absent: no section. */
+  marketShare?: MarketSharePart | null;
+  /** Parts the owner took out of this report ("marketShare"): kept in the data, left out of the page, the headline and the honest part. */
+  hidden?: readonly string[];
   /** Why a part is not in this report, for the person reviewing it (never printed): "No keywords are tracked for this client", "No start date is set". */
   gaps?: readonly string[];
 }
@@ -265,6 +270,10 @@ export interface ClientReport {
   gbp?: GbpReportPart;
   /** AI answers for the tracked searches. Absent: no section. */
   aiKeywords?: AiKeywordsPart;
+  /** Your share of the market: per market the five places, the change since last month and who leads. Absent: no section. */
+  marketShare?: MarketSharePart;
+  /** Parts the owner took out of this report before approving it ("marketShare"). The part stays in the data; the page leaves it out. */
+  hidden?: string[];
   /** Why a part is missing, for the reviewer: not printed in the report. */
   gaps?: string[];
   /** Domain Rating and estimated traffic, the client against its competitors. Absent in reports stored before it existed, and when nothing is stored. */
@@ -459,6 +468,8 @@ export function buildReport(i: ReportInput): ClientReport {
   const authority = i.authority && i.authority.sites.length ? i.authority : null;
   const gbp = i.gbp ?? null;
   if (gbp) for (const c of gbpHeadline(gbp)) head(c.s, c.t, "gbp");
+  const marketShare = i.marketShare ?? null;
+  if (marketShare && !i.hidden?.includes("marketShare")) for (const c of marketShareHeadline(marketShare)) head(c.s, c.t, "market");
   const aiKeywords = i.aiKeywords ?? null;
   for (const c of aiHeadline(ai, aiKeywords, i.client.name)) head(c.s, c.t, "ai");
   const market = marketLines(i.market ?? [], new Set((rankings?.keywords ?? []).filter((k) => k.tier === 1).map((k) => k.keyword.trim().toLowerCase())));
@@ -513,14 +524,14 @@ export function buildReport(i: ReportInput): ClientReport {
   // The biggest first (ties keep the order they were found in), at most five.
   const ranked = cand.map((c, n) => ({ ...c, n })).sort((a, b) => b.s - a.s || a.n - b.n);
   const chosen = new Set<number>();
-  for (const g of ["traffic", "rank", "gbp", "ai"]) {
+  for (const g of ["traffic", "rank", "gbp", "ai", "market"]) {
     const best = ranked.find((c) => c.g === g);
     if (best) chosen.add(best.n);
   }
   for (const c of ranked) if (chosen.size < 5) chosen.add(c.n);
   const headline = ranked.filter((c) => chosen.has(c.n)).slice(0, 5).map((c) => c.t);
   if (!headline.length) headline.push(`No traffic numbers, finished work or placements are on record for ${monthLabel(i.month)}.`);
-  return { client: i.client, month: i.month, monthLabel: monthLabel(i.month), ...(i.preparedBy ? { preparedBy: i.preparedBy } : {}), ...(i.today ? { builtOn: i.today } : {}), ...(i.startedOn ? { startedOn: i.startedOn } : {}), headline, search, work: { total: done.length, byArea }, links, pr, issues, ...(issuesMonth ? { issuesMonth } : {}), ai, rankings, ...(analytics ? { analytics } : {}), ...(gbp ? { gbp } : {}), ...(aiKeywords ? { aiKeywords } : {}), ...(i.gaps?.length ? { gaps: [...i.gaps] } : {}), ...(authority ? { authority } : {}), workGroups, didItWork, market, ...(local ? { local } : {}), next: nextPlan, notes };
+  return { client: i.client, month: i.month, monthLabel: monthLabel(i.month), ...(i.preparedBy ? { preparedBy: i.preparedBy } : {}), ...(i.today ? { builtOn: i.today } : {}), ...(i.startedOn ? { startedOn: i.startedOn } : {}), headline, search, work: { total: done.length, byArea }, links, pr, issues, ...(issuesMonth ? { issuesMonth } : {}), ai, rankings, ...(analytics ? { analytics } : {}), ...(gbp ? { gbp } : {}), ...(aiKeywords ? { aiKeywords } : {}), ...(marketShare ? { marketShare } : {}), ...(i.hidden?.length ? { hidden: [...i.hidden] } : {}), ...(i.gaps?.length ? { gaps: [...i.gaps] } : {}), ...(authority ? { authority } : {}), workGroups, didItWork, market, ...(local ? { local } : {}), next: nextPlan, notes };
 }
 
 // --- HTML ----------------------------------------------------------------------------------
@@ -661,6 +672,7 @@ export function honestPairs(r: ClientReport): { band: string | null; bandDoing?:
   if (r.links?.lostOrWrong) pairs.push({ what: `${r.links.lostOrWrong} link${r.links.lostOrWrong === 1 ? " is" : "s are"} lost or ${r.links.lostOrWrong === 1 ? "points" : "point"} to the wrong page.`, doing: "We are chasing " + (r.links.lostOrWrong === 1 ? "it." : "them.") });
   for (const what of aiDeclines(r.ai, r.aiKeywords)) pairs.push({ what });
   for (const what of r.gbp ? gbpDeclines(r.gbp) : []) pairs.push({ what });
+  for (const what of r.marketShare && !r.hidden?.includes("marketShare") ? marketShareDeclines(r.marketShare) : []) pairs.push({ what });
   for (const m of r.rankings?.summary.moves?.down ?? []) if (!slipped.some((x) => x === m.keyword)) pairs.push({ what: `${m.keyword} moved down on Google, from ${m.from == null ? "not showing" : `position ${m.from}`} to ${m.to == null ? "not showing" : `position ${m.to}`}.` });
   const early = notGainedLine(r.didItWork ?? []);
   if (early) pairs.push({ what: early, doing: "We are watching them; the detail is under Did it work? below." });
@@ -698,6 +710,7 @@ export function renderReportHtml(r: ClientReport, brand: BrandSpec = SP_BRAND): 
   const table = (head: string, rows: string) => `<div class="table-wrap"><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
 
   // --- where you rank now ---
+  if (r.marketShare && !r.hidden?.includes("marketShare")) add("rank", renderMarketShareHtml(r.marketShare));
   if (r.rankings) add("rank", renderRankingsHtml(r.rankings, r.monthLabel));
   if (r.local) for (const x of renderLocalSections(r.local)) if (x.group === "rank") add("rank", x.html);
   if (s) {

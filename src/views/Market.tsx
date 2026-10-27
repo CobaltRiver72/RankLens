@@ -21,6 +21,7 @@ import { Note } from "@/components/ui/note";
 import { fmtDate } from "@/lib/ui/format";
 import { Coverage } from "@/views/market/Coverage";
 import { Scoreboard } from "@/views/market/Scoreboard";
+import { ShareOfMarket } from "@/views/market/ShareOfMarket";
 import { Owners } from "@/views/market/Owners";
 import { Causes } from "@/views/market/Causes";
 import { Moves } from "@/views/market/Moves";
@@ -89,6 +90,7 @@ export function Market() {
             {loading ? " · refreshing…" : ""}
           </p>
           <Coverage data={data} nav={nav} projectId={projectId} onSettled={reload} />
+          <ShareOfMarket projectId={projectId} />
           <Scoreboard data={data} nav={nav} />
           <Owners data={data} project={project} sample={sample} nav={nav} />
           <Causes data={data} nav={nav} />

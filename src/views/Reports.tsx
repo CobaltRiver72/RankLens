@@ -14,7 +14,7 @@ import { isoDay } from "@/lib/placement/results";
 import { lineProblem } from "@/lib/report/evidence";
 import { monthLabel, prevMonth } from "@/lib/report/monthly";
 import { reportFileName, withHtmlTitle } from "@/lib/reports/fileName";
-import { reportApprove, reportBuild, reportHeadline, reportList, reportOne, reportShare, type ReportListRow, type StoredReport } from "@/lib/reports/client";
+import { reportApprove, reportBuild, reportHeadline, reportList, reportOne, reportSection, reportShare, type ReportListRow, type StoredReport } from "@/lib/reports/client";
 import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
 import { ScrollView } from "@/components/ViewContainer";
@@ -22,7 +22,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Chip } from "@/components/ui/chip";
 import { ConfirmCost } from "@/components/ui/confirm-cost";
-import { Field, Select } from "@/components/ui/field";
+import { CheckRow, Field, Select } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Note } from "@/components/ui/note";
 import { Section } from "@/components/ui/section";
@@ -299,6 +299,17 @@ function ReportPanel({ row, month, preparedBy, brandVersion, onChanged, onDirty 
           onNew={() => void act("share-new", () => reportShare(row.client, month, "new"), "make a new link")}
           onOff={() => void act("share-off", () => reportShare(row.client, month, "revoke"), "turn the link off")}
         />
+      )}
+      {!approved && rep.report?.marketShare && (
+        <Card className="p-4">
+          <CheckRow
+            checked={!rep.report.hidden?.includes("marketShare")}
+            disabled={!!busy}
+            onChange={(on) => void act("section", () => reportSection(row.client, month, "marketShare", !on), "change the report")}
+            label="Include “Your share of the market” in this report"
+            help="How much of each market the client holds, against last month. Untick it to leave the part out of this report; the draft is rebuilt without it, before you approve."
+          />
+        </Card>
       )}
       {!approved && rep.report && <Editor rep={rep} locked={!!busy} onUnsaved={setUnsaved} onSaved={(r) => (setRep(r), void onChanged())} onRebuild={build} />}
       <BrandDiffNote clientId={row.client} shown={rep.brand} />
