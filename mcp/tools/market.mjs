@@ -6,16 +6,43 @@
 //                     AI keyword, AI Overview), where it beats the client, its chips and the threat that sorts the list, why it wins.
 //   recommend_competitors  READ. Per service (or all): the businesses that KEEP showing up across the service's keywords in Google, the 3-pack, Maps,
 //                     the map grid and AI answers, scored and cut at a natural break (3 to 12), each with its reasons. The owner chooses; nothing is chosen here.
+//   market_share      READ. Share of market from the stored monthly snapshots: per market the five places, an overall share, the change since last month, who leads.
 //   market_fleet      READ. One row per client: markets won / lost per service, and what changed this week. The morning check.
 // Nothing here spends and nothing writes: a "not measured" cell says what switching it on would cost, and the tool that does it.
 import { z } from "zod";
+import { authedFetch } from "../vaultSource.mjs";
 import { market } from "./competitors.mjs";
 import { PROJECT, guarded, json, projectRef, resolveProject } from "../toolkit.mjs";
 
 const RECOMMEND_PLACES = ["google", "pack", "maps", "grid", "ai"];
 const SECTIONS = ["coverage", "markets", "competitors", "causes", "moves", "timeline"];
 
+const MONTH = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, "yyyy-mm");
+
 export function registerMarketTools(server) {
+  server.registerTool(
+    "market_share",
+    {
+      title: "Share of market: what the client holds, month by month",
+      description:
+        "Read-only, nothing is called or spent. The Market overview frozen once a month (server-side, kept for good, backed up): per market (a service in an area) the client's reading in each place (Google results, map pack, map grid, AI answers, Google's AI Overview: `value` 0..1, `label`, `leader` = who leads there, `youLead`), the market's `share` (0..100: the mean of the measured places; null when fewer than 2 are measured), an `overall` share (markets weighted by searches a month), and what was `notMeasured` (never a zero; with what switching a place on costs). `view` is the same with each change against the month before: `move` is up, down, same or first (no history). It is what the monthly client report's \"Your share of the market\" section sends (client_report: `report.marketShare`). `kind`: final = the month's end, frozen; sofar = the month still running; unavailable = nothing stored to rebuild it from (`note` says why); `backfilled` = rebuilt later from stored data. Default month: the one running. A past month that was never stored says so (`stored: false`): its snapshot is rebuilt from stored data only, by the owner's Run on the Market page.",
+      inputSchema: {
+        project: PROJECT,
+        month: MONTH.optional().describe("The month (yyyy-mm); default the month running (read now, \"so far\")."),
+        view: z.boolean().optional().describe("Return `view` (each change against the month before) instead of the raw snapshot (default true; false returns the snapshot)."),
+      },
+    },
+    guarded(async ({ project, month, view = true }) => {
+      const p = await resolveProject(project);
+      const res = await authedFetch(`/api/reports/market-share?client=${encodeURIComponent(p.id)}${month ? `&month=${encodeURIComponent(month)}` : ""}`);
+      const body = await res.json().catch(() => null);
+      if (!res.ok || !body?.ok) throw new Error(`Market share: HTTP ${res.status}${body?.message ? ` — ${body.message}` : ""}`);
+      const out = { project: projectRef(p), month: body.month, stored: body.stored, kind: body.kind, takenAt: body.takenAt ? new Date(body.takenAt).toISOString() : null, months: body.months.map((m) => ({ month: m.month, kind: m.kind })) };
+      if (!body.stored) return json({ ...out, note: `No share of market is stored for ${body.month}. The owner can build it from stored data with Run on the Market page; nothing is bought.` });
+      return json({ ...out, ...(view ? { view: body.view } : { snapshot: body.snapshot }), ...(body.snapshot?.note ? { note: body.snapshot.note } : {}) });
+    }),
+  );
+
   server.registerTool(
     "market_overview",
     {

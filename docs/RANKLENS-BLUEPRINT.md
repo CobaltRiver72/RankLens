@@ -418,6 +418,7 @@ sends a report.
 **Where the data comes from.**
 - Monthly report: built on the server from the Search Console store, the rank checks, the Work Log, links and press, AI visibility,
   changes in Google's results and the authority history (free to build; nothing is bought for a report).
+- Your share of the market (a section of the monthly report): the stored monthly Share of market snapshots (see Market) of the report's month and the month before (free).
 - Since we started: the client's locked starting point (written from the start date in Client → Business) against today's numbers (free).
 - Year in review: the frozen monthly summaries (one per finished month since the start) (free).
 - All clients: every client's starting point against its newest monthly summary, built on demand and never stored (free).
@@ -429,6 +430,7 @@ sends a report.
   - A line saying how many reports are ready for review, how many are not built, and what the last automatic pass did.
   - **Client list** with a chip each: None, Draft, Approved. Click one to open it.
   - Not built: **Build the draft** (free).
+  - Draft with a share-of-market part: a box **Include "Your share of the market" in this report** (ticked by default). Untick it and the draft is rebuilt without that part (page, headline and honest part); a rebuild keeps it out. Approved reports are locked. Claude never approves.
   - Draft: **Rebuild draft** (reads today's numbers again; your headline edits stay), **Download PDF** (the main button), **Full screen**, **Approve**.
   - **Download PDF** opens the browser's print window with the file name already filled in; choose Save as PDF there (a browser cannot save the PDF by itself without a PDF library or server-side Chrome). The name is the report page's title: `NVS-Customs-October-2026-SEO-Report` (Since we started: `…-Since-We-Started-Report-October-2026`; Year in review: `…-Year-2026-Review`; All clients: `RankLens-Portfolio-October-2026`). The private link page has the same title. The rule is `src/lib/reports/fileName.ts` (`test/report_filename_check.ts`).
   - **Full screen**: the report fills the window (the same page as the frame) with Download PDF and Close; Esc closes it.
@@ -478,7 +480,7 @@ sends a report.
 | Task | Tool(s) | Read/Write |
 |---|---|---|
 | Month list with each client's status and headline (and save the pages as HTML files) | `client_reports` (outDir) | Read |
-| Read one monthly report (data and printable page) | `client_report` | Read |
+| Read one monthly report (data and printable page; `report.marketShare` is the share-of-market section, `report.hidden` what you took out) | `client_report` | Read |
 | See the agencies a report can carry; choose a client's report brand (dry run, then `confirm: true`) | `list_agencies`, `set_report_brand` | Read, Write |
 | The figures behind the report's Authority and traffic section (and to read or switch on the monthly read) | `authority_history` | Read (pull and switch spend, with confirm) |
 | Build or rebuild a draft | `build_client_report` (refused once approved) | Write |
@@ -527,6 +529,11 @@ shows who beats the client, why, and what to do next. Market itself never spends
     city). Costs are for a client with 16 keywords; the card shows this client's own figure. The button does not spend: it opens the page
     that holds the switch (SERP Tracker → Tracking setup, GMB → Map grid, or AI Visibility → Settings), which shows the estimate and asks a second click.
     AI Overview rides on the AI Core switch.
+- *Share of market* (above the Scoreboard): how much of each market the client holds, month by month: the same numbers the monthly report sends.
+  - **Month**: the month still running ("so far") and every stored month. **Fill in earlier months**: rebuilds the months that were never stored, from what is already stored (checks, grid scans, AI answers); nothing is bought. A month that cannot be rebuilt says why.
+  - One line: the overall share (markets weighted by searches a month; equal when no volumes), and its change against last month.
+  - One row per market: **Share** (the mean of the places read, 0 to 100%; "Too few read" under two places), the five places (Google results, Google Maps, Map grid, AI · questions, AI Overview) each as the reading with ↑/↓, "no change" or "first month" and last month's reading, and **Who leads**. A place nobody reads says "Not measured" here; the client's copy leaves it out. Under 1100 px each market is a card.
+  - Taken once a month on the server (the month so far about daily; frozen at the month's end), kept for good and backed up with the reports store.
 - *Scoreboard* (one row per market, money markets first)
   - Market name, its tier, how many searches, and the monthly searches and what the top spot is worth (when volumes are on). "Not enough
     measured" when fewer than two places have a reading.
@@ -569,6 +576,7 @@ shows who beats the client, why, and what to do next. Market itself never spends
 | The whole page (coverage, scoreboard, competitors, causes, moves) | `market_overview` (sections; `market` for one) | Read |
 | Did it work? timeline | `market_overview` (sections: timeline) | Read |
 | Who owns what, by service | `competitor_map` | Read |
+| Share of market, a month (the report's numbers), with the change since last month | `market_share` (month) | Read |
 | Every client's markets at once | `market_fleet` | Read |
 | Cell proof: SERP check | `serp_snapshot`, `list_serp_checks` | Read |
 | Cell proof: map grid | `grid_results`, `grid_competitors` | Read |
@@ -1022,6 +1030,14 @@ Business Profile and Maps". The old **Demand** tab (which cities search for whic
 - **Scan now · $X** then **Yes, scan for $X**. (paid: $0.0006 a point: ~$0.005 for 3 × 3, ~$0.015 for 5 × 5, ~$0.03 for 7 × 7, ~$0.05 for 9 × 9, ~$0.135 for 15 × 15 (225
   points); the line under the settings gives the points, the price a check and the price a scan; asks first)
 - A bigger grid while keywords are scanned on a schedule asks first: **Yes, use 9 × 9** with the new monthly cost.
+- **This keyword's grid** (added 2026-10-23, under Scan settings): **Use the client's grid** or **Its own grid**, with **Its grid**, **Its spacing**
+  and **Its zoom** for the keyword picked. Grid, Apart and Zoom above are the client's: they never change a keyword that has its own (the
+  client's change first writes every own grid out in full, so a keyword set to 9 × 9 stays 9 × 9 whatever the client's size becomes). A bigger own
+  grid for a keyword on a schedule asks first, with the monthly cost before and after. "Scan now", the price, the map's dots and the
+  schedule cost all read the keyword's own grid; the keyword picker shows each scheduled keyword's grid ("weekly · 9×9, 2 mi · last 15 Oct")
+  and SERP Tracker → Tracking setup shows an own grid beside the keyword. Scans compare only with scans of the same grid, as before.
+  Stored in `project.mapGrid.keywordGrid` (by roster key; `grid_size_plan` writes the same column). A size set by hand is never
+  overwritten by `grid_size_plan` apply (it reports `keptTheirOwnGrid`).
 - **Scan this keyword on a schedule**: Off (by hand only), Weekly, Every 2 weeks or Monthly, each with its monthly cost. More often
   asks first (**Yes, switch it on**); less often or off saves at once. The same setting as SERP Tracker → Tracking setup's Map
   grid. (paid: ~$0.13 a month a keyword weekly at 7 × 7, $0.06 every 2 weeks, $0.03 monthly; asks first)
@@ -1067,6 +1083,7 @@ Business Profile and Maps". The old **Demand** tab (which cities search for whic
 | Scan now | `grid_scan` | Write (paid, confirm) |
 | Bring in a scan made in another tool (BrightLocal): dry run, then `confirm: true` | `import_grid_scan` | Write (free) |
 | Grid size, spacing, zoom (13 / 12 / 11 / 10), scheduled keywords and a frequency each (`schedule`; old `weekly` list) | `set_grid_schedule` | Write (paid, confirm) |
+| A grid of its own for a keyword (`keywordGrid: { "ppf near me": { size: 9, spacingMiles: 2 } }`, or `keyword` + `size`/`spacing`/`zoom`; null puts it back on the client's); change the client's default without touching the keywords already on (`keepExisting: true` pins every scheduled keyword to its current grid first). The dry run lists each keyword's grid and the cost over 30 days before and after (added 2026-10-23) | `set_grid_schedule` | Write (paid, confirm when it costs more) |
 | Size the grid from results per Core service (added 2026-10-23): what to scan next with its price; `confirm` starts the next step's scans; `apply` writes each service's size to its scheduled keywords and records it | `grid_size_plan` | Read / Write (paid, confirm) |
 | The four numbers, a scan on a date (imported scans included, with `source`; `source: "ranklens"` for RankLens's own; `widenedPoints` lists points asked again wider) | `grid_results` | Read |
 | Who owns the map, where they beat the client (an imported scan: the tool's competitor table) | `grid_competitors` | Read |
@@ -2582,6 +2599,11 @@ hold, and what they wrote in their intake form. Every other page reads it.
     weeks, grid starting at 7×7 / 2 mi / zoom 12 and sized from results, Business Profile reviews and posts (chosen competitors only, cap 15), AI Core weekly and each keyword
     asked of AI Mode, ChatGPT, Gemini and Copilot, keyword volumes ON but read once. Light = computer only, reviews only for up to 6 businesses, no
     AI per keyword (grid and volumes as Standard). The preview shows one-time costs apart from the monthly total (the volumes pull, the first map grid scans).
+  - **Grid sizes and the pipeline** (2026-10-23): a keyword already on the grid keeps its size unless Kalraj says otherwise; new grid keywords start at the
+    profile's size. To change the client's default for new keywords only, `set_grid_schedule` with `keepExisting: true`; one keyword's size is `keywordGrid`
+    (both in the MCP instructions and `skills/ranklens-onboarding/SKILL.md`, phase 8). City keywords (phase 6): home and office queries are kept when the client
+    offers that service (its services, serviceTerms or industry say home, residential, commercial, office, flat glass or architectural film) and otherwise come
+    back in `city_keyword_candidates`' `homeAndOffice` group, which Claude shows to Kalraj and never files on its own.
   - **Map grid size by service** (added 2026-10-23, under the profile): per Core service the size it settled on and why ("weak at 7×7: it keeps 7×7", "strong at
     7×7 and not at 9×9: it settles on 9×9") and how many scheduled keywords it is used for. Read-only: Claude scans each step with its price shown first
     (`grid_size_plan`) and records the result on the client. The profiles are kept on the server (cost store file, backed up daily); the use is recorded in `project.onboarding.profile`
@@ -2712,7 +2734,7 @@ hold, and what they wrote in their intake form. Every other page reads it.
 | Add or change a service (name, confirm, page, brands, keywords, tiers, notes, Core, main keyword) | `upsert_service` | Write |
 | Pages to pick from | `list_site_pages` | Read |
 | Track a keyword / mark money | `add_tracked_keyword` (`tier: money`), `update_tracked_keyword` | Write |
-| City keyword candidates for every location page in one call (queries naming the city, 5+ impressions over all stored days, automotive services only; flags: already on the roster, ranking on the wrong page) | `city_keyword_candidates` (then `add_tracked_keywords` with `track: false`, then `qualify_keywords`) | Read |
+| City keyword candidates for every location page in one call (queries naming the city and a service of the client's, 5+ impressions over all stored days; flags: already on the roster, ranking on the wrong page; home and office queries kept and flagged `homeOffice` when the client offers that service, else held in a separate `homeAndOffice` group for Kalraj, 2026-10-23) | `city_keyword_candidates` (then `add_tracked_keywords` with `track: false`, then `qualify_keywords`) | Read |
 | What the client's paid switches cost over 30 days, per switch and in total | `tracking_cost_summary` (the same lines `onboarding_status` reads for its monthly costs) | Read |
 | Retire a tracked keyword | `update_tracked_keyword` (`status: retired`) | Write |
 | Read profiles | `profile_entries` | Read |

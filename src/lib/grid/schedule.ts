@@ -12,7 +12,7 @@
 // ---------------------------------------------------------------------------
 
 import { rosterKey } from "../rank/types.ts";
-import { normalizeGrid, savedGrid, scanCost, type GridConfig } from "./geometry.ts";
+import { normalizeGrid, savedGrid, scanCost, spacingLabel, type GridConfig } from "./geometry.ts";
 
 export type GridCadence = "weekly" | "biweekly" | "monthly";
 export const GRID_CADENCES: readonly GridCadence[] = ["weekly", "biweekly", "monthly"];
@@ -28,8 +28,10 @@ export interface GridScheduled {
 /** project.mapGrid: the grid's size, spacing and zoom, and the keywords scanned on their own. */
 export interface MapGridSetting extends Partial<GridConfig> {
   /**
-   * Keywords whose scheduled scans use their OWN grid over the client's (by roster key): what "map grid size from results" settles per service
-   * (src/lib/grid/sizePlan.ts). Any field left out is the client's. A column of its own so the screens that rewrite the schedule keep it.
+   * Keywords whose scans use their OWN grid over the client's (by roster key): what "map grid size from results" settles per service
+   * (src/lib/grid/sizePlan.ts), or what a person sets by hand (Map grid → Scan settings, MCP set_grid_schedule). Any field left out is the
+   * client's, so the client's size reaches it until it is made whole (pinKeywordGrids); a write that changes the client's grid does that
+   * first, so a keyword with its own grid never moves with the client. A column of its own so the screens that rewrite the schedule keep it.
    */
   keywordGrid?: Record<string, Partial<GridConfig>>;
   /** The old list: keywords scanned weekly. Still read; kept to the weekly ones on a write. */
@@ -123,4 +125,42 @@ export function keywordGridOf(g: MapGridSetting | null | undefined, keyword: str
 export function gridConfigOut(g: MapGridSetting | null | undefined): GridConfig & { weekly: string[]; scheduled: GridScheduled[] } {
   const list = gridSchedule(g);
   return { ...savedGrid(g), weekly: list.filter((s) => s.cadence === "weekly").map((s) => s.keyword), scheduled: list };
+}
+
+/** Does this keyword scan on a grid of its own (not the client's)? */
+export const hasOwnGrid = (g: MapGridSetting | null | undefined, keyword: string): boolean => !!g?.keywordGrid?.[rosterKey(keyword)];
+
+/** "9×9 · 2 mi apart · zoom 12": a grid in words. */
+export const gridWords = (c: GridConfig): string => `${c.size}×${c.size} · ${spacingLabel(c.spacingMiles).replace(/ \(.*\)$/, "")} apart · zoom ${c.zoom}`;
+
+/**
+ * The per-keyword grids with every one made WHOLE (size, spacing and zoom as it scans today): the ones already there, plus `also`.
+ * A keyword that already has its own grid keeps what it has and gets the client's for any field it left out; one that does not gets
+ * the client's grid as its own. After this the client's grid can change without moving them.
+ */
+export function pinKeywordGrids(g: MapGridSetting | null | undefined, also: readonly string[] = []): Record<string, GridConfig> {
+  const out: Record<string, GridConfig> = {};
+  for (const k of [...Object.keys(g?.keywordGrid ?? {}), ...also.map((x) => rosterKey(x))]) out[k] = keywordGridOf(g, k);
+  return out;
+}
+
+/**
+ * The setting with the client's size, spacing and zoom changed (a field left out stays). Keywords that have their own grid keep it as
+ * it is; `pin` lists more keywords to give their current grid as their own first (MCP set_grid_schedule keepExisting: every scheduled one).
+ */
+export function withClientGrid(g: MapGridSetting | null | undefined, patch: Partial<GridConfig>, pin: readonly string[] = []): MapGridSetting {
+  const own = pinKeywordGrids(g, pin);
+  const { keywordGrid: _old, ...rest } = g ?? {};
+  const cur = savedGrid(g);
+  const next = normalizeGrid({ ...cur, ...patch });
+  return { ...rest, ...next, ...(Object.keys(own).length ? { keywordGrid: own } : {}) };
+}
+
+/** The setting with one keyword's own grid (null: back to the client's). The fields are made whole, so the client's later changes do not move it. */
+export function withKeywordGrid(g: MapGridSetting | null | undefined, keyword: string, grid: Partial<GridConfig> | null): MapGridSetting {
+  const key = rosterKey(keyword);
+  const { [key]: _gone, ...others } = g?.keywordGrid ?? {};
+  const own = grid ? { ...others, [key]: normalizeGrid({ ...keywordGridOf(g, keyword), ...grid }) } : others;
+  const { keywordGrid: _old, ...rest } = g ?? {};
+  return { ...rest, ...(Object.keys(own).length ? { keywordGrid: own } : {}) };
 }

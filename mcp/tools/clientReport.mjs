@@ -19,6 +19,7 @@ import { pickForResults } from "../../src/lib/report/workGroups.ts";
 import { readLocalInput } from "../../src/lib/report/local.ts";
 import { withTiers } from "../../src/lib/report/rankings.ts";
 import { buildGbpPart } from "../../src/lib/report/gbpPart.ts";
+import { buildMarketShare } from "../../src/lib/report/marketShare.ts";
 import { gbpxRead } from "./gbpExtras.mjs";
 import { fileLink } from "../filesSource.mjs";
 import { market } from "./competitors.mjs";
@@ -104,7 +105,7 @@ async function gbpFor(p, month, enc = encodeURIComponent) {
 }
 
 /** One client's report from the tables already read. */
-export async function reportFor(p, { month, today, preparedBy, tables, withResults }) {
+export async function reportFor(p, { month, today, preparedBy, tables, withResults, share = null, hidden = [] }) {
   const gscClient = await gscClientForProject(p.id);
   let readers = null;
   let gscNote;
@@ -219,13 +220,16 @@ export async function reportFor(p, { month, today, preparedBy, tables, withResul
       analyticsNote = `Google Analytics could not be read (${String(e?.message || e).slice(0, 120)}).`;
     }
   }
-  const input = await gatherReport({ client: { id: p.id, name: p.name, domain: p.domain || undefined }, month, today, preparedBy, readers, gscNote, tables: { ...tables, issueEvents }, workNotes, range, ai, local, rankings, authority, market: marketChanges, issueAfter, analytics, analyticsNote, gbp, aiKeywords });
+  // Your share of the market: the stored snapshots of the month and the month before, handed in by the server (nothing is read or spent here).
+  const marketShare = share ? buildMarketShare(share.now, share.before) : null;
+  const input = await gatherReport({ client: { id: p.id, name: p.name, domain: p.domain || undefined }, month, today, preparedBy, marketShare, hidden, readers, gscNote, tables: { ...tables, issueEvents }, workNotes, range, ai, local, rankings, authority, market: marketChanges, issueAfter, analytics, analyticsNote, gbp, aiKeywords });
   // For the person reviewing the report: why a part is not in it (never printed in the page).
   const tracked = (tables.trackedKeyword || []).filter((k) => k.projectId === p.id && k.status !== "retired").length;
   const gaps = [];
   if (!rankings) gaps.push(tracked ? `${tracked} keywords are tracked, but no Google check of them is stored for ${month}: no "Where you rank on Google".` : 'No keywords are tracked for this client: no "Where you rank on Google".');
   if (!gbp) gaps.push('No Business Profile data is stored (no Google Maps checks of this client, or no reads of reviews, posts or its profile): no "Your Google Business Profile".');
   if (!ai) gaps.push(`No AI answer was read in ${month}: no "Showing up in AI search".`);
+  if (!marketShare) gaps.push('No market share is stored for this month (no tracked searches read in two or more places yet): no "Your share of the market".');
   if (!aiKeywords) gaps.push('No AI answer for a tracked search is stored (AI keyword tracking is off, or nothing was read): no "AI answers for your main searches".');
   const startDay = startedDay(p);
   if (!startDay) gaps.push('No start date is set for this client (Client → Business): the cover has no "SEO work began" line and the rankings have no "At the start" column.');
@@ -249,7 +253,7 @@ export function registerClientReportTools(server) {
     {
       title: "A client's stored monthly report",
       description:
-        "Read-only. The monthly report RankLens built for a client and month (it builds every client's by itself on the 4th as a draft): its status (draft = waiting for the owner's review, approved = locked), the headline, the report as data (Search Console traffic, Rankings (each tracked search on a computer, a phone and the Google map, a month ago and at the start of the work, with the biggest moves), the Business Profile against the top 3 (`gbp`: reviews, replies, posts, photos, checklist, visits from the profile, fake listings, rating over time), AI answers for the main searches (`aiKeywords`) and who the AI tools name, work completed in plain lines, did it work at 28 / 56 / 90 days, links and press, AI visibility, changes in Google's results, next month, notes on the numbers) and, with includeHtml, the printable page. Nothing is composed here: if none has been built for that month it says so (build a draft with build_client_report). Drafts are the owner's to review: do not describe a draft as final, and never send a report anywhere. Approving is the owner's click, never yours.",
+        "Read-only. The monthly report RankLens built for a client and month (it builds every client's by itself on the 4th as a draft): its status (draft = waiting for the owner's review, approved = locked), the headline, the report as data (Search Console traffic, Rankings (each tracked search on a computer, a phone and the Google map, a month ago and at the start of the work, with the biggest moves), the Business Profile against the top 3 (`gbp`: reviews, replies, posts, photos, checklist, visits from the profile, fake listings, rating over time), AI answers for the main searches (`aiKeywords`) and who the AI tools name, `marketShare` (\"Your share of the market\": per market the five places the client's reading, the change since last month or \"first month\", who leads each; places not measured are left out; `hidden` lists parts the owner took out of the page), work completed in plain lines, did it work at 28 / 56 / 90 days, links and press, AI visibility, changes in Google's results, next month, notes on the numbers) and, with includeHtml, the printable page. Nothing is composed here: if none has been built for that month it says so (build a draft with build_client_report). Drafts are the owner's to review: do not describe a draft as final, and never send a report anywhere. Approving is the owner's click, never yours.",
       inputSchema: {
         project: PROJECT,
         month: MONTH.optional().describe("The report month (default: last month)."),

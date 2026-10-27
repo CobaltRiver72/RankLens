@@ -7,9 +7,9 @@
 //                       every 2 weeks or monthly (OFF by default; the old `weekly` list still works).
 // A scan takes a few minutes (DataForSEO's standard queue): start it, then read it back with grid_results.
 import { z } from "zod";
-import { GRID_SIZES, MAX_SPACING, MIN_SPACING, isZoomChoice, normalizeGrid, savedGrid, scanCost } from "../../src/lib/grid/geometry.ts";
+import { GRID_SIZES, MAX_SPACING, MIN_SPACING, isZoomChoice, savedGrid, scanCost } from "../../src/lib/grid/geometry.ts";
 import { GRID_IMPORT_SOURCES, importLabel, isImportedSource, scanLabel } from "../../src/lib/grid/import.ts";
-import { GRID_CADENCE_LABEL, gridMonthlyCost, gridSchedule, withGridSchedule } from "../../src/lib/grid/schedule.ts";
+import { GRID_CADENCE_LABEL, gridMonthlyCost, gridSchedule, hasOwnGrid, keywordGridOf, withClientGrid, withGridSchedule, withKeywordGrid } from "../../src/lib/grid/schedule.ts";
 import { rankIn, wideningText } from "../../src/lib/grid/metrics.ts";
 import { rosterKey } from "../../src/lib/rank/types.ts";
 import { clock, readTables, writeTables } from "../vaultWrite.mjs";
@@ -237,7 +237,7 @@ export function registerGridTools(server) {
     {
       title: "Set the map grid's size and scheduled scans",
       description:
-        "Set a client's map grid (size 3 to 15, miles between points, zoom) and which keywords are scanned on their own, each weekly, biweekly (every 2 weeks) or monthly (OFF for every keyword until set). `schedule` changes the keywords it names and leaves the others (cadence \"off\" takes one off); `weekly` (the old way) replaces the whole schedule with those keywords, weekly ([] switches every scan off). Each scan spends (about $0.029 a keyword for 7×7: about $0.13 a month weekly, $0.06 every 2 weeks, $0.03 monthly); anything that costs more, or a keyword new to the schedule, needs confirm: true (without it, only the cost). Needs the shop's pin confirmed by the user. Less, or off, needs no confirm. A one-time scan is grid_scan. Agree it with the user first.",
+        "Set a client's map grid (size 3 to 15, miles between points, zoom) and which keywords are scanned on their own, each weekly, biweekly (every 2 weeks) or monthly (OFF for every keyword until set). `schedule` changes the keywords it names and leaves the others (cadence \"off\" takes one off); `weekly` (the old way) replaces the whole schedule with those keywords, weekly ([] switches every scan off). A GRID PER KEYWORD: a keyword can scan on a grid of its own instead of the client's: `keywordGrid: { \"ppf near me\": { size: 9, spacingMiles: 2 } }` (a field left out is the client's now; null puts the keyword back on the client's grid), or `keyword` with `size`/`spacing`/`zoom`, which then set THAT keyword's grid and not the client's. Changing the client's own size, spacing or zoom (no `keyword`) never moves a keyword that has a grid of its own; `keepExisting: true` also gives every keyword on the schedule now its current grid as its own first, so the new size reaches only keywords added later (the way to say \"new keywords start at 7×7, the ones already on keep their 9×9\"). The dry run says each keyword's grid and the cost over 30 days before and after. Each scan spends (about $0.029 a keyword for 7×7: about $0.13 a month weekly, $0.06 every 2 weeks, $0.03 monthly; 9×9 is about $0.049 a scan); anything that costs more, or a keyword new to the schedule, needs confirm: true (without it, only the cost). Needs the shop's pin confirmed by the user. Less, or off, needs no confirm. A one-time scan is grid_scan. Agree it with the user first.",
       inputSchema: {
         project: PROJECT,
         schedule: z
@@ -246,19 +246,26 @@ export function registerGridTools(server) {
           .optional()
           .describe("Keywords and how often each is scanned; \"off\" takes a keyword off. Keywords not named keep their cadence."),
         weekly: z.array(z.string()).max(30).optional().describe("The old way: the keywords to scan every week, replacing the whole schedule; [] switches every scan off. Omit to leave as is."),
-        size: SIZE.optional(),
-        spacing: z.number().min(MIN_SPACING).max(MAX_SPACING).optional(),
-        zoom: z.number().int().refine(isZoomChoice, "Zoom must be 13 (neighbourhood), 12 (town, the default), 11 (wide area) or 10 (rural).").optional().describe("Maps zoom per point, as on Map grid → Scan settings: 13 neighbourhood, 12 town (default), 11 wide area, 10 rural. Free; scans at different zooms are not compared."),
+        size: SIZE.optional().describe("The client's grid size, or this `keyword`'s when `keyword` is given."),
+        spacing: z.number().min(MIN_SPACING).max(MAX_SPACING).optional().describe("Miles between points: the client's, or this `keyword`'s when `keyword` is given."),
+        zoom: z.number().int().refine(isZoomChoice, "Zoom must be 13 (neighbourhood), 12 (town, the default), 11 (wide area) or 10 (rural).").optional().describe("Maps zoom per point, as on Map grid → Scan settings: 13 neighbourhood, 12 town (default), 11 wide area, 10 rural. Free; scans at different zooms are not compared. The client's, or this `keyword`'s when `keyword` is given."),
+        keyword: z.string().min(1).optional().describe("With size / spacing / zoom: give THIS keyword a grid of its own (the client's grid is not changed). Same as keywordGrid with one keyword."),
+        keywordGrid: z
+          .record(z.string().min(1), z.object({ size: SIZE.optional(), spacingMiles: z.number().min(MIN_SPACING).max(MAX_SPACING).optional(), zoom: z.number().int().refine(isZoomChoice, "Zoom must be 13, 12, 11 or 10.").optional() }).nullable())
+          .optional()
+          .describe("Grids of their own, by keyword: { \"ppf near me\": { size: 9, spacingMiles: 2 } }. A field left out is the client's grid now. null puts the keyword back on the client's grid."),
+        keepExisting: z.boolean().optional().describe("With a new client size / spacing / zoom: first give every keyword on the schedule now its current grid as its own, so only keywords added later start at the new one."),
         confirm: z.boolean().optional().describe("Must be true to save a schedule that costs more, or puts a new keyword on it."),
         dryRun: DRY_RUN,
       },
     },
-    guarded(async ({ project, schedule, weekly, size, spacing, zoom, confirm, dryRun }) => {
+    guarded(async ({ project, schedule, weekly, size, spacing, zoom, keyword, keywordGrid, keepExisting, confirm, dryRun }) => {
       if (schedule && weekly) throw new Error("Pass schedule or weekly, not both.");
+      if (keyword && keywordGrid) throw new Error("Pass keyword or keywordGrid, not both.");
+      if (keyword && size == null && spacing == null && zoom == null) throw new Error("`keyword` needs a size, spacing or zoom for its grid.");
       const p0 = await resolveProject(project);
       const { tables } = await readTables(["project", "trackedKeyword"]);
       const p = (tables.project || []).find((x) => x.id === p0.id) ?? p0;
-      const cfg = normalizeGrid({ ...savedGrid(p.mapGrid), ...(size ? { size } : {}), ...(spacing ? { spacingMiles: spacing } : {}), ...(zoom ? { zoom } : {}) });
       const roster = (tables.trackedKeyword || []).filter((k) => k.projectId === p.id && k.status === "active").map((k) => rosterKey(k.query));
       const before = gridSchedule(p.mapGrid);
       let next = before;
@@ -274,24 +281,43 @@ export function registerGridTools(server) {
       }
       const unknown = next.map((x) => rosterKey(x.keyword)).filter((k) => !roster.includes(k) && !before.some((b) => rosterKey(b.keyword) === k));
       if (unknown.length) throw new Error(`Not active tracked keywords for ${p.name}: ${unknown.join(", ")}.`);
+      // The grids of their own asked for: { keyword: { size?, spacingMiles?, zoom? } | null }.
+      const ownAsk = keywordGrid ?? (keyword ? { [keyword]: { ...(size != null ? { size } : {}), ...(spacing != null ? { spacingMiles: spacing } : {}), ...(zoom != null ? { zoom } : {}) } } : {});
+      const unknownOwn = Object.keys(ownAsk).filter((k) => !roster.includes(rosterKey(k)) && !before.some((b) => rosterKey(b.keyword) === rosterKey(k)) && !hasOwnGrid(p.mapGrid, k));
+      if (unknownOwn.length) throw new Error(`Not active tracked keywords for ${p.name}: ${unknownOwn.join(", ")}.`);
+      const clientPatch = keyword ? {} : { ...(size != null ? { size } : {}), ...(spacing != null ? { spacingMiles: spacing } : {}), ...(zoom != null ? { zoom } : {}) };
+      // The setting after: the client's grid changed first (keywords with a grid of their own are kept as they are; keepExisting adds every scheduled one), then each keyword's own grid.
+      const build = (mapGrid) => {
+        let g = Object.keys(clientPatch).length || keepExisting ? withClientGrid(mapGrid, clientPatch, keepExisting ? before.map((x) => x.keyword) : []) : mapGrid;
+        for (const [k, v] of Object.entries(ownAsk)) g = withKeywordGrid(g, k, v);
+        return withGridSchedule(g, next);
+      };
+      const after = build(p.mapGrid);
+      const cfg = savedGrid(after);
       const per = scanCost(cfg, 1).perKeywordUsd;
-      const own = p.mapGrid?.keywordGrid;
-      const month = gridMonthlyCost(cfg, next, own).usd;
+      const costOf = (g, list) => gridMonthlyCost({ ...savedGrid(g), keywordGrid: g?.keywordGrid }, list).usd;
+      const month = costOf(after, next);
       // Anything that raises what the scheduled scans cost needs confirm: a keyword that is new, more often, or a bigger grid for the keywords already on.
-      const oldMonth = gridMonthlyCost(savedGrid(p.mapGrid), before, own).usd;
+      const oldMonth = costOf(p.mapGrid, before);
       const added = next.filter((x) => !before.some((b) => rosterKey(b.keyword) === rosterKey(x.keyword)));
       const spendsMore = month > oldMonth + 1e-9 || added.length > 0;
-      const listOut = next.map((x) => ({ keyword: x.keyword, cadence: x.cadence, howOften: GRID_CADENCE_LABEL[x.cadence].toLowerCase() }));
+      const gridOut = (k) => {
+        const g = keywordGridOf(after, k);
+        return { size: g.size, spacingMiles: g.spacingMiles, zoom: g.zoom, own: hasOwnGrid(after, k), perScanUsd: scanCost(g, 1).perKeywordUsd };
+      };
+      const listOut = next.map((x) => ({ keyword: x.keyword, cadence: x.cadence, howOften: GRID_CADENCE_LABEL[x.cadence].toLowerCase(), grid: gridOut(x.keyword) }));
       const weeklyOut = next.filter((x) => x.cadence === "weekly").map((x) => x.keyword);
+      const owns = Object.keys(after.keywordGrid ?? {}).map((k) => ({ keyword: k, ...gridOut(k) }));
+      const gridText = (x) => `${x.keyword}: ${x.howOften}, ${x.grid.size}×${x.grid.size} ${x.grid.spacingMiles} mi${x.grid.own ? " (its own grid)" : ""}`;
       if (dryRun || (spendsMore && !confirm)) {
-        return json({ project: projectRef(p), dryRun: true, wrote: false, summary: `${next.length} keyword(s) scanned on a schedule (${next.map((x) => `${x.keyword}: ${GRID_CADENCE_LABEL[x.cadence].toLowerCase()}`).join("; ") || "none"}) on a ${cfg.size}×${cfg.size} grid, ${cfg.spacingMiles} mile(s) apart: $${per} a scan, about $${month} over 30 days (now $${oldMonth}).${spendsMore ? " This spends money: pass confirm: true to save it." : ""}`, grid: cfg, schedule: listOut, weekly: weeklyOut, costOver30Days: month });
+        return json({ project: projectRef(p), dryRun: true, wrote: false, summary: `${next.length} keyword(s) scanned on a schedule (${listOut.map(gridText).join("; ") || "none"}); the client's grid is ${cfg.size}×${cfg.size}, ${cfg.spacingMiles} mile(s) apart: $${per} a scan, about $${month} over 30 days (now $${oldMonth}).${spendsMore ? " This spends money: pass confirm: true to save it." : ""}`, grid: cfg, keywordGrids: owns, schedule: listOut, weekly: weeklyOut, costOver30Days: month, costBefore30Days: oldMonth });
       }
       const out = await writeTables(["project"], (t) => {
         const cur = (t.project || []).find((x) => x.id === p.id);
         if (!cur) throw new Error(`${p.name} was not found.`);
-        return { ops: [{ op: "put", table: "project", row: { ...cur, mapGrid: withGridSchedule({ ...cfg, ...(cur.mapGrid?.keywordGrid ? { keywordGrid: cur.mapGrid.keywordGrid } : {}) }, next), updatedAt: clock().now } }] };
+        return { ops: [{ op: "put", table: "project", row: { ...cur, mapGrid: build(cur.mapGrid), updatedAt: clock().now } }] };
       });
-      return json({ project: projectRef(p), ...writeReport(next.length ? `Map grid scans on a schedule for ${next.length} keyword(s) (about $${month} over 30 days).` : "No scheduled map grid scans.", out), grid: cfg, schedule: listOut, weekly: weeklyOut });
+      return json({ project: projectRef(p), ...writeReport(next.length ? `Map grid scans on a schedule for ${next.length} keyword(s) (about $${month} over 30 days).` : "No scheduled map grid scans.", out), grid: cfg, keywordGrids: owns, schedule: listOut, weekly: weeklyOut, costOver30Days: month, costBefore30Days: oldMonth });
     }),
   );
 }
