@@ -129,6 +129,11 @@ export async function ensureBacklinkRows(exp, { all = false } = {}) {
   return exp;
 }
 
+/** The store's write counter for a client (null: no store here). Changes whenever an import, row or retirement is written for the client. */
+export async function backlinkRev(projectId) {
+  return revOf ? revOf(projectId) : httpRev(projectId);
+}
+
 /** Forget what is held (a test, or after a write the caller made itself). */
 export function clearBacklinkRowCache() {
   for (const e of held.values()) release(e);

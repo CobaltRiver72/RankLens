@@ -31,6 +31,7 @@ import { guardPayload } from "./lmGuard.mjs";
 import { buildCompetitorView, mapsPositionOf } from "../src/lib/market/competitorsView.ts";
 import { canonicalUrlKey, lenientUrlKey } from "../src/lib/backlinks/urlKey.ts";
 import { linksWithQuarantine, anchorClassifier } from "../mcp/anchors.mjs";
+import { backlinkRev } from "../mcp/linkRows.mjs";
 import { computeWhatItTakes } from "../mcp/tools/competitorBacklinks.mjs";
 import { __splitByProject } from "../mcp/vaultSource.mjs";
 import { gbpCompare } from "./gbpTracker.mjs";
@@ -98,10 +99,58 @@ const sameKey = (a, b) => {
  * }} o
  */
 export function createV1Read({ vault, store, sendJson, now = Date.now, gsc = () => null }) {
+  // Reads are repeated in bursts (LinkMap pulls a client's pages, links, keywords, what-it-takes one after another), and each used to read the vault file
+  // again and rebuild the client's links. Both are kept for as long as nothing changed: the tables by the vault's version (its mtime, one stat), a client's
+  // exp / links / classifier by that and the backlink store's counter for the client (every import, spam mark, verdict or metric check moves one of the two).
+  // Bounded: a few small tables, and the data of the last few clients only (a big client's links are tens of MB).
+  const TABLE_KEEP = 6;
+  const CLIENT_KEEP = 3;
+  const tableMemo = new Map(); // names → { v, tables }
+  const clientMemo = new Map(); // `${projectId}|${kind}` → { v, value, at }
+  const vaultVersion = async () => (typeof vault.mtime === "function" ? vault.mtime().catch(() => null) : null);
+
   async function tablesOf(names) {
+    const v = await vaultVersion();
+    const key = [...names].sort().join(",");
+    const hit = v != null ? tableMemo.get(key) : null;
+    if (hit && hit.v === v) {
+      tableMemo.delete(key);
+      tableMemo.set(key, hit);
+      return hit.tables;
+    }
     const snap = await vault.read(names);
     if (!snap) throw fail(503, "no-vault", "The vault has no data yet.");
+    if (v != null && snap.mtimeMs === v) {
+      tableMemo.set(key, { v, tables: snap.tables });
+      while (tableMemo.size > TABLE_KEEP) tableMemo.delete(tableMemo.keys().next().value);
+    }
     return snap.tables;
+  }
+
+  /** A client's computed thing, reused while the vault and the client's backlink rows have not changed. `ttlMs`: also expires (data from other stores). */
+  async function memoClient(p, kind, fn, { ttlMs = Infinity } = {}) {
+    const [vv, rev] = await Promise.all([vaultVersion(), backlinkRev(p.id).catch(() => null)]);
+    if (vv == null || rev == null) return fn();
+    const v = `${vv}|${rev}`;
+    const key = `${p.id}|${kind}`;
+    const hit = clientMemo.get(key);
+    // (An exp whose backlink rows were released from memory to make room for other clients is read again, not reused.)
+    if (hit && hit.v === v && Date.now() - hit.at < ttlMs && !hit.value?.__rowEntry?.released) {
+      clientMemo.delete(key);
+      clientMemo.set(key, hit);
+      return hit.value;
+    }
+    const value = await fn();
+    // Only if nothing moved while it was being computed.
+    const [vv2, rev2] = await Promise.all([vaultVersion(), backlinkRev(p.id).catch(() => null)]);
+    if (`${vv2}|${rev2}` === v) {
+      clientMemo.set(key, { v, value, at: Date.now() });
+      const clients = [...new Set([...clientMemo.keys()].map((k) => k.split("|")[0]))];
+      // keys are in use order: drop the oldest clients' entries beyond CLIENT_KEEP
+      const newest = [...new Set([...clientMemo.keys()].reverse().map((k) => k.split("|")[0]))].slice(0, CLIENT_KEEP);
+      if (clients.length > CLIENT_KEEP) for (const k of [...clientMemo.keys()]) if (!newest.includes(k.split("|")[0])) clientMemo.delete(k);
+    }
+    return value;
   }
   async function projectOf(id) {
     const t = await tablesOf(["project"]);
@@ -113,7 +162,12 @@ export function createV1Read({ vault, store, sendJson, now = Date.now, gsc = () 
   const forClient = (rows, p) => (rows || []).filter((r) => r && r.projectId === p.id);
 
   /** The MCP's export shape for ONE client, from just the tables the link reading needs. The backlink rows come from the backlink store, per client, when a link read asks (mcp/linkRows.mjs). */
-  async function expFor(p) {
+  const expFor = (p) => memoClient(p, "exp", () => buildExp(p));
+  /** The client's links with the app's quarantine marked (mcp/anchors.mjs): the expensive part of every links read. */
+  const linksFor = (p) => memoClient(p, "links", async () => linksWithQuarantine(await expFor(p)));
+  /** The anchor classifier for the client; it reads Search Console, so it is also kept only 10 minutes. */
+  const classifierFor = (p) => memoClient(p, "classifier", async () => anchorClassifier(await expFor(p)), { ttlMs: 10 * 60_000 });
+  async function buildExp(p) {
     const names = ["backlinkImport", "verificationResult", "linkVerdict", "backlinkMeta"];
     const { tables } = await readTables(["project", ...names]);
     const split = __splitByProject({
@@ -144,7 +198,7 @@ export function createV1Read({ vault, store, sendJson, now = Date.now, gsc = () 
     const want = new Set(keys);
     const out = new Map([...want].map((k) => [k, { hasData: false, domains: new Set(), dofollowDomains: new Set(), links: 0, dofollowLinks: 0, bestDr: null, spamDomains: new Set(), spamLinks: 0 }]));
     try {
-      const { links, hasData } = await passRateLimit(async () => linksWithQuarantine(await expFor(p)));
+      const { links, hasData } = await passRateLimit(async () => linksFor(p));
       for (const f of out.values()) f.hasData = !!hasData;
       for (const l of links) {
         const k = l.targetUrlKey ? foldKey(`https://${l.targetUrlKey}`) : null;
@@ -280,7 +334,7 @@ export function createV1Read({ vault, store, sendJson, now = Date.now, gsc = () 
   route(/^\/api\/v1\/clients\/([^/]+)\/links$/, async ({ res, url, params }) => {
     const p = await projectOf(params[0]);
     try {
-      const { links, hasData } = await passRateLimit(async () => linksWithQuarantine(await expFor(p)));
+      const { links, hasData } = await passRateLimit(async () => linksFor(p));
       const page = url.searchParams.get("page");
       const includeSpam = url.searchParams.get("includeSpam") === "1";
       const pageKey = page ? (page.includes("/") && !/^https?:/i.test(page) ? page : urlKeyOf(page) ?? page) : null;
@@ -629,8 +683,8 @@ export function createV1Read({ vault, store, sendJson, now = Date.now, gsc = () 
     try {
       const h = {
         resolveExp: async () => expFor(p),
-        quarantinedLinks: (exp) => linksWithQuarantine(exp),
-        anchorClassifier: (exp) => anchorClassifier(exp),
+        quarantinedLinks: () => linksFor(p),
+        anchorClassifier: () => classifierFor(p),
       };
       let result;
       try {
@@ -689,5 +743,5 @@ export function createV1Read({ vault, store, sendJson, now = Date.now, gsc = () 
     });
   });
 
-  return { routes: R, passRateLimit, backlinkFacts, usableGsc, projectOf, envelope, expFor, tablesOf, forClient };
+  return { routes: R, passRateLimit, backlinkFacts, usableGsc, projectOf, envelope, expFor, linksFor, classifierFor, tablesOf, forClient };
 }

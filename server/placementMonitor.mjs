@@ -223,6 +223,11 @@ export function createInProcessVault(handle, actor = MONITOR_ACTOR) {
       if (r.status !== 200 || !r.body?.tables) throw new Error(`vault read failed: HTTP ${r.status}${r.body?.code ? ` (${r.body.code})` : ""}`);
       return { mtimeMs: r.body.mtimeMs, tables: r.body.tables };
     },
+    /** The vault file's version (a stat, nothing is read); null when there is no vault. @returns {Promise<number|null>} */
+    async mtime() {
+      const r = await call("GET", "/__vault/meta");
+      return r.status === 200 && typeof r.body?.mtimeMs === "number" ? r.body.mtimeMs : null;
+    },
     /** Every table's name in the vault (from its row counts). @returns {Promise<string[]>} */
     async tableNames() {
       const r = await call("GET", "/__vault/meta?counts=1");

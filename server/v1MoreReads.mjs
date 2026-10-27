@@ -180,7 +180,7 @@ export function createV1MoreReads({ base, store, sendJson, gsc = () => null, lea
     if (!imports.length) return sendJson(res, 200, { ...base.envelope(p), ...fresh, gap, includeSpam, total: 0, items: [], nextCursor: null, note: "No links are stored for this competitor. RankLens never pulls here: the owner pulls or imports them in the app." });
     try {
       const exp = await base.passRateLimit(() => base.expFor(p));
-      const mine = await base.passRateLimit(() => linksWithQuarantine(exp));
+      const mine = await base.passRateLimit(() => base.linksFor(p));
       const ours = clientDomainSet(mine.domains);
       // The competitors' referring domains, ranked as link_gap ranks them (most competitors first, then DR), and the spam rules of the Compare tab.
       const domains = store.competitorDomains(p.id, { limit: 20_000 });
@@ -221,7 +221,7 @@ export function createV1MoreReads({ base, store, sendJson, gsc = () => null, lea
     if (!keyword) throw fail(400, "bad-request", "keyword is required");
     const maxGapSites = Math.min(200, Math.max(0, Number(url.searchParams.get("maxGapSites") ?? 25) || 0));
     try {
-      const h = { resolveExp: async () => base.expFor(p), quarantinedLinks: (exp) => linksWithQuarantine(exp), anchorClassifier: (exp) => anchorClassifier(exp) };
+      const h = { resolveExp: async () => base.expFor(p), quarantinedLinks: () => base.linksFor(p), anchorClassifier: () => base.classifierFor(p) };
       let result;
       try {
         result = await base.passRateLimit(() => computeBacklinkGap(h, p.id, { keyword, data: storeMarketData(store, p.id), maxGapSites }));

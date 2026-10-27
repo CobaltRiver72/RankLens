@@ -57,6 +57,17 @@ All read ONE client's rows from the store, only when needed, and keep rows for t
 - Shapes are unchanged (fields only). LinkMap's frozen reads are the same functions.
 - Browser: `rowStore.ts`. Imports send the record and the rows in chunks of 2,000 (`begin → addRows → commit`), replaced imports are retired only after the new one commits. This browser's own Dexie rows are uploaded once for any import the store lacks or holds partly (`syncLocalRowsToServer`, run in the background after the first vault sync; local rows are never deleted).
 
+## The read API's per-client cache (server/v1Read.mjs)
+
+LinkMap pulls a client's links, competitor gap and what-it-takes one after another. Each read used to read the vault file again and rebuild the client's links. Now, for as long as nothing changed:
+
+- `tablesOf` keeps the small tables it read, keyed by the vault's version (one stat of the file);
+- `expFor` / `linksFor` (the reconciled links with the quarantine marked) / `classifierFor` are kept per client, keyed by the vault's version **and** the backlink store's counter for that client (`rev`: every import, retirement or row write bumps it; a spam mark, verdict or metric check moves the vault's version). The classifier also expires after 10 minutes (it reads Search Console);
+- bounded: the last 3 clients, 6 table sets; an entry is only stored if neither version moved while it was computed; an exp whose rows were released is rebuilt;
+- `mcp/vaultWrite.mjs` `clearTableCache()` now drops only the big tables (> 5,000 rows); the small ones stay and are still checked against the vault's version on every read.
+
+Frozen shapes are untouched (`test/v1_read_cache_check.mjs` compares warm and cold answers). Timing on a fixture (60k backlink rows of one client, 60k metrics, 20k vendors, 262k + 164k entities in the vault), cold → warm: `/links` 1,820 → 26 ms, `/competitors/links?gap=1` 59 → 21 ms, `/what-it-takes` 789 → 260 ms.
+
 ## Backups
 
 - Daily local copy: `backlinks/backups/backlinks-YYYY-MM-DD.sqlite` (paced, integrity-checked, last two kept).

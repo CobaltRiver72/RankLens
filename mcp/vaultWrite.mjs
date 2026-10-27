@@ -152,8 +152,11 @@ const tableCache = new Map();
 
 /** Drop every cached table (a long-running host such as the RankLens server must not keep big tables resident between requests). */
 export function clearTableCache() {
-  tableCache.clear();
+  // The big tables go (domainMetricsResult, linkVendor, …: tens of MB parsed). The small ones stay: each is checked against the vault's version on every
+  // read, so a kept one is as fresh as a new read, and a burst of reads (the read API's) no longer reads the whole vault file again for a few hundred rows.
+  for (const [name, e] of tableCache) if (e.rows.length > SMALL_TABLE_ROWS) tableCache.delete(name);
 }
+const SMALL_TABLE_ROWS = 5000;
 
 /**
  * Read → compute → patch, retried when the vault moves in between.
