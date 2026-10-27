@@ -432,10 +432,9 @@ export function createVaultRoutes(opts) {
         });
       }
       const got = await liveBufInflight;
-      if (got && got.mtimeMs === (await mtime())) {
-        liveBuf = got;
-        return got;
-      }
+      // Not kept between requests (2026-10-27): a resident ~830 MB copy on top of the other work ran the plan out of
+      // memory faster. Concurrent askers still share one read.
+      if (got && got.mtimeMs === (await mtime())) return got;
     }
     return null;
   }
