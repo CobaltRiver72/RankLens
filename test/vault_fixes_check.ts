@@ -465,11 +465,11 @@ async function v5WriteDuringRestore(): Promise<void> {
   fresh().write({ project: [P("P", "c")] });
   const a = await openTab(new Device("A"));
   await a.vault.initVault();
-  // A big synced table (the file-import rows stay in each browser since 2026-10, so they are no longer the bulk of a pull).
-  const bl = Array.from({ length: 12000 }, (_, i) => ({ id: `bl${i}`, importId: "i1", projectId: "P", sourceDomainKey: `d${i}.example`, sourceUrl: `https://d${i}.example/`, targetUrl: "https://c.example/" }));
-  server.write({ project: [P("P", "c")], backlinkRow: bl });
+  // A big synced table (the file-import rows and the backlink rows stay out of the vault since 2026-10, so they are no longer the bulk of a pull).
+  const bl = Array.from({ length: 12000 }, (_, i) => ({ id: `lv${i}`, domain: `d${i}.example`, status: "available", contacts: [] }));
+  server.write({ project: [P("P", "c")], linkVendor: bl });
   let fired = false;
-  a.db.backlinkRow.hook("creating", () => {
+  a.db.linkVendor.hook("creating", () => {
     if (fired) return;
     fired = true;
     setTimeout(() => void a.db.annotation.add({ id: "note1", projectId: "P", date: "2026-09-24", label: "Title tag changed", kind: "title" }), 0);
@@ -477,7 +477,7 @@ async function v5WriteDuringRestore(): Promise<void> {
   await waitFor(() => fired, 5000);
   await settle(a);
   check(fired, "(the note was written while the pull was restoring)");
-  check((await a.db.backlinkRow.count()) === 12000, "the pull completed");
+  check((await a.db.linkVendor.count()) === 12000, "the pull completed");
   check(server.rows("annotation").some((n) => n.id === "note1"), "the note reached the server");
   closeTab(a);
 }
@@ -966,7 +966,7 @@ async function partialPulls(): Promise<void> {
   await a.db.project.bulkPut([P("P", "Client")]);
   await a.db.workItem.bulkPut([W("w1", "One"), W("w2", "Two"), W("w3", "Three")]);
   // The bulk of a real vault: rows that never change here and must never be downloaded again.
-  await a.db.backlinkRow.bulkPut(Array.from({ length: 400 }, (_, i) => ({ id: `bl${i}`, importId: "i1", projectId: "P", sourceDomainKey: `d${i}.example`, sourceUrl: `https://d${i}.example/`, targetUrl: "https://c.example/" })));
+  await a.db.linkVendor.bulkPut(Array.from({ length: 400 }, (_, i) => ({ id: `lv${i}`, domain: `d${i}.example`, status: "available", contacts: [] })));
   await a.vault.initVault();
   await settle(a);
   await sleep(300); // the fingerprints of the seeded version are recorded after saving goes quiet
@@ -984,7 +984,7 @@ async function partialPulls(): Promise<void> {
   check((await a.db.issue.get("iss|P|a"))?.title === "Found by Claude", "the open tab has Claude's issue");
   check(v.log.some((l) => l.startsWith("GET tables")) && !v.log.some((l) => l.startsWith("GET snapshot")), `it came table by table, not as the whole vault (${v.log.join(", ")})`);
   check(a.vault.vaultPullStats().partialPulls >= 1, "counted as a partial pull");
-  check((await a.db.backlinkRow.count()) === 400, "every unchanged row is still there");
+  check((await a.db.linkVendor.count()) === 400, "every unchanged row is still there");
 
   // A delete made on another device travels as a tombstone, table by table too.
   const b = await openTab(new Device("B"), { onFetch: v.bridge });

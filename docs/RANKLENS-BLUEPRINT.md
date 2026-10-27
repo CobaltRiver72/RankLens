@@ -197,6 +197,9 @@ and the line at the bottom of the sidebar that says whether your data is backed 
   - **Backup unavailable — retrying**: the vault service can't be reached.
   - **New version — reload this tab**, with a **Reload** button: a newer RankLens was deployed; this tab stopped saving until reloaded.
   - No line at all, plus "100% local & private": a build with no vault.
+  - **Hover the line** for a card: what is waiting to upload (tables and rows changed, the size of the whole save, about how big compressed),
+    the last good save (when, how big), and the last refusal in plain words with what to do about it (too large, another device saved first,
+    the backlink rows are being moved, this tab is an older version, signed out, offline…). Kept until a later save works, then greyed as resolved.
 - *Top bar*
   - **Menu** (phones only): opens the sidebar as a drawer.
   - **Search keywords, pages, or jump to a view… (⌘K / Ctrl+K)**: one box that jumps to any page, finds a keyword or a page of the open
@@ -1762,6 +1765,11 @@ page(s)?".
 **What it's for.** One clean list of the client's backlinks, built from every tool's exports (Search Console, Ahrefs, Semrush,
 Mangools, DataForSEO) with nothing hidden. From here you check links, set spam aside, compare with competitors, and queue
 follow-up work.
+
+**Where the rows are kept.** The parsed backlink rows (hundreds of thousands) live in the server's backlink store, not the vault
+(docs/BACKLINK-STORE.md). An import sends its rows to the server in chunks; the Backlinks screens and every Claude/LinkMap read take them
+from there, one client at a time. The vault keeps each import's small record. Nothing is deleted: a replaced import is retired and its
+rows stay. The rows this browser already held are sent to the server once, in the background.
 
 **Where the data comes from.**
 - Export files you import (CSV, Excel, ZIP) and links you paste. **Free.**

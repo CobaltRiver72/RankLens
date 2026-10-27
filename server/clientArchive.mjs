@@ -9,6 +9,7 @@
 //   ai/*.jsonl                AI Visibility runs and answers
 //   reports/client_report     the stored monthly reports
 //   watch/*.jsonl             the page watch's weekly reads of its pages and the changes found
+//   backlinks/*.jsonl         its backlink imports and every parsed backlink row (the backlink store; the vault holds only the import records)
 //   history/*.jsonl           the issue history: every change to the client's issues
 //   activity.jsonl            Claude's activity entries for the project
 //   backlinks-cache.json      the companion's backlink cache for it
@@ -117,6 +118,11 @@ export const SPEC = {
   watch: [
     ["pw_snapshot", "SELECT * FROM pw_snapshot WHERE client IN ({ids})"],
     ["pw_change", "SELECT * FROM pw_change WHERE client IN ({ids})"],
+  ],
+  // The client's backlink rows (they are not in the vault rows above any more): every import, retired ones too, with each row whole.
+  backlinks: [
+    ["backlink_import", "SELECT * FROM backlink_import WHERE project IN ({ids})"],
+    ["backlink_row", "SELECT * FROM backlink_row WHERE project IN ({ids})"],
   ],
   history: [
     ["issue_event", "SELECT * FROM issue_event WHERE client IN ({ids})"],
@@ -261,6 +267,7 @@ export async function buildArchive({ out, workDir, project, ids, gscSite, stores
     "ai/          AI Visibility runs and answers",
     "reports/     the stored monthly reports",
     "watch/       the page watch's reads of the client's pages and the changes found",
+    "backlinks/   the client's backlink imports and every parsed backlink row, retired imports too (JSON lines)",
     "history/     the issue history: every change to the client's issues",
     "activity.jsonl, backlinks-cache.json",
     "",

@@ -25,7 +25,7 @@ import { scanVault } from "./vaultScan.mjs";
 
 const TABLE = "backlinkRow";
 const IMPORTS = "backlinkImport";
-const BATCH = 2000;
+const BATCH = 500;
 
 /** fnv1a, 32 bits: the fingerprint of an id. The sum of them over an import's rows is order-free. */
 function fnv32(str) {

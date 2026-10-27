@@ -415,7 +415,7 @@ const sizeWatch = createSizeWatch({ offsite, dirs: [STATE_DIR, VAULT_DIR], store
 const clientArchiver = createClientArchiver({
   offsite,
   scratchRoot: path.join(OFFSITE_DIR, "scratch"),
-  stores: () => ({ gsc: GSC_FILE, market: MARKET_FILE, ai: AI_FILE, reports: REPORTS_FILE, watch: WATCH_FILE, history: HISTORY_FILE }),
+  stores: () => ({ gsc: GSC_FILE, market: MARKET_FILE, ai: AI_FILE, reports: REPORTS_FILE, watch: WATCH_FILE, history: HISTORY_FILE, backlinks: BACKLINKS_FILE }),
   activityFiles: () => activityFilesIn(VAULT_DIR),
   backlinksFile: (clientId) => path.join(process.env.RANKLENS_DATA_DIR, "backlinks", `${clientId}.json`),
   // Every vault table's rows for one project (the project row itself for the table "project"), a few tables at a time.
