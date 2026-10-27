@@ -1,6 +1,7 @@
 // The compact reads the onboarding needs (docs/ONBOARDING-PLAN.md Part 2 #4 and #5), each ONE call where it used to be dozens:
-//   city_keyword_candidates   per location page's city, the stored Search Console queries that name it (5+ impressions over all stored days, automotive
-//                             service only), flagged: already on the roster, ranking on the wrong page. Reads only.
+//   city_keyword_candidates   per location page's city, the stored Search Console queries that name it (5+ impressions over all stored days, a service of
+//                             the client's), flagged: already on the roster, ranking on the wrong page; home and office queries kept when the client
+//                             offers that service, else in their own group for Kalraj. Reads only.
 //   positions_table           keyword, device, position, ranking page, map pack, for a list of keywords, from the STORED Google checks. Reads only.
 //   tracking_cost_summary     every paid switch of a client, over 30 days, and the total: the screens' own cost functions, to the cent. Reads only.
 import { z } from "zod";
@@ -12,7 +13,7 @@ import { keywordState } from "../../src/lib/rank/keywordState.ts";
 import { SCHEDULED_CHECK_PREFIX } from "../../src/lib/rank/keywordState.ts";
 import { readSerp, mapPackWord } from "../../src/lib/rank/serpRead.ts";
 import { switchCosts } from "../../src/lib/rank/switchCosts.ts";
-import { DEFAULT_EXCLUDE_WORDS, DEFAULT_MIN_IMPRESSIONS, cityCandidates } from "../../src/lib/local/cityCandidates.ts";
+import { DEFAULT_MIN_IMPRESSIONS, HOME_OFFICE_FLAG, HOME_OFFICE_WORDS, cityCandidates, offersHomeOfficeWork } from "../../src/lib/local/cityCandidates.ts";
 import { enrichLocal } from "../../src/lib/local/enrichLocal.ts";
 import { makeBrandMatcher } from "../../src/lib/engine/enrich.ts";
 import { gscClientForProject } from "../gscSource.mjs";
@@ -42,14 +43,14 @@ export function registerOnboardingReadTools(server) {
     {
       title: "City keyword candidates, per location page",
       description:
-        "ONE call per client instead of one keywords_for_page call per location page and a hand filter. For each city the client has a location page for: the stored Search Console queries that NAME that city and a service of the client's (automotive services only), with 5 or more impressions over ALL the stored days (start defaults to the first stored day: read gsc_status; pass start to narrow). Dropped, and counted with a few examples so you can see what the rules removed: brand searches, competitors' names, other cities (they belong on their own page, or this client has none), near-me queries that name no city, and residential or commercial variants (home, house, building, office...: excludeWords replaces that list; for an automotive shop; the owner confirms). Each candidate carries: service, targetPage (the city's own service page when it has one, else its city page), onRoster (null, or its state: tracking, filed or retired, and its target page), rankingPage and wrongPage (Google shows another page of the site for it than the target: the fix is on the page, not a new target), impressions, clicks, average position. Location pages whose city cannot be read are listed as unplaced. Read-only: nothing is filed or tracked. To file the ones the owner approves: add_tracked_keywords with tier supporting, priority low, tags [service, \"location\"], location the city, targetPage the candidate's, track false; then qualify_keywords for the live check, then apply.",
+        "ONE call per client instead of one keywords_for_page call per location page and a hand filter. For each city the client has a location page for: the stored Search Console queries that NAME that city and a service of the client's, with 5 or more impressions over ALL the stored days (start defaults to the first stored day: read gsc_status; pass start to narrow). Dropped, and counted with a few examples so you can see what the rules removed: brand searches, competitors' names, other cities (they belong on their own page, or this client has none) and near-me queries that name no city. HOME AND OFFICE QUERIES (residential, commercial, home, house, building, office, storefront, apartment) are a real service for some clients (home and office tint): they are KEPT in `cities` (flagged homeOffice: true) when the client offers it (its services, serviceTerms or industry say home, residential, commercial, office, flat glass or architectural film; `rules.offersHomeOffice` says which) and otherwise returned in the separate `homeAndOffice` group, per city, flagged for Kalraj, never dropped and never filed or tracked by the pipeline until he says so. excludeWords overrides all of that: pass it and those words drop a query as before ([] keeps every query, no flag). Each candidate carries: service, targetPage (the city's own service page when it has one, else its city page), onRoster (null, or its state: tracking, filed or retired, and its target page), rankingPage and wrongPage (Google shows another page of the site for it than the target: the fix is on the page, not a new target), impressions, clicks, average position. Location pages whose city cannot be read are listed as unplaced. Read-only: nothing is filed or tracked. To file the ones the owner approves: add_tracked_keywords with tier supporting, priority low, tags [service, \"location\"], location the city, targetPage the candidate's, track false; then qualify_keywords for the live check, then apply.",
       inputSchema: {
         project: PROJECT,
         start: DAY.optional().describe("Default: the first day Search Console data is stored for this client (all stored days)."),
         end: DAY.optional().describe("Default: the last stored day."),
         minImpressions: z.number().int().min(1).max(100000).optional().describe(`Impressions over the range a query needs. Default ${DEFAULT_MIN_IMPRESSIONS}.`),
         city: z.string().optional().describe("Only this city."),
-        excludeWords: z.array(z.string().min(1).max(40)).max(40).optional().describe(`Words that drop a query (default: ${DEFAULT_EXCLUDE_WORDS.join(", ")}). Pass [] to keep them all.`),
+        excludeWords: z.array(z.string().min(1).max(40)).max(40).optional().describe(`Words that drop a query. Left out: the home and office rule (${HOME_OFFICE_WORDS.join(", ")}: kept when the client offers home or office work, else held in homeAndOffice). Pass the words to drop them whatever the client offers; [] keeps every query.`),
         includeOnRoster: z.boolean().optional().describe("false: leave out the candidates already on the roster. Default true (they are flagged)."),
       },
     },
@@ -67,6 +68,8 @@ export function registerOnboardingReadTools(server) {
       const roster = new Map((tables.trackedKeyword || []).filter((k) => k.projectId === p.id).map((k) => [rosterKey(k.query), { state: keywordState(k, scheduled.has(rosterKey(k.query))), targetPage: k.pageUrl ?? null }]));
       const competitorMatcher = makeBrandMatcher(p.competitorNames || []);
       const brandMatcher = makeBrandMatcher(brandTerms);
+      // Home and office work is a service of this client when its services, serviceTerms or industry say so.
+      const offersHomeOffice = offersHomeOfficeWork([...services.flatMap((s) => [s.name, ...(s.synonyms ?? [])]), ...(p.serviceTerms ?? []), ...(p.industry ?? [])]);
       const res = cityCandidates({
         queries: current,
         queryPages: queryPageRows,
@@ -77,10 +80,15 @@ export function registerOnboardingReadTools(server) {
         roster,
         minImpressions: a.minImpressions,
         excludeWords: a.excludeWords,
+        offersHomeOffice,
       });
       const only = a.city?.trim().toLowerCase();
       let cities = only ? res.cities.filter((c) => c.city.toLowerCase() === only) : res.cities;
-      if (a.includeOnRoster === false) cities = cities.map((c) => ({ ...c, candidates: c.candidates.filter((x) => !x.onRoster) }));
+      let homeAndOffice = only ? res.homeAndOffice.filter((c) => c.city.toLowerCase() === only) : res.homeAndOffice;
+      if (a.includeOnRoster === false) {
+        cities = cities.map((c) => ({ ...c, candidates: c.candidates.filter((x) => !x.onRoster) }));
+        homeAndOffice = homeAndOffice.map((c) => ({ ...c, candidates: c.candidates.filter((x) => !x.onRoster) }));
+      }
       const pathly = (c) => ({ ...c, pages: c.pages.map((pg) => ({ page: pg.url, ...(pg.service ? { service: pg.service } : {}) })) });
       const days = Math.round((Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 86_400_000) + 1;
       return json({
@@ -90,6 +98,7 @@ export function registerOnboardingReadTools(server) {
         totals: res.totals,
         rules: { ...res.rules, service: "the query names one of the client's services (a service page, or the niche synonym list)", dropped: res.dropped, droppedExamples: res.droppedSamples },
         cities: cities.map(pathly),
+        ...(homeAndOffice.length ? { homeAndOffice, homeAndOfficeFlag: `${HOME_OFFICE_FLAG} Not in \`cities\`: do not file or track these on your own; show them to Kalraj and ask.` } : {}),
         ...(res.unplaced.length ? { unplacedLocationPages: res.unplaced, unplacedNote: "Location pages whose city could not be read from the address (add the city to Client → Local places, or check the page's address)." } : {}),
         ...(current.length >= 50000 ? { warning: "The client has 50,000+ queries: the list read may be cut short." } : {}),
         next: "File the approved ones with add_tracked_keywords (track: false), then qualify_keywords for the live check. A keyword flagged wrongPage is fixed on the page; filing it with the city's page as targetPage is still right.",

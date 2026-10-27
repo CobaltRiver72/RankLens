@@ -8,7 +8,7 @@ import { z } from "zod";
 import { pickProfile, normalizeProfiles, isCityKeyword } from "../../src/lib/onboarding/profile.ts";
 import { normalizeOnboarding } from "../../src/lib/onboarding/state.ts";
 import { savedGrid } from "../../src/lib/grid/geometry.ts";
-import { gridSchedule } from "../../src/lib/grid/schedule.ts";
+import { gridSchedule, hasOwnGrid, keywordGridOf } from "../../src/lib/grid/schedule.ts";
 import { isImportedSource } from "../../src/lib/grid/import.ts";
 import { DEFAULT_STRONG_PCT, ownGridFor, planServiceSize, probeKeywords, recordOf, serviceKeywords, sizeLadder, stepLabel } from "../../src/lib/grid/sizePlan.ts";
 import { pageKey } from "../../src/lib/rank/trackedPositions.ts";
@@ -130,6 +130,7 @@ export function registerGridSizingTools(server) {
 
       // 2. FREE: apply the settled sizes to the services' scheduled keywords, and record every service's result on the client.
       let applied = [];
+      let kept = [];
       const out = await writeTables(
         ["project"],
         (t) => {
@@ -141,7 +142,18 @@ export function registerGridSizingTools(server) {
           const own = { ...(cur.mapGrid?.keywordGrid ?? {}) };
           const records = { ...prev };
           applied = [];
-          for (const { s, sizing, scheduledKeywords } of results) {
+          kept = [];
+          // A keyword whose own grid was set by hand (not by an earlier apply here, or changed since) keeps it: only Kalraj changes that.
+          const handSet = (k, name) => {
+            if (!hasOwnGrid(cur.mapGrid, k)) return false;
+            const was = prev[name];
+            if (!was?.settled || !(was.appliedTo ?? []).some((x) => rosterKey(x) === rosterKey(k))) return true;
+            const e = keywordGridOf(cur.mapGrid, k);
+            return e.size !== was.settled.size || Math.abs(e.spacingMiles - was.settled.spacingMiles) > 0.001 || e.zoom !== was.settled.zoom;
+          };
+          for (const { s, sizing, scheduledKeywords: allScheduled } of results) {
+            const scheduledKeywords = allScheduled.filter((k) => !handSet(k, s.name));
+            if (apply && sizing.state === "settled" && sizing.settled && scheduledKeywords.length < allScheduled.length) kept.push(...allScheduled.filter((k) => !scheduledKeywords.includes(k)));
             let keep = prev[s.name] ? { appliedTo: prev[s.name].appliedTo, appliedAt: prev[s.name].appliedAt } : undefined;
             if (apply && sizing.state === "settled" && sizing.settled) {
               const o = ownGridFor(sizing.settled, savedGrid(cur.mapGrid));
@@ -167,6 +179,7 @@ export function registerGridSizingTools(server) {
         ...(started.length ? { started, costUsd: +spent.toFixed(4), next: "The scans take a few minutes. Call grid_size_plan again to read them and see the next step." } : {}),
         ...(stopped ? { stopped } : {}),
         ...(applied.length ? { applied } : {}),
+        ...(kept.length ? { keptTheirOwnGrid: kept, keptNote: "These keywords already scan on a grid someone set by hand: it was left as it is. Change it with set_grid_schedule (keywordGrid) when Kalraj says." } : {}),
       });
     }),
   );

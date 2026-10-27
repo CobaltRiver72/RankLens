@@ -26,4 +26,8 @@ assert.equal(groups[0].options[1].label, "ceramic coating hilo · monthly · not
 assert.equal(groups[1].options[0].label, "auto detailing hilo · scanning now · last 10-15");
 assert.equal(groups[2].options[0].label, "Window Tint · BrightLocal 10-10", "matched whatever the case");
 assert.equal(groups[3].options[0].label, "paint correction hilo");
+// A keyword with a grid of its own says so, between how often and when last.
+const own = keywordOptions([{ query: "ppf near me" }, { query: "ceramic coating hilo" }], [{ keyword: "ppf near me", lastScanAt: D, scans: 1, lastImportedAt: null, running: false }], [{ keyword: "ppf near me", cadence: "weekly" }, { keyword: "ceramic coating hilo", cadence: "monthly" }], day, undefined, (q) => (q === "ppf near me" ? "9×9, 2 mi" : null));
+assert.equal(own[0].options[0].label, "ppf near me · weekly · 9×9, 2 mi · last 10-15");
+assert.equal(own[0].options[1].label, "ceramic coating hilo · monthly · not scanned yet", "a keyword the caller names no grid for: nothing said");
 console.log("  ✓ keywords grouped: on a schedule, scanned by hand, BrightLocal only, not scanned yet; each says how often and when last\ngrid keyword status checks passed");

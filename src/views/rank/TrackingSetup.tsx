@@ -32,7 +32,7 @@ import { finderMonthlyCost, normalizeFinderSchedule } from "@/lib/rank/finderSch
 import { TRACKING_LINE_LABEL, trackingCostChange, trackingMonthlyCost, type TrackingSetup as Setup } from "@/lib/rank/trackingCost";
 import { rosterKey } from "@/lib/rank/types";
 import { SERP_DEPTHS, normalizeSerpDepth, serpCheckCost } from "@/lib/serp/depth";
-import { GRID_CADENCES, GRID_CADENCE_LABEL, gridMonthlyCost, gridSchedule, withGridSchedule, type GridCadence } from "@/lib/grid/schedule";
+import { GRID_CADENCES, GRID_CADENCE_LABEL, gridMonthlyCost, gridSchedule, hasOwnGrid, keywordGridOf, withGridSchedule, type GridCadence } from "@/lib/grid/schedule";
 import { gridSpanMiles, savedGrid, scanCost } from "@/lib/grid/geometry";
 import { gridStart } from "@/lib/grid/client";
 import { confirmedHome } from "@/lib/serp/point";
@@ -223,6 +223,13 @@ export function TrackingSetup({ projectId, onChanged }: { projectId: string; onC
   const perScan = scanCost(cfg, 1).perKeywordUsd;
   const gridList = Object.entries(d.grid).map(([k, cadence]) => ({ keyword: labelOf(k), cadence }));
   const gridCost = gridMonthlyCost(cfg, gridList, project?.mapGrid?.keywordGrid);
+  /** A keyword's own grid in words ("9×9 · 2 mi"), or null when it scans on the client's. */
+  const ownWords = (key: string) => {
+    const kw = labelOf(key);
+    if (!hasOwnGrid(project?.mapGrid, kw)) return null;
+    const g = keywordGridOf(project?.mapGrid, kw);
+    return `${g.size}×${g.size} · ${g.spacingMiles} mi`;
+  };
   // What each switch would cost if it were included (the row shows it either way).
   const mapsIf = mapsMonthlyCost({ ...after, mapsSchedule: { ...normalizeMapsSchedule(after.mapsSchedule), on: true } }, keywords);
   const finderIf = finderMonthlyCost({ ...after, finderSchedule: { ...normalizeFinderSchedule(after.finderSchedule), on: true } }, keywords);
@@ -254,8 +261,19 @@ export function TrackingSetup({ projectId, onChanged }: { projectId: string; onC
     setBusy(true);
     setError(null);
     try {
-      const kws = [...once].map(labelOf);
-      const r = await gridStart(project.id, kws, { size: cfg.size, spacingMiles: cfg.spacingMiles, zoom: cfg.zoom });
+      // One call per grid: a keyword with a grid of its own scans on it.
+      const byGrid = new Map<string, { kws: string[]; g: ReturnType<typeof keywordGridOf> }>();
+      for (const kw of [...once].map(labelOf)) {
+        const g = keywordGridOf(project.mapGrid, kw);
+        const k = `${g.size}|${g.spacingMiles}|${g.zoom}`;
+        byGrid.set(k, { kws: [...(byGrid.get(k)?.kws ?? []), kw], g });
+      }
+      const r = { started: [] as { id: string; keyword: string }[], costUsd: 0 };
+      for (const { kws, g } of byGrid.values()) {
+        const one = await gridStart(project.id, kws, g);
+        r.started.push(...one.started);
+        r.costUsd += one.costUsd;
+      }
       setScanNote(`Started ${plural(r.started.length, "scan")} (${money(r.costUsd)}). Each takes a few minutes: the maps are on GMB → Map grid.`);
       setOnce(new Set());
     } catch (e) {
@@ -451,6 +469,11 @@ export function TrackingSetup({ projectId, onChanged }: { projectId: string; onC
                       </span>
                     }
                   />
+                  {pick && ownWords(r.key) && (
+                    <span className="text-xs text-muted-foreground" title="Its own grid, set on GMB → Map grid">
+                      {ownWords(r.key)}
+                    </span>
+                  )}
                   {pick && (
                     <Select size="sm" value={pick} onChange={(e) => pickGrid(r.key, e.target.value as GridPick)} aria-label={`${r.label}: how often on the map grid`}>
                       <option value="once" disabled={!canAdd}>
@@ -476,7 +499,7 @@ export function TrackingSetup({ projectId, onChanged }: { projectId: string; onC
           ) : (
             <span>No keyword is scanned on a schedule.</span>
           )}
-          {once.size > 0 && <ConfirmCost key={once.size} size="sm" variant="outline" label={`Scan ${plural(once.size, "keyword")} now`} cost={money(scanCost(cfg, once.size).usd)} busy={busy} disabled={!home} onConfirm={scanOnce} />}
+          {once.size > 0 && <ConfirmCost key={once.size} size="sm" variant="outline" label={`Scan ${plural(once.size, "keyword")} now`} cost={money([...once].reduce((n, k) => n + scanCost(keywordGridOf(project.mapGrid, labelOf(k)), 1).usd, 0))} busy={busy} disabled={!home} onConfirm={scanOnce} />}
         </div>
         {once.size > 0 && <p className="text-xs text-muted-foreground">“One time now” isn't saved: it scans once when you press the button.</p>}
         {scanNote && <Note tone="good">{scanNote}</Note>}

@@ -246,7 +246,12 @@ try {
   assert.equal(canton.candidates[2].wrongPage, false, "its own service page ranks");
   assert.deepEqual(roswell.candidates.map((c) => c.keyword), ["window tinting roswell ga"], "3 impressions is under 5; the other candidates are other cities");
   assert.equal(roswell.candidates[0].onRoster.state, "tracking");
-  assert.equal(cc.rules.dropped.residentialOrCommercial, 1);
+  assert.equal(cc.rules.dropped.residentialOrCommercial, 0, "home and office queries are held, not dropped");
+  assert.equal(cc.rules.offersHomeOffice, false);
+  assert.deepEqual(cc.homeAndOffice.map((g) => [g.city, g.candidates.map((x) => x.keyword)]), [["Canton", ["residential window tint canton ga"]]], "this client does not list home or office work: its query comes back in its own group");
+  assert.equal(cc.homeAndOffice[0].candidates[0].homeOffice, true);
+  assert.match(cc.homeAndOfficeFlag, /Kalraj decides/);
+  assert.equal(cc.totals.homeAndOfficeHeld, 1);
   assert.equal(cc.rules.dropped.brand, 1);
   assert.equal(cc.rules.dropped.noService, 1, "pizza has no service");
   assert.equal(cc.rules.dropped.cityHasNoPage, 1, "Marietta has no page here");
@@ -257,9 +262,22 @@ try {
   assert.equal(lowBar.cities[0].candidates.length, 2, "a lower bar finds the 3-impression one");
   const keepRes = await call("city_keyword_candidates", { project: P.id, excludeWords: [] });
   assert.equal(keepRes.cities.find((c) => c.city === "Canton").candidates.length, 4, "no exclude words: the residential one stays");
+  assert.equal(keepRes.homeAndOffice, undefined, "excludeWords overrides the rule: no group");
+  const dropRes = await call("city_keyword_candidates", { project: P.id, excludeWords: ["residential"] });
+  assert.equal(dropRes.rules.dropped.residentialOrCommercial, 1, "excludeWords still drops");
+  assert.equal(dropRes.homeAndOffice, undefined);
+  // A client that offers home and office work keeps those queries among its candidates, flagged.
+  await call("update_project", { project: P.id, industry: ["window-tint", "residential window tint"], confirm: true });
+  const offers = await call("city_keyword_candidates", { project: P.id });
+  assert.equal(offers.rules.offersHomeOffice, true);
+  assert.equal(offers.homeAndOffice, undefined, "nothing held back");
+  const offCanton = offers.cities.find((c) => c.city === "Canton").candidates;
+  assert.equal(offCanton.length, 4);
+  assert.equal(offCanton.find((x) => x.keyword === "residential window tint canton ga")?.homeOffice, true, "kept, and flagged");
+  await call("update_project", { project: P.id, industry: [], confirm: true });
   const notOn = await call("city_keyword_candidates", { project: P.id, includeOnRoster: false });
   assert.ok(notOn.cities.every((c) => c.candidates.every((x) => !x.onRoster)));
-  ok("city_keyword_candidates: per city, the service page as target, 5+ impressions, brand / other city / no service / residential dropped and counted, on-roster and wrong-page flags");
+  ok("city_keyword_candidates: per city, the service page as target, 5+ impressions, brand / other city / no service dropped and counted, home and office kept for a client that offers it and held in homeAndOffice for one that does not, on-roster and wrong-page flags");
 
   // 6. positions_table
   const pt = await call("positions_table", { project: P.id, keywords: ["window tinting roswell ga", "tint canton ga"] });

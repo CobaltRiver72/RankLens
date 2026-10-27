@@ -5,8 +5,11 @@
 // Kalraj's rules (the Precision onboarding, brief section 3, phase 6):
 //   - the query names the city, and a service of the client's (automotive services only: a query with no service is dropped);
 //   - 5 or more impressions over ALL the stored days (the caller passes the whole range);
-//   - dropped: brand searches, competitors' names, other cities (they have their own page or none), "near me" queries with no city, and
-//     residential or commercial variants (home, house, building, office...) for an automotive shop;
+//   - dropped: brand searches, competitors' names, other cities (they have their own page or none), "near me" queries with no city;
+//   - home and office variants (residential, commercial, home, house, building, office, storefront, apartment): a real service for some of
+//     Kalraj's clients (home and office tint), so they are KEPT when the client offers it (offersHomeOfficeWork: its services, serviceTerms
+//     or industry mention home, residential, commercial, office, flat glass or architectural film) and otherwise returned in their own
+//     `homeAndOffice` group, flagged, never silently dropped. `excludeWords` still overrides: pass it and those words drop a query as before;
 //   - the target page is the city's own service page when one exists, else the city page.
 // Each candidate carries two flags the owner needs: ALREADY ON THE ROSTER (and in which state) and RANKING ON THE WRONG PAGE (Google shows
 // another page of the site for it). Nothing is filed or tracked here: this only reads.
@@ -40,8 +43,18 @@ export interface PlaceLike {
   region?: string;
 }
 
-/** Words that make a query residential or commercial work: not an automotive shop's. The owner can replace the list. */
-export const DEFAULT_EXCLUDE_WORDS = ["residential", "commercial", "home", "house", "building", "office", "storefront", "apartment"] as const;
+/** Words that make a query home or office work (residential or commercial glass), not a car's. */
+export const HOME_OFFICE_WORDS = ["residential", "commercial", "home", "house", "building", "office", "storefront", "apartment"] as const;
+/** The old name: the words a query is held back for (or dropped for, when the owner passes excludeWords). */
+export const DEFAULT_EXCLUDE_WORDS = HOME_OFFICE_WORDS;
+
+/** What in a client's own words says it does home or office work. */
+const HOME_OFFICE_OFFER = /\b(homes?|residential|commercial|offices?|flat[- ]glass|architectural)\b/i;
+/**
+ * Does the client offer home or office work? `texts` are its service names and synonyms, serviceTerms and industry tags: any one that says
+ * home, residential, commercial, office, flat glass or architectural (film) means yes.
+ */
+export const offersHomeOfficeWork = (texts: readonly (string | null | undefined)[]): boolean => texts.some((t) => !!t && HOME_OFFICE_OFFER.test(t));
 export const DEFAULT_MIN_IMPRESSIONS = 5;
 
 export interface CityPage {
@@ -111,6 +124,15 @@ export interface Candidate {
   wrongPage: boolean | null;
   /** On the roster with a different target page than this city's page. */
   rosterTargetDiffers?: boolean;
+  /** The query is home or office work (residential, commercial, home, office...). */
+  homeOffice?: true;
+}
+
+/** Home and office candidates of a client that does not list that service: held back for the owner to decide, one city's group each. */
+export interface HomeOfficeGroup {
+  city: string;
+  region: string | null;
+  candidates: Candidate[];
 }
 
 export interface CityResult {
@@ -130,16 +152,24 @@ export interface CityCandidateOptions {
   enrich: (query: string) => LocalEnrichment;
   roster: ReadonlyMap<string, RosterFact>;
   minImpressions?: number;
+  /** Does the client offer home or office work (offersHomeOfficeWork over its services, serviceTerms, industry)? Default false. */
+  offersHomeOffice?: boolean;
+  /** Passed: these words drop a query (reason residentialOrCommercial), whatever the client offers; [] keeps every query. Left out: the home and office rule above. */
   excludeWords?: readonly string[];
   /** How many dropped queries to show per reason, so the owner sees what the rules removed. */
   sampleDropped?: number;
 }
 
 export type DropReason = "brand" | "competitor" | "residentialOrCommercial" | "noService" | "belowMinImpressions" | "cityHasNoPage";
+export const HOME_OFFICE_FLAG = "Home or office work (residential, commercial, home, office...): this client does not list it as a service. Kalraj decides whether to file it.";
 
 export function cityCandidates(o: CityCandidateOptions) {
   const min = o.minImpressions ?? DEFAULT_MIN_IMPRESSIONS;
-  const exclude = new Set((o.excludeWords ?? DEFAULT_EXCLUDE_WORDS).map((w) => w.toLowerCase()));
+  // excludeWords passed: it overrides (those words drop a query). Left out: home and office words are kept (the client offers it) or held in their own group.
+  const overridden = o.excludeWords !== undefined;
+  const exclude = new Set((overridden ? o.excludeWords! : []).map((w) => w.toLowerCase()));
+  const homeWords = new Set<string>(HOME_OFFICE_WORDS);
+  const offers = !!o.offersHomeOffice;
   const { cities, unplaced } = locationPagesByCity(o.sitePages, o.places, o.services);
   const cityOf = new Map<string, CityPages>();
   for (const c of cities) cityOf.set(c.place.name.trim().toLowerCase(), c);
@@ -160,6 +190,7 @@ export function cityCandidates(o: CityCandidateOptions) {
     if (list.length < (o.sampleDropped ?? 5) && reason !== "belowMinImpressions") list.push(query);
   };
 
+  const held = new Map<string, HomeOfficeGroup>();
   const byCity = new Map<string, CityResult>();
   for (const c of cities) byCity.set(placeKey(c.place), { city: c.place.name, region: c.place.region ?? null, pages: c.pages, candidates: [] });
 
@@ -181,10 +212,12 @@ export function cityCandidates(o: CityCandidateOptions) {
       drop("competitor", query);
       continue;
     }
-    if (query.toLowerCase().split(/[^a-z0-9]+/).some((w) => exclude.has(w))) {
+    const words = query.toLowerCase().split(/[^a-z0-9]+/);
+    if (words.some((w) => exclude.has(w))) {
       drop("residentialOrCommercial", query);
       continue;
     }
+    const homeOffice = !overridden && words.some((w) => homeWords.has(w));
     if (!e.service) {
       drop("noService", query);
       continue;
@@ -197,7 +230,7 @@ export function cityCandidates(o: CityCandidateOptions) {
     const target = (own ?? city.pages.find((p) => !p.service) ?? city.pages[0]).url;
     const fact = o.roster.get(rosterKey(query)) ?? null;
     const top = topPage.get(query.toLowerCase());
-    byCity.get(placeKey(city.place))!.candidates.push({
+    const cand: Candidate = {
       keyword: query,
       impressions: row.impressions,
       clicks: row.clicks,
@@ -208,14 +241,24 @@ export function cityCandidates(o: CityCandidateOptions) {
       rankingPage: top?.page ?? null,
       wrongPage: top ? pageKey(top.page) !== pageKey(target) : null,
       ...(fact?.targetPage && pageKey(fact.targetPage) !== pageKey(target) ? { rosterTargetDiffers: true } : {}),
-    });
+      ...(homeOffice ? { homeOffice: true as const } : {}),
+    };
+    if (homeOffice && !offers) {
+      const g = held.get(placeKey(city.place)) ?? { city: city.place.name, region: city.place.region ?? null, candidates: [] };
+      g.candidates.push(cand);
+      held.set(placeKey(city.place), g);
+    } else byCity.get(placeKey(city.place))!.candidates.push(cand);
   }
 
   const result = [...byCity.values()];
   for (const c of result) c.candidates.sort((a, b) => b.impressions - a.impressions || a.keyword.localeCompare(b.keyword));
   const all = result.flatMap((c) => c.candidates);
+  const homeAndOffice = [...held.values()].sort((a, b) => a.city.localeCompare(b.city));
+  for (const g of homeAndOffice) g.candidates.sort((a, b) => b.impressions - a.impressions || a.keyword.localeCompare(b.keyword));
   return {
     cities: result,
+    /** Home and office queries of a client that does not list that service: for Kalraj, never filed by the pipeline on its own. */
+    homeAndOffice,
     unplaced,
     totals: {
       cities: result.length,
@@ -224,9 +267,11 @@ export function cityCandidates(o: CityCandidateOptions) {
       onRoster: all.filter((c) => c.onRoster).length,
       notOnRoster: all.filter((c) => !c.onRoster).length,
       wrongPage: all.filter((c) => c.wrongPage).length,
+      homeOffice: all.filter((c) => c.homeOffice).length,
+      homeAndOfficeHeld: homeAndOffice.reduce((n, g) => n + g.candidates.length, 0),
     },
     dropped,
     droppedSamples: samples,
-    rules: { minImpressions: min, excludeWords: [...exclude] },
+    rules: { minImpressions: min, excludeWords: [...exclude], offersHomeOffice: offers, homeOfficeWords: overridden ? [] : [...HOME_OFFICE_WORDS] },
   };
 }
