@@ -208,3 +208,11 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* Leaflet gives its panes and controls z-index 400–1000, which drew every map above the app's dialogs and sheets (z-50): the
+   "New project" dialog opened half-hidden behind the Location map (2026-10-28). A map is its own stacking context, so nothing in it
+   can rise above the page's overlays. */
+.leaflet-container {
+  isolation: isolate;
+  z-index: 0;
+}
