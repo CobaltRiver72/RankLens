@@ -74,6 +74,26 @@ export interface ScanIn {
   error?: string;
   /** share of grid points where the client is in the top 3 (0-100), when read */
   shareTop3?: number | null;
+  /** The scan is set aside (kept, hidden from every number): it stays in this list, marked. */
+  setAside?: { at: number; reason?: string | null } | null;
+}
+/** One map grid scan DELETED by the owner in the app: the line it left (its numbers, never its points). */
+export interface ScanDeleteIn {
+  scanId: string;
+  keyword: string;
+  at: number;
+  by: string;
+  summary: { startedAt?: number; source?: string; imported?: boolean; size?: number; spacingMiles?: number; zoom?: number; points?: number; avgRank?: number | null; avgTotalRank?: number | null; shareTop3?: number | null; foundAt?: number | null; baseline?: boolean; costUsd?: number };
+}
+/** One set-aside or bring-back of a map grid scan (server/marketStore.mjs grid_scan_aside_log). */
+export interface ScanAsideIn {
+  scanId: string;
+  keyword: string;
+  at: number;
+  aside: boolean;
+  reason?: string | null;
+  /** "you" (the app) or "claude" (the MCP). */
+  by: string;
 }
 export interface ImportIn {
   id: string;
@@ -128,6 +148,8 @@ export interface LogSources {
   spend?: readonly SpendRunIn[];
   checks?: readonly CheckIn[];
   scans?: readonly ScanIn[];
+  scanAsides?: readonly ScanAsideIn[];
+  scanDeletes?: readonly ScanDeleteIn[];
   imports?: readonly ImportIn[];
   gbpEvents?: readonly GbpEventIn[];
   pageChanges?: readonly PageChangeIn[];
@@ -574,10 +596,44 @@ export function entriesFromScans(scans: readonly ScanIn[]): ChangeEntry[] {
       kind: "checks" as const,
       who: s.imported ? ("you" as const) : whoOfSource(s.source),
       title: `${s.imported ? "Imported map grid scan" : "Map grid scan"}: ${s.keyword}`,
-      detail: failed ? `Failed${s.error ? `: ${s.error}` : ""}` : `${size}, ${s.status}${share}`,
+      detail: `${failed ? `Failed${s.error ? `: ${s.error}` : ""}` : `${size}, ${s.status}${share}`}${s.setAside ? " (set aside: kept, left out of the numbers)" : ""}`,
       ...(s.costUsd ? { cost: { usd: s.costUsd } } : {}),
       subject: { kind: "keyword" as const, value: s.keyword },
       source: "market-scan",
+    };
+  });
+}
+
+/** A map grid scan set aside or brought back: one entry each, with the reason. Nothing is deleted either way. */
+export function entriesFromScanAsides(rows: readonly ScanAsideIn[]): ChangeEntry[] {
+  return rows.map((a) => ({
+    id: `scan-aside|${a.scanId}|${a.at}`,
+    at: a.at,
+    kind: "checks" as const,
+    who: whoOfActor(a.by),
+    title: `${a.aside ? "Set aside" : "Brought back"} a map grid scan: ${a.keyword}`,
+    detail: a.aside ? `Kept, but left out of the numbers, comparisons and reports${a.reason ? `. Why: ${a.reason}` : ""}` : "Counts in the numbers, comparisons and reports again",
+    subject: { kind: "keyword" as const, value: a.keyword },
+    source: "market-scan-aside",
+  }));
+}
+
+/** A map grid scan deleted: who, when, which scan (keyword, day, grid) and the numbers it had, in one line. */
+export function entriesFromScanDeletes(rows: readonly ScanDeleteIn[], tz?: string): ChangeEntry[] {
+  return rows.map((d) => {
+    const m = d.summary ?? {};
+    const day = m.startedAt ? dayInZone(m.startedAt, tz) : null;
+    const grid = m.size ? `${m.size}×${m.size}${m.spacingMiles != null ? ` · ${m.spacingMiles} mi` : ""}${m.imported || m.zoom == null ? "" : ` · zoom ${m.zoom}`}` : null;
+    const nums = [m.avgRank != null ? `average rank ${m.avgRank}` : null, m.shareTop3 != null ? `in the top 3 at ${Math.round(m.shareTop3)}% of the points` : null, m.foundAt != null ? `found at ${Math.round(m.foundAt)}%` : null].filter(Boolean).join(", ");
+    return {
+      id: `scan-delete|${d.scanId}|${d.at}`,
+      at: d.at,
+      kind: "checks" as const,
+      who: whoOfActor(d.by),
+      title: `Deleted ${m.imported ? "an imported" : "a"} map grid scan: ${d.keyword}`,
+      detail: `${[day ? `the ${day} scan` : "a scan", grid, m.imported ? `imported (${m.source})` : null, m.baseline ? "it was the baseline" : null].filter(Boolean).join(", ")}${nums ? `. It had: ${nums}` : ""}. Deleted for good (its points are gone; this line stays).`,
+      subject: { kind: "keyword" as const, value: d.keyword },
+      source: "market-scan-delete",
     };
   });
 }
@@ -688,6 +744,8 @@ export function buildChangeLog(s: LogSources): ChangeEntry[] {
     ...records,
     ...checks.entries,
     ...scans,
+    ...entriesFromScanAsides(s.scanAsides ?? []),
+    ...entriesFromScanDeletes(s.scanDeletes ?? [], s.tz),
     ...spend,
     ...entriesFromImports(s.imports ?? []),
     ...entriesFromGbp(s.gbpEvents ?? []),

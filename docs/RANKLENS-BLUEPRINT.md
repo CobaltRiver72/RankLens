@@ -1024,6 +1024,43 @@ Business Profile and Maps". The old **Demand** tab (which cities search for whic
 
 *Map grid tab*
 - Needs the shop's pin confirmed (**Open Client → Location**) and at least one tracked keyword.
+- **Layout** (2026-10-28), top to bottom: **All keywords** (the overview), one tidy **toolbar**, **Scan settings** (one summary line), then the map and
+  everything under it for the keyword picked.
+  - **All keywords**: one row per keyword that has a scan (a scan set aside doesn't count): the **latest scan** date, **Avg rank**, **Top 3** and
+    **Found at** each with ▲▼ against the scan before on the same grid, a **thumbnail of the grid** (one coloured square per point, the map's bands),
+    and **who owns the map** (the business with the best share of the top 3, "You" in green when it is the shop; for a BrightLocal import, the competitor
+    with the best average rank it printed). Sortable by every column but the thumbnail, searchable, exportable. A click on a row, or ↑ / ↓ with the table
+    in focus (they follow the sort and the search), loads that keyword's map below; the page never jumps. Under 1100 px: cards with the thumbnail,
+    ending "Show its map". Server: `GET /api/market/grid/overview`. Code: `src/views/local/gridOverview.tsx`.
+  - **Toolbar**: Keyword (search box), Scan, Compare with; on the right Show set aside (N), Set aside, "…" and Scan now. The Keyword page link is
+    on the map's section. **Compare with** is always there: it lists the earlier scans of the SAME grid (newest first) and, greyed under "Different
+    grid: compare the trend only", the earlier ones that are not; with none it says "No earlier scan of this grid" and is disabled. Choosing one
+    makes the four cards, the arrows on the dots and the words "since 14 Oct" all measure against THAT scan, for you or for a business picked in
+    Show (they used to say "since the scan before" while the map showed the picked scan; and the field disappeared when the newest scan was another grid).
+  - **Scan settings**: a card with one line, "7×7 · 1 mi apart · zoom 12 · the client's grid · scanned by hand only · $0.03 a scan", an (i) that holds
+    the long explanation of the cost and the grid, and **Edit settings** to open the controls (Grid, Apart, Zoom, this keyword's own grid, the schedule,
+    and the notes that ask first). Nothing below it shows empty skeleton rows: picking the keyword already open does nothing, and a scan that can't load
+    says so ("This scan didn't load") instead of a skeleton that never resolves.
+- **The map opens on the WHOLE grid**: every point in view with room for the biggest dot, when the page opens, on another scan, on another keyword
+  and when Show businesses is switched on; picking a competitor to look at leaves the view where you put it. (It used to open at zoom 12 on the middle
+  whenever the pins arrived before the map was built.) `src/lib/ui/mapFit.ts`, `PinMap`.
+- **Where the shop and the competitors are**: the shop's pin is a red map-pin with a star and the label **You**, always on. **Show businesses**
+  (a checkbox in the map's header; RankLens scans only) adds a dark diamond for each competitor near the grid at its real location (the scan's own record
+  of the business, else the shops pulled around the client, else the Maps checks stored; one with no stored location is not drawn, and the key says how
+  many), labelled with its name and average rank (the top five and the one picked; the rest on hover: "average rank #5.2 · top 3 at 64% of the points ·
+  #1 at 9"). Clicking a business in **Who owns the map** (or choosing it in Show) turns its pin amber, draws its ranks on the dots, rings the points
+  where it beats you ("they beat you here") and scrolls the map into view. Server: `GET /api/market/grid/businesses`; new scans keep each business's
+  pin (`grid_biz.lat/lng`).
+- **Delete a scan** (2026-10-28; Kalraj's own exception to "RankLens deletes nothing", for map grid scans and BrightLocal imports of the grid ONLY):
+  not a visible button: the **"…"** beside Set aside → **More** → *Delete this scan…* opens a dialog that names the scan (keyword, date and time, grid)
+  and says its points and businesses cannot be brought back; **Delete scan** stays off until **DELETE** is typed. The app only: the route
+  (`POST /api/market/grid/delete`) refuses a request labelled as Claude's (403 "app-only"), a wrong word (400), an id that is not a scan of this client
+  (404: a client id, a check, another client's scan: nothing is touched), and a running scan (409); there is no MCP tool, and Claude is told it can
+  never delete one (it sets aside instead). It removes the scan row, its points, businesses and open tasks, in one step, and keeps a one-line record in
+  `grid_scan_delete_log` (when, who, the keyword, the day, the grid, how many points counted, average rank, share of the top 3, found at, whether it
+  was the baseline: never the points). The **Change Log** shows it ("Deleted a map grid scan: ppf naples … It had: average rank 3.4, in the top 3 at
+  41% of the points … Deleted for good"); the scan's own entry goes with it. A deleted baseline passes to the keyword's next finished RankLens scan.
+  **Set aside** stays the way to keep a scan out of the numbers.
 - **Keyword**: a search box (added 2026-10-23): click it and type to filter every scanned, scheduled and not-yet-scanned keyword (every word
   typed must be in the keyword or in its note, any order: "tint alph", "weekly"); the arrow keys walk the list, Enter picks, Escape closes; on a
   phone the tap opens the list with the keyboard up. The list is grouped by where each stands — **On a schedule** (how often, last scan),
@@ -1031,8 +1068,8 @@ Business Profile and Maps". The old **Demand** tab (which cities search for whic
   (free; read from the stored scans). It is the shared `Combobox` (`src/components/ui/combobox.tsx`).
 - **Grid** (3 × 3, 5 × 5, 7 × 7, 9 × 9, 11 × 11, 13 × 13 or 15 × 15; default 7 × 7), **Apart** (0.1, 0.25, 0.5 mile,
   then 1 to 10 miles, plus 250 m and 500 m; each shown in both units, "0.25 mi (402 m)"), **Scan** (pick an earlier scan; "baseline"
-  marks RankLens's first; a scan imported from another tool is tagged "BrightLocal · 9×9 · 2 mi"), **Compare with** (an earlier
-  scan of the same grid, or Nothing).
+  marks RankLens's first; a scan imported from another tool is tagged "BrightLocal · 9×9 · 2 mi"; a scan set aside is hidden unless **Show set
+  aside** is on), **Compare with** (an earlier scan of the same grid, or Nothing: draws the change since it on the map).
 - **Zoom** (Scan settings, saved per client, free): Neighbourhood (13), **Town (12, default)**, Wide area (11), Rural (10): how wide an
   area Google Maps answers for at each point. 14 is not offered (Google listed only 1–3 businesses a point). Scans at different
   zooms are not compared.
@@ -1067,8 +1104,30 @@ Business Profile and Maps". The old **Demand** tab (which cities search for whic
   - The map: a coloured dot per point (green 1–3, yellow 4–10, orange 11–20, grey not found). Pointing at a dot names its rank, how
     far and in which direction it is from the shop, and who holds #1 there; tap or click it for the top 10 from there.
   - **Who owns the map**: each business's top-3 share, found-at and average rank. Click one to draw its map.
-  - **How it has moved**: share of top 3 and average total rank over the scans; a point gives its date and number, and a click shows
-    that scan on the map. Imported scans are dashed hollow dots on their own line: another grid, never one line with RankLens's.
+  - **Compare two scans** (added 2026-10-28): pick **A (before)** and **B (after)** of this keyword; it opens on the newest scan against
+    the newest earlier one laid out the same way. Four views (a switch above): **Side by side** (both maps), **Change map** (one map, each
+    point coloured by its move: green ▲ up or "new", red ▼ down or "lost", grey = same, light grey ! left out; pointing at a dot says
+    "#7 → #2" and where it is; under it "46 up · 0 down · 3 the same · 0 new · 0 lost"), **Numbers** (the four numbers for B with "was …"
+    and the change, coloured when it moved) and **Who gained / lost** (each business's share of the top 3 in A and in B, the biggest
+    movers first, you as one row; an imported scan has no businesses per point, so it compares the tool's printed average rank by name).
+    Two scans on a different grid (size, spacing, zoom, device, centre, or a BrightLocal import against a RankLens scan) are NEVER drawn
+    point by point: the page says "Different grid (9×9 against 7×7 points; 2 mi against 1 mi apart): the points are not the same
+    places, so compare the trend only" with a **Show the trend** button. An import is only compared with an import of the same grid.
+    A failed or thin point in either scan is left out of the move. Stacks on a phone (the maps one under the other, the table as cards).
+    Code: `src/lib/grid/compare.ts` (pure), `src/views/local/gridCompare.tsx`.
+  - **How it has moved**: one chart with a switch for **Average rank** (1 at the top), **Share of top 3** and **Found at** over every scan
+    of the keyword; a point gives its date, number and grid, and a click (Enter, or a second tap) opens that scan on the map. RankLens's own
+    scans and imported scans are two lines (imports dashed, hollow dots, another grid; the legend hides one); a caption says when the grid
+    changed along a line, so a jump there is not read as Google.
+  - **Set aside** (added 2026-10-28; RankLens deletes nothing): **Set aside** beside the Scan picker asks for an optional reason and keeps the
+    scan in the store, hidden from the Scan picker, Compare with, Compare two scans, the trend, the reports and snapshots (Market's map grid
+    cell, share of market), onboarding readiness, "the scan before", the keyword list's counts and the MCP reads. **Show set aside (N)** puts
+    them in the picker (marked "set aside"; opening one shows a note with the reason and **Bring back**) and lists them under the page with **Open** and
+    **Bring back**. A re-import of a set-aside imported scan leaves it set aside. A scan still running cannot be set aside. Every set-aside and
+    bring-back is an entry in the Change Log (who, the reason); the scan itself stays in the Log, marked. Free. Server: `POST /api/market/grid/aside`;
+    `GET /api/market/grid/scans?includeSetAside=1`; stored on the scan row (`aside_at`, `aside_reason`, `aside_by`) and in `grid_scan_aside_log`.
+    MCP: `set_grid_scan_aside` (owner action: only when the owner asks); `grid_results` and `grid_competitors` leave set-aside scans out and say
+    how many (`setAsideLeftOut`), `includeSetAside: true` reads them.
   - The dots shrink with the grid (36 px for 3 × 3 to 5 × 5, down to 20 px for 15 × 15) so the map, the dots and the four cards fit at
     1280 and 375 px.
 - **An imported scan** (a BrightLocal Local Search Grid PDF read by the `brightlocal-grid-import` skill): free, never posted to

@@ -185,3 +185,26 @@
     background: transparent;
   }
 }
+
+/* The map grid's own pins (PinMap kind "you" and "business"): their labels sit beside the pin all the time. */
+.leaflet-tooltip.ranklens-pin-you {
+  font-size: 12px;
+  font-weight: 700;
+  padding: 1px 6px;
+  color: #fff;
+  background: #dc2626;
+  border: 2px solid #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+}
+.leaflet-tooltip.ranklens-pin-you::before {
+  display: none;
+}
+.leaflet-tooltip.ranklens-pin-biz {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 0 5px;
+  max-width: 11rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

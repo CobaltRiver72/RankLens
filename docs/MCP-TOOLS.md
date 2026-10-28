@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 310 tools: 291 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 311 tools: 292 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -601,6 +601,18 @@ Bring ONE keyword's map grid scan from another tool (source: brightlocal, from a
 | `averageRank` | number \| null |  | The average map rank the tool printed for this keyword (not found counted as 21); null when it printed a dash. |
 | `competitors` | { name: string, averageRank?: number \| null, reviews?: number \| null, rating?: number \| null, primaryCategory?: string,null, categories?: string[], links?: number \| null, authority?: number \| null }[] |  | The tool's top competitors for this keyword. |
 | `confirm` | boolean |  | Must be true to write. Without it: a dry run that writes nothing. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `set_grid_scan_aside`
+
+Set a map grid scan ASIDE, or bring it back. Claude never deletes a scan (the owner alone can delete one, in the app, by typing DELETE; there is no MCP tool for it): a set-aside scan is kept in the store with its reason, but hidden from the Map grid's default list, every comparison and trend, the reports, the share-of-market snapshots, onboarding readiness and every MCP read (grid_results and grid_competitors say how many were left out, and take includeSetAside: true to read them). Use it for a scan that should not count: a test scan, one made with the wrong grid, a bad run. FREE and reversible (aside: false brings it back). It is the owner's choice: use it ONLY when the owner asks you to, for the scan they name (scanId from grid_results history). A scan that is still running cannot be set aside. Logged in the Change Log as made by Claude. Arguments: project, scanId, aside (true sets it aside, false brings it back), reason (optional, a short plain sentence, kept with the scan).
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `scanId` | string | yes | The scan's id (grid_results lists it). |
+| `aside` | boolean | yes | true: set it aside. false: bring it back. |
+| `reason` | string |  | Why, in a short plain sentence (kept with the scan; ignored when bringing it back). |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `set_grid_schedule`
@@ -2242,6 +2254,7 @@ Read-only. A keyword's map grid scan (the newest finished one, or the nearest on
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `keyword` | string | yes |  |
 | `date` | string |  | yyyy-mm-dd: the scan on or before this day. |
+| `includeSetAside` | boolean |  | Also read scans that were SET ASIDE (kept but hidden: a test scan, a wrong grid, a bad run). Default false: they are left out of every number and the answer says how many. |
 | `source` | `any` \| `ranklens` \| `brightlocal` |  | Which scans to read: any (default), only RankLens's own, or only one import tool's (brightlocal). An imported scan is a different grid: never compare its numbers with a RankLens scan's. |
 
 ### `grid_competitors`
@@ -2253,6 +2266,7 @@ Read-only. For a keyword's newest map grid scan: every competitor's four numbers
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `keyword` | string | yes |  |
 | `limit` | integer |  |  |
+| `includeSetAside` | boolean |  | Also read scans that were SET ASIDE (kept but hidden: a test scan, a wrong grid, a bad run). Default false: they are left out of every number and the answer says how many. |
 | `source` | `any` \| `ranklens` \| `brightlocal` |  | any (default), only RankLens's own scans, or only one import tool's (brightlocal). |
 
 ### `area_businesses`

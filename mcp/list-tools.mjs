@@ -23,7 +23,7 @@ const WRITE = new Set([
   "set_domain_flag", "undo_domain_flag", "set_link_verdict", "upsert_vendor", "choose_competitor",
   "import_competitor_backlinks", "run_site_inventory", "reguess_page_kinds", "set_page_kind", "confirm_page_kinds", "trace_redirects", "queue_citation", "set_citation_status", "unqueue_citation", "queue_link_action", "update_queue_item",
   "create_pr_release", "update_pr_release", "approve_pr_release", "add_syndication_urls",
-  "set_home_point", "set_keyword_check_from", "set_gbp_tracking", "grid_scan", "import_grid_scan", "set_grid_schedule", "set_area_shops", "set_keyword_volumes", "keyword_difficulty",
+  "set_home_point", "set_keyword_check_from", "set_gbp_tracking", "grid_scan", "import_grid_scan", "set_grid_scan_aside", "set_grid_schedule", "set_area_shops", "set_keyword_volumes", "keyword_difficulty",
   "set_local_finder", "save_serp_screenshot", "set_report_screenshots",
   "add_cost", "update_cost", "set_comparison_price", "set_platforms", "set_platform_costs",
   // MCP session A (docs/MCP-PARITY-PLAN.md §1-§5, §10, §11, §13)

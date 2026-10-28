@@ -27,7 +27,11 @@
 // The local map grid (phase L2; each scan SPENDS, a person starts it):
 // GET  /api/market/grid/plan?client=&keywords=a|b[&size=&spacing=&zoom=]   what a scan would be and cost. Spends nothing.
 // POST /api/market/grid/scan?client=&keywords=a|b[&size=&spacing=&zoom=][&confirm=1]   start scans (they run in the background). Without confirm=1 only the cost.
-// GET  /api/market/grid/scans?client=[&keyword=]   the scans, newest first, each with the client's four numbers and the change since the scan before
+// GET  /api/market/grid/scans?client=[&keyword=][&includeSetAside=1]   the scans, newest first, each with the client's four numbers and the change since the scan before; scans SET ASIDE are left out unless asked for (and `setAsideCount` says how many)
+// GET  /api/market/grid/overview?client=      one row per keyword: its newest scan, the four numbers and the change, a thumbnail of the grid, who owns it
+// GET  /api/market/grid/businesses?client=&id=   where the businesses of a scan are (lat/lng) with their share of the top 3 and average rank, for "Show businesses"
+// POST /api/market/grid/delete?client=&id=&confirm=DELETE   DELETE a map grid scan (the owner's own exception, grid scans only, the app only: refused from the MCP). Logged.
+// POST /api/market/grid/aside?client=&id=&aside=1|0[&reason=]   set a scan aside (kept, hidden everywhere, with a reason) or bring it back. Never deletes. Logged in the Change Log.
 // GET  /api/market/grid/scan?client=&id=            one scan: every point's rank, the businesses ranked, who owns the map
 // Every shop in the area (phase L3; the monthly pull SPENDS, only for clients whose "All shops nearby" switch is on):
 // GET  /api/market/area/shops?client=[&newOnly=1]   the shops of the newest pull: distance, map pack keywords, new, watched
@@ -93,10 +97,12 @@ import { reportData } from "./reportData.mjs";
 import { marketSnapshot, specFromQuery } from "./snapshotData.mjs";
 import { reviewStats } from "../src/lib/gbp/tracking.ts";
 import { scanSummary } from "./gridScanner.mjs";
+import { fromMcp } from "./paidConfirm.mjs";
 import { areaView } from "./areaShops.mjs";
 import { areaLabel, worthPerMonth } from "../src/lib/volumes/volumes.ts";
 import { monthlyShotsCost, normalizeReportShots, pickForSet, shotsCost } from "../src/lib/shots/shots.ts";
-import { clientMetrics, deltaOf } from "../src/lib/grid/metrics.ts";
+import { allMetrics, clientMetrics, deltaOf } from "../src/lib/grid/metrics.ts";
+import { ownKeyOf } from "../src/lib/grid/compare.ts";
 import { createRecommend } from "./marketRecommend.mjs";
 import { pickService } from "../src/lib/market/recommend.ts";
 import { gridConfigOut, hasOwnGrid, keywordGridOf } from "../src/lib/grid/schedule.ts";
@@ -434,12 +440,12 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
           const sum = (f) => +parts.reduce((n, x) => n + f(x.pl.cost), 0).toFixed(6);
           return { ...(bad ? bad.pl : parts[0].pl), keywords, cost: { ...parts[0].pl.cost, checks: sum((c) => c.checks), usd: sum((c) => c.usd) }, grids: parts.map((x) => ({ keywords: x.pl.keywords, cfg: x.pl.cfg, cost: x.pl.cost })) };
         };
-        // "The scan before" is the last one of the same keyword over the SAME grid: center, size, spacing and device. Points are matched by
-        // row and column, so a 9×9 against a 7×7, another spacing, a moved pin or the other device compared different places.
+        // "The scan before" is the last one of the same keyword over the SAME grid: center, size, spacing, zoom and device. Points are matched by
+        // row and column, so a 9×9 against a 7×7, another spacing or zoom, a moved pin or the other device compared different places.
         const sameGrid = (a, b) =>
           gridFamily(a.source) === gridFamily(b.source) && // a BrightLocal scan never stands in for a RankLens one, nor the other way round
-          a.size === b.size && a.spacingMiles === b.spacingMiles && a.device === b.device && Math.abs(a.center.lat - b.center.lat) < 1e-5 && Math.abs(a.center.lng - b.center.lng) < 1e-5;
-        const scanBefore = (list, sc) => list.find((x) => x.keyword === sc.keyword && x.startedAt < sc.startedAt && (x.status === "done" || x.status === "partial") && sameGrid(x, sc));
+          a.size === b.size && a.spacingMiles === b.spacingMiles && (a.zoom ?? 0) === (b.zoom ?? 0) && a.device === b.device && Math.abs(a.center.lat - b.center.lat) < 1e-5 && Math.abs(a.center.lng - b.center.lng) < 1e-5;
+        const scanBefore = (list, sc) => list.find((x) => x.keyword === sc.keyword && x.startedAt < sc.startedAt && !x.setAside && (x.status === "done" || x.status === "partial") && sameGrid(x, sc)); // a scan set aside is never "the scan before"
         // The client's four numbers for a scan, and how they moved since the scan of the same keyword before it.
         const withMetrics = (list) =>
           list.map((sc) => {
@@ -497,8 +503,92 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
           return sendJson(res, 200, { ok: true, keywords: store.scanKeywords(client) }), true;
         }
         if (req.method === "GET" && p === "/api/market/grid/scans") {
-          const list = store.scansOf(client, { keyword: q("keyword") });
-          return sendJson(res, 200, { ok: true, config: gridConfigOut(project.mapGrid), scans: withMetrics(list) }), true;
+          const includeSetAside = q("includeSetAside") === "1";
+          const list = store.scansOf(client, { keyword: q("keyword"), includeSetAside });
+          return sendJson(res, 200, { ok: true, config: gridConfigOut(project.mapGrid), scans: withMetrics(list), setAsideCount: store.asideCount(client, q("keyword")), includesSetAside: includeSetAside }), true;
+        }
+        // Every keyword at a glance: its newest finished scan (never one set aside), the four numbers and how they moved since the scan before on the
+        // same grid, a thumbnail of the grid's ranks, and who owns the map. Reads each keyword's newest two scans only.
+        if (req.method === "GET" && p === "/api/market/grid/overview") {
+          const rows = [];
+          for (const k of store.scanKeywords(client)) {
+            const list = store.scansOf(client, { keyword: k.keyword, limit: 40 });
+            const sc = list.find((x) => x.status === "done" || x.status === "partial");
+            if (!sc) continue;
+            const { points, businesses } = store.scanPoints(sc.id);
+            const m = clientMetrics(points);
+            const before = scanBefore(list, sc);
+            const bm = before ? clientMetrics(store.scanPoints(before.id).points) : null;
+            let owner = null;
+            if (sc.imported) {
+              const c = [...(store.importedMeta(sc.id)?.competitors ?? [])].filter((x) => x.averageRank != null).sort((a, b) => a.averageRank - b.averageRank)[0];
+              owner = c ? { name: c.name, avgRank: c.averageRank } : null;
+            } else {
+              const own = ownKeyOf(points);
+              const top = allMetrics(points)[0];
+              owner = top ? { name: top.key === own ? "You" : businesses[top.key]?.title ?? top.key, you: top.key === own, shareTop3: top.shareTop3 } : null;
+            }
+            rows.push({
+              keyword: k.keyword,
+              scanId: sc.id,
+              startedAt: sc.startedAt,
+              imported: !!sc.imported,
+              source: sc.source,
+              size: sc.size,
+              spacingMiles: sc.spacingMiles,
+              zoom: sc.zoom,
+              scans: list.filter((x) => x.status === "done" || x.status === "partial").length,
+              running: k.running,
+              metrics: m,
+              ...(before && bm ? { previousId: before.id, previousAt: before.startedAt, change: deltaOf(bm, m) } : {}),
+              cells: Array.from({ length: sc.size * sc.size }, (_, i) => {
+                const pt = points.find((x) => x.row === Math.floor(i / sc.size) && x.col === i % sc.size);
+                return !pt || pt.suspect ? -1 : pt.rank ?? 0;
+              }),
+              owner,
+            });
+          }
+          return sendJson(res, 200, { ok: true, keywords: rows, setAsideCount: store.asideCount(client) }), true;
+        }
+        // Where the businesses of a RankLens scan are, for the map's "Show businesses": the 40 that did best on the grid, with its pin where one is known, its share of the top 3 and the points where it was #1.
+        if (req.method === "GET" && p === "/api/market/grid/businesses") {
+          const sc = store.scanById(client, q("id") || "");
+          if (!sc) return sendJson(res, 404, { ok: false, code: "no-such-scan" }), true;
+          if (sc.imported) return sendJson(res, 200, { ok: true, businesses: [], note: "An imported scan has no businesses per point." }), true;
+          const { points, businesses } = store.scanPoints(sc.id);
+          const own = ownKeyOf(points);
+          const ms = allMetrics(points).slice(0, 40); // best share of the top 3 first, then best average rank
+          const found = store.businessLocations(client, ms.map((x) => x.key));
+          const list = ms.map((x) => {
+            const b = businesses[x.key] ?? {};
+            const at = b.lat != null && b.lng != null ? { lat: b.lat, lng: b.lng } : found[x.key];
+            return { key: x.key, name: x.key === own ? "You" : b.title ?? x.key, you: x.key === own, ...(at ?? {}), located: !!at, shareTop3: x.shareTop3, avgRank: x.avgRank, avgTotalRank: x.avgTotalRank, foundAt: x.foundAt, firstAt: points.filter((pt) => !pt.suspect && pt.top[0] === x.key).length };
+          });
+          return sendJson(res, 200, { ok: true, home: confirmedHome(project) ? { lat: confirmedHome(project).lat, lng: confirmedHome(project).lng } : null, businesses: list }), true;
+        }
+        // DELETE a scan. The owner's own exception to "RankLens deletes nothing", for map grid scans only and only from the app: typed DELETE.
+        // The MCP never deletes (this refuses a request labelled as Claude's), and no MCP tool exists for it.
+        if (req.method === "POST" && p === "/api/market/grid/delete") {
+          if (fromMcp(req)) return sendJson(res, 403, { ok: false, code: "app-only", message: "Deleting a map grid scan is done by the owner in the app. Claude can set a scan aside instead." }), true;
+          const sc = store.scanById(client, q("id") || "");
+          if (!sc) return sendJson(res, 404, { ok: false, code: "no-such-scan", message: "That isn't a map grid scan of this client: nothing was deleted." }), true;
+          if (sc.status === "running") return sendJson(res, 409, { ok: false, code: "scan-running", message: "A scan that is still running can't be deleted: wait for it to finish." }), true;
+          if (q("confirm") !== "DELETE") return sendJson(res, 400, { ok: false, code: "confirm-required", message: "Type DELETE to delete a scan." }), true;
+          const { points } = store.scanPoints(sc.id);
+          const m = clientMetrics(points);
+          const summary = { startedAt: sc.startedAt, source: sc.source, imported: !!sc.imported, size: sc.size, spacingMiles: sc.spacingMiles, zoom: sc.zoom, status: sc.status, costUsd: sc.costUsd, ...(sc.baseline ? { baseline: true } : {}), ...(sc.setAside ? { setAside: sc.setAside } : {}), points: m.points, avgRank: m.avgRank, avgTotalRank: m.avgTotalRank, shareTop3: m.shareTop3, foundAt: m.foundAt };
+          const r = store.deleteScan(client, sc.id, { summary, by: "you", at: now() });
+          if (r.error) return sendJson(res, 409, { ok: false, code: r.error, message: "The scan could not be deleted." }), true;
+          return sendJson(res, 200, { ok: true, deleted: true, keyword: r.keyword, summary }), true;
+        }
+        // Set a scan aside, or bring it back: a scan is not deleted by this. From Claude's MCP the actor is "claude" (the Change Log says so).
+        if (req.method === "POST" && p === "/api/market/grid/aside") {
+          const id = q("id") || "";
+          const aside = q("aside") !== "0";
+          const r = store.setScanAside(client, id, aside, { reason: q("reason"), by: fromMcp(req) ? "claude" : "you", at: now() });
+          if (r.error === "no-such-scan") return sendJson(res, 404, { ok: false, code: "no-such-scan", message: "That scan isn't in the store." }), true;
+          if (r.error === "running") return sendJson(res, 409, { ok: false, code: "scan-running", message: "A scan that is still running can't be set aside: wait for it to finish." }), true;
+          return sendJson(res, 200, { ok: true, changed: r.changed, aside, scan: r.scan, setAsideCount: store.asideCount(client, r.scan.keyword) }), true;
         }
         if (req.method === "GET" && p === "/api/market/grid/scan") {
           const sc = store.scanById(client, q("id") || "");

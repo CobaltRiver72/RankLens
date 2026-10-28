@@ -3,6 +3,7 @@
 //   grid_results        READ. A scan: the client's four numbers, the change since the scan before, a text map of the ranks, who owns the map.
 //   grid_competitors    READ. Per competitor over the newest scan: their four numbers and where they beat the client.
 //   import_grid_scan    WRITE (free). Bring in a scan made in another tool (BrightLocal): dry run by default, confirm: true writes.
+//   set_grid_scan_aside WRITE (free, reversible). Set a scan aside (kept, hidden from every read and number) or bring it back. Only when asked. (Deleting a scan is the owner's, in the app only: no MCP tool.)
 //   set_grid_schedule   WRITE (spends over time). The grid's size/spacing/zoom and which keywords are scanned on their own, each weekly,
 //                       every 2 weeks or monthly (OFF by default; the old `weekly` list still works).
 // A scan takes a few minutes (DataForSEO's standard queue): start it, then read it back with grid_results.
@@ -24,6 +25,12 @@ const SIZE = z.union(GRID_SIZES.map((n) => z.literal(n)));
 /** A scan's source in words: RankLens's own, or "BrightLocal · 9×9 · 2 mi". */
 const sourceOf = (s) => (isImportedSource(s.source) ? { source: s.source, imported: true, label: importLabel(s) } : { source: "ranklens", imported: false });
 const opts = ({ size, spacing, zoom }) => `${size ? `&size=${size}` : ""}${spacing ? `&spacing=${spacing}` : ""}${zoom ? `&zoom=${zoom}` : ""}`;
+
+const INCLUDE_ASIDE = z.boolean().optional().describe("Also read scans that were SET ASIDE (kept but hidden: a test scan, a wrong grid, a bad run). Default false: they are left out of every number and the answer says how many.");
+/** "2 scans set aside were left out", for the answer when set-aside scans exist and were not asked for. */
+const asideNote = (list, include) => (!include && list.setAsideCount > 0 ? { setAsideLeftOut: list.setAsideCount, setAsideNote: `${list.setAsideCount} scan${list.setAsideCount === 1 ? " was" : "s were"} set aside for this keyword and left out. Pass includeSetAside: true to read ${list.setAsideCount === 1 ? "it" : "them"}.` } : {});
+/** A scan that is set aside says so (and why) wherever it is listed. */
+const asideOf = (s) => (s.setAside ? { setAside: { at: iso(s.setAside.at), reason: s.setAside.reason ?? null, by: s.setAside.by } } : {});
 
 /** The ranks as text, north at the top: "1 2 . 3" ("." not found, "x" no usable answer). */
 const textMap = (points, size) => {
@@ -77,12 +84,13 @@ export function registerGridTools(server) {
         project: PROJECT,
         keyword: z.string(),
         date: z.string().optional().describe("yyyy-mm-dd: the scan on or before this day."),
+        includeSetAside: INCLUDE_ASIDE,
         source: z.enum(["any", "ranklens", ...GRID_IMPORT_SOURCES]).optional().describe("Which scans to read: any (default), only RankLens's own, or only one import tool's (brightlocal). An imported scan is a different grid: never compare its numbers with a RankLens scan's."),
       },
     },
-    guarded(async ({ project, keyword, date, source }) => {
+    guarded(async ({ project, keyword, date, source, includeSetAside }) => {
       const p = await resolveProject(project);
-      const all = await market(`grid/scans?client=${q(p)}&keyword=${encodeURIComponent(rosterKey(keyword))}`);
+      const all = await market(`grid/scans?client=${q(p)}&keyword=${encodeURIComponent(rosterKey(keyword))}${includeSetAside ? "&includeSetAside=1" : ""}`);
       const list = { ...all, scans: all.scans.filter((s) => fromSource(s, source)) };
       const cut = date ? Date.parse(`${date}T23:59:59Z`) : Infinity;
       const running = list.scans.filter((s) => s.status === "running");
@@ -95,7 +103,7 @@ export function registerGridTools(server) {
       };
       const sc = list.scans.find((s) => (s.status === "done" || s.status === "partial") && s.startedAt <= cut);
       if (!sc) {
-        return json({ project: projectRef(p), keyword, found: false, ...(running.length ? { scanning: running.map(progressOf), note: running.map((s) => progressOf(s).text).join(" ") } : { note: "No map grid scan for this keyword yet: grid_scan (about $0.029 for 7×7), after the user confirms the shop's pin." }), history: list.scans.map((s) => ({ id: s.id, status: s.status, startedAt: iso(s.startedAt), settings: scanLabel(s) })) });
+        return json({ project: projectRef(p), keyword, found: false, ...asideNote(all, includeSetAside), ...(running.length ? { scanning: running.map(progressOf), note: running.map((s) => progressOf(s).text).join(" ") } : { note: "No map grid scan for this keyword yet: grid_scan (about $0.029 for 7×7), after the user confirms the shop's pin." }), history: list.scans.map((s) => ({ id: s.id, status: s.status, startedAt: iso(s.startedAt), settings: scanLabel(s) })) });
       }
       const d = await market(`grid/scan?client=${q(p)}&id=${sc.id}`);
       const m = d.metrics;
@@ -104,6 +112,8 @@ export function registerGridTools(server) {
         keyword: sc.keyword,
         scannedAt: iso(sc.startedAt),
         status: sc.status,
+        ...asideOf(sc),
+        ...asideNote(all, includeSetAside),
         ...(running.length ? { newerScanRunning: running.map(progressOf) } : {}),
         ...(sc.error ? { problem: sc.error } : {}),
         ...sourceOf(sc),
@@ -119,7 +129,7 @@ export function registerGridTools(server) {
           ? { widenedPoints: d.points.filter((x) => x.widenedZoom != null).map((x) => ({ row: x.row + 1, col: x.col + 1, zoom: x.widenedZoom, rank: x.rank, counted: !x.suspect })), widenedNote: `Points where Google listed fewer than 5 businesses at zoom ${sc.zoom} were asked again wider (rows and columns from 1, north-west); their ranks are from that zoom.` }
           : {}),
         whoOwnsTheMap: d.leaders.slice(0, 8).map((l) => (sc.imported ? { name: l.name, averageRank: l.avgRank, reviews: l.reviews, rating: l.rating, primaryCategory: l.primaryCategory, categories: l.categories, links: l.links, authority: l.authority } : { name: l.name, domain: l.domain, shareOfTop3Percent: l.shareTop3, averageTotalRank: l.avgTotalRank, foundAtPercent: l.foundAt })),
-        history: list.scans.filter((s) => s.metrics).map((s) => ({ ...sourceOf(s), grid: `${s.size}×${s.size}, ${s.spacingMiles} mi`, ...(s.imported ? {} : { zoom: s.zoom }), settings: scanLabel(s), at: iso(s.startedAt), shareOfTop3Percent: s.metrics.shareTop3, averageTotalRank: s.metrics.avgTotalRank })).reverse(),
+        history: list.scans.filter((s) => s.metrics).map((s) => ({ ...sourceOf(s), ...asideOf(s), grid: `${s.size}×${s.size}, ${s.spacingMiles} mi`, ...(s.imported ? {} : { zoom: s.zoom }), settings: scanLabel(s), at: iso(s.startedAt), shareOfTop3Percent: s.metrics.shareTop3, averageTotalRank: s.metrics.avgTotalRank })).reverse(),
       });
     }),
   );
@@ -134,18 +144,19 @@ export function registerGridTools(server) {
         project: PROJECT,
         keyword: z.string(),
         limit: z.number().int().min(1).max(30).optional(),
+        includeSetAside: INCLUDE_ASIDE,
         source: z.enum(["any", "ranklens", ...GRID_IMPORT_SOURCES]).optional().describe("any (default), only RankLens's own scans, or only one import tool's (brightlocal)."),
       },
     },
-    guarded(async ({ project, keyword, limit, source }) => {
+    guarded(async ({ project, keyword, limit, source, includeSetAside }) => {
       const p = await resolveProject(project);
-      const list = await market(`grid/scans?client=${q(p)}&keyword=${encodeURIComponent(rosterKey(keyword))}`);
+      const list = await market(`grid/scans?client=${q(p)}&keyword=${encodeURIComponent(rosterKey(keyword))}${includeSetAside ? "&includeSetAside=1" : ""}`);
       const sc = list.scans.find((s) => (s.status === "done" || s.status === "partial") && fromSource(s, source));
-      if (!sc) return json({ project: projectRef(p), keyword, found: false, note: "No finished map grid scan for this keyword: grid_scan first." });
+      if (!sc) return json({ project: projectRef(p), keyword, found: false, ...asideNote(list, includeSetAside), note: "No finished map grid scan for this keyword: grid_scan first." });
       const d = await market(`grid/scan?client=${q(p)}&id=${sc.id}`);
       if (sc.imported) {
         // The tool's own competitor table: what it printed per competitor (no per-point ranks, so no "where they beat you").
-        return json({ project: projectRef(p), keyword: sc.keyword, scannedAt: iso(sc.startedAt), ...sourceOf(sc), you: { shareOfTop3Percent: d.metrics.shareTop3, averageTotalRank: d.metrics.avgTotalRank, foundAtPercent: d.metrics.foundAt, printedAverageRank: sc.printedAverageRank ?? null }, competitors: d.leaders.slice(0, limit ?? 10).map((l) => ({ name: l.name, averageRank: l.avgRank, reviews: l.reviews, rating: l.rating, primaryCategory: l.primaryCategory, categories: l.categories, links: l.links, authority: l.authority })), note: `Imported from ${importLabel(sc).split(" · ")[0]}: the competitors are the tool's table for that scan (average rank over its ${sc.size}×${sc.size} grid), not points RankLens read.` });
+        return json({ project: projectRef(p), keyword: sc.keyword, scannedAt: iso(sc.startedAt), ...sourceOf(sc), ...asideOf(sc), ...asideNote(list, includeSetAside), you: { shareOfTop3Percent: d.metrics.shareTop3, averageTotalRank: d.metrics.avgTotalRank, foundAtPercent: d.metrics.foundAt, printedAverageRank: sc.printedAverageRank ?? null }, competitors: d.leaders.slice(0, limit ?? 10).map((l) => ({ name: l.name, averageRank: l.avgRank, reviews: l.reviews, rating: l.rating, primaryCategory: l.primaryCategory, categories: l.categories, links: l.links, authority: l.authority })), note: `Imported from ${importLabel(sc).split(" · ")[0]}: the competitors are the tool's table for that scan (average rank over its ${sc.size}×${sc.size} grid), not points RankLens read.` });
       }
       const mid = (sc.size - 1) / 2;
       const dir = (r, c) => `${r < mid ? "north" : r > mid ? "south" : ""}${c < mid ? "west" : c > mid ? "east" : ""}` || "center";
@@ -155,6 +166,8 @@ export function registerGridTools(server) {
         keyword: sc.keyword,
         scannedAt: iso(sc.startedAt),
         ...sourceOf(sc),
+        ...asideOf(sc),
+        ...asideNote(list, includeSetAside),
         you: { shareOfTop3Percent: d.metrics.shareTop3, averageTotalRank: d.metrics.avgTotalRank, foundAtPercent: d.metrics.foundAt },
         competitors: d.leaders.slice(0, limit ?? 10).map((l) => {
           const better = used.filter((x) => {
@@ -229,6 +242,31 @@ export function registerGridTools(server) {
         scan: r.scan,
         ...(write ? { id: r.id, next: "Imported. It shows on GMB → Map grid for this keyword. Import the next keyword the same way (dry run first)." } : { next: r.warnings?.length ? "Dry run only: nothing written. Check the warnings against the PDF; if the grid is right, run it again with confirm: true." : "Dry run only: nothing written. If the summary is right, run it again with the same arguments and confirm: true." }),
       });
+    }),
+  );
+
+  server.registerTool(
+    "set_grid_scan_aside",
+    {
+      title: "Set a map grid scan aside, or bring it back",
+      description:
+        "Set a map grid scan ASIDE, or bring it back. Claude never deletes a scan (the owner alone can delete one, in the app, by typing DELETE; there is no MCP tool for it): a set-aside scan is kept in the store with its reason, but hidden from the Map grid's default list, every comparison and trend, the reports, the share-of-market snapshots, onboarding readiness and every MCP read (grid_results and grid_competitors say how many were left out, and take includeSetAside: true to read them). Use it for a scan that should not count: a test scan, one made with the wrong grid, a bad run. FREE and reversible (aside: false brings it back). It is the owner's choice: use it ONLY when the owner asks you to, for the scan they name (scanId from grid_results history). A scan that is still running cannot be set aside. Logged in the Change Log as made by Claude. Arguments: project, scanId, aside (true sets it aside, false brings it back), reason (optional, a short plain sentence, kept with the scan).",
+      inputSchema: {
+        project: PROJECT,
+        scanId: z.string().min(1).describe("The scan's id (grid_results lists it)."),
+        aside: z.boolean().describe("true: set it aside. false: bring it back."),
+        reason: z.string().max(300).optional().describe("Why, in a short plain sentence (kept with the scan; ignored when bringing it back)."),
+        dryRun: DRY_RUN,
+      },
+    },
+    guarded(async ({ project, scanId, aside, reason, dryRun }) => {
+      const p = await resolveProject(project);
+      if (dryRun) {
+        const d = await market(`grid/scan?client=${q(p)}&id=${encodeURIComponent(scanId)}`);
+        return json({ project: projectRef(p), dryRun: true, wrote: false, summary: `Would ${aside ? "set aside" : "bring back"} the ${scanLabel(d.scan)} scan of “${d.scan.keyword}” from ${iso(d.scan.startedAt)}. Nothing is deleted either way.` });
+      }
+      const r = await market(`grid/aside?client=${q(p)}&id=${encodeURIComponent(scanId)}&aside=${aside ? 1 : 0}${aside && reason ? `&reason=${encodeURIComponent(reason)}` : ""}`, { method: "POST" });
+      return json({ project: projectRef(p), dryRun: false, wrote: !!r.changed, aside: !!r.aside, scan: { id: r.scan.id, keyword: r.scan.keyword, at: iso(r.scan.startedAt), ...sourceOf(r.scan), ...asideOf(r.scan) }, setAsideForThisKeyword: r.setAsideCount, note: r.changed ? (aside ? "Set aside: kept in the store, hidden from the numbers, comparisons, trends and reports. Bring it back with aside: false." : "Brought back: it counts again.") : `It was already ${aside ? "set aside" : "in use"}: nothing changed.` });
     }),
   );
 
