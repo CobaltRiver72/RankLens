@@ -591,6 +591,12 @@ export function MapGrid() {
                 className="w-[min(20rem,calc(100vw-2rem))]"
               />
             </Field>
+            {/* Always beside the picker (not only once a scan is drawn): the picked keyword's own page is one click away. */}
+            {keyword && (
+              <div className="pb-2 text-xs">
+                <KeywordLink query={keyword}>Keyword page</KeywordLink>
+              </div>
+            )}
             {pickable.length > 0 && (
               <Field label="Scan">
                 <Select value={sel} onChange={(e) => setSel(e.target.value)} className="w-[min(22rem,calc(100vw-2rem))]">
@@ -901,9 +907,6 @@ export function MapGrid() {
             description={`${showKey ? `${nameOf(showKey)}: where they rank, and where they beat you` : "Your rank at each point"} · scanned ${fmtDateTime(detail.scan.startedAt)} · ${scanLabel(detail.scan)}${changes ? ` · change since ${fmtDateTime(cmpDetail!.scan.startedAt)}` : ""}`}
             actions={
               <>
-                <div className="pb-2 text-xs">
-                  <KeywordLink query={keyword}>Keyword page</KeywordLink>
-                </div>
                 {!imported && (
                   <div className="pb-2">
                     <CheckRow checked={showBiz} onChange={setShowBiz} label="Show businesses" />
