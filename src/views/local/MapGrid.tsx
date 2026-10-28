@@ -27,7 +27,7 @@ import { StatGrid } from "@/components/ui/stat-card";
 import { TableFrame } from "@/components/ui/table-frame";
 import { Toolbar } from "@/components/ui/toolbar";
 import { PinMap, type PinMarker } from "@/components/PinMap";
-import { gridKeywords, gridPlan, gridScan, gridScans, gridStart, type GridKeywordState, type GridLeader, type GridPlan, type GridScanDetail, type GridScanRow } from "@/lib/grid/client";
+import { gridAside, gridKeywords, gridPlan, gridScan, gridScans, gridStart, type GridKeywordState, type GridLeader, type GridPlan, type GridScanDetail, type GridScanRow } from "@/lib/grid/client";
 import { keywordOptions } from "@/lib/grid/keywordStatus";
 import { GRID_SIZES, ZOOM_CHOICES, gridSpanMiles, savedGrid, scanCost, spacingLabel, spacingOptions, zoomLabel, type GridConfig } from "@/lib/grid/geometry";
 import { importLabel, scanLabel } from "@/lib/grid/import";
@@ -45,15 +45,13 @@ import { COL_W, MAP_H, TABLE_MEDIA } from "@/lib/ui/sizes";
 import { fmtDate, fmtMoney, fmtDateTime } from "@/lib/ui/format";
 import { gridScanCost } from "@/lib/dataforseo/prices";
 import { Tip } from "@/components/charts/BarTip";
-import { ChartTooltipBox, FloatingTooltip } from "@/components/charts/ChartTooltip";
-import { useChartPointer } from "@/components/charts/useChartPointer";
-import { dateWords, nearestIndex, shareText, toViewX } from "@/lib/charts/chartMath";
+import { shareText } from "@/lib/charts/chartMath";
 import { whereFromShop } from "@/lib/grid/where";
 import { Metric, gridMarkers } from "@/views/local/gridParts";
+import { AsideBanner, AsideList, SetAsideControl } from "@/views/local/gridAside";
+import { ScanCompare, ScanTrend } from "@/views/local/gridCompare";
 import { KeywordLink } from "@/views/keyword/KeywordLink";
 
-/** A scan's name in lists: an imported one carries its tool, size and spacing ("BrightLocal · 9×9 · 2 mi"). */
-const scanTag = (s: Pick<GridScanRow, "source" | "size" | "spacingMiles" | "imported">) => (s.imported ? importLabel(s) : null);
 /** A scan in a list: its date (and time, when the same day has more than one), then its settings. */
 const scanWhen = (s: GridScanRow, all: readonly GridScanRow[]) =>
   all.some((o) => o.id !== s.id && fmtDate(o.startedAt) === fmtDate(s.startedAt)) ? fmtDateTime(s.startedAt) : fmtDate(s.startedAt);
@@ -99,69 +97,6 @@ function importedColumns(): ColumnDef<GridLeader, unknown>[] {
     num("authority", "Authority", "Authority", (l) => l.authority),
   ];
 }
-function Trend({ scans, metric, onPick, picked }: { scans: GridScanRow[]; metric: "shareTop3" | "avgTotalRank"; onPick?: (id: string) => void; picked?: string }) {
-  // Interactive (docs/PROMPT-INTERACTIVE-CHARTS.md): hover, tap or the arrow keys give a scan's date and its number; a click (Enter, or a
-  // second tap) shows that scan on the map.
-  const pts = scans.filter((s) => s.metrics && (s.metrics[metric] != null)).slice().reverse();
-  const vals = pts.map((s) => s.metrics![metric] as number);
-  const xs = vals.map((_, i) => 8 + (i / Math.max(1, vals.length - 1)) * 284);
-  const ptr = useChartPointer<SVGSVGElement>({
-    count: pts.length,
-    pick: (cx, _cy, el) => {
-      const b = el.getBoundingClientRect();
-      return nearestIndex(xs, toViewX(cx, b.left, b.width, 300));
-    },
-    onActivate: onPick ? (i) => onPick(pts[i].id) : undefined,
-  });
-  if (pts.length < 2) return <p className="text-xs text-muted-foreground">The trend shows from the second scan.</p>;
-  const lo = Math.min(...vals);
-  const hi = Math.max(...vals);
-  const span = hi - lo || 1;
-  const xy = vals.map((v, i) => [xs[i], metric === "shareTop3" ? 42 - ((v - lo) / span) * 34 : 8 + ((v - lo) / span) * 34]);
-  // RankLens's own scans are one line; scans imported from another tool (another grid) are their own, dashed and hollow: never one line across both.
-  const lines = [false, true].map((imp) => xy.filter((_, i) => !!pts[i].imported === imp).map(([x, y]) => `${x},${y}`).join(" ")).map((p, i) => ({ imp: i === 1, p }));
-  const name = metric === "shareTop3" ? "Share of the top 3" : "Average total rank";
-  const a = ptr.active;
-  const anchor = (() => {
-    if (a == null || !ptr.ref.current) return null;
-    const b = ptr.ref.current.getBoundingClientRect();
-    return { x: b.left + (xy[a][0] / 300) * b.width, y: b.top + (xy[a][1] / 50) * b.height };
-  })();
-  return (
-    <figure>
-      <svg
-        ref={ptr.ref}
-        tabIndex={0}
-        {...ptr.handlers}
-        viewBox="0 0 300 50"
-        className="h-14 w-full max-w-sm touch-pan-y rounded outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        style={{ cursor: onPick ? "pointer" : undefined }}
-        role="img"
-        aria-label={`${name} over ${pts.length} scans, from ${vals[0]} to ${vals[vals.length - 1]}. Use the arrow keys to read each scan.`}
-      >
-        {a != null && <line x1={xy[a][0]} x2={xy[a][0]} y1={2} y2={48} stroke="currentColor" strokeOpacity="0.35" strokeDasharray="3 3" />}
-        {lines.map((l) => l.p.includes(" ") && <polyline key={String(l.imp)} fill="none" stroke="currentColor" strokeWidth="2" strokeDasharray={l.imp ? "4 3" : undefined} className={l.imp ? "text-muted-foreground" : "text-primary"} points={l.p} />)}
-        {xy.map(([x, y], i) => (
-          <circle key={i} cx={x} cy={y} r={a === i || pts[i].id === picked ? 4.5 : 3} className={pts[i].imported ? "fill-card stroke-muted-foreground" : "fill-primary"} strokeWidth={pts[i].imported ? 1.5 : 0} />
-        ))}
-      </svg>
-      {a != null && (
-        <FloatingTooltip anchor={anchor}>
-          <ChartTooltipBox
-            title={dateWords(pts[a].startedAt)}
-            rows={[{ label: name, value: metric === "shareTop3" ? `${vals[a]}% of points` : String(vals[a]), swatchClass: pts[a].imported ? "bg-muted-foreground" : "bg-primary", strong: true, note: scanTag(pts[a]) ?? (pts[a].baseline ? "the baseline scan" : undefined) }]}
-            footer={onPick ? (pts[a].id === picked ? "This scan is on the map." : "Click, Enter or tap again to show it on the map.") : undefined}
-          />
-        </FloatingTooltip>
-      )}
-      <figcaption className="text-xs text-muted-foreground">
-        {name}, {fmtDate(pts[0].startedAt)} to {fmtDate(pts[pts.length - 1].startedAt)}
-        {pts.some((x) => x.imported) ? ". Dashed, hollow dots are scans imported from another tool: a different grid, so a different line." : ""}
-      </figcaption>
-    </figure>
-  );
-}
-
 /** "Scanning… 34 of 81 points answered", a bar, the time it has run, and what to expect: Google Maps checks usually take 1–5 minutes, sometimes longer. */
 function ScanProgress({ scan }: { scan: GridScanRow }) {
   const [now, setNow] = React.useState(() => Date.now());
@@ -287,6 +222,10 @@ export function MapGrid() {
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState("");
   const [tick, setTick] = React.useState(0);
+  // Scans SET ASIDE (kept, never deleted) are left out of the picker, comparisons, trend and reports; "Show set aside" lists them.
+  const [showAside, setShowAside] = React.useState(false);
+  const [asideBusy, setAsideBusy] = React.useState(false);
+  const trendRef = React.useRef<HTMLDivElement | null>(null);
 
   const home = project ? confirmedHome(project) : null;
   const cfg: GridConfig = savedGrid(project?.mapGrid);
@@ -303,7 +242,7 @@ export function MapGrid() {
     const active = [...(tracked ?? [])].sort((a, b) => (a.tier === "money" ? 0 : 1) - (b.tier === "money" ? 0 : 1) || a.query.localeCompare(b.query));
     const seen = new Set(active.map((k) => rosterKey(k.query)));
     const stored = kwStates
-      .filter((s) => (s.scans > 0 || s.lastImportedAt) && !seen.has(rosterKey(s.keyword)))
+      .filter((s) => (s.scans > 0 || s.lastImportedAt || s.setAside) && !seen.has(rosterKey(s.keyword)))
       .map((s) => ({ query: s.keyword, tier: undefined as string | undefined }))
       .sort((a, b) => a.query.localeCompare(b.query));
     return [...active.map((k) => ({ query: k.query, tier: k.tier as string | undefined })), ...stored];
@@ -344,7 +283,7 @@ export function MapGrid() {
   React.useEffect(() => {
     if (!projectId || !keyword || !home) return;
     let alive = true;
-    gridScans(projectId, rosterKey(keyword)).then(
+    gridScans(projectId, rosterKey(keyword), true).then(
       (r) => {
         if (!alive) return;
         setScans(r.scans);
@@ -364,7 +303,11 @@ export function MapGrid() {
     return () => clearInterval(t);
   }, [running]);
 
-  const finished = React.useMemo(() => (scans ?? []).filter((s) => s.status === "done" || s.status === "partial"), [scans]);
+  // Every finished scan (the set-aside ones too, for "Show set aside"), and the ones that count: comparisons, trend and the default picker use only those.
+  const finishedAll = React.useMemo(() => (scans ?? []).filter((s) => s.status === "done" || s.status === "partial"), [scans]);
+  const finished = React.useMemo(() => finishedAll.filter((s) => !s.setAside), [finishedAll]);
+  const asideScans = React.useMemo(() => finishedAll.filter((s) => s.setAside), [finishedAll]);
+  const pickable = showAside ? finishedAll : finished;
   // When the scan that was running finishes, show it (the newest).
   const wasRunning = React.useRef(false);
   React.useEffect(() => {
@@ -378,13 +321,15 @@ export function MapGrid() {
     return shown ? finished.filter((s) => s.id !== shown.id && s.startedAt < shown.startedAt && sameGrid(s, shown)) : [];
   }, [finished, sel]);
   React.useEffect(() => {
-    setSel((cur) => (cur && finished.some((s) => s.id === cur) ? cur : finished[0]?.id ?? ""));
-  }, [finished]);
+    setSel((cur) => (cur && pickable.some((s) => s.id === cur) ? cur : pickable[0]?.id ?? ""));
+  }, [pickable]);
   React.useEffect(() => {
     setCmp((cur) => (cur && comparable.some((s) => s.id === cur) ? cur : ""));
   }, [comparable]);
   // A running scan is shown as it fills in (each point is saved when its answer arrives); otherwise the chosen finished one.
   const shownId = runningScan?.id ?? sel;
+  // The list's row of the scan on the map: it knows whether the scan is set aside right now (the loaded detail can be a moment old).
+  const shownRow = finishedAll.find((x) => x.id === sel) ?? null;
   const refreshKey = runningScan ? tick : 0;
   const lastShown = React.useRef("");
   React.useEffect(() => {
@@ -457,6 +402,21 @@ export function MapGrid() {
       setError(/pin first/i.test(String(e)) ? "The server hasn't received the confirmed pin yet: try again in a few seconds." : e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
+    }
+  }
+
+  /** Set a scan aside (kept, hidden) or bring it back; the list is read again after. */
+  async function setAside(id: string, aside: boolean, reason?: string) {
+    if (!projectId) return;
+    setAsideBusy(true);
+    setError("");
+    try {
+      await gridAside(projectId, id, aside, reason);
+      setTick((n) => n + 1);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setAsideBusy(false);
     }
   }
 
@@ -534,13 +494,14 @@ export function MapGrid() {
             <div className="pb-2 text-xs">
               <KeywordLink query={keyword}>Keyword page</KeywordLink>
             </div>
-            {finished.length > 0 && (
+            {pickable.length > 0 && (
               <Field label="Scan">
                 <Select value={sel} onChange={(e) => setSel(e.target.value)}>
-                  {finished.map((s) => (
+                  {pickable.map((s) => (
                     <option key={s.id} value={s.id}>
-                      {scanWhen(s, finished)}
-                      {s.baseline ? " (baseline)" : ""} · {scanLabel(s)}
+                      {scanWhen(s, pickable)}
+                      {s.baseline ? " (baseline)" : ""}
+                      {s.setAside ? " · set aside" : ""} · {scanLabel(s)}
                       {s.widening?.filled ? ` · ${s.widening.filled} widened` : ""} · {s.metrics?.shareTop3 ?? "–"}% in the top 3
                     </option>
                   ))}
@@ -560,6 +521,18 @@ export function MapGrid() {
                 </Select>
               </Field>
             )}
+            {shownRow && !shownRow.setAside && shownRow.status !== "running" && (
+              <div className="pb-0.5">
+                <SetAsideControl scan={shownRow} busy={asideBusy} onSetAside={(reason) => void setAside(shownRow.id, true, reason)} />
+              </div>
+            )}
+            {asideScans.length > 0 && (
+              <div className="pb-0.5">
+                <Button variant="ghost" size="sm" aria-pressed={showAside} onClick={() => setShowAside((v) => !v)}>
+                  {showAside ? "Hide" : "Show"} set aside ({asideScans.length})
+                </Button>
+              </div>
+            )}
           </>
         }
         right={
@@ -572,6 +545,8 @@ export function MapGrid() {
           )
         }
       />
+
+      {shownRow?.setAside && <AsideBanner scan={shownRow} busy={asideBusy} onBringBack={() => void setAside(shownRow.id, false)} />}
 
       <Card className="space-y-3 p-4" aria-label="Scan settings">
         <h3 className="text-sm font-semibold">Scan settings</h3>
@@ -768,8 +743,8 @@ export function MapGrid() {
 
       {scans === null ? (
         <TableFrame rows={0} loading>{null}</TableFrame>
-      ) : !finished.length && !runningScan ? (
-        <EmptyState icon={MapPin} title="Not scanned yet" description={`A scan asks Google Maps for “${keyword}” from ${eff.size * eff.size} points around your shop and draws where you rank at each. It costs ${fmtMoney(cost.perKeywordUsd)} and takes a few minutes. Press “Scan now” above.`} />
+      ) : !pickable.length && !runningScan ? (
+        <EmptyState icon={MapPin} title={asideScans.length ? "Every scan is set aside" : "Not scanned yet"} description={asideScans.length ? `${asideScans.length} scan${asideScans.length === 1 ? " is" : "s are"} set aside (kept, never deleted). Press “Show set aside” above to see ${asideScans.length === 1 ? "it" : "them"} and bring ${asideScans.length === 1 ? "it" : "them"} back, or scan again.` : `A scan asks Google Maps for “${keyword}” from ${eff.size * eff.size} points around your shop and draws where you rank at each. It costs ${fmtMoney(cost.perKeywordUsd)} and takes a few minutes. Press “Scan now” above.`} />
       ) : !detail ? (
         <TableFrame rows={0} loading>{null}</TableFrame>
       ) : (
@@ -931,18 +906,21 @@ export function MapGrid() {
           </Section>
           )}
 
-          <Section title="How it has moved">
-            <Card className="space-y-3 p-4">
-              <div className="grid gap-4 sm:grid-cols-2">
-                <Trend scans={finished} metric="shareTop3" onPick={(id) => (setSel(id), setPicked(null))} picked={sel} />
-                <Trend scans={finished} metric="avgTotalRank" onPick={(id) => (setSel(id), setPicked(null))} picked={sel} />
-              </div>
-              <p className="text-xs text-muted-foreground">
-                {imported ? `Source: ${importLabel(detail.scan)}, ${points.length} points read, ${fmtDateTime(detail.scan.startedAt)}` : `Source: Google Maps checks from ${detail.scan.size * detail.scan.size} points, ${fmtDateTime(detail.scan.startedAt)}`}
-                {newest && newest.id !== detail.scan.id ? ` (the newest scan is ${fmtDateTime(newest.startedAt)})` : ""}. {imported ? "Imported: it cost nothing." : `Cost of this scan ${fmtMoney(detail.scan.costUsd)}${detail.scan.widening?.usd ? `, including ${fmtMoney(detail.scan.widening.usd)} asking thin points again wider` : ""}.`}
-              </p>
-            </Card>
-          </Section>
+          <ScanCompare projectId={projectId} scans={finished} onOpenTrend={() => trendRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })} />
+
+          <div ref={trendRef} className="scroll-mt-4">
+            <Section title="How it has moved" description="Every scan of this keyword. Click a dot to open that scan.">
+              <Card className="space-y-3 p-4">
+                <ScanTrend scans={finished} picked={sel} onPick={(id) => (setSel(id), setPicked(null))} />
+                <p className="text-xs text-muted-foreground">
+                  {imported ? `Source: ${importLabel(detail.scan)}, ${points.length} points read, ${fmtDateTime(detail.scan.startedAt)}` : `Source: Google Maps checks from ${detail.scan.size * detail.scan.size} points, ${fmtDateTime(detail.scan.startedAt)}`}
+                  {newest && newest.id !== detail.scan.id ? ` (the newest scan is ${fmtDateTime(newest.startedAt)})` : ""}. {imported ? "Imported: it cost nothing." : `Cost of this scan ${fmtMoney(detail.scan.costUsd)}${detail.scan.widening?.usd ? `, including ${fmtMoney(detail.scan.widening.usd)} asking thin points again wider` : ""}.`}
+                </p>
+              </Card>
+            </Section>
+          </div>
+
+          {showAside && asideScans.length > 0 && <AsideList scans={asideScans} busy={asideBusy} onOpen={(id) => (setSel(id), setPicked(null), window.scrollTo({ top: 0, behavior: "smooth" }))} onBringBack={(id) => void setAside(id, false)} />}
         </>
       )}
     </div>

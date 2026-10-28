@@ -31,6 +31,8 @@ export interface GridScanRow {
   progress?: { answered: number; failed: number; total: number; elapsedMs: number };
   /** Thin points asked again wider: where that stands (grid/metrics.ts wideningText says it in words). */
   widening?: Widening;
+  /** Set aside (kept, never deleted): hidden from the numbers, comparisons, trends and reports until brought back. Only listed with includeSetAside. */
+  setAside?: { at: number; reason: string | null; by: string };
 }
 
 export interface GridLeader extends GridMetrics {
@@ -80,9 +82,14 @@ export interface GridKeywordState {
   scans: number;
   lastImportedAt: number | null;
   running: boolean;
+  /** How many of its scans are set aside. */
+  setAside?: number;
 }
 export const gridKeywords = (projectId: string) => call<{ ok: true; keywords: GridKeywordState[] }>("GET", `keywords?client=${c(projectId)}`);
-export const gridScans = (projectId: string, keyword?: string) => call<{ ok: true; config: GridConfig & { weekly: string[]; scheduled?: GridScheduled[] }; scans: GridScanRow[] }>("GET", `scans?client=${c(projectId)}${keyword ? `&keyword=${c(keyword)}` : ""}`);
+export const gridScans = (projectId: string, keyword?: string, includeSetAside = false) =>
+  call<{ ok: true; config: GridConfig & { weekly: string[]; scheduled?: GridScheduled[] }; scans: GridScanRow[]; setAsideCount?: number }>("GET", `scans?client=${c(projectId)}${keyword ? `&keyword=${c(keyword)}` : ""}${includeSetAside ? "&includeSetAside=1" : ""}`);
+/** Set a scan aside (kept, hidden, with an optional reason) or bring it back. Free; nothing is deleted. */
+export const gridAside = (projectId: string, id: string, aside: boolean, reason?: string) => call<{ ok: true; changed: boolean; scan: GridScanRow }>("POST", `aside?client=${c(projectId)}&id=${c(id)}&aside=${aside ? 1 : 0}${aside && reason?.trim() ? `&reason=${c(reason.trim())}` : ""}`);
 export const gridScan = (projectId: string, id: string) => call<{ ok: true } & GridScanDetail>("GET", `scan?client=${c(projectId)}&id=${c(id)}`);
 /** What a scan would be and cost; nothing is posted or spent. */
 export const gridPlan = (projectId: string, keywords: string[], g: Partial<GridConfig>) => call<{ ok: true } & GridPlan>("GET", `plan?client=${c(projectId)}&keywords=${c(keywords.join("|"))}${cfgQ(g)}`);

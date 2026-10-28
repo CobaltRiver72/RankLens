@@ -8,7 +8,7 @@ When a client is new to tracking, or you are choosing its keywords, main keyword
 - Search Console: call gsc_status first and read the client's firstDay (the first day stored; up to 16 months, more as it keeps growing). Then pass start: <firstDay> (and leave end out) to summary, search_keywords, top_opportunities, top_pages, keywords_for_page, keywords_by_city, local_grid, cannibalisation_report, gsc_history, gsc_devices, gsc_countries and rank_history.
 - Rankings and competitors: competitor_positions with days: 730; serp_changes and the small-gap reads with days: 365; list_serp_checks and rank_history over the whole stored range; recommend_competitors across all services.
 - Long reads: rank_history over a long range with summary: true (by week or month; day by day it can run to 180,000 characters). search_keywords with all: true and offset to page through every keyword (countOnly: true first for the total).
-- Map: grid_results and grid_competitors with their history (every scan, BrightLocal imports included, labelled).
+- Map: grid_results and grid_competitors with their history (every scan, BrightLocal imports included, labelled). A scan the owner SET ASIDE (kept, never deleted) is left out and the answer says how many; includeSetAside: true reads them. set_grid_scan_aside sets one aside or brings it back, only when the owner asks.
 - Say in your answer which range you read ("Search Console 30 Nov 2025 → 16 Oct 2026, 321 days"). A short window is right only for "what changed lately".
 - A client with no Search Console connected, or a few days stored: say so plainly and how much there is; do not stretch a short window into a conclusion.
 

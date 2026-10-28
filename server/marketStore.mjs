@@ -411,6 +411,17 @@ export async function openMarketStore(file) {
         /* already there */
       }
     }
+    // A scan SET ASIDE (never deleted): when, why and by whom. Hidden from every read unless it asks for set-aside scans; brought back by clearing it.
+    for (const col of ["aside_at INTEGER", "aside_reason TEXT", "aside_by TEXT"]) {
+      try {
+        db.exec(`ALTER TABLE grid_scan ADD COLUMN ${col}`);
+      } catch {
+        /* already there */
+      }
+    }
+    // Every set-aside and bring-back, one row each, never changed: the Change Log reads it.
+    db.exec("CREATE TABLE IF NOT EXISTS grid_scan_aside_log (client TEXT NOT NULL, scan_id TEXT NOT NULL, keyword TEXT NOT NULL, at INTEGER NOT NULL, aside INTEGER NOT NULL, reason TEXT, by TEXT NOT NULL)");
+    db.exec("CREATE INDEX IF NOT EXISTS grid_scan_aside_log_client ON grid_scan_aside_log (client, at)");
     // A scan's thin points being asked again wider: where that stands (JSON, see grid/metrics.ts Widening).
     try {
       db.exec("ALTER TABLE grid_scan ADD COLUMN widening TEXT");
@@ -1095,7 +1106,8 @@ function createMarketStore(db, file) {
    */
   function importGridScan({ client, g, center, points, importedAt = Date.now() }) {
     const id = `gi_${g.source}_${crypto.createHash("sha1").update([client, kwKey(g.keyword), g.scannedOn, g.source].join("|")).digest("hex").slice(0, 16)}`;
-    const replaced = !!prep("SELECT 1 FROM grid_scan WHERE id = ?").get(id);
+    const before = prep("SELECT aside_at, aside_reason, aside_by FROM grid_scan WHERE id = ?").get(id);
+    const replaced = !!before;
     const meta = JSON.stringify({ importedAt, scannedOn: g.scannedOn, centerFrom: g.center ? "tool" : "pin", missingPoints: g.missing, competitors: g.competitors });
     db.exec("BEGIN");
     try {
@@ -1105,6 +1117,8 @@ function createMarketStore(db, file) {
       ).run(id, String(client), kwKey(g.keyword), center.lat, center.lng, g.size, g.spacingMiles, g.scannedAt, g.scannedAt, g.source, g.averageRank ?? null, meta);
       const ins = prep("INSERT INTO grid_point (scan_id, row, col, lat, lng, rank, top, suspect) VALUES (?, ?, ?, ?, ?, ?, '[]', NULL)");
       for (const p of points) ins.run(id, p.row, p.col, p.lat, p.lng, p.rank ?? null);
+      // A re-import of a scan that was set aside leaves it set aside: only a person brings it back.
+      if (before?.aside_at != null) prep("UPDATE grid_scan SET aside_at = ?, aside_reason = ?, aside_by = ? WHERE id = ?").run(before.aside_at, before.aside_reason, before.aside_by, id);
       db.exec("COMMIT");
     } catch (e) {
       db.exec("ROLLBACK");
@@ -1122,13 +1136,42 @@ function createMarketStore(db, file) {
     }
   }
 
-  const scanOut = (r) => ({ id: r.id, client: r.client, keyword: r.keyword, center: { lat: r.center_lat, lng: r.center_lng }, size: r.size, spacingMiles: r.spacing, zoom: r.zoom, device: r.device, startedAt: r.started_at, finishedAt: r.finished_at, costUsd: r.cost, status: r.status, source: r.source, ...(isImportedSource(r.source) ? { imported: true, ...(r.printed_avg != null ? { printedAverageRank: r.printed_avg } : {}) } : {}), ...(r.baseline ? { baseline: true } : {}), ...(r.error ? { error: r.error } : {}), ...(r.widening ? { widening: JSON.parse(r.widening) } : {}) });
+  const scanOut = (r) => ({ id: r.id, client: r.client, keyword: r.keyword, center: { lat: r.center_lat, lng: r.center_lng }, size: r.size, spacingMiles: r.spacing, zoom: r.zoom, device: r.device, startedAt: r.started_at, finishedAt: r.finished_at, costUsd: r.cost, status: r.status, source: r.source, ...(isImportedSource(r.source) ? { imported: true, ...(r.printed_avg != null ? { printedAverageRank: r.printed_avg } : {}) } : {}), ...(r.baseline ? { baseline: true } : {}), ...(r.error ? { error: r.error } : {}), ...(r.widening ? { widening: JSON.parse(r.widening) } : {}), ...(r.aside_at != null ? { setAside: { at: r.aside_at, reason: r.aside_reason ?? null, by: r.aside_by ?? "you" } } : {}) });
 
-  /** A client's scans, newest first, optionally for one keyword. */
+  /**
+   * A client's scans, newest first, optionally for one keyword. A scan SET ASIDE is left out unless `includeSetAside` is true: every
+   * comparison, trend, report, snapshot and MCP read goes through here, so setting one aside hides it from all of them at once.
+   */
   const withProgress = (o) => (o.status === "running" ? { ...o, progress: scanProgress(o) } : o);
-  function scansOf(client, { keyword = null, limit = 60 } = {}) {
-    return prep("SELECT * FROM grid_scan WHERE client = ? AND (? IS NULL OR keyword = ?) ORDER BY started_at DESC LIMIT ?").all(String(client), keyword ? kwKey(keyword) : null, keyword ? kwKey(keyword) : null, limit).map((r) => withProgress(scanOut(r)));
+  function scansOf(client, { keyword = null, limit = 60, includeSetAside = false } = {}) {
+    return prep(`SELECT * FROM grid_scan WHERE client = ? AND (? IS NULL OR keyword = ?)${includeSetAside ? "" : " AND aside_at IS NULL"} ORDER BY started_at DESC LIMIT ?`).all(String(client), keyword ? kwKey(keyword) : null, keyword ? kwKey(keyword) : null, limit).map((r) => withProgress(scanOut(r)));
   }
+  /** How many scans of a client (of one keyword) are set aside, for "N left out". */
+  const asideCount = (client, keyword = null) => Number(prep("SELECT COUNT(*) AS n FROM grid_scan WHERE client = ? AND aside_at IS NOT NULL AND (? IS NULL OR keyword = ?)").get(String(client), keyword ? kwKey(keyword) : null, keyword ? kwKey(keyword) : null).n);
+  /**
+   * Set a scan aside (aside true: kept, hidden, with a reason) or bring it back (false). Nothing is deleted: the scan, its points and its
+   * businesses stay as they were. A running scan cannot be set aside. Every change is written to the log. Returns the scan, or { error }.
+   */
+  function setScanAside(client, id, aside, { reason = null, by = "you", at = Date.now() } = {}) {
+    const r = prep("SELECT * FROM grid_scan WHERE client = ? AND id = ?").get(String(client), String(id));
+    if (!r) return { error: "no-such-scan" };
+    if (aside && r.status === "running") return { error: "running" };
+    const why = aside && reason ? String(reason).trim().slice(0, 300) || null : null;
+    if (!!aside === (r.aside_at != null)) return { scan: withProgress(scanOut(r)), changed: false };
+    db.exec("BEGIN");
+    try {
+      if (aside) prep("UPDATE grid_scan SET aside_at = ?, aside_reason = ?, aside_by = ? WHERE id = ?").run(Math.floor(at), why, String(by), r.id);
+      else prep("UPDATE grid_scan SET aside_at = NULL, aside_reason = NULL, aside_by = NULL WHERE id = ?").run(r.id);
+      prep("INSERT INTO grid_scan_aside_log (client, scan_id, keyword, at, aside, reason, by) VALUES (?, ?, ?, ?, ?, ?, ?)").run(String(client), r.id, r.keyword, Math.floor(at), aside ? 1 : 0, why, String(by));
+      db.exec("COMMIT");
+    } catch (e) {
+      db.exec("ROLLBACK");
+      throw e;
+    }
+    return { scan: scanById(client, r.id), changed: true };
+  }
+  /** The set-aside / bring-back log of a client, oldest first. */
+  const asideLog = (client) => prep("SELECT scan_id, keyword, at, aside, reason, by FROM grid_scan_aside_log WHERE client = ? ORDER BY at, rowid").all(String(client)).map((r) => ({ scanId: r.scan_id, keyword: r.keyword, at: r.at, aside: !!r.aside, reason: r.reason ?? null, by: r.by }));
   function scanById(client, id) {
     const r = prep("SELECT * FROM grid_scan WHERE client = ? AND id = ?").get(String(client), String(id));
     return r ? withProgress(scanOut(r)) : null;
@@ -1151,16 +1194,18 @@ function createMarketStore(db, file) {
    * many there are, and the newest imported one (BrightLocal…). Cheap: no points read.
    */
   function scanKeywords(client) {
+    // A scan set aside counts for nothing here (it is left out of every number); only `setAside` says how many are.
     return prep(
       `SELECT keyword,
-         MAX(CASE WHEN source IN ${OWN_SQL} AND status IN ('done', 'partial') THEN started_at END) AS own_at,
-         SUM(CASE WHEN source IN ${OWN_SQL} AND status IN ('done', 'partial') THEN 1 ELSE 0 END) AS own_n,
-         MAX(CASE WHEN source NOT IN ${OWN_SQL} THEN started_at END) AS imported_at,
-         MAX(CASE WHEN status = 'running' THEN 1 ELSE 0 END) AS running
+         MAX(CASE WHEN source IN ${OWN_SQL} AND status IN ('done', 'partial') AND aside_at IS NULL THEN started_at END) AS own_at,
+         SUM(CASE WHEN source IN ${OWN_SQL} AND status IN ('done', 'partial') AND aside_at IS NULL THEN 1 ELSE 0 END) AS own_n,
+         MAX(CASE WHEN source NOT IN ${OWN_SQL} AND aside_at IS NULL THEN started_at END) AS imported_at,
+         MAX(CASE WHEN status = 'running' THEN 1 ELSE 0 END) AS running,
+         SUM(CASE WHEN aside_at IS NOT NULL THEN 1 ELSE 0 END) AS aside_n
        FROM grid_scan WHERE client = ? GROUP BY keyword`,
     )
       .all(String(client))
-      .map((r) => ({ keyword: r.keyword, lastScanAt: r.own_at ?? null, scans: Number(r.own_n) || 0, lastImportedAt: r.imported_at ?? null, running: !!r.running }));
+      .map((r) => ({ keyword: r.keyword, lastScanAt: r.own_at ?? null, scans: Number(r.own_n) || 0, lastImportedAt: r.imported_at ?? null, running: !!r.running, ...(r.aside_n ? { setAside: Number(r.aside_n) } : {}) }));
   }
   /** When each keyword was last scanned (a finished scan counts), for the weekly switch: { keyword → ms }. */
   function lastScans(client) {
@@ -1565,5 +1610,5 @@ function createMarketStore(db, file) {
     return r?.at ?? null;
   }
 
-  return { file, db, addCheck, has, latest, newestCheck, history, positions, lastChecked, failedChecks, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, createScan, importGridScan, importedMeta, addGridPoints, addScanCost, setWidening, scanKeywords, addGridTasks, gridTasksOf, finishGridTask, runningScans, scanProgress, addListTask, pendingListTasks, finishListTask, taskKnown, finishScan, markGridBaselines, scansOf, scanById, scanPoints, lastScans, failStaleScans, recentScans, addVolumeTask, pendingVolumeTasks, volumeTasks, finishVolumeTask, putVolumes, volumesOf, checkRow, addShot, shotOf, shotsOf, shotKeywords, lastShotSetAt, putArea, areaShops, areaPulls, firstAreaPull, suspectsBefore, markSuspect, noteCheck, removeStrayChecks, goodChecksSince, organicChecksAfter, lastCheckCursor, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, mergedFor, competitorSummaries, competitorImports, competitorDomains, competitorLinks, addInternal, internalOf, close: () => db.close() };
+  return { file, db, addCheck, has, latest, newestCheck, history, positions, lastChecked, failedChecks, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, createScan, importGridScan, importedMeta, addGridPoints, addScanCost, setWidening, scanKeywords, addGridTasks, gridTasksOf, finishGridTask, runningScans, scanProgress, addListTask, pendingListTasks, finishListTask, taskKnown, finishScan, markGridBaselines, scansOf, asideCount, setScanAside, asideLog, scanById, scanPoints, lastScans, failStaleScans, recentScans, addVolumeTask, pendingVolumeTasks, volumeTasks, finishVolumeTask, putVolumes, volumesOf, checkRow, addShot, shotOf, shotsOf, shotKeywords, lastShotSetAt, putArea, areaShops, areaPulls, firstAreaPull, suspectsBefore, markSuspect, noteCheck, removeStrayChecks, goodChecksSince, organicChecksAfter, lastCheckCursor, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, mergedFor, competitorSummaries, competitorImports, competitorDomains, competitorLinks, addInternal, internalOf, close: () => db.close() };
 }

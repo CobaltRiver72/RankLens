@@ -27,7 +27,8 @@
 // The local map grid (phase L2; each scan SPENDS, a person starts it):
 // GET  /api/market/grid/plan?client=&keywords=a|b[&size=&spacing=&zoom=]   what a scan would be and cost. Spends nothing.
 // POST /api/market/grid/scan?client=&keywords=a|b[&size=&spacing=&zoom=][&confirm=1]   start scans (they run in the background). Without confirm=1 only the cost.
-// GET  /api/market/grid/scans?client=[&keyword=]   the scans, newest first, each with the client's four numbers and the change since the scan before
+// GET  /api/market/grid/scans?client=[&keyword=][&includeSetAside=1]   the scans, newest first, each with the client's four numbers and the change since the scan before; scans SET ASIDE are left out unless asked for (and `setAsideCount` says how many)
+// POST /api/market/grid/aside?client=&id=&aside=1|0[&reason=]   set a scan aside (kept, hidden everywhere, with a reason) or bring it back. Never deletes. Logged in the Change Log.
 // GET  /api/market/grid/scan?client=&id=            one scan: every point's rank, the businesses ranked, who owns the map
 // Every shop in the area (phase L3; the monthly pull SPENDS, only for clients whose "All shops nearby" switch is on):
 // GET  /api/market/area/shops?client=[&newOnly=1]   the shops of the newest pull: distance, map pack keywords, new, watched
@@ -93,6 +94,7 @@ import { reportData } from "./reportData.mjs";
 import { marketSnapshot, specFromQuery } from "./snapshotData.mjs";
 import { reviewStats } from "../src/lib/gbp/tracking.ts";
 import { scanSummary } from "./gridScanner.mjs";
+import { fromMcp } from "./paidConfirm.mjs";
 import { areaView } from "./areaShops.mjs";
 import { areaLabel, worthPerMonth } from "../src/lib/volumes/volumes.ts";
 import { monthlyShotsCost, normalizeReportShots, pickForSet, shotsCost } from "../src/lib/shots/shots.ts";
@@ -434,12 +436,12 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
           const sum = (f) => +parts.reduce((n, x) => n + f(x.pl.cost), 0).toFixed(6);
           return { ...(bad ? bad.pl : parts[0].pl), keywords, cost: { ...parts[0].pl.cost, checks: sum((c) => c.checks), usd: sum((c) => c.usd) }, grids: parts.map((x) => ({ keywords: x.pl.keywords, cfg: x.pl.cfg, cost: x.pl.cost })) };
         };
-        // "The scan before" is the last one of the same keyword over the SAME grid: center, size, spacing and device. Points are matched by
-        // row and column, so a 9×9 against a 7×7, another spacing, a moved pin or the other device compared different places.
+        // "The scan before" is the last one of the same keyword over the SAME grid: center, size, spacing, zoom and device. Points are matched by
+        // row and column, so a 9×9 against a 7×7, another spacing or zoom, a moved pin or the other device compared different places.
         const sameGrid = (a, b) =>
           gridFamily(a.source) === gridFamily(b.source) && // a BrightLocal scan never stands in for a RankLens one, nor the other way round
-          a.size === b.size && a.spacingMiles === b.spacingMiles && a.device === b.device && Math.abs(a.center.lat - b.center.lat) < 1e-5 && Math.abs(a.center.lng - b.center.lng) < 1e-5;
-        const scanBefore = (list, sc) => list.find((x) => x.keyword === sc.keyword && x.startedAt < sc.startedAt && (x.status === "done" || x.status === "partial") && sameGrid(x, sc));
+          a.size === b.size && a.spacingMiles === b.spacingMiles && (a.zoom ?? 0) === (b.zoom ?? 0) && a.device === b.device && Math.abs(a.center.lat - b.center.lat) < 1e-5 && Math.abs(a.center.lng - b.center.lng) < 1e-5;
+        const scanBefore = (list, sc) => list.find((x) => x.keyword === sc.keyword && x.startedAt < sc.startedAt && !x.setAside && (x.status === "done" || x.status === "partial") && sameGrid(x, sc)); // a scan set aside is never "the scan before"
         // The client's four numbers for a scan, and how they moved since the scan of the same keyword before it.
         const withMetrics = (list) =>
           list.map((sc) => {
@@ -497,8 +499,18 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
           return sendJson(res, 200, { ok: true, keywords: store.scanKeywords(client) }), true;
         }
         if (req.method === "GET" && p === "/api/market/grid/scans") {
-          const list = store.scansOf(client, { keyword: q("keyword") });
-          return sendJson(res, 200, { ok: true, config: gridConfigOut(project.mapGrid), scans: withMetrics(list) }), true;
+          const includeSetAside = q("includeSetAside") === "1";
+          const list = store.scansOf(client, { keyword: q("keyword"), includeSetAside });
+          return sendJson(res, 200, { ok: true, config: gridConfigOut(project.mapGrid), scans: withMetrics(list), setAsideCount: store.asideCount(client, q("keyword")), includesSetAside: includeSetAside }), true;
+        }
+        // Set a scan aside, or bring it back: a scan is never deleted. From Claude's MCP the actor is "claude" (the Change Log says so).
+        if (req.method === "POST" && p === "/api/market/grid/aside") {
+          const id = q("id") || "";
+          const aside = q("aside") !== "0";
+          const r = store.setScanAside(client, id, aside, { reason: q("reason"), by: fromMcp(req) ? "claude" : "you", at: now() });
+          if (r.error === "no-such-scan") return sendJson(res, 404, { ok: false, code: "no-such-scan", message: "That scan isn't in the store." }), true;
+          if (r.error === "running") return sendJson(res, 409, { ok: false, code: "scan-running", message: "A scan that is still running can't be set aside: wait for it to finish." }), true;
+          return sendJson(res, 200, { ok: true, changed: r.changed, aside, scan: r.scan, setAsideCount: store.asideCount(client, r.scan.keyword) }), true;
         }
         if (req.method === "GET" && p === "/api/market/grid/scan") {
           const sc = store.scanById(client, q("id") || "");

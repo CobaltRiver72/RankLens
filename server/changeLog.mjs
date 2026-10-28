@@ -64,9 +64,16 @@ export function createChangeLog(deps) {
     }
     let scans = [];
     try {
-      scans = store ? store.scansOf(clientId, { limit: 400 }).filter((s) => s.status !== "running") : [];
+      // Set-aside scans stay in the Log (it is the record of what was bought and done), marked as set aside.
+      scans = store ? store.scansOf(clientId, { limit: 400, includeSetAside: true }).filter((s) => s.status !== "running") : [];
     } catch {
       scans = [];
+    }
+    let scanAsides = [];
+    try {
+      scanAsides = store ? store.asideLog(clientId) : [];
+    } catch {
+      scanAsides = [];
     }
     let imports = [];
     try {
@@ -122,6 +129,7 @@ export function createChangeLog(deps) {
       spend,
       checks,
       scans,
+      scanAsides,
       imports,
       gbpEvents,
       pageChanges,
