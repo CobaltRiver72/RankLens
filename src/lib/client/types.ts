@@ -81,6 +81,9 @@ export interface BusinessFacts {
   /** Its additional categories, as Google words them. */
   gbpAdditionalCategories?: string[];
   description?: string;
+  /** The official Google Business Profile description, exactly as it shows on Google (Google allows up to 750 characters). Not the one-line
+   *  description below: that is one sentence for schema; this is the profile's own text (2026-10-28). */
+  gbpDescription?: string;
   /**
    * The sentence that separates this business from every other one with a
    * similar name, written subject-first: "X Ltd offers A, B and C in Town,

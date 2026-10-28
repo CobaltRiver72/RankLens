@@ -923,8 +923,23 @@ function BusinessForm({ b, onPatch, matchedDomain, listing, categoryLine }: { b:
           />
         </div>
         <Field
+          label="Business Profile description"
+          help={`The official description on the Google Business Profile, exactly as Google shows it (up to 750 characters)${b.gbpDescription ? ` · ${b.gbpDescription.length} of 750` : ""}.`}
+        >
+          <Textarea
+            defaultValue={b.gbpDescription ?? ""}
+            onBlur={(e) => onPatch({ gbpDescription: e.target.value.trim() || undefined })}
+            rows={4}
+            maxLength={750}
+          />
+        </Field>
+        <Field
           label="One-line description"
-          help="One sentence that tells this business apart from any other with a similar name. Start with the business: “X Ltd offers A, B and C in Town, State, owned by N.”"
+          help={
+            (b.disambiguatingDescription ?? "").length > 300
+              ? "This looks like a full description, not one line: the Business Profile's text belongs in the box above. Here, one sentence that tells this business apart: “X Ltd offers A, B and C in Town, State, owned by N.”"
+              : "One sentence (for schema) that tells this business apart from any other with a similar name. Start with the business: “X Ltd offers A, B and C in Town, State, owned by N.” Not the Business Profile description: that has its own box above."
+          }
         >
           <Textarea
             defaultValue={b.disambiguatingDescription ?? ""}

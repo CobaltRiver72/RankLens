@@ -71,7 +71,7 @@ const KINDS: readonly BusinessKind[] = ["auto-detailing", "window-tint", "ppf", 
  *  compile error rather than a silently refused column. */
 const BUSINESS_SHAPE: Record<keyof BusinessFacts, Shape> = {
   legalName: "text", gmbName: "text", alternateNames: "texts", businessKind: { oneOf: KINDS }, gbpPrimaryCategory: "text", gbpAdditionalCategories: "texts",
-  description: "text", disambiguatingDescription: "text", website: "text",
+  description: "text", gbpDescription: "text", disambiguatingDescription: "text", website: "text",
   streetAddress: "text", addressLine2: "text", addressLocality: "text", addressRegion: "text",
   postalCode: "text", addressCountry: "text",
   latitude: { limit: 90 }, longitude: { limit: 180 }, hasMap: "text",

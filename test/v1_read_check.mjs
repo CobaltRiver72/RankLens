@@ -124,7 +124,7 @@ try {
   // --- record (contract §19.1): the client's own facts for LinkMap ---------------------------------------------------
   const rec = await get(`/api/v1/clients/${P.id}/record`);
   assert.equal(rec.status, 200, JSON.stringify(rec.body));
-  assert.deepEqual(rec.body.business, { streetAddress: "1 Main St", addressLocality: "Naples", addressRegion: "FL", postalCode: "34102", addressCountry: null, website: "https://client.invalid", gbpName: null, gbpPrimaryCategory: "Car detailing service", gbpAdditionalCategories: ["Window tinting service"] });
+  assert.deepEqual(rec.body.business, { streetAddress: "1 Main St", addressLocality: "Naples", addressRegion: "FL", postalCode: "34102", addressCountry: null, website: "https://client.invalid", gbpName: null, gbpPrimaryCategory: "Car detailing service", gbpDescription: null, gbpAdditionalCategories: ["Window tinting service"] });
   assert.deepEqual(rec.body.cities, ["Naples", "Bonita Springs"]);
   assert.deepEqual(rec.body.localPlaces, [{ name: "Naples", region: "FL", source: "list" }]);
   assert.deepEqual(rec.body.competitorDomains, ["rival.invalid", "other.invalid"]);

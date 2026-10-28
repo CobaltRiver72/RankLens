@@ -59,6 +59,7 @@ export const BUSINESS = z
       .describe("Replaces the whole hours list. A day may repeat for a split shift."),
     logoUrl: S(500),
     imageUrls: STRS(500, 30).nullable().optional(),
+    gbpDescription: S(750).describe("The OFFICIAL Google Business Profile description, exactly as Google shows it (up to 750 characters). Never put it in disambiguatingDescription."),
     gbpPrimaryCategory: S(150).describe('The Google Business Profile\'s primary category, exactly as Google words it, e.g. "Car detailing service".'),
     gbpAdditionalCategories: STRS(150, 20).nullable().optional().describe("The profile's additional categories. Replaces the list."),
   })

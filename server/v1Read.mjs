@@ -546,6 +546,7 @@ export function createV1Read({ vault, store, sendJson, now = Date.now, gsc = () 
         website: str(b.website),
         gbpName: str(b.gmbName),
         gbpPrimaryCategory: str(b.gbpPrimaryCategory),
+        gbpDescription: str(b.gbpDescription),
         gbpAdditionalCategories: (b.gbpAdditionalCategories ?? []).map(str).filter(Boolean),
       },
       cities: (p.cities ?? []).map(str).filter(Boolean),
