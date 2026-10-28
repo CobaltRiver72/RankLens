@@ -4,6 +4,7 @@
 
 import * as React from "react";
 import type * as Leaflet from "leaflet";
+import { fitPadding, shouldFit } from "@/lib/ui/mapFit";
 
 export interface PinMarker {
   id: string;
@@ -11,8 +12,13 @@ export interface PinMarker {
   lng: number;
   /** Text shown on hover and read by screen readers. */
   label?: string;
-  /** "shop" is the big red pin; "other" a small grey dot (a candidate listing); "dot" a numbered round dot (the map grid). */
-  kind?: "shop" | "other" | "dot";
+  /** "shop" is the big red pin; "other" a small grey dot (a candidate listing); "dot" a numbered round dot (the map grid); "you" the client's own shop (a
+   *  map-pin icon with the label "You" always showing); "business" a competitor's location (a dark square, bigger and amber when `highlight`). */
+  kind?: "shop" | "other" | "dot" | "you" | "business";
+  /** A label drawn beside the pin all the time (not only on hover): "You", "Rival Detailing · #2". */
+  caption?: string;
+  /** A pin picked out (the business being looked at): drawn bigger, on top. */
+  highlight?: boolean;
   draggable?: boolean;
   /** For kind "dot": the text inside (a rank), its colour, its size in pixels, and whether it is ringed (the shop's own point). */
   text?: string;
@@ -53,6 +59,7 @@ export function PinMap({
   // Make the map once.
   React.useEffect(() => {
     let dead = false;
+    let ro: ResizeObserver | null = null;
     (async () => {
       try {
         const [L] = await Promise.all([import("leaflet"), import("leaflet/dist/leaflet.css")]);
@@ -65,13 +72,28 @@ export function PinMap({
           referrerPolicy: "strict-origin-when-cross-origin",
         }).addTo(map);
         state.current = { L, map, layer: L.layerGroup().addTo(map) };
-        draw();
+        placeRef.current();
+        // The page settles after the map opens (a table above it, a scrollbar, the sidebar): when the box changes size, keep the map true to it and, while it is
+        // still the view the map opened on (a couple of seconds), fit the pins again so the whole grid stays centred.
+        if (typeof ResizeObserver !== "undefined" && host.current) {
+          ro = new ResizeObserver(() => {
+            const st = state.current;
+            if (!st) return;
+            st.map.invalidateSize({ animate: false });
+            if (Date.now() - fittedAt.current < 2500) {
+              fitted.current = { key: fitted.current.key, n: 0 };
+              placeRef.current();
+            }
+          });
+          ro.observe(host.current);
+        }
       } catch {
         if (!dead) setFailed(true);
       }
     })();
     return () => {
       dead = true;
+      ro?.disconnect();
       state.current?.map.remove();
       state.current = null;
     };
@@ -99,6 +121,19 @@ export function PinMap({
         dm.on("click", () => cb.current.onPick?.(m.id));
         continue;
       }
+      if (m.kind === "you" || m.kind === "business") {
+        const you = m.kind === "you";
+        const w = you ? 30 : m.highlight ? 22 : 14;
+        const html = you
+          ? `<svg width="30" height="38" viewBox="0 0 30 38" xmlns="http://www.w3.org/2000/svg" style="filter:drop-shadow(0 1px 3px rgba(0,0,0,.55))"><path d="M15 1C7.8 1 2 6.8 2 14c0 9.5 13 23 13 23s13-13.5 13-23C28 6.8 22.2 1 15 1z" fill="#dc2626" stroke="#fff" stroke-width="2.5"/><path d="M15 8l1.9 3.9 4.3.6-3.1 3 .7 4.3-3.8-2-3.8 2 .7-4.3-3.1-3 4.3-.6z" fill="#fff"/></svg>`
+          : `<span style="display:block;width:${w}px;height:${w}px;border-radius:3px;transform:rotate(45deg);background:${m.highlight ? "#f59e0b" : "#1e293b"};border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.55)"></span>`;
+        const icon = s.L.divIcon({ className: "", html, iconSize: you ? [30, 38] : [w, w], iconAnchor: you ? [15, 38] : [w / 2, w / 2] });
+        const mk = s.L.marker([m.lat, m.lng], { icon, title: m.label, keyboard: true, zIndexOffset: you ? 1200 : m.highlight ? 1000 : 600 }).addTo(s.layer);
+        if (m.caption) mk.bindTooltip(tipOf(m.caption), { permanent: true, direction: you ? "right" : "top", offset: you ? [8, -18] : [0, -w / 2], className: you ? "ranklens-pin-you" : "ranklens-pin-biz" });
+        else if (m.label) mk.bindTooltip(tipOf(m.label));
+        mk.on("click", () => cb.current.onPick?.(m.id));
+        continue;
+      }
       const shop = m.kind !== "other";
       const icon = s.L.divIcon({
         className: "",
@@ -116,13 +151,27 @@ export function PinMap({
     }
   }
 
-  // Redraw when the pins change; keep the map on them.
-  React.useEffect(() => {
-    draw();
+  // Draw the pins and, when the map is told to (`fitKey`), zoom out to the WHOLE set of them: when the map first opens (it is built a moment after
+  // the pins arrive, so this also runs once it exists), when `fitKey` changes (another scan, another keyword), and when the pins first appear.
+  // A pin change inside one scan (picking a competitor to look at) redraws and leaves the view where the person put it.
+  const fitted = React.useRef<{ key: string | undefined; n: number }>({ key: undefined, n: 0 });
+  const fittedAt = React.useRef(0);
+  function place() {
     const s = state.current;
     if (!s) return;
-    if (fitKey && markers.length > 1) s.map.fitBounds(s.L.latLngBounds(markers.map((m) => [m.lat, m.lng] as [number, number])), { padding: [22, 22], animate: false });
-    else s.map.setView([center.lat, center.lng], s.map.getZoom() || zoom);
+    draw();
+    if (shouldFit(fitted.current, fitKey, markers.length)) {
+      fitted.current = { key: fitKey, n: markers.length };
+      fittedAt.current = Date.now();
+      s.map.invalidateSize({ animate: false });
+      const pad = fitPadding(markers.map((m) => m.size));
+      s.map.fitBounds(s.L.latLngBounds(markers.map((m) => [m.lat, m.lng] as [number, number])), { padding: [pad, pad], animate: false });
+    } else if (!fitKey || markers.length < 2) s.map.setView([center.lat, center.lng], s.map.getZoom() || zoom);
+  }
+  const placeRef = React.useRef(place);
+  placeRef.current = place;
+  React.useEffect(() => {
+    placeRef.current();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [markers, center.lat, center.lng, fitKey]);
 

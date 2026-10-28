@@ -419,6 +419,17 @@ export async function openMarketStore(file) {
         /* already there */
       }
     }
+    // Where a business in a scan is (Google Maps gives its pin): kept from now on so the map can plot it ("Show businesses").
+    for (const col of ["lat REAL", "lng REAL"]) {
+      try {
+        db.exec(`ALTER TABLE grid_biz ADD COLUMN ${col}`);
+      } catch {
+        /* already there */
+      }
+    }
+    // The one place a map grid scan is really deleted (the owner's own exception, typed DELETE in the app): a one-line record of what it was
+    // (its numbers, never its points) stays here for the Change Log.
+    db.exec("CREATE TABLE IF NOT EXISTS grid_scan_delete_log (client TEXT NOT NULL, scan_id TEXT NOT NULL, keyword TEXT NOT NULL, at INTEGER NOT NULL, by TEXT NOT NULL, summary TEXT NOT NULL)");
     // Every set-aside and bring-back, one row each, never changed: the Change Log reads it.
     db.exec("CREATE TABLE IF NOT EXISTS grid_scan_aside_log (client TEXT NOT NULL, scan_id TEXT NOT NULL, keyword TEXT NOT NULL, at INTEGER NOT NULL, aside INTEGER NOT NULL, reason TEXT, by TEXT NOT NULL)");
     db.exec("CREATE INDEX IF NOT EXISTS grid_scan_aside_log_client ON grid_scan_aside_log (client, at)");
@@ -449,6 +460,11 @@ export async function openMarketStore(file) {
       } catch {
         /* already there */
       }
+    }
+    try {
+      db.exec("CREATE INDEX IF NOT EXISTS serp_item_cid ON serp_item (cid)"); // where a business is, by its Google id (Map grid → Show businesses)
+    } catch {
+      /* no cid column yet */
     }
     const store = createMarketStore(db, file);
     store.markGridBaselines(); // scans made before the column existed
@@ -1031,11 +1047,11 @@ function createMarketStore(db, file) {
   /** The points of a scan (one transaction). `points`: { row, col, lat, lng, rank, top, suspect }. */
   function addGridPoints(scanId, points, businesses = []) {
     const ins = prep("INSERT OR REPLACE INTO grid_point (scan_id, row, col, lat, lng, rank, top, suspect, zoom) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
-    const biz = prep("INSERT OR REPLACE INTO grid_biz (scan_id, key, title, domain) VALUES (?, ?, ?, ?)");
+    const biz = prep("INSERT OR REPLACE INTO grid_biz (scan_id, key, title, domain, lat, lng) VALUES (?, ?, ?, ?, ?, ?)");
     db.exec("BEGIN");
     try {
       for (const p of points) ins.run(String(scanId), p.row, p.col, p.lat, p.lng, p.rank ?? null, JSON.stringify((p.top ?? []).slice(0, 20)), p.suspect ? String(p.suspect).slice(0, 300) : null, Number.isFinite(p.widenedZoom) ? p.widenedZoom : null);
-      for (const b of businesses) biz.run(String(scanId), String(b.key).slice(0, 80), b.title ? String(b.title).slice(0, 200) : null, b.domain ? String(b.domain).slice(0, 120) : null);
+      for (const b of businesses) biz.run(String(scanId), String(b.key).slice(0, 80), b.title ? String(b.title).slice(0, 200) : null, b.domain ? String(b.domain).slice(0, 120) : null, Number.isFinite(b.lat) ? b.lat : null, Number.isFinite(b.lng) ? b.lng : null);
       db.exec("COMMIT");
     } catch (e) {
       db.exec("ROLLBACK");
@@ -1170,6 +1186,62 @@ function createMarketStore(db, file) {
     }
     return { scan: scanById(client, r.id), changed: true };
   }
+
+  /**
+   * DELETE a map grid scan: its row, points, businesses and open tasks. The ONE delete in RankLens, the owner's own exception for grid scans
+   * only (typed DELETE in the app; never the MCP): the caller passes `summary` (the scan's numbers, never its points) and it is written to
+   * grid_scan_delete_log in the same transaction, so the Change Log keeps a one-line record. A running scan cannot be deleted.
+   * Returns { deleted: true } or { error }.
+   */
+  function deleteScan(client, id, { summary = {}, by = "you", at = Date.now() } = {}) {
+    const r = prep("SELECT id, keyword, status FROM grid_scan WHERE client = ? AND id = ?").get(String(client), String(id));
+    if (!r) return { error: "no-such-scan" };
+    if (r.status === "running") return { error: "running" };
+    db.exec("BEGIN");
+    try {
+      prep("INSERT INTO grid_scan_delete_log (client, scan_id, keyword, at, by, summary) VALUES (?, ?, ?, ?, ?, ?)").run(String(client), r.id, r.keyword, Math.floor(at), String(by), JSON.stringify(summary).slice(0, 2000));
+      prep("DELETE FROM grid_point WHERE scan_id = ?").run(r.id);
+      prep("DELETE FROM grid_biz WHERE scan_id = ?").run(r.id);
+      prep("DELETE FROM grid_task WHERE scan_id = ?").run(r.id);
+      prep("DELETE FROM grid_scan WHERE id = ?").run(r.id);
+      markGridBaselines(); // a deleted baseline leaves the keyword without one: its next finished RankLens scan takes it
+      db.exec("COMMIT");
+    } catch (e) {
+      db.exec("ROLLBACK");
+      throw e;
+    }
+    return { deleted: true, keyword: r.keyword };
+  }
+  /** The deleted-scan log of a client, oldest first. */
+  const deleteLog = (client) =>
+    prep("SELECT scan_id, keyword, at, by, summary FROM grid_scan_delete_log WHERE client = ? ORDER BY at, rowid").all(String(client)).map((r) => {
+      let summary = {};
+      try {
+        summary = JSON.parse(r.summary);
+      } catch {
+        /* keep {} */
+      }
+      return { scanId: r.scan_id, keyword: r.keyword, at: r.at, by: r.by, summary };
+    });
+  /**
+   * Where businesses are, by the key a scan knows them by (a Google cid, a place id, or "n:" + the name): from the scan's own record, else
+   * the shops pulled around the client (market_business), else the businesses seen in stored Maps checks (serp_item, newest wins).
+   * Returns { key → { lat, lng } } for the keys it can place.
+   */
+  function businessLocations(client, keys) {
+    const out = {};
+    const want = [...new Set(keys.map(String))].filter((k) => k && !k.startsWith("n:"));
+    const area = prep("SELECT lat, lng FROM market_business WHERE client = ? AND cid = ? AND lat IS NOT NULL AND lng IS NOT NULL");
+    const seen = prep(
+      `SELECT i.lat, i.lng FROM serp_item i JOIN serp_check c ON c.id = i.check_id
+        WHERE c.project = ? AND c.kind = 'maps' AND i.type = 'maps' AND (i.cid = ? OR i.place_id = ?) AND i.lat IS NOT NULL AND i.lng IS NOT NULL ORDER BY c.checked_at DESC LIMIT 1`,
+    );
+    for (const k of want) {
+      const a = area.get(String(client), k) ?? seen.get(String(client), k, k);
+      if (a) out[k] = { lat: a.lat, lng: a.lng };
+    }
+    return out;
+  }
   /** The set-aside / bring-back log of a client, oldest first. */
   const asideLog = (client) => prep("SELECT scan_id, keyword, at, aside, reason, by FROM grid_scan_aside_log WHERE client = ? ORDER BY at, rowid").all(String(client)).map((r) => ({ scanId: r.scan_id, keyword: r.keyword, at: r.at, aside: !!r.aside, reason: r.reason ?? null, by: r.by }));
   function scanById(client, id) {
@@ -1186,7 +1258,7 @@ function createMarketStore(db, file) {
       const suspect = r.suspect || (top.length > 0 && n < THIN_ANSWER_MIN ? thinReason(n) : null);
       return { row: r.row, col: r.col, lat: r.lat, lng: r.lng, rank: r.rank, top, ...(suspect ? { suspect } : {}), ...(r.zoom != null ? { widenedZoom: r.zoom } : {}) };
     });
-    const businesses = Object.fromEntries(prep("SELECT key, title, domain FROM grid_biz WHERE scan_id = ?").all(String(id)).map((r) => [r.key, { title: r.title, domain: r.domain }]));
+    const businesses = Object.fromEntries(prep("SELECT key, title, domain, lat, lng FROM grid_biz WHERE scan_id = ?").all(String(id)).map((r) => [r.key, { title: r.title, domain: r.domain, ...(r.lat != null && r.lng != null ? { lat: r.lat, lng: r.lng } : {}) }]));
     return { points, businesses };
   }
   /**
@@ -1610,5 +1682,5 @@ function createMarketStore(db, file) {
     return r?.at ?? null;
   }
 
-  return { file, db, addCheck, has, latest, newestCheck, history, positions, lastChecked, failedChecks, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, createScan, importGridScan, importedMeta, addGridPoints, addScanCost, setWidening, scanKeywords, addGridTasks, gridTasksOf, finishGridTask, runningScans, scanProgress, addListTask, pendingListTasks, finishListTask, taskKnown, finishScan, markGridBaselines, scansOf, asideCount, setScanAside, asideLog, scanById, scanPoints, lastScans, failStaleScans, recentScans, addVolumeTask, pendingVolumeTasks, volumeTasks, finishVolumeTask, putVolumes, volumesOf, checkRow, addShot, shotOf, shotsOf, shotKeywords, lastShotSetAt, putArea, areaShops, areaPulls, firstAreaPull, suspectsBefore, markSuspect, noteCheck, removeStrayChecks, goodChecksSince, organicChecksAfter, lastCheckCursor, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, mergedFor, competitorSummaries, competitorImports, competitorDomains, competitorLinks, addInternal, internalOf, close: () => db.close() };
+  return { file, db, addCheck, has, latest, newestCheck, history, positions, lastChecked, failedChecks, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, createScan, importGridScan, importedMeta, addGridPoints, addScanCost, setWidening, scanKeywords, addGridTasks, gridTasksOf, finishGridTask, runningScans, scanProgress, addListTask, pendingListTasks, finishListTask, taskKnown, finishScan, markGridBaselines, scansOf, asideCount, setScanAside, asideLog, deleteScan, deleteLog, businessLocations, scanById, scanPoints, lastScans, failStaleScans, recentScans, addVolumeTask, pendingVolumeTasks, volumeTasks, finishVolumeTask, putVolumes, volumesOf, checkRow, addShot, shotOf, shotsOf, shotKeywords, lastShotSetAt, putArea, areaShops, areaPulls, firstAreaPull, suspectsBefore, markSuspect, noteCheck, removeStrayChecks, goodChecksSince, organicChecksAfter, lastCheckCursor, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, mergedFor, competitorSummaries, competitorImports, competitorDomains, competitorLinks, addInternal, internalOf, close: () => db.close() };
 }

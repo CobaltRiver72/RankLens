@@ -75,6 +75,12 @@ export function createChangeLog(deps) {
     } catch {
       scanAsides = [];
     }
+    let scanDeletes = [];
+    try {
+      scanDeletes = store ? store.deleteLog(clientId) : [];
+    } catch {
+      scanDeletes = [];
+    }
     let imports = [];
     try {
       imports = store ? store.currentImports(clientId).map((r) => ({ id: r.id, at: r.started_at, competitor: r.competitor, tool: r.tool, report: r.report, rows: r.rows, fileName: r.file_name, source: r.source })) : [];
@@ -130,6 +136,7 @@ export function createChangeLog(deps) {
       checks,
       scans,
       scanAsides,
+      scanDeletes,
       imports,
       gbpEvents,
       pageChanges,

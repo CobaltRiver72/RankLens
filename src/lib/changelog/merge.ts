@@ -77,6 +77,14 @@ export interface ScanIn {
   /** The scan is set aside (kept, hidden from every number): it stays in this list, marked. */
   setAside?: { at: number; reason?: string | null } | null;
 }
+/** One map grid scan DELETED by the owner in the app: the line it left (its numbers, never its points). */
+export interface ScanDeleteIn {
+  scanId: string;
+  keyword: string;
+  at: number;
+  by: string;
+  summary: { startedAt?: number; source?: string; imported?: boolean; size?: number; spacingMiles?: number; zoom?: number; points?: number; avgRank?: number | null; avgTotalRank?: number | null; shareTop3?: number | null; foundAt?: number | null; baseline?: boolean; costUsd?: number };
+}
 /** One set-aside or bring-back of a map grid scan (server/marketStore.mjs grid_scan_aside_log). */
 export interface ScanAsideIn {
   scanId: string;
@@ -141,6 +149,7 @@ export interface LogSources {
   checks?: readonly CheckIn[];
   scans?: readonly ScanIn[];
   scanAsides?: readonly ScanAsideIn[];
+  scanDeletes?: readonly ScanDeleteIn[];
   imports?: readonly ImportIn[];
   gbpEvents?: readonly GbpEventIn[];
   pageChanges?: readonly PageChangeIn[];
@@ -609,6 +618,26 @@ export function entriesFromScanAsides(rows: readonly ScanAsideIn[]): ChangeEntry
   }));
 }
 
+/** A map grid scan deleted: who, when, which scan (keyword, day, grid) and the numbers it had, in one line. */
+export function entriesFromScanDeletes(rows: readonly ScanDeleteIn[], tz?: string): ChangeEntry[] {
+  return rows.map((d) => {
+    const m = d.summary ?? {};
+    const day = m.startedAt ? dayInZone(m.startedAt, tz) : null;
+    const grid = m.size ? `${m.size}×${m.size}${m.spacingMiles != null ? ` · ${m.spacingMiles} mi` : ""}${m.imported || m.zoom == null ? "" : ` · zoom ${m.zoom}`}` : null;
+    const nums = [m.avgRank != null ? `average rank ${m.avgRank}` : null, m.shareTop3 != null ? `in the top 3 at ${Math.round(m.shareTop3)}% of the points` : null, m.foundAt != null ? `found at ${Math.round(m.foundAt)}%` : null].filter(Boolean).join(", ");
+    return {
+      id: `scan-delete|${d.scanId}|${d.at}`,
+      at: d.at,
+      kind: "checks" as const,
+      who: whoOfActor(d.by),
+      title: `Deleted ${m.imported ? "an imported" : "a"} map grid scan: ${d.keyword}`,
+      detail: `${[day ? `the ${day} scan` : "a scan", grid, m.imported ? `imported (${m.source})` : null, m.baseline ? "it was the baseline" : null].filter(Boolean).join(", ")}${nums ? `. It had: ${nums}` : ""}. Deleted for good (its points are gone; this line stays).`,
+      subject: { kind: "keyword" as const, value: d.keyword },
+      source: "market-scan-delete",
+    };
+  });
+}
+
 /**
  * Money spent on this client, one entry per run: what was bought, who asked, the balance before and after. A run already counted on a check
  * (`used`), or a map grid run whose scan is listed with its cost, is left out: it is the same record.
@@ -716,6 +745,7 @@ export function buildChangeLog(s: LogSources): ChangeEntry[] {
     ...checks.entries,
     ...scans,
     ...entriesFromScanAsides(s.scanAsides ?? []),
+    ...entriesFromScanDeletes(s.scanDeletes ?? [], s.tz),
     ...spend,
     ...entriesFromImports(s.imports ?? []),
     ...entriesFromGbp(s.gbpEvents ?? []),

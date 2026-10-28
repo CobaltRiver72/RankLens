@@ -95,3 +95,43 @@ export const gridScan = (projectId: string, id: string) => call<{ ok: true } & G
 export const gridPlan = (projectId: string, keywords: string[], g: Partial<GridConfig>) => call<{ ok: true } & GridPlan>("GET", `plan?client=${c(projectId)}&keywords=${c(keywords.join("|"))}${cfgQ(g)}`);
 /** Start scans. SPENDS (about $0.03 a keyword for 7×7): call only after the second click. They run in the background. */
 export const gridStart = (projectId: string, keywords: string[], g: Partial<GridConfig>) => call<{ ok: true; started: { id: string; keyword: string }[]; costUsd: number }>("POST", `scan?client=${c(projectId)}&keywords=${c(keywords.join("|"))}${cfgQ(g)}&confirm=1`);
+
+/** One keyword in "All keywords": its newest scan, the four numbers and the change, a thumbnail of the grid (ranks row by row: -1 no usable answer, 0 not found), who owns it. */
+export interface GridOverviewRow {
+  keyword: string;
+  scanId: string;
+  startedAt: number;
+  imported: boolean;
+  source: string;
+  size: number;
+  spacingMiles: number;
+  zoom: number;
+  scans: number;
+  running: boolean;
+  metrics: GridMetrics;
+  previousId?: string;
+  previousAt?: number;
+  change?: { shareTop3: number | null; avgTotalRank: number | null; avgRank: number | null; foundAt: number | null } | null;
+  cells: number[];
+  owner: { name: string; you?: boolean; shareTop3?: number | null; avgRank?: number | null } | null;
+}
+export const gridOverview = (projectId: string) => call<{ ok: true; keywords: GridOverviewRow[]; setAsideCount: number }>("GET", `overview?client=${c(projectId)}`);
+
+/** A business on a scan's map: its pin (when known), its share of the top 3, and the points where it was #1. */
+export interface GridBusiness {
+  key: string;
+  name: string;
+  you: boolean;
+  lat?: number;
+  lng?: number;
+  located: boolean;
+  shareTop3: number | null;
+  avgRank: number | null;
+  avgTotalRank: number | null;
+  foundAt: number | null;
+  firstAt: number;
+}
+export const gridBusinesses = (projectId: string, id: string) => call<{ ok: true; home: { lat: number; lng: number } | null; businesses: GridBusiness[] }>("GET", `businesses?client=${c(projectId)}&id=${c(id)}`);
+
+/** DELETE a scan for good (the owner's own exception, grid scans only): the server needs the word DELETE. */
+export const gridDelete = (projectId: string, id: string, typed: string) => call<{ ok: true; deleted: boolean; keyword: string }>("POST", `delete?client=${c(projectId)}&id=${c(id)}&confirm=${c(typed)}`);

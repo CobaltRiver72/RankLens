@@ -24,7 +24,7 @@ import { TableFrame } from "@/components/ui/table-frame";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/EmptyState";
 import { gridScan, type GridScanDetail, type GridScanRow } from "@/lib/grid/client";
-import { TREND_METRICS, compareGrids, competitorChanges, defaultPair, gainedAndLost, moveCounts, numberChanges, pointMoves, trendSeries, type CompetitorChange, type MoveKind, type PointMove, type TrendMetric, type TrendPoint } from "@/lib/grid/compare";
+import { TREND_METRICS, compareGrids, competitorChanges, defaultPair, gainedAndLost, moveCounts, numberChanges, pointMoves, trendSeries, type CompetitorChange, type PointMove, type TrendMetric, type TrendPoint } from "@/lib/grid/compare";
 import { scanLabel } from "@/lib/grid/import";
 import { whereFromShop } from "@/lib/grid/where";
 import { CHART_H, COL_W, MAP_H, TABLE_MEDIA } from "@/lib/ui/sizes";
@@ -33,21 +33,11 @@ import { dateWords, nearestIndex, toViewX } from "@/lib/charts/chartMath";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { cn } from "@/lib/utils";
 import { BAND_COLOR } from "@/lib/grid/metrics";
-import { DOT, dotSize, gridMarkers } from "@/views/local/gridParts";
+import { DOT, MOVE_COLOR, MOVE_TEXT, dotSize, gridMarkers } from "@/views/local/gridParts";
 
 /** A scan in a picker: its day (and time when the day has more than one scan), its settings. */
 const pickLabel = (s: GridScanRow, all: readonly GridScanRow[]) =>
   `${all.some((o) => o.id !== s.id && fmtDate(o.startedAt) === fmtDate(s.startedAt)) ? fmtDateTime(s.startedAt) : fmtDate(s.startedAt)}${s.baseline ? " (baseline)" : ""} · ${scanLabel(s)}`;
-
-const MOVE_TEXT: Record<MoveKind, (m: PointMove) => string> = {
-  up: (m) => `▲${m.places}`,
-  down: (m) => `▼${Math.abs(m.places ?? 0)}`,
-  same: (m) => (m.before == null ? "–" : "="),
-  new: () => "new",
-  lost: () => "lost",
-  none: () => "!",
-};
-const MOVE_COLOR: Record<MoveKind, string> = { up: DOT.good, down: DOT.bad, same: DOT.muted, new: DOT.good, lost: DOT.bad, none: DOT.unknown };
 
 /** One map of the change: each point coloured by how its rank moved from A to B. */
 export function moveMarkers(moves: readonly PointMove[], size: number, spacingMiles: number): PinMarker[] {

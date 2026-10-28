@@ -72,6 +72,22 @@ export function defaultPair<T extends CompareScan>(scans: readonly T[]): { a: T;
   return null;
 }
 
+/**
+ * The "Compare with" picker for the scan on the map: the earlier scans of the SAME grid (what it can be compared with), and the earlier scans
+ * that are a different grid (listed, but not offered: they say why). A scan set aside is in neither.
+ */
+export function comparePicker<T extends CompareScan>(scans: readonly T[], shown: CompareScan | null): { comparable: T[]; different: { scan: T; why: string }[] } {
+  if (!shown) return { comparable: [], different: [] };
+  const earlier = scans.filter((s) => s.id !== shown.id && done(s) && !s.setAside && s.startedAt < shown.startedAt).sort((x, y) => y.startedAt - x.startedAt);
+  const comparable: T[] = [];
+  const different: { scan: T; why: string }[] = [];
+  for (const s of earlier) {
+    if (sameGrid(s, shown)) comparable.push(s);
+    else different.push({ scan: s, why: gridDifferences(s, shown).join("; ") });
+  }
+  return { comparable, different };
+}
+
 // --- point by point ----------------------------------------------------------------------------------------------------------------------
 
 export type MoveKind = "up" | "down" | "same" | "new" | "lost" | "none";

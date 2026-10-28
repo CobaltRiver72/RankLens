@@ -1024,6 +1024,43 @@ Business Profile and Maps". The old **Demand** tab (which cities search for whic
 
 *Map grid tab*
 - Needs the shop's pin confirmed (**Open Client → Location**) and at least one tracked keyword.
+- **Layout** (2026-10-28), top to bottom: **All keywords** (the overview), one tidy **toolbar**, **Scan settings** (one summary line), then the map and
+  everything under it for the keyword picked.
+  - **All keywords**: one row per keyword that has a scan (a scan set aside doesn't count): the **latest scan** date, **Avg rank**, **Top 3** and
+    **Found at** each with ▲▼ against the scan before on the same grid, a **thumbnail of the grid** (one coloured square per point, the map's bands),
+    and **who owns the map** (the business with the best share of the top 3, "You" in green when it is the shop; for a BrightLocal import, the competitor
+    with the best average rank it printed). Sortable by every column but the thumbnail, searchable, exportable. A click on a row, or ↑ / ↓ with the table
+    in focus (they follow the sort and the search), loads that keyword's map below; the page never jumps. Under 1100 px: cards with the thumbnail,
+    ending "Show its map". Server: `GET /api/market/grid/overview`. Code: `src/views/local/gridOverview.tsx`.
+  - **Toolbar**: Keyword (search box), Scan, Compare with; on the right Show set aside (N), Set aside, "…" and Scan now. The Keyword page link is
+    on the map's section. **Compare with** is always there: it lists the earlier scans of the SAME grid (newest first) and, greyed under "Different
+    grid: compare the trend only", the earlier ones that are not; with none it says "No earlier scan of this grid" and is disabled. Choosing one
+    makes the four cards, the arrows on the dots and the words "since 14 Oct" all measure against THAT scan, for you or for a business picked in
+    Show (they used to say "since the scan before" while the map showed the picked scan; and the field disappeared when the newest scan was another grid).
+  - **Scan settings**: a card with one line, "7×7 · 1 mi apart · zoom 12 · the client's grid · scanned by hand only · $0.03 a scan", an (i) that holds
+    the long explanation of the cost and the grid, and **Edit settings** to open the controls (Grid, Apart, Zoom, this keyword's own grid, the schedule,
+    and the notes that ask first). Nothing below it shows empty skeleton rows: picking the keyword already open does nothing, and a scan that can't load
+    says so ("This scan didn't load") instead of a skeleton that never resolves.
+- **The map opens on the WHOLE grid**: every point in view with room for the biggest dot, when the page opens, on another scan, on another keyword
+  and when Show businesses is switched on; picking a competitor to look at leaves the view where you put it. (It used to open at zoom 12 on the middle
+  whenever the pins arrived before the map was built.) `src/lib/ui/mapFit.ts`, `PinMap`.
+- **Where the shop and the competitors are**: the shop's pin is a red map-pin with a star and the label **You**, always on. **Show businesses**
+  (a checkbox in the map's header; RankLens scans only) adds a dark diamond for each competitor near the grid at its real location (the scan's own record
+  of the business, else the shops pulled around the client, else the Maps checks stored; one with no stored location is not drawn, and the key says how
+  many), labelled with its name and average rank (the top five and the one picked; the rest on hover: "average rank #5.2 · top 3 at 64% of the points ·
+  #1 at 9"). Clicking a business in **Who owns the map** (or choosing it in Show) turns its pin amber, draws its ranks on the dots, rings the points
+  where it beats you ("they beat you here") and scrolls the map into view. Server: `GET /api/market/grid/businesses`; new scans keep each business's
+  pin (`grid_biz.lat/lng`).
+- **Delete a scan** (2026-10-28; Kalraj's own exception to "RankLens deletes nothing", for map grid scans and BrightLocal imports of the grid ONLY):
+  not a visible button: the **"…"** beside Set aside → **More** → *Delete this scan…* opens a dialog that names the scan (keyword, date and time, grid)
+  and says its points and businesses cannot be brought back; **Delete scan** stays off until **DELETE** is typed. The app only: the route
+  (`POST /api/market/grid/delete`) refuses a request labelled as Claude's (403 "app-only"), a wrong word (400), an id that is not a scan of this client
+  (404: a client id, a check, another client's scan: nothing is touched), and a running scan (409); there is no MCP tool, and Claude is told it can
+  never delete one (it sets aside instead). It removes the scan row, its points, businesses and open tasks, in one step, and keeps a one-line record in
+  `grid_scan_delete_log` (when, who, the keyword, the day, the grid, how many points counted, average rank, share of the top 3, found at, whether it
+  was the baseline: never the points). The **Change Log** shows it ("Deleted a map grid scan: ppf naples … It had: average rank 3.4, in the top 3 at
+  41% of the points … Deleted for good"); the scan's own entry goes with it. A deleted baseline passes to the keyword's next finished RankLens scan.
+  **Set aside** stays the way to keep a scan out of the numbers.
 - **Keyword**: a search box (added 2026-10-23): click it and type to filter every scanned, scheduled and not-yet-scanned keyword (every word
   typed must be in the keyword or in its note, any order: "tint alph", "weekly"); the arrow keys walk the list, Enter picks, Escape closes; on a
   phone the tap opens the list with the keyboard up. The list is grouped by where each stands — **On a schedule** (how often, last scan),

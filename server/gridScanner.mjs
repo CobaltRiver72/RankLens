@@ -143,7 +143,7 @@ export function createGridScanner({ store, spend, maps, now = Date.now, log = co
         if (top.includes(key)) continue;
         while (top.length < it.rankGroup - 1) top.push("");
         top[it.rankGroup - 1] = key;
-        if (!businesses.has(key)) businesses.set(key, { key, title: it.title ?? null, domain: it.domain ?? null });
+        if (!businesses.has(key)) businesses.set(key, { key, title: it.title ?? null, domain: it.domain ?? null, lat: it.lat ?? null, lng: it.lng ?? null });
         if (rank == null && isOwnListing(it, id)) rank = it.rankGroup;
       }
       point = { ...p, rank, top };

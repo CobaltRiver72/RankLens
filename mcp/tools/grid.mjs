@@ -3,7 +3,7 @@
 //   grid_results        READ. A scan: the client's four numbers, the change since the scan before, a text map of the ranks, who owns the map.
 //   grid_competitors    READ. Per competitor over the newest scan: their four numbers and where they beat the client.
 //   import_grid_scan    WRITE (free). Bring in a scan made in another tool (BrightLocal): dry run by default, confirm: true writes.
-//   set_grid_scan_aside WRITE (free, reversible). Set a scan aside (kept, hidden from every read and number; never deleted) or bring it back. Only when asked.
+//   set_grid_scan_aside WRITE (free, reversible). Set a scan aside (kept, hidden from every read and number) or bring it back. Only when asked. (Deleting a scan is the owner's, in the app only: no MCP tool.)
 //   set_grid_schedule   WRITE (spends over time). The grid's size/spacing/zoom and which keywords are scanned on their own, each weekly,
 //                       every 2 weeks or monthly (OFF by default; the old `weekly` list still works).
 // A scan takes a few minutes (DataForSEO's standard queue): start it, then read it back with grid_results.
@@ -250,7 +250,7 @@ export function registerGridTools(server) {
     {
       title: "Set a map grid scan aside, or bring it back",
       description:
-        "Set a map grid scan ASIDE, or bring it back. RankLens never deletes a scan: a set-aside scan is kept in the store with its reason, but hidden from the Map grid's default list, every comparison and trend, the reports, the share-of-market snapshots, onboarding readiness and every MCP read (grid_results and grid_competitors say how many were left out, and take includeSetAside: true to read them). Use it for a scan that should not count: a test scan, one made with the wrong grid, a bad run. FREE and reversible (aside: false brings it back). It is the owner's choice: use it ONLY when the owner asks you to, for the scan they name (scanId from grid_results history). A scan that is still running cannot be set aside. Logged in the Change Log as made by Claude. Arguments: project, scanId, aside (true sets it aside, false brings it back), reason (optional, a short plain sentence, kept with the scan).",
+        "Set a map grid scan ASIDE, or bring it back. Claude never deletes a scan (the owner alone can delete one, in the app, by typing DELETE; there is no MCP tool for it): a set-aside scan is kept in the store with its reason, but hidden from the Map grid's default list, every comparison and trend, the reports, the share-of-market snapshots, onboarding readiness and every MCP read (grid_results and grid_competitors say how many were left out, and take includeSetAside: true to read them). Use it for a scan that should not count: a test scan, one made with the wrong grid, a bad run. FREE and reversible (aside: false brings it back). It is the owner's choice: use it ONLY when the owner asks you to, for the scan they name (scanId from grid_results history). A scan that is still running cannot be set aside. Logged in the Change Log as made by Claude. Arguments: project, scanId, aside (true sets it aside, false brings it back), reason (optional, a short plain sentence, kept with the scan).",
       inputSchema: {
         project: PROJECT,
         scanId: z.string().min(1).describe("The scan's id (grid_results lists it)."),
