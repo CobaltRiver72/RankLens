@@ -83,7 +83,9 @@ export function createSpendGuard(stateDir, { now = Date.now } = {}) {
     }
     // Coerced: a record missing a field read as undefined + n = NaN, and a
     // NaN total never exceeds anything.
-    return { ahrefsUnits: num(rec?.ahrefsUnits), dataforseoUsd: num(rec?.dataforseoUsd), semrushUnits: num(rec?.semrushUnits), mangoolsRows: num(rec?.mangoolsRows), aiUsd: num(rec?.aiUsd) };
+    // `limitUsd`: a DataForSEO ceiling for THIS day only (setTodayLimit), kept in the day's own file so it ends at midnight Pacific by itself.
+    const limitUsd = typeof rec?.limitUsd === "number" && Number.isFinite(rec.limitUsd) && rec.limitUsd > 0 ? rec.limitUsd : undefined;
+    return { ahrefsUnits: num(rec?.ahrefsUnits), dataforseoUsd: num(rec?.dataforseoUsd), semrushUnits: num(rec?.semrushUnits), mangoolsRows: num(rec?.mangoolsRows), aiUsd: num(rec?.aiUsd), ...(limitUsd ? { limitUsd, limitSetAt: rec.limitSetAt ?? null } : {}) };
   }
 
   /** What a refused call says when the count cannot be trusted: nothing is spent until it can. */
@@ -136,10 +138,11 @@ export function createSpendGuard(stateDir, { now = Date.now } = {}) {
         reason: `daily Ahrefs ceiling reached (${rec.ahrefsUnits}/${maxUnits} units used; this request needs ${ahrefsUnits})`,
       };
     }
-    if (rec.dataforseoUsd + dataforseoUsd > maxUsd) {
+    const capUsd = rec.limitUsd ?? maxUsd;
+    if (rec.dataforseoUsd + dataforseoUsd > capUsd) {
       return {
         ok: false,
-        reason: `daily DataForSEO ceiling reached ($${rec.dataforseoUsd.toFixed(2)}/$${maxUsd} used; this request needs $${dataforseoUsd.toFixed(2)})`,
+        reason: `daily DataForSEO ceiling reached ($${rec.dataforseoUsd.toFixed(2)}/$${capUsd} used${rec.limitUsd ? ", today's raised limit" : ""}; this request needs $${dataforseoUsd.toFixed(2)})`,
       };
     }
     return { ok: true };
@@ -170,6 +173,26 @@ export function createSpendGuard(stateDir, { now = Date.now } = {}) {
         } catch (e) {
           console.error(`[ranklens] spend guard: a spend could not be recorded (${e?.message || e})`);
         }
+      });
+    },
+    /**
+     * The owner's "raise today's DataForSEO limit": a ceiling for this Pacific day only, at most $100 (null: back to the usual one).
+     * Kept in today's spend file, so tomorrow starts on the usual ceiling with nothing to undo.
+     */
+    async setTodayLimit(usd) {
+      return serial(async () => {
+        const rec = await read();
+        if (usd == null) {
+          delete rec.limitUsd;
+          delete rec.limitSetAt;
+        } else {
+          const n = Number(usd);
+          if (!Number.isFinite(n) || n <= 0 || n > 100) throw Object.assign(new Error("today's limit must be between $1 and $100"), { status: 400 });
+          rec.limitUsd = n;
+          rec.limitSetAt = new Date(now()).toISOString();
+        }
+        await write(rec);
+        return { day: today(), maxUsd: rec.limitUsd ?? maxUsd, defaultMaxUsd: maxUsd, usedUsd: rec.dataforseoUsd };
       });
     },
     /** Check and, when allowed, record — atomically. What the mount uses. */
@@ -203,7 +226,7 @@ export function createSpendGuard(stateDir, { now = Date.now } = {}) {
         rec = { ahrefsUnits: 0, dataforseoUsd: 0, semrushUnits: 0, mangoolsRows: 0, aiUsd: 0 };
         error = String(e?.message || e);
       }
-      return { ...rec, maxUnits, maxUsd, maxSemrush, maxMangools, maxAi, day: today(), resets: SPEND_RESETS, ...(error ? { error } : {}) };
+      return { ...rec, maxUnits, maxUsd: rec.limitUsd ?? maxUsd, ...(rec.limitUsd ? { defaultMaxUsd: maxUsd, todayOnly: true } : {}), maxSemrush, maxMangools, maxAi, day: today(), resets: SPEND_RESETS, ...(error ? { error } : {}) };
     },
     /** Send every day's totals to `fn(day, record)` from now on, starting with today's as they stand. Used by the cost log. */
     attachLog(fn) {

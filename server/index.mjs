@@ -1135,6 +1135,17 @@ async function handleRequestInner(req, res) {
 
     // What today's provider spend looks like against the ceilings.
     if (pathname === "/api/spend") return json(res, 200, await companion.spend.status());
+    // The owner raises (or resets, usd=default) the DataForSEO ceiling for today only: { dataforseoUsd } or { reset: true }. Ends at midnight Pacific.
+    if (pathname === "/api/spend/today" && req.method === "POST") {
+      const usd = url.searchParams.get("reset") === "1" ? null : Number(url.searchParams.get("dataforseoUsd"));
+      try {
+        const r = await companion.spend.setTodayLimit(usd);
+        console.log(`[ranklens] spend guard: today's DataForSEO limit ${usd == null ? "back to the usual" : `set to $${usd}`} (${r.day})`);
+        return json(res, 200, { ok: true, ...r });
+      } catch (e) {
+        return json(res, e?.status || 500, { ok: false, message: String(e?.message || e) });
+      }
+    }
 
     // The DataForSEO account's balance, from its free user_data call: kept a minute (?fresh=1 asks again, at most every 10 s),
     // so the SERP pages can show it and the balance before and after a check.
