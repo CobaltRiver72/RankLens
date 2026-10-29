@@ -2,7 +2,8 @@
 //   suggest_competitors       READ. Per tracked keyword: who is in the latest stored top 10 (the client left out,
 //                             directories marked), the competitors already chosen, and the client's position.
 //   set_keyword_competitors   WRITE (dryRun first). Choose a keyword's competitors (the user and Claude decide).
-//   unchoose_competitor       WRITE (dryRun first). Take one competitor off the client's list AND every keyword's list (its data stays).
+//   unchoose_competitor       WRITE (dryRun first). Take one competitor off the client's list AND every keyword's list (its data stays), with the reason.
+//   note_competitor           WRITE (dryRun first). Note why a competitor is kept (or why one stays stopped): shown beside it in the app.
 //   set_keyword_map_competitors  WRITE (dryRun first). Choose the map-pack businesses compared with the client's Google Business Profile for a keyword.
 //   competitor_positions      READ. Our position and each chosen competitor's, check by check, from the market store.
 //   rank_schedule             READ. A client's schedule, its monthly cost, what is due now, the last runs.
@@ -15,6 +16,7 @@ import { rosterKey } from "../../src/lib/rank/types.ts";
 import { normalizeSerpDepth } from "../../src/lib/serp/depth.ts";
 import { normalizeDomain, projectDomain } from "../../src/lib/projectDomain.ts";
 import { positionOf, suggestCompetitors, topDomains, topOrganicPick, withCompetitors, withoutCompetitor } from "../../src/lib/rank/competitors.ts";
+import { NOTE_MAX, withCompetitorNote } from "../../src/lib/rank/competitorNotes.ts";
 import { CADENCE_LABEL, DEVICE_LABEL, effectiveSchedule, monthlyCost, normalizeSchedule, unschedulable } from "../../src/lib/rank/schedule.ts";
 import { autoDepthExtra, autoDepthOn, isManualDepth } from "../../src/lib/rank/adaptiveDepth.ts";
 import { mapsMonthlyCost, normalizeMapsSchedule } from "../../src/lib/rank/mapsSchedule.ts";
@@ -149,9 +151,15 @@ export function registerCompetitorTools(server) {
       title: "Stop watching a competitor",
       description:
         "Take one competitor OFF the client's competitor list and off EVERY tracked keyword's competitor list, in one write: what the app's Competitors → Your chosen competitors → Stop watching does. Use it whenever the user says to remove, drop or stop tracking a competitor: set_keyword_competitors only changes ONE keyword's list and never takes a domain off the client's list, so a competitor 'removed' that way still shows on every Competitors screen. Nothing is deleted: its Google checks, imported backlinks and history stay, and choose_competitor brings it back. Only on the user's word. dryRun first: it lists the keywords it comes off.",
-      inputSchema: { project: PROJECT, domain: z.string().min(3).max(300).describe("The competitor's domain or URL."), evidence: EVIDENCE, dryRun: DRY_RUN },
+      inputSchema: {
+        project: PROJECT,
+        domain: z.string().min(3).max(300).describe("The competitor's domain or URL."),
+        reason: z.string().min(3).max(NOTE_MAX).describe('Why it is removed, in plain words, shown beside it in the app\'s "Stopped watching" list: "San Jose shop, not in the client\'s area", "the client\'s own sister business". Say who decided if it was the owner.'),
+        evidence: EVIDENCE,
+        dryRun: DRY_RUN,
+      },
     },
-    guarded(async ({ project, domain, evidence, dryRun }) => {
+    guarded(async ({ project, domain, reason, evidence, dryRun }) => {
       const p0 = await resolveProject(project);
       const want = normalizeDomain(domain);
       if (!want) throw new Error(`"${domain}" is not a domain.`);
@@ -165,7 +173,8 @@ export function registerCompetitorTools(server) {
           if (!r.wasListed && !r.keywords.length) return { ops: [], result: { wasListed: false, keywords: [] } };
           const { now } = clock();
           const ops = r.keywords.map(({ keyword, competitors }) => ({ op: "put", table: "trackedKeyword", row: { ...keyword, competitors, ...(evidence ? { evidence } : {}), updatedAt: now, updatedBy: CLAUDE } }));
-          if (r.wasListed) ops.push({ op: "put", table: "project", row: { ...p, competitorDomains: r.clientList, updatedAt: now } });
+          // The reason goes on the client record with the list, in the same write: the app's "Stopped watching" list shows it.
+          ops.push({ op: "put", table: "project", row: { ...p, competitorDomains: r.clientList, competitorNotes: withCompetitorNote(p.competitorNotes, want, "stopped", reason, "claude", now), updatedAt: now } });
           return { ops, result: { wasListed: r.wasListed, keywords: r.keywords.map((k) => k.keyword.query), clientList: r.clientList } };
         },
         { dryRun },
@@ -178,8 +187,38 @@ export function registerCompetitorTools(server) {
         offClientList: out.result.wasListed,
         offKeywords: out.result.keywords,
         ...(out.result.clientList ? { clientListNow: out.result.clientList } : {}),
-        note: "Its checks, imported backlinks and history are kept; choose_competitor brings it back.",
+        reason,
+        note: "Its checks, imported backlinks and history are kept, and the reason shows in the app's Stopped watching list; choose_competitor brings it back.",
       });
+    }),
+  );
+
+  server.registerTool(
+    "note_competitor",
+    {
+      title: "Note why a competitor is kept",
+      description:
+        "Leave a short note on one of the client's competitors: why it is KEPT (\"same 3 services, #2 on the map for every tint keyword\") or, for one already stopped, why it stays stopped. Shown beside it in the app (Competitors → Your chosen competitors), with who wrote it and when; the newest note replaces the last. To remove a competitor use unchoose_competitor (it takes the reason). Only notes the user agreed with, or your own reasons labelled as yours. dryRun first.",
+      inputSchema: { project: PROJECT, domain: z.string().min(3).max(300), note: z.string().min(3).max(NOTE_MAX), dryRun: DRY_RUN },
+    },
+    guarded(async ({ project, domain, note, dryRun }) => {
+      const p0 = await resolveProject(project);
+      const want = normalizeDomain(domain);
+      if (!want) throw new Error(`"${domain}" is not a domain.`);
+      const out = await writeTables(
+        ["project"],
+        (t) => {
+          const p = (t.project || []).find((x) => x.id === p0.id);
+          if (!p) throw new Error(`${p0.name} was not found.`);
+          const watching = (p.competitorDomains ?? []).includes(want);
+          const was = p.competitorNotes?.[want];
+          if (!watching && was?.status !== "stopped") throw new Error(`${want} is not one of ${p0.name}'s competitors. Choose it first (choose_competitor), or note a stopped one.`);
+          const { now } = clock();
+          return { ops: [{ op: "put", table: "project", row: { ...p, competitorNotes: withCompetitorNote(p.competitorNotes, want, watching ? "watching" : "stopped", note, "claude", now), updatedAt: now } }], result: { status: watching ? "watching" : "stopped" } };
+        },
+        { dryRun },
+      );
+      return json({ project: projectRef(p0), ...writeReport(dryRun ? "Would save the note." : "Note saved.", out), domain: want, status: out.result.status, note });
     }),
   );
 

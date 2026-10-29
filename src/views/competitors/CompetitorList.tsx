@@ -22,6 +22,8 @@ import { RecommendedCompetitors } from "@/views/competitors/Recommended";
 import { serviceLabel } from "@/views/market/format";
 import { projectDomain } from "@/lib/projectDomain";
 import { withCompetitors, withoutCompetitor } from "@/lib/rank/competitors";
+import { NOTE_MAX, stoppedCompetitors, withCompetitorNote } from "@/lib/rank/competitorNotes";
+import { Input } from "@/components/ui/input";
 import { mapsMonthlyCost } from "@/lib/rank/mapsSchedule";
 import { rosterKey } from "@/lib/rank/types";
 import { useAppState } from "@/store/appState";
@@ -262,43 +264,102 @@ function CompetitorSheet({ line, chosen, busy, onChoose, onBacklinks, service, o
 
 /**
  * The client's chosen competitors, every one, whether or not it shows in the stored checks (one chosen from a live Google search, or
- * one that dropped out of the top 10, was on the list and on no screen: 2026-10-29). "Stop watching" takes it off the client's list and
- * every keyword's (a second click confirms); its checks, backlinks and history stay, and Choose brings it back.
+ * one that dropped out of the top 10, was on the list and on no screen: 2026-10-29). Each carries its note (why kept, by you or Claude).
+ * "Stop watching" asks why, then takes it off the client's list and every keyword's; its checks, backlinks and history stay. The stopped
+ * ones are listed below with their reason and "Watch again".
  */
 function ChosenCompetitors({ project, keywords, seen, onOpen }: { project: Project; keywords: { id: string; query: string; competitors?: { domain: string; chosenBy: "user" | "claude"; since: number }[] }[] | undefined; seen: Set<string>; onOpen: (domain: string) => void }) {
-  const [asking, setAsking] = React.useState<string | null>(null);
+  // What is open on a row: the reason box for stopping it, or the note box.
+  const [editing, setEditing] = React.useState<{ domain: string; kind: "stop" | "note" } | null>(null);
+  const [text, setText] = React.useState("");
   const [busy, setBusy] = React.useState(false);
   const [err, setErr] = React.useState<string | null>(null);
   const list = project.competitorDomains ?? [];
+  const notes = project.competitorNotes ?? {};
+  const stopped = stoppedCompetitors(notes, list);
   const onKeywords = (d: string) => (keywords ?? []).filter((k) => (k.competitors ?? []).some((c) => c.domain === d)).length;
-  async function stop(domain: string) {
+  const open = (domain: string, kind: "stop" | "note") => {
+    setEditing({ domain, kind });
+    setText(kind === "note" ? notes[domain]?.note ?? "" : "");
+    setErr(null);
+  };
+  async function save(fn: () => Promise<void>) {
     setBusy(true);
     setErr(null);
     try {
-      await db.transaction("rw", db.trackedKeyword, db.project, async () => {
-        const fresh = await db.project.get(project.id);
-        const kws = await db.trackedKeyword.where("projectId").equals(project.id).toArray();
-        const r = withoutCompetitor(fresh?.competitorDomains, kws, domain);
-        const now = Date.now();
-        for (const { keyword, competitors } of r.keywords) await db.trackedKeyword.update(keyword.id, { competitors, updatedAt: now });
-        if (r.wasListed) await db.project.update(project.id, { competitorDomains: r.clientList, updatedAt: now });
-      });
-      setAsking(null);
+      await fn();
+      setEditing(null);
+      setText("");
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
   }
+  const stop = (domain: string) =>
+    save(() =>
+      db.transaction("rw", db.trackedKeyword, db.project, async () => {
+        const fresh = await db.project.get(project.id);
+        const kws = await db.trackedKeyword.where("projectId").equals(project.id).toArray();
+        const r = withoutCompetitor(fresh?.competitorDomains, kws, domain);
+        const now = Date.now();
+        for (const { keyword, competitors } of r.keywords) await db.trackedKeyword.update(keyword.id, { competitors, updatedAt: now });
+        await db.project.update(project.id, { competitorDomains: r.clientList, competitorNotes: withCompetitorNote(fresh?.competitorNotes, domain, "stopped", text, "you", now), updatedAt: now });
+      }),
+    );
+  const note = (domain: string, status: "watching" | "stopped") =>
+    save(async () => {
+      const fresh = await db.project.get(project.id);
+      await db.project.update(project.id, { competitorNotes: withCompetitorNote(fresh?.competitorNotes, domain, status, text, "you", Date.now()), updatedAt: Date.now() });
+    });
+  const watchAgain = (domain: string) =>
+    save(async () => {
+      const fresh = await db.project.get(project.id);
+      const known = fresh?.competitorDomains ?? [];
+      const now = Date.now();
+      await db.project.update(project.id, {
+        competitorDomains: known.includes(domain) ? known : [...known, domain],
+        competitorNotes: withCompetitorNote(fresh?.competitorNotes, domain, "watching", text || "Watching again", "you", now),
+        updatedAt: now,
+      });
+    });
+  const noteLine = (d: string) => {
+    const n = notes[d];
+    return n?.note ? (
+      <div className="mt-0.5 text-xs [overflow-wrap:anywhere]">
+        “{n.note}” <span className="text-muted-foreground">· {n.by === "claude" ? "Claude" : "you"}, {new Date(n.at).toLocaleDateString(undefined, { day: "numeric", month: "short" })}</span>
+      </div>
+    ) : null;
+  };
+  const box = (domain: string, kind: "stop" | "note", onSave: () => void, saveLabel: string) =>
+    editing?.domain === domain && editing.kind === kind ? (
+      <div className="mt-2 flex w-full flex-wrap items-center gap-2">
+        <Input
+          autoFocus
+          value={text}
+          maxLength={NOTE_MAX}
+          onChange={(e) => setText(e.target.value)}
+          placeholder={kind === "stop" ? "Why? e.g. San Jose shop, not in our area" : "Why keep it? e.g. #2 on the map for every tint keyword"}
+          className="min-w-0 flex-1"
+          aria-label={kind === "stop" ? `Why stop watching ${domain}` : `Note on ${domain}`}
+        />
+        <Button size="xs" variant="outline" disabled={busy || (kind === "stop" && text.trim().length < 3)} onClick={onSave}>
+          {saveLabel}
+        </Button>
+        <Button size="xs" variant="ghost" onClick={() => setEditing(null)}>
+          Cancel
+        </Button>
+      </div>
+    ) : null;
   return (
-    <Section title={`Your chosen competitors · ${list.length}`} description="Every competitor on this client's list, whoever chose it (you or Claude). The ones not in the latest Google checks are listed here too.">
+    <Section title={`Your chosen competitors · ${list.length}`} description="Every competitor on this client's list, whoever chose it (you or Claude), with the note on why. The ones not in the latest Google checks are listed here too.">
       {list.length === 0 ? (
         <p className="text-sm text-muted-foreground">None chosen yet. Press Choose on a competitor below.</p>
       ) : (
         <ul className="divide-y rounded-md border text-sm">
           {list.map((d) => (
             <li key={d} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <button type="button" className="truncate font-medium hover:underline" onClick={() => onOpen(d)} title={`Open ${d}`}>
                   {d}
                 </button>
@@ -306,26 +367,51 @@ function ChosenCompetitors({ project, keywords, seen, onOpen }: { project: Proje
                   On {onKeywords(d)} keyword{onKeywords(d) === 1 ? "" : "s"}
                   {seen.has(d) ? "" : " · not in the latest Google checks"}
                 </div>
+                {noteLine(d)}
               </div>
-              {asking === d ? (
-                <div className="flex items-center gap-2">
-                  <Button size="xs" variant="outline" disabled={busy} onClick={() => void stop(d)}>
-                    Yes, stop watching
+              {!editing || editing.domain !== d ? (
+                <div className="flex items-center gap-1">
+                  <Button size="xs" variant="ghost" onClick={() => open(d, "note")}>
+                    {notes[d]?.note ? "Edit note" : "Add note"}
                   </Button>
-                  <Button size="xs" variant="ghost" onClick={() => setAsking(null)}>
-                    Cancel
+                  <Button size="xs" variant="ghost" onClick={() => open(d, "stop")} title="Takes it off this client's list and every keyword's. Its checks, backlinks and history are kept.">
+                    Stop watching
                   </Button>
                 </div>
-              ) : (
-                <Button size="xs" variant="ghost" onClick={() => setAsking(d)} title="Takes it off this client's list and every keyword's. Its checks, backlinks and history are kept.">
-                  Stop watching
-                </Button>
-              )}
+              ) : null}
+              {box(d, "note", () => void note(d, "watching"), "Save note")}
+              {box(d, "stop", () => void stop(d), "Stop watching")}
             </li>
           ))}
         </ul>
       )}
-      {asking && <p className="text-xs text-muted-foreground">{asking} comes off the list and off every keyword. Its checks, backlinks and history are kept; Choose brings it back.</p>}
+      {stopped.length > 0 && (
+        <details className="rounded-md border text-sm">
+          <summary className="cursor-pointer px-3 py-2 font-medium">Stopped watching · {stopped.length}</summary>
+          <ul className="divide-y border-t">
+            {stopped.map((s) => (
+              <li key={s.domain} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                <div className="min-w-0 flex-1">
+                  <div className="truncate font-medium">{s.domain}</div>
+                  {noteLine(s.domain)}
+                </div>
+                {!editing || editing.domain !== s.domain ? (
+                  <div className="flex items-center gap-1">
+                    <Button size="xs" variant="ghost" onClick={() => open(s.domain, "note")}>
+                      Edit note
+                    </Button>
+                    <Button size="xs" variant="ghost" disabled={busy} onClick={() => void watchAgain(s.domain)} title="Back on this client's list (choose it on keywords again from the table below)">
+                      Watch again
+                    </Button>
+                  </div>
+                ) : null}
+                {box(s.domain, "note", () => void note(s.domain, "stopped"), "Save note")}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {editing?.kind === "stop" && <p className="text-xs text-muted-foreground">{editing.domain} comes off the list and off every keyword. Its checks, backlinks and history are kept; Watch again brings it back.</p>}
       {err && <Note tone="bad">That didn't save. {err}</Note>}
     </Section>
   );

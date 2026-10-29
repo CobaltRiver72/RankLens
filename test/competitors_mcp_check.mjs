@@ -160,18 +160,29 @@ async function main() {
   // unchoose_competitor: off the client's list AND every keyword's, in one write (set_keyword_competitors alone left it on the client's
   // list, so the Competitors screens kept showing a competitor Claude said it had removed: 2026-10-29).
   await call("set_keyword_competitors", { project: P.id, keyword: "ppf naples", domains: ["other.invalid"] });
-  const unDry = await call("unchoose_competitor", { project: P.id, domain: "https://www.other.invalid/", dryRun: true });
+  await call("unchoose_competitor", { project: P.id, domain: "other.invalid" }, { expectError: true }); // a reason is required
+  const unDry = await call("unchoose_competitor", { project: P.id, domain: "https://www.other.invalid/", reason: "test: out of area", dryRun: true });
   assert.equal(unDry.wrote, false);
   assert.deepEqual(unDry.offKeywords.sort(), ["ceramic coating naples", "ppf naples"]);
   assert.ok((await vaultTable("project"))[0].competitorDomains.includes("other.invalid"), "a dry run writes nothing");
-  const un = await call("unchoose_competitor", { project: P.id, domain: "other.invalid" });
+  const un = await call("unchoose_competitor", { project: P.id, domain: "other.invalid", reason: "San Jose shop, not in the client's area" });
   assert.equal(un.offClientList, true);
   assert.deepEqual((await vaultTable("project"))[0].competitorDomains, ["rival.invalid"], "off the client's list");
   assert.ok((await vaultTable("trackedKeyword")).every((k) => !(k.competitors ?? []).some((c) => c.domain === "other.invalid")), "off every keyword");
   assert.deepEqual((await vaultTable("trackedKeyword")).find((k) => k.query === "ceramic coating naples").competitors.map((c) => c.domain), ["rival.invalid"], "the others stay");
-  assert.equal((await call("unchoose_competitor", { project: P.id, domain: "never.invalid" })).offClientList, false, "a domain not chosen: nothing to change");
+  const noteNow = (await vaultTable("project"))[0].competitorNotes?.["other.invalid"];
+  assert.equal(noteNow?.status, "stopped");
+  assert.equal(noteNow?.note, "San Jose shop, not in the client's area");
+  assert.equal(noteNow?.by, "claude", "the reason is kept with who gave it");
+  assert.equal((await call("unchoose_competitor", { project: P.id, domain: "never.invalid", reason: "not ours" })).offClientList, false, "a domain not chosen: nothing to change");
+  const kept = await call("note_competitor", { project: P.id, domain: "rival.invalid", note: "#1 on the map for every keyword" });
+  assert.equal(kept.status, "watching");
+  assert.equal((await vaultTable("project"))[0].competitorNotes["rival.invalid"].note, "#1 on the map for every keyword");
+  await call("note_competitor", { project: P.id, domain: "never.invalid", note: "x y z" }, { expectError: true });
+  const gp = await call("get_project", { project: P.id });
+  assert.ok(gp.competitorNotes.some((n) => n.domain === "other.invalid" && n.status === "stopped"), "get_project carries the notes");
   await call("set_keyword_competitors", { project: P.id, keyword: "Ceramic Coating Naples", domains: ["rival.invalid", "other.invalid"] });
-  log("  ok: unchoose_competitor takes a competitor off the client's list and every keyword (dry run first; the rest kept)");
+  log("  ok: unchoose_competitor takes a competitor off the client's list and every keyword with its reason; note_competitor says why one is kept");
 
   const pos = await call("competitor_positions", { project: P.id, keyword: "ceramic coating naples" });
   assert.deepEqual(pos.checks.map((c) => c.positions), [

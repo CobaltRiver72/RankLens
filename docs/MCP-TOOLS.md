@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 312 tools: 293 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 313 tools: 294 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -2091,7 +2091,19 @@ Take one competitor OFF the client's competitor list and off EVERY tracked keywo
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `domain` | string | yes | The competitor's domain or URL. |
+| `reason` | string | yes | Why it is removed, in plain words, shown beside it in the app's "Stopped watching" list: "San Jose shop, not in the client's area", "the client's own sister business". Say who decided if it was the owner. |
 | `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `note_competitor`
+
+Leave a short note on one of the client's competitors: why it is KEPT ("same 3 services, #2 on the map for every tint keyword") or, for one already stopped, why it stays stopped. Shown beside it in the app (Competitors → Your chosen competitors), with who wrote it and when; the newest note replaces the last. To remove a competitor use unchoose_competitor (it takes the reason). Only notes the user agreed with, or your own reasons labelled as yours. dryRun first.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `domain` | string | yes |  |
+| `note` | string | yes |  |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `set_keyword_map_competitors`

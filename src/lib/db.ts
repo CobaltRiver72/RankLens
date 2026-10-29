@@ -105,6 +105,14 @@ export interface Ga4Link {
   connectedBy?: "operator" | "claude-after-yes";
 }
 
+/** A note on one competitor: whether it is being watched or was stopped, why, who decided and when. */
+export interface CompetitorNote {
+  status: "watching" | "stopped";
+  note: string;
+  by: "you" | "claude";
+  at: number;
+}
+
 export interface Project {
   id: string;
   name: string;
@@ -153,6 +161,11 @@ export interface Project {
    * keyword. Small; the positions themselves live in the server's market store.
    */
   competitorDomains?: string[];
+  /**
+   * Why a competitor was kept or stopped being watched, by domain: the owner's or Claude's note, newest decision only
+   * (src/lib/rank/competitorNotes.ts). A stopped one stays here so the reason and "Watch again" are kept.
+   */
+  competitorNotes?: Record<string, CompetitorNote>;
   /** When this client's tracked keywords are checked on Google (lib/rank/schedule.ts). Absent = off: nothing spends until it is switched on. */
   rankSchedule?: RankSchedule;
   /** The day the SEO project started (ms, UTC midnight): the SERP change log counts from here. Absent = from the first check. */

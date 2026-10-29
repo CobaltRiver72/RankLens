@@ -327,6 +327,7 @@ function describe(p) {
     cities: p.cities ?? [],
     competitorNames: p.competitorNames ?? [],
     competitorDomains: p.competitorDomains ?? [],
+    competitorNotes: Object.entries(p.competitorNotes ?? {}).map(([domain, n]) => ({ domain, status: n.status, note: n.note, by: n.by, at: new Date(n.at).toISOString() })),
     localPlaces: (p.localPlaces ?? []).map((x) => ({ name: x.name, region: x.region, source: x.source })),
     aiAliases: p.aiAliases ?? null,
     exclusions: { patterns: p.excludedPatterns ?? [], pages: p.excludedPages ?? [] },
