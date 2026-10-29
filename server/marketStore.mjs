@@ -1544,6 +1544,7 @@ function createMarketStore(db, file) {
    * as [{ merged, imports }] by competitor. Cached by the ids of the imports it came from: a committed import never changes.
    */
   const mergeCache = new Map();
+  const MERGE_CACHE_MAX_LINKS = 100_000;
   function mergedFor(project, competitor = null) {
     const byComp = new Map();
     for (const imp of currentImports(project, competitor)) (byComp.get(imp.competitor) ?? byComp.set(imp.competitor, []).get(imp.competitor)).push(imp);
@@ -1555,7 +1556,15 @@ function createMarketStore(db, file) {
         if (merged) mergeCache.delete(key);
         else merged = mergeCompetitor(comp, imports, (id) => prep("SELECT source_domain, source_url, target_url, anchor, nofollow, link_type, first_seen, last_seen, lost, dr, traffic, links, rank, spam, page_rank, placement FROM bl_link WHERE import_id = ?").all(id));
         mergeCache.set(key, merged);
-        while (mergeCache.size > 24) mergeCache.delete(mergeCache.keys().next().value);
+        // Kept small by LINKS, not by count: 24 competitors of 20,000 links each would hold ~480,000 merged links in memory on a 4 GB shared plan
+        // (the 2026-10-27 outage was memory). Oldest out first; the one just read always stays.
+        let held = 0;
+        for (const m of mergeCache.values()) held += m.recs.length;
+        while (mergeCache.size > 1 && (mergeCache.size > 24 || held > MERGE_CACHE_MAX_LINKS)) {
+          const oldest = mergeCache.keys().next().value;
+          held -= mergeCache.get(oldest).recs.length;
+          mergeCache.delete(oldest);
+        }
         return { merged, imports };
       });
   }

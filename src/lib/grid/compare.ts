@@ -37,7 +37,8 @@ export function gridDifferences(a: GridShape, b: GridShape): string[] {
   if (gridFamily(a.source) !== gridFamily(b.source)) out.push(`one is ${isImportedSource(a.source) ? sourceName(String(a.source)) : "a RankLens scan"}, the other ${isImportedSource(b.source) ? sourceName(String(b.source)) : "a RankLens scan"}`);
   if (a.size !== b.size) out.push(`${a.size}×${a.size} against ${b.size}×${b.size} points`);
   if (a.spacingMiles !== b.spacingMiles) out.push(`${a.spacingMiles} mi against ${b.spacingMiles} mi apart`);
-  if ((a.zoom ?? null) !== (b.zoom ?? null)) out.push(`zoom ${a.zoom ?? "not recorded"} against zoom ${b.zoom ?? "not recorded"}`);
+  // An imported grid records no zoom (stored as 0): only RankLens scans are told apart by zoom ("zoom 0 against zoom 12" said nothing).
+  if (!isImportedSource(a.source) && !isImportedSource(b.source) && (a.zoom ?? null) !== (b.zoom ?? null)) out.push(`zoom ${a.zoom ?? "not recorded"} against zoom ${b.zoom ?? "not recorded"}`);
   if ((a.device ?? "desktop") !== (b.device ?? "desktop")) out.push(`${a.device ?? "desktop"} against ${b.device ?? "desktop"}`);
   if (Math.abs(a.center.lat - b.center.lat) >= km || Math.abs(a.center.lng - b.center.lng) >= km) out.push("the grid is centred on a different spot");
   return out;

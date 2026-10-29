@@ -218,8 +218,8 @@ export function MapGrid() {
   const [picked, setPicked] = React.useState<string | null>(null);
   const [plan, setPlan] = React.useState<GridPlan | null>(null);
   const [confirm, setConfirm] = React.useState<null | GridCadence>(null);
-  // A bigger grid raises the cost of every scheduled scan: it asks first (a size change while no keyword is on a schedule saves at once).
-  const [sizeAsk, setSizeAsk] = React.useState<GridConfig["size"] | null>(null);
+  // "Make this the default": the client's default changes only after a second click (it moves every keyword without settings of its own).
+  const [defaultAsk, setDefaultAsk] = React.useState(false);
   // The same for one keyword's own grid: a bigger one on a schedule asks first.
   const [ownAsk, setOwnAsk] = React.useState<{ grid: Partial<GridConfig> | null } | null>(null);
   const [busy, setBusy] = React.useState(false);
@@ -431,11 +431,6 @@ export function MapGrid() {
   const leaderCols = React.useMemo(() => leaderColumns(detail, competitorMap), [detail, competitorMap]);
   const importedCols = React.useMemo(() => importedColumns(), []);
 
-  /** The client's grid. A keyword with a grid of its own keeps it: it is made whole first (withClientGrid). */
-  async function saveGrid(patch: Partial<GridConfig>) {
-    if (!project) return;
-    await db.project.update(project.id, { mapGrid: withClientGrid(project.mapGrid, patch), updatedAt: Date.now() });
-  }
   /** This keyword's own grid (null: back to the client's). */
   async function saveOwn(grid: Partial<GridConfig> | null) {
     if (!project || !keyword) return;
@@ -484,6 +479,8 @@ export function MapGrid() {
     setScans(null);
     setCmp("");
     setAsking(false);
+    setDefaultAsk(false);
+    setOwnAsk(null);
     setDetailFailed("");
   }
   /** Click a business in "Who owns the map": its dots, its pin and the points where it beats you are drawn, and the map is brought into view. */
@@ -556,9 +553,9 @@ export function MapGrid() {
   const offset = (p: ScanPoint) => whereFromShop(p.row, p.col, scanSize, scanSpacing);
   const cadenceNow = gridCadenceOf(project.mapGrid, keyword);
   const monthlyAt = (c: GridCadence | null) => gridMonthlyCost(cfg, c ? [{ keyword, cadence: c }] : [], ownGrids).usd;
-  /** What the schedule costs a month with the client's size changed: keywords with a grid of their own keep it. */
-  const monthlyWithClientSize = (size: GridConfig["size"]) => {
-    const g = withClientGrid(project.mapGrid, { size });
+  /** What the schedule costs a month with this keyword's grid made the client's default (keywords with settings of their own keep them). */
+  const monthlyWithDefault = () => {
+    const g = withKeywordGrid(withClientGrid(project.mapGrid, { size: eff.size, spacingMiles: eff.spacingMiles, zoom: eff.zoom }), keyword, null);
     return gridMonthlyCost(savedGrid(g), scheduled, g.keywordGrid).usd;
   };
   /** What the schedule costs a month with this keyword's own grid changed (patch; null: the client's), the other keywords as they are. */
@@ -649,7 +646,7 @@ export function MapGrid() {
                 <Loader2 className="animate-spin" aria-hidden /> Scanning…
               </Button>
             ) : (
-              <ConfirmCost label="Scan now" cost={`about ${fmtMoney(cost.perKeywordUsd)}`} icon={<RefreshCw aria-hidden />} busy={busy} onConfirm={scanNow} />
+              <ConfirmCost label={`Scan now · ${eff.size}×${eff.size}, ${eff.spacingMiles} mi`} cost={`about ${fmtMoney(cost.perKeywordUsd)}`} icon={<RefreshCw aria-hidden />} busy={busy} onConfirm={scanNow} />
             )}
           </>
         }
@@ -659,24 +656,26 @@ export function MapGrid() {
 
       {shownRow?.setAside && <AsideBanner scan={shownRow} busy={asideBusy} onBringBack={() => void setAside(shownRow.id, false)} />}
 
-      {/* Scan settings: one line saying what the next scan uses; "Edit settings" opens the controls. The long cost paragraph sits behind the (i). */}
+      {/* Scan settings: THIS keyword's grid (Grid, Apart and Zoom change only the keyword on screen, never the others: Kalraj, 2026-10-28, set
+          7×7 · 1 mi to check "ppf" alone and every keyword then scanned at 7×7). The client's default, used by keywords without a grid of their
+          own, changes only through its own button. The long cost paragraph sits behind the (i). */}
       <Card className="space-y-3 p-4" aria-label="Scan settings">
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
           <div className="min-w-0">
             <h3 className="flex items-center gap-1 text-sm font-semibold">
-              Scan settings
+              Scan settings for “{keyword}”
               <InfoTip label="What a scan costs and how it works">
                 <span className="block">
-                  Grid, Apart and Zoom are the client's grid: every keyword without a grid of its own scans on it. Changing them never changes a keyword that has its own.
+                  These settings are this keyword’s only: changing them never changes another keyword. Keywords you never set use the client’s default ({cfg.size}×{cfg.size} · {cfg.spacingMiles} mi · zoom {cfg.zoom}).
                 </span>
                 <span className="mt-1.5 block">
                   {eff.size * eff.size} points {spacingLabel(eff.spacingMiles)} apart cover {Math.round(gridSpanMiles(eff) * 100) / 100} × {Math.round(gridSpanMiles(eff) * 100) / 100} miles around your shop at zoom {eff.zoom} ({eff.size * eff.size} Google Maps checks at ${((cost.perKeywordUsd / cost.points) || 0).toFixed(4)}, {fmtMoney(cost.perKeywordUsd)} a scan, a few minutes). A scan only starts when you press the button
-          {cadenceNow ? `, or ${GRID_CADENCE_LABEL[cadenceNow].toLowerCase()} for this keyword` : ""}. The zoom costs nothing; scans at a different zoom are not compared with each other. A point where Google lists fewer than 5 businesses is asked again a step wider (at most twice, down to zoom 10): {fmtMoney(gridScanCost(1, 20))} a point each time, added to that scan's cost (through the daily spend limit). The same setting is on SERP Tracker → Tracking setup.
+          {cadenceNow ? `, or ${GRID_CADENCE_LABEL[cadenceNow].toLowerCase()} for this keyword` : ""}. The zoom costs nothing; scans at a different zoom are not compared with each other. A point where Google lists fewer than 5 businesses is asked again a step wider (at most twice, down to zoom 10): {fmtMoney(gridScanCost(1, 20))} a point each time, added to that scan's cost (through the daily spend limit).
                 </span>
               </InfoTip>
             </h3>
             <p className="text-xs text-muted-foreground">
-              {eff.size}×{eff.size} · {eff.spacingMiles} mi apart · zoom {eff.zoom} · {ownNow ? "this keyword's own grid" : "the client's grid"} · {cadenceNow ? GRID_CADENCE_LABEL[cadenceNow].toLowerCase() : "scanned by hand only"} · {fmtMoney(cost.perKeywordUsd)} a scan
+              {eff.size}×{eff.size} · {eff.spacingMiles} mi apart · zoom {eff.zoom} · {ownNow ? "set for this keyword" : "the client’s default"} · {cadenceNow ? GRID_CADENCE_LABEL[cadenceNow].toLowerCase() : "scanned by hand only"} · {fmtMoney(cost.perKeywordUsd)} a scan
             </p>
           </div>
           <Button variant="outline" size="sm" aria-expanded={settingsOpen} onClick={() => setSettingsOpen((v) => !v)}>
@@ -685,18 +684,10 @@ export function MapGrid() {
         </div>
         {settingsOpen && (
           <div className="space-y-3 border-t pt-3">
+        <p className="text-xs text-muted-foreground">Only “{keyword}” changes. Every other keyword keeps its own settings.</p>
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           <Field label="Grid">
-            <Select
-              value={cfg.size}
-              className="w-full"
-              onChange={(e) => {
-                const next = Number(e.target.value) as GridConfig["size"];
-                setConfirm(null);
-                if (scheduled.length > 0 && monthlyWithClientSize(next) > gridMonthlyCost(cfg, scheduled, ownGrids).usd + 1e-9) setSizeAsk(next);
-                else void saveGrid({ size: next });
-              }}
-            >
+            <Select value={eff.size} className="w-full" onChange={(e) => changeOwn({ size: Number(e.target.value) as GridConfig["size"] })}>
               {GRID_SIZES.map((n) => (
                 <option key={n} value={n}>
                   {n} × {n}
@@ -705,8 +696,8 @@ export function MapGrid() {
             </Select>
           </Field>
           <Field label="Apart">
-            <Select value={cfg.spacingMiles} className="w-full" onChange={(e) => (void saveGrid({ spacingMiles: Number(e.target.value) }), setConfirm(null))}>
-              {[...new Map([...spacingOptions(), { miles: cfg.spacingMiles, label: spacingLabel(cfg.spacingMiles) }].map((o) => [o.miles, o])).values()].sort((a, b) => a.miles - b.miles).map((o) => (
+            <Select value={eff.spacingMiles} className="w-full" onChange={(e) => changeOwn({ spacingMiles: Number(e.target.value) })}>
+              {[...new Map([...spacingOptions(), { miles: eff.spacingMiles, label: spacingLabel(eff.spacingMiles) }].map((o) => [o.miles, o])).values()].sort((a, b) => a.miles - b.miles).map((o) => (
                 <option key={o.miles} value={o.miles}>
                   {o.label}
                 </option>
@@ -715,22 +706,13 @@ export function MapGrid() {
           </Field>
           {/* How wide an area Google Maps answers for at each point. Too close (14) and Google lists only 1–3 businesses: thin
               answers. A town reads well at 12; a rural area, where shops are miles apart, needs 11 or 10. Free to change. */}
-          <Field label="Zoom" help={ZOOM_CHOICES.find((c) => c.zoom === cfg.zoom)?.help ?? "Set by a one-time scan or an older setting."}>
-            <Select value={cfg.zoom} className="w-full" onChange={(e) => (void saveGrid({ zoom: Number(e.target.value) }), setConfirm(null))}>
-              {[...ZOOM_CHOICES.map((c) => ({ zoom: c.zoom, label: c.label })), ...(ZOOM_CHOICES.some((c) => c.zoom === cfg.zoom) ? [] : [{ zoom: cfg.zoom, label: zoomLabel(cfg.zoom) }])].map((o) => (
+          <Field label="Zoom" help={ZOOM_CHOICES.find((c) => c.zoom === eff.zoom)?.help ?? "Set by a one-time scan or an older setting."}>
+            <Select value={eff.zoom} className="w-full" onChange={(e) => changeOwn({ zoom: Number(e.target.value) })}>
+              {[...ZOOM_CHOICES.map((c) => ({ zoom: c.zoom, label: c.label })), ...(ZOOM_CHOICES.some((c) => c.zoom === eff.zoom) ? [] : [{ zoom: eff.zoom, label: zoomLabel(eff.zoom) }])].map((o) => (
                 <option key={o.zoom} value={o.zoom}>
                   {o.label}
                 </option>
               ))}
-            </Select>
-          </Field>
-        </div>
-        {/* This keyword: how often it is scanned, and whether it uses the client's grid or its own (a keyword that keeps a size while the client's changes, or a service that earned a wider one). */}
-        <div className="grid gap-3 border-t pt-3 sm:grid-cols-2 xl:grid-cols-4">
-          <Field label="This keyword’s grid" help={ownNow ? "Its own: the client's grid can change without moving it." : "The client's grid."}>
-            <Select value={ownNow ? "own" : "client"} className="w-full" onChange={(e) => changeOwn(e.target.value === "own" ? {} : null)}>
-              <option value="client">Use the client’s grid</option>
-              <option value="own">Its own grid</option>
             </Select>
           </Field>
           <Field label="Scan this keyword on a schedule">
@@ -753,36 +735,47 @@ export function MapGrid() {
             </Select>
           </Field>
         </div>
-        {ownNow && (
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <Field label="Its grid">
-              <Select value={eff.size} className="w-full" onChange={(e) => changeOwn({ size: Number(e.target.value) as GridConfig["size"] })}>
-                {GRID_SIZES.map((n) => (
-                  <option key={n} value={n}>
-                    {n} × {n}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            <Field label="Its spacing">
-              <Select value={eff.spacingMiles} className="w-full" onChange={(e) => changeOwn({ spacingMiles: Number(e.target.value) })}>
-                {[...new Map([...spacingOptions(), { miles: eff.spacingMiles, label: spacingLabel(eff.spacingMiles) }].map((o) => [o.miles, o])).values()].sort((a, b) => a.miles - b.miles).map((o) => (
-                  <option key={o.miles} value={o.miles}>
-                    {o.label}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            <Field label="Its zoom" help={ZOOM_CHOICES.find((c) => c.zoom === eff.zoom)?.help}>
-              <Select value={eff.zoom} className="w-full" onChange={(e) => changeOwn({ zoom: Number(e.target.value) })}>
-                {[...ZOOM_CHOICES.map((c) => ({ zoom: c.zoom, label: c.label })), ...(ZOOM_CHOICES.some((c) => c.zoom === eff.zoom) ? [] : [{ zoom: eff.zoom, label: zoomLabel(eff.zoom) }])].map((o) => (
-                  <option key={o.zoom} value={o.zoom}>
-                    {o.label}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-          </div>
+        {/* The client's default: what keywords without settings of their own scan on. Changed only here, on purpose, never by the boxes above. */}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t pt-3 text-xs text-muted-foreground">
+          <span>
+            Client’s default (keywords you never set): {cfg.size}×{cfg.size} · {cfg.spacingMiles} mi · zoom {cfg.zoom}.
+          </span>
+          {ownNow && (
+            <Button size="sm" variant="ghost" onClick={() => changeOwn(null)}>
+              Use the default for “{keyword}”
+            </Button>
+          )}
+          {(eff.size !== cfg.size || eff.spacingMiles !== cfg.spacingMiles || eff.zoom !== cfg.zoom) && (
+            <Button size="sm" variant="outline" onClick={() => setDefaultAsk(true)}>
+              Make {eff.size}×{eff.size} · {eff.spacingMiles} mi the default
+            </Button>
+          )}
+        </div>
+        {defaultAsk && (
+          <Note
+            tone="warning"
+            actions={
+              <>
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    // The default takes this keyword's grid; this keyword then simply uses the default. Keywords with settings of their own keep them.
+                    const g = withKeywordGrid(withClientGrid(project.mapGrid, { size: eff.size, spacingMiles: eff.spacingMiles, zoom: eff.zoom }), keyword, null);
+                    void db.project.update(project.id, { mapGrid: g, updatedAt: Date.now() });
+                    setDefaultAsk(false);
+                  }}
+                >
+                  Yes, make it the default{scheduled.length ? ` · about ${fmtMoney(monthlyWithDefault())} a month, was ${fmtMoney(gridMonthlyCost(cfg, scheduled, ownGrids).usd)}` : ""}
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setDefaultAsk(false)}>
+                  Cancel
+                </Button>
+              </>
+            }
+          >
+            Every keyword without settings of its own will scan at {eff.size}×{eff.size} · {eff.spacingMiles} mi · zoom {eff.zoom}
+            {Object.keys(ownGrids ?? {}).filter((k) => k !== rosterKey(keyword)).length ? ` (${Object.keys(ownGrids ?? {}).filter((k) => k !== rosterKey(keyword)).length} with their own keep theirs)` : ""}.
+          </Note>
         )}
         {ownAsk && (
           <Note
@@ -801,54 +794,18 @@ export function MapGrid() {
             “{keyword}” is scanned on a schedule: this grid costs more a scan.
           </Note>
         )}
-        {/* The settings above are the client's, for the next scan; the scan on the map may have been made with others. Said, never
-            changed on its own: "Use these settings" copies them (free; a bigger grid on a schedule still asks first). */}
+        {/* The scan on the map may have been made with other settings: said plainly, never changed from here (a "Use these settings" button here
+            copied the map's OLD scan into the settings and undid a 9×9 Kalraj had just picked, 2026-10-28). */}
         {detail && detail.scan.status !== "running" && (() => {
           const s = detail.scan;
           const sZoom = s.imported ? eff.zoom : s.zoom;
           if (s.size === eff.size && s.spacingMiles === eff.spacingMiles && sZoom === eff.zoom) return null;
-          const bigger = scheduled.length > 0 && scanCost({ ...cfg, size: s.size as GridConfig["size"] }, 1).perKeywordUsd > scanCost(cfg, 1).perKeywordUsd;
           return (
-            <Note
-              tone="neutral"
-              actions={
-                <Button size="sm" variant="outline" onClick={() => {
-                    // A keyword with a grid of its own takes them as its own (the client's grid stays).
-                    if (ownNow) return changeOwn({ size: s.size as GridConfig["size"], spacingMiles: s.spacingMiles, ...(s.imported ? {} : { zoom: s.zoom }) });
-                    // One write (each save reads the saved grid, so two would undo each other). A bigger grid on a schedule still asks first.
-                    const rest = { spacingMiles: s.spacingMiles, ...(s.imported ? {} : { zoom: s.zoom }) };
-                    if (bigger) {
-                      void saveGrid(rest);
-                      setSizeAsk(s.size as GridConfig["size"]);
-                    } else void saveGrid({ ...rest, size: s.size as GridConfig["size"] });
-                  }}
-                >
-                  Use these settings
-                </Button>
-              }
-            >
-              The scan on the map ({fmtDateTime(s.startedAt)}) was made at {scanLabel(s)}. “Scan now” uses {ownNow ? "this keyword’s own grid" : "the settings above"}: {eff.size}×{eff.size} · {eff.spacingMiles} mi · zoom {eff.zoom}.
+            <Note tone="neutral">
+              The scan on the map ({fmtDateTime(s.startedAt)}) was made at {scanLabel(s)}. “Scan now” will scan {eff.size}×{eff.size} · {eff.spacingMiles} mi · zoom {eff.zoom}.
             </Note>
           );
         })()}
-        {/* A bigger grid or a more frequent schedule raises the monthly cost: the Select above is the first click, this is the second. */}
-        {sizeAsk && (
-          <Note
-            tone="warning"
-            actions={
-              <>
-                <Button size="sm" onClick={() => (void saveGrid({ size: sizeAsk }), setSizeAsk(null))}>
-                  Yes, use {sizeAsk} × {sizeAsk} · about {fmtMoney(monthlyWithClientSize(sizeAsk))} a month, was {fmtMoney(gridMonthlyCost(cfg, scheduled, ownGrids).usd)}
-                </Button>
-                <Button size="sm" variant="ghost" onClick={() => setSizeAsk(null)}>
-                  Cancel
-                </Button>
-              </>
-            }
-          >
-            {sizeAsk} × {sizeAsk} costs {fmtMoney(scanCost({ ...cfg, size: sizeAsk }, 1).perKeywordUsd)} a scan, and {scheduled.length} keyword{scheduled.length === 1 ? " is" : "s are"} scanned on a schedule{Object.keys(ownGrids ?? {}).length ? ` (${Object.keys(ownGrids ?? {}).length} with a grid of their own keep it)` : ""}.
-          </Note>
-        )}
         {confirm && (
           <Note
             tone="warning"

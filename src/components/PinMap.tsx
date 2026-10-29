@@ -73,14 +73,19 @@ export function PinMap({
         }).addTo(map);
         state.current = { L, map, layer: L.layerGroup().addTo(map) };
         placeRef.current();
-        // The page settles after the map opens (a table above it, a scrollbar, the sidebar): when the box changes size, keep the map true to it and, while it is
-        // still the view the map opened on (a couple of seconds), fit the pins again so the whole grid stays centred.
+        // The page settles after the map opens (a table above it, a scrollbar, the sidebar, two maps side by side): when the box changes size, keep the
+        // map true to it and, until the person moves or zooms it, fit the pins again so the whole grid stays centred. (A two-second window used to
+        // end before the side-by-side maps had their width: they stayed fitted to a narrow box, zoomed far out, the dots piled on each other.)
+        const touch = () => (touched.current = true);
+        host.current.addEventListener("pointerdown", touch);
+        host.current.addEventListener("wheel", touch, { passive: true });
+        host.current.addEventListener("keydown", touch);
         if (typeof ResizeObserver !== "undefined" && host.current) {
           ro = new ResizeObserver(() => {
             const st = state.current;
             if (!st) return;
             st.map.invalidateSize({ animate: false });
-            if (Date.now() - fittedAt.current < 2500) {
+            if (fitted.current.n > 0 && !touched.current) {
               fitted.current = { key: fitted.current.key, n: 0 };
               placeRef.current();
             }
@@ -155,14 +160,15 @@ export function PinMap({
   // the pins arrive, so this also runs once it exists), when `fitKey` changes (another scan, another keyword), and when the pins first appear.
   // A pin change inside one scan (picking a competitor to look at) redraws and leaves the view where the person put it.
   const fitted = React.useRef<{ key: string | undefined; n: number }>({ key: undefined, n: 0 });
-  const fittedAt = React.useRef(0);
+  // Has the person moved or zoomed the map since it was last fitted? Then a resize no longer refits it.
+  const touched = React.useRef(false);
   function place() {
     const s = state.current;
     if (!s) return;
     draw();
     if (shouldFit(fitted.current, fitKey, markers.length)) {
+      if (fitted.current.key !== fitKey) touched.current = false;
       fitted.current = { key: fitKey, n: markers.length };
-      fittedAt.current = Date.now();
       s.map.invalidateSize({ animate: false });
       const pad = fitPadding(markers.map((m) => m.size));
       s.map.fitBounds(s.L.latLngBounds(markers.map((m) => [m.lat, m.lng] as [number, number])), { padding: [pad, pad], animate: false });
