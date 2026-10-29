@@ -26,6 +26,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { WORKSPACE_SCHEMA } from "./lmWorkspaceStore.mjs";
 import { mergeCompetitor, summaryOf } from "./competitorLinks.mjs";
+import { whoseWords, wrongSite } from "../src/lib/backlinks/whose.ts";
 
 const SCHEMA = `
 PRAGMA journal_mode = WAL;
@@ -1518,10 +1519,20 @@ function createMarketStore(db, file) {
     return n;
   }
 
-  /** Make an import count. The older imports of the same competitor + tool + report stop being current (kept as history). */
-  function commitImport(importId) {
+  /**
+   * Make an import count. The older imports of the same competitor + tool + report stop being current (kept as history).
+   * Refused when the file is another site's links (its rows point elsewhere, or its file name names another site): it would replace
+   * the competitor's real links (detaillounge.com's file saved as roughrate.com's, 2026-10-29). The import stays unfinished (never
+   * counted); `anyway` commits it after the person has said so.
+   */
+  function commitImport(importId, { anyway = false } = {}) {
     const imp = prep("SELECT * FROM bl_import WHERE id = ?").get(String(importId));
     if (!imp) throw new Error("no such import");
+    if (!anyway && !imp.complete) {
+      const rows = prep("SELECT target_url AS targetUrl FROM bl_link WHERE import_id = ? LIMIT 5000").all(String(importId));
+      const wrong = wrongSite({ fileName: imp.file_name, rows }, imp.competitor);
+      if (wrong) return { ok: false, code: "wrong-site", id: imp.id, competitor: imp.competitor, found: wrong.site, by: wrong.by, share: wrong.share, message: `This file is ${whoseWords(wrong)}, not ${imp.competitor}'s. Not saved.` };
+    }
     prep("UPDATE bl_import SET complete = 1 WHERE id = ?").run(String(importId));
     return { id: imp.id, competitor: imp.competitor, rows: imp.rows };
   }

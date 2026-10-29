@@ -714,7 +714,9 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
           return sendJson(res, 200, { ok: true, stored: store.addLinkRows(q("import"), body.rows) }), true;
         }
         if (req.method === "POST" && p === "/api/market/backlinks/commit") {
-          return sendJson(res, 200, { ok: true, ...store.commitImport(q("import")) }), true;
+          const r = store.commitImport(q("import"), { anyway: q("anyway") === "1" });
+          if (r.ok === false) return sendJson(res, 409, r), true;
+          return sendJson(res, 200, { ok: true, ...r }), true;
         }
         if (req.method === "GET" && p === "/api/market/backlinks/sources") {
           return sendJson(res, 200, { ok: true, sources: pullSources(pullDeps.env) }), true;

@@ -44,7 +44,8 @@ async function get<T>(q: string): Promise<T> {
 }
 
 /** Upload one parsed export as a competitor's links. Returns the rows stored. */
-export async function uploadCompetitorFile(projectId: string, competitor: string, f: ParsedBacklinkFile, onProgress?: (pct: number) => void): Promise<number> {
+/** `anyway`: the person confirmed a file that looks like another site's links (the server refuses it otherwise: whose.ts). */
+export async function uploadCompetitorFile(projectId: string, competitor: string, f: ParsedBacklinkFile, onProgress?: (pct: number) => void, anyway = false): Promise<number> {
   const report = competitorReportOf(f);
   if (!report) throw new Error(`${f.fileName}: only Ahrefs, Semrush or Mangools backlinks / referring-domains exports can describe a competitor.`);
   const qs = new URLSearchParams({ client: projectId, competitor, tool: f.tool ?? "file", report, fileName: f.fileName, ...(f.asOf ? { asOf: f.asOf } : {}) });
@@ -55,7 +56,7 @@ export async function uploadCompetitorFile(projectId: string, competitor: string
     stored += (await post<{ stored: number }>(`rows?import=${encodeURIComponent(importId)}`, { rows: rows.slice(i, i + CHUNK).map(rowOut) })).stored;
     onProgress?.(Math.round(((i + CHUNK) / Math.max(1, rows.length)) * 100));
   }
-  await post(`commit?import=${encodeURIComponent(importId)}`);
+  await post(`commit?import=${encodeURIComponent(importId)}${anyway ? "&anyway=1" : ""}`);
   return stored;
 }
 

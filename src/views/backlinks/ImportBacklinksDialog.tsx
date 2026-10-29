@@ -43,6 +43,7 @@ import { Section } from "@/components/ui/section";
 import { Textarea } from "@/components/ui/textarea";
 import { cn, fmtInt } from "@/lib/utils";
 import { competitorReportOf, uploadCompetitorFile } from "@/lib/market/backlinks";
+import { sameSite, whoseWords, wrongSite } from "@/lib/backlinks/whose";
 import { normalizeDomain, projectDomain } from "@/lib/projectDomain";
 
 const IGNORE = "__ignore__";
@@ -158,6 +159,8 @@ export function ImportBacklinksDialog({
   const [ownerOther, setOwnerOther] = React.useState("");
   const [compResult, setCompResult] = React.useState<{ competitor: string; files: number; rows: number; skipped: string[] } | null>(null);
   const competitorDomain = owner === "client" ? null : owner === "__other__" ? normalizeDomain(ownerOther) ?? null : owner;
+  // "Save anyway" after the warning that a file is another site's links (whose.ts). Cleared whenever the owner or the files change.
+  const [anyway, setAnyway] = React.useState(false);
 
   function reset() {
     setPhase("idle");
@@ -234,6 +237,25 @@ export function ImportBacklinksDialog({
   }
 
   const recognized = parsed?.files.filter((f) => f.tool !== null) ?? [];
+  // Whose links each file holds, against whose they are about to be saved as: the client's site or the chosen competitor's.
+  // A file that is another site's links is stopped here (detaillounge.com's file saved as roughrate.com's, 2026-10-29).
+  const clientSite = project ? projectDomain(project) ?? null : null;
+  const expected = competitorDomain ?? (owner === "client" ? clientSite : null);
+  const mismatches = React.useMemo(
+    () => (expected ? recognized.flatMap((f) => { const w = wrongSite(f, expected); return w ? [{ f, w }] : []; }) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [parsed, expected],
+  );
+  React.useEffect(() => setAnyway(false), [parsed, expected]);
+  // When every stopped file is one other site's: the one-click fix is to save them as that site's links.
+  const otherSite = mismatches.length && mismatches.every(({ w }) => sameSite(w.site, mismatches[0].w.site)) ? mismatches[0].w.site : null;
+  function saveAsSite(site: string) {
+    if (clientSite && sameSite(site, clientSite)) return setOwner("client");
+    const listed = (project?.competitorDomains ?? []).find((d) => sameSite(d, site));
+    if (listed) return setOwner(listed);
+    setOwner("__other__");
+    setOwnerOther(site);
+  }
 
   async function runCompetitorImport(competitor: string) {
     if (!parsed) return;
@@ -255,7 +277,7 @@ export function ImportBacklinksDialog({
       let rows = 0;
       for (const [i, f] of usable.entries()) {
         setProgressMsg(`${f.fileName}…`);
-        rows += await uploadCompetitorFile(projectId, competitor, f, (p) => setPct(Math.round(((i + p / 100) / usable.length) * 100)));
+        rows += await uploadCompetitorFile(projectId, competitor, f, (p) => setPct(Math.round(((i + p / 100) / usable.length) * 100)), anyway);
       }
       // Offered for the client's other keywords and imports from now on.
       if (project && !(project.competitorDomains ?? []).includes(competitor)) {
@@ -264,7 +286,8 @@ export function ImportBacklinksDialog({
       setCompResult({ competitor, files: usable.length, rows, skipped });
       setPhase("summary");
     } catch (e) {
-      fail("The competitor's links couldn't be saved. Try again.", e);
+      const msg = e instanceof Error ? e.message : "";
+      fail(/not saved/i.test(msg) ? msg : "The competitor's links couldn't be saved. Try again.", e);
     }
   }
 
@@ -502,6 +525,32 @@ export function ImportBacklinksDialog({
             )}
           </div>
         )}
+        {phase === "review" && parsed && expected && mismatches.length > 0 && (
+          <Note
+            tone="bad"
+            actions={
+              <>
+                {otherSite && (
+                  <Button size="sm" onClick={() => saveAsSite(otherSite)}>
+                    Save as {clientSite && sameSite(otherSite, clientSite) ? "this client's" : `${otherSite}'s`} links instead
+                  </Button>
+                )}
+                <Button size="sm" variant={anyway ? "outline" : "ghost"} aria-pressed={anyway} onClick={() => setAnyway((v) => !v)}>
+                  {anyway ? `Will save as ${expected}'s anyway` : `Save as ${expected}'s anyway`}
+                </Button>
+              </>
+            }
+          >
+            <p className="font-medium">Wrong site? Not saved yet.</p>
+            <ul className="mt-1 space-y-0.5 text-xs">
+              {mismatches.map(({ f, w }) => (
+                <li key={f.fileName} className="[overflow-wrap:anywhere]">
+                  {f.fileName} is {whoseWords(w)}, not {expected}'s.
+                </li>
+              ))}
+            </ul>
+          </Note>
+        )}
         {phase === "review" && parsed && initialTool && recognized.some((f) => f.tool !== initialTool) && (
           <Note tone="warning">
             You asked for a {TOOL_PLAIN[initialTool]} export, but {recognized.filter((f) => f.tool !== initialTool).map((f) => `${f.fileName} looks like ${f.tool ? TOOL_PLAIN[f.tool] : "another tool"}`).join("; ")}. It will be saved under the tool it looks like.
@@ -629,7 +678,7 @@ export function ImportBacklinksDialog({
               <Button variant="ghost" onClick={() => handleOpenChange(false)}>
                 Cancel
               </Button>
-              <Button onClick={runImport} disabled={recognized.length === 0 || (owner === "__other__" && !competitorDomain)}>
+              <Button onClick={runImport} disabled={recognized.length === 0 || (owner === "__other__" && !competitorDomain) || (mismatches.length > 0 && !anyway)}>
                 {competitorDomain ? `Save as ${competitorDomain}'s links` : `Import ${recognized.length} ${recognized.length === 1 ? "file" : "files"}`}
               </Button>
             </>

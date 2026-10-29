@@ -943,7 +943,7 @@ async function mcpPatchMeetsUnsavedEdit(): Promise<void> {
     headers: { "Content-Type": "application/json", "X-Vault-Base-Mtime": String(v.mtime()) },
     body: JSON.stringify({
       ops: [
-        { op: "put", table: "workItem", keyPath: "id", row: { ...v.onDisk().workItem!.find((w) => w.id === "w1"), notes: "written by Claude", updatedBy: "claude", updatedAt: 3 } },
+        { op: "put", table: "workItem", keyPath: "id", row: { ...v.onDisk().workItem!.find((w) => w.id === "w1"), notes: "written by Claude", title: "Same row, renamed by Claude", updatedBy: "claude", updatedAt: 3 } },
         { op: "put", table: "workItem", keyPath: "id", row: { ...v.onDisk().workItem!.find((w) => w.id === "w2"), title: "Retitled by Claude", updatedBy: "claude", updatedAt: 3 } },
         { op: "insert", table: "issue", keyPath: "id", row: { id: "iss|P|x", projectId: "P", title: "Found by Claude", category: "on-page", severity: "high", sourceTool: "manual", status: "open", firstSeen: "2026-09-25", linkedWorkItemIds: [], createdBy: "claude", createdAt: 3, updatedAt: 3 } },
       ],
@@ -956,6 +956,7 @@ async function mcpPatchMeetsUnsavedEdit(): Promise<void> {
   const disk = v.onDisk();
   check(v.log.some((l) => l === "PUT snapshot -> 412"), "(the browser's held save met 412 and merged)");
   check(disk.workItem!.find((w) => w.id === "w1")?.notes === "typed in the browser", "the browser's unsaved edit to the same row won — it was never lost");
+  check(disk.workItem!.find((w) => w.id === "w1")?.title === "Same row, renamed by Claude", "Claude's change to ANOTHER FIELD of the same row survived the browser's save (merged field by field, 2026-10-29)");
   check(disk.workItem!.find((w) => w.id === "w2")?.title === "Retitled by Claude", "Claude's change to another row survived the browser's save");
   check(disk.issue?.length === 1 && disk.issue[0].title === "Found by Claude", "Claude's new issue survived the browser's save");
   check((await a.db.workItem.get("w2"))?.title === "Retitled by Claude", "the browser pulled Claude's change");

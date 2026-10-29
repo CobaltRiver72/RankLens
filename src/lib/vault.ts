@@ -54,6 +54,7 @@
 // build to push.
 // ---------------------------------------------------------------------------
 
+import { mergeRow } from "@/lib/sync/merge3";
 import type {
   DBCore,
   DBCoreMutateRequest,
@@ -182,7 +183,15 @@ interface LogEntry {
   parents?: [string, IndexableType][];
   /** On the bookkeeping row only: the newest version a merge has started applying (see BASE_ID). */
   claim?: number;
+  /**
+   * For a pending put in a MERGE_TABLES table: the row as it was before this browser's first unsaved edit (null: it was new here).
+   * A pull merges field by field against it (mergeRow), so a change Claude made to another field of the same row is kept.
+   */
+  base?: Record<string, unknown> | null;
 }
+
+/** Rows both the app and Claude edit, small enough to keep a "before" copy of while an edit is unsaved. */
+const MERGE_TABLES = new Set(["project", "trackedKeyword", "service", "workItem", "issue", "gamePlanItem", "linkPlanItem", "annotation", "servicePage"]);
 
 /** A delete as it travels in a snapshot. */
 interface Tombstone {
@@ -303,6 +312,17 @@ async function mutateAndLog(table: DBCoreTable, log: DBCoreTable, req: DBCoreMut
       personBefore = undefined;
     }
   }
+  // The row as it was before the first unsaved edit (LogEntry.base), for a field-by-field merge on the next pull.
+  let bases: (Record<string, unknown> | null)[] | undefined;
+  let prevEntries: (LogEntry | undefined)[] | undefined;
+  if (op === "put" && MERGE_TABLES.has(name) && keys.length && keys.every((k) => k != null)) {
+    try {
+      prevEntries = (await log.getMany({ trans: req.trans, keys: keys.map((k) => idOf(name, k)) })) as (LogEntry | undefined)[];
+      bases = (await table.getMany({ trans: req.trans, keys })).map((r) => (isRecord(r) ? r : null));
+    } catch {
+      bases = undefined; // no copy: the pull falls back to "the unsaved row wins", as before
+    }
+  }
   const res = await table.mutate(req);
   const seq = Date.now();
   const entries: LogEntry[] = [];
@@ -311,6 +331,10 @@ async function mutateAndLog(table: DBCoreTable, log: DBCoreTable, req: DBCoreMut
     if (key == null || res.failures[i]) return;
     if (before && before[i] === undefined) return; // nothing was there to delete
     const e: LogEntry = { id: idOf(name, key), table: name, key, op, seq, pending: 1 };
+    if (bases) {
+      const prev = prevEntries?.[i];
+      e.base = prev?.pending === 1 && prev.base !== undefined ? prev.base : bases[i] ?? null;
+    }
     if (before && withParents) {
       const parents = parentRefs(name, before[i]);
       if (parents.length) e.parents = parents;
@@ -1199,9 +1223,27 @@ async function applyRows(t: Table, rows: unknown[], dead: DeadSet, snapMtime: nu
         entries.forEach((e, j) => {
           if (e?.pending === 1) pending.add(keys[j]);
         });
+        // A row this browser changed and has not saved, with its "before" copy: merged field by field (mergeRow), so the fields Claude
+        // or another device changed are kept and this browser's edits stay on top. It stays pending, its base moved to the server's row.
+        const mergeable = MERGE_TABLES.has(name) ? candidates.map((r, j) => ({ r, j })).filter(({ j }) => pending.has(keys[j]) && entries[j]?.base !== undefined) : [];
+        if (mergeable.length) {
+          const mine = await t.bulkGet(mergeable.map(({ j }) => keys[j]));
+          const merged: Record<string, unknown>[] = [];
+          const rebased: LogEntry[] = [];
+          mergeable.forEach(({ r, j }, n) => {
+            const local = mine[n];
+            if (!isRecord(local)) return;
+            const row = mergeRow(entries[j]!.base ?? null, local, r);
+            if (!sameRow(row, local)) merged.push(row);
+            rebased.push({ ...entries[j]!, base: r });
+            pending.delete(keys[j]); // handled: not "beaten" below
+          });
+          if (merged.length) await t.bulkPut(merged);
+          if (rebased.length) await vaultLog().bulkPut(rebased);
+        }
         // An unsaved local change wins. linkVendor's pending rows still go to
         // its guard, which folds newer paid lookups into them.
-        const chunk = name === "linkVendor" ? candidates : candidates.filter((_, j) => !pending.has(keys[j]));
+        const chunk = name === "linkVendor" ? candidates : candidates.filter((_, j) => !pending.has(keys[j]) && !mergeable.some((m) => m.j === j));
         // When the row it beats was last written by Claude (or another integration), say so: the next save puts this browser's whole
         // row back, undoing that change (a status Claude set, say), and nothing else would show it. Not merged field by field: this
         // browser does not keep the row as it was before its own edit, so it cannot tell which fields each side changed.
