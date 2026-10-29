@@ -31,6 +31,7 @@
 
 import { dfsFetch, dfsContext, runScope } from "./dfsClient.mjs";
 import { logApiUse } from "./apiUseSink.mjs";
+import { redactSecrets } from "./apiKeys.mjs";
 import { LINKS_GAP_MS, LINKS_PAGE, MangoolsError, mangoolsGet, mangoolsRowsLeft, sharedGate } from "./mangoolsClient.mjs";
 
 export const PULL_SOURCES = ["dataforseo", "ahrefs", "semrush", "mangools"];
@@ -264,7 +265,8 @@ async function semrush({ target, perDomain, limit, fetchImpl, env, reserve }) {
   const qs = new URLSearchParams({ key: env.SEMRUSH_API_KEY, type: perDomain ? "backlinks_refdomains" : "backlinks", target, target_type: "root_domain", export_columns: columns.join(","), display_limit: String(limit) });
   const res = await fetchImpl(`https://api.semrush.com/analytics/v1/?${qs}`);
   const text = await res.text();
-  if (!res.ok) throw new Error(`Semrush: HTTP ${res.status} ${text.slice(0, 120)}`);
+  // Semrush puts the key itself in some errors ("invalid api key: …"): masked before it can reach a screen or a log.
+  if (!res.ok || /invalid api key/i.test(text)) throw new Error(`Semrush: HTTP ${res.status} ${redactSecrets(text.slice(0, 160), env)}`);
   const recs = parseSemrush(text, columns);
   const rows = perDomain
     ? recs.map((r) => ({ sourceDomain: host(r.domain), linkCount: Number(r.backlinks_num) || null, firstSeen: day(r.first_seen), lastSeen: day(r.last_seen) }))

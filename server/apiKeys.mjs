@@ -26,6 +26,22 @@ import path from "node:path";
 import { dfsFetch } from "./dfsClient.mjs";
 import { mangoolsGet, mangoolsRowsLeft } from "./mangoolsClient.mjs";
 
+/** Every secret a provider error could echo back (a key, a password): never the DataForSEO login, which is an email. */
+const SECRET_ENV = ["DATAFORSEO_PASSWORD", "AHREFS_API_KEY", "SEMRUSH_API_KEY", "MANGOOLS_API_KEY"];
+/**
+ * A provider's message with every key in it masked to its last 4 characters. Semrush answers a bad key with the key itself in the text
+ * ("invalid api key: semrtkn-pat-…"), and that text was shown on Keys and tokens whole (2026-10-29), on a page that promises a key is
+ * never shown again. Anything that looks like a token is masked too, in case the key in the text is not the saved one.
+ */
+export function redactSecrets(text, env = process.env) {
+  let out = String(text ?? "");
+  for (const k of SECRET_ENV) {
+    const v = env?.[k];
+    if (typeof v === "string" && v.length >= 8) out = out.split(v).join(`…${v.slice(-4)}`);
+  }
+  return out.replace(/\b(semrtkn-[A-Za-z0-9_-]+|[A-Za-z0-9_-]{24,})\b/g, (m) => `…${m.slice(-4)}`);
+}
+
 export const PROVIDERS = {
   dataforseo: { label: "DataForSEO", env: ["DATAFORSEO_LOGIN", "DATAFORSEO_PASSWORD"], fields: ["login", "password"] },
   ahrefs: { label: "Ahrefs", env: ["AHREFS_API_KEY"], fields: ["key"] },
@@ -100,8 +116,14 @@ export function createApiKeys({ dir, env = process.env, fetchImpl = globalThis.f
       await write();
       apply();
     },
-    /** A free call that proves the key works and says what it can do. Spends nothing. */
+    /** A free call that proves the key works and says what it can do. Spends nothing. Its message never carries a key (redactSecrets). */
     async test(id) {
+      const r = await testRaw(id);
+      return { ...r, message: redactSecrets(r.message, env) };
+    },
+  };
+  async function testRaw(id) {
+    {
       if (!PROVIDERS[id]) throw Object.assign(new Error("unknown provider"), { status: 400 });
       if (!PROVIDERS[id].env.every((k) => env[k])) return { ok: false, message: "No key saved." };
       try {
@@ -154,8 +176,8 @@ export function createApiKeys({ dir, env = process.env, fetchImpl = globalThis.f
       } catch (e) {
         return { ok: false, message: String(e?.message || e) };
       }
-    },
-  };
+    }
+  }
 }
 
 /**

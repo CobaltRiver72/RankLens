@@ -94,7 +94,8 @@ function ProviderRow({ id, status, onChange }: { id: ProviderId; status: Provide
         <div className="min-w-0">
           <div className="flex items-center gap-2 text-sm font-medium">
             {status.label}
-            <Chip variant={status.configured ? "good" : "neutral"}>{status.configured ? "Connected" : "No key"}</Chip>
+            {/* "Connected" only while no test has said otherwise: a saved key the provider refuses is "Key refused" (Semrush, 2026-10-29). */}
+            <Chip variant={!status.configured ? "neutral" : note && !note.ok && busy === null ? "bad" : "good"}>{!status.configured ? "No key" : note && !note.ok && busy === null ? "Key refused" : "Connected"}</Chip>
           </div>
           <p className="text-xs text-muted-foreground">
             {status.configured ? `Key ${status.hint ?? ""} · ${status.from}${status.login ? ` · ${status.login}` : ""} · ` : ""}used for {USE[id]}
