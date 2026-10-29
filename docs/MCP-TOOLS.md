@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 311 tools: 292 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 312 tools: 293 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -2073,13 +2073,24 @@ Read-only. For a client's tracked keywords (or one): who ranks in the latest sto
 
 ### `set_keyword_competitors`
 
-Set exactly which competitor domains are tracked for one keyword (3–4 is what the plans read; at most 10). Replaces the keyword's list; a domain already on it keeps its date and who chose it. Each new domain is also added to the client's competitor list, so it is offered for its other keywords. The client's own domain is refused. Use suggest_competitors first and agree the choice with the user. dryRun first.
+Set exactly which competitor domains are tracked for one keyword (3–4 is what the plans read; at most 10). Replaces the keyword's list; a domain already on it keeps its date and who chose it. Each new domain is also added to the client's competitor list, so it is offered for its other keywords. A domain left out comes off THIS keyword only and stays on the client's list (the Competitors screens still show it): to drop a competitor, use unchoose_competitor. The client's own domain is refused. Use suggest_competitors first and agree the choice with the user. dryRun first.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `keyword` | string | yes |  |
 | `domains` | string[] | yes | Domains or URLs, e.g. ["rival.com", "https://other.com/"]. [] clears the list. |
+| `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `unchoose_competitor`
+
+Take one competitor OFF the client's competitor list and off EVERY tracked keyword's competitor list, in one write: what the app's Competitors → Your chosen competitors → Stop watching does. Use it whenever the user says to remove, drop or stop tracking a competitor: set_keyword_competitors only changes ONE keyword's list and never takes a domain off the client's list, so a competitor 'removed' that way still shows on every Competitors screen. Nothing is deleted: its Google checks, imported backlinks and history stay, and choose_competitor brings it back. Only on the user's word. dryRun first: it lists the keywords it comes off.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `domain` | string | yes | The competitor's domain or URL. |
 | `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 

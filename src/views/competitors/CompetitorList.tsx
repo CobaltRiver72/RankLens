@@ -21,7 +21,7 @@ import { CompetitorChips } from "@/views/market/Chips";
 import { RecommendedCompetitors } from "@/views/competitors/Recommended";
 import { serviceLabel } from "@/views/market/format";
 import { projectDomain } from "@/lib/projectDomain";
-import { withCompetitors } from "@/lib/rank/competitors";
+import { withCompetitors, withoutCompetitor } from "@/lib/rank/competitors";
 import { mapsMonthlyCost } from "@/lib/rank/mapsSchedule";
 import { rosterKey } from "@/lib/rank/types";
 import { useAppState } from "@/store/appState";
@@ -260,6 +260,77 @@ function CompetitorSheet({ line, chosen, busy, onChoose, onBacklinks, service, o
   );
 }
 
+/**
+ * The client's chosen competitors, every one, whether or not it shows in the stored checks (one chosen from a live Google search, or
+ * one that dropped out of the top 10, was on the list and on no screen: 2026-10-29). "Stop watching" takes it off the client's list and
+ * every keyword's (a second click confirms); its checks, backlinks and history stay, and Choose brings it back.
+ */
+function ChosenCompetitors({ project, keywords, seen, onOpen }: { project: Project; keywords: { id: string; query: string; competitors?: { domain: string; chosenBy: "user" | "claude"; since: number }[] }[] | undefined; seen: Set<string>; onOpen: (domain: string) => void }) {
+  const [asking, setAsking] = React.useState<string | null>(null);
+  const [busy, setBusy] = React.useState(false);
+  const [err, setErr] = React.useState<string | null>(null);
+  const list = project.competitorDomains ?? [];
+  const onKeywords = (d: string) => (keywords ?? []).filter((k) => (k.competitors ?? []).some((c) => c.domain === d)).length;
+  async function stop(domain: string) {
+    setBusy(true);
+    setErr(null);
+    try {
+      await db.transaction("rw", db.trackedKeyword, db.project, async () => {
+        const fresh = await db.project.get(project.id);
+        const kws = await db.trackedKeyword.where("projectId").equals(project.id).toArray();
+        const r = withoutCompetitor(fresh?.competitorDomains, kws, domain);
+        const now = Date.now();
+        for (const { keyword, competitors } of r.keywords) await db.trackedKeyword.update(keyword.id, { competitors, updatedAt: now });
+        if (r.wasListed) await db.project.update(project.id, { competitorDomains: r.clientList, updatedAt: now });
+      });
+      setAsking(null);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Section title={`Your chosen competitors · ${list.length}`} description="Every competitor on this client's list, whoever chose it (you or Claude). The ones not in the latest Google checks are listed here too.">
+      {list.length === 0 ? (
+        <p className="text-sm text-muted-foreground">None chosen yet. Press Choose on a competitor below.</p>
+      ) : (
+        <ul className="divide-y rounded-md border text-sm">
+          {list.map((d) => (
+            <li key={d} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+              <div className="min-w-0">
+                <button type="button" className="truncate font-medium hover:underline" onClick={() => onOpen(d)} title={`Open ${d}`}>
+                  {d}
+                </button>
+                <div className="text-xs text-muted-foreground">
+                  On {onKeywords(d)} keyword{onKeywords(d) === 1 ? "" : "s"}
+                  {seen.has(d) ? "" : " · not in the latest Google checks"}
+                </div>
+              </div>
+              {asking === d ? (
+                <div className="flex items-center gap-2">
+                  <Button size="xs" variant="outline" disabled={busy} onClick={() => void stop(d)}>
+                    Yes, stop watching
+                  </Button>
+                  <Button size="xs" variant="ghost" onClick={() => setAsking(null)}>
+                    Cancel
+                  </Button>
+                </div>
+              ) : (
+                <Button size="xs" variant="ghost" onClick={() => setAsking(d)} title="Takes it off this client's list and every keyword's. Its checks, backlinks and history are kept.">
+                  Stop watching
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {asking && <p className="text-xs text-muted-foreground">{asking} comes off the list and off every keyword. Its checks, backlinks and history are kept; Choose brings it back.</p>}
+      {err && <Note tone="bad">That didn't save. {err}</Note>}
+    </Section>
+  );
+}
+
 export function CompetitorList({ project }: { project: Project }) {
   const { setView, setScreenTab } = useAppState();
   const wide = useMediaQuery(TABLE_MEDIA);
@@ -384,6 +455,7 @@ export function CompetitorList({ project }: { project: Project }) {
     <div className="space-y-6">
       {error && <Note tone="bad">The stored checks couldn't be read. Reload to try again. ({error})</Note>}
       {chooseError && <Note tone="bad">Couldn't add that competitor. Try again. ({chooseError})</Note>}
+      <ChosenCompetitors project={project} keywords={keywords} seen={new Set(lines.map((l) => l.domain).filter((d): d is string => !!d))} onOpen={(d) => { const l = lines.find((x) => x.domain === d); if (l) setPicked(l.key); else setView("backlinks", { tab: competitorsPlace("links", d) }); }} />
       <RecommendedCompetitors project={project} />
       {!view.hasMaps && (
         <Note tone="warning">

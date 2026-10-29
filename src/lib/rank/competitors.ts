@@ -130,3 +130,24 @@ export function withCompetitors(current: readonly KeywordCompetitor[] | undefine
   if (out.length > 10) throw new Error("at most 10 competitors per keyword (3–4 is what the plan reads)");
   return out;
 }
+
+/**
+ * The client's competitor list and every keyword's list WITHOUT one domain: what "Stop watching" (app) and unchoose_competitor (MCP) write.
+ * Nothing about the competitor is deleted: its checks, imported backlinks and history stay, and choosing it again brings it back.
+ * Before 2026-10-29 nothing took a domain off the client's list: the MCP "removed" a competitor from keywords only, and every
+ * Competitors screen (which reads the client's list) still showed it.
+ */
+export function withoutCompetitor<K extends { competitors?: KeywordCompetitor[] }>(
+  clientList: readonly string[] | undefined,
+  keywords: readonly K[],
+  domain: string,
+): { clientList: string[]; keywords: { keyword: K; competitors: KeywordCompetitor[] }[]; wasListed: boolean } {
+  const want = normalizeDomain(domain) ?? domain.trim().toLowerCase();
+  const same = (d: string) => (normalizeDomain(d) ?? d) === want;
+  const list = clientList ?? [];
+  return {
+    clientList: list.filter((d) => !same(d)),
+    keywords: keywords.filter((k) => (k.competitors ?? []).some((c) => same(c.domain))).map((k) => ({ keyword: k, competitors: (k.competitors ?? []).filter((c) => !same(c.domain)) })),
+    wasListed: list.some(same),
+  };
+}

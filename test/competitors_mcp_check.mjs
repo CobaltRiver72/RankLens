@@ -157,6 +157,22 @@ async function main() {
   assert.equal((await call("suggest_competitors", { project: P.id, keyword: "ppf naples" })).keywords[0].suggestions[0].knownForClient, false);
   log("  ok: suggest_competitors and set_keyword_competitors (dry run first; the client's own site refused; the client's list grows)");
 
+  // unchoose_competitor: off the client's list AND every keyword's, in one write (set_keyword_competitors alone left it on the client's
+  // list, so the Competitors screens kept showing a competitor Claude said it had removed: 2026-10-29).
+  await call("set_keyword_competitors", { project: P.id, keyword: "ppf naples", domains: ["other.invalid"] });
+  const unDry = await call("unchoose_competitor", { project: P.id, domain: "https://www.other.invalid/", dryRun: true });
+  assert.equal(unDry.wrote, false);
+  assert.deepEqual(unDry.offKeywords.sort(), ["ceramic coating naples", "ppf naples"]);
+  assert.ok((await vaultTable("project"))[0].competitorDomains.includes("other.invalid"), "a dry run writes nothing");
+  const un = await call("unchoose_competitor", { project: P.id, domain: "other.invalid" });
+  assert.equal(un.offClientList, true);
+  assert.deepEqual((await vaultTable("project"))[0].competitorDomains, ["rival.invalid"], "off the client's list");
+  assert.ok((await vaultTable("trackedKeyword")).every((k) => !(k.competitors ?? []).some((c) => c.domain === "other.invalid")), "off every keyword");
+  assert.deepEqual((await vaultTable("trackedKeyword")).find((k) => k.query === "ceramic coating naples").competitors.map((c) => c.domain), ["rival.invalid"], "the others stay");
+  assert.equal((await call("unchoose_competitor", { project: P.id, domain: "never.invalid" })).offClientList, false, "a domain not chosen: nothing to change");
+  await call("set_keyword_competitors", { project: P.id, keyword: "Ceramic Coating Naples", domains: ["rival.invalid", "other.invalid"] });
+  log("  ok: unchoose_competitor takes a competitor off the client's list and every keyword (dry run first; the rest kept)");
+
   const pos = await call("competitor_positions", { project: P.id, keyword: "ceramic coating naples" });
   assert.deepEqual(pos.checks.map((c) => c.positions), [
     { "client.invalid": 3, "rival.invalid": 2, "other.invalid": 4 },

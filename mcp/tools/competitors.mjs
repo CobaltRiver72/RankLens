@@ -2,6 +2,7 @@
 //   suggest_competitors       READ. Per tracked keyword: who is in the latest stored top 10 (the client left out,
 //                             directories marked), the competitors already chosen, and the client's position.
 //   set_keyword_competitors   WRITE (dryRun first). Choose a keyword's competitors (the user and Claude decide).
+//   unchoose_competitor       WRITE (dryRun first). Take one competitor off the client's list AND every keyword's list (its data stays).
 //   set_keyword_map_competitors  WRITE (dryRun first). Choose the map-pack businesses compared with the client's Google Business Profile for a keyword.
 //   competitor_positions      READ. Our position and each chosen competitor's, check by check, from the market store.
 //   rank_schedule             READ. A client's schedule, its monthly cost, what is due now, the last runs.
@@ -13,7 +14,7 @@ import { z } from "zod";
 import { rosterKey } from "../../src/lib/rank/types.ts";
 import { normalizeSerpDepth } from "../../src/lib/serp/depth.ts";
 import { normalizeDomain, projectDomain } from "../../src/lib/projectDomain.ts";
-import { positionOf, suggestCompetitors, topDomains, topOrganicPick, withCompetitors } from "../../src/lib/rank/competitors.ts";
+import { positionOf, suggestCompetitors, topDomains, topOrganicPick, withCompetitors, withoutCompetitor } from "../../src/lib/rank/competitors.ts";
 import { CADENCE_LABEL, DEVICE_LABEL, effectiveSchedule, monthlyCost, normalizeSchedule, unschedulable } from "../../src/lib/rank/schedule.ts";
 import { autoDepthExtra, autoDepthOn, isManualDepth } from "../../src/lib/rank/adaptiveDepth.ts";
 import { mapsMonthlyCost, normalizeMapsSchedule } from "../../src/lib/rank/mapsSchedule.ts";
@@ -105,7 +106,7 @@ export function registerCompetitorTools(server) {
     {
       title: "Choose a keyword's competitors",
       description:
-        "Set exactly which competitor domains are tracked for one keyword (3–4 is what the plans read; at most 10). Replaces the keyword's list; a domain already on it keeps its date and who chose it. Each new domain is also added to the client's competitor list, so it is offered for its other keywords. The client's own domain is refused. Use suggest_competitors first and agree the choice with the user. dryRun first.",
+        "Set exactly which competitor domains are tracked for one keyword (3–4 is what the plans read; at most 10). Replaces the keyword's list; a domain already on it keeps its date and who chose it. Each new domain is also added to the client's competitor list, so it is offered for its other keywords. A domain left out comes off THIS keyword only and stays on the client's list (the Competitors screens still show it): to drop a competitor, use unchoose_competitor. The client's own domain is refused. Use suggest_competitors first and agree the choice with the user. dryRun first.",
       inputSchema: {
         project: PROJECT,
         keyword: z.string(),
@@ -138,6 +139,46 @@ export function registerCompetitorTools(server) {
         keyword,
         competitors: out.result.competitors.map((c) => ({ domain: c.domain, chosenBy: c.chosenBy, since: iso(c.since) })),
         addedToClientList: out.result.addedToClient,
+      });
+    }),
+  );
+
+  server.registerTool(
+    "unchoose_competitor",
+    {
+      title: "Stop watching a competitor",
+      description:
+        "Take one competitor OFF the client's competitor list and off EVERY tracked keyword's competitor list, in one write: what the app's Competitors → Your chosen competitors → Stop watching does. Use it whenever the user says to remove, drop or stop tracking a competitor: set_keyword_competitors only changes ONE keyword's list and never takes a domain off the client's list, so a competitor 'removed' that way still shows on every Competitors screen. Nothing is deleted: its Google checks, imported backlinks and history stay, and choose_competitor brings it back. Only on the user's word. dryRun first: it lists the keywords it comes off.",
+      inputSchema: { project: PROJECT, domain: z.string().min(3).max(300).describe("The competitor's domain or URL."), evidence: EVIDENCE, dryRun: DRY_RUN },
+    },
+    guarded(async ({ project, domain, evidence, dryRun }) => {
+      const p0 = await resolveProject(project);
+      const want = normalizeDomain(domain);
+      if (!want) throw new Error(`"${domain}" is not a domain.`);
+      const out = await writeTables(
+        ["trackedKeyword", "project"],
+        (t) => {
+          const p = (t.project || []).find((x) => x.id === p0.id);
+          if (!p) throw new Error(`${p0.name} was not found.`);
+          const kws = (t.trackedKeyword || []).filter((k) => k.projectId === p0.id);
+          const r = withoutCompetitor(p.competitorDomains, kws, want);
+          if (!r.wasListed && !r.keywords.length) return { ops: [], result: { wasListed: false, keywords: [] } };
+          const { now } = clock();
+          const ops = r.keywords.map(({ keyword, competitors }) => ({ op: "put", table: "trackedKeyword", row: { ...keyword, competitors, ...(evidence ? { evidence } : {}), updatedAt: now, updatedBy: CLAUDE } }));
+          if (r.wasListed) ops.push({ op: "put", table: "project", row: { ...p, competitorDomains: r.clientList, updatedAt: now } });
+          return { ops, result: { wasListed: r.wasListed, keywords: r.keywords.map((k) => k.keyword.query), clientList: r.clientList } };
+        },
+        { dryRun },
+      );
+      const none = !out.result.wasListed && !out.result.keywords.length;
+      return json({
+        project: projectRef(p0),
+        ...writeReport(none ? `${want} is not one of ${p0.name}'s competitors: nothing to change.` : dryRun ? "Would stop watching it." : "Stopped watching it.", out),
+        domain: want,
+        offClientList: out.result.wasListed,
+        offKeywords: out.result.keywords,
+        ...(out.result.clientList ? { clientListNow: out.result.clientList } : {}),
+        note: "Its checks, imported backlinks and history are kept; choose_competitor brings it back.",
       });
     }),
   );
