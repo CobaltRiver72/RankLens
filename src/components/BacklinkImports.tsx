@@ -23,6 +23,7 @@ import { CheckRow, Field, Select } from "@/components/ui/field";
 import { ConfirmCost } from "@/components/ui/confirm-cost";
 import { Input } from "@/components/ui/input";
 import { Note } from "@/components/ui/note";
+import { Chip } from "@/components/ui/chip";
 import { ICON } from "@/lib/ui/sizes";
 import { fmtMoney } from "@/lib/ui/format";
 import { fmtInt } from "@/lib/utils";
@@ -31,6 +32,61 @@ const SOURCE_LABEL: Record<PullSource, string> = { dataforseo: "DataForSEO", ahr
 /** Mangools runs in the background and pulls a competitor's links (one request every 11 seconds): a client's own links come from a LinkMiner export. */
 const COMPETITORS_ONLY: PullSource[] = ["mangools"];
 const ROWS = [250, 1000, 2500, 5000, 10000, 20000];
+/** One paid pull of a competitor per API per day (the server refuses a second: marketApi PULL_EVERY_MS). */
+const PULL_EVERY_MS = 24 * 3_600_000;
+const TOOLS = ["ahrefs", "semrush", "mangools", "dataforseo"] as const;
+const TOOL_LABEL: Record<string, string> = { ahrefs: "Ahrefs", semrush: "Semrush", mangools: "Mangools", dataforseo: "DataForSEO", gsc: "Search Console" };
+
+/** What is already in RankLens for the client or a competitor, one line per tool: its newest import (date, rows, file or API). */
+interface Had {
+  tool: string;
+  at: number;
+  asOf: string | null;
+  rows: number;
+  api: boolean;
+}
+const day = (ms: number) => new Date(ms).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+const hoursWords = (ms: number) => (ms >= 3_600_000 ? `${Math.round(ms / 3_600_000)} h` : `${Math.max(1, Math.round(ms / 60_000))} min`);
+
+function useHad(projectId: string, competitor: string | null, tick: number): Had[] | null {
+  const own = useLiveQuery(() => db.backlinkImport.where("projectId").equals(competitor ? "" : projectId).toArray(), [projectId, competitor, tick]);
+  const [comp, setComp] = React.useState<Had[] | null>(null);
+  React.useEffect(() => {
+    if (!competitor) return setComp(null);
+    let live = true;
+    setComp(null);
+    fetch(`/api/market/backlinks/imports?client=${encodeURIComponent(projectId)}&competitor=${encodeURIComponent(competitor)}`, { cache: "no-store" })
+      .then((r) => r.json())
+      .then((b: { imports?: { tool: string; at: number; asOf: string | null; rows: number; source: string }[] }) => live && setComp((b.imports ?? []).map((i) => ({ tool: i.tool, at: i.at, asOf: i.asOf, rows: i.rows, api: i.source === "api" }))))
+      .catch(() => live && setComp([]));
+    return () => {
+      live = false;
+    };
+  }, [projectId, competitor, tick]);
+  if (competitor) return comp;
+  return own ? own.map((i) => ({ tool: i.tool, at: i.importedAt, asOf: i.asOf, rows: i.rowCount, api: !i.fileName })) : null;
+}
+
+/** "Ahrefs ✓ 29 Oct · 1,451" … "Mangools — not yet": what the client or competitor already has, so nobody goes back to the Competitors page to check. */
+function HadStrip({ had, competitor }: { had: Had[] | null; competitor: string | null }) {
+  if (!had) return <p className="text-xs text-muted-foreground">Reading what is already in RankLens…</p>;
+  const tools = competitor ? [...TOOLS] : [...TOOLS, "gsc"];
+  return (
+    <div className="space-y-1">
+      <p className="text-xs font-medium">Already in RankLens for {competitor ?? "this client"}</p>
+      <div className="flex flex-wrap gap-1.5">
+        {tools.map((t) => {
+          const newest = had.filter((h) => h.tool === t).sort((a, b) => b.at - a.at)[0];
+          return (
+            <Chip key={t} variant={newest ? "good" : "neutral"} title={newest ? `Newest: ${day(newest.at)}, ${fmtInt(newest.rows)} rows, ${newest.api ? "through the API" : "from a file"}${newest.asOf ? `; links as of ${newest.asOf}` : ""}` : "Nothing from this tool yet"}>
+              {TOOL_LABEL[t] ?? t} {newest ? `✓ ${day(newest.at)} · ${fmtInt(newest.rows)}` : "· not yet"}
+            </Chip>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 
 export function BacklinkImports({ projectId }: { projectId: string }) {
   const project = useLiveQuery(() => db.project.get(projectId), [projectId]);
@@ -49,6 +105,11 @@ export function BacklinkImports({ projectId }: { projectId: string }) {
 
   const competitor = whose === "client" ? null : whose === "__other__" ? normalizeDomain(other) ?? null : whose;
   const target = competitor ?? own ?? null;
+  // Read again after a fetch or an upload, so the strip says what just came in.
+  const [tick, setTick] = React.useState(0);
+  const had = useHad(projectId, competitor, tick);
+  // This competitor already pulled from this API within a day: the price button waits (the server refuses it anyway).
+  const pulledToday = competitor ? (had ?? []).filter((h) => h.api && h.tool === source && Date.now() - h.at < PULL_EVERY_MS).sort((a, b) => b.at - a.at)[0] ?? null : null;
 
   React.useEffect(() => {
     void pullSources().then(setSources, () => setSources(null));
@@ -101,6 +162,7 @@ export function BacklinkImports({ projectId }: { projectId: string }) {
     } finally {
       setBusy(false);
       setProgress(null);
+      setTick((n) => n + 1);
     }
   }
 
@@ -134,6 +196,7 @@ export function BacklinkImports({ projectId }: { projectId: string }) {
           </Field>
         )}
       </div>
+      {(competitor || whose === "client") && <HadStrip had={had} competitor={competitor} />}
 
       <div className="space-y-2 border-t pt-4">
         <h4 className="text-sm font-medium">Export files</h4>
@@ -169,7 +232,11 @@ export function BacklinkImports({ projectId }: { projectId: string }) {
         </div>
         <CheckRow checked={perDomain} onChange={setPerDomain} label="One link per referring domain" />
         <div className="flex flex-wrap items-center gap-2">
-          {estimate ? (
+          {pulledToday ? (
+            <span className="text-xs text-muted-foreground">
+              Pulled from {SOURCE_LABEL[source]} {hoursWords(Date.now() - pulledToday.at)} ago ({fmtInt(pulledToday.rows)} links). Once a day: the next pull opens in {hoursWords(pulledToday.at + PULL_EVERY_MS - Date.now())}.
+            </span>
+          ) : estimate ? (
             <ConfirmCost label="Fetch" cost={estimate.label} busy={busy} disabled={!target || keyMissing} onConfirm={fetchLinks} />
           ) : (
             <Button variant="outline" onClick={() => void seePrice()} disabled={busy || !target || keyMissing}>
@@ -182,7 +249,7 @@ export function BacklinkImports({ projectId }: { projectId: string }) {
       {busy && progress && <p className="text-xs text-muted-foreground">{progress}</p>}
       {note && <Note tone={note.ok ? "good" : "bad"}>{note.text}</Note>}
 
-      <ImportBacklinksDialog open={dialog} onOpenChange={setDialog} projectId={projectId} initialOwner={competitor ?? "client"} />
+      <ImportBacklinksDialog open={dialog} onOpenChange={(v) => (setDialog(v), !v && setTick((n) => n + 1))} projectId={projectId} initialOwner={competitor ?? "client"} />
     </Card>
   );
 }

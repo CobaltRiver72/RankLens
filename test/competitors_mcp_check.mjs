@@ -293,6 +293,14 @@ async function main() {
   assert.equal((await market("GET", `backlinks/summary?client=${P.id}`)).body.competitors.length, 0, "an uncommitted import doesn't count");
   await a.commit();
   await (await upload("other.invalid", "refdomains", [{ sourceDomain: "news.invalid", linkCount: 3, domainRating: 70 }, { sourceDomain: "forum.invalid", linkCount: 1, domainRating: 15 }], "semrush")).commit();
+  // Another site's file under this competitor: the commit refuses it (detaillounge.com's links saved as roughrate.com's, 2026-10-29).
+  const wrong = await upload("rival.invalid", "backlinks", Array.from({ length: 12 }, (_, i) => ({ ...link(`w${i}.invalid`, "x"), targetUrl: `https://elsewhere.invalid/p${i}` })));
+  const refused = await wrong.commit();
+  assert.equal(refused.status, 409);
+  assert.equal(refused.body.code, "wrong-site");
+  assert.equal(refused.body.found, "elsewhere.invalid");
+  assert.equal((await market("GET", `backlinks/imports?client=${P.id}&competitor=rival.invalid`)).body.imports.length, 1, "the refused import never counts");
+  log("  ok: a file of another site is refused at commit");
   assert.equal((await post(`import?client=${P.id}&competitor=x.invalid&tool=ahrefs&report=nonsense`)).status, 400);
   assert.equal((await post(`rows?import=nope`, { rows: [] })).status, 400);
 
@@ -377,6 +385,21 @@ async function main() {
   assert.ok(wit.mapCheck?.checkedAt);
   await call("what_it_takes", { project: P.id, keyword: "no location" }, { expectError: true });
   log("  ok: what_it_takes — the basis, ranking pages and counts from the latest check and the competitors' real links");
+  const post2 = async (q, body) => {
+    const r = await realFetch(`${base}/api/market/backlinks/${q}`, { method: "POST", headers: { cookie, "sec-fetch-site": "same-origin", ...(body ? { "content-type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    return { status: r.status, body: await r.json() };
+  };
+  // One paid pull per competitor and API a day: an API import of today locks the next pull (estimate says so; confirm is refused).
+  const apiBegin = await post2(`import?client=${P.id}&competitor=daily.invalid&tool=dataforseo&report=backlinks&source=api&asOf=2026-10-29`);
+  await post2(`rows?import=${apiBegin.body.importId}`, { rows: [{ ...link("api.invalid", "a"), targetUrl: "https://daily.invalid/" }] });
+  await post2(`commit?import=${apiBegin.body.importId}`);
+  const dayEst = await post2(`pull?client=${P.id}&competitor=daily.invalid&source=dataforseo`);
+  assert.ok(dayEst.body.pulledToday?.nextPullAt, "the estimate says it was pulled today");
+  const again = await post2(`pull?client=${P.id}&competitor=daily.invalid&source=dataforseo&confirm=1`);
+  assert.equal(again.status, 429);
+  assert.equal(again.body.code, "pulled-today");
+  assert.match(again.body.message, /Once a day/);
+  log("  ok: a competitor is pulled from one API at most once a day (the estimate says when the next pull opens)");
 }
 
 main()

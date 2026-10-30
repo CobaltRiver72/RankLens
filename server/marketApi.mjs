@@ -111,6 +111,10 @@ import { gridFamily, importSummary, placeImportedPoints, validateGridImport } fr
 
 const DAY = 86_400_000;
 const MAX_BODY = 12 * 1024 * 1024;
+/** A competitor's links are pulled from one API at most once in this long (files are not limited). */
+const PULL_EVERY_MS = 24 * 3_600_000;
+/** "3 h", "45 min": a wait or an age in words. */
+const agoWords = (ms) => (ms >= 3_600_000 ? `${Math.round(ms / 3_600_000)} h` : `${Math.max(1, Math.round(ms / 60_000))} min`);
 
 async function readBody(req) {
   const chunks = [];
@@ -724,8 +728,14 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
         if (req.method === "POST" && p === "/api/market/backlinks/pull") {
           if (!needClient()) return true;
           const o = { project: client, competitor: q("competitor"), source: q("source"), perDomain: q("perDomain") === "1", limit: Number(q("limit")) || 1000 };
+          // One paid pull per competitor and API a day (Kalraj, 2026-10-29): a second press within 24 hours buys the same links again.
+          // Said in the estimate too, so the app shows it before the button is pressed. Files are free and never limited.
+          const last = o.competitor ? store.competitorImports(client, o.competitor).find((i) => i.tool === o.source && i.source === "api" && now() - i.at < PULL_EVERY_MS) : null;
+          const running = o.source === "mangools" && [...pullJobs.values()].some((j) => j.state === "running" && j.client === client && j.competitor === hostOf(o.competitor));
+          const lock = last ? { lastPulledAt: new Date(last.at).toISOString(), rows: last.rows, nextPullAt: new Date(last.at + PULL_EVERY_MS).toISOString(), message: `${hostOf(o.competitor)} was pulled from ${o.source} ${agoWords(now() - last.at)} ago (${last.rows} links). Once a day: the next pull opens ${agoWords(last.at + PULL_EVERY_MS - now())} from now.` } : null;
           // Without confirm=1: the estimate only. Nothing is spent (Mangools' rows left are read, which is free).
-          if (q("confirm") !== "1") return sendJson(res, 200, { ok: true, dryRun: true, estimate: await estimatePullWithQuota(o, pullDeps), sources: pullSources(pullDeps.env) }), true;
+          if (q("confirm") !== "1") return sendJson(res, 200, { ok: true, dryRun: true, estimate: await estimatePullWithQuota(o, pullDeps), sources: pullSources(pullDeps.env), ...(lock ? { pulledToday: lock } : {}) }), true;
+          if (lock && !running) return sendJson(res, 429, { ok: false, code: "pulled-today", ...lock }), true;
           if (!spend) return sendJson(res, 503, { ok: false, code: "no-spend-guard" }), true;
           if (o.source === "mangools") {
             // One request every 11 seconds: too long to hold a request open, so it runs in the background and the caller reads its progress.

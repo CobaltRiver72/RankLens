@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { startThrowawayServer } from "./lib/throwawayServer.mjs";
+import { spendDay } from "../server/spendDay.mjs"; // the spend day is a Pacific day: after 5 PM it is not the UTC date
 
 const ok = (m) => console.log(`  ✓ ${m}`);
 const PASSWORD = "throwaway check";
@@ -54,7 +55,7 @@ const srv = await startThrowawayServer({
     o.store.close();
     // Today's spend so far: $4.50 of DataForSEO, 250 Ahrefs units, $0.75 of AI runs.
     fs.mkdirSync(path.join(stateDir, "spend"), { recursive: true });
-    fs.writeFileSync(path.join(stateDir, "spend", `${new Date().toISOString().slice(0, 10)}.json`), JSON.stringify({ ahrefsUnits: 250, dataforseoUsd: 4.5, semrushUnits: 0, aiUsd: 0.75 }));
+    fs.writeFileSync(path.join(stateDir, "spend", `${spendDay(Date.now())}.json`), JSON.stringify({ ahrefsUnits: 250, dataforseoUsd: 4.5, semrushUnits: 0, aiUsd: 0.75 }));
   },
 });
 try {
@@ -131,7 +132,7 @@ try {
 
   // --- spend_status
   const sp = await call("spend_status");
-  assert.equal(sp.day, new Date().toISOString().slice(0, 10));
+  assert.equal(sp.day, spendDay(Date.now()));
   assert.deepEqual(sp.dataforseo, { keySet: true, usedUsd: 4.5, ceilingUsd: 10, leftUsd: 5.5 });
   assert.deepEqual(sp.ahrefs, { keySet: false, usedUnits: 250, ceilingUnits: 1000, leftUnits: 750 });
   assert.equal(sp.ai.usedUsd, 0.75);

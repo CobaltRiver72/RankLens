@@ -13,6 +13,7 @@ import path from "node:path";
 import zlib from "node:zlib";
 import { PassThrough } from "node:stream";
 import type { AddressInfo } from "node:net";
+import { spendDay } from "../server/spendDay.mjs"; // the spend day is a Pacific day: after 5 PM it is not the UTC date
 
 let failures = 0;
 function assert(cond: boolean, msg: string): void {
@@ -325,7 +326,7 @@ async function main() {
     const st = await guard.status();
     assert(st.mangoolsRows === 1000 && st.maxMangools === 1000, `status reports rows used and the ceiling (${st.mangoolsRows}/${st.maxMangools})`);
     const dir2 = path.join(dataDir, "state-mg", "spend");
-    const rec = JSON.parse(fs.readFileSync(path.join(dir2, `${new Date().toISOString().slice(0, 10)}.json`), "utf8"));
+    const rec = JSON.parse(fs.readFileSync(path.join(dir2, `${spendDay(Date.now())}.json`), "utf8"));
     assert(rec.mangoolsRows === 1000, "kept in the day's spend file");
     delete process.env.MAX_MANGOOLS_ROWS_PER_DAY;
   }
@@ -337,7 +338,7 @@ async function main() {
     const guard = createSpendGuard(stateDir);
     const first = await guard.reserve({ dataforseoUsd: 1 });
     assert(first.ok, "a fresh day (no file yet) starts at zero and allows the call");
-    const day = new Date().toISOString().slice(0, 10);
+    const day = spendDay(Date.now());
     const file = path.join(stateDir, "spend", `${day}.json`);
     fs.writeFileSync(file, "{ not json");
     const damaged = await guard.reserve({ dataforseoUsd: 1 });
