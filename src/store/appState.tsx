@@ -39,6 +39,7 @@ export type ViewKey =
   | "portfolio"
   | "linkspend"
   | "costs"
+  | "settings"
   | "timeline"
   | "whatworked"
   | "reports"

@@ -1135,12 +1135,16 @@ async function handleRequestInner(req, res) {
 
     // What today's provider spend looks like against the ceilings.
     if (pathname === "/api/spend") return json(res, 200, await companion.spend.status());
-    // The owner raises (or resets, usd=default) the DataForSEO ceiling for today only: { dataforseoUsd } or { reset: true }. Ends at midnight Pacific.
-    if (pathname === "/api/spend/today" && req.method === "POST") {
-      const usd = url.searchParams.get("reset") === "1" ? null : Number(url.searchParams.get("dataforseoUsd"));
+    // Settings → Daily limits. today: raise one limit for this Pacific day only (?key=&value=, or ?key=&reset=1); the first form
+    // ?dataforseoUsd= still works. usual: change a limit's everyday ceiling (?key=&value=, or ?key=&reset=1: back to the server's setting).
+    if ((pathname === "/api/spend/today" || pathname === "/api/spend/usual") && req.method === "POST") {
+      const p = url.searchParams;
+      const key = p.get("key") ?? (p.has("dataforseoUsd") ? "dataforseoUsd" : null);
+      const value = p.get("reset") === "1" ? null : Number(p.get("value") ?? p.get("dataforseoUsd"));
       try {
-        const r = await companion.spend.setTodayLimit(usd);
-        console.log(`[ranklens] spend guard: today's DataForSEO limit ${usd == null ? "back to the usual" : `set to $${usd}`} (${r.day})`);
+        if (!key) return json(res, 400, { ok: false, message: "?key= is required" });
+        const r = pathname === "/api/spend/today" ? await companion.spend.setToday(key, value) : await companion.spend.setUsual(key, value);
+        console.log(`[ranklens] spend guard: ${pathname.endsWith("today") ? "today's" : "the usual"} ${key} limit ${value == null ? "reset" : `set to ${value}`} (${r.day})`);
         return json(res, 200, { ok: true, ...r });
       } catch (e) {
         return json(res, e?.status || 500, { ok: false, message: String(e?.message || e) });

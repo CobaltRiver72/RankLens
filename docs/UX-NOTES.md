@@ -66,3 +66,8 @@ Ideas and friction found while using RankLens. Not built yet unless marked. Newe
 - **A picture whenever a ranking improves** (a gain worth showing in the report, e.g. a better Google position, into the 3-pack,
   up on Google Maps), never when it drops.
 - **Until built:** leave the monthly set off.
+
+## 2026-10-29: controls live far from where the data is read
+- Kalraj: "very wrong positioning of the buttons … made RankLens very hard to use". Fetching / uploading backlinks lived only on Imports → Backlinks while the links are read on Backlinks. First fix: Backlinks → "Get backlinks" opens the same card in a side panel, set to the competitor on screen.
+- Same pattern elsewhere to review in the redesign: keys and limits (now Settings), map grid settings vs Tracking setup, competitor choosing on three screens (Competitors, Keyword page, Backlinks → Compare).
+- "Which tools have we pulled for this client / competitor?" had to be read off the Competitors → Imports grid: now a strip on the card.

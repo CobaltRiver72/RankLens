@@ -45,6 +45,13 @@ function envCeiling(name, dflt) {
 
 const num = (v) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0);
 
+/** The daily limits, in the order Settings → Daily limits lists them. */
+const LIMIT_KEYS = ["dataforseoUsd", "ahrefsUnits", "semrushUnits", "mangoolsRows", "aiUsd"];
+const LIMIT_LABEL = { dataforseoUsd: "DataForSEO", ahrefsUnits: "Ahrefs API", semrushUnits: "Semrush API", mangoolsRows: "Mangools backlink rows", aiUsd: "AI visibility (inside DataForSEO)" };
+const LIMIT_UNIT = { dataforseoUsd: "usd", ahrefsUnits: "units", semrushUnits: "units", mangoolsRows: "rows", aiUsd: "usd" };
+/** The most any one day may be set to, so a typo (an extra 0) can't open the gate wide. */
+const LIMIT_MAX = { dataforseoUsd: 300, ahrefsUnits: 1_000_000, semrushUnits: 500_000, mangoolsRows: 1_000_000, aiUsd: 100 };
+
 export function createSpendGuard(stateDir, { now = Date.now } = {}) {
   const dir = path.join(stateDir, "spend");
   const maxUnits = envCeiling("MAX_AHREFS_UNITS_PER_DAY", 50000);
@@ -57,6 +64,22 @@ export function createSpendGuard(stateDir, { now = Date.now } = {}) {
   // AI visibility runs (server/aiScheduler.mjs) count against the DataForSEO total AND against their own daily ceiling, so a big
   // AI cycle can never use up the day's rank checks.
   const maxAi = envCeiling("MAX_AI_USD_PER_DAY", 5);
+  // The ceilings as the server's environment sets them; the owner can change the usual one (Settings → Daily limits, kept in
+  // spend/limits.json) or raise it for one day only (kept in that day's file). Today's raise wins, then the usual, then the environment.
+  const ENV_LIMITS = { dataforseoUsd: maxUsd, ahrefsUnits: maxUnits, semrushUnits: maxSemrush, mangoolsRows: maxMangools, aiUsd: maxAi };
+  const usualFile = () => path.join(dir, "limits.json");
+  async function readUsual() {
+    try {
+      const j = JSON.parse(await fs.readFile(usualFile(), "utf8"));
+      const out = {};
+      for (const k of LIMIT_KEYS) if (typeof j?.[k] === "number" && Number.isFinite(j[k]) && j[k] > 0) out[k] = j[k];
+      return out;
+    } catch {
+      return {};
+    }
+  }
+  /** The ceiling of each limit right now: today's raise, else the usual one the owner set, else the environment's. */
+  const limitsFor = (rec, usual) => Object.fromEntries(LIMIT_KEYS.map((k) => [k, rec.today?.[k] ?? usual[k] ?? ENV_LIMITS[k]]));
 
   // The spend day is a Pacific calendar day (server/spendDay.mjs), not UTC: the total and the ceilings roll over at midnight Pacific.
   const today = () => spendDay(now());
@@ -83,9 +106,14 @@ export function createSpendGuard(stateDir, { now = Date.now } = {}) {
     }
     // Coerced: a record missing a field read as undefined + n = NaN, and a
     // NaN total never exceeds anything.
-    // `limitUsd`: a DataForSEO ceiling for THIS day only (setTodayLimit), kept in the day's own file so it ends at midnight Pacific by itself.
-    const limitUsd = typeof rec?.limitUsd === "number" && Number.isFinite(rec.limitUsd) && rec.limitUsd > 0 ? rec.limitUsd : undefined;
-    return { ahrefsUnits: num(rec?.ahrefsUnits), dataforseoUsd: num(rec?.dataforseoUsd), semrushUnits: num(rec?.semrushUnits), mangoolsRows: num(rec?.mangoolsRows), aiUsd: num(rec?.aiUsd), ...(limitUsd ? { limitUsd, limitSetAt: rec.limitSetAt ?? null } : {}) };
+    // `today`: ceilings for THIS day only (setToday), kept in the day's own file so they end at midnight Pacific by themselves.
+    // `limitUsd` is the first form of it (DataForSEO only, 2026-10-29).
+    const todayLimits = {};
+    for (const k of LIMIT_KEYS) {
+      const v = rec?.today?.[k] ?? (k === "dataforseoUsd" ? rec?.limitUsd : undefined);
+      if (typeof v === "number" && Number.isFinite(v) && v > 0) todayLimits[k] = v;
+    }
+    return { ahrefsUnits: num(rec?.ahrefsUnits), dataforseoUsd: num(rec?.dataforseoUsd), semrushUnits: num(rec?.semrushUnits), mangoolsRows: num(rec?.mangoolsRows), aiUsd: num(rec?.aiUsd), ...(Object.keys(todayLimits).length ? { today: todayLimits } : {}) };
   }
 
   /** What a refused call says when the count cannot be trusted: nothing is spent until it can. */
@@ -122,30 +150,42 @@ export function createSpendGuard(stateDir, { now = Date.now } = {}) {
     return run;
   };
 
-  function verdictFor(rec, ahrefsUnits, dataforseoUsd, semrushUnits = 0, aiUsd = 0, mangoolsRows = 0) {
-    if (rec.aiUsd + aiUsd > maxAi) {
-      return { ok: false, reason: `daily AI visibility ceiling reached ($${rec.aiUsd.toFixed(2)}/$${maxAi} used; this request needs $${aiUsd.toFixed(2)})` };
+  function verdictFor(rec, lim, ahrefsUnits, dataforseoUsd, semrushUnits = 0, aiUsd = 0, mangoolsRows = 0) {
+    const raised = (k) => (rec.today?.[k] ? ", today's raised limit" : "");
+    if (rec.aiUsd + aiUsd > lim.aiUsd) {
+      return { ok: false, reason: `daily AI visibility ceiling reached ($${rec.aiUsd.toFixed(2)}/$${lim.aiUsd} used${raised("aiUsd")}; this request needs $${aiUsd.toFixed(2)})` };
     }
-    if (rec.semrushUnits + semrushUnits > maxSemrush) {
-      return { ok: false, reason: `daily Semrush ceiling reached (${rec.semrushUnits}/${maxSemrush} units used; this request needs ${semrushUnits})` };
+    if (rec.semrushUnits + semrushUnits > lim.semrushUnits) {
+      return { ok: false, reason: `daily Semrush ceiling reached (${rec.semrushUnits}/${lim.semrushUnits} units used${raised("semrushUnits")}; this request needs ${semrushUnits})` };
     }
-    if (rec.mangoolsRows + mangoolsRows > maxMangools) {
-      return { ok: false, reason: `daily Mangools ceiling reached (${rec.mangoolsRows}/${maxMangools} backlink rows used; this request needs ${mangoolsRows})` };
+    if (rec.mangoolsRows + mangoolsRows > lim.mangoolsRows) {
+      return { ok: false, reason: `daily Mangools ceiling reached (${rec.mangoolsRows}/${lim.mangoolsRows} backlink rows used${raised("mangoolsRows")}; this request needs ${mangoolsRows})` };
     }
-    if (rec.ahrefsUnits + ahrefsUnits > maxUnits) {
-      return {
-        ok: false,
-        reason: `daily Ahrefs ceiling reached (${rec.ahrefsUnits}/${maxUnits} units used; this request needs ${ahrefsUnits})`,
-      };
+    if (rec.ahrefsUnits + ahrefsUnits > lim.ahrefsUnits) {
+      return { ok: false, reason: `daily Ahrefs ceiling reached (${rec.ahrefsUnits}/${lim.ahrefsUnits} units used${raised("ahrefsUnits")}; this request needs ${ahrefsUnits})` };
     }
-    const capUsd = rec.limitUsd ?? maxUsd;
-    if (rec.dataforseoUsd + dataforseoUsd > capUsd) {
-      return {
-        ok: false,
-        reason: `daily DataForSEO ceiling reached ($${rec.dataforseoUsd.toFixed(2)}/$${capUsd} used${rec.limitUsd ? ", today's raised limit" : ""}; this request needs $${dataforseoUsd.toFixed(2)})`,
-      };
+    if (rec.dataforseoUsd + dataforseoUsd > lim.dataforseoUsd) {
+      return { ok: false, reason: `daily DataForSEO ceiling reached ($${rec.dataforseoUsd.toFixed(2)}/$${lim.dataforseoUsd} used${raised("dataforseoUsd")}; this request needs $${dataforseoUsd.toFixed(2)})` };
     }
     return { ok: true };
+  }
+
+  /** A limit the owner typed: a positive number no bigger than its LIMIT_MAX. */
+  function checkedLimit(key, value) {
+    const n = Number(value);
+    if (!Number.isFinite(n) || n <= 0 || n > LIMIT_MAX[key]) throw Object.assign(new Error(`${LIMIT_LABEL[key]} must be above 0 and at most ${LIMIT_MAX[key]}`), { status: 400 });
+    return n;
+  }
+  /** Today's use against every limit, the old fields kept (maxUsd, maxUnits…: the ceilings in force now) for the screens that read them. */
+  function this_status(rec, usual) {
+    const lim = limitsFor(rec, usual);
+    const limits = LIMIT_KEYS.map((k) => ({ key: k, label: LIMIT_LABEL[k], unit: LIMIT_UNIT[k], used: rec[k], max: lim[k], usual: usual[k] ?? ENV_LIMITS[k], serverDefault: ENV_LIMITS[k], today: rec.today?.[k] ?? null, hardMax: LIMIT_MAX[k] }));
+    return {
+      ahrefsUnits: rec.ahrefsUnits, dataforseoUsd: rec.dataforseoUsd, semrushUnits: rec.semrushUnits, mangoolsRows: rec.mangoolsRows, aiUsd: rec.aiUsd,
+      maxUnits: lim.ahrefsUnits, maxUsd: lim.dataforseoUsd, maxSemrush: lim.semrushUnits, maxMangools: lim.mangoolsRows, maxAi: lim.aiUsd,
+      ...(rec.today?.dataforseoUsd ? { defaultMaxUsd: usual.dataforseoUsd ?? ENV_LIMITS.dataforseoUsd, todayOnly: true } : {}),
+      limits, day: today(), resets: SPEND_RESETS,
+    };
   }
 
   return {
@@ -153,7 +193,8 @@ export function createSpendGuard(stateDir, { now = Date.now } = {}) {
     async check({ ahrefsUnits = 0, dataforseoUsd = 0, semrushUnits = 0, aiUsd = 0, mangoolsRows = 0 }) {
       return serial(async () => {
         try {
-          return verdictFor(await read(), num(ahrefsUnits), num(dataforseoUsd), num(semrushUnits), num(aiUsd), num(mangoolsRows));
+          const rec = await read();
+          return verdictFor(rec, limitsFor(rec, await readUsual()), num(ahrefsUnits), num(dataforseoUsd), num(semrushUnits), num(aiUsd), num(mangoolsRows));
         } catch (e) {
           return cannotCount(e);
         }
@@ -176,31 +217,49 @@ export function createSpendGuard(stateDir, { now = Date.now } = {}) {
       });
     },
     /**
-     * The owner's "raise today's DataForSEO limit": a ceiling for this Pacific day only, at most $100 (null: back to the usual one).
-     * Kept in today's spend file, so tomorrow starts on the usual ceiling with nothing to undo.
+     * The owner raises one limit for THIS Pacific day only (null: back to the usual one). Kept in today's spend file, so tomorrow starts
+     * on the usual ceiling with nothing to undo. At most LIMIT_MAX.
      */
-    async setTodayLimit(usd) {
+    async setToday(key, value) {
+      if (!LIMIT_KEYS.includes(key)) throw Object.assign(new Error(`unknown limit "${key}"`), { status: 400 });
       return serial(async () => {
         const rec = await read();
-        if (usd == null) {
-          delete rec.limitUsd;
-          delete rec.limitSetAt;
-        } else {
-          const n = Number(usd);
-          if (!Number.isFinite(n) || n <= 0 || n > 100) throw Object.assign(new Error("today's limit must be between $1 and $100"), { status: 400 });
-          rec.limitUsd = n;
-          rec.limitSetAt = new Date(now()).toISOString();
-        }
+        const t = { ...(rec.today ?? {}) };
+        if (value == null) delete t[key];
+        else t[key] = checkedLimit(key, value);
+        rec.today = t;
+        delete rec.limitUsd; // the first form, now carried in `today`
+        delete rec.limitSetAt;
         await write(rec);
-        return { day: today(), maxUsd: rec.limitUsd ?? maxUsd, defaultMaxUsd: maxUsd, usedUsd: rec.dataforseoUsd };
+        return this_status(rec, await readUsual());
       });
+    },
+    /** The owner changes a limit's usual ceiling, every day from now on (null: back to the server's setting). */
+    async setUsual(key, value) {
+      if (!LIMIT_KEYS.includes(key)) throw Object.assign(new Error(`unknown limit "${key}"`), { status: 400 });
+      return serial(async () => {
+        const usual = await readUsual();
+        if (value == null) delete usual[key];
+        else usual[key] = checkedLimit(key, value);
+        await fs.mkdir(dir, { recursive: true });
+        const tmp = `${usualFile()}.${process.pid}.${Date.now()}.tmp`;
+        await fs.writeFile(tmp, JSON.stringify(usual), "utf8");
+        await fs.rename(tmp, usualFile());
+        return this_status(await read(), usual);
+      });
+    },
+    /** The first form (DataForSEO today only), kept for the route that uses it. */
+    async setTodayLimit(usd) {
+      const st = await this.setToday("dataforseoUsd", usd == null ? null : usd);
+      const d = st.limits.find((l) => l.key === "dataforseoUsd");
+      return { day: st.day, maxUsd: d.max, defaultMaxUsd: d.usual, usedUsd: d.used };
     },
     /** Check and, when allowed, record — atomically. What the mount uses. */
     async reserve({ ahrefsUnits = 0, dataforseoUsd = 0, semrushUnits = 0, aiUsd = 0, mangoolsRows = 0 }) {
       return serial(async () => {
         try {
           const rec = await read();
-          const verdict = verdictFor(rec, num(ahrefsUnits), num(dataforseoUsd), num(semrushUnits), num(aiUsd), num(mangoolsRows));
+          const verdict = verdictFor(rec, limitsFor(rec, await readUsual()), num(ahrefsUnits), num(dataforseoUsd), num(semrushUnits), num(aiUsd), num(mangoolsRows));
           if (!verdict.ok) return verdict;
           rec.ahrefsUnits += num(ahrefsUnits);
           rec.dataforseoUsd += num(dataforseoUsd);
@@ -226,7 +285,7 @@ export function createSpendGuard(stateDir, { now = Date.now } = {}) {
         rec = { ahrefsUnits: 0, dataforseoUsd: 0, semrushUnits: 0, mangoolsRows: 0, aiUsd: 0 };
         error = String(e?.message || e);
       }
-      return { ...rec, maxUnits, maxUsd: rec.limitUsd ?? maxUsd, ...(rec.limitUsd ? { defaultMaxUsd: maxUsd, todayOnly: true } : {}), maxSemrush, maxMangools, maxAi, day: today(), resets: SPEND_RESETS, ...(error ? { error } : {}) };
+      return { ...this_status(rec, await readUsual()), ...(error ? { error } : {}) };
     },
     /** Send every day's totals to `fn(day, record)` from now on, starting with today's as they stand. Used by the cost log. */
     attachLog(fn) {

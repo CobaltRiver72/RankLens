@@ -39,6 +39,9 @@ import { Segmented } from "@/components/ui/segmented";
 import { Tabs } from "@/components/ui/tabs";
 import { ToolDaysContext } from "@/views/backlinks/badges";
 import { ImportBacklinksDialog } from "@/views/backlinks/ImportBacklinksDialog";
+import { BacklinkImports } from "@/components/BacklinkImports";
+import { Sheet, SheetContent } from "@/components/ui/sheet";
+import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { VerifySettings } from "@/views/backlinks/VerifySettings";
 import { ReportModal } from "@/views/backlinks/ReportModal";
 import { Overview } from "@/views/backlinks/Overview";
@@ -97,6 +100,9 @@ export function Backlinks() {
   const goGroup = (g: BacklinkGroup) => go(lastInGroup.current[g] ?? encodePlace({ group: g, tab: firstTab(g) }));
 
   const [dialogOpen, setDialogOpen] = React.useState(false);
+  // "Get backlinks": the whole Imports → Backlinks card (whose links, what is already in, upload, fetch) in a side panel here,
+  // so links are fetched and checked where they are read (Kalraj, 2026-10-29: "these buttons should be on the backlinks page").
+  const [getOpen, setGetOpen] = React.useState(false);
   const [verifyOpen, setVerifyOpen] = React.useState(false);
   const [reportOpen, setReportOpen] = React.useState(false);
   const [loadingSample, setLoadingSample] = React.useState(false);
@@ -158,8 +164,8 @@ export function Backlinks() {
               <Button variant="outline" onClick={() => setReportOpen(true)}>
                 <FileText /> Report
               </Button>
-              <Button onClick={() => setDialogOpen(true)}>
-                <Upload /> Import backlinks
+              <Button onClick={() => setGetOpen(true)}>
+                <Upload /> Get backlinks
               </Button>
             </div>
           )
@@ -177,8 +183,8 @@ export function Backlinks() {
           description="Import your Search Console, Ahrefs, Semrush or Mangools exports, or pull DataForSEO, to see every link in one list, each one once."
           action={
             <div className="flex flex-wrap items-center justify-center gap-2">
-              <Button onClick={() => setDialogOpen(true)} disabled={!projectId}>
-                <Upload /> Import backlinks
+              <Button onClick={() => setGetOpen(true)} disabled={!projectId}>
+                <Upload /> Get backlinks
               </Button>
               <Button variant="outline" onClick={onLoadSample} disabled={!projectId || loadingSample}>
                 {loadingSample && <Loader2 className="animate-spin" aria-hidden />} Load sample backlinks
@@ -225,6 +231,28 @@ export function Backlinks() {
           projectId={projectId}
           onDone={() => setDialogOpen(false)}
         />
+      )}
+
+      {projectId && (
+        <Sheet open={getOpen} onOpenChange={setGetOpen}>
+          <SheetContent width="max-w-2xl">
+            <div className="flex h-full min-h-0 flex-col">
+              <div className="border-b p-4 pr-12">
+                <DialogPrimitive.Title className="text-base font-semibold">Get backlinks</DialogPrimitive.Title>
+                <DialogPrimitive.Description className="mt-0.5 text-xs text-muted-foreground">
+                  For this client or a competitor: what is already in, upload exports, or fetch through an API.
+                </DialogPrimitive.Description>
+              </div>
+              <div className="min-h-0 flex-1 overflow-auto p-4 scrollbar-thin">
+                <BacklinkImports
+                  projectId={projectId}
+                  bare
+                  initialWhose={place.group === "competitors" && place.params.competitor && place.params.competitor !== "all" ? place.params.competitor : "client"}
+                />
+              </div>
+            </div>
+          </SheetContent>
+        </Sheet>
       )}
 
       <VerifySettings open={verifyOpen} onOpenChange={setVerifyOpen} />

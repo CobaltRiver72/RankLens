@@ -88,10 +88,12 @@ function HadStrip({ had, competitor }: { had: Had[] | null; competitor: string |
   );
 }
 
-export function BacklinkImports({ projectId }: { projectId: string }) {
+/** `initialWhose`: "client" or a competitor's domain to start on (the Backlinks page opens it for the competitor on screen). `bare`: no card frame (inside a side panel). */
+export function BacklinkImports({ projectId, initialWhose = "client", bare = false }: { projectId: string; initialWhose?: string; bare?: boolean }) {
   const project = useLiveQuery(() => db.project.get(projectId), [projectId]);
   const own = project ? projectDomain(project) : undefined;
-  const [whose, setWhose] = React.useState("client");
+  const [whose, setWhose] = React.useState(initialWhose);
+  React.useEffect(() => setWhose(initialWhose), [initialWhose]);
   const [other, setOther] = React.useState("");
   const [dialog, setDialog] = React.useState(false);
   const [sources, setSources] = React.useState<Record<PullSource, boolean> | null>(null);
@@ -169,7 +171,7 @@ export function BacklinkImports({ projectId }: { projectId: string }) {
   const keyMissing = sources ? !sources[source] : false;
 
   return (
-    <Card className="space-y-4 p-4" aria-label="Backlinks">
+    <Card className={bare ? "space-y-4 border-0 p-0 shadow-none" : "space-y-4 p-4"} aria-label="Backlinks">
       <div className="flex items-start gap-2">
         <Link2 className={`mt-0.5 ${ICON.card} shrink-0 text-muted-foreground`} aria-hidden />
         <div className="min-w-0">
@@ -182,7 +184,7 @@ export function BacklinkImports({ projectId }: { projectId: string }) {
         <Field label="Whose links">
           <Select value={whose} onChange={(e) => setWhose(e.target.value)} className="w-full">
             <option value="client">This client{own ? ` (${own})` : ""}</option>
-            {(project?.competitorDomains ?? []).map((d) => (
+            {[...new Set([...(project?.competitorDomains ?? []), ...(initialWhose !== "client" && initialWhose !== "__other__" ? [initialWhose] : [])])].map((d) => (
               <option key={d} value={d}>
                 Competitor: {d}
               </option>

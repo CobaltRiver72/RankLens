@@ -28,7 +28,7 @@ const VIEWS: Record<ViewKey, true> = {
   today: true, client: true, schema: true, keywords: true, pages: true, cannibal: true, local: true, gameplan: true, imports: true,
   pagekeywords: true, backlinks: true, market: true, serp: true, ranktracker: true, competitors: true, ai: true, workplan: true,
   campaigns: true, workacross: true, marketplace: true, issues: true, fleetissues: true, linkplan: true, pr: true, activity: true,
-  fleetactivity: true, portfolio: true, linkspend: true, costs: true, timeline: true, whatworked: true, reports: true, keyword: true,
+  fleetactivity: true, portfolio: true, linkspend: true, costs: true, settings: true, timeline: true, whatworked: true, reports: true, keyword: true,
 };
 export const isView = (v: unknown): v is ViewKey => typeof v === "string" && Object.prototype.hasOwnProperty.call(VIEWS, v);
 
