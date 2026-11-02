@@ -52,6 +52,9 @@ export const reportSection = (client: string, month: string, section: "marketSha
 // --- making a report fit a client: the layout, the client's preferences, a draft's edits, the goals (server/reportService.mjs) ---
 import type { DraftEdits, DraftPatch, ReportPrefs } from "@/lib/report/custom";
 import type { GoalSet, GoalsPart } from "@/lib/report/goals";
+import type { GridOption, RankOption, SectionSelection } from "@/lib/report/selection";
+import type { KpiSpec } from "@/lib/report/kpi";
+import type { TemplateSpec } from "@/lib/report/template";
 export interface LayoutSection {
   id: string;
   heading: string;
@@ -62,6 +65,15 @@ export interface LayoutSection {
   pinned: boolean;
   note: string | null;
 }
+export interface LayoutSelection {
+  section: string;
+  supports: string[];
+  present: boolean;
+  clientDefault: SectionSelection | null;
+  draft: SectionSelection | null;
+  effective: SectionSelection | null;
+  available?: { keywords?: RankOption[] | string[]; scans?: GridOption[]; platforms?: string[]; items?: ({ id: string; line: string } | string)[] };
+}
 export interface ReportLayout {
   month: string;
   status: ReportStatus;
@@ -70,6 +82,9 @@ export interface ReportLayout {
   draftEdits: (DraftEdits & { updatedAt: number | null; updatedBy: string | null }) | null;
   sections: LayoutSection[];
   blocks: DraftEdits["blocks"];
+  /** Every section's data choices: what it supports, the client's default, this draft's choices, the effective choice, and what is available to pick from. */
+  selections: LayoutSelection[];
+  kpis: KpiSpec[];
   outline: { position: number; id: string; heading: string; kind: "section" | "block" }[];
   catalog: string[];
   pinned: string[];
@@ -90,6 +105,21 @@ export const reportPrefsSave = (client: string, month: string, prefs: Partial<Re
 export const reportEditsSave = (client: string, month: string, patch: DraftPatch) => call<{ layout: ReportLayout }>("POST", `/edits?client=${q(client)}&month=${q(month)}`, { patch });
 /** The goals for the month AFTER `month`. */
 export const reportGoalsSave = (client: string, month: string, goals: GoalSet) => call<{ layout: ReportLayout }>("POST", `/goals?client=${q(client)}&month=${q(month)}`, { goals });
+
+// --- templates: a named set of order, hidden sections, choices and blocks ---
+export interface TemplateRow {
+  id: string;
+  name: string;
+  about: string;
+  spec: TemplateSpec;
+  archived: boolean;
+  updatedAt: number;
+  updatedBy: string | null;
+}
+export const reportTemplates = () => call<{ templates: TemplateRow[] }>("GET", "/templates");
+export const reportTemplateSave = (template: Record<string, unknown>, id?: string) => call<{ template: TemplateRow }>("POST", "/templates", { template, ...(id ? { id } : {}) });
+/** "client": the template becomes the client's default; "draft": applied to this draft. */
+export const reportTemplateApply = (client: string, month: string, id: string, mode: "client" | "draft") => call<{ layout: ReportLayout }>("POST", `/templates/apply?client=${q(client)}&month=${q(month)}`, { id, mode });
 
 // --- share of market: the stored monthly snapshots (src/lib/market/share.ts) ---
 import type { ShareKind, ShareSnapshot, ShareView } from "@/lib/market/share";

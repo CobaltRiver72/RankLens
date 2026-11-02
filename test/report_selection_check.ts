@@ -11,6 +11,7 @@ import { applySelection } from "../src/lib/report/selectionApply";
 import { buildReport, htmlRuleProblem, renderReportHtml } from "../src/lib/report/monthly";
 import { applyPatch, EMPTY_EDITS, resolveCustom, normalisePrefs, DEFAULT_PREFS } from "../src/lib/report/custom";
 import { buildKpi, kpiCaption, kpiMonths, normaliseKpi, renderKpiHtml, METRIC_IDS } from "../src/lib/report/kpi";
+import { emptyForm, formOf, patchFromForm, selectionOf } from "../src/lib/report/selectionForm";
 import { monthlyInput, acmeBrand } from "./lib/brandFixture";
 import { SP_BRAND } from "../src/lib/report/brand/brands";
 
@@ -248,6 +249,38 @@ const AVAIL: Available = { rankings: [{ keyword: "keyword a", location: null, da
   assert.equal(applyPatch(kp, { kpis: [{ id: "k1", on: false }] }).kpis[0].on, false, "switched off, never deleted");
   throws(() => applyPatch(kp, { kpis: [{ id: "k9", on: false }] }), /No chart block "k9"/);
   ok("chart blocks: a metric, a month and a comparison from stored data; a plain-words caption (up / down / better / about the same / nothing to compare with); no reading is never a zero; an SVG with a title and description in both skins; placed after its section; switched off, never deleted");
+}
+
+// --- the editor's form → the patch it saves ---------------------------------------------------------------------------------------------------------
+{
+  assert.equal(patchFromForm(null, emptyForm()), null, "nothing changed: nothing is sent");
+  const f = { ...emptyForm(), items: { "Keyword A": { before: "2026-08-03", after: "2026-10-28" }, "keyword b": { before: "", after: "" } }, exclude: ["keyword c"], limit: "5", compareVs: "start" as const, devices: ["mobile" as const], intro: " Where each search stood. " };
+  assert.deepEqual(selectionOf(f), { items: { "keyword a": { before: "2026-08-03", after: "2026-10-28" } }, exclude: ["keyword c"], limit: 5, compare: { vs: "start" }, devices: ["mobile"], text: { intro: "Where each search stood." } }, "empty pickers are not choices");
+  const patch = patchFromForm(null, f)!;
+  assert.deepEqual(patch, selectionOf(f), "from nothing: everything is sent");
+  // the form re-read from what was saved is the same form, and saving it again sends nothing
+  const saved = normaliseSection("rankings", patch)!;
+  assert.equal(patchFromForm(saved, formOf(saved)), null);
+  // change one row's day, clear another row, empty the intro: only those are sent, the rest is untouched
+  const f2 = formOf(saved);
+  f2.items["keyword a"].after = "2026-10-20";
+  f2.items["keyword z"] = { before: "2026-09-01", after: "" };
+  f2.intro = "";
+  f2.limit = "";
+  const p2 = patchFromForm(saved, f2)!;
+  assert.deepEqual(p2, { limit: null, items: { "keyword a": { before: "2026-08-03", after: "2026-10-20" }, "keyword z": { before: "2026-09-01" } }, text: { intro: null } });
+  const f3 = formOf(saved);
+  f3.items["keyword a"] = { before: "", after: "" };
+  assert.deepEqual(patchFromForm(saved, f3), { items: { "keyword a": null } }, "a row whose dates were emptied is cleared");
+  // what the form sends passes the same checks the tools' choices do, and applying it gives the form back
+  const after = patchSelection({ rankings: saved }, { rankings: normaliseSection("rankings", p2) } as never);
+  assert.deepEqual(after.rankings?.items, { "keyword a": { before: "2026-08-03", after: "2026-10-20" }, "keyword z": { before: "2026-09-01" } });
+  assert.equal(after.rankings?.limit, undefined);
+  assert.equal(after.rankings?.text, undefined, "the intro is back to the built one");
+  // two days of a comparison set by the tools are left alone by the form
+  const tools = normaliseSection("rankings", { compare: { before: "2026-08-03", after: "2026-10-28" } })!;
+  assert.equal(patchFromForm(tools, formOf(tools)), null);
+  ok("the editor's save path: the form becomes the same patch the tools send (only what changed, null for what was emptied, a row's emptied dates clear it), re-reading what was saved gives the same form and sends nothing, a comparison of two days set by the tools is left alone");
 }
 
 console.log("report selection: all checks passed");

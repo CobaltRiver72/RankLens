@@ -22,6 +22,7 @@ import { Input } from "@/components/ui/input";
 import { Note } from "@/components/ui/note";
 import { Textarea } from "@/components/ui/textarea";
 import { ErrorNote, type Failure } from "@/views/reports/parts";
+import { ChoicesEditor, TemplatesBar } from "@/views/reports/Choices";
 
 /** A refusal from the server says why in plain words (a text that breaks a rule, a goal out of range): show that, not a generic line. */
 const said = (e: unknown, doing: string): Failure => {
@@ -104,6 +105,8 @@ export function Customise({ rep, onReport }: { rep: StoredReport; onReport: (r: 
             ))}
             <GoalsEditor layout={layout} month={month} busy={busy} onSave={(g) => void save("goals", "save the goals", () => reportGoalsSave(client, month, g))} />
             <PrefsEditor layout={layout} busy={busy} onSave={(p) => void save("prefs", "save the client's preferences", () => reportPrefsSave(client, month, p))} />
+            <TemplatesBar client={client} month={month} layout={layout} onLayout={setLayout} onChanged={() => void reportOne(client, month).then((r) => r.report && onReport(r.report))} />
+            <ChoicesEditor layout={layout} busy={!!busy} onSave={(patch) => void save("edits", "save these choices", () => reportEditsSave(client, month, patch))} />
             <DraftEditor layout={layout} busy={busy} onSave={(patch) => void save("edits", "save the changes to this draft", () => reportEditsSave(client, month, patch))} />
           </div>
         )}

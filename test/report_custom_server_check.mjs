@@ -11,6 +11,7 @@ import { snapshotOf } from "../src/lib/market/share.ts";
 import { buildMarketShare } from "../src/lib/report/marketShare.ts";
 import { buildReport } from "../src/lib/report/monthly.ts";
 import { monthlyInput } from "./lib/brandFixture.ts";
+import { formOf, patchFromForm } from "../src/lib/report/selectionForm.ts";
 
 const ok = (m) => console.log(`  ✓ ${m}`);
 const FIX = JSON.parse(fs.readFileSync(new URL("./fixtures/market-overview.json", import.meta.url), "utf8"));
@@ -300,6 +301,45 @@ try {
     assert.equal(store.templates.get(t.id).versions, 2, "the version replaced is kept");
     store.templates.save({ id: t.id, name: "AI first", spec: t.spec, archived: false });
     ok("templates: saved (dry run first, names unique, client text checked), applied to a draft (order, hidden, choices, blocks; twice adds nothing) or to a client's defaults, archived and never deleted, the version replaced is kept");
+  }
+
+  {
+    // the app editor's save path: its form becomes a patch, posted to the same route, read back by the layout
+    const calls = [];
+    const http = createReportService({ liveTtlMs: 0, available: async () => AVAIL, store, vault: { read: async () => ({ tables: { project: projects } }) }, buildFor: async (p, month, o) => buildReport({ ...monthlyInput({ marketShare: part, hidden: o.hidden ?? [] }), client: { id: p.id, name: p.name, domain: "alpha.invalid" }, month }), sendJson: (res, code, body) => calls.push([code, body]), now: () => clock, log: { warn() {} } });
+    const post = async (path, body) => {
+      const req = Readable.from([Buffer.from(JSON.stringify(body))]);
+      req.method = "POST";
+      calls.length = 0;
+      await http.handle(req, {}, new URL(`http://x${path}`));
+      return calls[0];
+    };
+    const KW = "ceramic coating naples";
+    const cur = () => store.custom.edits("c1", MONTH).edits.selection.rankings ?? null;
+    const form = { ...formOf(cur()), items: { [KW]: { before: "2026-10-02", after: "2026-10-28" } }, limit: "3" };
+    const patch = patchFromForm(cur(), form);
+    const [c1, b1] = await post(`/api/reports/edits?client=c1&month=${MONTH}`, { patch: { selection: { rankings: patch } } });
+    assert.deepEqual([c1, b1.ok], [200, true]);
+    assert.deepEqual(cur().items[KW], { before: "2026-10-02", after: "2026-10-28" });
+    assert.equal(cur().limit, 3);
+    assert.deepEqual(b1.layout.selections.find((x) => x.section === "rankings").draft.items[KW], { before: "2026-10-02", after: "2026-10-28" }, "the layout the editor reloads shows what was saved");
+    assert.equal(patchFromForm(cur(), formOf(cur())), null, "the form re-read from the server sends nothing");
+    // a day with no check is refused, with the reason the editor shows
+    const [c2, b2] = await post(`/api/reports/edits?client=c1&month=${MONTH}`, { patch: { selection: { rankings: patchFromForm(cur(), { ...formOf(cur()), items: { [KW]: { before: "2026-09-09", after: "2026-10-28" } } }) } } });
+    assert.equal(c2, 400);
+    assert.match(b2.message, /has no check on 2026-09-09\. Days with a check: 2026-10-28, 2026-10-02, 2026-08-03/);
+    // a grid before and after of different sizes is refused the same way
+    const [c3, b3] = await post(`/api/reports/edits?client=c1&month=${MONTH}`, { patch: { selection: { mapGrid: patchFromForm(null, { ...formOf(null), items: { [KW]: { before: "g3", after: "g2" } } }) } } });
+    assert.deepEqual([c3, /not the same grid/.test(b3.message)], [400, true]);
+    // emptying the row clears it
+    await post(`/api/reports/edits?client=c1&month=${MONTH}`, { patch: { selection: { rankings: patchFromForm(cur(), { ...formOf(cur()), items: { [KW]: { before: "", after: "" } } }) } } });
+    assert.equal(cur().items, undefined);
+    // templates through the routes
+    const [c4, b4] = await post("/api/reports/templates", { template: { name: "From the editor", order: ["goals"], selection: { rankings: { limit: 4 } } } });
+    assert.deepEqual([c4, b4.template.name], [200, "From the editor"]);
+    const [c5, b5] = await post(`/api/reports/templates/apply?client=c1&month=${MONTH}`, { id: b4.template.id, mode: "draft" });
+    assert.deepEqual([c5, b5.layout.selections.find((x) => x.section === "rankings").draft.limit], [200, 4]);
+    ok("the app editor's save path: its form is posted to the same routes as the tools, read back by the layout, a day with no check and a grid of another size are refused with the reason it shows, emptied rows clear, templates save and apply through the routes");
   }
 
   {
