@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 317 tools: 298 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 320 tools: 301 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -1466,6 +1466,7 @@ Write (dryRun: true first, show the owner). Preferences for ONE client that appl
 | `hidden` | string[] |  | Section ids to leave out every month. |
 | `requirements` | string[] |  | The client's requirements, one short note each. |
 | `charts` | { donut?: boolean, bars?: boolean } |  |  |
+| `selection` | object |  | The client's DEFAULT choices for every report (include, exclude, pin, limit, devices, compare.vs, size, text). Dates and scans for one keyword belong to a draft, not here. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `edit_report_draft`
@@ -1481,6 +1482,8 @@ Write (dryRun: true first, show the owner). Changes ONE client's DRAFT monthly r
 | `show` | string[] |  | Show again a section the client's preferences or an earlier edit hid. |
 | `blocks` | { id?: string, title?: string, text?: string, after?: string, on?: boolean }[] |  |  |
 | `notes` | object |  | { sectionId: note }; null switches a note off. |
+| `selection` | object |  | This draft's choices (laid over the client's defaults): which keywords, platforms or items a section shows, per-item before and after days or scan ids, the section's comparison, picture size, and your own intro text. A date must be a day a check exists for; a map grid before and after must be the same grid. Changing what is read rebuilds the draft. |
+| `kpis` | { id?: string, metric?: string, after?: string, period?: string,null, compare?: any, title?: string \| null, caption?: string \| null, on?: boolean }[] |  | Chart / KPI blocks built from stored data (never bought): a metric, a month and a comparison, drawn as a KPI card and a small chart with a plain-words caption, placed after a section. on: false switches one off. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `set_report_goals`
@@ -1493,6 +1496,36 @@ Write (dryRun: true first, show the owner). The goals for the month AFTER the re
 | `month` | string |  | The REPORT month (default: last month). The goals are for the month after it. |
 | `overall` | { target: number, note?: string } |  |  |
 | `places` | { organic?: string, mapPack?: string, grid?: string, ai?: string, aiOverview?: string } |  |  |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `save_report_template`
+
+Write (dryRun: true first, show the owner). Saves a named template: `order` (section ids to lead with), `hidden` (section ids left out), `charts` ({ donut, bars }), `selection` (the sections' default choices: include, exclude, pin, limit, devices, compare.vs, size, text; no dates of one month), `blocks` ([{ title, text, after }] text blocks) and `kpis` (chart blocks: [{ metric, after, period?, compare?, title?, caption? }]). A field you leave out is not part of the template (applying it leaves that alone). Without `id` it creates; with `id` it updates (the version replaced is kept) or, with archived: true, archives it. Names are unique. Client text passes the plain-words check. Nothing is deleted; no client or report is changed by saving a template.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `id` | string |  | Omit to create; give it to update or archive. |
+| `name` | string | yes |  |
+| `about` | string |  | One line: what this template is for. |
+| `order` | string[] |  |  |
+| `hidden` | string[] |  |  |
+| `charts` | { donut?: boolean, bars?: boolean } |  |  |
+| `selection` | object |  |  |
+| `blocks` | { title: string, text: string, after: string }[] |  |  |
+| `kpis` | { metric: string, after: string, period?: string, compare?: any, title?: string, caption?: string }[] |  |  |
+| `archived` | boolean |  | true archives (hides) the template; false brings it back. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `apply_report_template`
+
+Write (dryRun: true first, show the owner). mode "client": the template becomes the client's DEFAULT for every report (its order, hidden sections, pictures and section choices replace the fields it sets; the client's drafts are redrawn; approved reports are not touched). mode "draft": applies it to ONE DRAFT (default month: last month): the same, plus the text and chart blocks it has that the draft does not already have. REFUSED on an approved report (draft mode). Nothing is sent; approving stays the owner's.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `template` | string | yes | A template id or its name (report_templates). |
+| `mode` | `client` \| `draft` | yes |  |
+| `month` | string |  | Draft mode: the report month (default: last month). |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `update_annotation`
@@ -2003,7 +2036,7 @@ Read-only: proposes next month's Work Plan for a client, each item with the reas
 
 ### `client_report`
 
-Read-only. The monthly report RankLens built for a client and month (it builds every client's by itself on the 4th as a draft): its status (draft = waiting for the owner's review, approved = locked), the headline, the report as data (Search Console traffic, Rankings (each tracked search on a computer, a phone and the Google map, a month ago and at the start of the work, with the biggest moves), the Business Profile against the top 3 (`gbp`: reviews, replies, posts, photos, checklist, visits from the profile, fake listings, rating over time), AI answers for the main searches (`aiKeywords`) and who the AI tools name, `marketShare` ("Your share of the market": per market the five places the client's reading, the change since last month or "first month", who leads each; places not measured are left out; `hidden` lists parts the owner took out of the page), work completed in plain lines, did it work at 28 / 56 / 90 days, links and press, AI visibility, changes in Google's results, next month, notes on the numbers) and, with includeHtml, the printable page. Nothing is composed here: if none has been built for that month it says so (build a draft with build_client_report). Drafts are the owner's to review: do not describe a draft as final, and never send a report anywhere. Approving is the owner's click, never yours.
+Read-only. The monthly report RankLens built for a client and month (it builds every client's by itself on the 4th as a draft): its status (draft = waiting for the owner's review, approved = locked), the headline, the report as data (Search Console traffic, Rankings (each tracked search on a computer, a phone and the Google map, a month ago and at the start of the work, with the biggest moves), the Business Profile against the top 3 (`gbp`: reviews, replies, posts, photos, checklist, visits from the profile, fake listings, rating over time), AI answers for the main searches (`aiKeywords`) and who the AI tools name, `marketShare` ("Your share of the market": per market the five places the client's reading, the change since last month or "first month", who leads each; places not measured are left out; `hidden` lists parts the owner took out of the page; `goals`: last month's goals against where the client landed and next month's goals; `custom`: the client's preferences and this draft's edits as laid on the page, with report_layout and the edit tools to change them), work completed in plain lines, did it work at 28 / 56 / 90 days, links and press, AI visibility, changes in Google's results, next month, notes on the numbers) and, with includeHtml, the printable page. Nothing is composed here: if none has been built for that month it says so (build a draft with build_client_report). Drafts are the owner's to review: do not describe a draft as final, and never send a report anywhere. Approving is the owner's click, never yours.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -3557,13 +3590,21 @@ Read-only. The app's Keywords / Pages opportunity views for one client: each row
 
 ### `report_layout`
 
-Read-only. For a client's monthly report (default: last month): every SECTION with its id, heading, group, position, whether it is shown and why not (hidden by the client's preferences or by an edit on this draft), whether it is pinned (the honest part can be moved, never hidden) and any note under it; the custom BLOCKS (title, text, which section each follows, on or off); the client's PREFERENCES that apply every month (order, hidden, requirements, pictures); a text OUTLINE of the page in order; the GOALS (set for this month, set for next month, what the page shows, a SUGGESTION for next month's goals built from where the client stands now: a proposal only, nothing is set), whether the goals can still change, and warnings (a hidden part the headline still mentions). includeHtml adds the rendered page. Use it before set_report_preferences, edit_report_draft or set_report_goals so you name real ids. Without a built report it still gives the client's preferences and the ids a draft can use.
+Read-only. For a client's monthly report (default: last month): every SECTION with its id, heading, group, position, whether it is shown and why not (hidden by the client's preferences or by an edit on this draft), whether it is pinned (the honest part can be moved, never hidden) and any note under it; the custom BLOCKS (title, text, which section each follows, on or off); the client's PREFERENCES that apply every month (order, hidden, requirements, pictures); a text OUTLINE of the page in order; the GOALS (set for this month, set for next month, what the page shows, a SUGGESTION for next month's goals built from where the client stands now: a proposal only, nothing is set), whether the goals can still change, and warnings (a hidden part the headline still mentions). `selections` lists EVERY section's data choices: what it supports, the client's default, this draft's choices, the effective choice and what is AVAILABLE to pick from (the stored checks with their days and positions, the map grid scans with date, size and source, the AI platforms, the work items, links and pictures). includeHtml adds the rendered page. Use it before set_report_preferences, edit_report_draft or set_report_goals so you name real ids. Without a built report it still gives the client's preferences and the ids a draft can use.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `month` | string |  | The report month (default: last month). |
 | `includeHtml` | boolean |  | Include the rendered page (default false). |
+
+### `report_templates`
+
+Read-only. The saved report templates: each with its id, name, a one-line description, what it sets (section order, hidden sections, pictures, the sections' default choices) and the text and chart blocks it adds, and when it was last changed. archived: true includes archived ones. Apply one with apply_report_template.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `archived` | boolean |  |  |
 
 ### `list_serp_checks`
 
