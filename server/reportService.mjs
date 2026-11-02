@@ -6,7 +6,9 @@
 // RANKLENS_REPORTS=0 turns the monthly timer off.
 
 import { lineProblem } from "../src/lib/report/evidence.ts";
-import { renderReportHtml, prevMonth, htmlRuleProblem } from "../src/lib/report/monthly.ts";
+import { renderReportHtml, prevMonth, nextMonthOf, htmlRuleProblem, reportSections } from "../src/lib/report/monthly.ts";
+import { PINNED, SECTION_IDS, applyPatch, editsOf, headingOf, layOut, normalisePrefs, prefsOf, resolveCustom } from "../src/lib/report/custom.ts";
+import { buildGoalsPart, normaliseGoals, suggestGoals } from "../src/lib/report/goals.ts";
 import { buildSinceReport, renderSinceHtml } from "../src/lib/report/since.ts";
 import { buildYearReport, renderYearHtml } from "../src/lib/report/year.ts";
 import { buildPortfolio, portfolioRow, renderPortfolioHtml } from "../src/lib/report/portfolio.ts";
@@ -116,6 +118,31 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
     }
     if (mark.key && mark.key !== brandKey(cur)) return { ...r, brand: mark.key.startsWith("agency:") ? { kind: "agency", agencyId: mark.key.split(":")[1], name: mark.name ?? "an agency" } : { kind: "sp", name: SP_BRAND.name } };
     return { ...r, brand: brandLabel(cur) };
+  }
+
+  // --- a report made to fit the client: its preferences, this draft's edits, and its goals (src/lib/report/custom.ts, goals.ts) ---
+  const WHO = new Set(["owner", "claude"]);
+  const whoOf = (b) => (WHO.has(b?.by) ? b.by : "owner");
+  const prefsFor = (clientId) => prefsOf(store.custom.prefs(clientId)?.prefs);
+  const editsFor = (clientId, month) => editsOf(store.custom.edits(clientId, month)?.edits);
+  /** The report with this client's preferences, this draft's edits and its goals laid on (stored in the report, so the page and an approved report keep what they were made with). */
+  function decorate(report, clientId, month) {
+    const { custom: _c, goals: _g, ...base } = report;
+    const custom = resolveCustom(prefsFor(clientId), editsFor(clientId, month));
+    const next = nextMonthOf(month);
+    const goals = buildGoalsPart({ month, nextMonth: next, last: store.goals.get(clientId, month)?.goals, next: store.goals.get(clientId, next)?.goals, marketShare: base.marketShare });
+    return { ...base, ...(custom ? { custom } : {}), ...(goals ? { goals } : {}) };
+  }
+  /** A draft's page and data drawn again from what is stored now (a goal, a preference or an edit changed). An approved report is never touched (Locked). */
+  async function refreshDraft({ clientId, month }) {
+    const cur = store.get(clientId, month, { body: true });
+    if (!cur?.report) return cur;
+    if (cur.status === "approved") throw new Locked();
+    // Hiding "Your share of the market" also changes the headline and the honest part: that takes a rebuild.
+    const out = resolveCustom(prefsFor(clientId), editsFor(clientId, month))?.hidden ?? [];
+    if (out.includes("marketShare") && cur.report.marketShare && !cur.report.hidden?.includes("marketShare")) return build({ clientId, month });
+    const report = decorate(cur.report, clientId, month);
+    return store.rerender({ client: clientId, month, report, html: guardedHtml(report, cur.preparedBy, await brandOf(clientId)) });
   }
 
   async function project(id) {
@@ -484,12 +511,14 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
       }
       const prepared = typeof preparedBy === "string" ? preparedBy.trim().slice(0, 120) || null : (cur?.preparedBy ?? null);
       // Parts the owner took out stay out across rebuilds (an explicit list, from the section toggle, replaces them).
-      const hidden = Array.isArray(hide) ? hide.filter((x) => HIDEABLE.has(x)) : (cur?.report?.hidden ?? []).filter((x) => HIDEABLE.has(x));
+      const kept = Array.isArray(hide) ? hide.filter((x) => HIDEABLE.has(x)) : (cur?.report?.hidden ?? []).filter((x) => HIDEABLE.has(x));
+      // ...and what the client's preferences or this draft's edits leave out.
+      const hidden = [...new Set([...kept, ...(resolveCustom(prefsFor(clientId), editsFor(clientId, month))?.hidden ?? []).filter((x) => HIDEABLE.has(x))])];
       const share = await shareFor(clientId, month).catch(() => null);
       const built = await make(p, month, { preparedBy: prepared ?? undefined, share, hidden });
       // The owner's headline as it is NOW, not as it was before the build: one saved while this build ran would otherwise be written over.
       const edit = store.get(clientId, month, { body: true })?.headlineEdit ?? null;
-      const report = withEdit(built, edit);
+      const report = decorate(withEdit(built, edit), clientId, month);
       return store.saveDraft({ client: clientId, month, report, html: guardedHtml(report, prepared, await brandOf(clientId)), preparedBy: prepared, headlineEdit: edit, now: now() });
     })().finally(() => building.delete(key));
     building.set(key, run);
@@ -504,6 +533,8 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
     if (cur.status === "approved") throw new Locked();
     const was = (cur.report?.hidden ?? []).filter((x) => HIDEABLE.has(x));
     const next = hidden ? [...new Set([...was, section])] : was.filter((x) => x !== section);
+    // Putting it back must beat a client preference that hides it: this draft shows it.
+    if (!hidden) store.custom.saveEdits({ client: clientId, month, edits: applyPatch(editsFor(clientId, month), { show: [section] }), by: "owner", now: now() });
     return build({ clientId, month, hidden: next });
   }
 
@@ -523,8 +554,135 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
     }
     // The built headline is whatever the first build gave; keep it in `builtHeadline` so "back to the built one" works after an edit.
     const base = cur.report.builtHeadline ? { ...cur.report, headline: cur.report.builtHeadline } : cur.report;
-    const report = edit ? { ...base, builtHeadline: base.headline, headline: edit } : (({ builtHeadline: _b, ...r }) => r)(base);
+    const edited = edit ? { ...base, builtHeadline: base.headline, headline: edit } : (({ builtHeadline: _b, ...r }) => r)(base);
+    const report = decorate(edited, clientId, month);
     return store.editHeadline({ client: clientId, month, headlineEdit: edit, report, html: guardedHtml(report, cur.preparedBy, await brandOf(clientId)) });
+  }
+
+
+  // --- customising a report: layout read, client preferences, draft edits, goals ---
+  /** Words in the headline that point at a part left out of the page: the headline is built from the data, so it may still mention it. */
+  const MENTIONS = { links: /\blinks?\b/i, pr: /\bpress\b/i, ai: /\bAI\b/, aiKeywords: /\bAI\b/, gbp: /\b(profile|reviews?)\b/i, search: /\bclicks?\b|\bappear/i, rankings: /\b(page 1|top 3|ranking)/i, marketShare: /\bmarket\b/i, analytics: /\b(visits|leads)\b/i, authority: /\bstrength\b/i, didItWork: /\bworked\b/i };
+
+  /** Everything about how a report is laid out: the sections with their ids, what is hidden and why, the blocks and notes, the preferences and the goals. */
+  async function layoutRead({ clientId, month }) {
+    if (!MONTH_RE.test(month)) throw bad(400, "bad-request", "month=yyyy-mm is required");
+    await project(clientId);
+    const row = store.get(clientId, month, { body: true });
+    const prefsRow = store.custom.prefs(clientId);
+    const prefs = prefsFor(clientId);
+    const editsRow = store.custom.edits(clientId, month);
+    const edits = editsFor(clientId, month);
+    const custom = resolveCustom(prefs, edits);
+    const report = row?.report ?? null;
+    const built = report ? reportSections(report) : [];
+    const laid = report ? layOut(built, custom).sections : [];
+    const hiddenIds = new Set(custom?.hidden ?? []);
+    const sections = built.map((sec) => {
+      const at = laid.findIndex((x) => x.id === sec.id);
+      return { id: sec.id, heading: headingOf(sec.html), group: sec.group, position: at < 0 ? null : at + 1, shown: at >= 0, hiddenBy: hiddenIds.has(sec.id) ? (edits.hide.includes(sec.id) ? "draft" : "preferences") : null, pinned: PINNED.includes(sec.id), note: edits.notes[sec.id]?.on ? edits.notes[sec.id].text : null };
+    });
+    const outline = laid.map((x, i) => ({ position: i + 1, id: x.id, heading: headingOf(x.html), kind: custom?.blocks.some((b) => b.id === x.id) ? "block" : "section" }));
+    const headline = (report?.headline ?? []).join(" ");
+    const warnings = [...hiddenIds].filter((id) => MENTIONS[id]?.test(headline)).map((id) => `The headline or the short version still mentions "${id}", which is left out of the page. Edit the headline (set_report_headline) so it agrees.`);
+    const next = nextMonthOf(month);
+    const goalsNext = store.goals.get(clientId, next);
+    const goalsLast = store.goals.get(clientId, month);
+    return {
+      month,
+      status: row?.status ?? "none",
+      locked: row?.status === "approved",
+      preferences: { ...prefs, updatedAt: prefsRow?.updatedAt ?? null, updatedBy: prefsRow?.updatedBy ?? null, saved: !!prefsRow },
+      draftEdits: row ? { ...edits, updatedAt: editsRow?.updatedAt ?? null, updatedBy: editsRow?.updatedBy ?? null } : null,
+      sections,
+      blocks: edits.blocks,
+      outline,
+      catalog: SECTION_IDS,
+      pinned: PINNED,
+      warnings,
+      goals: {
+        // Goals are kept by the month they are for: the report of `month` shows the goals set for `month` (against where the client landed) and for the month after.
+        forThisMonth: goalsLast ? { month, goals: goalsLast.goals, updatedAt: goalsLast.updatedAt, updatedBy: goalsLast.updatedBy } : null,
+        forNextMonth: goalsNext ? { month: next, goals: goalsNext.goals, updatedAt: goalsNext.updatedAt, updatedBy: goalsNext.updatedBy } : null,
+        shown: report?.goals ?? null,
+        suggested: report?.marketShare ? suggestGoals(report.marketShare) : null,
+        canChange: store.goals.open(clientId, next),
+      },
+      headline: report?.headline ?? [],
+    };
+  }
+
+  /** Save a client's preferences (they apply every month) and redraw the client's drafts. Approved reports are not touched. */
+  async function savePrefs({ clientId, prefs: raw, by = "owner", dryRun = false }) {
+    await project(clientId);
+    let next;
+    try {
+      next = normalisePrefs(raw, prefsFor(clientId));
+    } catch (e) {
+      throw bad(400, "bad-prefs", String(e?.message || e));
+    }
+    const before = prefsFor(clientId);
+    if (dryRun) return { dryRun: true, before, after: next, drafts: store.draftMonths(clientId) };
+    store.custom.savePrefs({ client: clientId, prefs: next, by, now: now() });
+    const redrawn = [];
+    for (const month of store.draftMonths(clientId)) {
+      try {
+        await refreshDraft({ clientId, month });
+        redrawn.push(month);
+      } catch (e) {
+        log.warn?.(`[reports] redraw ${clientId} ${month}: ${e?.message || e}`);
+      }
+    }
+    return { dryRun: false, before, after: next, redrawn };
+  }
+
+  /** Change a DRAFT: its order, hidden sections, notes under sections, custom blocks. An approved report refuses (Locked). */
+  async function editDraft({ clientId, month, patch, by = "owner", dryRun = false }) {
+    if (!MONTH_RE.test(month)) throw bad(400, "bad-request", "month=yyyy-mm is required");
+    await project(clientId);
+    const cur = store.get(clientId, month, { body: true });
+    if (!cur) throw bad(404, "not-found", "That report hasn't been built yet.");
+    if (cur.status === "approved") throw new Locked();
+    const before = editsFor(clientId, month);
+    let after;
+    try {
+      after = applyPatch(before, patch);
+    } catch (e) {
+      throw bad(400, "bad-edit", String(e?.message || e));
+    }
+    if (dryRun) return { dryRun: true, before, after };
+    store.custom.saveEdits({ client: clientId, month, edits: after, by, now: now() });
+    await refreshDraft({ clientId, month });
+    return { dryRun: false, before, after };
+  }
+
+  /**
+   * Set the goals for the month AFTER `month` (they show in the report of `month` as next month's goals, and in the next report against where the client lands).
+   * Refused once the report of `month` (or of the goals' own month) is approved. A person or Claude does this explicitly; nothing sets goals on its own.
+   */
+  async function setGoals({ clientId, month, goals: raw, by = "owner", dryRun = false }) {
+    if (!MONTH_RE.test(month)) throw bad(400, "bad-request", "month=yyyy-mm is required");
+    await project(clientId);
+    const target = nextMonthOf(month);
+    if (!store.goals.open(clientId, target)) throw new Locked();
+    let goals;
+    try {
+      goals = normaliseGoals(raw);
+    } catch (e) {
+      throw bad(400, "bad-goals", String(e?.message || e));
+    }
+    const before = store.goals.get(clientId, target)?.goals ?? null;
+    if (dryRun) return { dryRun: true, month: target, before, after: goals };
+    store.goals.save({ client: clientId, month: target, goals, by, now: now() });
+    // The draft of `month` shows them as next month's goals; the draft of `target` (when there is one) shows them against where the client lands.
+    for (const m of [month, target]) {
+      try {
+        if (store.get(clientId, m)?.status === "draft") await refreshDraft({ clientId, month: m });
+      } catch (e) {
+        log.warn?.(`[reports] redraw ${clientId} ${m}: ${e?.message || e}`);
+      }
+    }
+    return { dryRun: false, month: target, before, after: goals };
   }
 
   /** What a month looks like across the clients: each active client with its report's state (or none). */
@@ -629,6 +787,19 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
           return sendJson(res, 200, { ok: true, run, ...(await shareRead({ clientId: client, month: "" })) }), true;
         }
       }
+      // --- customising a report: the layout, a client's preferences, a draft's edits, the goals ---
+      if (req.method === "GET" && p === "/api/reports/layout") {
+        if (!client) throw bad(400, "client-required", "?client=<project id> is required");
+        return sendJson(res, 200, { ok: true, ...(await layoutRead({ clientId: client, month })) }), true;
+      }
+      if (req.method === "POST" && (p === "/api/reports/prefs" || p === "/api/reports/edits" || p === "/api/reports/goals")) {
+        if (!client) throw bad(400, "client-required", "?client=<project id> is required");
+        const b = await readJsonBody(req, 40_000);
+        const common = { clientId: client, by: whoOf(b), dryRun: b.dryRun === true };
+        if (p === "/api/reports/prefs") return sendJson(res, 200, { ok: true, ...(await savePrefs({ ...common, prefs: b.prefs })), layout: await layoutRead({ clientId: client, month: month || ym(now()) }) }), true;
+        if (p === "/api/reports/edits") return sendJson(res, 200, { ok: true, ...(await editDraft({ ...common, month, patch: b.patch })), layout: await layoutRead({ clientId: client, month }) }), true;
+        return sendJson(res, 200, { ok: true, ...(await setGoals({ ...common, month, goals: b.goals })), layout: await layoutRead({ clientId: client, month }) }), true;
+      }
       if (req.method === "POST" && p === "/api/reports/headline") {
         if (!client) throw bad(400, "client-required", "?client=<project id> is required");
         const b = await readJsonBody(req, 20_000);
@@ -718,6 +889,10 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
     shareRun,
     shareTick,
     editHeadline,
+    layoutRead,
+    savePrefs,
+    editDraft,
+    setGoals,
     shared,
     list,
     autoBuild,

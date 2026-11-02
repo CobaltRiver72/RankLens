@@ -206,6 +206,8 @@ export interface BrandDoc {
   short: { eyebrow?: string; title: string; bullets: string[]; empty?: string; stats?: string } | null;
   sections: BrandSection[];
   groups?: readonly { key: string; label: string }[];
+  /** The sections are already in the order to print (a client's own order): each time the group changes a new numbered part starts. Default: the groups' order. */
+  inOrder?: boolean;
   /** `note` defaults to "Questions on anything in this report go to your <brand> contact and get answered there." */
   closing: { eyebrow: string; line1: string; line2: string; note?: string };
   css?: string;
@@ -233,11 +235,20 @@ export function renderBrandDoc(d: BrandDoc, brand: BrandSpec = SP_BRAND): string
   const groups = d.groups ?? KIT_GROUPS;
   let n = d.short ? 1 : 0;
   const body: string[] = [];
-  for (const g of groups) {
-    const secs = d.sections.filter((s) => s.group === g.key && s.html.trim());
-    if (!secs.length) continue;
+  const keep = (html: string) => (sectionWeight(html) <= KEEP_BELOW ? html.replace(/<section(?![^>]*\bclass=)/, '<section class="keep"') : html);
+  // The sections in print order: by group (the default), or as given (a client's own order), where a new numbered part starts at each change of group.
+  const seq = d.inOrder ? d.sections.filter((s) => s.html.trim()) : groups.flatMap((g) => d.sections.filter((s) => s.group === g.key && s.html.trim()));
+  let prev: string | null = null;
+  for (const s of seq) {
+    const html = keep(s.html);
+    if (s.group === prev) {
+      body.push(html);
+      continue;
+    }
+    prev = s.group;
     n += 1;
-    body.push(secs.map((s, i) => { const html = sectionWeight(s.html) <= KEEP_BELOW ? s.html.replace(/<section(?![^>]*\bclass=)/, '<section class="keep"') : s.html; return i === 0 ? html.replace(/<section([^>]*)>/, `<section$1><div class="eyebrow">Section ${n} &middot; ${esc(g.label)}</div>`) : html; }).join(""));
+    const label = groups.find((g) => g.key === s.group)?.label ?? "";
+    body.push(html.replace(/<section([^>]*)>/, `<section$1><div class="eyebrow">Section ${n} &middot; ${esc(label)}</div>`));
   }
   // The agency's name, logo and website, on the cover, the logo row and the footer: the only places a brand is named.
   const named = (s: string) => s.replace(/\{brand\}/g, esc(brand.name));

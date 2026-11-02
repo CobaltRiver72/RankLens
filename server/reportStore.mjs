@@ -70,6 +70,34 @@ BEGIN SELECT RAISE(ABORT, 'a final market share is frozen'); END;
 CREATE TRIGGER IF NOT EXISTS market_share_kept BEFORE DELETE ON market_share
 BEGIN SELECT RAISE(ABORT, 'market share snapshots are never deleted'); END;
 
+-- A report made to fit a client (src/lib/report/custom.ts, src/lib/report/goals.ts). Preferences are per client and apply every month; draft edits belong to one
+-- client and month and are refused once that report is approved; goals are keyed by the month they are FOR. Nothing is deleted: a replaced version of preferences
+-- or goals is kept in its history column, a block or a note is switched off and keeps its text.
+CREATE TABLE IF NOT EXISTS report_prefs (
+  client TEXT PRIMARY KEY,
+  prefs TEXT NOT NULL,                -- JSON ReportPrefs
+  updated_at INTEGER NOT NULL,
+  updated_by TEXT,
+  history TEXT                        -- JSON [{ prefs, at, by }…], the versions before this one (newest last, at most 30)
+);
+CREATE TABLE IF NOT EXISTS report_edits (
+  client TEXT NOT NULL,
+  month TEXT NOT NULL,
+  edits TEXT NOT NULL,                -- JSON DraftEdits
+  updated_at INTEGER NOT NULL,
+  updated_by TEXT,
+  PRIMARY KEY (client, month)
+);
+CREATE TABLE IF NOT EXISTS report_goal (
+  client TEXT NOT NULL,
+  month TEXT NOT NULL,                -- yyyy-mm: the month the goals are FOR
+  goals TEXT NOT NULL,                -- JSON GoalSet
+  updated_at INTEGER NOT NULL,
+  updated_by TEXT,
+  history TEXT,                       -- JSON [{ goals, at, by }…]
+  PRIMARY KEY (client, month)
+);
+
 -- "Since we started": baseline against now, one page. A draft can be rebuilt; an approved one is locked, like a monthly report.
 CREATE TABLE IF NOT EXISTS since_report (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -118,6 +146,8 @@ const parse = (s, d) => {
 };
 export const newToken = () => crypto.randomBytes(24).toString("base64url");
 export const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+const monthBefore = (m) => (m.slice(5) === "01" ? `${Number(m.slice(0, 4)) - 1}-12` : `${m.slice(0, 4)}-${String(Number(m.slice(5)) - 1).padStart(2, "0")}`);
+const MAX_HISTORY = 30;
 
 export class Locked extends Error {
   constructor() {
@@ -248,6 +278,18 @@ function create(db) {
       return row(get(client, month), { body: true });
     },
 
+    /** A draft's page and data written again (a goal, a preference or a block changed what it shows); the headline edit and the build count stay. An approved report is never changed. */
+    rerender({ client, month, report, html }) {
+      const cur = get(client, month);
+      if (!cur) return null;
+      if (cur.status === "approved") throw new Locked();
+      prep("UPDATE client_report SET report = ?, html = ? WHERE client = ? AND month = ?").run(JSON.stringify(report), html, String(client), String(month));
+      return row(get(client, month), { body: true });
+    },
+
+    /** The months of a client's drafts (a preference change redraws them). */
+    draftMonths: (client) => prep("SELECT month FROM client_report WHERE client = ? AND status = 'draft' ORDER BY month DESC").all(String(client)).map((r) => r.month),
+
     /** Approve a draft: it is locked from now on, and gets a private share link. */
     approve({ client, month, by = null, now = Date.now() }) {
       const cur = get(client, month);
@@ -343,6 +385,59 @@ function create(db) {
         else prep("INSERT INTO market_share (client, month, kind, taken_at, snapshot) VALUES (?, ?, ?, ?, ?)").run(String(client), String(month), kind, now, json);
         return { share: shareRow(prep("SELECT * FROM market_share WHERE client = ? AND month = ?").get(String(client), String(month))), written: true };
       },
+    },
+
+    // --- a report made to fit a client ----------------------------------------------------------------------------------------------
+    custom: {
+      /** The client's preferences (null: none saved). */
+      prefs(client) {
+        const r = prep("SELECT * FROM report_prefs WHERE client = ?").get(String(client));
+        return r ? { prefs: parse(r.prefs, null), updatedAt: r.updated_at, updatedBy: r.updated_by ?? null } : null;
+      },
+      /** Save a client's preferences; the version replaced is kept in the row's history. */
+      savePrefs({ client, prefs, by = null, now = Date.now() }) {
+        const cur = prep("SELECT * FROM report_prefs WHERE client = ?").get(String(client));
+        const history = parse(cur?.history, []);
+        if (cur) history.push({ prefs: parse(cur.prefs, null), at: cur.updated_at, by: cur.updated_by ?? null });
+        const h = JSON.stringify(history.slice(-MAX_HISTORY));
+        if (cur) prep("UPDATE report_prefs SET prefs = ?, updated_at = ?, updated_by = ?, history = ? WHERE client = ?").run(JSON.stringify(prefs), now, by, h, String(client));
+        else prep("INSERT INTO report_prefs (client, prefs, updated_at, updated_by, history) VALUES (?, ?, ?, ?, ?)").run(String(client), JSON.stringify(prefs), now, by, h);
+        return this.prefs(client);
+      },
+      /** A draft's edits (null: none saved). */
+      edits(client, month) {
+        const r = prep("SELECT * FROM report_edits WHERE client = ? AND month = ?").get(String(client), String(month));
+        return r ? { edits: parse(r.edits, null), updatedAt: r.updated_at, updatedBy: r.updated_by ?? null } : null;
+      },
+      /** Save a draft's edits. Refused (Locked) once the report is approved. */
+      saveEdits({ client, month, edits, by = null, now = Date.now() }) {
+        if (get(client, month)?.status === "approved") throw new Locked();
+        prep("INSERT INTO report_edits (client, month, edits, updated_at, updated_by) VALUES (?, ?, ?, ?, ?) ON CONFLICT (client, month) DO UPDATE SET edits = excluded.edits, updated_at = excluded.updated_at, updated_by = excluded.updated_by").run(String(client), String(month), JSON.stringify(edits), now, by);
+        return this.edits(client, month);
+      },
+    },
+    goals: {
+      /** The goals set FOR a month (null: none). */
+      get(client, month) {
+        const r = prep("SELECT * FROM report_goal WHERE client = ? AND month = ?").get(String(client), String(month));
+        return r ? { month: r.month, goals: parse(r.goals, null), updatedAt: r.updated_at, updatedBy: r.updated_by ?? null, versions: parse(r.history, []).length + 1 } : null;
+      },
+      /**
+       * Save the goals for a month. They are shown in the report of the month before (as next month's goals) and in the report of their own month (against
+       * where the client landed): once either of those reports is approved they are locked, and this refuses (Locked). The version replaced is kept.
+       */
+      save({ client, month, goals, by = null, now = Date.now() }) {
+        for (const m of [monthBefore(month), month]) if (get(client, m)?.status === "approved") throw new Locked();
+        const cur = prep("SELECT * FROM report_goal WHERE client = ? AND month = ?").get(String(client), String(month));
+        const history = parse(cur?.history, []);
+        if (cur) history.push({ goals: parse(cur.goals, null), at: cur.updated_at, by: cur.updated_by ?? null });
+        const h = JSON.stringify(history.slice(-MAX_HISTORY));
+        if (cur) prep("UPDATE report_goal SET goals = ?, updated_at = ?, updated_by = ?, history = ? WHERE client = ? AND month = ?").run(JSON.stringify(goals), now, by, h, String(client), String(month));
+        else prep("INSERT INTO report_goal (client, month, goals, updated_at, updated_by, history) VALUES (?, ?, ?, ?, ?, ?)").run(String(client), String(month), JSON.stringify(goals), now, by, h);
+        return this.get(client, month);
+      },
+      /** Whether goals for `month` can still be changed (neither the report that shows them as next month's goals nor their own month's is approved). */
+      open: (client, month) => ![monthBefore(month), month].some((m) => get(client, m)?.status === "approved"),
     },
 
     // --- "Since we started" and "Year in review": one stored page per client, draft until approved ---------------------------------------

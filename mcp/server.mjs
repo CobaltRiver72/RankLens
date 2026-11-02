@@ -73,6 +73,7 @@ import { registerHealthTools } from "./tools/health.mjs";
 import { registerRunNowTools } from "./tools/runNow.mjs";
 import { registerServicesTools } from "./tools/services.mjs";
 import { registerReportAdminTools } from "./tools/reportAdmin.mjs";
+import { registerReportCustomTools } from "./tools/reportCustom.mjs";
 import { registerSmallGapTools } from "./tools/smallGaps.mjs";
 import { registerCompetitorBacklinkTools } from "./tools/competitorBacklinks.mjs";
 import { registerKeywordGapTools } from "./tools/keywordGap.mjs";
@@ -1203,6 +1204,7 @@ registerHealthTools(server);
 registerRunNowTools(server);
 registerServicesTools(server);
 registerReportAdminTools(server);
+registerReportCustomTools(server);
 registerSmallGapTools(server);
 
 export { server };

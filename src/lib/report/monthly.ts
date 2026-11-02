@@ -30,7 +30,7 @@ import { buildLocalSections, localHeadline, renderLocalSections, type LocalSecti
 import type { AiReportPart } from "../ai/report.ts";
 import type { RankingsPart } from "./rankings.ts";
 import { renderAuthorityHtml, type AuthorityReportPart } from "./authority.ts";
-import { BRAND_CSS, COVER_EYEBROW, renderBrandDoc, withoutBrandFurniture, type BrandSection } from "./brand/skin.ts";
+import { BRAND_CSS, COVER_EYEBROW, KIT_GROUPS, renderBrandDoc, withoutBrandFurniture } from "./brand/skin.ts";
 import { bullet, esc as brandEsc, honestBlock, indexedBars, kpi, statRow } from "./brand/parts.ts";
 import { renderRankingsHtml, rankingsHeadline } from "./rankingsHtml.ts";
 import { renderGbpHtml, gbpHeadline, gbpDeclines, type GbpReportPart } from "./gbpPart.ts";
@@ -40,6 +40,8 @@ import { buildDidItWork, buildWorkGroups, defaultLine, groupPhrase, plannedPhras
 import { safeLine } from "./evidence.ts";
 import { ruleBrokenBy } from "../placement/guards.ts";
 import { marketShareDeclines, marketShareHeadline, renderMarketShareHtml, type MarketSharePart } from "./marketShare.ts";
+import { renderGoalsHtml, type GoalsPart } from "./goals.ts";
+import { CUSTOM_GROUP, layOut, withId, type IdSection, type ReportCustom } from "./custom.ts";
 import { analyticsHeadline, buildAnalytics, renderAnalyticsHtml, type AnalyticsInput, type AnalyticsPart } from "./analytics.ts";
 
 export interface Totals {
@@ -274,6 +276,10 @@ export interface ClientReport {
   marketShare?: MarketSharePart;
   /** Parts the owner took out of this report before approving it ("marketShare"). The part stays in the data; the page leaves it out. */
   hidden?: string[];
+  /** Goals for the month (against where the client landed) and for the month after (src/lib/report/goals.ts). Set by the server from the stored goals. Absent: no goals section. */
+  goals?: GoalsPart;
+  /** This client's preferences and this draft's edits as they were when the page was made: the order, hidden sections, notes, custom blocks, pictures (src/lib/report/custom.ts). */
+  custom?: ReportCustom;
   /** Why a part is missing, for the reviewer: not printed in the report. */
   gaps?: string[];
   /** Domain Rating and estimated traffic, the client against its competitors. Absent in reports stored before it existed, and when nothing is stored. */
@@ -702,43 +708,46 @@ export function honestPairs(r: ClientReport): { band: string | null; bandDoing?:
 /** The report's CSS (the agency's own report skin; src/lib/report/brand/skin.ts). Kept under its old name for the other report pages. */
 export const REPORT_CSS = BRAND_CSS;
 
-/** One self-contained page: the Shop Positioner report, inline CSS, fonts and logos embedded, no scripts, no external files. */
-export function renderReportHtml(r: ClientReport, brand: BrandSpec = SP_BRAND): string {
+/**
+ * Every section of the report with its id, in the order the code builds them, before a client's own order, hidden sections, notes and blocks are laid over them
+ * (src/lib/report/custom.ts). The ids are what the Reports screen and the MCP tools name.
+ */
+export function reportSections(r: ClientReport, brand: BrandSpec = SP_BRAND): IdSection[] {
   const s = r.search;
-  const sec: BrandSection[] = [];
-  const add = (group: string, html: string) => void (html && sec.push({ group, html }));
+  const sec: IdSection[] = [];
+  const add = (group: string, id: string, html: string) => void (html && sec.push(withId(id, group, html)));
   const table = (head: string, rows: string) => `<div class="table-wrap"><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
 
   // --- where you rank now ---
-  if (r.marketShare && !r.hidden?.includes("marketShare")) add("rank", renderMarketShareHtml(r.marketShare));
-  if (r.rankings) add("rank", renderRankingsHtml(r.rankings, r.monthLabel));
-  if (r.local) for (const x of renderLocalSections(r.local)) if (x.group === "rank") add("rank", x.html);
+  if (r.marketShare && !r.hidden?.includes("marketShare")) add("rank", "marketShare", renderMarketShareHtml(r.marketShare, brand, r.custom?.charts));
+  if (r.rankings) add("rank", "rankings", renderRankingsHtml(r.rankings, r.monthLabel));
+  if (r.local) for (const x of renderLocalSections(r.local)) if (x.group === "rank") add("rank", x.id, x.html);
   if (s) {
     const v = s.vsPrevious;
     const y = s.vsLastYear;
     const pos = s.totals.position;
     const bq = s.topQueries.filter((q) => q.branded);
     const bl = s.brand ?? (bq.length ? { clicks: bq.reduce((n, q) => n + q.clicks, 0), searches: bq.length } : null);
-    add("rank", `<section><h2>What Google sent you</h2><p class="sub">${esc(shortDay(s.period.start))} to ${esc(shortDay(s.period.end))}${s.partial ? " (the last days aren't settled yet)" : ""}. Clicks are people who clicked through to your site; appearances are the times your site was shown in Google.</p>
+    add("rank", "search", `<section><h2>What Google sent you</h2><p class="sub">${esc(shortDay(s.period.start))} to ${esc(shortDay(s.period.end))}${s.partial ? " (the last days aren't settled yet)" : ""}. Clicks are people who clicked through to your site; appearances are the times your site was shown in Google.</p>
 <div class="kpis">${kpi("Clicks from Google", figure(s.totals.clicks), vs(v?.clicks ?? null), tone(v?.clicks ?? null))}${kpi("Times you appeared in Google", figure(s.totals.impressions), vs(v?.impressions ?? null), tone(v?.impressions ?? null))}${kpi("Share of appearances that got a click", figure(Math.round(s.totals.ctr * 1000) / 10, "%", 1), vs(v?.ctr ?? null), tone(v?.ctr ?? null))}${kpi("Average place on Google", pos === null ? TO_CONFIRM : String(pos), v?.position != null ? placesText(v.position) : "", tone(v?.position ?? null, true))}</div>
 ${y ? `<p class="sub">Against ${esc(monthLabel(yearAgo(r.month)))}: clicks ${esc(sgn(y.clicks) || TO_CONFIRM)}, appearances ${esc(sgn(y.impressions) || TO_CONFIRM)}.</p>` : ""}
 ${s.wins.pages.length ? `<h3>Pages that gained</h3>${table('<th>Page</th><th class="n">Clicks</th><th class="n">Last month</th><th class="n">Change</th>', s.wins.pages.map((p) => `<tr><td>${esc(pageName(p.page, { cap: true }))}</td><td class="n">${fmt(p.clicks)}</td><td class="was n">${fmt(p.before)}</td><td class="n good">${p.changePct === null ? "new" : esc(sgn(p.changePct))}</td></tr>`).join(""))}` : ""}
 ${s.wins.reachedPageOne.length ? `<h3>Searches that reached page 1</h3>${table('<th>Search</th><th class="n">Place now</th><th class="n">Before</th><th class="n">Times shown</th>', s.wins.reachedPageOne.map((q) => `<tr><td>${esc(q.query)}</td><td class="now n">${q.position}</td><td class="was n">${q.before ?? "Not showing"}</td><td class="n">${fmt(q.impressions)}</td></tr>`).join(""))}` : ""}
 ${s.topQueries.some((q) => !q.branded) || bl?.clicks ? `<h3>Top searches</h3>${s.topQueries.some((q) => !q.branded) ? table('<th>Search</th><th class="n">Clicks</th><th class="n">Times shown</th><th class="n">Place</th>', s.topQueries.filter((q) => !q.branded).map((q) => `<tr><td>${esc(q.query)}</td><td class="n">${fmt(q.clicks)}</td><td class="n">${fmt(q.impressions)}</td><td class="n">${q.position}</td></tr>`).join("")) : ""}${bl?.clicks ? `<p class="sub">People who searched for your business name: ${fmt(bl.clicks)} click${bl.clicks === 1 ? "" : "s"} from ${bl.searches} search${bl.searches === 1 ? "" : "es"}.</p>` : ""}` : ""}</section>`);
   }
-  if (r.analytics) add("rank", renderAnalyticsHtml(r.analytics));
+  if (r.analytics) add("rank", "analytics", renderAnalyticsHtml(r.analytics));
   const marketShown = marketLines(r.market ?? [], new Set((r.rankings?.keywords ?? []).filter((k) => k.tier === 1).map((k) => k.keyword.trim().toLowerCase())));
-  if (marketShown.length) add("rank", `<section><h2>Changes in Google's results</h2><p class="sub">Google changed what it shows for some of the searches that matter to this business. Worth knowing; we are watching these.</p><ul class="work">${marketShown.map((m) => `<li><span class="d">${esc(shortDay(m.day))}</span> ${esc(P(m.text))}</li>`).join("")}</ul></section>`);
+  if (marketShown.length) add("rank", "marketChanges", `<section><h2>Changes in Google's results</h2><p class="sub">Google changed what it shows for some of the searches that matter to this business. Worth knowing; we are watching these.</p><ul class="work">${marketShown.map((m) => `<li><span class="d">${esc(shortDay(m.day))}</span> ${esc(P(m.text))}</li>`).join("")}</ul></section>`);
 
   // --- the honest part ---
   const honest = honestPart(r);
   const hp = honestPairs(r);
-  add("honest", honestBlock({ band: hp.band, bandDoing: hp.bandDoing, bandIsDecline: hp.bandIsDecline, chart: hp.chart, pairs: hp.pairs, notes: [...honest.notes, `Figures come from Google's search data, ${r.analytics ? "your website visits data, " : ""}our ranking checks and our work records, where this site has them. A number we do not have says ${TO_CONFIRM}.`] }));
+  add("honest", "honest", honestBlock({ band: hp.band, bandDoing: hp.bandDoing, bandIsDecline: hp.bandIsDecline, chart: hp.chart, pairs: hp.pairs, notes: [...honest.notes, `Figures come from Google's search data, ${r.analytics ? "your website visits data, " : ""}our ranking checks and our work records, where this site has them. A number we do not have says ${TO_CONFIRM}.`] }));
   if (r.didItWork?.length) {
     const say: Record<string, string> = { improved: "Up after the work", declined: "Down after the work", flat: "No clear change yet", mixed: "Mixed: some up, some down" };
     const rows = r.didItWork.slice(0, 6);
     const more = r.didItWork.length - rows.length;
-    add("honest", `<section><h2>Did it work?</h2>${table('<th>Work</th><th>Done</th><th>What the numbers say</th>', rows.map((d) => `<tr><td>${esc(P(d.line))}</td><td class="was">${esc(shortDay(d.doneOn))}</td><td><strong>${esc(say[d.verdict] ?? P(d.verdictText))}</strong> <span class="sub">after ${d.after} days</span></td></tr>`).join(""))}${more > 0 ? `<p class="sub">And ${more} more.</p>` : ""}<p class="sub">These are early readings. Google updates and other work we did can move the numbers at the same time, so a few weeks of data is a hint, not proof.</p></section>`);
+    add("honest", "didItWork", `<section><h2>Did it work?</h2>${table('<th>Work</th><th>Done</th><th>What the numbers say</th>', rows.map((d) => `<tr><td>${esc(P(d.line))}</td><td class="was">${esc(shortDay(d.doneOn))}</td><td><strong>${esc(say[d.verdict] ?? P(d.verdictText))}</strong> <span class="sub">after ${d.after} days</span></td></tr>`).join(""))}${more > 0 ? `<p class="sub">And ${more} more.</p>` : ""}<p class="sub">These are early readings. Google updates and other work we did can move the numbers at the same time, so a few weeks of data is a hint, not proof.</p></section>`);
   }
 
   // --- what was done, on the site / off the site ---
@@ -748,44 +757,54 @@ ${s.topQueries.some((q) => !q.branded) || bl?.clicks ? `<h3>Top searches</h3>${s
       .map((g) => `<h4>${esc(P(g.label))}</h4><ul class="work">${g.items.map((w) => `<li><span class="d">${esc(shortDay(w.doneOn))}</span> <strong>${esc(P(w.line))}</strong>${w.proven ? ` <span class="tag">Confirmed</span>` : ""}${w.beforeAfter ? `<div class="sub">${esc(w.beforeAfter)}</div>` : ""}</li>`).join("")}</ul>`)
       .join("");
   const siteWork = side("site");
-  if (siteWork) add("onpage", `<section><h2>The on-page work</h2><p class="sub">What was done on your website itself. "Confirmed" means we saw it done (a live page, a change on Google), not just that it was ticked off.</p>${siteWork}</section>`);
-  if (r.issuesMonth) add("onpage", renderIssuesMonthHtml(r.issuesMonth, r.monthLabel));
-  else if (r.issues.open) add("onpage", `<section><h2>Site issues</h2><p class="sub">${r.issues.open} open${r.issues.openHighOrCritical ? `, ${r.issues.openHighOrCritical} of them high priority` : ""}.</p></section>`);
+  if (siteWork) add("onpage", "onpageWork", `<section><h2>The on-page work</h2><p class="sub">What was done on your website itself. "Confirmed" means we saw it done (a live page, a change on Google), not just that it was ticked off.</p>${siteWork}</section>`);
+  if (r.issuesMonth) add("onpage", "issues", renderIssuesMonthHtml(r.issuesMonth, r.monthLabel));
+  else if (r.issues.open) add("onpage", "issues", `<section><h2>Site issues</h2><p class="sub">${r.issues.open} open${r.issues.openHighOrCritical ? `, ${r.issues.openHighOrCritical} of them high priority` : ""}.</p></section>`);
 
   const offWork = side("off");
   const otherWork = side("other");
-  if (offWork || otherWork) add("offpage", `<section><h2>The off-page work</h2><p class="sub">Links, articles, listings and press: work done away from your website, on other sites and on your Google profile.</p>${offWork}${otherWork ? `<h3>Other work</h3>${otherWork}` : ""}</section>`);
+  if (offWork || otherWork) add("offpage", "offpageWork", `<section><h2>The off-page work</h2><p class="sub">Links, articles, listings and press: work done away from your website, on other sites and on your Google profile.</p>${offWork}${otherWork ? `<h3>Other work</h3>${otherWork}` : ""}</section>`);
   if (r.links) {
-    add("offpage", `<section><h2>Links to your website</h2><div class="kpis">${kpi("Planned", String(r.links.planned))}${kpi("Live", String(r.links.live))}${kpi("Checked and confirmed", String(r.links.verified))}${kpi("Spent", r.links.committed, r.links.costPerVerified !== "\u2014" ? `${r.links.costPerVerified} per confirmed link` : "")}</div>${r.links.lostOrWrong ? `<p class="sub">${r.links.lostOrWrong} link${r.links.lostOrWrong === 1 ? " is" : "s are"} lost or ${r.links.lostOrWrong === 1 ? "points" : "point"} to the wrong page and ${r.links.lostOrWrong === 1 ? "is" : "are"} being chased.</p>` : ""}${r.links.items.length ? table('<th>Site</th><th>Page linked</th><th>Link wording</th><th>Status</th><th class="n">Cost</th>', r.links.items.map((l) => `<tr><td>${esc(l.vendor)}</td><td>${esc(pageName(l.target, { cap: true }))}</td><td>${esc(l.anchor)}</td><td>${esc(l.status.charAt(0).toUpperCase() + l.status.slice(1))}</td><td class="n">${esc(l.cost)}</td></tr>`).join("")) : ""}</section>`);
+    add("offpage", "links", `<section><h2>Links to your website</h2><div class="kpis">${kpi("Planned", String(r.links.planned))}${kpi("Live", String(r.links.live))}${kpi("Checked and confirmed", String(r.links.verified))}${kpi("Spent", r.links.committed, r.links.costPerVerified !== "\u2014" ? `${r.links.costPerVerified} per confirmed link` : "")}</div>${r.links.lostOrWrong ? `<p class="sub">${r.links.lostOrWrong} link${r.links.lostOrWrong === 1 ? " is" : "s are"} lost or ${r.links.lostOrWrong === 1 ? "points" : "point"} to the wrong page and ${r.links.lostOrWrong === 1 ? "is" : "are"} being chased.</p>` : ""}${r.links.items.length ? table('<th>Site</th><th>Page linked</th><th>Link wording</th><th>Status</th><th class="n">Cost</th>', r.links.items.map((l) => `<tr><td>${esc(l.vendor)}</td><td>${esc(pageName(l.target, { cap: true }))}</td><td>${esc(l.anchor)}</td><td>${esc(l.status.charAt(0).toUpperCase() + l.status.slice(1))}</td><td class="n">${esc(l.cost)}</td></tr>`).join("")) : ""}</section>`);
   }
   if (r.pr) {
-    add("offpage", `<section><h2>Press release</h2><p class="sub">${esc(r.pr.summary)}${r.pr.spend !== "\u2014" ? `. Distribution cost ${esc(r.pr.spend)}` : ""}.</p>${table('<th>Release</th><th>Status</th><th class="n">Places</th><th class="n">Live</th><th class="n">Different websites</th>', r.pr.releases.map((p) => `<tr><td>${esc(p.headline)}</td><td>${esc(p.status.charAt(0).toUpperCase() + p.status.slice(1))}</td><td class="n">${p.placements}</td><td class="n">${p.live}</td><td class="n">${p.independentSources}</td></tr>`).join(""))}</section>`);
+    add("offpage", "pr", `<section><h2>Press release</h2><p class="sub">${esc(r.pr.summary)}${r.pr.spend !== "\u2014" ? `. Distribution cost ${esc(r.pr.spend)}` : ""}.</p>${table('<th>Release</th><th>Status</th><th class="n">Places</th><th class="n">Live</th><th class="n">Different websites</th>', r.pr.releases.map((p) => `<tr><td>${esc(p.headline)}</td><td>${esc(p.status.charAt(0).toUpperCase() + p.status.slice(1))}</td><td class="n">${p.placements}</td><td class="n">${p.live}</td><td class="n">${p.independentSources}</td></tr>`).join(""))}</section>`);
   }
-  if (r.authority) add("offpage", renderAuthorityHtml(r.authority));
+  if (r.authority) add("offpage", "authority", renderAuthorityHtml(r.authority));
 
   // --- your Google Business Profile, then showing up in AI search ---
-  if (r.gbp) add("gbp", renderGbpHtml(r.gbp));
+  if (r.gbp) add("gbp", "gbp", renderGbpHtml(r.gbp));
   // The older profile table (the shop next to the businesses it is compared with) is kept only when the review race is not there: it would say the same twice.
-  if (r.local && !r.gbp?.businesses.length) for (const x of renderLocalSections(r.local)) if (x.group === "offpage") add("gbp", x.html);
-  if (r.ai) add("ai", renderAiSearchHtml(r.ai, r.client.name, r.monthLabel));
-  if (r.aiKeywords) add("ai", renderAiKeywordsHtml(r.aiKeywords));
+  if (r.local && !r.gbp?.businesses.length) for (const x of renderLocalSections(r.local)) if (x.group === "offpage") add("gbp", x.id, x.html);
+  if (r.ai) add("ai", "ai", renderAiSearchHtml(r.ai, r.client.name, r.monthLabel));
+  if (r.aiKeywords) add("ai", "aiKeywords", renderAiKeywordsHtml(r.aiKeywords));
 
 
   // --- what happens next ---
+  if (r.goals) add("next", "goals", renderGoalsHtml(r.goals, { month: r.monthLabel, next: monthLabel(nextMonthOf(r.month)) }));
   if (r.next.items.length) {
-    add("next", `<section><h2>The next block of work, in order</h2><p class="sub">Planned for ${esc(r.next.monthLabel)}. Work still under way is described as under way: no results are promised here.</p><ol class="steps">${r.next.items.map((n) => `<li><b>${esc(P(n.title))}</b>${n.why ? ` ${esc(P(n.why))}` : ""}</li>`).join("")}</ol>${r.next.more ? `<p class="sub">And ${r.next.more} more.</p>` : ""}</section>`);
+    add("next", "next", `<section><h2>The next block of work, in order</h2><p class="sub">Planned for ${esc(r.next.monthLabel)}. Work still under way is described as under way: no results are promised here.</p><ol class="steps">${r.next.items.map((n) => `<li><b>${esc(P(n.title))}</b>${n.why ? ` ${esc(P(n.why))}` : ""}</li>`).join("")}</ol>${r.next.more ? `<p class="sub">And ${r.next.more} more.</p>` : ""}</section>`);
   }
 
+  return sec;
+}
+
+/** One self-contained page: the Shop Positioner report, inline CSS, fonts and logos embedded, no scripts, no external files. */
+export function renderReportHtml(r: ClientReport, brand: BrandSpec = SP_BRAND): string {
+  const s = r.search;
+  const laid = layOut(reportSections(r, brand), r.custom);
+  // The short version's numbers follow what the client asked to leave out ("no link numbers").
+  const off = (...ids: string[]) => ids.some((id) => r.custom?.hidden.includes(id));
   // --- the short version ---
   const stats: { value: string; label: string }[] = [];
-  if (s) stats.push({ value: figure(s.totals.clicks), label: "clicks from Google" });
-  if (r.rankings) stats.push({ value: `${r.rankings.summary.googlePage1Now} of ${r.rankings.summary.tracked}`, label: "tracked searches on page 1 of Google" });
+  if (s && !off("search")) stats.push({ value: figure(s.totals.clicks), label: "clicks from Google" });
+  if (r.rankings && !off("rankings")) stats.push({ value: `${r.rankings.summary.googlePage1Now} of ${r.rankings.summary.tracked}`, label: "tracked searches on page 1 of Google" });
   const me = r.gbp?.businesses.find((b) => b.isYou);
-  if (me?.newReviews != null) stats.push({ value: String(me.newReviews), label: "new Google reviews" });
-  if (r.ai) stats.push({ value: `${r.ai.platforms.reduce((n, p) => n + p.named.hits, 0)} of ${r.ai.platforms.reduce((n, p) => n + p.named.of, 0)}`, label: "AI answers that named you" });
-  if (r.analytics?.leads) stats.push({ value: figure(r.analytics.leads.now), label: "leads from Google" });
-  if (r.links?.verified) stats.push({ value: String(r.links.verified), label: "new links confirmed live" });
-  if (s) stats.push({ value: figure(s.totals.impressions), label: "times you appeared in Google" });
+  if (me?.newReviews != null && !off("gbp")) stats.push({ value: String(me.newReviews), label: "new Google reviews" });
+  if (r.ai && !off("ai")) stats.push({ value: `${r.ai.platforms.reduce((n, p) => n + p.named.hits, 0)} of ${r.ai.platforms.reduce((n, p) => n + p.named.of, 0)}`, label: "AI answers that named you" });
+  if (r.analytics?.leads && !off("analytics")) stats.push({ value: figure(r.analytics.leads.now), label: "leads from Google" });
+  if (r.links?.verified && !off("links")) stats.push({ value: String(r.links.verified), label: "new links confirmed live" });
+  if (s && !off("search")) stats.push({ value: figure(s.totals.impressions), label: "times you appeared in Google" });
   if (r.work.total) stats.push({ value: String(r.work.total), label: "pieces of work finished" });
   const n = Math.min(r.headline.length, 5);
   const when = r.builtOn ? longDate(r.builtOn) : r.monthLabel;
@@ -795,7 +814,9 @@ ${s.topQueries.some((q) => !q.branded) || bl?.clicks ? `<h3>Top searches</h3>${s
     year: Number((r.builtOn ?? `${r.month}-01`).slice(0, 4)),
     cover: { eyebrow: COVER_EYEBROW, lines: [r.client.name, r.monthLabel], red: "SEO Report", sub: subBits.join(" &nbsp;&middot;&nbsp; ") },
     short: { title: `${COUNT_WORD[n] ?? String(n)} ${n === 1 ? "thing" : "things"} to know this month`, bullets: r.headline.map(bullet), stats: statRow(stats.slice(0, 4)) },
-    sections: sec,
+    sections: laid.sections,
+    inOrder: laid.inOrder,
+    ...(r.custom?.blocks.length ? { groups: [...KIT_GROUPS, CUSTOM_GROUP] } : {}),
     closing: { eyebrow: `{brand} &nbsp;&middot;&nbsp; ${esc(r.client.name)}`, line1: `${r.monthLabel} in review.`, line2: "Here is where you stand." },
   }, brand);
 }

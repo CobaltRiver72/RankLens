@@ -266,10 +266,11 @@ const cellOf = (v: string | number | null | undefined) => (v == null ? `<td clas
 const theirs = (v: string | number | null | undefined) => `<td class="n was">${v == null ? "Not available" : esc(v)}</td>`;
 
 /** The local sections as report sections, each with the group of the report it belongs to (the map is where you rank; the profile is off-page work). */
-export function renderLocalSections(l: LocalSections): { group: string; html: string }[] {
-  const out: { group: string; html: string }[] = [];
+export function renderLocalSections(l: LocalSections): { id: string; group: string; html: string }[] {
+  const out: { id: string; group: string; html: string }[] = [];
   if (l.grid) {
     out.push({
+      id: "mapGrid",
       group: "rank",
       html: `<section><h2>Visibility on the map</h2><p class="sub">${esc(l.grid.note)}</p><div class="table-wrap"><table><thead><tr><th>Search</th><th class="n">In the top 3</th><th class="n">Before</th><th class="n">Spots where you show</th><th class="n">Average place</th><th>Scanned</th></tr></thead><tbody>${l.grid.rows
         .map((r) => `<tr><td>${esc(r.keyword)}<div class="sub">${esc(r.gridText)}</div></td>${r.shareTop3 == null ? cellOf(null) : `<td class="now n">${r.shareTop3}% of spots</td>`}<td class="was n">${r.shareTop3Before == null ? "No earlier scan" : `${r.shareTop3Before}%`}${r.beforeOn ? `<div class="sub">${esc(r.beforeOn)}</div>` : ""}</td>${cellOf(r.foundAt == null ? null : `${r.foundAt}%`)}${cellOf(r.avgRank)}<td>${esc(r.scannedOn)}</td></tr>`)
@@ -279,6 +280,7 @@ export function renderLocalSections(l: LocalSections): { group: string; html: st
   if (l.gbp) {
     const paid = l.gbp.hasPaid && l.gbp.rows.some((r) => r.reviews30 != null);
     out.push({
+      id: "gbpTable",
       group: "offpage",
       html: `<section><h2>Google Business Profile</h2><p class="sub">The shop's profile next to the businesses it is compared with, as of ${esc(l.gbp.asOf)}.</p>${l.gbp.summary.length ? `<ul class="work">${l.gbp.summary.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}<div class="table-wrap"><table><thead><tr><th>Business</th><th class="n">Rating</th><th class="n">Reviews</th><th class="n">Photos</th><th class="n">Categories</th>${paid ? `<th class="n">New reviews (30 days)</th><th class="n">Reviews answered</th>` : ""}</tr></thead><tbody>${l.gbp.rows
         .map((r) => {
@@ -290,6 +292,7 @@ export function renderLocalSections(l: LocalSections): { group: string; html: st
   }
   if (l.shots.length) {
     out.push({
+      id: "googleShots",
       group: "rank",
       html: `<section><h2>Google's results on the day</h2><p class="sub">What Google showed for these searches, as it was.</p><div class="shots">${l.shots
         .map((s) => `<figure><img src="${s.dataUri ? esc(s.dataUri) : `/api/files/${esc(s.sha256)}`}" alt="Google results for ${esc(s.keyword)}, ${esc(s.searchedOn)}"><figcaption>${esc(s.keyword)}${s.location ? ` · ${esc(s.location.split(",")[0])}` : ""} · ${esc(s.searchedOn)}</figcaption></figure>`)

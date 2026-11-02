@@ -10,17 +10,13 @@
 import { SHARE_PLACES, viewOf, type MarketView, type PlaceView, type ShareMove, type ShareSnapshot, type SharePlace } from "../market/share.ts";
 import { esc } from "./brand/parts.ts";
 import { plainText as P } from "./brand/plain.ts";
+import type { BrandSpec } from "./brand/brands.ts";
+import { SHARE_PLACE_WORD, buildCharts, chartPalette, renderBars, renderDonut, type MarketCharts } from "./marketCharts.ts";
+
+export { SHARE_PLACE_WORD };
 
 /** How many markets get a block of their own; the rest are counted. */
 export const MAX_MARKET_BLOCKS = 6;
-
-export const SHARE_PLACE_WORD: Record<SharePlace, string> = {
-  organic: "Google results",
-  mapPack: "Google map",
-  grid: "Map grid",
-  ai: "AI answers",
-  aiOverview: "Google's AI box",
-};
 
 export interface MarketShareRow {
   place: SharePlace;
@@ -54,6 +50,8 @@ export interface MarketSharePart {
   markets: MarketShareBlock[];
   /** Markets that have a share but are not drawn (past MAX_MARKET_BLOCKS). */
   more: number;
+  /** The numbers behind the donut and the "Where you show up" bars (src/lib/report/marketCharts.ts). Absent in a report stored before the pictures. */
+  charts?: MarketCharts;
 }
 
 const WORD_MOVE: Record<"up" | "down", string> = { up: "up", down: "down" };
@@ -97,7 +95,8 @@ export function buildMarketShare(now: ShareSnapshot | null | undefined, before: 
   const overall = { share: v.overall.share, was: v.overall.before, move: v.overall.move, markets: v.overall.markets };
   // One market named: its title; several: "Across your N markets".
   const line = overallLine(overall, have.length === 1 ? have[0].title : null);
-  return { month: now.month, against: v.against?.month ?? null, sofar: now.kind === "sofar", overall, line, markets: blocks, more: Math.max(0, have.length - blocks.length) };
+  const charts = buildCharts(have, { share: v.overall.share, before: v.overall.before });
+  return { month: now.month, against: v.against?.month ?? null, sofar: now.kind === "sofar", overall, line, markets: blocks, more: Math.max(0, have.length - blocks.length), ...(charts ? { charts } : {}) };
 }
 
 /** The headline lines this part gives the report's opening. */
@@ -122,8 +121,24 @@ function leaderHtml(l: MarketShareRow["leader"]): string {
   return `${esc(l.name)} <span class="sub">${esc(P(l.why ?? ""))}</span>`;
 }
 
-/** The section: the overall line, then one short block per market. */
-export function renderMarketShareHtml(p: MarketSharePart): string {
+/** Which pictures a client's preferences ask for (both by default). */
+export interface ShareChartChoice {
+  donut?: boolean;
+  bars?: boolean;
+}
+
+/** The donut and the bars, in the brand's colours; either left out when the client's preferences say so or there is nothing to draw. */
+export function renderShareCharts(p: MarketSharePart, brand?: BrandSpec | null, choice: ShareChartChoice = {}): string {
+  const c = p.charts;
+  if (!c) return "";
+  const pal = chartPalette(brand);
+  const donut = choice.donut !== false ? renderDonut(c, p.overall.share, pal) : "";
+  const bars = choice.bars !== false ? renderBars(c, pal) : "";
+  return donut || bars ? `<div class="share-charts">${donut}${bars}</div>` : "";
+}
+
+/** The section: the overall line, the two pictures, then one short block per market. */
+export function renderMarketShareHtml(p: MarketSharePart, brand?: BrandSpec | null, choice: ShareChartChoice = {}): string {
   const blocks = p.markets
     .map((m) => {
       const change = m.move === "up" || m.move === "down" ? `, ${WORD_MOVE[m.move]} from ${m.was}%` : m.move === "same" ? `, no change from last month` : "";
@@ -135,5 +150,5 @@ export function renderMarketShareHtml(p: MarketSharePart): string {
     .join("");
   const more = p.more ? `<p class="sub">And ${p.more} more market${p.more === 1 ? "" : "s"}, which RankLens tracks the same way.</p>` : "";
   const note = p.sofar ? "These are the numbers so far this month." : "";
-  return `<section><h2>Your share of the market</h2><p class="sub">${esc(P(p.line))} A market is one service in one area, like the one a customer types into Google. Your share is how well you show across the places a customer finds a shop: Google, the Google map, the map grid, the AI tools and Google's AI box. ${esc(note)}</p>${blocks}${more}</section>`;
+  return `<section><h2>Your share of the market</h2><p class="sub">${esc(P(p.line))} A market is one service in one area, like the one a customer types into Google. Your share is how well you show across the places a customer finds a shop: Google, the Google map, the map grid, the AI tools and Google's AI box. ${esc(note)}</p>${renderShareCharts(p, brand, choice)}${blocks}${more}</section>`;
 }

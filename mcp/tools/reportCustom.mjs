@@ -1,0 +1,149 @@
+// Making a monthly report fit one client (docs/REPORTS-PLAN.md, "Customising a report"; src/lib/report/custom.ts, goals.ts; server/reportService.mjs).
+//   report_layout           READ.  The sections of a client's report with their ids (what can be moved, hidden or annotated), the client's preferences, the draft's
+//                                  edits and blocks, the goals, a suggestion for next month's goals, a text outline and (optionally) the rendered page.
+//   set_report_preferences  WRITE. The client's preferences for EVERY month: the order of sections, which are hidden, the client's requirements as notes, the pictures.
+//   edit_report_draft       WRITE. One DRAFT: its order, sections hidden or shown again, a note under a section, custom text blocks placed after a section.
+//   set_report_goals        WRITE. The goals for next month (overall and per place), each with an optional one-line note.
+// Rules kept by the server, not only here: a write on an approved report is refused (409); every client text passes the report's plain-words rules; nothing is deleted
+// (a section is hidden, a block or a note is switched off, a replaced preference or goal is kept in history); the honest part cannot be hidden. Approving and
+// sending a report are the owner's; there is no tool for either.
+import { z } from "zod";
+import { withoutAssets } from "../../src/lib/report/brand/skin.ts";
+import { DRY_RUN, MONTH, PROJECT, guarded, json, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
+import { authedFetch } from "../vaultSource.mjs";
+
+const q = encodeURIComponent;
+const lastMonth = () => {
+  const d = new Date();
+  d.setUTCDate(1);
+  d.setUTCMonth(d.getUTCMonth() - 1);
+  return d.toISOString().slice(0, 7);
+};
+async function api(method, pathAndQuery, body) {
+  const res = await authedFetch(`/api/reports${pathAndQuery}`, { method, headers: body ? { "content-type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
+  const out = await res.json().catch(() => null);
+  if (!res.ok || out?.ok === false) {
+    const e = new Error(out?.message || `Reports: HTTP ${res.status}${out?.code ? ` (${out.code})` : ""}`);
+    e.code = out?.code;
+    throw e;
+  }
+  return out;
+}
+
+const SECTION = z.string().min(1).max(40).describe("A section id from report_layout (for example marketShare, rankings, ai, links, next).");
+const TARGET = z.object({ target: z.number().min(0).max(100).describe("0 to 100"), note: z.string().max(140).optional().describe("One line, plain words.") });
+
+export function registerReportCustomTools(server) {
+  server.registerTool(
+    "report_layout",
+    {
+      title: "How a client's monthly report is laid out",
+      description:
+        "Read-only. For a client's monthly report (default: last month): every SECTION with its id, heading, group, position, whether it is shown and why not (hidden by the client's preferences or by an edit on this draft), whether it is pinned (the honest part can be moved, never hidden) and any note under it; the custom BLOCKS (title, text, which section each follows, on or off); the client's PREFERENCES that apply every month (order, hidden, requirements, pictures); a text OUTLINE of the page in order; the GOALS (set for this month, set for next month, what the page shows, a SUGGESTION for next month's goals built from where the client stands now: a proposal only, nothing is set), whether the goals can still change, and warnings (a hidden part the headline still mentions). includeHtml adds the rendered page. Use it before set_report_preferences, edit_report_draft or set_report_goals so you name real ids. Without a built report it still gives the client's preferences and the ids a draft can use.",
+      inputSchema: { project: PROJECT, month: MONTH.optional().describe("The report month (default: last month)."), includeHtml: z.boolean().optional().describe("Include the rendered page (default false)."), },
+    },
+    guarded(async ({ project, month, includeHtml = false }) => {
+      const p = await resolveProject(project);
+      const m = month ?? lastMonth();
+      const layout = await api("GET", `/layout?client=${q(p.id)}&month=${q(m)}`);
+      const { ok, ...rest } = layout;
+      let html;
+      if (includeHtml && layout.status !== "none") html = withoutAssets((await api("GET", `/one?client=${q(p.id)}&month=${q(m)}`)).report?.html ?? "");
+      return json({
+        project: projectRef(p),
+        ...rest,
+        ...(html ? { html } : {}),
+        how: layout.locked
+          ? "This report is APPROVED and locked: no edit or goal can change it. Preferences you set now apply to next month's draft."
+          : "Preferences (set_report_preferences) apply every month. Edits (edit_report_draft) change only this draft. Goals (set_report_goals) are for the month after this one. Every write takes dryRun: true first. Approving stays the owner's click.",
+      });
+    }),
+  );
+
+  server.registerTool(
+    "set_report_preferences",
+    {
+      title: "Set a client's report preferences (every month)",
+      description:
+        "Write (dryRun: true first, show the owner). Preferences for ONE client that apply to every monthly report built for it: `order` (section ids that go first, in this order; the rest follow in the usual order), `hidden` (section ids left out of every report: never the honest part), `requirements` (the client's requirements as short notes for whoever builds the report, for example \"always lead with AI\" or \"no link numbers\"; never printed), `charts` ({ donut, bars }: which pictures \"Your share of the market\" draws). A field you leave out keeps what it was; a field you give REPLACES it (give the whole list). Nothing is deleted: the version replaced is kept. Drafts of this client are redrawn with the new preferences; an approved report is never touched. Use report_layout first for the section ids. Hiding a section leaves the headline untouched: edit it with set_report_headline if it still mentions the part. Nothing is sent; approving stays the owner's.",
+      inputSchema: {
+        project: PROJECT,
+        order: z.array(SECTION).max(30).optional().describe("Section ids to lead with, in order."),
+        hidden: z.array(SECTION).max(30).optional().describe("Section ids to leave out every month."),
+        requirements: z.array(z.string().min(1).max(200)).max(12).optional().describe("The client's requirements, one short note each."),
+        charts: z.object({ donut: z.boolean().optional(), bars: z.boolean().optional() }).optional(),
+        dryRun: DRY_RUN,
+      },
+    },
+    guarded(async ({ project, order, hidden, requirements, charts, dryRun }) => {
+      const p = await resolveProject(project);
+      const prefs = Object.fromEntries(Object.entries({ order, hidden, requirements, charts }).filter(([, v]) => v !== undefined));
+      if (!Object.keys(prefs).length) throw new Error("Nothing to set: give order, hidden, requirements or charts.");
+      const r = await api("POST", `/prefs?client=${q(p.id)}`, { prefs, by: "claude", dryRun: !!dryRun });
+      const same = JSON.stringify(r.before) === JSON.stringify(r.after);
+      const changes = Object.keys(prefs).filter((k) => JSON.stringify(r.before[k]) !== JSON.stringify(r.after[k])).map((k) => ({ field: k, before: r.before[k], after: r.after[k] }));
+      if (same) return json({ project: projectRef(p), ...writeReport(`Nothing to change: ${p.name}'s preferences already say this.`, { dryRun: !!dryRun, wrote: false, changes: [] }) });
+      if (dryRun) return json({ project: projectRef(p), ...writeReport(`Would change ${p.name}'s report preferences (${changes.map((c) => c.field).join(", ")}). Drafts of this client would be redrawn; approved reports stay as they are.`, { dryRun: true, wrote: false, changes }), drafts: r.drafts });
+      return json({ project: projectRef(p), ...writeReport(`${p.name}'s report preferences saved. Drafts redrawn: ${r.redrawn?.join(", ") || "none"}. Approved reports are untouched.`, { dryRun: false, wrote: true, changes }), preferences: r.after });
+    }),
+  );
+
+  server.registerTool(
+    "edit_report_draft",
+    {
+      title: "Edit one draft report: order, hide, notes, custom blocks",
+      description:
+        "Write (dryRun: true first, show the owner). Changes ONE client's DRAFT monthly report (default month: last month): `order` (this draft's own section order, or null to go back to the client's), `hide` / `show` (section ids; hiding is not deleting, and the honest part can't be hidden), `blocks` (custom text blocks: a title and a short paragraph placed after a section id or after \"short\", the short version; give an `id` to edit one or switch it off with on: false; nothing is ever deleted), `notes` ({ sectionId: \"one short note\" } printed under that section; null switches it off). Every title and text is checked against the report's plain-words rules (no agency name, no \"disavow\", no long dash, none of the jargon a shop owner would not know) and refused with the reason if it fails: write it the way you would say it to the shop owner. REFUSED on a report that is approved or not built. It never approves and sends nothing. Use report_layout first for the section ids and to see the result.",
+      inputSchema: {
+        project: PROJECT,
+        month: MONTH.optional().describe("The report month (default: last month)."),
+        order: z.array(SECTION).max(30).nullable().optional().describe("This draft's section order (the listed ones first), or null for the client's usual order."),
+        hide: z.array(SECTION).max(30).optional(),
+        show: z.array(SECTION).max(30).optional().describe("Show again a section the client's preferences or an earlier edit hid."),
+        blocks: z
+          .array(z.object({ id: z.string().max(20).optional().describe("Omit for a new block; give it to edit or switch off one."), title: z.string().min(1).max(80).optional(), text: z.string().min(1).max(600).optional(), after: z.string().max(40).optional().describe("A section id or \"short\"."), on: z.boolean().optional().describe("false switches the block off (it is kept).") }))
+          .max(6)
+          .optional(),
+        notes: z.record(z.string().max(40), z.string().max(300).nullable()).optional().describe("{ sectionId: note }; null switches a note off."),
+        dryRun: DRY_RUN,
+      },
+    },
+    guarded(async ({ project, month, order, hide, show, blocks, notes, dryRun }) => {
+      const p = await resolveProject(project);
+      const m = month ?? lastMonth();
+      const patch = Object.fromEntries(Object.entries({ order, hide, show, blocks, notes }).filter(([, v]) => v !== undefined));
+      if (!Object.keys(patch).length) throw new Error("Nothing to edit: give order, hide, show, blocks or notes.");
+      const r = await api("POST", `/edits?client=${q(p.id)}&month=${q(m)}`, { patch, by: "claude", dryRun: !!dryRun });
+      const changes = ["order", "hide", "show", "blocks", "notes"].filter((k) => JSON.stringify(r.before[k]) !== JSON.stringify(r.after[k])).map((k) => ({ field: k, before: r.before[k], after: r.after[k] }));
+      if (!changes.length) return json({ project: projectRef(p), month: m, ...writeReport("Nothing to change: the draft already has this.", { dryRun: !!dryRun, wrote: false, changes: [] }) });
+      if (dryRun) return json({ project: projectRef(p), month: m, ...writeReport(`Would change the ${m} draft (${changes.map((c) => c.field).join(", ")}). It stays a draft: the owner reviews and approves it.`, { dryRun: true, wrote: false, changes }) });
+      return json({ project: projectRef(p), month: m, ...writeReport(`The ${m} draft is changed (${changes.map((c) => c.field).join(", ")}). It is still a draft: the owner reviews and approves it; nothing was sent.`, { dryRun: false, wrote: true, changes }), outline: r.layout?.outline, blocks: r.layout?.blocks, warnings: r.layout?.warnings });
+    }),
+  );
+
+  server.registerTool(
+    "set_report_goals",
+    {
+      title: "Set the goals for next month",
+      description:
+        "Write (dryRun: true first, show the owner). The goals for the month AFTER the report month (default report month: last month), kept with the client's report data: an overall share of the market goal and, if wanted, a goal per place (organic = Google results, mapPack = Google map, grid = Map grid, ai = AI answers, aiOverview = Google's AI box), each a whole number 0 to 100 with an optional one-line note in plain words. The report of that month shows them as \"our goal for next month\"; the next month's report shows them against where the client landed (hit when reached, close within 5 points, missed). What you give REPLACES that month's goals (the replaced version is kept). Goals are only ever set when a person or you do it here: report_layout's `suggested` is a proposal, never saved. REFUSED once the report of that month (or the goals' own month) is approved. Nothing is sent.",
+      inputSchema: {
+        project: PROJECT,
+        month: MONTH.optional().describe("The REPORT month (default: last month). The goals are for the month after it."),
+        overall: TARGET.optional(),
+        places: z.object({ organic: TARGET.optional(), mapPack: TARGET.optional(), grid: TARGET.optional(), ai: TARGET.optional(), aiOverview: TARGET.optional() }).optional(),
+        dryRun: DRY_RUN,
+      },
+    },
+    guarded(async ({ project, month, overall, places, dryRun }) => {
+      const p = await resolveProject(project);
+      const m = month ?? lastMonth();
+      const goals = Object.fromEntries(Object.entries({ overall, places }).filter(([, v]) => v !== undefined));
+      const r = await api("POST", `/goals?client=${q(p.id)}&month=${q(m)}`, { goals, by: "claude", dryRun: !!dryRun });
+      const change = { field: `goals for ${r.month}`, before: r.before, after: r.after };
+      if (JSON.stringify(r.before) === JSON.stringify(r.after)) return json({ project: projectRef(p), reportMonth: m, goalsFor: r.month, ...writeReport("Nothing to change: those goals are already set.", { dryRun: !!dryRun, wrote: false, changes: [] }) });
+      if (dryRun) return json({ project: projectRef(p), reportMonth: m, goalsFor: r.month, ...writeReport(`Would set the goals for ${r.month}. They show in the ${m} report as next month's goals.`, { dryRun: true, wrote: false, changes: [change] }) });
+      return json({ project: projectRef(p), reportMonth: m, goalsFor: r.month, ...writeReport(`Goals for ${r.month} saved. The ${m} draft shows them (if it is a draft); nothing was sent.`, { dryRun: false, wrote: true, changes: [change] }), shown: r.layout?.goals?.shown ?? null });
+    }),
+  );
+}

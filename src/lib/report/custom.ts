@@ -1,0 +1,350 @@
+// ---------------------------------------------------------------------------
+// A report made to fit one client (docs/REPORTS-PLAN.md, "Customising a report").
+//
+// Two layers, both stored on the server beside the report data:
+//   preferences   per CLIENT, every month: the order of the sections, which are shown or hidden, the client's requirements as notes ("always lead with AI",
+//                 "no link numbers"), and which pictures to draw. Applied each time a draft is built.
+//   draft edits   per DRAFT: a section order for this draft, sections hidden or shown again, a note under any section, and custom text blocks (a title and a
+//                 short paragraph, placed after a chosen section).
+//
+// Rules: nothing is deleted (a section is hidden, a block or a note is switched off, its text kept); the honest part is in every report and cannot be hidden;
+// every text a client reads passes the same plain-words rules as the rest of the report (no agency name, no "disavow", no em dash, none of the kit's jargon).
+// An approved report is never changed: that is the server's rule (reportStore.mjs); this file is the pure part and knows nothing about status.
+// ---------------------------------------------------------------------------
+
+import { ruleBrokenBy } from "../placement/guards.ts";
+import { JARGON, NEVER_TACTICS, plainText } from "./brand/plain.ts";
+import { KIT_GROUPS, type BrandSection } from "./brand/skin.ts";
+import { esc } from "./brand/parts.ts";
+
+/** Every section a monthly report can carry, with its id (the ids are what a tool or a form names). Not every section is in every report: only those with data. */
+export const SECTION_IDS = [
+  "marketShare",
+  "rankings",
+  "mapGrid",
+  "googleShots",
+  "search",
+  "analytics",
+  "marketChanges",
+  "gbp",
+  "gbpTable",
+  "ai",
+  "aiKeywords",
+  "honest",
+  "didItWork",
+  "onpageWork",
+  "issues",
+  "offpageWork",
+  "links",
+  "pr",
+  "authority",
+  "goals",
+  "next",
+] as const;
+export type SectionId = (typeof SECTION_IDS)[number];
+/** The first part of every report (the short version): a block can be placed after it, it cannot be moved or hidden. */
+export const SHORT = "short";
+/** Sections that are part of every report and cannot be hidden (the honest part is the agency's own rule). They can be moved. */
+export const PINNED: readonly string[] = ["honest"];
+/** The group a custom block placed right after the short version belongs to. */
+export const CUSTOM_GROUP = { key: "custom", label: "A note for you" } as const;
+
+export const isSectionId = (s: unknown): s is SectionId => typeof s === "string" && (SECTION_IDS as readonly string[]).includes(s);
+export const isAnchor = (s: unknown): boolean => s === SHORT || isSectionId(s);
+
+export const MAX_TITLE = 80;
+export const MAX_BLOCK_TEXT = 600;
+export const MAX_NOTE = 300;
+export const MAX_BLOCKS = 12;
+export const MAX_REQUIREMENTS = 12;
+export const MAX_REQUIREMENT = 200;
+
+// --- the plain-words check ----------------------------------------------------------------------------------------------------------------------------
+
+const hit = (text: string, terms: readonly string[]) => terms.find((t) => new RegExp(`\\b${t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "i").test(text)) ?? null;
+
+/**
+ * Why a text can't go in a client's report, or null. The rules are the report's own: it can't be empty or too long, can't name the agency or say "disavow",
+ * has no em dash, and uses none of the kit's jargon or off-page tactics by name. The message says what to change.
+ */
+export function clientTextProblem(text: unknown, o: { label: string; max: number }): string | null {
+  const t = String(text ?? "").trim();
+  if (!t) return `${o.label} can't be empty.`;
+  if (t.length > o.max) return `${o.label} is at most ${o.max} characters (this one is ${t.length}).`;
+  if (ruleBrokenBy(t)) return `${o.label} breaks a RankLens rule: the agency's name and the word "disavow" never go in a client's report.`;
+  if (/[—]|&mdash;/i.test(t)) return `${o.label} has a long dash. Use a comma or a full stop instead.`;
+  const jargon = hit(t, JARGON);
+  if (jargon) return `${o.label} uses "${jargon}", a word a shop owner would not know. Say it in plain words (for example: "${plainText(jargon).toLowerCase()}").`;
+  const tactic = hit(t, NEVER_TACTICS);
+  if (tactic) return `${o.label} names "${tactic}", a tactic a client report never names. Leave it out.`;
+  return null;
+}
+
+// --- preferences (per client) ---------------------------------------------------------------------------------------------------------------------------
+
+export interface ReportPrefs {
+  /** Section ids that go first, in this order; every other section follows in the usual order. Empty: the usual order. */
+  order: string[];
+  /** Section ids left out of every report (never "honest"). */
+  hidden: string[];
+  /** The client's requirements, as notes for whoever builds the report ("always lead with AI"). Never printed. */
+  requirements: string[];
+  /** Which pictures "Your share of the market" draws. */
+  charts: { donut: boolean; bars: boolean };
+}
+export const DEFAULT_PREFS: ReportPrefs = { order: [], hidden: [], requirements: [], charts: { donut: true, bars: true } };
+
+const uniq = <T,>(xs: T[]) => [...new Set(xs)];
+function sectionList(raw: unknown, label: string, { allowShort = false, notPinned = false } = {}): string[] {
+  if (!Array.isArray(raw)) throw new Error(`${label} is a list of section ids.`);
+  const out = uniq(raw.map((x) => String(x ?? "").trim()));
+  for (const id of out) {
+    if (!isSectionId(id) && !(allowShort && id === SHORT)) throw new Error(`Unknown section "${id}" in ${label}. The ids: ${SECTION_IDS.join(", ")}.`);
+    if (notPinned && PINNED.includes(id)) throw new Error(`The honest part is in every report and can't be hidden. It can be moved.`);
+  }
+  return out;
+}
+
+/** A preferences object from a form or a tool (any field left out keeps `base`'s). Throws a sentence a person can act on. */
+export function normalisePrefs(raw: unknown, base: ReportPrefs = DEFAULT_PREFS): ReportPrefs {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("Preferences are an object: { order?, hidden?, requirements?, charts? }.");
+  const r = raw as Record<string, unknown>;
+  for (const k of Object.keys(r)) if (!["order", "hidden", "requirements", "charts"].includes(k)) throw new Error(`Unknown preference "${k}": use order, hidden, requirements, charts.`);
+  const out: ReportPrefs = { ...base, charts: { ...base.charts } };
+  if (r.order !== undefined) out.order = sectionList(r.order, "order");
+  if (r.hidden !== undefined) out.hidden = sectionList(r.hidden, "hidden", { notPinned: true });
+  if (r.requirements !== undefined) {
+    if (!Array.isArray(r.requirements)) throw new Error("requirements is a list of short notes.");
+    const reqs = r.requirements.map((x) => String(x ?? "").replace(/\s+/g, " ").trim()).filter(Boolean);
+    if (reqs.length > MAX_REQUIREMENTS) throw new Error(`At most ${MAX_REQUIREMENTS} requirements.`);
+    for (const t of reqs) if (t.length > MAX_REQUIREMENT) throw new Error(`A requirement is at most ${MAX_REQUIREMENT} characters: "${t.slice(0, 40)}..."`);
+    out.requirements = uniq(reqs);
+  }
+  if (r.charts !== undefined) {
+    if (!r.charts || typeof r.charts !== "object" || Array.isArray(r.charts)) throw new Error("charts is { donut?: boolean, bars?: boolean }.");
+    const c = r.charts as Record<string, unknown>;
+    for (const k of Object.keys(c)) if (k !== "donut" && k !== "bars") throw new Error(`Unknown chart "${k}": use donut and bars.`);
+    if (c.donut !== undefined) out.charts.donut = !!c.donut;
+    if (c.bars !== undefined) out.charts.bars = !!c.bars;
+  }
+  // A hidden section isn't also asked to lead.
+  out.order = out.order.filter((id) => !out.hidden.includes(id));
+  return out;
+}
+
+// --- draft edits (per draft) ------------------------------------------------------------------------------------------------------------------------------
+
+export interface CustomBlock {
+  id: string;
+  title: string;
+  text: string;
+  /** A section id, or "short" (right after the short version). */
+  after: string;
+  /** Switched off, never deleted. */
+  on: boolean;
+}
+export interface SectionNote {
+  text: string;
+  on: boolean;
+}
+export interface DraftEdits {
+  /** This draft's own order (replaces the client's preferred order); null: use the client's. */
+  order: string[] | null;
+  /** Hidden for this draft only. */
+  hide: string[];
+  /** Shown in this draft although the client's preferences hide it. */
+  show: string[];
+  blocks: CustomBlock[];
+  /** A note under a section: { sectionId: { text, on } }. */
+  notes: Record<string, SectionNote>;
+}
+export const EMPTY_EDITS: DraftEdits = { order: null, hide: [], show: [], blocks: [], notes: {} };
+
+/** What a call changes on a draft. Every part optional. A block without an id is new; with an id it is edited (and can be switched off). A note set to null is switched off. */
+export interface DraftPatch {
+  order?: string[] | null;
+  hide?: string[];
+  show?: string[];
+  blocks?: { id?: string; title?: string; text?: string; after?: string; on?: boolean }[];
+  notes?: Record<string, string | null>;
+}
+
+const nextBlockId = (blocks: CustomBlock[]) => `cb${blocks.reduce((n, b) => Math.max(n, Number(/^cb(\d+)$/.exec(b.id)?.[1] ?? 0)), 0) + 1}`;
+
+/**
+ * The draft's edits after a patch. Validates everything (ids, lengths, the plain-words rules) and throws a sentence for the first problem; nothing is applied
+ * partially. Pure: the caller saves the result.
+ */
+export function applyPatch(cur: DraftEdits, raw: unknown): DraftEdits {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("A draft edit is an object: { order?, hide?, show?, blocks?, notes? }.");
+  const p = raw as DraftPatch;
+  for (const k of Object.keys(p)) if (!["order", "hide", "show", "blocks", "notes"].includes(k)) throw new Error(`Unknown edit "${k}": use order, hide, show, blocks, notes.`);
+  const out: DraftEdits = { order: cur.order ? [...cur.order] : null, hide: [...cur.hide], show: [...cur.show], blocks: cur.blocks.map((b) => ({ ...b })), notes: Object.fromEntries(Object.entries(cur.notes).map(([k, v]) => [k, { ...v }])) };
+  if (p.order !== undefined) out.order = p.order === null ? null : sectionList(p.order, "order");
+  if (p.hide !== undefined) {
+    const ids = sectionList(p.hide, "hide", { notPinned: true });
+    out.hide = uniq([...out.hide, ...ids]);
+    out.show = out.show.filter((x) => !ids.includes(x));
+  }
+  if (p.show !== undefined) {
+    const ids = sectionList(p.show, "show");
+    out.show = uniq([...out.show, ...ids]);
+    out.hide = out.hide.filter((x) => !ids.includes(x));
+  }
+  if (p.blocks !== undefined) {
+    if (!Array.isArray(p.blocks)) throw new Error("blocks is a list.");
+    for (const b of p.blocks) {
+      if (!b || typeof b !== "object") throw new Error("A block is { title, text, after }.");
+      const old = b.id ? out.blocks.find((x) => x.id === b.id) : null;
+      if (b.id && !old) throw new Error(`No custom block "${b.id}" on this draft.`);
+      const title = b.title !== undefined ? String(b.title).replace(/\s+/g, " ").trim() : old?.title;
+      const text = b.text !== undefined ? String(b.text).trim() : old?.text;
+      const after = b.after !== undefined ? String(b.after).trim() : old?.after;
+      if (title === undefined || text === undefined || after === undefined) throw new Error("A new block needs a title, a text and the section it goes after (or \"short\").");
+      const bad = clientTextProblem(title, { label: "The block's title", max: MAX_TITLE }) ?? clientTextProblem(text, { label: "The block's text", max: MAX_BLOCK_TEXT });
+      if (bad) throw new Error(bad);
+      if (!isAnchor(after)) throw new Error(`"${after}" is not a section to place a block after. Use "short" or one of: ${SECTION_IDS.join(", ")}.`);
+      const on = b.on === undefined ? old?.on ?? true : !!b.on;
+      if (old) Object.assign(old, { title, text, after, on });
+      else {
+        if (out.blocks.length >= MAX_BLOCKS) throw new Error(`At most ${MAX_BLOCKS} custom blocks on a draft: switch one off instead of adding more.`);
+        out.blocks.push({ id: nextBlockId(out.blocks), title, text, after, on });
+      }
+    }
+  }
+  if (p.notes !== undefined) {
+    if (!p.notes || typeof p.notes !== "object" || Array.isArray(p.notes)) throw new Error("notes is { sectionId: text }.");
+    for (const [id, v] of Object.entries(p.notes)) {
+      if (!isSectionId(id)) throw new Error(`Unknown section "${id}" in notes. The ids: ${SECTION_IDS.join(", ")}.`);
+      if (v === null || (typeof v === "string" && !v.trim())) {
+        if (out.notes[id]) out.notes[id].on = false;
+        continue;
+      }
+      const text = String(v).replace(/\s+/g, " ").trim();
+      const bad = clientTextProblem(text, { label: "The note", max: MAX_NOTE });
+      if (bad) throw new Error(bad);
+      out.notes[id] = { text, on: true };
+    }
+  }
+  // A hidden section isn't also asked to lead.
+  if (out.order) out.order = out.order.filter((id) => !out.hide.includes(id));
+  return out;
+}
+
+/** Edits as stored (a row written by an older shape, or nothing) made whole. */
+export function editsOf(raw: unknown): DraftEdits {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Partial<DraftEdits>;
+  return { order: Array.isArray(r.order) ? r.order.map(String) : null, hide: Array.isArray(r.hide) ? r.hide.map(String) : [], show: Array.isArray(r.show) ? r.show.map(String) : [], blocks: Array.isArray(r.blocks) ? r.blocks.map((b) => ({ id: String(b.id), title: String(b.title), text: String(b.text), after: String(b.after), on: b.on !== false })) : [], notes: r.notes && typeof r.notes === "object" ? Object.fromEntries(Object.entries(r.notes).map(([k, v]) => [k, { text: String((v as SectionNote).text ?? ""), on: (v as SectionNote).on !== false }])) : {} };
+}
+export function prefsOf(raw: unknown): ReportPrefs {
+  try {
+    return normalisePrefs(raw ?? {}, DEFAULT_PREFS);
+  } catch {
+    return { ...DEFAULT_PREFS, charts: { ...DEFAULT_PREFS.charts } };
+  }
+}
+
+// --- what a report carries (resolved from both layers) -------------------------------------------------------------------------------------------------
+
+/** What `renderReportHtml` reads, stored in the report so a rebuilt-in-another-brand draft and an approved page keep exactly what they were made with. */
+export interface ReportCustom {
+  order: string[];
+  hidden: string[];
+  /** Custom blocks that are switched on. */
+  blocks: { id: string; title: string; text: string; after: string }[];
+  /** Notes under sections that are switched on. */
+  notes: Record<string, string>;
+  charts: { donut: boolean; bars: boolean };
+}
+
+/** The client's preferences with this draft's edits laid over them. Null when nothing differs from a plain report. */
+export function resolveCustom(prefs: ReportPrefs, edits: DraftEdits): ReportCustom | null {
+  const hidden = uniq([...prefs.hidden, ...edits.hide]).filter((id) => !edits.show.includes(id) && !PINNED.includes(id));
+  const order = (edits.order ?? prefs.order).filter((id) => !hidden.includes(id));
+  const blocks = edits.blocks.filter((b) => b.on).map(({ id, title, text, after }) => ({ id, title, text, after }));
+  const notes = Object.fromEntries(Object.entries(edits.notes).filter(([, n]) => n.on && n.text).map(([k, n]) => [k, n.text]));
+  const plain = !hidden.length && !order.length && !blocks.length && !Object.keys(notes).length && prefs.charts.donut && prefs.charts.bars;
+  return plain ? null : { order, hidden, blocks, notes, charts: { ...prefs.charts } };
+}
+
+// --- the page: sections in order, minus the hidden, plus notes and blocks ------------------------------------------------------------------------------
+
+export interface IdSection extends BrandSection {
+  id: string;
+}
+export const withId = (id: string, group: string, html: string): IdSection => ({ id, group, html });
+
+/** A section's heading as the client reads it. */
+export const headingOf = (html: string): string => (/<h2[^>]*>([\s\S]*?)<\/h2>/.exec(html)?.[1] ?? "").replace(/<[^>]*>/g, "").replace(/&amp;/g, "&").replace(/&#39;/g, "'").trim();
+
+const groupIndex = (g: string) => {
+  const i = KIT_GROUPS.findIndex((x) => x.key === g);
+  return i < 0 ? KIT_GROUPS.length : i;
+};
+/** The kit's own order: sections grouped as the kit lays them out (stable inside a group). */
+const kitOrder = <T extends { group: string }>(xs: T[]) => xs.map((x, i) => ({ x, i })).sort((a, b) => groupIndex(a.x.group) - groupIndex(b.x.group) || a.i - b.i).map((e) => e.x);
+
+const blockHtml = (b: { title: string; text: string }) => `<section><h2>${esc(plainText(b.title))}</h2><p>${esc(plainText(b.text))}</p></section>`;
+/** A note goes at the end of its section, in the report's own panel. */
+function withNote(html: string, text: string): string {
+  const at = html.lastIndexOf("</section>");
+  const panel = `<div class="panel"><p>${esc(plainText(text))}</p></div>`;
+  return at < 0 ? html + panel : html.slice(0, at) + panel + html.slice(at);
+}
+
+export interface Laid {
+  /** In the order the page shows them, hidden ones removed, notes and blocks in. */
+  sections: BrandSection[];
+  /** True when the order is not the kit's own (the page then numbers a section each time its group changes). */
+  inOrder: boolean;
+}
+
+/**
+ * The sections as the page shows them. Default: the kit's order. With a custom order, the listed sections come first, in that order, and every other section
+ * follows in the kit's order. A hidden section is removed (a custom block placed after it stays, in its place). A block goes right after its section; if
+ * that section is not in this report it goes after the last section of the same part, else at the end.
+ */
+export function layOut(sections: IdSection[], custom: ReportCustom | null | undefined): Laid {
+  const base = kitOrder(sections);
+  if (!custom) return { sections: base, inOrder: false };
+  const listed = custom.order.flatMap((id) => base.filter((s) => s.id === id));
+  const seq = custom.order.length ? [...listed, ...base.filter((s) => !listed.includes(s))] : base;
+  const present = new Set(seq.map((s) => s.id));
+  const catalogGroup = (id: string) => sections.find((s) => s.id === id)?.group ?? null;
+  // Where each block goes: right after its section; or after the last section of the same part; or the end.
+  const anchorOf = (b: ReportCustom["blocks"][number]): string | null => {
+    if (b.after === SHORT || present.has(b.after)) return b.after;
+    return null;
+  };
+  const out: IdSection[] = [];
+  const placed = new Set<string>();
+  const pushBlocks = (after: string, group: string) => {
+    for (const b of custom.blocks.filter((x) => anchorOf(x) === after && !placed.has(x.id))) {
+      placed.add(b.id);
+      out.push(withId(b.id, group, blockHtml(b)));
+    }
+  };
+  pushBlocks(SHORT, CUSTOM_GROUP.key);
+  for (const s of seq) {
+    if (!custom.hidden.includes(s.id)) out.push(custom.notes[s.id] ? { ...s, html: withNote(s.html, custom.notes[s.id]) } : s);
+    pushBlocks(s.id, s.group);
+  }
+  // A block whose section isn't in this report: after the last section of its part (when the part is there), else at the end.
+  for (const b of custom.blocks.filter((x) => !placed.has(x.id))) {
+    const g = catalogGroup(b.after) ?? null;
+    const last = g ? [...out].map((s, i) => ({ s, i })).filter((e) => e.s.group === g).pop() : null;
+    const item = withId(b.id, g ?? CUSTOM_GROUP.key, blockHtml(b));
+    if (last) out.splice(last.i + 1, 0, item);
+    else out.push(item);
+  }
+  return { sections: out, inOrder: true };
+}
+
+/** The sections as a plain outline: what a person (or Claude) reads to see the page without its HTML. */
+export function outlineOf(sections: IdSection[], custom: ReportCustom | null | undefined): { position: number; id: string; heading: string; kind: "section" | "block"; note?: string }[] {
+  const laid = layOut(sections, custom).sections as IdSection[];
+  return laid.map((s, i) => {
+    const block = custom?.blocks.some((b) => b.id === s.id);
+    return { position: i + 1, id: s.id, heading: headingOf(s.html), kind: block ? ("block" as const) : ("section" as const), ...(custom?.notes[s.id] ? { note: custom.notes[s.id] } : {}) };
+  });
+}
