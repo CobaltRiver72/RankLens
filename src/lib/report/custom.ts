@@ -16,6 +16,8 @@ import { ruleBrokenBy } from "../placement/guards.ts";
 import { JARGON, NEVER_TACTICS, plainText } from "./brand/plain.ts";
 import { KIT_GROUPS, type BrandSection } from "./brand/skin.ts";
 import { esc } from "./brand/parts.ts";
+import { defaultsProblem, mergeSelection, normaliseSelection, patchSelection, type Selection } from "./selection.ts";
+import { normaliseKpi, type KpiSpec } from "./kpi.ts";
 
 /** Every section a monthly report can carry, with its id (the ids are what a tool or a form names). Not every section is in every report: only those with data. */
 export const SECTION_IDS = [
@@ -91,8 +93,10 @@ export interface ReportPrefs {
   requirements: string[];
   /** Which pictures "Your share of the market" draws. */
   charts: { donut: boolean; bars: boolean };
+  /** What each section shows by default for this client (src/lib/report/selection.ts): keywords, platforms, limits, the comparison, text overrides. */
+  selection: Selection;
 }
-export const DEFAULT_PREFS: ReportPrefs = { order: [], hidden: [], requirements: [], charts: { donut: true, bars: true } };
+export const DEFAULT_PREFS: ReportPrefs = { order: [], hidden: [], requirements: [], charts: { donut: true, bars: true }, selection: {} };
 
 const uniq = <T,>(xs: T[]) => [...new Set(xs)];
 function sectionList(raw: unknown, label: string, { allowShort = false, notPinned = false } = {}): string[] {
@@ -109,8 +113,14 @@ function sectionList(raw: unknown, label: string, { allowShort = false, notPinne
 export function normalisePrefs(raw: unknown, base: ReportPrefs = DEFAULT_PREFS): ReportPrefs {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("Preferences are an object: { order?, hidden?, requirements?, charts? }.");
   const r = raw as Record<string, unknown>;
-  for (const k of Object.keys(r)) if (!["order", "hidden", "requirements", "charts"].includes(k)) throw new Error(`Unknown preference "${k}": use order, hidden, requirements, charts.`);
-  const out: ReportPrefs = { ...base, charts: { ...base.charts } };
+  for (const k of Object.keys(r)) if (!["order", "hidden", "requirements", "charts", "selection"].includes(k)) throw new Error(`Unknown preference "${k}": use order, hidden, requirements, charts, selection.`);
+  const out: ReportPrefs = { ...base, charts: { ...base.charts }, selection: { ...(base.selection ?? {}) } };
+  if (r.selection !== undefined) {
+    const patch = normaliseSelection(r.selection);
+    const bad = defaultsProblem(patch);
+    if (bad) throw new Error(bad);
+    out.selection = patchSelection(out.selection, patch as never);
+  }
   if (r.order !== undefined) out.order = sectionList(r.order, "order");
   if (r.hidden !== undefined) out.hidden = sectionList(r.hidden, "hidden", { notPinned: true });
   if (r.requirements !== undefined) {
@@ -157,8 +167,12 @@ export interface DraftEdits {
   blocks: CustomBlock[];
   /** A note under a section: { sectionId: { text, on } }. */
   notes: Record<string, SectionNote>;
+  /** This draft's choices, laid over the client's defaults (src/lib/report/selection.ts). */
+  selection: Selection;
+  /** Chart / KPI blocks (src/lib/report/kpi.ts), placed after a section like a text block; switched off, never deleted. */
+  kpis: KpiSpec[];
 }
-export const EMPTY_EDITS: DraftEdits = { order: null, hide: [], show: [], blocks: [], notes: {} };
+export const EMPTY_EDITS: DraftEdits = { order: null, hide: [], show: [], blocks: [], notes: {}, selection: {}, kpis: [] };
 
 /** What a call changes on a draft. Every part optional. A block without an id is new; with an id it is edited (and can be switched off). A note set to null is switched off. */
 export interface DraftPatch {
@@ -167,6 +181,10 @@ export interface DraftPatch {
   show?: string[];
   blocks?: { id?: string; title?: string; text?: string; after?: string; on?: boolean }[];
   notes?: Record<string, string | null>;
+  /** Choices for sections: { sectionId: { include, exclude, pin, limit, devices, compare, items, size, text } }; null clears a section or a field. */
+  selection?: Record<string, unknown>;
+  /** Chart / KPI blocks: no id adds one, an id edits it (on: false switches it off). */
+  kpis?: Record<string, unknown>[];
 }
 
 const nextBlockId = (blocks: CustomBlock[]) => `cb${blocks.reduce((n, b) => Math.max(n, Number(/^cb(\d+)$/.exec(b.id)?.[1] ?? 0)), 0) + 1}`;
@@ -178,8 +196,22 @@ const nextBlockId = (blocks: CustomBlock[]) => `cb${blocks.reduce((n, b) => Math
 export function applyPatch(cur: DraftEdits, raw: unknown): DraftEdits {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("A draft edit is an object: { order?, hide?, show?, blocks?, notes? }.");
   const p = raw as DraftPatch;
-  for (const k of Object.keys(p)) if (!["order", "hide", "show", "blocks", "notes"].includes(k)) throw new Error(`Unknown edit "${k}": use order, hide, show, blocks, notes.`);
-  const out: DraftEdits = { order: cur.order ? [...cur.order] : null, hide: [...cur.hide], show: [...cur.show], blocks: cur.blocks.map((b) => ({ ...b })), notes: Object.fromEntries(Object.entries(cur.notes).map(([k, v]) => [k, { ...v }])) };
+  for (const k of Object.keys(p)) if (!["order", "hide", "show", "blocks", "notes", "selection", "kpis"].includes(k)) throw new Error(`Unknown edit "${k}": use order, hide, show, blocks, notes, selection, kpis.`);
+  const out: DraftEdits = { order: cur.order ? [...cur.order] : null, hide: [...cur.hide], show: [...cur.show], blocks: cur.blocks.map((b) => ({ ...b })), notes: Object.fromEntries(Object.entries(cur.notes).map(([k, v]) => [k, { ...v }])), selection: JSON.parse(JSON.stringify(cur.selection ?? {})), kpis: (cur.kpis ?? []).map((k) => ({ ...k })) };
+  if (p.selection !== undefined) out.selection = patchSelection(out.selection, normaliseSelection(p.selection) as never);
+  if (p.kpis !== undefined) {
+    if (!Array.isArray(p.kpis)) throw new Error("kpis is a list.");
+    for (const k of p.kpis) {
+      const old = k && typeof k === "object" && (k as { id?: string }).id ? out.kpis.find((x) => x.id === (k as { id: string }).id) : null;
+      if (k && (k as { id?: string }).id && !old) throw new Error(`No chart block "${(k as { id: string }).id}" on this draft.`);
+      const next = normaliseKpi(k, old ?? null, out.kpis.map((x) => x.id));
+      if (old) Object.assign(old, next);
+      else {
+        if (out.kpis.length >= 8) throw new Error("At most 8 chart blocks on a draft: switch one off instead of adding more.");
+        out.kpis.push(next);
+      }
+    }
+  }
   if (p.order !== undefined) out.order = p.order === null ? null : sectionList(p.order, "order");
   if (p.hide !== undefined) {
     const ids = sectionList(p.hide, "hide", { notPinned: true });
@@ -234,7 +266,7 @@ export function applyPatch(cur: DraftEdits, raw: unknown): DraftEdits {
 /** Edits as stored (a row written by an older shape, or nothing) made whole. */
 export function editsOf(raw: unknown): DraftEdits {
   const r = (raw && typeof raw === "object" ? raw : {}) as Partial<DraftEdits>;
-  return { order: Array.isArray(r.order) ? r.order.map(String) : null, hide: Array.isArray(r.hide) ? r.hide.map(String) : [], show: Array.isArray(r.show) ? r.show.map(String) : [], blocks: Array.isArray(r.blocks) ? r.blocks.map((b) => ({ id: String(b.id), title: String(b.title), text: String(b.text), after: String(b.after), on: b.on !== false })) : [], notes: r.notes && typeof r.notes === "object" ? Object.fromEntries(Object.entries(r.notes).map(([k, v]) => [k, { text: String((v as SectionNote).text ?? ""), on: (v as SectionNote).on !== false }])) : {} };
+  return { selection: r.selection && typeof r.selection === "object" ? (r.selection as Selection) : {}, kpis: Array.isArray(r.kpis) ? (r.kpis as KpiSpec[]) : [], order: Array.isArray(r.order) ? r.order.map(String) : null, hide: Array.isArray(r.hide) ? r.hide.map(String) : [], show: Array.isArray(r.show) ? r.show.map(String) : [], blocks: Array.isArray(r.blocks) ? r.blocks.map((b) => ({ id: String(b.id), title: String(b.title), text: String(b.text), after: String(b.after), on: b.on !== false })) : [], notes: r.notes && typeof r.notes === "object" ? Object.fromEntries(Object.entries(r.notes).map(([k, v]) => [k, { text: String((v as SectionNote).text ?? ""), on: (v as SectionNote).on !== false }])) : {} };
 }
 export function prefsOf(raw: unknown): ReportPrefs {
   try {
@@ -251,10 +283,14 @@ export interface ReportCustom {
   order: string[];
   hidden: string[];
   /** Custom blocks that are switched on. */
-  blocks: { id: string; title: string; text: string; after: string }[];
+  blocks: { id: string; title: string; text: string; after: string; /** A chart block's drawn page, made at render time. */ html?: string }[];
   /** Notes under sections that are switched on. */
   notes: Record<string, string>;
   charts: { donut: boolean; bars: boolean };
+  /** The client's defaults with this draft's choices laid over them. Absent: every section as built. */
+  selection?: Selection;
+  /** The chart blocks switched on (their built numbers are in the report's `kpis`). */
+  kpis?: KpiSpec[];
 }
 
 /** The client's preferences with this draft's edits laid over them. Null when nothing differs from a plain report. */
@@ -263,8 +299,10 @@ export function resolveCustom(prefs: ReportPrefs, edits: DraftEdits): ReportCust
   const order = (edits.order ?? prefs.order).filter((id) => !hidden.includes(id));
   const blocks = edits.blocks.filter((b) => b.on).map(({ id, title, text, after }) => ({ id, title, text, after }));
   const notes = Object.fromEntries(Object.entries(edits.notes).filter(([, n]) => n.on && n.text).map(([k, n]) => [k, n.text]));
-  const plain = !hidden.length && !order.length && !blocks.length && !Object.keys(notes).length && prefs.charts.donut && prefs.charts.bars;
-  return plain ? null : { order, hidden, blocks, notes, charts: { ...prefs.charts } };
+  const selection = mergeSelection(prefs.selection, edits.selection);
+  const kpis = (edits.kpis ?? []).filter((k) => k.on);
+  const plain = !hidden.length && !order.length && !blocks.length && !Object.keys(notes).length && prefs.charts.donut && prefs.charts.bars && !Object.keys(selection).length && !kpis.length;
+  return plain ? null : { order, hidden, blocks, notes, charts: { ...prefs.charts }, ...(Object.keys(selection).length ? { selection } : {}), ...(kpis.length ? { kpis } : {}) };
 }
 
 // --- the page: sections in order, minus the hidden, plus notes and blocks ------------------------------------------------------------------------------
@@ -284,7 +322,12 @@ const groupIndex = (g: string) => {
 /** The kit's own order: sections grouped as the kit lays them out (stable inside a group). */
 const kitOrder = <T extends { group: string }>(xs: T[]) => xs.map((x, i) => ({ x, i })).sort((a, b) => groupIndex(a.x.group) - groupIndex(b.x.group) || a.i - b.i).map((e) => e.x);
 
-const blockHtml = (b: { title: string; text: string }) => `<section><h2>${esc(plainText(b.title))}</h2><p>${esc(plainText(b.text))}</p></section>`;
+const blockHtml = (b: { title: string; text: string; html?: string }) => b.html ??  `<section><h2>${esc(plainText(b.title))}</h2><p>${esc(plainText(b.text))}</p></section>`;
+/** A section's own intro replaced by the report's choices: the first line under the heading. Revert = the override is cleared and the built intro is drawn. */
+function withIntro(html: string, text: string): string {
+  const p = `<p class="sub">${esc(plainText(text))}</p>`;
+  return html.replace(/(<\/h2>)(\s*<div class="keep">)?(\s*<p class="sub">[\s\S]*?<\/p>)?/, (_m, h: string, keep: string | undefined) => `${h}${keep ?? ""}${p}`);
+}
 /** A note goes at the end of its section, in the report's own panel. */
 function withNote(html: string, text: string): string {
   const at = html.lastIndexOf("</section>");
@@ -326,7 +369,12 @@ export function layOut(sections: IdSection[], custom: ReportCustom | null | unde
   };
   pushBlocks(SHORT, CUSTOM_GROUP.key);
   for (const s of seq) {
-    if (!custom.hidden.includes(s.id)) out.push(custom.notes[s.id] ? { ...s, html: withNote(s.html, custom.notes[s.id]) } : s);
+    if (!custom.hidden.includes(s.id)) {
+      const intro = custom.selection?.[s.id as SectionId]?.text?.intro;
+      let html = intro ? withIntro(s.html, intro) : s.html;
+      if (custom.notes[s.id]) html = withNote(html, custom.notes[s.id]);
+      out.push(html === s.html ? s : { ...s, html });
+    }
     pushBlocks(s.id, s.group);
   }
   // A block whose section isn't in this report: after the last section of its part (when the part is there), else at the end.

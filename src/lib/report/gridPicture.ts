@@ -27,6 +27,8 @@ export interface ReportGridPicture {
   keyword: string;
   now: PicScan;
   before: PicScan | null;
+  /** The report's choices name this scan as the "after": it is drawn even when it is later than the report's month. */
+  chosen?: boolean;
 }
 
 export const cellClass = (r: number | null) => (r == null ? "r5" : r <= 3 ? "r1" : r <= 6 ? "r2" : r <= 10 ? "r3" : "r4");
@@ -54,6 +56,9 @@ export interface GridDetailIn {
 
 const picScan = (s: GridDetailIn["scan"], m: GridDetailIn["metrics"], points: GridDetailIn["points"]): PicScan | null =>
   m.points > 0 && points.length ? { day: dayOf(s.finishedAt ?? s.startedAt), size: s.size, spacingMiles: s.spacingMiles, ...(s.source && s.source !== "manual" && s.source !== "schedule" && s.source !== "claude" ? { source: s.source } : {}), shareTop3: m.shareTop3, foundAt: m.foundAt, cells: cellsOf(s.size, points) } : null;
+
+/** One scan's own picture (the "before" a report's choices name): its day, layout and cells. Null when it has no usable spots. */
+export const scanOfDetail = (d: GridDetailIn | null | undefined): PicScan | null => (d?.scan ? picScan(d.scan, d.metrics, d.points) : null);
 
 /** The server's scan answer → a picture (null when the scan has no usable spots). The scan before it is used when it has some. */
 export function pictureFromDetail(d: GridDetailIn | null | undefined): ReportGridPicture | null {
@@ -83,8 +88,11 @@ function one(label: string, s: PicScan, keyword: string, showLayout: boolean): s
  * The pictures of a monthly report: the legend once, then per keyword the scan before beside the newest one of the month; a keyword with one scan shows that one, labelled.
  * Empty string with nothing to draw.
  */
-export function renderGridPictures(pics: readonly ReportGridPicture[]): string {
+export function renderGridPictures(pics: readonly ReportGridPicture[], size: "small" | "medium" | "large" = "medium"): string {
   if (!pics.length) return "";
+  // The cell size: the default is the medium; small and large scale every cell of the section's pictures.
+  const cell = size === "small" ? 4.6 : size === "large" ? 8.4 : 0;
+  const sizeStyle = cell ? `<style>.gpics .mini td{width:${cell}mm!important;height:${cell}mm!important}</style>` : "";
   const body = pics
     .map((p) => {
       if (!p.before) return `<h3>${esc(p.keyword)}</h3><div class="gridpair">${one("Only scan so far", p.now, p.keyword, false)}</div>`;
@@ -92,5 +100,5 @@ export function renderGridPictures(pics: readonly ReportGridPicture[]): string {
       return `<h3>${esc(p.keyword)}</h3><div class="gridpair">${one("Scan before", p.before, p.keyword, !alike)}${one("Newest scan", p.now, p.keyword, !alike)}</div>`;
     })
     .join("");
-  return `<h3>Where the shop shows around the area</h3><p class="sub">${esc(GRID_LEGEND)}</p>${body}`;
+  return `<h3>Where the shop shows around the area</h3><p class="sub">${esc(GRID_LEGEND)}</p>${sizeStyle}<div class="gpics">${body}</div>`;
 }

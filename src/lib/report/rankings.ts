@@ -5,6 +5,7 @@
 // Pure: the server reads the stored checks (server/reportData.mjs) and passes them in; the report builder turns the result into words.
 
 import { normalizeDomain } from "../projectDomain.ts";
+import { normKey, type SectionSelection } from "./selection.ts";
 
 export interface RankCheck {
   keyword: string;
@@ -36,6 +37,8 @@ export interface KeywordRank {
   since?: { checked: boolean; google: number | null; phone: number | null; map: number | null };
   /** 1: a money keyword (the owner's main searches), 2: the rest. Set by `withTiers`, from the client's tracked keywords. */
   tier?: 1 | 2;
+  /** The days of the two checks this row compares (the before and the after), when a report's choices set them (or always, from a report built after dates were kept). */
+  dates?: { before: string | null; after: string | null };
   /** False when the keyword has only one check in the month: there is no "start" to compare. */
   comparable: boolean;
   startAt: number | null;
@@ -43,6 +46,8 @@ export interface KeywordRank {
 }
 
 export interface RankingsPart {
+  /** True when the report's choices set the comparison (a section default or a row's own days): every row then prints its own dates. */
+  datesShown?: boolean;
   period: { start: string; end: string };
   keywords: KeywordRank[];
   summary: {
@@ -116,11 +121,15 @@ const monthBounds = (month: string) => {
 };
 
 /** The first and last good check of each keyword for the month, by position. `organic` and `maps` are the stored checks (a few weeks either side of the month is enough). */
-export function buildRankings(organic: readonly RankCheck[], maps: readonly RankCheck[], id: RankIdentity, month: string, opts: { max?: number; startedOn?: string | null } = {}): RankingsPart | null {
+export function buildRankings(organic: readonly RankCheck[], maps: readonly RankCheck[], id: RankIdentity, month: string, opts: { max?: number; startedOn?: string | null; selection?: SectionSelection | null } = {}): RankingsPart | null {
   const b = monthBounds(month);
+  const sel = opts.selection ?? null;
+  const onlyPhone = !!sel?.devices && sel.devices.length === 1 && sel.devices[0] === "mobile";
+  const noPhone = !!sel?.devices && !sel.devices.includes("mobile");
   const desk = (cs: readonly RankCheck[]) => {
-    const d = cs.filter((c) => (c.device ?? "desktop") !== "mobile");
-    return d.length ? d : [...cs];
+    // The main column is the computer, or the phone when the report's choices ask for the phone only.
+    const d = cs.filter((c) => (onlyPhone ? (c.device ?? "desktop") === "mobile" : (c.device ?? "desktop") !== "mobile"));
+    return d.length || onlyPhone ? d : [...cs];
   };
   const keyOf = (c: RankCheck) => `${String(c.keyword).toLowerCase()}|${String(c.location ?? "").toLowerCase()}`;
   const group = (cs: readonly RankCheck[]) => {
@@ -131,7 +140,7 @@ export function buildRankings(organic: readonly RankCheck[], maps: readonly Rank
   const og = group(organic);
   const mg = group(maps);
   // The same keyword checked on a phone: only checks made on a phone, never a computer's standing in for it.
-  const phoneChecks = organic.filter((c) => c.device === "mobile");
+  const phoneChecks = organic.filter((c) => c.device === "mobile" && !onlyPhone && !noPhone);
   const pgr = new Map<string, RankCheck[]>();
   for (const c of phoneChecks) pgr.set(keyOf(c), [...(pgr.get(keyOf(c)) ?? []), c].sort((x, y) => x.checkedAt - y.checkedAt));
   const startMs = opts.startedOn && /^\d{4}-\d{2}-\d{2}$/.test(opts.startedOn) ? Date.parse(`${opts.startedOn}T00:00:00Z`) : null;
@@ -153,10 +162,36 @@ export function buildRankings(organic: readonly RankCheck[], maps: readonly Rank
     return { start, end };
   };
   const rows: KeywordRank[] = [];
+  const dayOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+  /** The last check made on a day. */
+  const onDay = (cs: RankCheck[] | undefined, d: string) => [...(cs ?? [])].reverse().find((c) => dayOf(c.checkedAt) === d) ?? null;
+  const cmp = sel?.compare;
+  const custom = !!cmp || !!sel?.items;
+  const include = sel?.include?.length ? new Set(sel.include.map(normKey)) : null;
+  const exclude = new Set((sel?.exclude ?? []).map(normKey));
   for (const key of new Set([...og.keys(), ...mg.keys(), ...pgr.keys()])) {
-    const o = ends(og.get(key));
-    const m = ends(mg.get(key));
-    const ph = ends(pgr.get(key));
+    const kw = normKey(key.split("|")[0]);
+    if ((include && !include.has(kw)) || exclude.has(kw)) continue;
+    const item = sel?.items?.[kw];
+    const beforeDay = item?.before ?? (cmp && "before" in cmp ? cmp.before : undefined);
+    const afterDay = item?.after ?? (cmp && "after" in cmp ? cmp.after : undefined);
+    const vs = cmp && "vs" in cmp ? cmp.vs : undefined;
+    /** The default pair for the month, then the section's or the row's own choices laid over it. */
+    const resolve = (cs: RankCheck[] | undefined) => {
+      const base = ends(cs);
+      let start = base?.start ?? null;
+      let end = base?.end ?? null;
+      if (vs === "start") start = atStart(cs) ?? start;
+      if (vs === "year-ago" && end) start = (cs ?? []).filter((c) => Math.abs(c.checkedAt - (end as RankCheck).checkedAt + 365 * DAY) <= 14 * DAY).sort((x, y) => Math.abs(x.checkedAt - (end as RankCheck).checkedAt + 365 * DAY) - Math.abs(y.checkedAt - (end as RankCheck).checkedAt + 365 * DAY))[0] ?? null;
+      const bc = beforeDay ? onDay(cs, beforeDay) : null;
+      const ac = afterDay ? onDay(cs, afterDay) : null;
+      if (bc) start = bc;
+      if (ac) end = ac;
+      return end ? { start, end } : null;
+    };
+    const o = resolve(og.get(key));
+    const m = resolve(mg.get(key));
+    const ph = resolve(pgr.get(key));
     if (!o && !m && !ph) continue;
     const s0 = atStart(allOrganic.get(key) ?? og.get(key));
     const sp = atStart(pgr.get(key));
@@ -171,6 +206,7 @@ export function buildRankings(organic: readonly RankCheck[], maps: readonly Rank
       ...(ph ? { phone: { start: ph.start ? googlePosition(ph.start.items, id.domain) : null, end: googlePosition(ph.end.items, id.domain) } } : {}),
       ...(startMs != null ? { since: { checked: !!(s0 || sp || sm), google: s0 ? googlePosition(s0.items, id.domain) : null, phone: sp ? googlePosition(sp.items, id.domain) : null, map: sm ? mapPosition(sm.items, id) : null } } : {}),
       mapRead: !!m,
+      dates: { before: o?.start ? dayOf(o.start.checkedAt) : m?.start ? dayOf(m.start.checkedAt) : null, after: dayOf((o?.end ?? m?.end ?? ph?.end)!.checkedAt) },
       comparable,
       startAt: o?.start?.checkedAt ?? m?.start?.checkedAt ?? null,
       endAt: Math.max(o?.end.checkedAt ?? 0, m?.end.checkedAt ?? 0, ph?.end.checkedAt ?? 0),
@@ -185,29 +221,33 @@ export function buildRankings(organic: readonly RankCheck[], maps: readonly Rank
   const tier = (r: KeywordRank) => (top3(r.google.end) && was(r, (st) => !top3(st)) ? 3 : p1(r.google.end) && was(r, (st) => !p1(st)) ? 2 : 0);
   const gain = (r: KeywordRank) => (r.google.start != null && r.google.end != null ? r.google.start - r.google.end : r.google.start == null && r.google.end != null && r.comparable ? 30 - r.google.end : 0);
   rows.sort((a, b) => tier(b) - tier(a) || gain(b) - gain(a) || (a.google.end ?? 999) - (b.google.end ?? 999) || a.keyword.localeCompare(b.keyword));
-  const cmp = rows.filter((r) => r.comparable);
+  // Pinned searches first, in the order given.
+  const pinned = (sel?.pin ?? []).map(normKey);
+  if (pinned.length) rows.sort((a, b) => (pinned.indexOf(normKey(a.keyword)) < 0 ? 999 : pinned.indexOf(normKey(a.keyword))) - (pinned.indexOf(normKey(b.keyword)) < 0 ? 999 : pinned.indexOf(normKey(b.keyword))));
+  const cmpRows = rows.filter((r) => r.comparable);
   const rank = (n: number | null) => (n == null ? 101 : n);
   const places = (r: KeywordRank) => rank(r.google.start) - rank(r.google.end);
   const moves = (xs: KeywordRank[]): Move[] => xs.slice(0, 3).map((r) => ({ keyword: r.keyword, from: r.google.start, to: r.google.end }));
-  const movable = cmp.filter((r) => r.google.start != null || r.google.end != null);
+  const movable = cmpRows.filter((r) => r.google.start != null || r.google.end != null);
   const checkedSince = rows.filter((r) => r.since?.checked);
   const phoneRows = rows.filter((r) => r.phone);
   return {
+    ...(custom ? { datesShown: true } : {}),
     period: { start: b.startDay, end: b.endDay },
-    keywords: rows.slice(0, opts.max ?? 60),
+    keywords: rows.slice(0, sel?.limit ?? opts.max ?? 60),
     summary: {
       tracked: rows.length,
-      comparable: cmp.length,
+      comparable: cmpRows.length,
       googleTop3Now: rows.filter((r) => top3(r.google.end)).length,
       googlePage1Now: rows.filter((r) => p1(r.google.end)).length,
-      googlePage1Start: cmp.filter((r) => p1(r.google.start)).length,
+      googlePage1Start: cmpRows.filter((r) => p1(r.google.start)).length,
       reachedTop3: rows.filter((r) => top3(r.google.end) && was(r, (s) => !top3(s))).map(label),
       reachedPage1: rows.filter((r) => p1(r.google.end) && was(r, (s) => !p1(s))).map(label),
       leftPage1: rows.filter((r) => !p1(r.google.end) && was(r, p1)).map(label),
       mapTop3Now: rows.filter((r) => top3(r.map.end)).length,
       mapReachedTop3: rows.filter((r) => top3(r.map.end) && r.comparable && !top3(r.map.start)).map(label),
-      googleTop3Start: cmp.filter((r) => top3(r.google.start)).length,
-      mapTop3Start: cmp.filter((r) => top3(r.map.start)).length,
+      googleTop3Start: cmpRows.filter((r) => top3(r.google.start)).length,
+      mapTop3Start: cmpRows.filter((r) => top3(r.map.start)).length,
       ...(phoneRows.length ? { phone: { tracked: phoneRows.length, page1Now: phoneRows.filter((r) => p1(r.phone!.end)).length, top3Now: phoneRows.filter((r) => top3(r.phone!.end)).length } } : {}),
       ...(checkedSince.length ? { sinceStart: { checked: checkedSince.length, page1: { start: checkedSince.filter((r) => p1(r.since!.google)).length, now: checkedSince.filter((r) => p1(r.google.end)).length }, top3: { start: checkedSince.filter((r) => top3(r.since!.google)).length, now: checkedSince.filter((r) => top3(r.google.end)).length }, mapTop3: { start: checkedSince.filter((r) => top3(r.since!.map)).length, now: checkedSince.filter((r) => top3(r.map.end)).length } } } : {}),
       moves: { up: moves(movable.filter((r) => places(r) > 0).sort((a, b) => places(b) - places(a) || a.keyword.localeCompare(b.keyword))), down: moves(movable.filter((r) => places(r) < 0).sort((a, b) => places(a) - places(b) || a.keyword.localeCompare(b.keyword))) },

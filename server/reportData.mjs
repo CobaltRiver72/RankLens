@@ -3,18 +3,32 @@
 // that were notable (the page types it shows, a new AI answer box). Read-only; nothing here spends or writes.
 
 import { projectDomain } from "../src/lib/projectDomain.ts";
-import { buildRankings } from "../src/lib/report/rankings.ts";
+import { buildRankings, googlePosition, mapPosition } from "../src/lib/report/rankings.ts";
 import { safeLine } from "../src/lib/report/evidence.ts";
 import { startedDay } from "../src/lib/report/startDate.ts";
 
 const DAY = 86_400_000;
 const MARKET_KINDS = new Set(["page-type-change", "feature-appear", "feature-gone"]);
 
-export function reportData(store, project, month) {
+/** The days a report's choices name (a section default and each row's own), so the checks of those days are read too. */
+function chosenDays(sel) {
+  const out = [];
+  const add = (c) => c && ["before", "after"].forEach((k) => /^\d{4}-\d{2}-\d{2}$/.test(c[k] ?? "") && out.push(Date.parse(`${c[k]}T00:00:00Z`)));
+  add(sel?.compare);
+  for (const c of Object.values(sel?.items ?? {})) add(c);
+  return out;
+}
+
+/** `selection` is the rankings section's choices (src/lib/report/selection.ts), or null. */
+export function reportData(store, project, month, selection = null) {
   const [y, m] = month.split("-").map(Number);
   const start = Date.UTC(y, m - 1, 1);
   const end = Date.UTC(y, m, 1) - 1;
-  const read = (kind) => store.checksBetween(project.id, { from: start - 12 * DAY, to: end, kind, items: 100, limit: 8000 });
+  const days = chosenDays(selection);
+  // A year-ago comparison reads back a year; a chosen day reads its own day.
+  const from = Math.min(start - 12 * DAY, ...days.map((d) => d - DAY), ...(selection?.compare?.vs === "year-ago" ? [end - 380 * DAY] : []));
+  const to = Math.max(end, ...days.map((d) => d + 2 * DAY));
+  const read = (kind) => store.checksBetween(project.id, { from, to, kind, items: 100, limit: 8000 });
   // The checks nearest the day the SEO work began (14 days either side), so each keyword can say where it stood then. Only when a start day is set.
   // Either field: older clients carry only `startedAt` (ms).
   const startedOn = startedDay(project) || null;
@@ -33,7 +47,7 @@ export function reportData(store, project, month) {
   } catch {
     /* no map data */
   }
-  const rankings = buildRankings(organic, maps, { domain, cids, names: [project.name] }, month, { startedOn });
+  const rankings = buildRankings(organic, maps, { domain, cids, names: [project.name] }, month, { startedOn, selection });
   // Notable changes in Google's results for this client's keywords, in words a client reads (RankLens's own wording of what changed; guarded).
   const market = store
     .events(project.id, { from: start, to: end, limit: 500 })
@@ -42,4 +56,38 @@ export function reportData(store, project, month) {
     // The kind and the feature ride along so the report can word each change plainly and keep only the ones a shop owner cares about (monthly.ts `marketLines`).
     .map((e) => ({ keyword: e.keyword, day: e.day, kind: e.kind, ...(e.who ? { who: e.who } : {}), text: safeLine(e.summary, `Google's results for "${e.keyword}" changed.`) }));
   return { rankings, market };
+}
+
+/**
+ * What exists to choose from, for the rankings section: every tracked search with the days a check was made (a computer, a phone, the map) and where the client stood each
+ * day. Read-only; nothing is bought. The newest `perKeyword` days of each.
+ */
+export function reportOptions(store, project, month, { perKeyword = 90, days = 400 } = {}) {
+  const [y, m] = month.split("-").map(Number);
+  const end = Date.UTC(y, m, 1) - 1 + 40 * DAY;
+  const from = end - days * DAY;
+  const read = (kind) => store.checksBetween(project.id, { from, to: end, kind, items: 100, limit: 20000 });
+  const domain = projectDomain(project) ?? null;
+  let cids = [];
+  try {
+    cids = store.mapsListings(project.id, { domains: domain ? [domain] : [], names: [project.name], limit: 5 }).map((l) => l.cid).filter(Boolean);
+  } catch {
+    /* no map data */
+  }
+  const id = { domain, cids, names: [project.name] };
+  const byKey = new Map();
+  const put = (c, field, val) => {
+    const key = `${String(c.keyword).trim().toLowerCase().replace(/\s+/g, " ")}|${String(c.location ?? "").toLowerCase()}`;
+    const e = byKey.get(key) ?? { keyword: c.keyword, location: c.location ?? null, days: new Map() };
+    const day = new Date(c.checkedAt).toISOString().slice(0, 10);
+    const d = e.days.get(day) ?? { day, google: null, phone: null, map: null };
+    d[field] = val;
+    e.days.set(day, d);
+    byKey.set(key, e);
+  };
+  for (const c of read("organic")) put(c, (c.device ?? "desktop") === "mobile" ? "phone" : "google", googlePosition(c.items, domain));
+  for (const c of read("maps")) put(c, "map", mapPosition(c.items, id));
+  return {
+    rankings: [...byKey.values()].map((e) => ({ keyword: e.keyword, location: e.location, days: [...e.days.values()].sort((a, b) => (a.day < b.day ? 1 : -1)).slice(0, perKeyword) })).sort((a, b) => a.keyword.localeCompare(b.keyword)),
+  };
 }

@@ -42,6 +42,8 @@ import { ruleBrokenBy } from "../placement/guards.ts";
 import { marketShareDeclines, marketShareHeadline, renderMarketShareHtml, type MarketSharePart } from "./marketShare.ts";
 import { renderGoalsHtml, type GoalsPart } from "./goals.ts";
 import { CUSTOM_GROUP, layOut, withId, type IdSection, type ReportCustom } from "./custom.ts";
+import { applySelection } from "./selectionApply.ts";
+import { renderKpiHtml, type KpiResult } from "./kpi.ts";
 import { analyticsHeadline, buildAnalytics, renderAnalyticsHtml, type AnalyticsInput, type AnalyticsPart } from "./analytics.ts";
 
 export interface Totals {
@@ -280,6 +282,8 @@ export interface ClientReport {
   hiddenByOwner?: string[];
   /** Goals for the month (against where the client landed) and for the month after (src/lib/report/goals.ts). Set by the server from the stored goals. Absent: no goals section. */
   goals?: GoalsPart;
+  /** The numbers of the chart blocks (src/lib/report/kpi.ts), read from stored data when the report was built. */
+  kpis?: KpiResult[];
   /** This client's preferences and this draft's edits as they were when the page was made: the order, hidden sections, notes, custom blocks, pictures (src/lib/report/custom.ts). */
   custom?: ReportCustom;
   /** Why a part is missing, for the reviewer: not printed in the report. */
@@ -714,7 +718,9 @@ export const REPORT_CSS = BRAND_CSS;
  * Every section of the report with its id, in the order the code builds them, before a client's own order, hidden sections, notes and blocks are laid over them
  * (src/lib/report/custom.ts). The ids are what the Reports screen and the MCP tools name.
  */
-export function reportSections(r: ClientReport, brand: BrandSpec = SP_BRAND): IdSection[] {
+export function reportSections(r0: ClientReport, brand: BrandSpec = SP_BRAND): IdSection[] {
+  // The report's choices (which keywords, platforms, items) are applied to a copy: the report's own data is never changed.
+  const r = applySelection(r0);
   const s = r.search;
   const sec: IdSection[] = [];
   const add = (group: string, id: string, html: string) => void (html && sec.push(withId(id, group, html)));
@@ -796,7 +802,12 @@ export function renderReportHtml(r: ClientReport, brand: BrandSpec = SP_BRAND): 
   const s = r.search;
   // What the page leaves out: the owner's toggle (`hidden`) and the client's preferences and this draft's edits (`custom.hidden`).
   const gone = [...new Set([...(r.custom?.hidden ?? []), ...(r.hidden ?? [])])];
-  const laid = layOut(reportSections(r, brand), r.custom || gone.length ? { order: [], blocks: [], notes: {}, charts: { donut: true, bars: true }, ...r.custom, hidden: gone } : null);
+  // Chart blocks: drawn from the numbers read when the report was built, placed after their section like a text block.
+  const kpiBlocks = (r.custom?.kpis ?? []).flatMap((k) => {
+    const res = r.kpis?.find((x) => x.id === k.id);
+    return res ? [{ id: k.id, title: k.title ?? "", text: "", after: k.after, html: renderKpiHtml(k, res, brand) }] : [];
+  });
+  const laid = layOut(reportSections(r, brand), r.custom || gone.length || kpiBlocks.length ? { order: [], notes: {}, charts: { donut: true, bars: true }, ...r.custom, hidden: gone, blocks: [...(r.custom?.blocks ?? []), ...kpiBlocks] } : null);
   // The short version's numbers follow what was left out ("no link numbers").
   const off = (...ids: string[]) => ids.some((id) => gone.includes(id));
   // --- the short version ---

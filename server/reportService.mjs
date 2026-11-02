@@ -9,6 +9,8 @@ import { lineProblem } from "../src/lib/report/evidence.ts";
 import { renderReportHtml, prevMonth, nextMonthOf, htmlRuleProblem, reportSections } from "../src/lib/report/monthly.ts";
 import { PINNED, SECTION_IDS, applyPatch, editsOf, headingOf, layOut, normalisePrefs, prefsOf, resolveCustom } from "../src/lib/report/custom.ts";
 import { buildGoalsPart, normaliseGoals, suggestGoals } from "../src/lib/report/goals.ts";
+import { draftPatchOf, normaliseTemplate } from "../src/lib/report/template.ts";
+import { SUPPORTS, mergeSelection, normaliseSelection, selectionProblems } from "../src/lib/report/selection.ts";
 import { buildSinceReport, renderSinceHtml } from "../src/lib/report/since.ts";
 import { buildYearReport, renderYearHtml } from "../src/lib/report/year.ts";
 import { buildPortfolio, portfolioRow, renderPortfolioHtml } from "../src/lib/report/portfolio.ts";
@@ -43,6 +45,7 @@ function guardedHtml(report, preparedBy, brand = SP_BRAND) {
  *   store: ReturnType<typeof import("./reportStore.mjs").openReportStore> extends Promise<infer R> ? any : any,
  *   vault: { read(names: string[]): Promise<{ tables: Record<string, any[]> } | null> },
  *   buildFor?: (project: object, month: string, o: { preparedBy?: string }) => Promise<object>,
+ *   available?: ((project: object, month: string) => Promise<import("../src/lib/report/selection.ts").Available>) | null,
  *   evidence?: { run(o: { clientId: string }): Promise<unknown> } | null,
  *   patterns?: () => Promise<{ label: string, measured: number, gains: number, typical?: string | null }[] | null>,
  *   costs?: (() => Promise<import("../src/lib/costs/report.ts").CostsSection | null>) | null,
@@ -51,7 +54,7 @@ function guardedHtml(report, preparedBy, brand = SP_BRAND) {
  *   sendJson: Function, now?: () => number, log?: Console,
  * }} o
  */
-export function createReportService({ store, vault, buildFor, evidence = null, snapshotFor, patterns = async () => null, costs = null, overviewAt = null, sendJson, now = Date.now, log = console, liveTtlMs = 30_000 }) {
+export function createReportService({ store, vault, buildFor, available = null, evidence = null, snapshotFor, patterns = async () => null, costs = null, overviewAt = null, sendJson, now = Date.now, log = console, liveTtlMs = 30_000 }) {
   let timer = null;
   let baselineTimer = null;
   let summaryTimer = null;
@@ -127,6 +130,21 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
   const ownerHiddenOf = (report) => (report?.hiddenByOwner ?? report?.hidden ?? []).filter((x) => HIDEABLE.has(x));
   const prefsFor = (clientId) => prefsOf(store.custom.prefs(clientId)?.prefs);
   const editsFor = (clientId, month) => editsOf(store.custom.edits(clientId, month)?.edits);
+  /** What exists to choose from (the stored checks and scans); empty when it can't be read. */
+  async function availableOf(p, month) {
+    try {
+      const f = available ?? (await import("../mcp/tools/reportOptions.mjs")).availableFor;
+      return await f(p, month);
+    } catch (e) {
+      log.warn?.(`[reports] options: ${e?.message || e}`);
+      return { rankings: [], grid: [] };
+    }
+  }
+  /** The choices that change what is READ when a report is built (dates, scans, chart blocks): a change in them takes a rebuild; the rest is only redrawn. */
+  const builtWithOf = (clientId, month) => {
+    const r = resolveCustom(prefsFor(clientId), editsFor(clientId, month));
+    return { rankings: r?.selection?.rankings ?? null, mapGrid: r?.selection?.mapGrid ?? null, kpis: r?.kpis ?? [] };
+  };
   /** The report with this client's preferences, this draft's edits and its goals laid on (stored in the report, so the page and an approved report keep what they were made with). */
   function decorate(report, clientId, month) {
     const { custom: _c, goals: _g, ...base } = report;
@@ -141,6 +159,7 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
     if (!cur?.report) return cur;
     if (cur.status === "approved") throw new Locked();
     // Hiding "Your share of the market" also changes the headline and the honest part: that takes a rebuild.
+    if (JSON.stringify(cur.report.builtWith ?? { rankings: null, mapGrid: null, kpis: [] }) !== JSON.stringify(builtWithOf(clientId, month))) return build({ clientId, month });
     const want = new Set([...ownerHiddenOf(cur.report), ...(resolveCustom(prefsFor(clientId), editsFor(clientId, month))?.hidden ?? []).filter((x) => HIDEABLE.has(x))]);
     if (cur.report.marketShare && want.has("marketShare") !== !!cur.report.hidden?.includes("marketShare")) return build({ clientId, month });
     const report = decorate(cur.report, clientId, month);
@@ -154,13 +173,13 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
     return p;
   }
   /** The default builder: the same code the MCP's report used, run inside the server on the vault's tables. */
-  async function defaultBuild(p, month, { preparedBy, share = null, hidden = [] } = {}) {
+  async function defaultBuild(p, month, { preparedBy, share = null, hidden = [], selection = {}, kpis = [], shareAt = null } = {}) {
     const { reportFor } = await import("../mcp/tools/clientReport.mjs");
     const { readTables, clearTableCache } = await import("../mcp/vaultWrite.mjs");
     // A report is built from the vault as it is now, not from a table read a moment ago (the Work Log was just written by the evidence run).
     clearTableCache();
     const { tables } = await readTables(TABLES);
-    return reportFor({ ...p, domain: projectDomain(p) ?? undefined }, { month, today: new Date(now()).toISOString().slice(0, 10), preparedBy, tables, withResults: true, share, hidden });
+    return reportFor({ ...p, domain: projectDomain(p) ?? undefined }, { month, today: new Date(now()).toISOString().slice(0, 10), preparedBy, tables, withResults: true, share, hidden, selection, kpis, shareAt });
   }
   const make = buildFor ?? defaultBuild;
   // The owner's own headline replaces the built one on the page; the built one is kept (`builtHeadline`) so it can come back.
@@ -517,10 +536,13 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
       // ...and what the client's preferences or this draft's edits leave out.
       const hidden = [...new Set([...kept, ...(resolveCustom(prefsFor(clientId), editsFor(clientId, month))?.hidden ?? []).filter((x) => HIDEABLE.has(x))])];
       const share = await shareFor(clientId, month).catch(() => null);
-      const built = await make(p, month, { preparedBy: prepared ?? undefined, share, hidden });
+      const resolved = resolveCustom(prefsFor(clientId), editsFor(clientId, month));
+      // The stored Share of market snapshot of any month (a chart block reads two); only what is stored, never taken here.
+      const shareAt = async (m) => store.marketShare.get(clientId, m)?.snapshot ?? null;
+      const built = await make(p, month, { preparedBy: prepared ?? undefined, share, hidden, selection: resolved?.selection ?? {}, kpis: resolved?.kpis ?? [], shareAt });
       // The owner's headline as it is NOW, not as it was before the build: one saved while this build ran would otherwise be written over.
       const edit = store.get(clientId, month, { body: true })?.headlineEdit ?? null;
-      const { hiddenByOwner: _o, ...plain } = withEdit(built, edit);
+      const { hiddenByOwner: _o, ...plain } = { ...withEdit(built, edit), builtWith: builtWithOf(clientId, month) };
       // `hidden` is what the page leaves out; `hiddenByOwner` is the part of it the owner's toggle chose (a client preference or an edit may add more, and can be lifted).
       const report = decorate({ ...plain, ...(hidden.length && hidden.length !== kept.length ? { hiddenByOwner: kept } : {}) }, clientId, month);
       return store.saveDraft({ client: clientId, month, report, html: guardedHtml(report, prepared, await brandOf(clientId)), preparedBy: prepared, headlineEdit: edit, now: now() });
@@ -591,6 +613,20 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
     const outline = laid.map((x, i) => ({ position: i + 1, id: x.id, heading: headingOf(x.html), kind: custom?.blocks.some((b) => b.id === x.id) ? "block" : "section" }));
     const headline = (report?.headline ?? []).join(" ");
     const warnings = [...hiddenIds].filter((id) => MENTIONS[id]?.test(headline)).map((id) => `The headline or the short version still mentions "${id}", which is left out of the page. Edit the headline (set_report_headline) so it agrees.`);
+    const merged = mergeSelection(prefs.selection, edits.selection);
+    const avail = report ? await availableOf(await project(clientId), month) : { rankings: [], grid: [] };
+    const wk = (side) => (report?.workGroups ?? []).filter((g) => side.includes(g.side)).flatMap((g) => g.items.map((i) => ({ id: i.id, line: i.line })));
+    const choices = {
+      rankings: { keywords: avail.rankings },
+      mapGrid: { scans: avail.grid },
+      ai: { platforms: (report?.ai?.platforms ?? []).map((x) => x.label) },
+      aiKeywords: { keywords: (report?.aiKeywords?.rows ?? []).map((x) => x.keyword) },
+      onpageWork: { items: wk(["site"]) },
+      offpageWork: { items: wk(["off", "other"]) },
+      links: { items: (report?.links?.items ?? []).map((l) => `${l.vendor} -> ${l.target}`) },
+      googleShots: { keywords: (report?.local?.shots ?? []).map((x) => x.keyword) },
+    };
+    const selections = Object.keys(SUPPORTS).map((id) => ({ section: id, supports: SUPPORTS[id], clientDefault: prefs.selection[id] ?? null, draft: edits.selection[id] ?? null, effective: merged[id] ?? null, ...(choices[id] ? { available: choices[id] } : {}), present: built.some((x) => x.id === id) }));
     const next = nextMonthOf(month);
     const goalsNext = store.goals.get(clientId, next);
     const goalsLast = store.goals.get(clientId, month);
@@ -601,6 +637,8 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
       preferences: { ...prefs, updatedAt: prefsRow?.updatedAt ?? null, updatedBy: prefsRow?.updatedBy ?? null, saved: !!prefsRow },
       draftEdits: row ? { ...edits, updatedAt: editsRow?.updatedAt ?? null, updatedBy: editsRow?.updatedBy ?? null } : null,
       sections,
+      selections,
+      kpis: edits.kpis,
       blocks: edits.blocks,
       outline,
       catalog: SECTION_IDS,
@@ -656,6 +694,12 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
     } catch (e) {
       throw bad(400, "bad-edit", String(e?.message || e));
     }
+    // A date or a scan must exist, and a before and an after must be the same grid: checked against the stored checks and scans.
+    const sel = patch?.selection ? normaliseSelection(patch.selection) : null;
+    if (sel && (sel.rankings?.items || sel.mapGrid?.items)) {
+      const why = selectionProblems(mergeSelection({}, after.selection), await availableOf(await project(clientId), month));
+      if (why) throw bad(400, "bad-edit", why);
+    }
     if (dryRun) return { dryRun: true, before, after };
     store.custom.saveEdits({ client: clientId, month, edits: after, by, now: now() });
     await refreshDraft({ clientId, month });
@@ -689,6 +733,41 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
       }
     }
     return { dryRun: false, month: target, before, after: goals };
+  }
+
+  // --- templates: a named set of order, hidden sections, choices and blocks (src/lib/report/template.ts) ---
+  /** Create (no id) or update a template. Archived with `archived: true`, never deleted. */
+  function saveTemplate({ id = null, template, archived = null, by = "owner", dryRun = false }) {
+    let n;
+    try {
+      n = normaliseTemplate(template);
+    } catch (e) {
+      throw bad(400, "bad-template", String(e?.message || e));
+    }
+    const before = id ? store.templates.get(id) : null;
+    if (id && !before) throw bad(404, "not-found", "No such template.");
+    const clash = store.templates.byName(n.name);
+    if (clash && clash.id !== id) throw bad(409, "template-name-taken", `A template called "${n.name}" already exists.`);
+    if (dryRun) return { dryRun: true, before: before && { name: before.name, about: before.about, spec: before.spec, archived: before.archived }, after: { name: n.name, about: n.about, spec: n.spec, archived: archived ?? before?.archived ?? false } };
+    return { dryRun: false, template: store.templates.save({ id, ...n, archived, by, now: now() }) };
+  }
+
+  /**
+   * Apply a template: "client" sets it as the client's defaults (order, hidden, pictures, choices: every month; the drafts are redrawn), "draft" applies it to one DRAFT (also its text and
+   * chart blocks, the ones it does not already have). A draft that is approved refuses (Locked). Nothing is deleted.
+   */
+  async function applyTemplate({ id, clientId, month, mode, by = "owner", dryRun = false }) {
+    const t = store.templates.get(id);
+    if (!t) throw bad(404, "not-found", "No such template.");
+    if (t.archived) throw bad(409, "template-archived", "That template is archived: un-archive it first.");
+    if (mode === "client") {
+      const r = await savePrefs({ clientId, prefs: t.spec.prefs, by, dryRun });
+      return { ...r, template: { id: t.id, name: t.name }, mode };
+    }
+    if (mode !== "draft") throw bad(400, "bad-request", 'mode is "client" (the client\'s defaults) or "draft".');
+    const have = editsFor(clientId, month);
+    const r = await editDraft({ clientId, month, patch: draftPatchOf(t.spec, { blocks: have.blocks, kpis: have.kpis }), by, dryRun });
+    return { ...r, template: { id: t.id, name: t.name }, mode };
   }
 
   /** What a month looks like across the clients: each active client with its report's state (or none). */
@@ -806,6 +885,17 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
         if (p === "/api/reports/edits") return sendJson(res, 200, { ok: true, ...(await editDraft({ ...common, month, patch: b.patch })), layout: await layoutRead({ clientId: client, month }) }), true;
         return sendJson(res, 200, { ok: true, ...(await setGoals({ ...common, month, goals: b.goals })), layout: await layoutRead({ clientId: client, month }) }), true;
       }
+      // --- templates ---
+      if (req.method === "GET" && p === "/api/reports/templates") return sendJson(res, 200, { ok: true, templates: store.templates.list({ archived: url.searchParams.get("archived") === "1" }) }), true;
+      if (req.method === "POST" && p === "/api/reports/templates") {
+        const b = await readJsonBody(req, 60_000);
+        return sendJson(res, 200, { ok: true, ...saveTemplate({ id: b.id ?? null, template: b.template, archived: typeof b.archived === "boolean" ? b.archived : null, by: whoOf(b), dryRun: b.dryRun === true }) }), true;
+      }
+      if (req.method === "POST" && p === "/api/reports/templates/apply") {
+        if (!client) throw bad(400, "client-required", "?client=<project id> is required");
+        const b = await readJsonBody(req, 10_000);
+        return sendJson(res, 200, { ok: true, ...(await applyTemplate({ id: b.id, clientId: client, month, mode: b.mode, by: whoOf(b), dryRun: b.dryRun === true })), layout: await layoutRead({ clientId: client, month: month || ym(now()) }) }), true;
+      }
       if (req.method === "POST" && p === "/api/reports/headline") {
         if (!client) throw bad(400, "client-required", "?client=<project id> is required");
         const b = await readJsonBody(req, 20_000);
@@ -896,6 +986,8 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
     shareTick,
     editHeadline,
     layoutRead,
+    saveTemplate,
+    applyTemplate,
     savePrefs,
     editDraft,
     setGoals,

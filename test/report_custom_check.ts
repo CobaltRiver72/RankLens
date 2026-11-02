@@ -204,7 +204,7 @@ before5.month = "2026-09";
 // --- preferences, draft edits --------------------------------------------------------------------------------------------------------------------
 {
   const p = normalisePrefs({ order: ["ai", "aiKeywords"], hidden: ["links", "pr"], requirements: ["Always lead with AI", " no link numbers "], charts: { bars: false } });
-  assert.deepEqual(p, { order: ["ai", "aiKeywords"], hidden: ["links", "pr"], requirements: ["Always lead with AI", "no link numbers"], charts: { donut: true, bars: false } });
+  assert.deepEqual(p, { order: ["ai", "aiKeywords"], hidden: ["links", "pr"], requirements: ["Always lead with AI", "no link numbers"], charts: { donut: true, bars: false }, selection: {} });
   // a field left out keeps the base; a field given replaces
   assert.deepEqual(normalisePrefs({ hidden: [] }, p).order, ["ai", "aiKeywords"]);
   assert.deepEqual(normalisePrefs({ hidden: [] }, p).hidden, []);

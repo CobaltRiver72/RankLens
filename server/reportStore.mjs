@@ -98,6 +98,22 @@ CREATE TABLE IF NOT EXISTS report_goal (
   PRIMARY KEY (client, month)
 );
 
+-- Report templates (src/lib/report/template.ts): a named set of order, hidden sections, choices and blocks, applied to a client's defaults or to one draft. Archived, never deleted.
+CREATE TABLE IF NOT EXISTS report_template (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  about TEXT NOT NULL DEFAULT '',
+  spec TEXT NOT NULL,                 -- JSON TemplateSpec
+  archived INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  updated_by TEXT,
+  history TEXT                        -- JSON [{ name, about, spec, at, by }…], the versions before this one
+);
+CREATE UNIQUE INDEX IF NOT EXISTS report_template_name ON report_template (lower(name));
+CREATE TRIGGER IF NOT EXISTS report_template_kept BEFORE DELETE ON report_template
+BEGIN SELECT RAISE(ABORT, 'a report template is archived, never deleted'); END;
+
 -- "Since we started": baseline against now, one page. A draft can be rebuilt; an approved one is locked, like a monthly report.
 CREATE TABLE IF NOT EXISTS since_report (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -194,6 +210,7 @@ function create(db) {
       hasShare: !!r.share_token,
       ...(body ? { report: parse(r.report, null), html: r.html, headlineEdit: parse(r.headline_edit, null), shareToken: r.share_token ?? null } : {}),
     } : null;
+  const templateRow = (r) => (r ? { id: r.id, name: r.name, about: r.about, spec: parse(r.spec, null), archived: !!r.archived, updatedAt: r.updated_at, updatedBy: r.updated_by ?? null, versions: parse(r.history, []).length + 1 } : null);
   const baselineRow = (r) => (r ? { id: r.id, client: r.client, startedOn: r.started_on, takenAt: r.taken_at, status: r.status, replacedAt: r.replaced_at ?? null, replacedBy: r.replaced_by ?? null, snapshot: parse(r.snapshot, null) } : null);
   const summaryRow = (r) => (r ? { client: r.client, month: r.month, takenAt: r.taken_at, snapshot: parse(r.snapshot, null) } : null);
   const shareRow = (r) => (r ? { client: r.client, month: r.month, kind: r.kind, takenAt: r.taken_at, snapshot: parse(r.snapshot, null) } : null);
@@ -414,6 +431,27 @@ function create(db) {
         if (get(client, month)?.status === "approved") throw new Locked();
         prep("INSERT INTO report_edits (client, month, edits, updated_at, updated_by) VALUES (?, ?, ?, ?, ?) ON CONFLICT (client, month) DO UPDATE SET edits = excluded.edits, updated_at = excluded.updated_at, updated_by = excluded.updated_by").run(String(client), String(month), JSON.stringify(edits), now, by);
         return this.edits(client, month);
+      },
+    },
+    templates: {
+      list: ({ archived = false } = {}) => prep("SELECT * FROM report_template WHERE (? = 1 OR archived = 0) ORDER BY lower(name)").all(archived ? 1 : 0).map(templateRow),
+      get: (id) => templateRow(prep("SELECT * FROM report_template WHERE id = ?").get(String(id))),
+      byName: (name) => templateRow(prep("SELECT * FROM report_template WHERE lower(name) = lower(?)").get(String(name))),
+      /** Create (no id) or update a template; an update keeps the version it replaces. Returns the row, or throws when the name is taken by another template. */
+      save({ id = null, name, about = "", spec, archived = null, by = null, now = Date.now() }) {
+        const clash = prep("SELECT id FROM report_template WHERE lower(name) = lower(?)").get(String(name));
+        if (clash && clash.id !== id) throw Object.assign(new Error(`A template called "${name}" already exists.`), { status: 409, code: "template-name-taken" });
+        const cur = id ? prep("SELECT * FROM report_template WHERE id = ?").get(String(id)) : null;
+        if (id && !cur) throw Object.assign(new Error("No such template."), { status: 404, code: "not-found" });
+        if (!cur) {
+          const nid = `tpl-${newToken().slice(0, 10)}`;
+          prep("INSERT INTO report_template (id, name, about, spec, archived, created_at, updated_at, updated_by, history) VALUES (?, ?, ?, ?, 0, ?, ?, ?, '[]')").run(nid, name, about, JSON.stringify(spec), now, now, by);
+          return this.get(nid);
+        }
+        const history = parse(cur.history, []);
+        history.push({ name: cur.name, about: cur.about, spec: parse(cur.spec, null), at: cur.updated_at, by: cur.updated_by ?? null });
+        prep("UPDATE report_template SET name = ?, about = ?, spec = ?, archived = ?, updated_at = ?, updated_by = ?, history = ? WHERE id = ?").run(name, about, JSON.stringify(spec), archived == null ? cur.archived : archived ? 1 : 0, now, by, JSON.stringify(history.slice(-MAX_HISTORY)), cur.id);
+        return this.get(cur.id);
       },
     },
     goals: {

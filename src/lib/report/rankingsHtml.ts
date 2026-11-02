@@ -6,6 +6,17 @@ import { esc, kpi } from "./brand/parts.ts";
 import { splitKeywords, type KeywordRank, type RankingsPart } from "./rankings.ts";
 import { prettyLocation } from "./brand/plain.ts";
 
+/** "8 Aug → 28 Oct" (the year is added when the two days are in different years). A missing before says so. */
+export function datesWords(d: { before: string | null; after: string | null } | undefined): string {
+  if (!d?.after) return "";
+  const f = (x: string, year: boolean) => {
+    const dt = new Date(`${x}T00:00:00Z`);
+    return `${dt.getUTCDate()} ${dt.toLocaleDateString("en-US", { month: "short", timeZone: "UTC" })}${year ? ` ${dt.getUTCFullYear()}` : ""}`;
+  };
+  const y = !!d.before && d.before.slice(0, 4) !== d.after.slice(0, 4);
+  return d.before ? `${f(d.before, y)} → ${f(d.after, y)}` : `${f(d.after, false)} (no earlier check)`;
+}
+
 const pos = (n: number | null) => (n == null ? "Not showing" : `Position ${n}`);
 
 /** The headline lines this section gives the report's opening. */
@@ -44,10 +55,10 @@ export function renderRankingsHtml(k: RankingsPart, monthLabel: string, o: { max
   // A position is red; "not showing" is grey, never a wall of red. The month-ago figure is only there when there was a check a month ago (the intro says so once).
   const cellOf = (now: number | null, was: number | null, comparable: boolean) => `<td class="n">${now == null ? '<span class="was">Not showing</span>' : `<span class="now">${esc(pos(now))}</span>`}${comparable && !(now == null && was == null) ? ` <span class="sub">was ${esc(short(was))}</span>` : ""}</td>`;
   const row = (w: KeywordRank) =>
-    `<tr><td>${esc(w.keyword)}${w.location && w.location !== home ? ` <span class="sub">${esc(prettyLocation(w.location))}</span>` : ""}${w.tier === 1 ? ' <span class="tag">main search</span>' : ""}</td>${cellOf(w.google.end, w.google.start, w.comparable)}${hasPhone ? (w.phone ? cellOf(w.phone.end, w.phone.start, w.phone.start != null || w.comparable) : `<td class="n was">No check</td>`) : ""}${w.mapRead === false ? `<td class="n was">No check</td>` : cellOf(w.map.end, w.map.start, w.comparable)}${hasSince ? (w.since?.checked ? `<td class="n was">${esc(w.since.google == null ? "Not showing" : pos(w.since.google))}</td>` : `<td class="n was">No check</td>`) : ""}</tr>`;
+    `<tr><td>${esc(w.keyword)}${w.location && w.location !== home ? ` <span class="sub">${esc(prettyLocation(w.location))}</span>` : ""}${w.tier === 1 ? ' <span class="tag">main search</span>' : ""}${k.datesShown && w.dates ? `<div class="sub">${esc(datesWords(w.dates))}</div>` : ""}</td>${cellOf(w.google.end, w.google.start, w.comparable)}${hasPhone ? (w.phone ? cellOf(w.phone.end, w.phone.start, w.phone.start != null || w.comparable) : `<td class="n was">No check</td>`) : ""}${w.mapRead === false ? `<td class="n was">No check</td>` : cellOf(w.map.end, w.map.start, w.comparable)}${hasSince ? (w.since?.checked ? `<td class="n was">${esc(w.since.google == null ? "Not showing" : pos(w.since.google))}</td>` : `<td class="n was">No check</td>`) : ""}</tr>`;
   const head = `<th>Search</th><th class="n">On Google, computer</th>${hasPhone ? '<th class="n">On Google, phone</th>' : ""}<th class="n">On the Google map</th>${hasSince ? '<th class="n">At the start</th>' : ""}`;
   const anyNoEarlier = shown.some((w) => !w.comparable);
-  const intro = `Where the searches we track stood a month ago and now, in ${esc(monthLabel)}${hasPhone ? ", on a computer, on a phone" : ", on a computer"} and on the Google map${home ? `, for searches made around ${esc(prettyLocation(home))}` : ""}. Position 1 is the top.${anyNoEarlier ? ' A search with no "was" had no check a month ago.' : ""}${hasPhone || hasSince ? ' "No check" means we have no check of that kind on file.' : ""}`;
+  const intro = `${k.datesShown ? "Where each search stood on the two days shown under its name" : `Where the searches we track stood a month ago and now, in ${esc(monthLabel)}`}${hasPhone ? ", on a computer, on a phone" : ", on a computer"} and on the Google map${home ? `, for searches made around ${esc(prettyLocation(home))}` : ""}. Position 1 is the top.${anyNoEarlier ? ' A search with no "was" had no check a month ago.' : ""}${hasPhone || hasSince ? ' "No check" means we have no check of that kind on file.' : ""}`;
   const tail = [
     moreListed.count ? `+${moreListed.count} more search${moreListed.count === 1 ? "" : "es"} tracked; ${moreListed.page1} on page 1.` : "",
     nowhere ? `${nowhere} more search${nowhere === 1 ? "" : "es"} we track ${nowhere === 1 ? "isn't" : "aren't"} on Google's first pages or the map yet; we're working on ${nowhere === 1 ? "it" : "them"}.` : "",

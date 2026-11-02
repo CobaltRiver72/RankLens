@@ -46,13 +46,19 @@ try {
   const before = { ...JSON.parse(JSON.stringify(now)), month: "2026-09" };
   const part = buildMarketShare(now, before);
   const builds = [];
+  const GRID = (id, keyword, day, size = 5, source = "schedule") => ({ id, keyword, day, size, spacingMiles: 1, source, status: "done", shareTop3: 30, points: size * size });
+  const AVAIL = {
+    rankings: [{ keyword: "ceramic coating naples", location: null, days: [{ day: "2026-10-28", google: 6, phone: null, map: 2 }, { day: "2026-10-02", google: 14, phone: null, map: 5 }, { day: "2026-08-03", google: 31, phone: null, map: null }] }],
+    grid: [GRID("g1", "ceramic coating naples", "2026-08-03"), GRID("g2", "ceramic coating naples", "2026-10-28"), GRID("g3", "ceramic coating naples", "2026-09-10", 7)],
+  };
   const svc = createReportService({
+    available: async () => AVAIL,
     liveTtlMs: 0,
     store,
     vault: { read: async () => ({ tables: { project: projects } }) },
     overviewAt: null,
     buildFor: async (p, month, o) => {
-      builds.push({ id: p.id, month, hidden: o.hidden });
+      builds.push({ id: p.id, month, hidden: o.hidden, selection: o.selection, kpis: o.kpis });
       // The real report builder over a fixture, with the share part (a hidden one drops out, as in the real build).
       const hidden = o.hidden ?? [];
       return buildReport({ ...monthlyInput({ marketShare: part, hidden }), client: { id: p.id, name: p.name, domain: "alpha.invalid" }, month, preparedBy: o.preparedBy });
@@ -219,6 +225,84 @@ try {
   }
 
   {
+    // the selection model: per-item dates and scans, checked against what exists; what is read rebuilds the draft; the rest is redrawn
+    const l0 = await svc.layoutRead({ clientId: "c1", month: MONTH });
+    const sel = (id) => l0.selections.find((x) => x.section === id);
+    assert.deepEqual(sel("rankings").supports, ["include", "exclude", "pin", "limit", "devices", "compare", "items", "text"]);
+    assert.deepEqual(sel("rankings").available.keywords[0].days.map((d) => d.day), ["2026-10-28", "2026-10-02", "2026-08-03"], "the days a check exists, with where the client stood");
+    assert.deepEqual(sel("mapGrid").available.scans.map((x) => [x.id, x.size]), [["g1", 5], ["g2", 5], ["g3", 7]], "the scans with their dates and sizes");
+    assert.ok(sel("honest").supports.length === 0 && sel("honest").effective === null);
+    const mkItem = (kw, items) => ({ selection: { [kw]: { items } } });
+    await rejects(() => svc.editDraft({ clientId: "c1", month: MONTH, patch: mkItem("rankings", { "ceramic coating naples": { before: "2026-09-09", after: "2026-10-28" } }) }), 400);
+    await rejects(() => svc.editDraft({ clientId: "c1", month: MONTH, patch: mkItem("mapGrid", { "ceramic coating naples": { before: "g3", after: "g2" } }) }), 400);
+    await assert.rejects(() => svc.editDraft({ clientId: "c1", month: MONTH, patch: mkItem("mapGrid", { "ceramic coating naples": { before: "g3", after: "g2" } }) }), /not the same grid: one is 7 × 7 spots/, "different grid sizes are refused, with the reason");
+    await rejects(() => svc.savePrefs({ clientId: "c1", prefs: { selection: { rankings: { items: { a: { before: "2026-08-03" } } } } } }), 400);
+    const before = builds.length;
+    const dry = await svc.editDraft({ clientId: "c1", month: MONTH, patch: { selection: { rankings: { items: { "ceramic coating naples": { before: "2026-08-03", after: "2026-10-28" } } } } }, dryRun: true });
+    assert.equal(dry.dryRun, true);
+    assert.equal(builds.length, before, "a dry run builds nothing");
+    await svc.editDraft({ clientId: "c1", month: MONTH, patch: { selection: { rankings: { items: { "ceramic coating naples": { before: "2026-08-03", after: "2026-10-28" } }, limit: 5 }, mapGrid: { items: { "ceramic coating naples": { before: "g1", after: "g2" } }, size: "large" } } } });
+    assert.equal(builds.length, before + 1, "what is read changed: the draft was rebuilt");
+    assert.deepEqual(builds.at(-1).selection.rankings.items, { "ceramic coating naples": { before: "2026-08-03", after: "2026-10-28" } }, "the builder is handed the effective choices");
+    assert.equal(builds.at(-1).selection.mapGrid.size, "large");
+    const cur = store.get("c1", MONTH, { body: true });
+    assert.deepEqual(cur.report.builtWith.mapGrid.items["ceramic coating naples"], { before: "g1", after: "g2" });
+    // a text override only redraws: no rebuild, the intro is Claude's own, and it goes back when cleared
+    const n = builds.length;
+    await svc.editDraft({ clientId: "c1", month: MONTH, patch: { selection: { marketShare: { text: { intro: "This is how much of the local market your shop holds." } } } } });
+    assert.equal(builds.length, n, "a text override is a redraw");
+    assert.match(visible(store.get("c1", MONTH, { body: true }).html), /This is how much of the local market your shop holds\./);
+    await svc.editDraft({ clientId: "c1", month: MONTH, patch: { selection: { marketShare: { text: { intro: null } } } } });
+    assert.ok(!/This is how much of the local market/.test(store.get("c1", MONTH, { body: true }).html), "back to the built intro");
+    // a chart block is read at build time and drawn after its section
+    await svc.editDraft({ clientId: "c1", month: MONTH, patch: { kpis: [{ metric: "share.overall", after: "marketShare", title: "Our share of the market" }] } });
+    assert.deepEqual(builds.at(-1).kpis.map((k) => k.metric), ["share.overall"]);
+    // the layout reads back what was chosen
+    const l1 = await svc.layoutRead({ clientId: "c1", month: MONTH });
+    assert.equal(l1.selections.find((x) => x.section === "rankings").draft.limit, 5);
+    assert.equal(l1.kpis[0].metric, "share.overall");
+    ok("selection on the server: dates and scans are checked against what exists (a day with no check, a scan of another grid size, a client default with dates: all refused with the reason), what is read rebuilds the draft and a text override only redraws, the builder gets the effective choices, the layout lists every section's choices and what is available");
+  }
+
+  {
+    // templates: saved, applied to a client's defaults or to one draft; archived, never deleted
+    assert.throws(() => svc.saveTemplate({ template: { name: "Bad", blocks: [{ title: "x", text: "Our CTR rose", after: "short" }] }, dryRun: true }), (e) => e.status === 400 && /CTR/.test(e.message));
+    assert.throws(() => svc.saveTemplate({ template: { name: "" } }), /needs a name/);
+    const spec = { name: "AI first", about: "Leads with the AI sections.", order: ["ai", "aiKeywords"], hidden: ["links"], charts: { bars: false }, selection: { rankings: { limit: 6 } }, blocks: [{ title: "About this report", text: "We lead with how you show up in AI answers.", after: "short" }], kpis: [{ metric: "share.overall", after: "marketShare" }] };
+    const dry = svc.saveTemplate({ template: spec, dryRun: true });
+    assert.equal(dry.dryRun, true);
+    assert.equal(store.templates.list().length, 0, "a dry run saves nothing");
+    const t = svc.saveTemplate({ template: spec, by: "claude" }).template;
+    assert.deepEqual([t.name, t.spec.prefs.order, t.spec.blocks.length, t.spec.kpis.length, t.updatedBy], ["AI first", ["ai", "aiKeywords"], 1, 1, "claude"]);
+    assert.throws(() => svc.saveTemplate({ template: { ...spec, name: "ai FIRST" } }), (e) => e.status === 409, "names are unique");
+    // apply to the draft: its order, hidden, choices and blocks
+    const dd = await svc.applyTemplate({ id: t.id, clientId: "c1", month: MONTH, mode: "draft", dryRun: true });
+    assert.equal(dd.dryRun, true);
+    await svc.applyTemplate({ id: t.id, clientId: "c1", month: MONTH, mode: "draft", by: "claude" });
+    let e = store.custom.edits("c1", MONTH).edits;
+    assert.deepEqual([e.order, e.hide.includes("links"), e.blocks.map((b) => b.title), e.kpis.map((k) => k.metric)], [["ai", "aiKeywords"], true, ["About this report"], ["share.overall"]]);
+    const again = await svc.applyTemplate({ id: t.id, clientId: "c1", month: MONTH, mode: "draft" });
+    e = store.custom.edits("c1", MONTH).edits;
+    assert.deepEqual([e.blocks.length, e.kpis.length], [1, 1], "applying twice adds no second copy of a block");
+    void again;
+    // apply to the client's defaults
+    const c = await svc.applyTemplate({ id: t.id, clientId: "c1", mode: "client", by: "claude" });
+    assert.deepEqual(c.after.order, ["ai", "aiKeywords"]);
+    assert.equal(c.after.selection.rankings.limit, 6);
+    assert.equal(store.custom.prefs("c1").updatedBy, "claude");
+    // archived, never deleted
+    const arch = svc.saveTemplate({ id: t.id, template: spec, archived: true }).template;
+    assert.equal(arch.archived, true);
+    assert.equal(store.templates.list().length, 0);
+    assert.equal(store.templates.list({ archived: true }).length, 1);
+    await rejects(() => svc.applyTemplate({ id: t.id, clientId: "c1", mode: "client" }), 409);
+    assert.throws(() => store.db.exec("DELETE FROM report_template"), /archived, never deleted/);
+    assert.equal(store.templates.get(t.id).versions, 2, "the version replaced is kept");
+    store.templates.save({ id: t.id, name: "AI first", spec: t.spec, archived: false });
+    ok("templates: saved (dry run first, names unique, client text checked), applied to a draft (order, hidden, choices, blocks; twice adds nothing) or to a client's defaults, archived and never deleted, the version replaced is kept");
+  }
+
+  {
     // APPROVED: every write is refused, also a dry run; the page never changes
     const frozen = store.approve({ client: "c1", month: MONTH, by: "owner", now: clock });
     assert.equal(frozen.status, "approved");
@@ -230,6 +314,10 @@ try {
     await assert.rejects(() => svc.setGoals({ clientId: "c1", month: MONTH, goals: { overall: { target: 40 } } }), Locked, "the goals for next month are locked with the report that shows them");
     await assert.rejects(() => svc.setGoals({ clientId: "c1", month: MONTH, goals: { overall: { target: 40 } }, dryRun: true }), Locked);
     await assert.rejects(() => svc.setSection({ clientId: "c1", month: MONTH, section: "marketShare", hidden: true }), Locked);
+    await assert.rejects(() => svc.editDraft({ clientId: "c1", month: MONTH, patch: { selection: { rankings: { limit: 3 } } } }), Locked, "a choice");
+    await assert.rejects(() => svc.editDraft({ clientId: "c1", month: MONTH, patch: { kpis: [{ metric: "gsc.clicks", after: "short" }] } }), Locked, "a chart block");
+    const tpl = store.templates.list()[0];
+    await assert.rejects(() => svc.applyTemplate({ id: tpl.id, clientId: "c1", month: MONTH, mode: "draft" }), Locked, "a template on the approved draft");
     await assert.rejects(() => svc.build({ clientId: "c1", month: MONTH }), Locked);
     assert.throws(() => store.custom.saveEdits({ client: "c1", month: MONTH, edits: {} }), Locked, "the store refuses too");
     assert.throws(() => store.goals.save({ client: "c1", month: "2026-11", goals: { overall: { target: 1 } } }), Locked);

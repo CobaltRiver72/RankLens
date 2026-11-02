@@ -9,7 +9,8 @@
 
 import { esc as brandEsc } from "./brand/parts.ts";
 import { TO_CONFIRM } from "./brand/plain.ts";
-import { pictureFromDetail, renderGridPictures, type GridDetailIn, type ReportGridPicture } from "./gridPicture.ts";
+import { pictureFromDetail, renderGridPictures, scanOfDetail, type GridDetailIn, type ReportGridPicture } from "./gridPicture.ts";
+import { gridMismatch, normKey, type SectionSelection } from "./selection.ts";
 
 /** One map grid scan as the server lists it (src/lib/grid/client.ts GridScanRow, the parts a report reads). */
 export interface ReportGridScan {
@@ -62,6 +63,8 @@ export interface ReportLocalInput {
   shots?: readonly ReportShot[] | null;
   /** The grids themselves for the keywords shown as pictures (at most 4; see `pickGridKeywords`): the newest scan of the month beside the one before it. */
   gridPictures?: readonly ReportGridPicture[] | null;
+  /** Why a choice of the report was not drawn (a before and after of different grids, a scan that can't be read): for whoever reviews the report, never printed. */
+  notes?: string[];
 }
 
 export interface LocalGridRow {
@@ -79,7 +82,7 @@ export interface LocalGbpRow extends ReportGbpRow {
   categoryCount: number;
 }
 export interface LocalSections {
-  grid: null | { rows: LocalGridRow[]; note: string; pictures: ReportGridPicture[] };
+  grid: null | { rows: LocalGridRow[]; note: string; pictures: ReportGridPicture[]; size?: "small" | "medium" | "large" };
   gbp: null | { asOf: string; rows: LocalGbpRow[]; hasPaid: boolean; summary: string[] };
   shots: { keyword: string; location: string | null; searchedOn: string; sha256: string; dataUri?: string }[];
 }
@@ -141,10 +144,38 @@ export function pickGridKeywords(scans: readonly ReportGridScan[], month: string
     .slice(0, max);
 }
 
+export interface GridPick {
+  after: ReportGridScan;
+  /** The before scan the report's choices name; absent: the scan before it, as the server knows it. */
+  beforeId?: string;
+}
+/**
+ * The grids to draw under the report's choices (src/lib/report/selection.ts): the keywords included (default: every keyword's newest scan on or before the month's end),
+ * minus the excluded, the pinned first, at most `limit` (default 4, at most 8). A keyword's own "after" scan replaces its newest; its own "before" scan replaces the one before.
+ */
+export function pickGridPairs(scans: readonly ReportGridScan[], month: string, main: readonly string[] = [], sel: SectionSelection | null | undefined = null): GridPick[] {
+  const limit = Math.min(sel?.limit ?? MAX_GRID_PICTURES, 8);
+  const base = pickGridKeywords(scans, month, main, 999);
+  const byId = new Map(scans.map((s) => [s.id, s]));
+  const chosen = new Map<string, GridPick>();
+  const want = sel?.include?.length ? sel.include.map(normKey) : base.map((s) => normKey(s.keyword));
+  for (const kw of want) {
+    const item = sel?.items?.[kw];
+    const named = item?.after ? byId.get(item.after) : undefined;
+    const after = named && normKey(named.keyword) === kw ? named : base.find((s) => normKey(s.keyword) === kw);
+    if (after) chosen.set(kw, { after, ...(item?.before ? { beforeId: item.before } : {}) });
+  }
+  for (const kw of (sel?.exclude ?? []).map(normKey)) chosen.delete(kw);
+  const pinned = (sel?.pin ?? []).map(normKey);
+  const out = [...chosen.entries()];
+  if (pinned.length) out.sort((a, b) => (pinned.indexOf(a[0]) < 0 ? 999 : pinned.indexOf(a[0])) - (pinned.indexOf(b[0]) < 0 ? 999 : pinned.indexOf(b[0])));
+  return out.map((e) => e[1]).slice(0, limit);
+}
+
 /** Read every local source a client has; one that is missing or fails is left out (the rest of the report stands). */
 export async function readLocalInput(
   f: { grid?: () => Promise<unknown>; gbp?: () => Promise<unknown>; shots?: () => Promise<unknown>; /** One scan with its spots (`/api/market/grid/scan`), for the pictures. */ gridScan?: (id: string) => Promise<unknown> },
-  o: { month?: string; /** The owner's main searches, drawn first. */ main?: readonly string[] } = {},
+  o: { month?: string; /** The owner's main searches, drawn first. */ main?: readonly string[]; /** The map grid section's choices. */ selection?: SectionSelection | null } = {},
 ): Promise<ReportLocalInput> {
   const safe = async <T>(fn: (() => Promise<unknown>) | undefined, map: (x: never) => T, empty: T): Promise<T> => {
     if (!fn) return empty;
@@ -161,12 +192,30 @@ export async function readLocalInput(
   ]);
   // The pictures: one read per keyword shown, each a stored scan (free). A scan that can't be read leaves its keyword's picture out, never the report.
   const gridPictures: ReportGridPicture[] = [];
+  const notes: string[] = [];
   const detail = f.gridScan;
   if (detail && o.month && grid.length) {
-    const got = await Promise.all(pickGridKeywords(grid, o.month, o.main ?? []).map((s) => safe(() => detail(s.id), (d) => pictureFromDetail(d as GridDetailIn), null as ReportGridPicture | null)));
+    const byId = new Map(grid.map((s) => [s.id, s]));
+    const picks = o.selection ? pickGridPairs(grid, o.month, o.main ?? [], o.selection) : pickGridKeywords(grid, o.month, o.main ?? []).map((s): GridPick => ({ after: s }));
+    const got = await Promise.all(
+      picks.map(async (pk) => {
+        let pic = await safe(() => detail(pk.after.id), (d) => pictureFromDetail(d as GridDetailIn), null as ReportGridPicture | null);
+        if (pic && o.selection?.items?.[normKey(pk.after.keyword)]?.after) pic = { ...pic, chosen: true };
+        if (!pic || !pk.beforeId) return pic;
+        // The report's choice of a before scan: the same grid as the after (size, spacing, source), or it is not drawn and the reviewer is told why.
+        const b = byId.get(pk.beforeId);
+        const why = b ? gridMismatch(pk.after as never, b as never) : `scan ${pk.beforeId} is not in the stored scans`;
+        if (why) {
+          notes.push(`Map grid "${pk.after.keyword}": the chosen before scan was not drawn. ${why}`);
+          return { ...pic, before: null };
+        }
+        const before = await safe(() => detail(pk.beforeId!), (d) => scanOfDetail(d as GridDetailIn), null);
+        return { ...pic, before };
+      }),
+    );
     for (const g of got) if (g) gridPictures.push(g);
   }
-  return { grid, gbp, shots, ...(gridPictures.length ? { gridPictures } : {}) };
+  return { grid, gbp, shots, ...(gridPictures.length ? { gridPictures } : {}), ...(notes.length ? { notes } : {}) };
 }
 
 /** The last day of the report's month, as a time (ms, end of that UTC day). */
@@ -210,7 +259,8 @@ export function buildLocalSections(i: ReportLocalInput, month: string): LocalSec
         };
       });
     // The pictures the caller read (main searches first, at most 4), none of a scan made after the month.
-    const pictures = (i.gridPictures ?? []).filter((p) => p.now.day <= day(end)).slice(0, MAX_GRID_PICTURES);
+    // (A scan the report's choices name by id is drawn even when it is later than the month's end.)
+    const pictures = (i.gridPictures ?? []).filter((p) => p.chosen || p.now.day <= day(end)).slice(0, 8);
     grid = { rows, pictures, note: "Each scan checks Google Maps from a grid of spots around the shop, so it shows how visible the shop is across the area, not from one address." };
   }
 
@@ -274,7 +324,7 @@ export function renderLocalSections(l: LocalSections): { id: string; group: stri
       group: "rank",
       html: `<section><h2>Visibility on the map</h2><p class="sub">${esc(l.grid.note)}</p><div class="table-wrap"><table><thead><tr><th>Search</th><th class="n">In the top 3</th><th class="n">Before</th><th class="n">Spots where you show</th><th class="n">Average place</th><th>Scanned</th></tr></thead><tbody>${l.grid.rows
         .map((r) => `<tr><td>${esc(r.keyword)}<div class="sub">${esc(r.gridText)}</div></td>${r.shareTop3 == null ? cellOf(null) : `<td class="now n">${r.shareTop3}% of spots</td>`}<td class="was n">${r.shareTop3Before == null ? "No earlier scan" : `${r.shareTop3Before}%`}${r.beforeOn ? `<div class="sub">${esc(r.beforeOn)}</div>` : ""}</td>${cellOf(r.foundAt == null ? null : `${r.foundAt}%`)}${cellOf(r.avgRank)}<td>${esc(r.scannedOn)}</td></tr>`)
-        .join("")}</tbody></table></div>${renderGridPictures(l.grid.pictures ?? [])}</section>`,
+        .join("")}</tbody></table></div>${renderGridPictures(l.grid.pictures ?? [], l.grid.size)}</section>`,
     });
   }
   if (l.gbp) {

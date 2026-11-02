@@ -31,6 +31,25 @@ async function api(method, pathAndQuery, body) {
 }
 
 const SECTION = z.string().min(1).max(40).describe("A section id from report_layout (for example marketShare, rankings, ai, links, next).");
+const SELECTION = z
+  .record(SECTION, z.record(z.string(), z.unknown()).nullable())
+  .describe(
+    "Choices per section: { sectionId: { include?, exclude?, pin?, limit?, devices?, compare?, items?, size?, text? } }. include/exclude/pin: lists of the section's items (keywords, platform names, work item ids, link keys); limit: how many; devices: [desktop|mobile] (rankings); compare: { vs: previous-month|start|year-ago } or { before: yyyy-mm-dd, after: yyyy-mm-dd } (rankings); items: PER ITEM choices keyed by keyword: { before, after } as days for rankings (days a check was made) or as scan ids for mapGrid (the same grid size, spacing and source, or it is refused); size: small|medium|large (mapGrid pictures); text: { intro: \"your own words\" } replaces the built intro, { intro: null } puts it back. A field set to null is cleared; a section set to null is cleared. report_layout lists every section's choices and what is available.",
+  );
+const KPIS = z
+  .array(
+    z.object({
+      id: z.string().max(10).optional().describe("Omit for a new chart block; give it to edit or switch one off."),
+      metric: z.string().optional().describe("share.overall, share.organic|mapPack|grid|ai|aiOverview, grid.top3, grid.avgRank, ai.mention, gsc.clicks, gsc.impressions, ga4.leads."),
+      after: z.string().max(40).optional().describe("A section id or \"short\"."),
+      period: z.string().nullable().optional().describe("The month the number is for, yyyy-mm (default: the report month)."),
+      compare: z.unknown().optional().describe("{ vs: previous-month|year-ago } or { month: yyyy-mm }."),
+      title: z.string().max(80).nullable().optional(),
+      caption: z.string().max(300).nullable().optional().describe("Your own caption in plain words; omit for the built one."),
+      on: z.boolean().optional(),
+    }),
+  )
+  .max(4);
 const TARGET = z.object({ target: z.number().min(0).max(100).describe("0 to 100"), note: z.string().max(140).optional().describe("One line, plain words.") });
 
 export function registerReportCustomTools(server) {
@@ -39,7 +58,7 @@ export function registerReportCustomTools(server) {
     {
       title: "How a client's monthly report is laid out",
       description:
-        "Read-only. For a client's monthly report (default: last month): every SECTION with its id, heading, group, position, whether it is shown and why not (hidden by the client's preferences or by an edit on this draft), whether it is pinned (the honest part can be moved, never hidden) and any note under it; the custom BLOCKS (title, text, which section each follows, on or off); the client's PREFERENCES that apply every month (order, hidden, requirements, pictures); a text OUTLINE of the page in order; the GOALS (set for this month, set for next month, what the page shows, a SUGGESTION for next month's goals built from where the client stands now: a proposal only, nothing is set), whether the goals can still change, and warnings (a hidden part the headline still mentions). includeHtml adds the rendered page. Use it before set_report_preferences, edit_report_draft or set_report_goals so you name real ids. Without a built report it still gives the client's preferences and the ids a draft can use.",
+        "Read-only. For a client's monthly report (default: last month): every SECTION with its id, heading, group, position, whether it is shown and why not (hidden by the client's preferences or by an edit on this draft), whether it is pinned (the honest part can be moved, never hidden) and any note under it; the custom BLOCKS (title, text, which section each follows, on or off); the client's PREFERENCES that apply every month (order, hidden, requirements, pictures); a text OUTLINE of the page in order; the GOALS (set for this month, set for next month, what the page shows, a SUGGESTION for next month's goals built from where the client stands now: a proposal only, nothing is set), whether the goals can still change, and warnings (a hidden part the headline still mentions). `selections` lists EVERY section's data choices: what it supports, the client's default, this draft's choices, the effective choice and what is AVAILABLE to pick from (the stored checks with their days and positions, the map grid scans with date, size and source, the AI platforms, the work items, links and pictures). includeHtml adds the rendered page. Use it before set_report_preferences, edit_report_draft or set_report_goals so you name real ids. Without a built report it still gives the client's preferences and the ids a draft can use.",
       inputSchema: { project: PROJECT, month: MONTH.optional().describe("The report month (default: last month)."), includeHtml: z.boolean().optional().describe("Include the rendered page (default false)."), },
     },
     guarded(async ({ project, month, includeHtml = false }) => {
@@ -72,13 +91,14 @@ export function registerReportCustomTools(server) {
         hidden: z.array(SECTION).max(30).optional().describe("Section ids to leave out every month."),
         requirements: z.array(z.string().min(1).max(200)).max(12).optional().describe("The client's requirements, one short note each."),
         charts: z.object({ donut: z.boolean().optional(), bars: z.boolean().optional() }).optional(),
+        selection: SELECTION.optional().describe("The client's DEFAULT choices for every report (include, exclude, pin, limit, devices, compare.vs, size, text). Dates and scans for one keyword belong to a draft, not here."),
         dryRun: DRY_RUN,
       },
     },
-    guarded(async ({ project, order, hidden, requirements, charts, dryRun }) => {
+    guarded(async ({ project, order, hidden, requirements, charts, selection, dryRun }) => {
       const p = await resolveProject(project);
-      const prefs = Object.fromEntries(Object.entries({ order, hidden, requirements, charts }).filter(([, v]) => v !== undefined));
-      if (!Object.keys(prefs).length) throw new Error("Nothing to set: give order, hidden, requirements or charts.");
+      const prefs = Object.fromEntries(Object.entries({ order, hidden, requirements, charts, selection }).filter(([, v]) => v !== undefined));
+      if (!Object.keys(prefs).length) throw new Error("Nothing to set: give order, hidden, requirements, charts or selection.");
       const r = await api("POST", `/prefs?client=${q(p.id)}`, { prefs, by: "claude", dryRun: !!dryRun });
       const same = JSON.stringify(r.before) === JSON.stringify(r.after);
       const changes = Object.keys(prefs).filter((k) => JSON.stringify(r.before[k]) !== JSON.stringify(r.after[k])).map((k) => ({ field: k, before: r.before[k], after: r.after[k] }));
@@ -105,16 +125,18 @@ export function registerReportCustomTools(server) {
           .max(6)
           .optional(),
         notes: z.record(z.string().max(40), z.string().max(300).nullable()).optional().describe("{ sectionId: note }; null switches a note off."),
+        selection: SELECTION.optional().describe("This draft's choices (laid over the client's defaults): which keywords, platforms or items a section shows, per-item before and after days or scan ids, the section's comparison, picture size, and your own intro text. A date must be a day a check exists for; a map grid before and after must be the same grid. Changing what is read rebuilds the draft."),
+        kpis: KPIS.optional().describe("Chart / KPI blocks built from stored data (never bought): a metric, a month and a comparison, drawn as a KPI card and a small chart with a plain-words caption, placed after a section. on: false switches one off."),
         dryRun: DRY_RUN,
       },
     },
-    guarded(async ({ project, month, order, hide, show, blocks, notes, dryRun }) => {
+    guarded(async ({ project, month, order, hide, show, blocks, notes, selection, kpis, dryRun }) => {
       const p = await resolveProject(project);
       const m = month ?? lastMonth();
-      const patch = Object.fromEntries(Object.entries({ order, hide, show, blocks, notes }).filter(([, v]) => v !== undefined));
-      if (!Object.keys(patch).length) throw new Error("Nothing to edit: give order, hide, show, blocks or notes.");
+      const patch = Object.fromEntries(Object.entries({ order, hide, show, blocks, notes, selection, kpis }).filter(([, v]) => v !== undefined));
+      if (!Object.keys(patch).length) throw new Error("Nothing to edit: give order, hide, show, blocks, notes, selection or kpis.");
       const r = await api("POST", `/edits?client=${q(p.id)}&month=${q(m)}`, { patch, by: "claude", dryRun: !!dryRun });
-      const changes = ["order", "hide", "show", "blocks", "notes"].filter((k) => JSON.stringify(r.before[k]) !== JSON.stringify(r.after[k])).map((k) => ({ field: k, before: r.before[k], after: r.after[k] }));
+      const changes = ["order", "hide", "show", "blocks", "notes", "selection", "kpis"].filter((k) => JSON.stringify(r.before[k]) !== JSON.stringify(r.after[k])).map((k) => ({ field: k, before: r.before[k], after: r.after[k] }));
       if (!changes.length) return json({ project: projectRef(p), month: m, ...writeReport("Nothing to change: the draft already has this.", { dryRun: !!dryRun, wrote: false, changes: [] }) });
       if (dryRun) return json({ project: projectRef(p), month: m, ...writeReport(`Would change the ${m} draft (${changes.map((c) => c.field).join(", ")}). It stays a draft: the owner reviews and approves it.`, { dryRun: true, wrote: false, changes }) });
       return json({ project: projectRef(p), month: m, ...writeReport(`The ${m} draft is changed (${changes.map((c) => c.field).join(", ")}). It is still a draft: the owner reviews and approves it; nothing was sent.`, { dryRun: false, wrote: true, changes }), outline: r.layout?.outline, blocks: r.layout?.blocks, warnings: r.layout?.warnings });

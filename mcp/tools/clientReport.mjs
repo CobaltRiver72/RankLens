@@ -21,6 +21,7 @@ import { withTiers } from "../../src/lib/report/rankings.ts";
 import { buildGbpPart } from "../../src/lib/report/gbpPart.ts";
 import { buildMarketShare } from "../../src/lib/report/marketShare.ts";
 import { gbpxRead } from "./gbpExtras.mjs";
+import { kpiResults } from "./reportKpi.mjs";
 import { fileLink } from "../filesSource.mjs";
 import { market } from "./competitors.mjs";
 import { buildReport, isReportableWork, prevMonth } from "../../src/lib/report/monthly.ts";
@@ -44,7 +45,7 @@ const MAX_INLINE_PICTURE = 2 * 1024 * 1024;
  * The map grid, Business Profile, AI answers and Google pictures the server holds for one client (whichever exist). The pictures are
  * put INTO the page (a saved report stays whole): a link from the file store is fetched here, a picture that can't be is left out.
  */
-async function localFor(p, month, tracked = []) {
+async function localFor(p, month, tracked = [], selection = null) {
   const id = encodeURIComponent(p.id);
   // The owner's main (money) searches are drawn first as map grid pictures (at most 4; each one stored scan, read free).
   const main = tracked.filter((k) => k.projectId === p.id && k.tier === "money" && k.status !== "retired").map((k) => String(k.query));
@@ -55,7 +56,7 @@ async function localFor(p, month, tracked = []) {
       shots: () => market(`shots?client=${id}`),
       gridScan: (scanId) => market(`grid/scan?client=${id}&id=${encodeURIComponent(scanId)}`),
     },
-    { month, main },
+    { month, main, selection },
   );
   local.shots = (
     await Promise.all(
@@ -105,7 +106,7 @@ async function gbpFor(p, month, enc = encodeURIComponent) {
 }
 
 /** One client's report from the tables already read. */
-export async function reportFor(p, { month, today, preparedBy, tables, withResults, share = null, hidden = [] }) {
+export async function reportFor(p, { month, today, preparedBy, tables, withResults, share = null, hidden = [], selection = {}, kpis = [], shareAt = null }) {
   const gscClient = await gscClientForProject(p.id);
   let readers = null;
   let gscNote;
@@ -138,12 +139,12 @@ export async function reportFor(p, { month, today, preparedBy, tables, withResul
       workNotes = Object.fromEntries(raw.map((r) => [r.itemId, { verdict: r.verdict, note: r.note }]));
     }
   }
-  const local = await localFor(p, month, tables.trackedKeyword || []);
+  const local = await localFor(p, month, tables.trackedKeyword || [], selection.mapGrid ?? null);
   // The tracked keywords at the start of the month against the end, and notable changes in Google's results (the market store; nothing when it isn't there).
   let rankings = null;
   let marketChanges = [];
   try {
-    const d = await market(`report-data?client=${encodeURIComponent(p.id)}&month=${encodeURIComponent(month)}`);
+    const d = await market(`report-data?client=${encodeURIComponent(p.id)}&month=${encodeURIComponent(month)}${selection.rankings ? `&sel=${encodeURIComponent(JSON.stringify(selection.rankings))}` : ""}`);
     rankings = d?.rankings ?? null;
     marketChanges = d?.market ?? [];
   } catch {
@@ -234,7 +235,12 @@ export async function reportFor(p, { month, today, preparedBy, tables, withResul
   const startDay = startedDay(p);
   if (!startDay) gaps.push('No start date is set for this client (Client → Business): the cover has no "SEO work began" line and the rankings have no "At the start" column.');
   if (!readers) gaps.push("Search Console is not connected for this client: no traffic numbers.");
-  return buildReport({ ...input, gaps, ...(startDay ? { startedOn: startDay } : {}) });
+  // Why a choice of the report was not drawn (for the reviewer, never printed).
+  for (const n of local.notes ?? []) gaps.push(n);
+  const report = buildReport({ ...input, gaps, ...(startDay ? { startedOn: startDay } : {}) });
+  // The chart blocks: each metric read from what is stored for the two months (free).
+  if (kpis.length) report.kpis = await kpiResults(kpis, month, { p, shareAt, gscSummary: readers ? (s, e) => readers.summary(s, e).catch(() => null) : null });
+  return report;
 }
 
 const out = async (res) => {

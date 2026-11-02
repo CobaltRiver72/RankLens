@@ -93,7 +93,7 @@ import { groupByDay } from "../src/lib/serp/changes.ts";
 import { mapsCheckCost } from "../src/lib/serp/depth.ts";
 import { createGeocoder } from "./geocode.mjs";
 import { gbpCompare, gbpGap, keywordsOf } from "./gbpTracker.mjs";
-import { reportData } from "./reportData.mjs";
+import { reportData, reportOptions } from "./reportData.mjs";
 import { marketSnapshot, specFromQuery } from "./snapshotData.mjs";
 import { reviewStats } from "../src/lib/gbp/tracking.ts";
 import { scanSummary } from "./gridScanner.mjs";
@@ -260,7 +260,22 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
         if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return sendJson(res, 400, { ok: false, code: "bad-request", message: "month=yyyy-mm is required" }), true;
         const project = readProject ? await readProject(client) : null;
         if (!project) return sendJson(res, 404, { ok: false, code: "no-such-client", message: "That client isn't in the vault (yet)." }), true;
-        return sendJson(res, 200, { ok: true, ...reportData(store, project, month) }), true;
+        let selection = null;
+        try {
+          selection = url.searchParams.get("sel") ? JSON.parse(url.searchParams.get("sel")) : null;
+        } catch {
+          return sendJson(res, 400, { ok: false, code: "bad-request", message: "sel is not JSON" }), true;
+        }
+        return sendJson(res, 200, { ok: true, ...reportData(store, project, month, selection) }), true;
+      }
+      // What a report can choose from for the rankings section: the days each tracked search was checked, with where the client stood (server/reportData.mjs).
+      if (req.method === "GET" && p === "/api/market/report-options") {
+        if (!needClient()) return true;
+        const month = url.searchParams.get("month") || "";
+        if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return sendJson(res, 400, { ok: false, code: "bad-request", message: "month=yyyy-mm is required" }), true;
+        const project = readProject ? await readProject(client) : null;
+        if (!project) return sendJson(res, 404, { ok: false, code: "no-such-client", message: "That client isn't in the vault (yet)." }), true;
+        return sendJson(res, 200, { ok: true, ...reportOptions(store, project, month) }), true;
       }
       // The market part of a frozen snapshot (baseline, monthly summary, "now"): server/snapshotData.mjs, src/lib/report/snapshot.ts.
       if (req.method === "GET" && p === "/api/market/snapshot") {
