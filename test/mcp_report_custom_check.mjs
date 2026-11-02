@@ -26,6 +26,8 @@ const P = { id: "p-cus", name: "Custom Detailer", domain: "custom-detailer.inval
 
 const srv = await startThrowawayServer({
   password: PW,
+  // Many edits in one minute (the server allows 30 report writes a minute by default).
+  env: { RANKLENS_REPORTS_POST_LIMIT: "500" },
   async beforeStart(stateDir) {
     // The Share of market is stored as final for the report month and the month before: the report reads it, nothing is rebuilt.
     const r = await openReportStore(path.join(stateDir, "reports", "reports.sqlite"));
@@ -164,6 +166,58 @@ try {
   assert.ok(cr.report.goals && cr.report.custom, "client_report carries the goals and the customisation (fields added)");
   ok("draft edits: a block and a note on the page, a hidden section shown again for this draft, plain-words refusals with the reason, dry run first, a block switched off and kept, the honest part and an unknown id refused");
 
+  // the selection model through the tools: your own intro text, a chart block from stored data, templates
+  const lay5 = await call("report_layout", base);
+  const rk = lay5.selections.find((x) => x.section === "rankings");
+  assert.deepEqual(rk.supports, ["include", "exclude", "pin", "limit", "devices", "compare", "items", "text"]);
+  assert.ok(lay5.selections.find((x) => x.section === "mapGrid").available.scans && rk.available.keywords, "what is available to pick from is listed");
+  const intro = { selection: { marketShare: { text: { intro: "This is how much of your local market the shop holds." } } } };
+  const idry = await call("edit_report_draft", { ...base, ...intro, dryRun: true });
+  assert.equal(idry.wrote, false);
+  await call("edit_report_draft", { ...base, selection: { marketShare: { text: { intro: "Our CTR is up" } } } }, true);
+  await call("edit_report_draft", { ...base, selection: { marketShare: { limit: 3 } } }, true);
+  await call("edit_report_draft", { ...base, selection: { rankings: { items: { "no such search": { before: "2026-08-03" } } } } }, true);
+  await call("edit_report_draft", { ...base, ...intro });
+  assert.match((await call("client_report", base)).html, /This is how much of your local market the shop holds\./);
+  await call("edit_report_draft", { ...base, selection: { marketShare: { text: { intro: null } } } });
+  assert.ok(!/This is how much of your local market the shop holds/.test((await call("client_report", base)).html), "back to the built intro");
+  const kp = await call("edit_report_draft", { ...base, kpis: [{ metric: "share.overall", after: "marketShare", title: "Our share of the market" }] });
+  assert.equal(kp.wrote, true);
+  const kpage = (await call("client_report", base)).html;
+  assert.match(kpage, /Your overall share of the market: \d+% in /, "a chart block built from the stored Share of market snapshots");
+  assert.match(kpage, /<title id="kpi-k1-t">Our share of the market<\/title>/);
+  assert.equal((await call("report_layout", base)).kpis[0].metric, "share.overall");
+  await call("edit_report_draft", { ...base, kpis: [{ metric: "spend.total", after: "short" }] }, true);
+  await call("edit_report_draft", { ...base, kpis: [{ id: "k1", on: false }] });
+  assert.ok(!/kpi-k1-t/.test((await call("client_report", base)).html), "switched off, kept");
+  // templates
+  assert.equal((await call("report_templates", {})).count, 0);
+  const tspec = { name: "Short 2-page", about: "Keeps it short.", order: ["goals"], hidden: ["didItWork"], charts: { bars: false }, selection: { rankings: { limit: 5 } }, blocks: [{ title: "Short version", text: "This is the short version of the report.", after: "short" }] };
+  const tdry = await call("save_report_template", { ...tspec, dryRun: true });
+  assert.deepEqual([tdry.dryRun, tdry.wrote], [true, false]);
+  assert.equal((await call("report_templates", {})).count, 0);
+  await call("save_report_template", { ...tspec, blocks: [{ title: "x", text: "Our backlinks grew", after: "short" }] }, true);
+  const tw = await call("save_report_template", tspec);
+  assert.equal(tw.wrote, true);
+  await call("save_report_template", { ...tspec }, true);
+  const tl = await call("report_templates", {});
+  assert.deepEqual([tl.count, tl.templates[0].name, tl.templates[0].updatedBy], [1, "Short 2-page", "claude"]);
+  const adry = await call("apply_report_template", { project: P.id, template: "short 2-page", mode: "draft", ...{ month: lastMonth }, dryRun: true });
+  assert.deepEqual([adry.dryRun, adry.wrote], [true, false]);
+  await call("apply_report_template", { project: P.id, template: "no such", mode: "draft" }, true);
+  const aw = await call("apply_report_template", { project: P.id, template: tl.templates[0].id, mode: "draft", month: lastMonth });
+  assert.equal(aw.wrote, true);
+  assert.match((await call("client_report", base)).html, /This is the short version of the report\./);
+  assert.equal((await call("apply_report_template", { project: P.id, template: tl.templates[0].id, mode: "draft", month: lastMonth })).wrote, false, "applied again: nothing to change");
+  const cw = await call("apply_report_template", { project: P.id, template: "Short 2-page", mode: "client" });
+  assert.equal(cw.wrote, true);
+  assert.equal((await call("report_layout", base)).preferences.selection.rankings.limit, 5);
+  assert.equal((await call("save_report_template", { id: tl.templates[0].id, ...tspec, archived: true })).wrote, true);
+  assert.equal((await call("report_templates", {})).count, 0, "archived, not deleted");
+  assert.equal((await call("report_templates", { archived: true })).count, 1);
+  assert.equal((await call("save_report_template", { id: tl.templates[0].id, ...tspec, archived: false })).wrote, true, "and it comes back");
+  ok("selection and templates through the tools: your own intro text (put back with null), what does not exist or a section cannot hold refused, a chart block from the stored Share of market, templates saved (dry run first, client text checked), applied to a draft and to a client's defaults, archived and never deleted");
+
   // approving is the owner's: after it, EVERY write is refused, a dry run too
   const ap = await srv.app("POST", `/api/reports/approve?client=${P.id}&month=${lastMonth}`, { confirm: true });
   assert.equal(ap.status, 200);
@@ -176,6 +230,9 @@ try {
     ["set_report_goals", { ...base, overall: { target: 40 } }],
     ["set_report_goals", { ...base, overall: { target: 40 }, dryRun: true }],
     ["set_report_headline", { ...base, lines: ["A late headline."] }],
+    ["edit_report_draft", { ...base, selection: { marketShare: { text: { intro: "A late intro." } } } }],
+    ["edit_report_draft", { ...base, kpis: [{ metric: "gsc.clicks", after: "short" }] }],
+    ["apply_report_template", { project: P.id, template: "Short 2-page", mode: "draft", month: lastMonth }],
   ]) {
     const r = await call(name, args, true);
     assert.match(r.error, locked, `${name}: ${r.error}`);

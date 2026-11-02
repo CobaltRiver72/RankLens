@@ -909,7 +909,7 @@ async function handleRequestInner(req, res) {
     if (pathname.startsWith("/api/reports")) {
       if (!reportsApi) return json(res, 503, { ok: false, code: "reports-starting" });
       if (req.method === "POST") {
-        const retryS = overLimit(`${ip}:reports`, 30, 60 * 1000);
+        const retryS = overLimit(`${ip}:reports`, Number(process.env.RANKLENS_REPORTS_POST_LIMIT) || 30, 60 * 1000);
         if (retryS) return rateLimited(res, retryS);
       }
       if (await reportsApi.handle(req, res, url)) return;
