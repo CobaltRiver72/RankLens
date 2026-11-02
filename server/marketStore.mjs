@@ -771,7 +771,10 @@ function createMarketStore(db, file) {
     for (const r of prep("SELECT keyword, location, device, MAX(checked_at) AS at FROM serp_check WHERE project = ? AND kind = ? AND error IS NOT NULL GROUP BY keyword, location, device").all(String(project), kind)) {
       const good = prep("SELECT MAX(checked_at) AS at FROM serp_check WHERE project = ? AND kind = ? AND keyword = ? AND location = ? AND device = ? AND error IS NULL").get(String(project), kind, r.keyword, r.location, r.device)?.at ?? 0;
       const n = prep("SELECT COUNT(*) AS n FROM serp_check WHERE project = ? AND kind = ? AND keyword = ? AND location = ? AND device = ? AND error IS NOT NULL AND checked_at > ?").get(String(project), kind, r.keyword, r.location, r.device, good).n;
-      if (n) out.set(`${r.keyword}|${String(r.location).toLowerCase()}|${r.device}`, { at: r.at, n });
+      if (!n) continue;
+      // The newest error's words, so a keyword that keeps failing can say why (the scheduler's preview and the MCP's rank_schedule).
+      const error = prep("SELECT error FROM serp_check WHERE project = ? AND kind = ? AND keyword = ? AND location = ? AND device = ? AND error IS NOT NULL ORDER BY checked_at DESC LIMIT 1").get(String(project), kind, r.keyword, r.location, r.device)?.error ?? null;
+      out.set(`${r.keyword}|${String(r.location).toLowerCase()}|${r.device}`, { at: r.at, n, error, keyword: r.keyword, location: r.location, device: r.device });
     }
     return out;
   }

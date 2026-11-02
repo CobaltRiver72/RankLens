@@ -1032,7 +1032,25 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
       const mapsCostUsd = +m.groups.reduce((n, g) => n + g.items.length * mapsCheckCost(g.depth), 0).toFixed(4);
       const f = finder ? dueFinder(snap.tables, { projectId, force }) : { groups: [], due: 0 };
       const finderCostUsd = +f.groups.reduce((n, g) => n + g.items.length * localFinderCost(g.depth), 0).toFixed(4);
-      return { due, mapsDue: m.due, ...(f.due ? { finderDue: f.due } : {}), costUsd: +(groups.reduce((n, g) => n + g.items.length * serpCheckCost(g.depth), 0) + mapsCostUsd + finderCostUsd).toFixed(4), mapsCostUsd, ...(f.due ? { finderCostUsd } : {}), skipped };
+      // Checks that keep failing, which the backoff above holds back (a day after a failure, a week after three): never silent, so a keyword
+      // with no Maps result says why instead of looking "queued" (407, 2026-11-02: 9 keywords had no Maps check for 3 days and nothing said so).
+      const failing = [];
+      for (const p of (snap.tables.project || []).filter((x) => x && !x.trashedAt && !x.deletedAt && (!projectId || x.id === projectId))) {
+        for (const kind of ["organic", "maps", "finder"]) {
+          let bad;
+          try {
+            bad = store.failedChecks(p.id, kind);
+          } catch {
+            continue;
+          }
+          for (const b of bad.values()) {
+            const wait = b.n >= LIST_FAILS_BEFORE_WEEK ? 7 * DAY_MS : DAY_MS;
+            failing.push({ projectId: p.id, kind, keyword: b.keyword, location: b.location, device: b.device, failedTimes: b.n, lastFailedAt: b.at, error: b.error ? String(b.error).slice(0, 300) : null, retryAt: b.at + wait });
+          }
+        }
+      }
+      failing.sort((a, b) => b.lastFailedAt - a.lastFailedAt);
+      return { due, mapsDue: m.due, ...(f.due ? { finderDue: f.due } : {}), failing: failing.slice(0, 200), costUsd: +(groups.reduce((n, g) => n + g.items.length * serpCheckCost(g.depth), 0) + mapsCostUsd + finderCostUsd).toFixed(4), mapsCostUsd, ...(f.due ? { finderCostUsd } : {}), skipped };
     },
     async status() {
       await load();

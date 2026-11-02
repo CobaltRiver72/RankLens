@@ -370,6 +370,8 @@ export function registerCompetitorTools(server) {
         mapsSchedule: { on: !!p.mapsSchedule?.on, depth: normalizeMapsSchedule(p.mapsSchedule).depth, cadence: normalizeMapsSchedule(p.mapsSchedule).cadence ?? "same", howOften: listCadenceText(normalizeMapsSchedule(p.mapsSchedule).cadence, p.rankSchedule), costOver30Days: mapsMonthlyCost({ ...p, mapsSchedule: { ...normalizeMapsSchedule(p.mapsSchedule), on: true } }, roster) },
         ...(summary ? { keywordSummary: keywordSummary() } : { keywords: keywordRows }),
         dueNow: preview.error ? { error: preview.error } : { keywords: preview.due, costUsd: preview.costUsd },
+        // Checks that keep failing and are held back (a day after a failure, a week after three): what failed, how often, the error, when it is tried again.
+        ...(Array.isArray(preview.failing) && preview.failing.length ? { failing: preview.failing.map((f) => ({ kind: f.kind === "organic" ? "google" : f.kind, keyword: f.keyword, device: f.device === "mobile" ? "phone" : "computer", failedTimes: f.failedTimes, lastFailed: iso(f.lastFailedAt), error: f.error, triedAgain: iso(f.retryAt) })) } : {}),
         competitorPulls: (() => {
           const ps = p.competitorPulls ?? DEFAULT_PULL_SCHEDULE;
           const comps = competitorsOf(p, tables.trackedKeyword || []);
