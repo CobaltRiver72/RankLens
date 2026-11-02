@@ -123,6 +123,8 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
   // --- a report made to fit the client: its preferences, this draft's edits, and its goals (src/lib/report/custom.ts, goals.ts) ---
   const WHO = new Set(["owner", "claude"]);
   const whoOf = (b) => (WHO.has(b?.by) ? b.by : "owner");
+  /** The parts the OWNER took out with the section toggle (the report's `hidden` also holds what a client preference or a draft edit leaves out). */
+  const ownerHiddenOf = (report) => (report?.hiddenByOwner ?? report?.hidden ?? []).filter((x) => HIDEABLE.has(x));
   const prefsFor = (clientId) => prefsOf(store.custom.prefs(clientId)?.prefs);
   const editsFor = (clientId, month) => editsOf(store.custom.edits(clientId, month)?.edits);
   /** The report with this client's preferences, this draft's edits and its goals laid on (stored in the report, so the page and an approved report keep what they were made with). */
@@ -139,8 +141,8 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
     if (!cur?.report) return cur;
     if (cur.status === "approved") throw new Locked();
     // Hiding "Your share of the market" also changes the headline and the honest part: that takes a rebuild.
-    const out = resolveCustom(prefsFor(clientId), editsFor(clientId, month))?.hidden ?? [];
-    if (out.includes("marketShare") && cur.report.marketShare && !cur.report.hidden?.includes("marketShare")) return build({ clientId, month });
+    const want = new Set([...ownerHiddenOf(cur.report), ...(resolveCustom(prefsFor(clientId), editsFor(clientId, month))?.hidden ?? []).filter((x) => HIDEABLE.has(x))]);
+    if (cur.report.marketShare && want.has("marketShare") !== !!cur.report.hidden?.includes("marketShare")) return build({ clientId, month });
     const report = decorate(cur.report, clientId, month);
     return store.rerender({ client: clientId, month, report, html: guardedHtml(report, cur.preparedBy, await brandOf(clientId)) });
   }
@@ -511,14 +513,16 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
       }
       const prepared = typeof preparedBy === "string" ? preparedBy.trim().slice(0, 120) || null : (cur?.preparedBy ?? null);
       // Parts the owner took out stay out across rebuilds (an explicit list, from the section toggle, replaces them).
-      const kept = Array.isArray(hide) ? hide.filter((x) => HIDEABLE.has(x)) : (cur?.report?.hidden ?? []).filter((x) => HIDEABLE.has(x));
+      const kept = Array.isArray(hide) ? hide.filter((x) => HIDEABLE.has(x)) : ownerHiddenOf(cur?.report);
       // ...and what the client's preferences or this draft's edits leave out.
       const hidden = [...new Set([...kept, ...(resolveCustom(prefsFor(clientId), editsFor(clientId, month))?.hidden ?? []).filter((x) => HIDEABLE.has(x))])];
       const share = await shareFor(clientId, month).catch(() => null);
       const built = await make(p, month, { preparedBy: prepared ?? undefined, share, hidden });
       // The owner's headline as it is NOW, not as it was before the build: one saved while this build ran would otherwise be written over.
       const edit = store.get(clientId, month, { body: true })?.headlineEdit ?? null;
-      const report = decorate(withEdit(built, edit), clientId, month);
+      const { hiddenByOwner: _o, ...plain } = withEdit(built, edit);
+      // `hidden` is what the page leaves out; `hiddenByOwner` is the part of it the owner's toggle chose (a client preference or an edit may add more, and can be lifted).
+      const report = decorate({ ...plain, ...(hidden.length && hidden.length !== kept.length ? { hiddenByOwner: kept } : {}) }, clientId, month);
       return store.saveDraft({ client: clientId, month, report, html: guardedHtml(report, prepared, await brandOf(clientId)), preparedBy: prepared, headlineEdit: edit, now: now() });
     })().finally(() => building.delete(key));
     building.set(key, run);
@@ -531,10 +535,10 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
     const cur = store.get(clientId, month, { body: true });
     if (!cur) throw bad(404, "not-found", "That report hasn't been built yet.");
     if (cur.status === "approved") throw new Locked();
-    const was = (cur.report?.hidden ?? []).filter((x) => HIDEABLE.has(x));
+    const was = ownerHiddenOf(cur.report);
     const next = hidden ? [...new Set([...was, section])] : was.filter((x) => x !== section);
-    // Putting it back must beat a client preference that hides it: this draft shows it.
-    if (!hidden) store.custom.saveEdits({ client: clientId, month, edits: applyPatch(editsFor(clientId, month), { show: [section] }), by: "owner", now: now() });
+    // The owner's choice for this draft also beats a client preference: taking it out hides it here, putting it back shows it here.
+    store.custom.saveEdits({ client: clientId, month, edits: applyPatch(editsFor(clientId, month), hidden ? { hide: [section] } : { show: [section] }), by: "owner", now: now() });
     return build({ clientId, month, hidden: next });
   }
 
@@ -576,11 +580,13 @@ export function createReportService({ store, vault, buildFor, evidence = null, s
     const custom = resolveCustom(prefs, edits);
     const report = row?.report ?? null;
     const built = report ? reportSections(report) : [];
-    const laid = report ? layOut(built, custom).sections : [];
-    const hiddenIds = new Set(custom?.hidden ?? []);
+    const gone = [...new Set([...(custom?.hidden ?? []), ...(report?.hidden ?? [])])];
+    const laid = report ? layOut(built, custom || gone.length ? { order: [], blocks: [], notes: {}, charts: { donut: true, bars: true }, ...custom, hidden: gone } : null).sections : [];
+    // Hidden: by the client's preferences or a draft edit (custom.hidden), or by the owner's toggle on this draft (report.hidden).
+    const hiddenIds = new Set([...(custom?.hidden ?? []), ...(report?.hidden ?? [])]);
     const sections = built.map((sec) => {
-      const at = laid.findIndex((x) => x.id === sec.id);
-      return { id: sec.id, heading: headingOf(sec.html), group: sec.group, position: at < 0 ? null : at + 1, shown: at >= 0, hiddenBy: hiddenIds.has(sec.id) ? (edits.hide.includes(sec.id) ? "draft" : "preferences") : null, pinned: PINNED.includes(sec.id), note: edits.notes[sec.id]?.on ? edits.notes[sec.id].text : null };
+      const at = hiddenIds.has(sec.id) ? -1 : laid.findIndex((x) => x.id === sec.id);
+      return { id: sec.id, heading: headingOf(sec.html), group: sec.group, position: at < 0 ? null : at + 1, shown: at >= 0, hiddenBy: hiddenIds.has(sec.id) ? (edits.hide.includes(sec.id) || (report?.hiddenByOwner ?? report?.hidden ?? []).includes(sec.id) ? "draft" : "preferences") : null, pinned: PINNED.includes(sec.id), note: edits.notes[sec.id]?.on ? edits.notes[sec.id].text : null };
     });
     const outline = laid.map((x, i) => ({ position: i + 1, id: x.id, heading: headingOf(x.html), kind: custom?.blocks.some((b) => b.id === x.id) ? "block" : "section" }));
     const headline = (report?.headline ?? []).join(" ");

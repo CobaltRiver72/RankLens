@@ -276,6 +276,8 @@ export interface ClientReport {
   marketShare?: MarketSharePart;
   /** Parts the owner took out of this report before approving it ("marketShare"). The part stays in the data; the page leaves it out. */
   hidden?: string[];
+  /** The part of `hidden` the owner's own toggle chose (the rest is left out by the client's preferences or this draft's edits). Absent: all of it. */
+  hiddenByOwner?: string[];
   /** Goals for the month (against where the client landed) and for the month after (src/lib/report/goals.ts). Set by the server from the stored goals. Absent: no goals section. */
   goals?: GoalsPart;
   /** This client's preferences and this draft's edits as they were when the page was made: the order, hidden sections, notes, custom blocks, pictures (src/lib/report/custom.ts). */
@@ -719,7 +721,7 @@ export function reportSections(r: ClientReport, brand: BrandSpec = SP_BRAND): Id
   const table = (head: string, rows: string) => `<div class="table-wrap"><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
 
   // --- where you rank now ---
-  if (r.marketShare && !r.hidden?.includes("marketShare")) add("rank", "marketShare", renderMarketShareHtml(r.marketShare, brand, r.custom?.charts));
+  if (r.marketShare) add("rank", "marketShare", renderMarketShareHtml(r.marketShare, brand, r.custom?.charts));
   if (r.rankings) add("rank", "rankings", renderRankingsHtml(r.rankings, r.monthLabel));
   if (r.local) for (const x of renderLocalSections(r.local)) if (x.group === "rank") add("rank", x.id, x.html);
   if (s) {
@@ -792,9 +794,11 @@ ${s.topQueries.some((q) => !q.branded) || bl?.clicks ? `<h3>Top searches</h3>${s
 /** One self-contained page: the Shop Positioner report, inline CSS, fonts and logos embedded, no scripts, no external files. */
 export function renderReportHtml(r: ClientReport, brand: BrandSpec = SP_BRAND): string {
   const s = r.search;
-  const laid = layOut(reportSections(r, brand), r.custom);
-  // The short version's numbers follow what the client asked to leave out ("no link numbers").
-  const off = (...ids: string[]) => ids.some((id) => r.custom?.hidden.includes(id));
+  // What the page leaves out: the owner's toggle (`hidden`) and the client's preferences and this draft's edits (`custom.hidden`).
+  const gone = [...new Set([...(r.custom?.hidden ?? []), ...(r.hidden ?? [])])];
+  const laid = layOut(reportSections(r, brand), r.custom || gone.length ? { order: [], blocks: [], notes: {}, charts: { donut: true, bars: true }, ...r.custom, hidden: gone } : null);
+  // The short version's numbers follow what was left out ("no link numbers").
+  const off = (...ids: string[]) => ids.some((id) => gone.includes(id));
   // --- the short version ---
   const stats: { value: string; label: string }[] = [];
   if (s && !off("search")) stats.push({ value: figure(s.totals.clicks), label: "clicks from Google" });

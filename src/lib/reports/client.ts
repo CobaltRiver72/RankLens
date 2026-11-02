@@ -49,6 +49,48 @@ export const reportShare = (client: string, month: string, action: "new" | "revo
 /** Take a part out of a draft ("marketShare") or put it back: the draft is rebuilt so its headline and honest part agree. */
 export const reportSection = (client: string, month: string, section: "marketShare", hidden: boolean) => call<{ report: StoredReport }>("POST", `/section?client=${q(client)}&month=${q(month)}`, { section, hidden });
 
+// --- making a report fit a client: the layout, the client's preferences, a draft's edits, the goals (server/reportService.mjs) ---
+import type { DraftEdits, DraftPatch, ReportPrefs } from "@/lib/report/custom";
+import type { GoalSet, GoalsPart } from "@/lib/report/goals";
+export interface LayoutSection {
+  id: string;
+  heading: string;
+  group: string;
+  position: number | null;
+  shown: boolean;
+  hiddenBy: "preferences" | "draft" | null;
+  pinned: boolean;
+  note: string | null;
+}
+export interface ReportLayout {
+  month: string;
+  status: ReportStatus;
+  locked: boolean;
+  preferences: ReportPrefs & { updatedAt: number | null; updatedBy: string | null; saved: boolean };
+  draftEdits: (DraftEdits & { updatedAt: number | null; updatedBy: string | null }) | null;
+  sections: LayoutSection[];
+  blocks: DraftEdits["blocks"];
+  outline: { position: number; id: string; heading: string; kind: "section" | "block" }[];
+  catalog: string[];
+  pinned: string[];
+  warnings: string[];
+  goals: {
+    forThisMonth: { month: string; goals: GoalSet; updatedAt: number; updatedBy: string | null } | null;
+    forNextMonth: { month: string; goals: GoalSet; updatedAt: number; updatedBy: string | null } | null;
+    shown: GoalsPart | null;
+    suggested: GoalSet | null;
+    canChange: boolean;
+  };
+  headline: string[];
+}
+export const reportLayout = (client: string, month: string) => call<ReportLayout>("GET", `/layout?client=${q(client)}&month=${q(month)}`);
+/** The client's preferences (they apply every month); its drafts are redrawn. */
+export const reportPrefsSave = (client: string, month: string, prefs: Partial<ReportPrefs>) => call<{ layout: ReportLayout }>("POST", `/prefs?client=${q(client)}&month=${q(month)}`, { prefs });
+/** One draft's order, hidden sections, notes and custom blocks. */
+export const reportEditsSave = (client: string, month: string, patch: DraftPatch) => call<{ layout: ReportLayout }>("POST", `/edits?client=${q(client)}&month=${q(month)}`, { patch });
+/** The goals for the month AFTER `month`. */
+export const reportGoalsSave = (client: string, month: string, goals: GoalSet) => call<{ layout: ReportLayout }>("POST", `/goals?client=${q(client)}&month=${q(month)}`, { goals });
+
 // --- share of market: the stored monthly snapshots (src/lib/market/share.ts) ---
 import type { ShareKind, ShareSnapshot, ShareView } from "@/lib/market/share";
 export interface MarketShareRead {

@@ -1,0 +1,197 @@
+// Making a monthly report fit a client through the MCP (mcp/tools/reportCustom.mjs): report_layout, set_report_preferences, edit_report_draft and set_report_goals,
+// against a real server on a throwaway state directory with a seeded Share of market (no key, no network, nothing spent). Claude can reorder and hide sections, add a
+// custom block and a note, set goals and preferences on a draft; every write takes a dry run first; a text that breaks the plain-words rules is refused with the reason;
+// EVERY write on an approved report is refused; nothing is approved or sent by a tool; the standing instructions say how.
+// Run: node test/mcp_report_custom_check.mjs        (mcp/node_modules installed)
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { openReportStore } from "../server/reportStore.mjs";
+import { snapshotOf } from "../src/lib/market/share.ts";
+import { SERVER_INSTRUCTIONS } from "../mcp/instructions.mjs";
+import { startThrowawayServer } from "./lib/throwawayServer.mjs";
+
+const ok = (m) => console.log(`  ✓ ${m}`);
+const PW = "custom check";
+const FIX = JSON.parse(fs.readFileSync(new URL("./fixtures/market-overview.json", import.meta.url), "utf8"));
+const lastMonth = (() => {
+  const d = new Date();
+  d.setUTCDate(1);
+  d.setUTCMonth(d.getUTCMonth() - 1);
+  return d.toISOString().slice(0, 7);
+})();
+const monthBefore = (m) => (m.slice(5) === "01" ? `${Number(m.slice(0, 4)) - 1}-12` : `${m.slice(0, 4)}-${String(Number(m.slice(5)) - 1).padStart(2, "0")}`);
+const monthAfter = (m) => (m.slice(5) === "12" ? `${Number(m.slice(0, 4)) + 1}-01` : `${m.slice(0, 4)}-${String(Number(m.slice(5)) + 1).padStart(2, "0")}`);
+const P = { id: "p-cus", name: "Custom Detailer", domain: "custom-detailer.invalid", client: "custom-detailer.invalid", createdAt: 1, updatedAt: 1 };
+
+const srv = await startThrowawayServer({
+  password: PW,
+  async beforeStart(stateDir) {
+    // The Share of market is stored as final for the report month and the month before: the report reads it, nothing is rebuilt.
+    const r = await openReportStore(path.join(stateDir, "reports", "reports.sqlite"));
+    assert.ok(r.ok, r.reason);
+    const now = snapshotOf({ ...FIX, client: { id: P.id, name: P.name } }, { month: lastMonth, kind: "final" });
+    const before = { ...JSON.parse(JSON.stringify(now)), month: monthBefore(lastMonth) };
+    r.store.marketShare.save({ client: P.id, month: lastMonth, kind: "final", snapshot: now, now: 1 });
+    r.store.marketShare.save({ client: P.id, month: monthBefore(lastMonth), kind: "final", snapshot: before, now: 1 });
+    r.store.close();
+  },
+});
+
+try {
+  const empty = { workItem: [], playbook: [], annotation: [], gamePlanItem: [], issue: [], linkPlanItem: [], linkBudget: [], serpCheck: [], linkAction: [], trackedKeyword: [], servicePage: [], sitePage: [], reportAgency: [] };
+  assert.equal((await srv.putVault({ project: [P], ...empty })).status, 200);
+  process.env.RANKLENS_URL = srv.base;
+  process.env.RANKLENS_PASSWORD = PW;
+  const { server } = await import("../mcp/server.mjs");
+  const { Client } = await import("../mcp/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js");
+  const { InMemoryTransport } = await import("../mcp/node_modules/@modelcontextprotocol/sdk/dist/esm/inMemory.js");
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await server.connect(a);
+  const client = new Client({ name: "report-custom-check", version: "1" });
+  await client.connect(b);
+  const call = async (name, args = {}, expectError = false) => {
+    const res = await client.callTool({ name, arguments: args });
+    const text = res.content?.[0]?.text ?? "";
+    assert.equal(!!res.isError, expectError, `${name}: ${text.slice(0, 900)}`);
+    return JSON.parse(text);
+  };
+  const base = { project: P.id, month: lastMonth };
+
+  // the tools exist, and the instructions name them
+  const names = (await client.listTools()).tools.map((t) => t.name);
+  for (const n of ["report_layout", "set_report_preferences", "edit_report_draft", "set_report_goals"]) {
+    assert.ok(names.includes(n), n);
+    assert.match(SERVER_INSTRUCTIONS, new RegExp(n), `the instructions name ${n}`);
+  }
+  assert.ok(!names.some((n) => /approve_report|send_report|share_report|delete_report/.test(n)), "no tool approves, shares, sends or deletes a report");
+  ok("the four tools are registered and named in the standing instructions; there is no tool to approve, share, send or delete a report");
+
+  // before a draft is built
+  const none = await call("report_layout", base);
+  assert.deepEqual([none.status, none.sections, none.locked], ["none", [], false]);
+  await call("edit_report_draft", { ...base, hide: ["next"] }, true);
+  await call("build_client_report", base);
+
+  // the layout of the draft
+  const lay = await call("report_layout", base);
+  assert.equal(lay.status, "draft");
+  const ids = lay.sections.map((s) => s.id);
+  assert.ok(ids.includes("marketShare") && ids.includes("honest"), ids.join(","));
+  assert.equal(lay.sections.find((s) => s.id === "honest").pinned, true);
+  assert.ok(lay.outline.length >= 2 && lay.outline.every((o) => o.heading));
+  assert.ok(lay.goals.suggested.overall.target > 0 && lay.goals.suggested.places, "a suggestion, from where the client stands");
+  assert.equal(lay.goals.shown, null, "a suggestion is not a goal");
+  assert.equal(lay.goals.canChange, true);
+  assert.equal(lay.html, undefined);
+  assert.match((await call("report_layout", { ...base, includeHtml: true })).html, /Your share of the market/);
+  assert.match(lay.how, /Approving stays the owner's click/);
+  ok("report_layout: the sections with ids, headings and the honest part pinned, a text outline, a suggestion for next month's goals that sets nothing, the page on request");
+
+  // goals: dry run, then write
+  const goals = { overall: { target: 25, note: "Reach one in four of the places that count." }, places: { ai: { target: 20 } } };
+  const gdry = await call("set_report_goals", { ...base, ...goals, dryRun: true });
+  assert.equal(gdry.dryRun, true);
+  assert.equal(gdry.wrote, false);
+  assert.equal(gdry.goalsFor, monthAfter(lastMonth));
+  assert.match(gdry.summary, /^Would set the goals/);
+  assert.equal((await call("report_layout", base)).goals.forNextMonth, null, "a dry run wrote nothing");
+  // a goal over 100 never reaches the server (the tool's own schema refuses it); no goals at all is the server's refusal
+  const over = await client.callTool({ name: "set_report_goals", arguments: { ...base, overall: { target: 150 } } });
+  assert.ok(over.isError && /Input validation error/.test(over.content[0].text));
+  assert.match((await call("set_report_goals", { ...base, places: {} }, true)).error, /at least one goal/);
+  const gw = await call("set_report_goals", { ...base, ...goals });
+  assert.equal(gw.wrote, true);
+  assert.equal(gw.shown.next.rows.length, 2);
+  const lay2 = await call("report_layout", base);
+  assert.equal(lay2.goals.forNextMonth.goals.overall.target, 25);
+  assert.equal(lay2.goals.forNextMonth.updatedBy, "claude");
+  const html = (await call("client_report", base)).html;
+  assert.match(html, /Our goal for next month/);
+  assert.match(html, /Reach one in four of the places that count\./);
+  assert.equal((await call("set_report_goals", { ...base, ...goals })).wrote, false, "the same goals again: nothing to change");
+  ok("goals: dry run first, a bad number or an unknown place refused, written for the month after, shown on the draft, the same goals twice change nothing");
+
+  // preferences (every month)
+  const PREFS = { order: ["goals"], hidden: ["marketShare"], requirements: ["Always lead with the goals", "No link numbers"], charts: { bars: false } };
+  const pdry = await call("set_report_preferences", { project: P.id, ...PREFS, dryRun: true });
+  assert.equal(pdry.wrote, false);
+  assert.match(pdry.summary, /^Would change/);
+  assert.equal((await call("report_layout", base)).preferences.saved, false);
+  await call("set_report_preferences", { project: P.id, hidden: ["honest"] }, true);
+  await call("set_report_preferences", { project: P.id }, true);
+  const pw = await call("set_report_preferences", { project: P.id, ...PREFS });
+  assert.equal(pw.wrote, true);
+  assert.deepEqual(pw.preferences.requirements, PREFS.requirements);
+  const lay3 = await call("report_layout", { ...base, includeHtml: true });
+  const share = lay3.sections.find((s) => s.id === "marketShare");
+  assert.deepEqual([share.shown, share.hiddenBy], [false, "preferences"]);
+  assert.ok(!/<h2>Your share of the market<\/h2>/.test(lay3.html), "hidden by the client's preference");
+  assert.ok(!lay3.headline.some((l) => /hold about/.test(l)), "...and out of the headline too (the draft was rebuilt)");
+  assert.ok(!/Always lead with the goals/.test(lay3.html), "requirements are notes: never printed");
+  assert.equal(lay3.outline[0].id, "goals", "the preferred order leads");
+  assert.equal((await call("set_report_preferences", { project: P.id, hidden: ["marketShare"] })).wrote, false, "the same again: nothing to change");
+  ok("preferences: dry run first, the honest part and an empty call refused, saved for the client, applied to the draft (order, a hidden section out of the page and the headline), requirements never printed");
+
+  // draft edits: a block, a note, show
+  const bad = await call("edit_report_draft", { ...base, blocks: [{ title: "More backlinks", text: "We built many backlinks.", after: "short" }] }, true);
+  assert.match(bad.error, /backlink/i);
+  const bad2 = await call("edit_report_draft", { ...base, notes: { goals: "Our CTR is up \u2014 a lot." } }, true);
+  assert.match(bad2.error, /CTR|long dash/);
+  await call("edit_report_draft", { ...base, hide: ["honest"] }, true);
+  await call("edit_report_draft", { ...base, hide: ["bogus"] }, true);
+  const edit = { blocks: [{ title: "How to read this report", text: "The big number is how much of the market you hold. We lead with the goals, as you asked.", after: "short" }], notes: { goals: "These goals are for the month after this report." }, show: ["marketShare"] };
+  const edry = await call("edit_report_draft", { ...base, ...edit, dryRun: true });
+  assert.deepEqual([edry.dryRun, edry.wrote], [true, false]);
+  assert.equal((await call("report_layout", base)).blocks.length, 0);
+  const ew = await call("edit_report_draft", { ...base, ...edit });
+  assert.equal(ew.wrote, true);
+  assert.ok(ew.outline.some((o) => o.kind === "block" && o.heading === "How to read this report"));
+  const page = (await call("client_report", base)).html;
+  assert.match(page, /How to read this report/);
+  assert.match(page, /These goals are for the month after this report\./);
+  assert.match(page, /<h2>Your share of the market<\/h2>/, "show on this draft beats the client's preference");
+  assert.ok(page.includes("share-donut") && !page.includes("share-bars"), "the client's preferred pictures: the donut, not the bars");
+  assert.ok(page.indexOf("How to read this report") < page.indexOf("Our goal for next month") && page.indexOf("Our goal for next month") < page.indexOf("Your share of the market"), "the block, then the goals the client asked to lead with, then the rest");
+  // switched off, never deleted
+  const off = await call("edit_report_draft", { ...base, blocks: [{ id: "cb1", on: false }], notes: { goals: null } });
+  assert.equal(off.wrote, true);
+  assert.ok(!/How to read this report/.test((await call("client_report", base)).html));
+  const lay4 = await call("report_layout", base);
+  assert.deepEqual([lay4.blocks[0].on, lay4.blocks[0].title], [false, "How to read this report"], "the block is kept, switched off");
+  assert.equal((await call("edit_report_draft", { ...base, blocks: [{ id: "cb1", on: false }] })).wrote, false);
+  const cr = await call("client_report", base);
+  assert.ok(cr.report.goals && cr.report.custom, "client_report carries the goals and the customisation (fields added)");
+  ok("draft edits: a block and a note on the page, a hidden section shown again for this draft, plain-words refusals with the reason, dry run first, a block switched off and kept, the honest part and an unknown id refused");
+
+  // approving is the owner's: after it, EVERY write is refused, a dry run too
+  const ap = await srv.app("POST", `/api/reports/approve?client=${P.id}&month=${lastMonth}`, { confirm: true });
+  assert.equal(ap.status, 200);
+  const locked = /approved and locked/;
+  for (const [name, args] of [
+    ["edit_report_draft", { ...base, hide: ["next"] }],
+    ["edit_report_draft", { ...base, hide: ["next"], dryRun: true }],
+    ["edit_report_draft", { ...base, blocks: [{ title: "Late block", text: "Added after approval.", after: "short" }] }],
+    ["edit_report_draft", { ...base, notes: { goals: "A late note." } }],
+    ["set_report_goals", { ...base, overall: { target: 40 } }],
+    ["set_report_goals", { ...base, overall: { target: 40 }, dryRun: true }],
+    ["set_report_headline", { ...base, lines: ["A late headline."] }],
+  ]) {
+    const r = await call(name, args, true);
+    assert.match(r.error, locked, `${name}: ${r.error}`);
+  }
+  const after = await call("report_layout", base);
+  assert.equal(after.locked, true);
+  assert.equal(after.goals.forNextMonth.goals.overall.target, 25, "the goals are as they were");
+  assert.ok(!/Late block|A late note/.test((await call("client_report", base)).html));
+  // preferences are the client's, for next month: they are allowed, and do not touch the approved page
+  const pageBefore = (await call("client_report", base)).html;
+  const late = await call("set_report_preferences", { project: P.id, hidden: ["marketShare", "authority"] });
+  assert.equal(late.wrote, true);
+  assert.match(late.summary, /Approved reports are untouched/);
+  assert.equal((await call("client_report", base)).html, pageBefore, "the approved page is exactly as it was");
+  ok("approved: edit_report_draft, set_report_goals and set_report_headline are refused, also as dry runs; the page and the goals stay as they were; a client preference change never touches it; no tool can approve");
+} finally {
+  await srv.stop();
+}
+console.log("mcp_report_custom_check: all passed");

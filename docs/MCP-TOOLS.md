@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 313 tools: 294 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 317 tools: 298 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -1454,6 +1454,46 @@ SPENDS only what the client's AI tracking switch and schedule already allow (it 
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 | `confirm` | boolean |  | true: run the pass, after the user has seen the preview and said yes. |
 | `confirmToken` | string |  | The confirmToken from this tool's preview (a quote the server signed for exactly this action and price, good for 15 minutes). Required with confirm: true on a paid action: run the preview first, say the price to the owner, then pass it back after their yes. |
+
+### `set_report_preferences`
+
+Write (dryRun: true first, show the owner). Preferences for ONE client that apply to every monthly report built for it: `order` (section ids that go first, in this order; the rest follow in the usual order), `hidden` (section ids left out of every report: never the honest part), `requirements` (the client's requirements as short notes for whoever builds the report, for example "always lead with AI" or "no link numbers"; never printed), `charts` ({ donut, bars }: which pictures "Your share of the market" draws). A field you leave out keeps what it was; a field you give REPLACES it (give the whole list). Nothing is deleted: the version replaced is kept. Drafts of this client are redrawn with the new preferences; an approved report is never touched. Use report_layout first for the section ids. Hiding a section leaves the headline untouched: edit it with set_report_headline if it still mentions the part. Nothing is sent; approving stays the owner's.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `order` | string[] |  | Section ids to lead with, in order. |
+| `hidden` | string[] |  | Section ids to leave out every month. |
+| `requirements` | string[] |  | The client's requirements, one short note each. |
+| `charts` | { donut?: boolean, bars?: boolean } |  |  |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `edit_report_draft`
+
+Write (dryRun: true first, show the owner). Changes ONE client's DRAFT monthly report (default month: last month): `order` (this draft's own section order, or null to go back to the client's), `hide` / `show` (section ids; hiding is not deleting, and the honest part can't be hidden), `blocks` (custom text blocks: a title and a short paragraph placed after a section id or after "short", the short version; give an `id` to edit one or switch it off with on: false; nothing is ever deleted), `notes` ({ sectionId: "one short note" } printed under that section; null switches it off). Every title and text is checked against the report's plain-words rules (no agency name, no "disavow", no long dash, none of the jargon a shop owner would not know) and refused with the reason if it fails: write it the way you would say it to the shop owner. REFUSED on a report that is approved or not built. It never approves and sends nothing. Use report_layout first for the section ids and to see the result.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `month` | string |  | The report month (default: last month). |
+| `order` | string[] \| null |  | This draft's section order (the listed ones first), or null for the client's usual order. |
+| `hide` | string[] |  |  |
+| `show` | string[] |  | Show again a section the client's preferences or an earlier edit hid. |
+| `blocks` | { id?: string, title?: string, text?: string, after?: string, on?: boolean }[] |  |  |
+| `notes` | object |  | { sectionId: note }; null switches a note off. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `set_report_goals`
+
+Write (dryRun: true first, show the owner). The goals for the month AFTER the report month (default report month: last month), kept with the client's report data: an overall share of the market goal and, if wanted, a goal per place (organic = Google results, mapPack = Google map, grid = Map grid, ai = AI answers, aiOverview = Google's AI box), each a whole number 0 to 100 with an optional one-line note in plain words. The report of that month shows them as "our goal for next month"; the next month's report shows them against where the client landed (hit when reached, close within 5 points, missed). What you give REPLACES that month's goals (the replaced version is kept). Goals are only ever set when a person or you do it here: report_layout's `suggested` is a proposal, never saved. REFUSED once the report of that month (or the goals' own month) is approved. Nothing is sent.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `month` | string |  | The REPORT month (default: last month). The goals are for the month after it. |
+| `overall` | { target: number, note?: string } |  |  |
+| `places` | { organic?: string, mapPack?: string, grid?: string, ai?: string, aiOverview?: string } |  |  |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `update_annotation`
 
@@ -3514,6 +3554,16 @@ Read-only. The app's Keywords / Pages opportunity views for one client: each row
 | `end` | string |  |  |
 | `compare` | boolean |  | Include the change against the period of the same length just before (default true; decaying needs it). |
 | `limit` | integer |  | Default 50. |
+
+### `report_layout`
+
+Read-only. For a client's monthly report (default: last month): every SECTION with its id, heading, group, position, whether it is shown and why not (hidden by the client's preferences or by an edit on this draft), whether it is pinned (the honest part can be moved, never hidden) and any note under it; the custom BLOCKS (title, text, which section each follows, on or off); the client's PREFERENCES that apply every month (order, hidden, requirements, pictures); a text OUTLINE of the page in order; the GOALS (set for this month, set for next month, what the page shows, a SUGGESTION for next month's goals built from where the client stands now: a proposal only, nothing is set), whether the goals can still change, and warnings (a hidden part the headline still mentions). includeHtml adds the rendered page. Use it before set_report_preferences, edit_report_draft or set_report_goals so you name real ids. Without a built report it still gives the client's preferences and the ids a draft can use.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `month` | string |  | The report month (default: last month). |
+| `includeHtml` | boolean |  | Include the rendered page (default false). |
 
 ### `list_serp_checks`
 

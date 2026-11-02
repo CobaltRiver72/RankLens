@@ -34,6 +34,7 @@ import { SinceReports } from "@/views/reports/Since";
 import { PortfolioReport } from "@/views/reports/PortfolioReport";
 import { ReportSettings } from "@/views/reports/Settings";
 import { BrandDiffNote, BrandSelect } from "@/views/reports/BrandPicker";
+import { Customise } from "@/views/reports/Customise";
 import { ClientList, ErrorNote, FullScreenReport, PrivateLink, ReportFrame, ReportViewButtons, Reading, fail, printReport, usePreparedBy, type Failure, type StatusSpec } from "@/views/reports/parts";
 
 function lastMonths(n: number): string[] {
@@ -311,6 +312,7 @@ function ReportPanel({ row, month, preparedBy, brandVersion, onChanged, onDirty 
           />
         </Card>
       )}
+      {!approved && rep.report && <Customise rep={rep} onReport={(r) => (setRep(r), void onChanged())} />}
       {!approved && rep.report && <Editor rep={rep} locked={!!busy} onUnsaved={setUnsaved} onSaved={(r) => (setRep(r), void onChanged())} onRebuild={build} />}
       <BrandDiffNote clientId={row.client} shown={rep.brand} />
       <ReportFrame ref={frame} title={`${row.name} — ${monthLabel(month)}`} html={html} />
