@@ -14,6 +14,7 @@ import path from "node:path";
 import { AREA_LIMIT, DEFAULT_PHRASES, EVERY_DAYS, areaCostFor, areaCostMax, areaCostPerMonth, isNewShop, kmFrom, newShopSummary, normalizeArea, resolveCategories } from "../src/lib/area/area.ts";
 import { confirmedHome } from "../src/lib/serp/point.ts";
 import { runScope } from "./dfsClient.mjs";
+import { clientCid } from "../src/lib/client/listingId.ts";
 
 const DAY = 86_400_000;
 /** The category list is cached this long (it is free, and rarely changes). */
@@ -162,7 +163,7 @@ export function areaView(store, project, at = Date.now()) {
     }
   }
   const watched = new Set((project.competitorDomains ?? []).map((d) => String(d).toLowerCase()));
-  const own = project.homePoint?.cid ?? null;
+  const own = clientCid(project);
   const rows = store
     .areaShops(project.id)
     .filter((s) => s.cid !== own)

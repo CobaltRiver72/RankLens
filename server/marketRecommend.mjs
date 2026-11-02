@@ -11,6 +11,7 @@ import { latestCycle } from "../src/lib/ai/metrics.ts";
 import { CONSISTENCY_CHECKS, recommendCompetitors } from "../src/lib/market/recommend.ts";
 import { rosterKey } from "../src/lib/rank/types.ts";
 import { volumeFor } from "../src/lib/volumes/volumes.ts";
+import { clientCid } from "../src/lib/client/listingId.ts";
 
 const DAY = 86_400_000;
 const TTL = 60_000;
@@ -96,7 +97,7 @@ export function createRecommend({ store, overview, readTables, now = Date.now })
     }
 
     return {
-      client: { domain: base.project.domain, names: base.project.names, cid: base.project.homePoint?.cid ?? null },
+      client: { domain: base.project.domain, names: base.project.names, cid: clientCid(base.project) },
       services,
       keywords,
       organic: checks("organic", base.organic ?? []),

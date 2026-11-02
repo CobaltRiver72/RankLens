@@ -28,6 +28,7 @@ import { projectDomain } from "../src/lib/projectDomain.ts";
 import { rosterKey } from "../src/lib/rank/types.ts";
 import { GRID_CADENCE_DAYS, gridScanDue, gridSchedule, keywordGridOf } from "../src/lib/grid/schedule.ts";
 import { runScope } from "./dfsClient.mjs";
+import { clientCid } from "../src/lib/client/listingId.ts";
 
 const DAY = 86_400_000;
 const BATCH = 100;
@@ -54,7 +55,7 @@ export const bizKey = (it) => (it.cid ? String(it.cid) : it.placeId ? String(it.
 const identityOf = (project) => ({
   domain: projectDomain(project) ?? null,
   names: [project.business?.gmbName, project.business?.legalName, project.name].filter(Boolean),
-  cid: project.homePoint?.cid ?? null,
+  cid: clientCid(project),
 });
 
 /** A scan's numbers as the API shows them: the client's four, and the leaders (businesses by share of the top 3). */

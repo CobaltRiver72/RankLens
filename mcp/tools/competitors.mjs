@@ -27,6 +27,7 @@ import { DEFAULT_PULL_SCHEDULE, competitorsOf, monthlyPullCost, normalizePullSch
 import { CLAUDE, clock, readTables, writeTables } from "../vaultWrite.mjs";
 import { authedFetch } from "../vaultSource.mjs";
 import { DRY_RUN, EVIDENCE, PROJECT, guarded, json, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
+import { clientCid } from "../../src/lib/client/listingId.ts";
 
 const CADENCE = z.enum(["off", "daily", "weekly", "biweekly", "monthly", "custom"]);
 const CADENCE_OR_SAME = z.enum(["off", "daily", "weekly", "biweekly", "monthly", "custom", "inherit"]);
@@ -55,7 +56,7 @@ async function freshProject(project) {
 const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
 
 /** Who the client is in a map check (its listing by cid, website or exact name): the same identity the Business profiles tab uses. */
-export const mapIdentity = (p) => ({ domain: projectDomain(p) ?? null, names: [p.business?.gmbName, p.business?.legalName, p.name].filter(Boolean), cid: p.homePoint?.cid ?? null });
+export const mapIdentity = (p) => ({ domain: projectDomain(p) ?? null, names: [p.business?.gmbName, p.business?.legalName, p.name].filter(Boolean), cid: clientCid(p) });
 
 export function registerCompetitorTools(server) {
   server.registerTool(

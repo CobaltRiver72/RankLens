@@ -29,6 +29,7 @@ import type { RankSchedule } from "../rank/schedule.ts";
 import type { MapsSchedule } from "../rank/mapsSchedule.ts";
 import type { MapGridSetting } from "../grid/schedule.ts";
 import type { Cell, Market, MarketFleet, MarketOverview, Place, TimelineChange, TimelinePoint } from "./types.ts";
+import { clientCid } from "../client/listingId.ts";
 
 export interface TrackedIn extends MarketKeyword {
   competitors?: readonly KeywordCompetitor[];
@@ -131,7 +132,7 @@ export function buildOverview(i: OverviewInputs): MarketOverview {
   const organic = newestPerKeyword(i.organic);
   const maps = newestPerKeyword(i.maps);
   const own = p.domain;
-  const ownCid = p.homePoint?.cid ?? null;
+  const ownCid = clientCid(p);
 
   // --- AI: the newest settled cycle, per market through the prompts' keywords ---
   const cyc = latestCycle(i.aiRuns);

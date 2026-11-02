@@ -12,8 +12,9 @@ import type { GbpMapItem } from "@/lib/gbp/types";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { Note } from "@/components/ui/note";
+import { clientCid } from "@/lib/client/listingId";
 
-const identityOf = (p: Project) => ({ domain: projectDomain(p) ?? null, names: [p.business?.gmbName, p.business?.legalName, p.name].filter(Boolean) as string[], cid: p.homePoint?.cid ?? null });
+const identityOf = (p: Project) => ({ domain: projectDomain(p) ?? null, names: [p.business?.gmbName, p.business?.legalName, p.name].filter(Boolean) as string[], cid: clientCid(p) });
 
 export function MapCompetitorsSection({ project, keyword, open }: { project: Project; keyword: TrackedKeyword; open: boolean }) {
   const [check, setCheck] = React.useState<MarketCheck | null | undefined>(undefined);

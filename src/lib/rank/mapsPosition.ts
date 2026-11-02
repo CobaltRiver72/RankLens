@@ -12,6 +12,7 @@
 
 import { mapsPositionOf } from "../market/competitorsView.ts";
 import type { RankedItem } from "./competitors.ts";
+import { clientCid } from "../client/listingId.ts";
 
 export interface MapsIdentity {
   domain: string;
@@ -21,11 +22,11 @@ export interface MapsIdentity {
 
 /** Who the client is on Google Maps: its domain, its business names and its confirmed listing id. */
 export function mapsIdentity(
-  project: { name?: string; business?: { gmbName?: string; legalName?: string } | null; homePoint?: { cid?: string | null; confirmedAt?: number | null } | null },
+  project: { name?: string; business?: { gmbName?: string; legalName?: string; hasMap?: string | null } | null; homePoint?: { cid?: string | null; confirmedAt?: number | null } | null },
   domain: string | null | undefined,
 ): MapsIdentity {
   const names = [project.business?.gmbName, project.business?.legalName, project.name].filter((n): n is string => !!n && !!n.trim());
-  const cid = project.homePoint?.confirmedAt && project.homePoint.cid ? String(project.homePoint.cid) : null;
+  const cid = project.homePoint?.confirmedAt ? clientCid(project) : null;
   return { domain: domain ?? "", names: [...new Set(names)], cid };
 }
 

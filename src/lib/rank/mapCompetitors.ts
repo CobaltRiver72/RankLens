@@ -7,7 +7,7 @@
 // Pure: the app, the server and the MCP load it.
 // ---------------------------------------------------------------------------
 
-import { isOwnListing, type GbpIdentity } from "../gbp/compare.ts";
+import { isOwnFamily, isOwnListing, type GbpIdentity } from "../gbp/compare.ts";
 import type { GbpMapItem } from "../gbp/types.ts";
 
 /** A map-pack business chosen for a keyword. */
@@ -48,7 +48,7 @@ export function suggestMapCompetitors(items: readonly GbpMapItem[], identity: Gb
   let skippedNoCid = 0;
   for (const it of [...items].filter((x) => x.type === "maps" && x.rankGroup != null).sort((a, b) => (a.rankGroup ?? 0) - (b.rankGroup ?? 0))) {
     if ((it.rankGroup as number) > top) break;
-    if (isOwnListing(it, identity)) continue;
+    if (isOwnFamily(it, identity)) continue;
     if (!it.cid) {
       skippedNoCid++;
       continue;

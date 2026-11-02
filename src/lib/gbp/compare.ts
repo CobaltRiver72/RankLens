@@ -19,8 +19,11 @@ export interface GbpIdentity {
   domain?: string | null;
   /** The client's business names (the Google Business name, the project name). */
   names?: readonly string[];
-  /** The client's Google listing id, when known (the confirmed shop pin carries it). */
+  /** The client's Google listing id, when known (the confirmed shop pin carries it, else the saved listing link: lib/client/listingId.ts). */
   cid?: string | null;
+  /** The confirmed shop pin: with no listing id, of several listings on the client's website the nearest is the client's. */
+  lat?: number | null;
+  lng?: number | null;
 }
 
 export interface GbpBusiness {
@@ -31,6 +34,8 @@ export interface GbpBusiness {
   domain: string | null;
   address?: string;
   isYou: boolean;
+  /** Another listing of the client's own business (a second branch on the same website): never "you", never a competitor. */
+  ownOther?: boolean;
   primaryCategory?: string;
   categories: string[];
   rating?: number;
@@ -126,6 +131,17 @@ const isYou = (b: { cid?: string | null; domain?: string | null; name: string },
   return false;
 };
 
+/**
+ * Is this listing the client's own business at all, any branch: its own listing, or another one on the client's website. What to leave out of
+ * competitors (Eclipse's Elkhart branch was offered as a rival of its Sturgis shop). Which branch IS the client is isOwnListing / collectBusinesses.
+ */
+export function isOwnFamily(it: { cid?: string | null; domain?: string | null; url?: string | null; title?: string | null }, id: GbpIdentity): boolean {
+  if (isOwnListing(it, id)) return true;
+  const own = host(id.domain);
+  const d = host(it.domain ?? it.url);
+  return !!own && !!d && (d === own || d.endsWith(`.${own}`));
+}
+
 /** Is this Maps result the client's own listing: by cid, website, or exact name (a longer name that merely contains the client's is not). */
 export function isOwnListing(it: { cid?: string | null; domain?: string | null; url?: string | null; title?: string | null }, id: GbpIdentity): boolean {
   const domain = host(it.domain ?? it.url);
@@ -183,7 +199,19 @@ export function collectBusinesses(checks: readonly MapsCheckLike[], id: GbpIdent
       }
     }
   }
-  return [...by.values()];
+  // One "you" only. Several listings matched (the client's website on two branches, no listing id known): the one nearest the confirmed pin is
+  // the client; the others are its own other branches, kept out of "you" AND out of the competitors.
+  const all = [...by.values()];
+  const yous = all.filter((b) => b.isYou);
+  if (yous.length > 1) {
+    const pin = id.lat != null && id.lng != null ? { lat: id.lat, lng: id.lng } : null;
+    const dist = (b: GbpBusiness) => (pin && b.lat != null && b.lng != null ? (b.lat - pin.lat) ** 2 + (b.lng - pin.lng) ** 2 : Number.POSITIVE_INFINITY);
+    const keep = pin ? [...yous].sort((a, b) => dist(a) - dist(b))[0] : yous[0];
+    for (const b of yous) if (b !== keep) Object.assign(b, { isYou: false, ownOther: true });
+  }
+  // The listing id is known: another listing on the client's website is a branch of the client, not a rival.
+  for (const b of all) if (!b.isYou && !b.ownOther && isOwnFamily({ cid: b.cid, domain: b.domain, title: b.name }, id)) b.ownOther = true;
+  return all;
 }
 
 /** The client's own cid, found in the map checks (what the shop pin and the paid snapshots are keyed on). */
@@ -213,7 +241,7 @@ export function selectBusinesses(
   { extra = 5, max = 10, chosen = [], chosenOnly = false }: { extra?: number; max?: number; chosen?: readonly ChosenBusiness[]; chosenOnly?: boolean } = {},
 ): GbpBusiness[] {
   const you = all.find((b) => b.isYou) ?? null;
-  const rest = all.filter((b) => !b.isYou);
+  const rest = all.filter((b) => !b.isYou && !b.ownOther);
   const order = (a: GbpBusiness, b: GbpBusiness) => b.mapKeywords - a.mapKeywords || (a.bestMaps ?? 99) - (b.bestMaps ?? 99) || a.name.localeCompare(b.name);
   const picked: GbpBusiness[] = [];
   const has = (b: GbpBusiness) => picked.some((p) => p.key === b.key || (!!p.cid && p.cid === b.cid));

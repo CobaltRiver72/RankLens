@@ -20,6 +20,7 @@ import { BUSINESS_DATA, postsCost, reviewsCost, usd } from "../src/lib/dataforse
 import { DAY_MS, MAX_BUSINESSES, POSTS_PER_RUN, readCap, REVIEWS_BACKFILL, REVIEWS_PER_RUN, diffProfiles, isDue, normalizeTracking, postChange, postSummary, reviewStats, trackingCost } from "../src/lib/gbp/tracking.ts";
 import { projectDomain } from "../src/lib/projectDomain.ts";
 import { runScope } from "./dfsClient.mjs";
+import { clientCid } from "../src/lib/client/listingId.ts";
 
 const EVENT_KEYWORD = "business profile";
 /** A read that failed waits this long before it is tried again. */
@@ -37,7 +38,8 @@ const hash = (s) => {
 export const identityOf = (project) => ({
   domain: projectDomain(project) ?? null,
   names: [project.business?.gmbName, project.business?.legalName, project.name].filter(Boolean),
-  cid: project.homePoint?.cid ?? null,
+  cid: clientCid(project),
+  ...(project.homePoint?.confirmedAt && Number.isFinite(project.homePoint?.lat) ? { lat: project.homePoint.lat, lng: project.homePoint.lng } : {}),
 });
 
 function viewOf(store, project) {

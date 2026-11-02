@@ -19,6 +19,7 @@ import { mapsPositionOf } from "../src/lib/market/competitorsView.ts";
 import { fleetRow, statusMap, buildOverview } from "../src/lib/market/overview.ts";
 import { marketIdOf } from "../src/lib/market/markets.ts";
 import { positionOf } from "../src/lib/rank/competitors.ts";
+import { clientCid } from "../src/lib/client/listingId.ts";
 
 const DAY = 86_400_000;
 const TTL = 60_000;
@@ -222,7 +223,7 @@ export function createMarketOverview({ store, ai = () => null, readTables, learn
       }
       for (const c of store.history(clientId, q, { from, to: asOf, items: 20, limit: HISTORY_DAYS + 10, kind: "maps" })) {
         if (c.error || c.suspect) continue;
-        inputs.history.maps.push({ keyword: c.keyword, at: c.checkedAt, position: mapsPositionOf(c.items ?? [], domain ?? "", inputs.project.names, "maps", p.homePoint?.cid ?? null) });
+        inputs.history.maps.push({ keyword: c.keyword, at: c.checkedAt, position: mapsPositionOf(c.items ?? [], domain ?? "", inputs.project.names, "maps", clientCid(p)) });
       }
     }
     for (const s of store.scansOf(clientId, { limit: 300 })) {

@@ -12,7 +12,7 @@
 
 import { BUSINESS_DATA, postsCost, reviewsCost, usd } from "../dataforseo/prices.ts";
 import type { MapsCheckLike } from "./types.ts";
-import { isOwnListing, type GbpIdentity } from "./compare.ts";
+import { isOwnFamily, type GbpIdentity } from "./compare.ts";
 
 export const DAY_MS = 86_400_000;
 
@@ -77,7 +77,7 @@ export function pickRivals(checks: readonly MapsCheckLike[], identity: GbpIdenti
   for (const c of newest.values()) {
     const seen = new Set<string>();
     for (const it of [...c.items].sort((a, b) => (a.rankGroup ?? 99) - (b.rankGroup ?? 99))) {
-      if (it.type !== "maps" || it.rankGroup == null || it.rankGroup > 10 || !it.cid || isOwnListing(it, identity) || seen.has(it.cid)) continue;
+      if (it.type !== "maps" || it.rankGroup == null || it.rankGroup > 10 || !it.cid || isOwnFamily(it, identity) || seen.has(it.cid)) continue;
       seen.add(it.cid);
       const e = by.get(it.cid) ?? { cid: it.cid, name: it.title ?? it.domain ?? it.cid, domain: it.domain ? String(it.domain).replace(/^www\./, "") : null, top3: 0, top10: 0, ranks: [] };
       e.top10++;

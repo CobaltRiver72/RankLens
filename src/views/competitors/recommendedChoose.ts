@@ -9,6 +9,7 @@ import { projectDomain } from "@/lib/projectDomain";
 import { withCompetitors } from "@/lib/rank/competitors";
 import { MAX_MAP_COMPETITORS, withMapCompetitors } from "@/lib/rank/mapCompetitors";
 import { rosterKey } from "@/lib/rank/types";
+import { clientCid } from "@/lib/client/listingId";
 
 export interface ChoiceTarget {
   name: string;
@@ -27,7 +28,7 @@ export interface ChoiceResult {
   problems: string[];
 }
 
-const identityOf = (p: Project) => ({ domain: projectDomain(p) ?? null, names: [p.business?.gmbName, p.business?.legalName, p.name].filter(Boolean) as string[], cid: p.homePoint?.cid ?? null });
+const identityOf = (p: Project) => ({ domain: projectDomain(p) ?? null, names: [p.business?.gmbName, p.business?.legalName, p.name].filter(Boolean) as string[], cid: clientCid(p) });
 
 export async function chooseTargets(project: Project, targets: readonly ChoiceTarget[]): Promise<ChoiceResult> {
   const own = projectDomain(project);
