@@ -55,24 +55,66 @@ export interface AdsLocation {
 }
 
 const key = (s: string) => String(s ?? "").toLowerCase().replace(/\s*,\s*/g, ",").replace(/\s+/g, " ").trim();
+/**
+ * The same place however it is written: "St. Joseph" and "Saint Joseph", "Ft Myers" and "Fort Myers", "Mt. Pleasant" and "Mount Pleasant",
+ * "McKinney" and "Mckinney", "Winston-Salem" and "Winston Salem". Google Ads writes the long form; people (and Claude) often save the short one,
+ * and an exact match left Next Level's St. Joseph keywords with no number and no error (2026-10-30).
+ */
+export const looseKey = (s: string) =>
+  key(s)
+    .split(",")
+    .map((part) =>
+      part
+        .replace(/\bst\.?(?=\s)/g, "saint")
+        .replace(/\bste\.?(?=\s)/g, "sainte")
+        .replace(/\bft\.?(?=\s)/g, "fort")
+        .replace(/\bmt\.?(?=\s)/g, "mount")
+        .replace(/[.'’]/g, "")
+        .replace(/-/g, " ")
+        .replace(/\s+/g, " ")
+        .trim(),
+    )
+    .join(",");
 
 /** Index Google Ads' location list ([{ location_code, location_name, location_code_parent, location_type }]). */
-export function indexLocations(rows: readonly { location_code?: number; location_name?: string; location_code_parent?: number | null; location_type?: string }[]): { byName: Map<string, AdsLocation>; byCode: Map<number, AdsLocation> } {
+export function indexLocations(rows: readonly { location_code?: number; location_name?: string; location_code_parent?: number | null; location_type?: string }[]): { byName: Map<string, AdsLocation>; byCode: Map<number, AdsLocation>; byLoose: Map<string, AdsLocation> } {
   const byName = new Map<string, AdsLocation>();
   const byCode = new Map<number, AdsLocation>();
+  const byLoose = new Map<string, AdsLocation>();
   for (const r of rows) {
     if (typeof r.location_code !== "number" || typeof r.location_name !== "string") continue;
     const l: AdsLocation = { code: r.location_code, name: r.location_name, parent: typeof r.location_code_parent === "number" ? r.location_code_parent : null, type: String(r.location_type ?? "") };
     if (!byName.has(key(l.name))) byName.set(key(l.name), l);
+    // A city wins a loose name over anything else of the same spelling (a township, a neighbourhood).
+    const lk = looseKey(l.name);
+    const had = byLoose.get(lk);
+    if (!had || (/city/i.test(l.type) && !/city/i.test(had.type))) byLoose.set(lk, l);
     byCode.set(l.code, l);
   }
-  return { byName, byCode };
+  return { byName, byCode, byLoose };
+}
+
+/** The place in Google Ads' list: by its exact name, else by its loose name (St./Saint, Ft./Fort, punctuation, case). */
+export function findLocation(idx: ReturnType<typeof indexLocations>, name: string): AdsLocation | undefined {
+  return idx.byName.get(key(name)) ?? idx.byLoose?.get(looseKey(name));
+}
+
+/** The state a place is in ("Saint Joseph,Missouri,United States" → Missouri's entry), when the city itself is not in Google Ads' list. */
+export function stateOf(idx: ReturnType<typeof indexLocations>, name: string): AdsLocation | undefined {
+  const parts = String(name ?? "").split(",").map((p) => p.trim());
+  if (parts.length < 3) return undefined;
+  return findLocation(idx, parts.slice(-2).join(","));
 }
 
 /** The fallback chain for a place: itself, then each parent up to the state (a "State" type, or the last before the country). */
 export function chainFor(idx: ReturnType<typeof indexLocations>, name: string): { level: Level; loc: AdsLocation }[] {
-  const first = idx.byName.get(key(name));
-  if (!first) return [];
+  const found = findLocation(idx, name);
+  // Not in Google Ads' list at all: the state, labelled so, rather than nothing (a skipped city used to stay blank with no error).
+  if (!found) {
+    const st = stateOf(idx, name);
+    return st ? [{ level: "state", loc: st }] : [];
+  }
+  const first = found;
   const out: { level: Level; loc: AdsLocation }[] = [];
   let cur: AdsLocation | undefined = first;
   const seen = new Set<number>();
@@ -96,6 +138,19 @@ export interface TrackedLike {
 /** Google Ads' limits on a keyword: at most 80 characters and 10 words. A longer one fails (or fails the whole task), so it is left out and listed. */
 export const MAX_KEYWORD_CHARS = 80;
 export const MAX_KEYWORD_WORDS = 10;
+/**
+ * A keyword as Google Ads will take it: the symbols it refuses (one of them fails the WHOLE task, every keyword of the city: "window tinting
+ * odessa, fl" left Pure Precision's 19 city keywords with no number, 2026-10-30) become spaces. The stored keyword keeps its wording, and so its
+ * ranking history: only what is sent changes, and the answer is matched back to it (adsKey).
+ */
+export const adsKeyword = (k: string) =>
+  String(k ?? "")
+    .replace(/[,!@%^()={};~`<>?\\|*"]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+/** How an answer is matched back to the keyword it was asked for: the cleaned form, lower case. */
+export const adsKey = (k: string) => adsKeyword(k).toLowerCase();
+
 export function askable(keywords: readonly string[]): { ok: string[]; tooLong: string[] } {
   const ok: string[] = [];
   const tooLong: string[] = [];

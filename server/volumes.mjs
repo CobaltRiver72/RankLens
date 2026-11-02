@@ -13,7 +13,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { rosterKey } from "../src/lib/rank/types.ts";
-import { EVERY_DAYS, KEYWORDS_PER_TASK, askable, chainFor, groupByPlace, indexLocations, keywordsNotRead, monthlyVolumesCost, normalizeVolumes, volumesCost } from "../src/lib/volumes/volumes.ts";
+import { EVERY_DAYS, KEYWORDS_PER_TASK, adsKey, adsKeyword, askable, chainFor, groupByPlace, indexLocations, keywordsNotRead, monthlyVolumesCost, normalizeVolumes, volumesCost } from "../src/lib/volumes/volumes.ts";
 import { runScope } from "./dfsClient.mjs";
 
 const DAY = 86_400_000;
@@ -84,7 +84,9 @@ export function createVolumeTracker({ store, spend, provider, now = Date.now }) 
       // `level` is a level name for the first ask, or a chain step { level, loc } for a fall-back (levels can repeat along a chain).
       const step = typeof level === "object" ? level : chain.find((c) => c.level === level) ?? chain[0];
       if (!step) {
+        // Not in Google Ads' list, not even its state: said, and stored as "no data" so the screen says so instead of staying blank.
         out.unknown.push(g.place);
+        store.putVolumes(project.id, g.keywords.map((k) => ({ keyword: k, volume: null, cpc: null })), { locationName: g.place, level: "city", at: now(), place: g.place });
         continue;
       }
       // Google Ads refuses a keyword over 80 characters or 10 words (and may fail the whole task): those are left out, listed, and shown as "no data".
@@ -103,7 +105,9 @@ export function createVolumeTracker({ store, spend, provider, now = Date.now }) 
         }
         out.costUsd = +(out.costUsd + cost).toFixed(6);
         try {
-          const id = await runScope({ client: project.id, feature: "volumes", action: "Keyword volumes pull", label: `Keyword volumes: ${project.name ?? project.id}`.slice(0, 120), source: "schedule" }, () => provider.post({ keywords: kws, locationCode: step.loc.code }));
+          // Sent cleaned (a comma or other symbol fails the whole task), each once; the task keeps the keywords as stored, and collect() matches back.
+          const sent = [...new Set(kws.map(adsKeyword).filter(Boolean))];
+          const id = await runScope({ client: project.id, feature: "volumes", action: "Keyword volumes pull", label: `Keyword volumes: ${project.name ?? project.id}`.slice(0, 120), source: "schedule" }, () => provider.post({ keywords: sent, locationCode: step.loc.code }));
           store.addVolumeTask({ id, client: project.id, place: g.place, level: step.level, locationCode: step.loc.code, locationName: step.loc.name, keywords: kws, postedAt: now(), cost });
           out.posted++;
         } catch (e) {
@@ -172,8 +176,14 @@ export function createVolumeTracker({ store, spend, provider, now = Date.now }) 
         out.failed++;
         continue;
       }
-      const wanted = new Set(t.keywords.map(rosterKey));
-      const answered = (r.items ?? []).filter((i) => i.volume != null && wanted.has(rosterKey(i.keyword)));
+      // Each answer goes back to the keyword(s) as stored: Google answers the cleaned form ("window tinting odessa fl" for "window tinting odessa, fl").
+      const byAds = new Map();
+      for (const k of t.keywords) (byAds.get(adsKey(k)) ?? byAds.set(adsKey(k), []).get(adsKey(k))).push(k);
+      const answered = [];
+      for (const i of r.items ?? []) {
+        if (i.volume == null) continue;
+        for (const k of byAds.get(adsKey(i.keyword)) ?? []) answered.push({ ...i, keyword: k });
+      }
       store.putVolumes(t.client, answered, { locationName: t.locationName, level: t.level, at, place: t.place });
       const got = new Set(answered.map((i) => rosterKey(i.keyword)));
       const missing = t.keywords.filter((k) => !got.has(rosterKey(k)));

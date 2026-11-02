@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { adsLocations, parseVolumeItem, volumesGet, volumesPost } from "../companion/providers/dataforseo.mjs";
-import { CTR_AT_1, askable, areaLabel, chainFor, groupByPlace, indexLocations, monthlyVolumesCost, normalizeVolumes, volumesCost, worthPerMonth } from "../src/lib/volumes/volumes.ts";
+import { CTR_AT_1, adsKey, adsKeyword, askable, areaLabel, chainFor, groupByPlace, indexLocations, looseKey, monthlyVolumesCost, normalizeVolumes, volumesCost, worthPerMonth } from "../src/lib/volumes/volumes.ts";
 import { openMarketStore } from "../server/marketStore.mjs";
 import { createVolumeTracker } from "../server/volumes.mjs";
 import { createMarketApi } from "../server/marketApi.mjs";
@@ -40,7 +40,25 @@ const LOC = [
   assert.deepEqual(chainFor(idx, "Naples,Florida,United States").map((c) => [c.level, c.loc.name]), [["city", "Naples,Florida,United States"], ["county", "Collier County,Florida,United States"], ["state", "Florida,United States"]]);
   assert.deepEqual(chainFor(idx, "Everglades City, Florida, United States").map((c) => c.level), ["city", "state"], "a city with no county in the list goes straight to the state");
   assert.deepEqual(chainFor(idx, "Florida,United States").map((c) => c.level), ["state"]);
-  assert.deepEqual(chainFor(idx, "Atlantis,Florida,United States"), []);
+  assert.deepEqual(chainFor(idx, "Atlantis,Florida,United States").map((c) => [c.level, c.loc.name]), [["state", "Florida,United States"]], "a city Google Ads doesn't know asks its state, labelled so (it used to be skipped with no error)");
+  assert.deepEqual(chainFor(idx, "Atlantis,Nowhere,United States"), [], "no city and no state: nothing to ask");
+  // How a place is written doesn't matter: St./Saint, Ft./Fort, Mt./Mount, case, dots and dashes (Next Level, St. Joseph MO, 2026-10-30).
+  const more = indexLocations([
+    { location_code: 1, location_name: "Saint Joseph,Missouri,United States", location_code_parent: 2, location_type: "City" },
+    { location_code: 2, location_name: "Missouri,United States", location_code_parent: 2840, location_type: "State" },
+    { location_code: 3, location_name: "McKinney,Texas,United States", location_code_parent: 4, location_type: "City" },
+    { location_code: 4, location_name: "Texas,United States", location_code_parent: 2840, location_type: "State" },
+    { location_code: 5, location_name: "Fort Myers,Florida,United States", location_code_parent: 21142, location_type: "City" },
+  ]);
+  assert.equal(chainFor(more, "St. Joseph,Missouri,United States")[0].loc.name, "Saint Joseph,Missouri,United States");
+  assert.equal(chainFor(more, "St Joseph,Missouri,United States")[0].level, "city");
+  assert.equal(chainFor(more, "Mckinney,Texas,United States")[0].loc.name, "McKinney,Texas,United States");
+  assert.equal(chainFor(more, "Ft. Myers,Florida,United States")[0].loc.code, 5);
+  assert.equal(looseKey("Winston-Salem,North Carolina,United States"), looseKey("Winston Salem,North Carolina,United States"));
+  // Keywords as Google Ads takes them: a comma or other symbol fails the WHOLE task, so it is sent cleaned and matched back (Pure Precision, 19 keywords).
+  assert.equal(adsKeyword("window tinting odessa, fl"), "window tinting odessa fl");
+  assert.equal(adsKeyword("ceramic coating (near me)!"), "ceramic coating near me");
+  assert.equal(adsKey("Window Tinting Odessa, FL"), adsKey("window tinting odessa fl"));
   const g = groupByPlace([{ query: "a", location: "Naples, FL" }, { query: "b", location: "Naples,Florida,United States" }, { query: "c", location: "Estero, FL" }, { query: "d" }, { query: "e", location: "Naples, FL", status: "retired" }]);
   assert.deepEqual(g.groups, [{ place: "Naples,Florida,United States", keywords: ["a", "b"] }, { place: "Estero,Florida,United States", keywords: ["c"] }]);
   assert.deepEqual(g.noPlace, ["d"]);
@@ -195,9 +213,23 @@ const kw = (query, location = "Naples, FL") => ({ id: `p|${query}`, projectId: "
   const odd = await t2.post(on, [kw("a kw", "Everglades City, FL"), kw("b kw", "Naples, FL")]);
   assert.deepEqual(odd.unknown, [], "a place that is in the list is asked");
   const unk = createVolumeTracker({ store: (await openMarketStore(path.join(dir, "v4.sqlite"))).store, spend, provider: { ...provider, locations: async () => LOC.filter((l) => l.location_code !== 1015102) }, now: () => clock });
+  const before = posts.length;
   const missing = await unk.post(on, [kw("b kw", "Naples, FL")]);
-  assert.deepEqual(missing.unknown, ["Naples,Florida,United States"], "a place Google Ads' list does not know is said so, and nothing is bought for it");
-  assert.equal(missing.posted, 0);
+  assert.deepEqual(missing.unknown, [], "a city Google Ads' list does not know asks its state instead");
+  assert.equal(missing.posted, 1);
+  assert.equal(posts[before].locationCode, 21142, "Florida, the state");
+  // Commas and symbols: sent cleaned, the answer stored on the keyword as it is saved (its wording and ranking history stay).
+  const store5 = (await openMarketStore(path.join(dir, "v5.sqlite"))).store;
+  const t5 = createVolumeTracker({ store: store5, spend, provider, now: () => clock });
+  const c0 = posts.length;
+  await t5.post(on, [kw("window tinting naples, fl"), kw("ceramic coating naples")]);
+  assert.deepEqual(posts[c0].keywords, ["window tinting naples fl", "ceramic coating naples"], "no comma reaches Google Ads");
+  answers.set(posts[c0].id, { status: "ready", items: [{ keyword: "window tinting naples fl", volume: 90, cpc: 4 }, { keyword: "ceramic coating naples", volume: 40, cpc: 6 }] });
+  clock += 10 * 60_000;
+  await t5.collect();
+  const saved = store5.volumesOf("p");
+  assert.equal(saved.find((v) => v.keyword === "window tinting naples, fl")?.volume, 90, "the answer goes back to the keyword as it is stored, comma and all");
+  assert.equal(saved.find((v) => v.keyword === "ceramic coating naples")?.volume, 40);
   ok("the tracker: off means untouched; one task per place, reserved before it is posted; answers collected later; a missing number goes county → state and is labelled with its area; monthly; a failure waits");
 
   // A task never answered is given up on after a day (it stays retrievable at DataForSEO).
