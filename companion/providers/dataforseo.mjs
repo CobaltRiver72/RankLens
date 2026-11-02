@@ -147,7 +147,9 @@ export function taskProof(task) {
 // and the very first task_get call immediately after threw "Task Not Found."
 // Treat that specific message as transient for a grace window, same as the
 // documented pending status codes, instead of failing fast on it.
-const NOT_FOUND_GRACE_MS = 2 * 60 * 1000;
+// DataForSEO answers "Task Not Found" for a while after a post when its queue is busy: 2 minutes failed paid checks that were simply slow
+// (42 on 2026-11-02, 16 of AO Detail's held back a week after three in a row).
+const NOT_FOUND_GRACE_MS = 15 * 60 * 1000;
 
 /** Poll one task until ready or the batch deadline passes. Returns organic
  *  items, [] for "no results", or throws on a real failure/timeout.

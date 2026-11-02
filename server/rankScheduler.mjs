@@ -267,12 +267,20 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
       if (!switchOf(p)) continue;
       const last = store.lastChecked(p.id, kind);
       const failed = store.failedChecks(p.id, kind);
+      // Posted and paid for, answer not read yet: not due again (it would be bought twice).
+      const waiting = new Set();
+      try {
+        for (const t of store.pendingListTasks?.(kind) ?? []) if (t.project === p.id && t.request?.ask) waiting.add(`${rosterKey(t.request.ask.keyword)}|${String(t.request.ask.locationName ?? "").toLowerCase()}|${t.request.ask.device}`);
+      } catch {
+        /* no task ledger */
+      }
       for (const k of (tables.trackedKeyword || []).filter((x) => x.projectId === p.id && x.status === "active")) {
         const e = scheduleOf(p, k);
         if (!e || unschedulable(k)) continue;
         const loc = toSerpLocation(k.location);
         for (const device of e.devices) {
           const prev = last.get(`${rosterKey(k.query)}|${loc.locationName.toLowerCase()}|${device}`);
+          if (waiting.has(`${rosterKey(k.query)}|${loc.locationName.toLowerCase()}|${device}`)) continue;
           if (!force && prev && !isDue(prev.at, e.everyDays, at)) continue;
           // A check that ERRORED (a refusal, a timed-out standard task that was already paid for) is kept but isn't a check: without this it was posted
           // again every pass. Wait a day after a failure, a week after three in a row (until a check works, or the owner presses "check now").
@@ -334,6 +342,15 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
   }
 
   const LIST_DEADLINE_MS = 45 * 60_000;
+  /**
+   * A pass waits this long for its map / Local Finder answers, then goes on: the rest stay pending and are read by the next passes (free).
+   * Waiting the full 45 minutes held the WHOLE schedule (every client's Google checks, Business Profile reads) while DataForSEO's queue was slow
+   * (2026-11-02: no pass finished for over an hour, and 407's new keywords read as "queued").
+   */
+  const LIST_WAIT_MS = 3 * 60_000;
+  /** A pending map / Local Finder task is given up on (stored as an errored check) only this long after it was posted. */
+  const LIST_GIVE_UP_MS = 6 * 3_600_000;
+  const stillOpen = (r) => typeof r?.error === "string" && /^Timed out waiting for DataForSEO/.test(r.error);
   const providerOf = (kind) => (kind === "finder" ? finder : maps);
 
   /**
@@ -349,9 +366,11 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
       const by = new Map(tasks.map((t) => [t.taskId, t]));
       const rows = [];
       try {
-        await provider.poll(tasks.map((t) => ({ id: t.request.item.id, taskId: t.taskId, item: t.request.item })), { deadline: Math.min(...tasks.map((t) => t.postedAt)) + LIST_DEADLINE_MS, initialDelayMs: 0 }, (r) => {
+        await provider.poll(tasks.map((t) => ({ id: t.request.item.id, taskId: t.taskId, item: t.request.item })), { deadline: Math.min(Math.min(...tasks.map((t) => t.postedAt)) + LIST_DEADLINE_MS, now() + LIST_WAIT_MS), initialDelayMs: 0 }, (r) => {
           const t = by.get(r.taskId);
           if (!t) return;
+          // Not answered yet: stays pending for the next pass, until LIST_GIVE_UP_MS after it was posted.
+          if (stillOpen(r) && now() - t.postedAt < LIST_GIVE_UP_MS) return;
           const row = listRow(kind, t.request.ask, r);
           store.addCheck(row, "schedule");
           store.finishListTask(t.taskId);
@@ -434,8 +453,10 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
           }
           for (const r of results) keep(chunk[Number(r.id)], r);
           try {
-            await provider.poll(tasks, { deadline: postedAt + LIST_DEADLINE_MS }, (r) => {
+            await provider.poll(tasks, { deadline: postedAt + LIST_WAIT_MS }, (r) => {
               const c = chunk[Number(r.id)];
+              // Not answered within the wait: left pending (written down above); resumeLists reads it on a later pass.
+              if (stillOpen(r)) return;
               if (c) keep(c, r);
             });
           } catch (e) {

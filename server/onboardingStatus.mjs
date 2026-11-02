@@ -105,15 +105,15 @@ export function createOnboardingStatus(deps) {
     // Stored results of each kind: which keywords have a good check, and how deep the deepest was.
     const checked = new Map(); // keyword → deepest stored depth
     let mapsResults = 0;
+    const mapsKeys = new Set();
     if (m) {
       try {
         for (const [k, v] of m.lastChecked(p.id, "organic")) {
           const kw = kwOfKey(k);
           checked.set(kw, Math.max(checked.get(kw) ?? 0, v.depth ?? 0));
         }
-        const mk = new Set();
-        for (const k of m.lastChecked(p.id, "maps").keys()) mk.add(kwOfKey(k));
-        mapsResults = mk.size;
+        for (const k of m.lastChecked(p.id, "maps").keys()) mapsKeys.add(kwOfKey(k));
+        mapsResults = mapsKeys.size;
       } catch {
         /* a store that has no checks of that kind */
       }
@@ -137,6 +137,7 @@ export function createOnboardingStatus(deps) {
         mapCompetitors: v.mapCompetitors,
         ...(v.row.schedule?.cadence === "off" ? { scheduleOff: true } : {}),
         checked: checked.has(k),
+        mapsChecked: mapsKeys.has(k),
         hasVolume: volumeKeys.has(k),
       }));
 

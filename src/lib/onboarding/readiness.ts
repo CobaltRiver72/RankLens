@@ -58,6 +58,8 @@ export interface KeywordFact {
   scheduleOff?: boolean;
   /** A good Google check is stored for it. */
   checked: boolean;
+  /** A good Maps check is stored for it (missing on facts made before 2026-11-02: read as unknown, not as missing). */
+  mapsChecked?: boolean;
   /** A volume is stored for it. */
   hasVolume: boolean;
 }
@@ -178,7 +180,11 @@ function rankings(f: Facts): Verdict {
 function maps(f: Facts): Verdict {
   if (!f.maps.on) return { status: "missing", detail: "Google Maps checks are off (SERP Tracker → Tracking setup)." };
   if (!f.maps.results) return { status: "waiting_first_data", detail: "Maps checks are on; no Maps result is stored yet." };
-  return { status: "done", detail: `Maps checks are on; ${plural(f.maps.results, "keyword")} with a stored Maps result.` };
+  // Every tracked keyword, like the Google checks: "18 keywords with a result" read as done while 9 new ones had none (407, 2026-11-02).
+  const due = f.keywords.filter((k) => !k.scheduleOff && k.mapsChecked !== undefined);
+  const waiting = due.filter((k) => !k.mapsChecked);
+  if (waiting.length) return { status: "waiting_first_data", detail: `${due.length - waiting.length} of ${due.length} tracked keywords have a Maps result stored; ${list(waiting.map((k) => k.query))} still waiting.` };
+  return { status: "done", detail: due.length ? `Maps checks are on; all ${plural(due.length, "tracked keyword")} have a stored Maps result.` : `Maps checks are on; ${plural(f.maps.results, "keyword")} with a stored Maps result.` };
 }
 
 function cities(f: Facts): Verdict {

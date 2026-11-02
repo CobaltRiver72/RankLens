@@ -216,5 +216,59 @@ function fakeVault(tables) {
   ok("the scheduler: map checks only where switched on (and Google checks on), through the spend guard first, stored not vaulted, a broken one set aside and re-tried, the ceiling stops it");
 }
 
+{
+  // A slow DataForSEO queue (2026-11-02): the pass does not wait for it, the task stays pending and is not posted twice, a later pass reads it,
+  // and one never answered is given up on only hours after it was posted.
+  let clock = Date.parse("2026-11-02T22:00:00Z");
+  const store3 = (await openMarketStore(path.join(dir, "m3.sqlite"))).store;
+  const vault = fakeVault({
+    project: [{ id: "slow", name: "Slow Co", client: "https://slow.example/", rankSchedule: { cadence: "weekly", depth: 20, device: "desktop" }, mapsSchedule: { on: true, depth: 100 } }],
+    trackedKeyword: [{ id: "s|a", projectId: "slow", query: "tint near me", status: "active", location: "Kissimmee, FL" }],
+    serpCheck: [],
+  });
+  const serp = async (items) => items.map((it) => ({ id: it.id, keyword: it.keyword, checkedAt: clock, items: [], itemTypes: ["organic"] }));
+  let posts = 0;
+  let ready = false;
+  let deadlines = [];
+  const maps = {
+    async post(items) {
+      posts += items.length;
+      return items.map((it, i) => ({ id: String(i), taskId: `t-${posts}-${i}` }));
+    },
+    async poll(tasks, { deadline }, onResult) {
+      deadlines.push(deadline - clock);
+      for (const t of tasks) await onResult(ready ? { id: t.id, taskId: t.taskId, keyword: t.item.keyword, checkedAt: clock, items: biz(10), itemTypes: ["maps"] } : { id: t.id, taskId: t.taskId, items: [], itemTypes: [], error: "Timed out waiting for DataForSEO (45 minutes). The answer stays retrievable there, free, for 30 days." });
+    },
+  };
+  const spend = { async reserve() { return { ok: true }; } };
+  const sched = createRankScheduler({ vault, store: store3, spend, serp, maps, stateFile: path.join(dir, "s3.json"), now: () => clock });
+  const r1 = await sched.run({ projectId: "slow" });
+  assert.equal(posts, 1, "posted once");
+  assert.ok(deadlines[0] <= 3 * 60_000, "the pass waits minutes, not the 45");
+  assert.equal(r1.mapsFailed ?? 0, 0, "not answered yet is not a failure");
+  assert.equal(store3.pendingListTasks("maps").length, 1, "the task stays pending");
+  assert.equal((await sched.preview({ projectId: "slow" })).mapsDue, 0, "a keyword waiting for its answer is not due again (never bought twice)");
+  clock += 20 * 60_000;
+  await sched.run({ projectId: "slow" });
+  assert.equal(posts, 1, "still not posted again while it waits");
+  ready = true;
+  clock += 20 * 60_000;
+  await sched.run({ projectId: "slow" });
+  assert.equal(store3.pendingListTasks("maps").length, 0, "a later pass read the answer");
+  assert.equal(store3.latest("slow", { kind: "maps" }).length, 1, "and stored it");
+  assert.equal(posts, 1, "for the one paid post");
+  // Never answered: given up on hours after it was posted, then the usual backoff.
+  ready = false;
+  clock += 8 * DAY;
+  await sched.run({ projectId: "slow" });
+  assert.equal(posts, 2);
+  clock += 7 * 3_600_000;
+  await sched.run({ projectId: "slow" });
+  assert.equal(store3.pendingListTasks("maps").length, 0, "given up after hours");
+  assert.equal(store3.failedChecks("slow", "maps").size, 1, "and written down as a failure, listed by the preview");
+  assert.equal((await sched.preview({ projectId: "slow" })).failing.length, 1);
+  ok("a slow DataForSEO queue: the pass goes on after minutes, the task stays pending (never posted twice), a later pass reads it; one never answered is given up after hours and listed as failing");
+}
+
 fs.rmSync(dir, { recursive: true, force: true });
 console.log("maps_check: all passed");

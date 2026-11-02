@@ -593,8 +593,10 @@ try {
   assert.ok(callsA.length < 140, `dozens, not hundreds: ${callsA.length}`);
   ok(`the whole onboarding took ${callsA.length} tool calls`);
   if (process.env.PRINT_QUESTIONS) for (const t of transcript) console.log(`    Q (gate ${t.gate}${t.part ? " " + t.part : ""}): ${t.question}`);
-  // Tracking ready, or only what the server brings in by itself (keyword volumes: Google Ads answers 1 to 3 hours after the task is posted).
-  assert.ok(status.ready || (status.missing.length === 1 && status.missing[0].label === "Demand" && status.missing[0].status === "waiting_first_data"), `not ready: ${results.left}`);
+  // Tracking ready, or only what the server brings in by itself: keyword volumes (Google Ads answers 1 to 3 hours after the task is posted) and the
+  // first Maps checks of the keywords tracked last (the city keywords, tracked after their live check: the next scheduled pass checks them).
+  const byItself = new Set(["Demand", "Google Maps"]);
+  assert.ok(status.ready || status.missing.every((m) => byItself.has(m.label) && m.status === "waiting_first_data"), `not ready: ${results.left}`);
   assert.ok((fake.spend.byKind.volumes ?? 0) > 0, "the keyword volumes task was posted by the server's own pass, after his yes");
   assert.equal(end.needsKalraj.length, 0, "nothing is left for Kalraj");
 } catch (e) {

@@ -56,7 +56,7 @@ function world(over = {}) {
     keywords: clone(KEYWORDS),
     sitePages: clone(SITE_PAGES),
     organic: new Map(KW.map((k) => [`${k}|Alpharetta,Georgia,United States|desktop`, { at: 1, depth: k.includes("roswell") ? 50 : 20 }])), // city keywords were live-checked at depth 50
-    maps: new Map([["ceramic coating alpharetta|Alpharetta|desktop", { at: 1, depth: 100 }]]),
+    maps: new Map(KW.map((k) => [`${k}|Alpharetta|desktop`, { at: 1, depth: 100 }])),
     volumes: KW.map((k) => ({ keyword: k })),
     scans: [{ keyword: "ceramic coating alpharetta", scans: 2, lastImportedAt: null }],
     profiles: 6,
@@ -121,6 +121,7 @@ const BREAKS = [
   ["rankings", "the main keyword is not tracked", (w) => (w.keywords = w.keywords.filter((k) => k.query !== "window tint alpharetta")), "missing"],
   ["maps", "Maps off", (w) => (w.project.mapsSchedule = { on: false }), "missing"],
   ["maps", "Maps on, no result stored", (w) => w.maps.clear(), "waiting_first_data"],
+  ["maps", "a tracked keyword has no Maps result yet (407, 2026-11-02)", (w) => w.maps.delete("ppf alpharetta|Alpharetta|desktop"), "waiting_first_data"],
   ["cities", "location pages, no city keywords", (w) => (w.keywords = w.keywords.filter((k) => !k.tags?.includes("location"))), "missing"],
   ["cities", "city keywords filed but none tracked", (w) => w.keywords.forEach((k) => k.tags?.includes("location") && (k.status = "retired")), "missing"],
   ["cities", "city keywords tracked but never live-checked at depth 50", (w) => w.keywords.filter((k) => k.tags?.includes("location")).forEach((k) => w.organic.set(`${k.query}|Alpharetta,Georgia,United States|desktop`, { at: 1, depth: 20 })), "missing"],
