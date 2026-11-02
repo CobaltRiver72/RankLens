@@ -149,12 +149,12 @@ export function Setup({ project }: { project: Project }) {
       <StatGrid cols={3}>
         <StatCard
           label="Tracking"
-          value={status.ready ? (status.readySince ? `Ready since ${fmtDate(status.readySince)}` : "Ready") : `${toGo} of ${status.total} to go`}
+          value={status.ready ? (status.readySince ? `Ready since ${fmtDate(status.readySince)}` : "Ready") : `${toGo} left`}
           tone={status.ready ? "good" : "warning"}
-          meta={status.ready ? (status.items.find((i) => i.key === "ga4")?.status === "done" ? "Everything is set up." : "Google Analytics is recommended, not required.") : `${status.doneCount} of ${status.total} set up`}
+          meta={status.ready ? (status.items.find((i) => i.key === "ga4")?.status === "done" ? "Everything is set up." : "Google Analytics is recommended, not required.") : `Still to do: ${status.items.filter((i) => i.required && i.status !== "done" && i.status !== "not_needed").map((i) => i.label).join(", ")}`}
         />
         <StatCard label="Costs a month" value={fmtMoney(costTotal, { cents: true })} meta="Every switch that is on, as set now" />
-        <StatCard label="Onboarding" value={phase == null ? "Not started" : `Phase ${phase} of 12`} meta={phase == null ? "Nothing recorded yet" : `${status.phaseLabel ?? ""} · ${PHASE_STATUS_LABEL[(status.phases.find((p) => p.n === phase)?.status ?? "not_started") as PhaseStatus]}`} />
+        <StatCard label="Onboarding" value={phase == null ? "Not recorded" : `Phase ${phase} of 12`} meta={phase == null ? "Claude hasn't logged an onboarding phase for this client" : `${status.phaseLabel ?? ""} · ${PHASE_STATUS_LABEL[(status.phases.find((p) => p.n === phase)?.status ?? "not_started") as PhaseStatus]}`} />
       </StatGrid>
 
       <Override project={live} status={status} ready={status.ready} unlocked={lock.unlocked} />
