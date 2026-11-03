@@ -433,8 +433,12 @@ TRACKING FIRST: refused with "Tracking isn't ready for <client>: missing X, Y" u
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `linkPlanItemId` | string | yes | The planned link (from link_plan). |
 | `title` | string | yes |  |
-| `copyHtml` | string |  | The article as HTML, with the link in it. Give this or copyText. |
+| `copyHtml` | string |  | The article as HTML, with the link in it: the editor's own copy (headings, paragraphs, lists, quotes, tables, links with rel, pictures, embeds), cleaned the same way the app cleans it. Give this or copyText. Add links, pictures, the Business Profile map and the business details with blocks. |
 | `copyText` | string |  |  |
+| `blocks` | { type: `link`, anchor: string, url: string, rel?: `nofollow` \| `sponsored` \| `ugc`, newTab?: boolean, anchorType?: `exact` \| `partial` \| `branded` \| `naked` \| `generic` \| `other`, occurrence?: integer, append?: boolean, at?: `start` \| `end` \| { afterParagraph: integer } } \| { type: `image`, file?: { key: string, sha256: string, contentType: string, size: number, createdAt: number, name?: string }, fileId?: string, alt: string, caption?: string, source?: string, license?: string, size?: `full` \| `half`, align?: `left` \| `center` \| `right`, featured?: boolean, at?: string } \| { type: `gbp_map`, listing?: string, at?: string } \| { type: `youtube`, url: string, at?: string } \| { type: `directions`, at?: string } \| { type: `nap`, at?: string } \| { type: `about`, at?: string } \| { type: `contact`, at?: string } \| { type: `author_bio`, at?: string } \| { type: `cta`, label: string, url: string, rel?: string, at?: string } \| { type: `pull_quote`, quote: string, speaker?: string, title?: string, at?: string } \| { type: `faq`, pairs: { q: string, a: string }[], at?: string }[] |  | Editor helpers, applied in order to the article's HTML: add a link on words in the text, a picture (with alt text), the client's Business Profile map, the business details (NAP), a quote, a call to action… Same as the app's toolbar. |
+| `metaTitle` | string |  | For a guest post that asks for a meta title. |
+| `metaDescription` | string |  |  |
+| `wordCountTarget` | integer |  | The length the vendor asked for, in words. |
 | `anchorText` | string |  | Default: the planned anchor. |
 | `anchorType` | `branded` \| `partial` \| `exact` \| `naked` \| `generic` |  | Default: the planned anchor type. |
 | `targetUrl` | string |  | Default: the planned target page. |
@@ -454,8 +458,12 @@ Change a kit's article, link, images, author or byline, re-run the checks, or mo
 |---|---|---|---|
 | `id` | string | yes | The kit id (kit\|<linkPlanItemId>) or the planned link's id. |
 | `title` | string |  |  |
-| `copyHtml` | string |  |  |
+| `copyHtml` | string |  | The article as HTML (cleaned the way the app cleans it). |
 | `copyText` | string |  |  |
+| `blocks` | { type: `link`, anchor: string, url: string, rel?: `nofollow` \| `sponsored` \| `ugc`, newTab?: boolean, anchorType?: `exact` \| `partial` \| `branded` \| `naked` \| `generic` \| `other`, occurrence?: integer, append?: boolean, at?: `start` \| `end` \| { afterParagraph: integer } } \| { type: `image`, file?: { key: string, sha256: string, contentType: string, size: number, createdAt: number, name?: string }, fileId?: string, alt: string, caption?: string, source?: string, license?: string, size?: `full` \| `half`, align?: `left` \| `center` \| `right`, featured?: boolean, at?: string } \| { type: `gbp_map`, listing?: string, at?: string } \| { type: `youtube`, url: string, at?: string } \| { type: `directions`, at?: string } \| { type: `nap`, at?: string } \| { type: `about`, at?: string } \| { type: `contact`, at?: string } \| { type: `author_bio`, at?: string } \| { type: `cta`, label: string, url: string, rel?: string, at?: string } \| { type: `pull_quote`, quote: string, speaker?: string, title?: string, at?: string } \| { type: `faq`, pairs: { q: string, a: string }[], at?: string }[] |  | Editor helpers, applied in order to the article's HTML: add a link on words in the text, a picture (with alt text), the client's Business Profile map, the business details (NAP), a quote, a call to action… Same as the app's toolbar. |
+| `metaTitle` | string \| null |  | null or "" clears it. |
+| `metaDescription` | string \| null |  |  |
+| `wordCountTarget` | integer \| null |  |  |
 | `anchorText` | string |  |  |
 | `anchorType` | `branded` \| `partial` \| `exact` \| `naked` \| `generic` |  |  |
 | `targetUrl` | string |  |  |
@@ -1037,10 +1045,15 @@ TRACKING FIRST: refused with "Tracking isn't ready for <client>: missing X, Y" u
 | `headline` | string |  |  |
 | `subheadline` | string |  |  |
 | `dateline` | string |  |  |
-| `body` | string |  |  |
+| `body` | string |  | The release as plain text. With bodyHtml the text is made from it; give one of them. |
+| `bodyHtml` | string |  | The release as HTML, the editor's own copy: headings (h2, h3), paragraphs, bold, italic, lists, quotes, tables, links with rel, pictures, embeds. Cleaned the same way the app cleans it (scripts, styles, event handlers and any iframe but a Google Maps or YouTube embed are removed). The plain text, links and pictures are read from it. Use blocks to add links, pictures, the Business Profile map and the business details. |
+| `blocks` | { type: `link`, anchor: string, url: string, rel?: `nofollow` \| `sponsored` \| `ugc`, newTab?: boolean, anchorType?: `exact` \| `partial` \| `branded` \| `naked` \| `generic` \| `other`, occurrence?: integer, append?: boolean, at?: `start` \| `end` \| { afterParagraph: integer } } \| { type: `image`, file?: { key: string, sha256: string, contentType: string, size: number, createdAt: number, name?: string }, fileId?: string, alt: string, caption?: string, source?: string, license?: string, size?: `full` \| `half`, align?: `left` \| `center` \| `right`, featured?: boolean, at?: string } \| { type: `gbp_map`, listing?: string, at?: string } \| { type: `youtube`, url: string, at?: string } \| { type: `directions`, at?: string } \| { type: `nap`, at?: string } \| { type: `about`, at?: string } \| { type: `contact`, at?: string } \| { type: `author_bio`, at?: string } \| { type: `cta`, label: string, url: string, rel?: string, at?: string } \| { type: `pull_quote`, quote: string, speaker?: string, title?: string, at?: string } \| { type: `faq`, pairs: { q: string, a: string }[], at?: string }[] |  | Editor helpers, applied in order to the article's HTML: add a link on words in the text, a picture (with alt text), the client's Business Profile map, the business details (NAP), a quote, a call to action… Same as the app's toolbar. |
+| `targetKeyword` | string |  |  |
+| `focusService` | string |  |  |
+| `focusCity` | string |  |  |
 | `boilerplate` | string |  |  |
 | `contact` | string |  |  |
-| `links` | { url: string, anchor: string }[] |  | The links in the release: url + anchor. |
+| `links` | { url: string, anchor: string }[] |  | Links that belong with the release but are not in the text (the links in bodyHtml are read from it): url + anchor. |
 | `images` | { path: string, alt: string, caption?: string, source?: string, license?: string }[] |  |  |
 | `distributionService` | string |  | The distribution service (e.g. EIN Presswire). Used to group its placements into one network. |
 | `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
@@ -1057,10 +1070,15 @@ Edit a DRAFT's copy (any change to the copy drops its fact check, so run it agai
 | `headline` | string |  |  |
 | `subheadline` | string |  |  |
 | `dateline` | string |  |  |
-| `body` | string |  |  |
+| `body` | string |  | Plain text. On a release written with bodyHtml, text that differs from what the html says REPLACES the html with plain paragraphs: send bodyHtml (or blocks) to keep the formatting. |
+| `bodyHtml` | string |  | The release as HTML, the editor's own copy: headings (h2, h3), paragraphs, bold, italic, lists, quotes, tables, links with rel, pictures, embeds. Cleaned the same way the app cleans it (scripts, styles, event handlers and any iframe but a Google Maps or YouTube embed are removed). The plain text, links and pictures are read from it. Use blocks to add links, pictures, the Business Profile map and the business details. |
+| `blocks` | { type: `link`, anchor: string, url: string, rel?: `nofollow` \| `sponsored` \| `ugc`, newTab?: boolean, anchorType?: `exact` \| `partial` \| `branded` \| `naked` \| `generic` \| `other`, occurrence?: integer, append?: boolean, at?: `start` \| `end` \| { afterParagraph: integer } } \| { type: `image`, file?: { key: string, sha256: string, contentType: string, size: number, createdAt: number, name?: string }, fileId?: string, alt: string, caption?: string, source?: string, license?: string, size?: `full` \| `half`, align?: `left` \| `center` \| `right`, featured?: boolean, at?: string } \| { type: `gbp_map`, listing?: string, at?: string } \| { type: `youtube`, url: string, at?: string } \| { type: `directions`, at?: string } \| { type: `nap`, at?: string } \| { type: `about`, at?: string } \| { type: `contact`, at?: string } \| { type: `author_bio`, at?: string } \| { type: `cta`, label: string, url: string, rel?: string, at?: string } \| { type: `pull_quote`, quote: string, speaker?: string, title?: string, at?: string } \| { type: `faq`, pairs: { q: string, a: string }[], at?: string }[] |  | Editor helpers, applied in order to the article's HTML: add a link on words in the text, a picture (with alt text), the client's Business Profile map, the business details (NAP), a quote, a call to action… Same as the app's toolbar. |
+| `targetKeyword` | string |  | "" clears it. |
+| `focusService` | string |  |  |
+| `focusCity` | string |  |  |
 | `boilerplate` | string |  |  |
 | `contact` | string |  |  |
-| `links` | { url: string, anchor: string }[] |  |  |
+| `links` | { url: string, anchor: string }[] |  | Links that belong with the release but are not in the text (the links in the html are read from it). |
 | `images` | { path: string, alt: string, caption?: string, source?: string, license?: string }[] |  |  |
 | `facts` | { fact: string, pass: boolean, evidenceUrl?: string, note?: string }[] |  | The fact check: every fact in the release, checked, pass or fail. Stored with the release. |
 | `distribution` | { service?: string, cost?: number, currency?: string, sentAt?: string } |  | Service, cost and send date. Never card or bank details. |
@@ -2913,7 +2931,7 @@ Linking sites whose links mostly go to pages the client's site doesn't have (spa
 
 ### `get_placement_kit`
 
-One planned link's placement kit, read in full: the article (HTML and text), the anchor and target, extra links, the author (the saved profile's name and bio) and byline, images with alt text, the pre-order checks run again now (blocks, warnings, what passed, what could not be checked), whether it is ready to send, the Sent version if one was frozen (what went to the vendor), and the planned link it belongs to. Pass the kit id or the planned link's id. A planned link with no kit returns the plan row and says so.
+One planned link's placement kit, read in full: the article (HTML and text; the HTML is what the editor shows), the anchor and target (with its rel and the paragraph it sits in), extra links, the meta title and description and the word count asked for, the author (the saved profile's name and bio) and byline, images with alt text, the pre-order checks run again now (blocks, warnings, what passed, what could not be checked), whether it is ready to send, the Sent version if one was frozen (what went to the vendor), and the planned link it belongs to. Pass the kit id or the planned link's id. A planned link with no kit returns the plan row and says so.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -3250,12 +3268,14 @@ Every record Claude created or changed through this MCP: when, the record, what 
 
 ### `list_pr_releases`
 
-A client's press releases, version by version: status, headline, fact check, approval, distribution and how many placements each has. Newest month first.
+A client's press releases, version by version: status, headline, fact check, approval, distribution, the links and pictures (rel, alt text, caption, credit, size, featured), the target keyword and service / city focus, and how many placements each has. Newest month first. The copy itself (body text, bodyHtml, boilerplate, contact) is added when you pass releaseId or copy: true; bodyHtml is what the editor shows, and a release written before the editor reads as paragraphs of its text.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `month` | string |  | yyyy-mm |
+| `releaseId` | string |  | One release, with its copy. |
+| `copy` | boolean |  | Include every shown release's copy (long). |
 
 ### `pr_syndication_report`
 

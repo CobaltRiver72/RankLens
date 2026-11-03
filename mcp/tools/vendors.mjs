@@ -155,7 +155,7 @@ export function registerVendorTools(server) {
     {
       title: "Read a placement kit",
       description:
-        "One planned link's placement kit, read in full: the article (HTML and text), the anchor and target, extra links, the author (the saved profile's name and bio) and byline, images with alt text, the pre-order checks run again now (blocks, warnings, what passed, what could not be checked), whether it is ready to send, the Sent version if one was frozen (what went to the vendor), and the planned link it belongs to. Pass the kit id or the planned link's id. A planned link with no kit returns the plan row and says so.",
+        "One planned link's placement kit, read in full: the article (HTML and text; the HTML is what the editor shows), the anchor and target (with its rel and the paragraph it sits in), extra links, the meta title and description and the word count asked for, the author (the saved profile's name and bio) and byline, images with alt text, the pre-order checks run again now (blocks, warnings, what passed, what could not be checked), whether it is ready to send, the Sent version if one was frozen (what went to the vendor), and the planned link it belongs to. Pass the kit id or the planned link's id. A planned link with no kit returns the plan row and says so.",
       inputSchema: { id: z.string().describe("The kit id (kit|<linkPlanItemId>) or the planned link's id (from link_plan).") },
     },
     guarded(async ({ id }) => {
@@ -176,7 +176,7 @@ export function registerVendorTools(server) {
       const ready = readiness(kit, res);
       return json({
         project: projectRef(p),
-        kit: { ...showKit(kit), copyHtml: kit.copyHtml ?? null, images: (kit.images ?? []).map((i) => ({ sha256: i.file?.sha256 ?? null, name: i.file?.name ?? null, alt: i.alt, caption: i.caption ?? null, source: i.source ?? null, license: i.license ?? null })) },
+        kit: { ...showKit(kit), copyHtml: kit.copyHtml ?? null, images: (kit.images ?? []).map((i) => ({ sha256: i.file?.sha256 ?? null, name: i.file?.name ?? null, alt: i.alt, caption: i.caption ?? null, source: i.source ?? null, license: i.license ?? null, size: i.size ?? null, align: i.align ?? null, featured: !!i.featured })) },
         plan: item ? showPlanItem(item) : null,
         author: profile ? showProfile(profile) : null,
         checksNow: showCheck(res),

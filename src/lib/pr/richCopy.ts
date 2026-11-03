@@ -28,10 +28,12 @@ export function manualLinksOf(r: Pick<PrRelease, "bodyHtml" | "links">): PrLink[
 }
 
 const same = (a: PrLink, b: PrLink) => a.url === b.url && a.anchor === b.anchor;
+/** A web link: a phone number or an email address in the text stays in the text but is not a link for the counts, the checks or the report. */
+const isWeb = (url: string) => /^https?:\/\//i.test(url);
 
 /** The links of a release: the ones in the HTML first (with rel, new tab and anchor type), then those added by hand that the text does not already carry. */
 export function mergeLinks(html: string, manual: readonly PrLink[] = []): PrLink[] {
-  const fromHtml: PrLink[] = extractLinks(html).map((l) => ({ url: l.url, anchor: l.anchor, ...(l.rel ? { rel: l.rel } : {}), ...(l.newTab ? { newTab: true } : {}), ...(l.anchorType ? { anchorType: l.anchorType } : {}) }));
+  const fromHtml: PrLink[] = extractLinks(html).filter((l) => isWeb(l.url)).map((l) => ({ url: l.url, anchor: l.anchor, ...(l.rel ? { rel: l.rel } : {}), ...(l.newTab ? { newTab: true } : {}), ...(l.anchorType ? { anchorType: l.anchorType } : {}) }));
   const extra = manual.filter((m) => m.url.trim() && !fromHtml.some((l) => same(l, m))).map((m) => ({ ...m, manual: true }));
   return [...fromHtml, ...extra];
 }
@@ -100,17 +102,18 @@ interface RichFields {
  * Make a patch keep the release's copy in step with itself, whoever wrote it (the editor, the MCP, a test):
  *  - bodyHtml in the patch is sanitized, and the text, links and images are read from it;
  *  - plain `body` text that differs from what the current HTML says replaces the HTML with paragraphs (so the two never disagree);
- *  - `links` alone (by hand) are merged with the links already in the HTML.
+ *  - `links` or `images` alone (by hand) are merged with those already in the HTML.
  * Anything else is returned as it came.
  */
 export function normalizeRichPatch<P extends RichFields>(base: Pick<PrRelease, "body" | "bodyHtml" | "links" | "images"> | null, patch: P): P {
   let html: string | undefined = patch.bodyHtml;
   if (html === undefined && patch.body !== undefined && base?.bodyHtml?.trim() && patch.body.trim() !== base.body.trim()) html = textToHtml(patch.body);
-  if (html === undefined && patch.links !== undefined && base?.bodyHtml?.trim()) html = base.bodyHtml;
+  if (html === undefined && (patch.links !== undefined || patch.images !== undefined) && base?.bodyHtml?.trim()) html = base.bodyHtml;
   if (html === undefined) return patch;
   const copy = copyFromHtml(html, {
     manualLinks: patch.links ?? (base ? manualLinksOf(base) : []),
     storedImages: patch.images ?? base?.images ?? [],
+    files: base?.images.map((i) => i.file) ?? [],
     prevHtml: base ? releaseHtml(base) : "",
   });
   // Only the links were given and the text is unchanged: leave the text fields as they were.
@@ -124,7 +127,7 @@ export function normalizeRichPatch<P extends RichFields>(base: Pick<PrRelease, "
 export function kitExtraLinks(html: string, mainUrl: string, stored: readonly { url: string; anchor: string; rel?: string }[] = [], prevHtml = ""): { url: string; anchor: string; rel?: string }[] {
   const norm = (u: string) => u.trim().replace(/\/+$/, "").toLowerCase();
   const inText = extractLinks(html)
-    .filter((l) => norm(l.url) !== norm(mainUrl))
+    .filter((l) => isWeb(l.url) && norm(l.url) !== norm(mainUrl))
     .map((l) => ({ url: l.url, anchor: l.anchor, ...(l.rel ? { rel: l.rel } : {}) }));
   const prev = extractLinks(prevHtml);
   const byHand = stored.filter((s) => !prev.some((p) => p.url === s.url && p.anchor === s.anchor) && !inText.some((l) => l.url === s.url && l.anchor === s.anchor));

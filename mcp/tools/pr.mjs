@@ -16,6 +16,9 @@ import { z } from "zod";
 import { PR_LOCKED_FIELDS } from "../../src/lib/placement/types.ts";
 import { prViolations } from "../../src/lib/placement/guards.ts";
 import { projectDomain } from "../../src/lib/projectDomain.ts";
+import { releaseHtml, normalizeRichPatch } from "../../src/lib/pr/richCopy.ts";
+import { textToHtml } from "../../src/lib/html/extract.ts";
+import { BLOCKS, applyBlocks, knownFiles } from "./richBlocks.mjs";
 import { advanceStatus, applyPrPatch, approveRelease, currentRelease, factCheckFrom, nextVersion, releaseDiff, releasesOfMonth, reviewForApproval, supersededBy } from "../../src/lib/pr/release.ts";
 import { monthSyndicationReport, regroup, rowFromCheck, syndicationId, uncheckedRow } from "../../src/lib/pr/syndicationRows.ts";
 import { parseUrlList } from "../../src/lib/pr/syndication.ts";
@@ -47,6 +50,12 @@ const IMAGES = z
     }),
   )
   .max(10);
+const BODY_HTML = z
+  .string()
+  .min(1)
+  .max(200_000)
+  .optional()
+  .describe("The release as HTML, the editor's own copy: headings (h2, h3), paragraphs, bold, italic, lists, quotes, tables, links with rel, pictures, embeds. Cleaned the same way the app cleans it (scripts, styles, event handlers and any iframe but a Google Maps or YouTube embed are removed). The plain text, links and pictures are read from it. Use blocks to add links, pictures, the Business Profile map and the business details.");
 const FACTS = z
   .array(z.object({ fact: z.string().min(1).max(500), pass: z.boolean(), evidenceUrl: z.string().max(2000).optional(), note: z.string().max(500).optional() }))
   .min(1)
@@ -74,7 +83,7 @@ async function storeImages(images) {
 
 const clean = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
 
-export const showRelease = (r, syndications = []) => ({
+export const showRelease = (r, syndications = [], withCopy = false) => ({
   id: r.id,
   month: r.month,
   version: r.version,
@@ -85,7 +94,13 @@ export const showRelease = (r, syndications = []) => ({
   dateline: r.dateline ?? null,
   wordCount: String(r.body ?? "").split(/\s+/).filter(Boolean).length,
   links: r.links,
-  images: (r.images ?? []).map((i) => ({ sha256: i.file?.sha256, alt: i.alt, caption: i.caption ?? null })),
+  images: (r.images ?? []).map((i) => ({ sha256: i.file?.sha256, alt: i.alt, caption: i.caption ?? null, source: i.source ?? null, license: i.license ?? null, size: i.size ?? null, align: i.align ?? null, featured: !!i.featured })),
+  hasHtml: !!r.bodyHtml,
+  targetKeyword: r.targetKeyword ?? null,
+  focusService: r.focusService ?? null,
+  focusCity: r.focusCity ?? null,
+  // The copy itself, only when asked for (list_pr_releases with releaseId or copy: true): it can be long.
+  ...(withCopy ? { body: r.body ?? "", bodyHtml: releaseHtml(r), boilerplate: r.boilerplate ?? null, contact: r.contact ?? null } : {}),
   locked: r.status !== "draft",
   factCheck: r.factCheck ? { checkedAt: iso(r.factCheck.checkedAt), result: r.factCheck.result, facts: r.factCheck.facts.length, failed: r.factCheck.facts.filter((f) => !f.pass).map((f) => f.fact) } : null,
   approvedAt: iso(r.approvedAt),
@@ -143,10 +158,15 @@ export function registerPrTools(server) {
         headline: z.string().min(1).max(300).optional(),
         subheadline: z.string().max(500).optional(),
         dateline: z.string().max(200).optional(),
-        body: z.string().min(1).max(60_000).optional(),
+        body: z.string().min(1).max(60_000).optional().describe("The release as plain text. With bodyHtml the text is made from it; give one of them."),
+        bodyHtml: BODY_HTML,
+        blocks: BLOCKS,
+        targetKeyword: z.string().max(200).optional(),
+        focusService: z.string().max(200).optional(),
+        focusCity: z.string().max(200).optional(),
         boilerplate: z.string().max(5000).optional(),
         contact: z.string().max(1000).optional(),
-        links: LINKS.optional().describe("The links in the release: url + anchor."),
+        links: LINKS.optional().describe("Links that belong with the release but are not in the text (the links in bodyHtml are read from it): url + anchor."),
         images: IMAGES.optional(),
         distributionService: z.string().max(200).optional().describe("The distribution service (e.g. EIN Presswire). Used to group its placements into one network."),
         evidence: EVIDENCE,
@@ -154,10 +174,11 @@ export function registerPrTools(server) {
         dryRun: DRY_RUN,
       },
     },
-    guarded(async ({ project, month, images, distributionService, evidence, dedupeKey, dryRun, ...copy }) => {
+    guarded(async ({ project, month, images, distributionService, evidence, dedupeKey, dryRun, blocks, ...copy }) => {
       const p = await resolveProject(project);
       await assertTrackingReady(p); // tracking first: no PR before the tracking that will measure it (docs/ONBOARDING-PLAN.md)
       let stored;
+      let notes = [];
       const compute = (t) => {
         const rows = t.prRelease || [];
         const { now } = clock();
@@ -172,9 +193,21 @@ export function registerPrTools(server) {
           ...(images ? { images: stored ?? images.map((i) => ({ file: { sha256: "(uploaded on write)" }, alt: i.alt })) } : {}),
           ...(distributionService ? { distribution: { service: distributionService } } : {}),
         });
+        if (blocks) {
+          // The editor's helpers: the same builders the toolbar uses, from the client record.
+          const start = copy.bodyHtml ?? (copy.body !== undefined ? textToHtml(copy.body) : latest ? releaseHtml(latest) : "");
+          const r = applyBlocks(start, blocks, { client: t.project?.find((x) => x.id === p.id) ?? p, authors: (t.authorProfile || []).filter((a) => a.projectId === p.id), files: knownFiles(t, p.id) });
+          patch.bodyHtml = r.html;
+          delete patch.body;
+          patch.images = [...(patch.images ?? latest?.images ?? []), ...r.images];
+          notes = r.notes;
+        }
         let row;
         if (!latest) {
-          if (!copy.headline || !copy.body) throw new Error(`There is no release for ${month} yet: pass headline and body.`);
+          if (!copy.headline || !(copy.body || patch.bodyHtml?.trim())) throw new Error(`There is no release for ${month} yet: pass headline and body (or bodyHtml).`);
+          // The text, links and pictures are read from the html, whoever wrote it.
+          const rich = normalizeRichPatch(null, clean({ bodyHtml: patch.bodyHtml, body: copy.body, links: copy.links, images: patch.images }));
+          if (patch.bodyHtml !== undefined && !rich.body?.trim()) throw new Error("The html has no text in it: a release needs a body.");
           row = clean({
             id,
             projectId: p.id,
@@ -184,11 +217,15 @@ export function registerPrTools(server) {
             headline: copy.headline,
             subheadline: copy.subheadline,
             dateline: copy.dateline,
-            body: copy.body,
+            body: rich.body ?? copy.body,
+            bodyHtml: rich.bodyHtml,
             boilerplate: copy.boilerplate,
             contact: copy.contact,
-            links: copy.links ?? [],
-            images: patch.images ?? [],
+            links: rich.links ?? copy.links ?? [],
+            images: rich.images ?? patch.images ?? [],
+            targetKeyword: copy.targetKeyword,
+            focusService: copy.focusService,
+            focusCity: copy.focusCity,
             distribution: patch.distribution,
             evidence,
             dedupeKey,
@@ -207,16 +244,17 @@ export function registerPrTools(server) {
         return { ops: [{ op: "insert", table: "prRelease", row }], result: { release: row, changed: latest ? releaseDiff(latest, row) : null } };
       };
       // The copy is checked (a dry pass) before any image is uploaded: a refused release stores nothing.
+      const TABLES = ["prRelease", "project", "authorProfile", "placementKit"];
       if (images?.length && !dryRun) {
-        await writeTables(["prRelease"], compute, { dryRun: true });
+        await writeTables(TABLES, compute, { dryRun: true });
         stored = await storeImages(images);
       }
-      const out = await writeTables(["prRelease"], compute, { dryRun });
+      const out = await writeTables(TABLES, compute, { dryRun });
       const { release, changed } = out.result;
       const verb = out.changes[0]?.status === "exists" ? "Already there" : dryRun ? "Would create" : "Created";
       return json({
         project: projectRef(p),
-        ...writeReport(`${verb}: ${p.name} ${month} version ${release.version} (draft).${changed ? ` Changes from version ${release.version - 1}: ${changed.join(", ") || "none"}.` : ""}${images?.length && dryRun ? " Images would be uploaded on write." : ""}`, out),
+        ...writeReport(`${verb}: ${p.name} ${month} version ${release.version} (draft).${changed ? ` Changes from version ${release.version - 1}: ${changed.join(", ") || "none"}.` : ""}${images?.length && dryRun ? " Images would be uploaded on write." : ""}${notes.length ? ` ${notes.join(" ")}` : ""}`, out),
         release: showRelease(release),
       });
     }),
@@ -234,10 +272,15 @@ export function registerPrTools(server) {
         headline: z.string().min(1).max(300).optional(),
         subheadline: z.string().max(500).optional(),
         dateline: z.string().max(200).optional(),
-        body: z.string().min(1).max(60_000).optional(),
+        body: z.string().min(1).max(60_000).optional().describe("Plain text. On a release written with bodyHtml, text that differs from what the html says REPLACES the html with plain paragraphs: send bodyHtml (or blocks) to keep the formatting."),
+        bodyHtml: BODY_HTML,
+        blocks: BLOCKS,
+        targetKeyword: z.string().max(200).optional().describe("\"\" clears it."),
+        focusService: z.string().max(200).optional(),
+        focusCity: z.string().max(200).optional(),
         boilerplate: z.string().max(5000).optional(),
         contact: z.string().max(1000).optional(),
-        links: LINKS.optional(),
+        links: LINKS.optional().describe("Links that belong with the release but are not in the text (the links in the html are read from it)."),
         images: IMAGES.optional(),
         facts: FACTS.optional().describe("The fact check: every fact in the release, checked, pass or fail. Stored with the release."),
         distribution: z
@@ -250,9 +293,10 @@ export function registerPrTools(server) {
         dryRun: DRY_RUN,
       },
     },
-    guarded(async ({ releaseId, images, facts, distribution, status, confirm, evidence, dryRun, ...copy }) => {
+    guarded(async ({ releaseId, images, facts, distribution, status, confirm, evidence, dryRun, blocks, ...copy }) => {
       if (status && (!confirm || !evidence?.trim())) return fail(`Marking a release ${status} is the user's decision. Ask them, then pass confirm: true and evidence (their yes, quoted).`);
       let stored;
+      let notes = [];
       const compute = (t) => {
         const cur = (t.prRelease || []).find((r) => r.id === releaseId);
         if (!cur) throw new Error(`No press release ${releaseId}. list_pr_releases shows the ids.`);
@@ -263,6 +307,15 @@ export function registerPrTools(server) {
           ...(facts ? { factCheck: factCheckFrom(facts, now) } : {}),
           ...(distribution ? { distribution } : {}),
         });
+        if (blocks) {
+          // The editor's helpers, on the release as it is now (an approved release is refused below by its lock).
+          const start = copy.bodyHtml ?? (copy.body !== undefined ? textToHtml(copy.body) : releaseHtml(cur));
+          const r = applyBlocks(start, blocks, { client: t.project?.find((x) => x.id === cur.projectId), authors: (t.authorProfile || []).filter((a) => a.projectId === cur.projectId), files: knownFiles(t, cur.projectId) });
+          patch.bodyHtml = r.html;
+          delete patch.body;
+          patch.images = [...(patch.images ?? cur.images ?? []), ...r.images];
+          notes = r.notes;
+        }
         if (!Object.keys(patch).length && !status) throw new Error("Nothing to change.");
         let row = applyPrPatch(cur, patch, now, CLAUDE);
         if (status) row = advanceStatus(row, status, now, CLAUDE, { via: "mcp", evidence });
@@ -272,14 +325,15 @@ export function registerPrTools(server) {
         return { ops: [{ op: "put", table: "prRelease", row }], result: { release: row, dropped: cur.factCheck && !row.factCheck } };
       };
       // The copy is checked (a dry pass) before any image is uploaded: a refused edit stores nothing.
+      const TABLES = ["prRelease", "project", "authorProfile", "placementKit"];
       if (images?.length && !dryRun) {
-        await writeTables(["prRelease"], compute, { dryRun: true });
+        await writeTables(TABLES, compute, { dryRun: true });
         stored = await storeImages(images);
       }
-      const out = await writeTables(["prRelease"], compute, { dryRun });
+      const out = await writeTables(TABLES, compute, { dryRun });
       const { release, dropped } = out.result;
       return json({
-        ...writeReport(`${dryRun ? "Would update" : "Updated"} version ${release.version} (${release.status}).${dropped ? " The copy changed, so its fact check was dropped: run it again." : ""}`, out),
+        ...writeReport(`${dryRun ? "Would update" : "Updated"} version ${release.version} (${release.status}).${dropped ? " The copy changed, so its fact check was dropped: run it again." : ""}${notes.length ? ` ${notes.join(" ")}` : ""}`, out),
         release: showRelease(release),
       });
     }),
@@ -489,15 +543,15 @@ export function registerPrTools(server) {
     "list_pr_releases",
     {
       title: "List press releases",
-      description: "A client's press releases, version by version: status, headline, fact check, approval, distribution and how many placements each has. Newest month first.",
-      inputSchema: { project: PROJECT, month: MONTH.optional() },
+      description: "A client's press releases, version by version: status, headline, fact check, approval, distribution, the links and pictures (rel, alt text, caption, credit, size, featured), the target keyword and service / city focus, and how many placements each has. Newest month first. The copy itself (body text, bodyHtml, boilerplate, contact) is added when you pass releaseId or copy: true; bodyHtml is what the editor shows, and a release written before the editor reads as paragraphs of its text.",
+      inputSchema: { project: PROJECT, month: MONTH.optional(), releaseId: z.string().optional().describe("One release, with its copy."), copy: z.boolean().optional().describe("Include every shown release's copy (long).") },
     },
-    guarded(async ({ project, month }) => {
+    guarded(async ({ project, month, releaseId, copy }) => {
       const p = await resolveProject(project);
       const { tables } = await readTables(["prRelease", "syndication"]);
-      const rows = (tables.prRelease || []).filter((r) => r.projectId === p.id && (!month || r.month === month)).sort((a, b) => b.month.localeCompare(a.month) || b.version - a.version);
+      const rows = (tables.prRelease || []).filter((r) => r.projectId === p.id && (!month || r.month === month) && (!releaseId || r.id === releaseId)).sort((a, b) => b.month.localeCompare(a.month) || b.version - a.version);
       const syn = (tables.syndication || []).filter((s) => s.projectId === p.id);
-      return json({ project: projectRef(p), total: rows.length, releases: rows.map((r) => showRelease(r, syn)) });
+      return json({ project: projectRef(p), total: rows.length, releases: rows.map((r) => showRelease(r, syn, !!(copy || releaseId))) });
     }),
   );
 
