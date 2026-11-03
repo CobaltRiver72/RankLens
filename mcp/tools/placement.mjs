@@ -11,7 +11,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import { networkOf, pageId, runPlacementChecks, checksSummary, storageBlocks } from "../../src/lib/placement/checks.ts";
-import { BLOCKS, applyBlocks, knownFiles } from "./richBlocks.mjs";
+import { BLOCKS, EDITS, applyBlocks, applyChanges, copyView, knownFiles } from "./richBlocks.mjs";
 import { kitExtraLinks, mergeImages } from "../../src/lib/pr/richCopy.ts";
 import { authorProfileId, buildAuthorProfile, buildKit, copyBoth, kitId, patchKit, pickableProfiles, placementPeers, planPressure, readiness, sentVersionFor, withChecks } from "../../src/lib/placement/kit.ts";
 import { profileViolations } from "../../src/lib/placement/guards.ts";
@@ -308,13 +308,14 @@ export function registerPlacementTools(server) {
     {
       title: "Update a placement kit",
       description:
-        "Change a kit's article, link, images, author or byline, re-run the checks, or move it on: status \"ready\" (needs no hard block) or \"sent\" (what goes to the vendor is frozen as the Sent version; a sent kit can't be edited). Any edit re-runs the checks and puts the kit back to draft. Warnings never stop status ready or sent; hard blocks do. With no changes it just re-checks (dryRun: true shows the result without saving).",
+        "Change a kit's article (copyHtml, or edits: change or take off a link, change a picture, remove or replace a block; or blocks: add a link, picture, map, business details, quote, table…), link, images, author or byline, meta title and description and word count target, re-run the checks, or move it on: status \"ready\" (needs no hard block) or \"sent\" (what goes to the vendor is frozen as the Sent version; a sent kit can't be edited). Any edit re-runs the checks and puts the kit back to draft. Warnings never stop status ready or sent; hard blocks do. With no changes it just re-checks (dryRun: true shows the result without saving).",
       inputSchema: {
         id: z.string().describe("The kit id (kit|<linkPlanItemId>) or the planned link's id."),
         title: z.string().min(1).max(300).optional(),
         copyHtml: z.string().max(200_000).optional().describe("The article as HTML (cleaned the way the app cleans it)."),
         copyText: z.string().max(200_000).optional(),
         blocks: BLOCKS,
+        edits: EDITS,
         metaTitle: z.string().max(200).nullable().optional().describe("null or \"\" clears it."),
         metaDescription: z.string().max(400).nullable().optional(),
         wordCountTarget: z.number().int().min(50).max(10_000).nullable().optional(),
@@ -330,7 +331,7 @@ export function registerPlacementTools(server) {
         dryRun: DRY_RUN,
       },
     },
-    guarded(async ({ id, dryRun, author, images, status, blocks, ...patch }) => {
+    guarded(async ({ id, dryRun, author, images, status, blocks, edits, ...patch }) => {
       const names = ["placementKit", "placementVersion", "authorProfile", "prRelease", "linkPlanItem", "linkVendor"];
       const { tables: t0 } = await readTables(names);
       const kit0 = (t0.placementKit || []).find((k) => k.id === id || k.linkPlanItemId === id);
@@ -347,9 +348,9 @@ export function registerPlacementTools(server) {
       const profs0 = (t0.authorProfile || []).filter((x) => x.projectId === kit0.projectId);
       // The editor's helpers, on the article as it is now, from the client record.
       const blockPatch = (kit, t, profs, base) => {
-        if (!blocks) return {};
+        if (!blocks && !edits) return {};
         const authorId = author === undefined ? kit.authorProfileId : author === null ? undefined : findProfile(profs, kit.projectId, author).id;
-        const r = applyBlocks(clean.copyHtml ?? kit.copyHtml, blocks, { client: p, authors: profs, files: knownFiles(t, kit.projectId), kitAuthor: profs.find((x) => x.id === authorId) });
+        const r = applyChanges(clean.copyHtml ?? kit.copyHtml, { edits, blocks }, { client: p, authors: profs, files: knownFiles(t, kit.projectId), kitAuthor: profs.find((x) => x.id === authorId) });
         blockNotes = r.notes;
         return {
           copyHtml: r.html,
@@ -362,7 +363,7 @@ export function registerPlacementTools(server) {
       const preview = patchKit(kit0, { ...clean, ...(placeholders ? { images: placeholders } : {}), ...blockPatch(kit0, t0, profs0, placeholders) }, now, CLAUDE);
       ctx = await checkContext(p, preview, (t0.linkPlanItem || []).find((i) => i.id === kit0.linkPlanItemId));
       // Nothing is uploaded until the edit has passed the hard rules.
-      if (!dryRun && (Object.keys(clean).length || placeholders || blocks)) {
+      if (!dryRun && (Object.keys(clean).length || placeholders || blocks || edits)) {
         const pre = author === undefined ? preview : { ...preview, authorProfileId: author === null ? undefined : findProfile(profs0, kit0.projectId, author).id };
         assertNoBlocks(runChecks({ p, kit: pre, t: t0, projects, ctx }), "save this kit");
       }
@@ -405,11 +406,13 @@ export function registerPlacementTools(server) {
         { dryRun },
       );
       const after = out.changes.find((c) => c.table === "placementKit").after;
+      const view = await copyView({ kind: "article", html: after.copyHtml, p, tables: (await readTables(["sitePage", "prRelease", "placementKit"])).tables, images: after.images, mainTarget: after.link.targetUrl, wordTarget: after.wordCountTarget, selfId: after.id });
       return json({
         project: projectRef(p),
         ...writeReport(`${dryRun ? "Would update the kit." : `Kit is ${after.status}.`}${blockNotes.length ? ` ${blockNotes.join(" ")}` : ""}`, out),
         ...(out.result ? out.result : {}),
         kit: showKit(after),
+        copy: view,
         checks: showCheck(checks),
       });
     }),

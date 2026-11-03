@@ -7,15 +7,22 @@
 // Claude never invents a fact here: names, addresses, phones and the map come from the client record; a quote is a saved person's.
 // ---------------------------------------------------------------------------
 import { z } from "zod";
-import { aboutBlock, authorBioBlock, contactBlock, ctaBlock, directionsEmbedBlock, embedBlock, faqBlock, figureBlock, gbpEmbedBlock, gbpEmbedUrl, linkHtml, napBlock, ownerName, pullQuoteBlock, youtubeEmbedUrl, businessName } from "../../src/lib/html/blocks.ts";
+import { aboutBlock, authorBioBlock, contactBlock, ctaBlock, directionsEmbedBlock, embedBlock, faqBlock, figureBlock, gbpEmbedBlock, gbpEmbedUrl, linkHtml, napBlock, ownerName, pullQuoteBlock, tableBlock, youtubeEmbedUrl, businessName } from "../../src/lib/html/blocks.ts";
 import { cidFromMapsUrl } from "../../src/lib/client/listingId.ts";
-import { insertBlock, wrapAnchor } from "../../src/lib/html/edit.ts";
+import { changeLink, removeAt, replaceAt, splitBlocks, wrapAnchor } from "../../src/lib/html/edit.ts";
+import { extractImages, extractLinks } from "../../src/lib/html/extract.ts";
+import { blockIndex, kindOf, outline } from "../../src/lib/html/outline.ts";
+import { copyChecks } from "../../src/lib/html/copyChecks.ts";
 import { sanitizeHtml } from "../../src/lib/html/sanitize.ts";
+import { projectDomain } from "../../src/lib/projectDomain.ts";
+import { loadFromVault } from "../vaultSource.mjs";
+import { authedFetch } from "../vaultSource.mjs";
+import { anchorClassifier } from "../anchors.mjs";
 
 const AT = z
-  .union([z.enum(["start", "end"]), z.object({ afterParagraph: z.number().int().min(1).max(500) })])
+  .union([z.enum(["start", "end"]), z.object({ afterParagraph: z.number().int().min(1).max(500) }), z.object({ afterBlock: z.string().max(40) }), z.object({ beforeBlock: z.string().max(40) })])
   .optional()
-  .describe('Where it goes: "start", "end" (the default) or { afterParagraph: n }, after the nth paragraph.');
+  .describe('Where it goes: "start", "end" (the default), { afterParagraph: n }, or { afterBlock: "nap1" } / { beforeBlock: "faq1" } (a block id from the outline the last answer gave).');
 const FILE_REF = z.object({ key: z.string(), sha256: z.string().regex(/^[0-9a-f]{64}$/), contentType: z.string(), size: z.number(), createdAt: z.number(), name: z.string().optional() });
 const REL = z.enum(["nofollow", "sponsored", "ugc"]).optional().describe("Absent = a followed (dofollow) link.");
 
@@ -59,8 +66,30 @@ export const BLOCK = z.discriminatedUnion("type", [
     title: z.string().max(200).optional().describe("Default: the owner's role on the client record."),
     at: AT,
   }),
+  z.object({ type: z.literal("table"), rows: z.array(z.array(z.string().max(500)).min(1).max(8)).min(1).max(40).describe("Rows of cell text; the first row is the header unless header is false."), header: z.boolean().optional(), at: AT }),
+  z.object({ type: z.literal("html"), html: z.string().min(1).max(100_000).describe("A paragraph, heading, list or section as HTML. Cleaned like everything else."), at: AT }),
   z.object({ type: z.literal("faq"), pairs: z.array(z.object({ q: z.string().min(1).max(300), a: z.string().min(1).max(2000) })).min(1).max(20), at: AT }),
 ]);
+
+/** Insert a block of HTML at a position: start, end, after the nth paragraph, or next to a block by its id. */
+export function insertAt(html, block, at = "end") {
+  const parts = splitBlocks(html);
+  let index = parts.length;
+  if (at === "start") index = 0;
+  else if (typeof at === "object") {
+    if (at.afterParagraph) {
+      let n = 0;
+      for (let i = 0; i < parts.length; i++) if (kindOf(parts[i]) === "p" && ++n === at.afterParagraph) index = i + 1;
+    } else {
+      const id = at.afterBlock ?? at.beforeBlock;
+      const at0 = blockIndex(html, id);
+      if (at0 < 0) throw new Error(`There is no block "${id}" in the text. The outline in the last answer lists the ids.`);
+      index = at.afterBlock ? at0 + 1 : at0;
+    }
+  }
+  parts.splice(index, 0, block);
+  return sanitizeHtml(parts.join(""));
+}
 
 export const BLOCKS = z.array(BLOCK).min(1).max(30).optional().describe("Editor helpers, applied in order to the article's HTML: add a link on words in the text, a picture (with alt text), the client's Business Profile map, the business details (NAP), a quote, a call to action… Same as the app's toolbar.");
 
@@ -77,7 +106,7 @@ export function applyBlocks(html, blocks, ctx) {
   const known = new Map((ctx.files ?? []).map((f) => [f.sha256, f]));
   const place = (block, b) => {
     if (!block) return false;
-    out = insertBlock(out, block, b.at ?? "end");
+    out = insertAt(out, block, b.at ?? "end");
     return true;
   };
   blocks.forEach((b, i) => {
@@ -187,6 +216,20 @@ export function applyBlocks(html, blocks, ctx) {
         notes.push(`Added a quote from ${person.name}.`);
         break;
       }
+      case "table": {
+        const block = tableBlock(b.rows, b.header ?? true);
+        if (!block) throw new Error(`${n}: the table has no rows.`);
+        place(block, b);
+        notes.push(`Added a table (${b.rows.length} rows).`);
+        break;
+      }
+      case "html": {
+        const block = sanitizeHtml(b.html);
+        if (!block.trim()) throw new Error(`${n}: nothing is left of that HTML after cleaning (scripts and unsafe markup are removed).`);
+        place(block, b);
+        notes.push("Added the HTML.");
+        break;
+      }
       case "faq": {
         place(faqBlock(b.pairs), b);
         notes.push(`Added ${b.pairs.length} question${b.pairs.length === 1 ? "" : "s"} and answers.`);
@@ -204,4 +247,139 @@ export function knownFiles(tables, projectId) {
   for (const k of tables.placementKit || []) if (k.projectId === projectId) refs.push(...(k.images || []).map((i) => i.file));
   for (const a of tables.authorProfile || []) if (a.projectId === projectId && a.headshot) refs.push(a.headshot);
   return refs.filter((f) => f?.sha256);
+}
+
+// ---- changing and removing what is there -------------------------------------------------------------------------
+
+const REL_EDIT = z.enum(["nofollow", "sponsored", "ugc"]);
+export const EDIT = z.discriminatedUnion("op", [
+  z.object({
+    op: z.literal("set_link"),
+    link: z.string().min(1).max(300).describe('The link: its id from the outline ("link2") or its anchor text.'),
+    occurrence: z.number().int().min(1).max(50).optional().describe("When the link is named by anchor text and several share it: which one (default the first)."),
+    url: z.string().max(2000).optional(),
+    anchor: z.string().min(1).max(300).optional().describe("New anchor text (replaces the link's words)."),
+    rel: REL_EDIT.nullable().optional().describe("null makes it a followed link."),
+    newTab: z.boolean().optional(),
+    anchorType: z.enum(["exact", "partial", "branded", "naked", "generic", "other"]).nullable().optional().describe("null clears it."),
+  }),
+  z.object({ op: z.literal("remove_link"), link: z.string().min(1).max(300), occurrence: z.number().int().min(1).max(50).optional() }).describe("Takes the link off and keeps its words."),
+  z.object({
+    op: z.literal("set_image"),
+    image: z.string().min(1).max(80).describe('The picture: its id from the outline ("image1") or its file id (sha256).'),
+    alt: z.string().min(1).max(500).optional(),
+    caption: z.string().max(500).nullable().optional().describe("null clears it."),
+    source: z.string().max(300).nullable().optional().describe("The credit. null clears it."),
+    license: z.string().max(300).nullable().optional(),
+    size: z.enum(["full", "half"]).optional(),
+    align: z.enum(["left", "center", "right"]).optional(),
+    featured: z.boolean().optional(),
+  }),
+  z.object({ op: z.literal("remove"), target: z.string().min(1).max(80).describe('A block id from the outline ("nap1", "faq1", "gbp1", "youtube1", "image1", "table1", "pullquote1", "p3", "h2"…) or a picture\'s file id.') }).describe("Takes a whole block out: a paragraph, a picture, an embed, the business details, a table, a quote."),
+  z.object({ op: z.literal("replace"), target: z.string().min(1).max(80), with: BLOCK }).describe("Replaces a block by another one in the same place (a paragraph by new HTML, the NAP block by a fresh one from the client record, an FAQ by new questions…)."),
+]);
+export const EDITS = z.array(EDIT).min(1).max(40).optional().describe("Changes to what is already in the text, applied in order after bodyHtml and before blocks: change or take off a link, change a picture, remove or replace a block. Ids come from the outline in the last answer (get_pr_release / get_placement_kit, or any write): they are the nth thing of its kind, so re-read them after a change.");
+
+function linkNumber(html, key, occurrence = 1) {
+  const m = /^link(\d+)$/i.exec(key.trim());
+  const links = extractLinks(html);
+  if (m) {
+    const n = Number(m[1]);
+    if (n < 1 || n > links.length) throw new Error(`There is no ${key}: the text has ${links.length} link${links.length === 1 ? "" : "s"}.`);
+    return n;
+  }
+  const hits = links.map((l, i) => [l, i + 1]).filter(([l]) => l.anchor.toLowerCase() === key.trim().toLowerCase());
+  if (!hits.length) throw new Error(`No link with the anchor text “${key}”. The outline lists the links with their ids.`);
+  if (occurrence > hits.length) throw new Error(`Only ${hits.length} link${hits.length === 1 ? " has" : "s have"} the anchor text “${key}”.`);
+  return hits[occurrence - 1][1];
+}
+
+/** Apply the edits, then the blocks. Returns { html, images (new pictures to keep a file reference for), notes }. */
+export function applyChanges(html, { edits, blocks }, ctx) {
+  let out = sanitizeHtml(html);
+  const images = [];
+  const notes = [];
+  (edits ?? []).forEach((e, i) => {
+    const n = `edits[${i}] (${e.op})`;
+    try {
+      if (e.op === "set_link" || e.op === "remove_link") {
+        const num = linkNumber(out, e.link, e.occurrence);
+        const change = e.op === "remove_link" ? { unlink: true } : { url: e.url, anchor: e.anchor, rel: e.rel, newTab: e.newTab, anchorType: e.anchorType };
+        if (e.op === "set_link" && e.url !== undefined && !linkHtml({ url: e.url, anchor: "x" })) throw new Error(`"${e.url}" can't be a link: use http(s)://, mailto: or tel:.`);
+        const next = changeLink(out, num, Object.fromEntries(Object.entries(change).filter(([, v]) => v !== undefined)));
+        if (next === null) throw new Error(`there is no link ${num}`);
+        out = next;
+        notes.push(e.op === "remove_link" ? `Took the link off “${e.link}” (the words stay).` : `Changed link ${e.link}.`);
+      } else if (e.op === "set_image") {
+        const idx = blockIndex(out, e.image);
+        const part = idx >= 0 ? splitBlocks(out)[idx] : "";
+        if (idx < 0 || kindOf(part) !== "image") throw new Error(`there is no picture "${e.image}" in the text`);
+        const cur = extractImages(part)[0];
+        const pick = (k, v) => (v === undefined ? cur[k] : (v ?? undefined));
+        const fig = figureBlock({ sha256: cur.sha256, alt: e.alt ?? cur.alt, caption: pick("caption", e.caption), source: pick("source", e.source), license: pick("license", e.license), size: e.size ?? cur.size, align: e.align ?? cur.align, featured: e.featured ?? cur.featured });
+        if (!fig) throw new Error("a picture needs alt text");
+        out = replaceAt(out, idx, fig);
+        if (e.featured) {
+          // Only one featured picture: the others lose the flag.
+          const parts = splitBlocks(out);
+          out = sanitizeHtml(parts.map((p, k) => (k !== idx && kindOf(p) === "image" ? p.replace(' data-featured="true"', "") : p)).join(""));
+        }
+        notes.push(`Changed the picture ${e.image}.`);
+      } else if (e.op === "remove") {
+        const idx = blockIndex(out, e.target);
+        if (idx < 0) throw new Error(`there is no block "${e.target}"`);
+        out = removeAt(out, idx);
+        notes.push(`Removed ${e.target}.`);
+      } else if (e.op === "replace") {
+        const idx = blockIndex(out, e.target);
+        if (idx < 0) throw new Error(`there is no block "${e.target}"`);
+        const r = applyBlocks("", [{ ...e.with, at: "start" }], ctx);
+        out = replaceAt(out, idx, r.html);
+        images.push(...r.images);
+        notes.push(`Replaced ${e.target}.`);
+      }
+    } catch (err) {
+      throw new Error(`${n}: ${err.message}`);
+    }
+  });
+  if (blocks?.length) {
+    const r = applyBlocks(out, blocks, ctx);
+    out = r.html;
+    images.push(...r.images);
+    notes.push(...r.notes);
+  }
+  return { html: out, images, notes };
+}
+
+// ---- reading it all, with the checks -------------------------------------------------------------------------------
+
+/**
+ * The outline (every block, link and picture with its id) and the checks the editor shows, for a piece of HTML.
+ * `kind` "release" or "article"; `tables` needs sitePage, prRelease and placementKit. With checkLinks the server asks each link's target (free); with withAnchors the anchor mix is judged too (reads only).
+ */
+export async function copyView({ kind, html, p, tables, images = [], factCheck, mainTarget, wordTarget, selfId, month, checkLinks = false, withAnchors = false }) {
+  const pages = (tables.sitePage || []).filter((s) => s.projectId === p.id).map((s) => s.url);
+  const others = [];
+  for (const r of tables.prRelease || []) if (r.projectId === p.id && r.id !== selfId && !(kind === "release" && r.month === month)) others.push({ label: `the ${r.month} release`, text: r.body || "" });
+  for (const k of tables.placementKit || []) if (k.projectId === p.id && k.id !== selfId) others.push({ label: `the article “${k.title}”`, text: k.copyText || "" });
+  let classify;
+  // The anchor mix needs the client's backlink data (the whole vault is read): the reads ask for it, the writes' answers leave it out.
+  if (withAnchors) try {
+    const exp = (await loadFromVault()).find((x) => x.project.id === p.id);
+    if (exp) classify = (await anchorClassifier(exp)).classify;
+  } catch {
+    /* the anchor mix is left out */
+  }
+  let answers;
+  if (checkLinks) {
+    const urls = [...new Set(extractLinks(html).map((l) => l.url).filter((u) => /^https?:\/\//i.test(u)))];
+    answers = {};
+    for (let i = 0; i < urls.length; i += 12) {
+      const res = await authedFetch("/api/links/check", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ urls: urls.slice(i, i + 12) }) });
+      const body = await res.json().catch(() => null);
+      for (const r of body?.results ?? []) answers[r.url] = r;
+    }
+  }
+  const checks = copyChecks({ kind, html, images, client: p, clientDomain: projectDomain(p) ?? undefined, pages, mainTarget, classify, others, wordTarget, factCheck, answers });
+  return { outline: outline(html), checks: checks.map((c) => ({ id: c.id, level: c.level, label: c.label, ...(c.detail ? { detail: c.detail } : {}) })) };
 }

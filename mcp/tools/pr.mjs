@@ -18,7 +18,7 @@ import { prViolations } from "../../src/lib/placement/guards.ts";
 import { projectDomain } from "../../src/lib/projectDomain.ts";
 import { releaseHtml, normalizeRichPatch } from "../../src/lib/pr/richCopy.ts";
 import { textToHtml } from "../../src/lib/html/extract.ts";
-import { BLOCKS, applyBlocks, knownFiles } from "./richBlocks.mjs";
+import { BLOCKS, EDITS, applyChanges, copyView, knownFiles } from "./richBlocks.mjs";
 import { advanceStatus, applyPrPatch, approveRelease, currentRelease, factCheckFrom, nextVersion, releaseDiff, releasesOfMonth, reviewForApproval, supersededBy } from "../../src/lib/pr/release.ts";
 import { monthSyndicationReport, regroup, rowFromCheck, syndicationId, uncheckedRow } from "../../src/lib/pr/syndicationRows.ts";
 import { parseUrlList } from "../../src/lib/pr/syndication.ts";
@@ -161,6 +161,7 @@ export function registerPrTools(server) {
         body: z.string().min(1).max(60_000).optional().describe("The release as plain text. With bodyHtml the text is made from it; give one of them."),
         bodyHtml: BODY_HTML,
         blocks: BLOCKS,
+        edits: EDITS,
         targetKeyword: z.string().max(200).optional(),
         focusService: z.string().max(200).optional(),
         focusCity: z.string().max(200).optional(),
@@ -174,7 +175,7 @@ export function registerPrTools(server) {
         dryRun: DRY_RUN,
       },
     },
-    guarded(async ({ project, month, images, distributionService, evidence, dedupeKey, dryRun, blocks, ...copy }) => {
+    guarded(async ({ project, month, images, distributionService, evidence, dedupeKey, dryRun, blocks, edits, ...copy }) => {
       const p = await resolveProject(project);
       await assertTrackingReady(p); // tracking first: no PR before the tracking that will measure it (docs/ONBOARDING-PLAN.md)
       let stored;
@@ -193,10 +194,10 @@ export function registerPrTools(server) {
           ...(images ? { images: stored ?? images.map((i) => ({ file: { sha256: "(uploaded on write)" }, alt: i.alt })) } : {}),
           ...(distributionService ? { distribution: { service: distributionService } } : {}),
         });
-        if (blocks) {
+        if (blocks || edits) {
           // The editor's helpers: the same builders the toolbar uses, from the client record.
           const start = copy.bodyHtml ?? (copy.body !== undefined ? textToHtml(copy.body) : latest ? releaseHtml(latest) : "");
-          const r = applyBlocks(start, blocks, { client: t.project?.find((x) => x.id === p.id) ?? p, authors: (t.authorProfile || []).filter((a) => a.projectId === p.id), files: knownFiles(t, p.id) });
+          const r = applyChanges(start, { edits, blocks }, { client: t.project?.find((x) => x.id === p.id) ?? p, authors: (t.authorProfile || []).filter((a) => a.projectId === p.id), files: knownFiles(t, p.id) });
           patch.bodyHtml = r.html;
           delete patch.body;
           patch.images = [...(patch.images ?? latest?.images ?? []), ...r.images];
@@ -244,7 +245,7 @@ export function registerPrTools(server) {
         return { ops: [{ op: "insert", table: "prRelease", row }], result: { release: row, changed: latest ? releaseDiff(latest, row) : null } };
       };
       // The copy is checked (a dry pass) before any image is uploaded: a refused release stores nothing.
-      const TABLES = ["prRelease", "project", "authorProfile", "placementKit"];
+      const TABLES = ["prRelease", "project", "authorProfile", "placementKit", "sitePage"];
       if (images?.length && !dryRun) {
         await writeTables(TABLES, compute, { dryRun: true });
         stored = await storeImages(images);
@@ -266,7 +267,7 @@ export function registerPrTools(server) {
     {
       title: "Update a press release",
       description:
-        "Edit a DRAFT's copy (any change to the copy drops its fact check, so run it again), record the FACT CHECK result (facts, each pass or fail with its evidence; result is pass only when every fact passes), record the distribution (service, cost, send date) and mark a release sent or published. Once approved, the copy is locked: make a new version with create_pr_release. Status only moves forward; there is no way back to draft. Marking it sent or published needs confirm: true and the user's yes quoted in evidence. Every passing fact needs an http(s) evidence URL. An empty string clears an optional text field (boilerplate, subheadline, dateline, contact).",
+        "Edit a DRAFT: every field (headline, subheadline, dateline, boilerplate, contact, target keyword, service and city focus), the whole copy (bodyHtml), or part of it without resending it: edits change or take off a link, change a picture, remove or replace a block; blocks add a link, picture, map, business details, quote, table and so on. Read the outline with its ids first (get_pr_release); every write answers with the updated outline and checks (copy). Any change to the copy drops its fact check, so run it again. Edit a DRAFT's copy record the FACT CHECK result (facts, each pass or fail with its evidence; result is pass only when every fact passes), record the distribution (service, cost, send date) and mark a release sent or published. Once approved, the copy is locked: make a new version with create_pr_release. Status only moves forward; there is no way back to draft. Marking it sent or published needs confirm: true and the user's yes quoted in evidence. Every passing fact needs an http(s) evidence URL. An empty string clears an optional text field (boilerplate, subheadline, dateline, contact).",
       inputSchema: {
         releaseId: z.string().min(1),
         headline: z.string().min(1).max(300).optional(),
@@ -275,6 +276,7 @@ export function registerPrTools(server) {
         body: z.string().min(1).max(60_000).optional().describe("Plain text. On a release written with bodyHtml, text that differs from what the html says REPLACES the html with plain paragraphs: send bodyHtml (or blocks) to keep the formatting."),
         bodyHtml: BODY_HTML,
         blocks: BLOCKS,
+        edits: EDITS,
         targetKeyword: z.string().max(200).optional().describe("\"\" clears it."),
         focusService: z.string().max(200).optional(),
         focusCity: z.string().max(200).optional(),
@@ -293,7 +295,7 @@ export function registerPrTools(server) {
         dryRun: DRY_RUN,
       },
     },
-    guarded(async ({ releaseId, images, facts, distribution, status, confirm, evidence, dryRun, blocks, ...copy }) => {
+    guarded(async ({ releaseId, images, facts, distribution, status, confirm, evidence, dryRun, blocks, edits, ...copy }) => {
       if (status && (!confirm || !evidence?.trim())) return fail(`Marking a release ${status} is the user's decision. Ask them, then pass confirm: true and evidence (their yes, quoted).`);
       let stored;
       let notes = [];
@@ -307,10 +309,10 @@ export function registerPrTools(server) {
           ...(facts ? { factCheck: factCheckFrom(facts, now) } : {}),
           ...(distribution ? { distribution } : {}),
         });
-        if (blocks) {
+        if (blocks || edits) {
           // The editor's helpers, on the release as it is now (an approved release is refused below by its lock).
           const start = copy.bodyHtml ?? (copy.body !== undefined ? textToHtml(copy.body) : releaseHtml(cur));
-          const r = applyBlocks(start, blocks, { client: t.project?.find((x) => x.id === cur.projectId), authors: (t.authorProfile || []).filter((a) => a.projectId === cur.projectId), files: knownFiles(t, cur.projectId) });
+          const r = applyChanges(start, { edits, blocks }, { client: t.project?.find((x) => x.id === cur.projectId), authors: (t.authorProfile || []).filter((a) => a.projectId === cur.projectId), files: knownFiles(t, cur.projectId) });
           patch.bodyHtml = r.html;
           delete patch.body;
           patch.images = [...(patch.images ?? cur.images ?? []), ...r.images];
@@ -325,16 +327,18 @@ export function registerPrTools(server) {
         return { ops: [{ op: "put", table: "prRelease", row }], result: { release: row, dropped: cur.factCheck && !row.factCheck } };
       };
       // The copy is checked (a dry pass) before any image is uploaded: a refused edit stores nothing.
-      const TABLES = ["prRelease", "project", "authorProfile", "placementKit"];
+      const TABLES = ["prRelease", "project", "authorProfile", "placementKit", "sitePage"];
       if (images?.length && !dryRun) {
         await writeTables(TABLES, compute, { dryRun: true });
         stored = await storeImages(images);
       }
       const out = await writeTables(TABLES, compute, { dryRun });
       const { release, dropped } = out.result;
+      const view = await copyView({ kind: "release", html: releaseHtml(release), p: out.result.project ?? (await resolveProject(release.projectId)), tables: (await readTables(["sitePage", "prRelease", "placementKit"])).tables, images: release.images, factCheck: release.factCheck, selfId: release.id, month: release.month });
       return json({
         ...writeReport(`${dryRun ? "Would update" : "Updated"} version ${release.version} (${release.status}).${dropped ? " The copy changed, so its fact check was dropped: run it again." : ""}${notes.length ? ` ${notes.join(" ")}` : ""}`, out),
         release: showRelease(release),
+        copy: view,
       });
     }),
   );
@@ -539,6 +543,24 @@ export function registerPrTools(server) {
   );
 
   // --- reads ----------------------------------------------------------------
+  server.registerTool(
+    "get_pr_release",
+    {
+      title: "Read one press release in full",
+      description:
+        "One release, everything in one call: status, version and lock, headline, subheadline, dateline, the plain text (body), the editor's HTML (bodyHtml; a release written before the editor reads as paragraphs), boilerplate, media contact, target keyword and service / city focus, the fact check, the distribution, and the OUTLINE: every block of the text with an id (p1, h1, list1, table1, image1, gbp1, youtube1, directions1, nap1, about1, contact1, cta1, faq1, pullquote1…), every link with an id (link1…) and its anchor, target, rel, new tab and anchor type, and every picture (file id, alt text, caption, credit, licence, size, alignment, featured). Also the CHECKS the editor shows: word count, links against the usual limit of 3, alt text, picture size, a link to the client's site, phone and details block against the client record, anchor mix, similarity to earlier copy, fact check; with checkLinks: true the server also asks each link's address (free). The ids are the nth thing of its kind, in order: after a change they are renumbered, so read them from the answer of the last write. Change a draft with update_pr_release (fields, bodyHtml, edits, blocks).",
+      inputSchema: { releaseId: z.string().min(1), checkLinks: z.boolean().optional().describe("Also ask each link's address (free, a few seconds).") },
+    },
+    guarded(async ({ releaseId, checkLinks }) => {
+      const { tables } = await readTables(["prRelease", "syndication", "project", "sitePage", "placementKit"]);
+      const r = (tables.prRelease || []).find((x) => x.id === releaseId);
+      if (!r) throw new Error(`No press release ${releaseId}. list_pr_releases shows the ids.`);
+      const p = await resolveProject(r.projectId);
+      const view = await copyView({ kind: "release", html: releaseHtml(r), p, tables, images: r.images, factCheck: r.factCheck, selfId: r.id, month: r.month, checkLinks, withAnchors: true });
+      return json({ project: projectRef(p), release: showRelease(r, tables.syndication || [], true), locked: r.status !== "draft", copy: view, how: r.status === "draft" ? "Edit with update_pr_release." : "This version is locked: start the next version with create_pr_release (it carries the copy over), then edit that." });
+    }),
+  );
+
   server.registerTool(
     "list_pr_releases",
     {

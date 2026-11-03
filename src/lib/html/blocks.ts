@@ -157,6 +157,16 @@ export function pullQuoteBlock(quote: string, name: string, title?: string): str
   return sanitizeHtml(`<blockquote class="rl-pullquote" data-block="pullquote"><p>“${esc(quote.trim().replace(/^[“"]|[”"]$/g, ""))}”</p><footer class="rl-attrib">— ${esc(name.trim())}${title?.trim() ? `, ${esc(title.trim())}` : ""}</footer></blockquote>`);
 }
 
+/** A table from rows of cell text (the first row is the header unless `header` is false). Null without rows. */
+export function tableBlock(rows: readonly (readonly string[])[], header = true): string | null {
+  const body = rows.filter((r) => r.length);
+  if (!body.length) return null;
+  const cols = Math.max(...body.map((r) => r.length));
+  const cell = (tag: "th" | "td", t: string | undefined) => `<${tag}>${esc(t ?? "").replace(/\n/g, "<br>")}</${tag}>`;
+  const tr = (r: readonly string[], tag: "th" | "td") => `<tr>${Array.from({ length: cols }, (_, i) => cell(tag, r[i])).join("")}</tr>`;
+  return sanitizeHtml(`<table><tbody>${body.map((r, i) => tr(r, header && i === 0 ? "th" : "td")).join("")}</tbody></table>`);
+}
+
 /** Question and answer pairs: each question a small heading, each answer a paragraph. */
 export function faqBlock(pairs: readonly { q: string; a: string }[]): string {
   const body = pairs

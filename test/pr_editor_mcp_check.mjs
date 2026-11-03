@@ -17,6 +17,8 @@ import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
 import { hashPassword } from "../server/auth.mjs";
+import { extractImages, extractLinks, htmlToPlain, textToHtml } from "../src/lib/html/extract.ts";
+import { sanitizeHtml } from "../src/lib/html/sanitize.ts";
 
 const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
 const PASSWORD = "pr editor check";
@@ -59,6 +61,7 @@ async function startServer() {
       RANKLENS_DATA_DIR: path.join(stateDir, "companion"),
       PUBLIC_BASE_URL: "",
       RANKLENS_TRUSTED_PROXIES: "0",
+      RANKLENS_VAULT_API_LIMIT_SCALE: "10", // this test makes dozens of edits a minute
       GOOGLE_OAUTH_CLIENT_ID: "",
       GOOGLE_OAUTH_CLIENT_SECRET: "",
     },
@@ -110,7 +113,9 @@ async function connectMcp() {
   await client.connect(b);
 }
 async function call(name, args = {}, { expectError = false } = {}) {
+  const t0 = Date.now();
   const res = await client.callTool({ name, arguments: args });
+  if (process.env.TIMING) log(`   ${name} ${Date.now() - t0} ms`);
   const text = res.content?.[0]?.text ?? "";
   let body;
   try {
@@ -319,6 +324,154 @@ assert.ok(row.bodyHtml.includes('href="tel:+13038565983"') && !row.links.some((l
   const rawFile = await realFetch(`${base}/api/files/${"0".repeat(64)}?raw=1`, { headers: { cookie } });
   assert.ok([404, 503].includes(rawFile.status), `no file store here: ${rawFile.status}`);
   log("  ok: /api/links/check needs the session and never asks a private address; ?raw=1 is routed");
+
+  // 7. Full access: read everything in one call; add AND remove / change each kind of thing by id; the stored copy and the page agree.
+  log("\n7. full round trip");
+  const agrees = async (releaseId, what) => {
+    const r = (await vaultTable("prRelease")).find((x) => x.id === releaseId);
+    const html = r.bodyHtml ?? textToHtml(r.body); // a release written as plain text opens as paragraphs
+    assert.equal(sanitizeHtml(html), html, `${what}: the stored html is clean, as the editor would show it`);
+    assert.equal(r.body, htmlToPlain(html), `${what}: body is the text of the html`);
+    const webLinks = extractLinks(html).filter((l) => /^https?:/.test(l.url)).map((l) => `${l.url}|${l.anchor}|${l.rel ?? ""}`);
+    assert.deepEqual(r.links.filter((l) => !l.manual).map((l) => `${l.url}|${l.anchor}|${l.rel ?? ""}`), webLinks, `${what}: links[] follows the html`);
+    assert.deepEqual(r.images.map((i) => i.file.sha256).sort(), extractImages(html).map((i) => i.sha256).filter(Boolean).sort(), `${what}: images[] follows the html`);
+    return r;
+  };
+  const rt = await call("create_pr_release", { project: P.id, month: "2026-04", headline: "Round trip", body: "First paragraph about window tint and PPF.\n\nSecond paragraph, short." });
+  const rid = rt.release.id;
+  const g0 = await call("get_pr_release", { releaseId: rid });
+  assert.equal(g0.locked, false);
+  assert.deepEqual(g0.copy.outline.blocks.map((b) => b.id), ["p1", "p2"], "the outline names every block");
+  assert.ok(g0.release.bodyHtml.includes("<p>First paragraph") && g0.release.body.startsWith("First paragraph") && g0.release.contact === null, "the whole release in one call: html, text, fields");
+  for (const k of ["words", "links", "alt", "nap", "fact-check"]) assert.ok(g0.copy.checks.some((c) => c.id === k), `the checks include ${k}`);
+  // every field
+  const fields = await call("update_pr_release", { releaseId: rid, headline: "Round trip 2", subheadline: "Sub", dateline: "DENVER, CO — today", boilerplate: "Boiler", contact: "Contact", targetKeyword: "ppf denver", focusService: "PPF", focusCity: "Denver" });
+  assert.deepEqual([fields.release.subheadline, fields.release.targetKeyword, fields.release.focusCity], ["Sub", "ppf denver", "Denver"]);
+  assert.ok(fields.copy.outline && fields.copy.checks, "a write answers with the updated outline and checks");
+  await agrees(rid, "fields");
+
+  // add one of each kind
+  const added = await call("update_pr_release", {
+    releaseId: rid,
+    blocks: [
+      { type: "link", anchor: "window tint", url: "https://www.acme-test.invalid/window-tint/", anchorType: "partial" },
+      { type: "link", anchor: "PPF", url: "https://partner.example/ppf", rel: "sponsored" },
+      { type: "image", file: FILE, alt: "A bay", caption: "Cap", source: "Sam", license: "ours", size: "half", align: "left" },
+      { type: "gbp_map" },
+      { type: "youtube", url: "https://youtu.be/dQw4w9WgXcQ" },
+      { type: "directions" },
+      { type: "nap" },
+      { type: "about" },
+      { type: "contact" },
+      { type: "cta", label: "Book", url: "https://www.acme-test.invalid/book/" },
+      { type: "faq", pairs: [{ q: "Q1?", a: "A1." }] },
+      { type: "pull_quote", quote: "Quote me" },
+      { type: "table", rows: [["Pkg", "Price"], ["Basic", "$100"]] },
+      { type: "html", html: "<h2>Extra heading</h2><p>Extra paragraph.</p>", at: { afterBlock: "p1" } },
+    ],
+  });
+  let rel = await agrees(rid, "added everything");
+  const ids = added.copy.outline.blocks.map((b) => b.id);
+  for (const want of ["p1", "h1", "p2", "p3", "image1", "gbp1", "youtube1", "directions1", "nap1", "about1", "contact1", "cta1", "faq1", "pullquote1", "table1"]) assert.ok(ids.includes(want), `outline has ${want}: ${ids}`);
+  assert.equal(added.copy.outline.blocks[1].id, "h1", "the section went right after p1");
+  assert.ok(added.copy.outline.links.some((l) => l.anchor === "PPF" && l.rel === "sponsored"));
+  assert.equal(added.copy.outline.images[0].alt, "A bay");
+
+  // change: a link by id, a link by anchor text, the picture, then featured
+  const ch = await call("update_pr_release", { releaseId: rid, edits: [{ op: "set_link", link: "PPF", url: "https://partner.example/ppf-2", rel: null, newTab: true }, { op: "set_link", link: "link1", anchor: "window tinting", anchorType: "exact" }, { op: "set_image", image: "image1", alt: "A bay, new", caption: null, source: "Jo", size: "full", align: "center", featured: true }] });
+  rel = await agrees(rid, "changed");
+  const L = ch.copy.outline.links;
+  assert.deepEqual([L[0].anchor, L[0].anchorType, L[1].url, L[1].rel ?? null, L[1].newTab], ["window tinting", "exact", "https://partner.example/ppf-2", null, true]);
+  const I = ch.copy.outline.images[0];
+  assert.deepEqual([I.alt, I.caption ?? null, I.source, I.license, I.size, I.align, I.featured], ["A bay, new", null, "Jo", "ours", "full", "center", true], "unchanged fields stay, null clears");
+  assert.equal(rel.images[0].featured, true, "images[] has the featured flag");
+  await call("update_pr_release", { releaseId: rid, edits: [{ op: "set_link", link: "no such anchor", url: "https://x.example/" }] }, { expectError: true });
+  await call("update_pr_release", { releaseId: rid, edits: [{ op: "set_link", link: "link99", url: "https://x.example/" }] }, { expectError: true });
+  await call("update_pr_release", { releaseId: rid, edits: [{ op: "set_image", image: "image9", alt: "x" }] }, { expectError: true });
+  const noBlock = await call("update_pr_release", { releaseId: rid, edits: [{ op: "remove", target: "faq9" }] }, { expectError: true });
+  assert.match(noBlock.error, /no block "faq9"/);
+  await call("update_pr_release", { releaseId: rid, edits: [{ op: "remove", target: "nap1" }, { op: "remove", target: "zzz" }] }, { expectError: true });
+  assert.ok((await vaultTable("prRelease")).find((x) => x.id === rid).bodyHtml.includes("rl-nap"), "a refused list changes nothing");
+
+  // replace: the NAP block from the client record again, a paragraph by new html, the FAQ by new questions
+  await call("update_pr_release", { releaseId: rid, edits: [{ op: "replace", target: "nap1", with: { type: "nap" } }, { op: "replace", target: "p3", with: { type: "html", html: "<p>Rewritten paragraph.</p>" } }, { op: "replace", target: "faq1", with: { type: "faq", pairs: [{ q: "New Q?", a: "New A." }] } }] });
+  rel = await agrees(rid, "replaced");
+  assert.ok(rel.bodyHtml.includes("Rewritten paragraph.") && rel.bodyHtml.includes("New Q?") && !rel.bodyHtml.includes("Q1?") && !rel.bodyHtml.includes("Second paragraph, short."));
+
+  // remove each kind, one call each; the stored copy and the page agree every time
+  const gone = async (edits, check) => {
+    await call("update_pr_release", { releaseId: rid, edits });
+    const r = await agrees(rid, JSON.stringify(edits));
+    check(r);
+  };
+  await gone([{ op: "remove_link", link: "link2" }], (r) => assert.ok(!r.links.some((l) => l.url.includes("ppf-2")) && r.bodyHtml.includes("PPF"), "the link is off, its words stay"));
+  await gone([{ op: "remove", target: "image1" }], (r) => assert.deepEqual([r.images.length, r.bodyHtml.includes("<figure")], [0, false]));
+  for (const [t, marker] of [["gbp1", "maps?cid="], ["youtube1", "youtube"], ["directions1", "daddr"], ["nap1", "rl-nap"], ["about1", "rl-about"], ["contact1", "rl-contact"], ["cta1", "rl-cta"], ["faq1", "rl-faq"], ["pullquote1", "pullquote"], ["table1", "<table"]]) {
+    await gone([{ op: "remove", target: t }], (r) => assert.ok(!r.bodyHtml.includes(marker), `${t} is gone`));
+  }
+  await gone([{ op: "remove", target: "h1" }], () => {});
+  const end = await call("update_pr_release", { releaseId: rid, edits: [{ op: "remove", target: "p3" }] });
+  assert.deepEqual(end.copy.outline.blocks.map((b) => b.id), ["p1", "p2"], "back to two paragraphs");
+  rel = await agrees(rid, "all removed");
+  assert.equal(rel.links.filter((l) => !l.manual).length, 1, "only the first link is left");
+  assert.equal(rel.bodyHtml.includes("iframe"), false);
+  // a link in a removed paragraph goes with it
+  await gone([{ op: "remove", target: "p1" }], (r) => assert.equal(r.links.filter((l) => !l.manual).length, 0));
+  await call("update_pr_release", { releaseId: rid, bodyHtml: "<p>Replaced whole body.</p>" });
+  assert.equal((await agrees(rid, "whole body replaced")).body, "Replaced whole body.");
+  // checks with the links asked (free, server side; a private address is refused, not asked)
+  await call("update_pr_release", { releaseId: rid, blocks: [{ type: "link", anchor: "Replaced", url: "http://127.0.0.1:9/x" }] });
+  const asked = await call("get_pr_release", { releaseId: rid, checkLinks: true });
+  assert.equal(asked.copy.checks.find((c) => c.id === "targets").level, "bad");
+
+  // locked stays locked: edits and blocks refused, the read says what to do, a new version carries the copy
+  await call("update_pr_release", { releaseId: rid, facts: [{ fact: "Acme is in Denver", pass: true, evidenceUrl: "https://www.acme-test.invalid/about/" }] });
+  await call("approve_pr_release", { releaseId: rid, approvedBy: "Kalraj", confirm: true, evidence: '"yes"' });
+  const lockedEdit = await call("update_pr_release", { releaseId: rid, edits: [{ op: "remove", target: "p1" }] }, { expectError: true });
+  assert.match(lockedEdit.error, /locked/);
+  const lockedGet = await call("get_pr_release", { releaseId: rid });
+  assert.equal(lockedGet.locked, true);
+  assert.match(lockedGet.how, /create_pr_release/);
+  const nextV = await call("create_pr_release", { project: P.id, month: "2026-04", edits: [{ op: "set_link", link: "Replaced", anchor: "Replaced", rel: "nofollow" }] });
+  assert.equal(nextV.release.version, 2);
+  await agrees(nextV.release.id, "new version");
+  log("  ok: read it all in one call; add, change, replace and remove a link, picture, embed and block by id; stored copy and page agree at every step; locked stays locked");
+
+  // the same for a link article
+  log("\n8. the same on a kit");
+  await call("update_placement_kit", { id: "lp1", status: "draft" });
+  const kagree = async (what) => {
+    const k = (await vaultTable("placementKit")).find((x) => x.id === "kit|lp1");
+    assert.equal(sanitizeHtml(k.copyHtml), k.copyHtml, `${what}: clean`);
+    assert.equal(k.copyText, htmlToPlain(k.copyHtml), `${what}: text`);
+    assert.deepEqual(k.images.map((i) => i.file.sha256).sort(), extractImages(k.copyHtml).map((i) => i.sha256).filter(Boolean).sort(), `${what}: images`);
+    return k;
+  };
+  if (process.env.DUMP) fs.writeFileSync(process.env.DUMP, JSON.stringify({ kit: (await vaultTable("placementKit")).find((x) => x.id === "kit|lp1"), tables: { placementKit: await vaultTable("placementKit"), prRelease: await vaultTable("prRelease"), authorProfile: await vaultTable("authorProfile") } }));
+  await call("update_placement_kit", { id: "lp1", copyHtml: '<p>Acme Tint is a window tint shop in Denver.</p><p>Read about window tint before you book.</p>', blocks: [{ type: "link", anchor: "window tint", url: "https://www.acme-test.invalid/window-tint/", occurrence: 2 }] });
+  const ka = await call("update_placement_kit", { id: "lp1", blocks: [{ type: "image", file: FILE, alt: "Kit pic" }, { type: "gbp_map" }, { type: "nap" }, { type: "table", rows: [["a", "b"]] }, { type: "link", anchor: "Denver", url: "https://partner.example/d" }] });
+  let k = await kagree("kit added");
+  assert.ok(ka.copy.outline.blocks.some((b) => b.id === "gbp1") && ka.copy.checks.length > 3, "the write answers with outline and checks");
+  assert.equal(k.link.paragraph, 2);
+  assert.ok(k.extraLinks.some((l) => l.anchor === "Denver"));
+  const kg = await call("get_placement_kit", { id: "lp1" });
+  assert.deepEqual(kg.copy.outline.images.map((i) => i.alt), ["Kit pic"]);
+  assert.ok(kg.copy.checks.some((c) => c.id === "main-target"), "the article's checks are in the read");
+  await call("update_placement_kit", { id: "lp1", edits: [{ op: "set_link", link: "Denver", url: "https://partner.example/d2", rel: "ugc" }, { op: "set_image", image: "image1", alt: "Kit pic 2", featured: true }] });
+  k = await kagree("kit changed");
+  assert.ok(k.extraLinks.some((l) => l.url.endsWith("/d2") && l.rel === "ugc"));
+  assert.equal(k.images[0].alt, "Kit pic 2");
+  for (const t of ["gbp1", "nap1", "table1", "image1"]) {
+    await call("update_placement_kit", { id: "lp1", edits: [{ op: "remove", target: t }] });
+    k = await kagree(`kit removed ${t}`);
+  }
+  await call("update_placement_kit", { id: "lp1", edits: [{ op: "remove_link", link: "Denver" }] });
+  k = await kagree("kit unlinked");
+  assert.equal(k.extraLinks?.length ?? 0, 0);
+  assert.equal(k.images.length, 0);
+  assert.equal(k.link.rel, undefined);
+  assert.equal(k.link.paragraph, 2, "the main link is still in paragraph 2");
+  log("  ok: kit round trip");
 
   console.log("\npr_editor_mcp_check: all passed");
 }

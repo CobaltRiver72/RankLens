@@ -2312,8 +2312,9 @@ unsafe link, an iframe that is not a Google Maps or YouTube embed) is refused.
 | Task | Tool(s) | Read/Write |
 |---|---|---|
 | Releases and versions for a client (with `releaseId` or `copy`: the text, `bodyHtml`, boilerplate and contact) | `list_pr_releases` | Read |
+| One release in full: every field, the text and HTML, the outline (every block, link and picture with an id) and the editor's checks (`checkLinks` also asks each link's address) | `get_pr_release` | Read |
 | Write the first draft, or start a new version (`bodyHtml`, or text plus `blocks`) | `create_pr_release` | Write |
-| Edit a draft (`bodyHtml` or `blocks`: a link on words in the text, a picture with alt text, the client's Business Profile map, the business details, a quote, a button, questions and answers, a video, directions), record the fact check and distribution, mark sent or published (needs the user's yes) | `update_pr_release` | Write |
+| Edit a draft (every field; `bodyHtml` replaces the copy; `blocks` add a link on words in the text, a picture with alt text, the client's Business Profile map, the business details, a quote, a button, questions and answers, a table, a video, directions or any HTML; `edits` change or take off a link, change a picture, remove or replace a block, all by the ids the outline gives; every write answers with the updated outline and checks), record the fact check and distribution, mark sent or published (needs the user's yes) | `update_pr_release` | Write |
 | Approve (preview first, then confirm with the user's yes) | `approve_pr_release` | Write |
 | Record placements with the 404 control test and link check | `add_syndication_urls` | Write |
 | Placements and independent sources | `pr_syndication_report` | Read |

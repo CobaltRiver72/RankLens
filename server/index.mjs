@@ -788,14 +788,16 @@ async function handleRequestInner(req, res) {
       const isMeta = req.method === "GET" && pathname === "/__vault/meta";
       const isTables = req.method === "GET" && (pathname === "/__vault/tables" || pathname === "/__vault/activity");
       const isPatch = (req.method === "POST" && pathname === "/__vault/patch") || (req.method === "POST" && pathname === "/__vault/activity");
+      // The MCP's reads and patches have their own buckets; RANKLENS_VAULT_API_LIMIT_SCALE multiplies them (the tests that drive dozens of edits a minute set it).
+      const scale = Math.max(1, Number(process.env.RANKLENS_VAULT_API_LIMIT_SCALE) || 1);
       const [bucket, max] = isPut
         ? ["vput", 30]
         : isMeta
-          ? ["vmeta", 120]
+          ? ["vmeta", 120 * scale]
           : isTables
-            ? ["vtables", 120]
+            ? ["vtables", 120 * scale]
             : isPatch
-              ? ["vpatch", 60]
+              ? ["vpatch", 60 * scale]
               : ["vget", 10];
       const retryS = overLimit(`${ip}:${bucket}`, max, 60 * 1000);
       if (retryS) return rateLimited(res, retryS);

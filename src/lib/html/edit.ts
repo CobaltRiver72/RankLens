@@ -58,6 +58,62 @@ export function insertBlock(html: string, block: string, at: At = "end"): string
   return sanitizeHtml(parts.join(""));
 }
 
+/** The HTML without the top-level block at `index` (0-based). */
+export function removeAt(html: string, index: number): string {
+  const parts = splitBlocks(html);
+  if (index < 0 || index >= parts.length) return html;
+  parts.splice(index, 1);
+  return sanitizeHtml(parts.join(""));
+}
+
+/** The HTML with the top-level block at `index` replaced by `block` (HTML; sanitized with the rest). */
+export function replaceAt(html: string, index: number, block: string): string {
+  const parts = splitBlocks(html);
+  if (index < 0 || index >= parts.length) return html;
+  parts[index] = block;
+  return sanitizeHtml(parts.join(""));
+}
+
+export interface LinkChange {
+  url?: string;
+  anchor?: string;
+  /** null = followed. */
+  rel?: "nofollow" | "sponsored" | "ugc" | null;
+  newTab?: boolean;
+  anchorType?: string | null;
+  /** Take the link off and keep its text. */
+  unlink?: boolean;
+}
+
+/**
+ * Change or take off the nth link (1-based, in document order) of the HTML. Returns the new HTML, or null when there is no such link.
+ * Changing the anchor replaces the link's text (any bold or italic inside it goes).
+ */
+export function changeLink(html: string, n: number, change: LinkChange): string | null {
+  const re = /<a((?:\s[^>]*)?)>([\s\S]*?)<\/a>/g;
+  let i = 0;
+  let done = false;
+  const out = html.replace(re, (whole, attrs: string, inner: string) => {
+    if (++i !== n) return whole;
+    done = true;
+    if (change.unlink) return inner;
+    const get = (name: string) => {
+      const m = new RegExp(`\\s${name}="([^"]*)"`).exec(attrs);
+      return m ? decodeAttr(m[1]) : "";
+    };
+    const rels = get("rel").split(/\s+/).filter(Boolean);
+    const keepRels = rels.filter((r) => r === "noopener" || r === "noreferrer");
+    const relPick = change.rel === undefined ? rels.find((r) => r === "nofollow" || r === "sponsored" || r === "ugc") : (change.rel ?? undefined);
+    const newTab = change.newTab ?? get("target") === "_blank";
+    const type = change.anchorType === undefined ? get("data-anchor-type") : (change.anchorType ?? "");
+    const q = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const href = change.url ?? get("href");
+    const rel = [relPick, ...keepRels].filter(Boolean).join(" ");
+    return `<a href="${q(href)}"${rel ? ` rel="${q(rel)}"` : ""}${newTab ? ' target="_blank"' : ""}${type ? ` data-anchor-type="${q(type)}"` : ""}${get("class") ? ` class="${q(get("class"))}"` : ""}>${change.anchor === undefined ? inner : escText(change.anchor)}</a>`;
+  });
+  return done ? sanitizeHtml(out) : null;
+}
+
 export interface WrapResult {
   html: string;
   /** The words as they were written (the link's text), or null when the anchor was not found. */
