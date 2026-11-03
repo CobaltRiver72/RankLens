@@ -67,7 +67,6 @@ export function Setup({ project }: { project: Project }) {
     );
   }
 
-  const toGo = status.total - status.doneCount;
   const costTotal = status.items.reduce((n, i) => n + (i.monthlyCost ?? 0), 0);
   const phase = status.phase;
 
@@ -149,7 +148,7 @@ export function Setup({ project }: { project: Project }) {
       <StatGrid cols={3}>
         <StatCard
           label="Tracking"
-          value={status.ready ? (status.readySince ? `Ready since ${fmtDate(status.readySince)}` : "Ready") : `${toGo} left`}
+          value={status.ready ? (status.readySince ? `Ready since ${fmtDate(status.readySince)}` : "Ready") : `${status.doneCount} of ${status.total} set up`}
           tone={status.ready ? "good" : "warning"}
           meta={status.ready ? (status.items.find((i) => i.key === "ga4")?.status === "done" ? "Everything is set up." : "Google Analytics is recommended, not required.") : `Still to do: ${status.items.filter((i) => i.required && i.status !== "done" && i.status !== "not_needed").map((i) => i.label).join(", ")}`}
         />

@@ -61,19 +61,21 @@ function CoverageCard({ row, nav, running }: { row: CoverageRow; nav: MarketNav;
         <Chip variant={st.variant}>{st.word}</Chip>
       </div>
       {running.length > 0 && <RunningNow items={running} />}
-      <p className="text-xs text-muted-foreground">{row.note}</p>
-      <p className="text-xs text-muted-foreground">
-        {row.cadence}
-        {row.lastAt ? ` · last read ${fmtDateTime(row.lastAt)}` : ""}
-      </p>
+      {/* The chip already says "Not measured": the note and the cadence say it again only when they add something. */}
+      {!(row.state === "off" && /^not measured$/i.test(row.note.trim())) && <p className="text-xs text-muted-foreground">{row.note}</p>}
+      {(row.lastAt || !(row.state === "off" && /^off$/i.test(row.cadence.trim()))) && (
+        <p className="text-xs text-muted-foreground">
+          {row.cadence}
+          {row.lastAt ? ` · last read ${fmtDateTime(row.lastAt)}` : ""}
+        </p>
+      )}
       {sw && (
         <div className="mt-auto pt-1">
-          <Button size="sm" variant="outline" className="w-full justify-between" onClick={() => nav.openSwitch(sw.kind)}>
-            <span className="min-w-0 truncate">
-              {sw.label}
-              {row.costPerMonthUsd != null ? ` · ${fmtMoney(row.costPerMonthUsd)} a month` : ""}
-            </span>
-            <ArrowRight aria-hidden />
+          {/* The price is its own part, never cut: a long switch name shortens, the cost stays. */}
+          <Button size="sm" variant="outline" className="w-full justify-between" onClick={() => nav.openSwitch(sw.kind)} title={`${sw.label}${row.costPerMonthUsd != null ? ` · ${fmtMoney(row.costPerMonthUsd)} a month` : ""}`}>
+            <span className="min-w-0 truncate">{sw.label}</span>
+            {row.costPerMonthUsd != null && <span className="shrink-0 tabular-nums text-muted-foreground">{fmtMoney(row.costPerMonthUsd)} a month</span>}
+            <ArrowRight aria-hidden className="ml-auto shrink-0" />
           </Button>
         </div>
       )}

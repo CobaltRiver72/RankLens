@@ -7,6 +7,7 @@
 //
 // Wide screens: a DataTable in a TableFrame. Below 1100px each market is a card (PhoneCards), so nothing scrolls sideways.
 
+import { chipLabel } from "@/lib/market/visibility";
 import * as React from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { ArrowUpRight, Target } from "lucide-react";
@@ -60,7 +61,7 @@ function CellView({ cell, place, cover, nav }: { cell: Cell; place: Place; cover
     <>
       <span className="flex min-w-0 items-center gap-1">
         <span className="sr-only">{st.word}: </span>
-        <Chip variant={st.variant}>{cell.label}</Chip>
+        <Chip variant={st.variant}>{chipLabel(cell.label)}</Chip>
         {proof && <ArrowUpRight className="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden />}
       </span>
       {line && <span className="mt-0.5 block truncate text-xs text-muted-foreground">{line}</span>}

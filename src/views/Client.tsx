@@ -301,7 +301,7 @@ export function Client() {
       label: (
         <>
           Setup
-          {lock.status && !lock.ready && <Chip variant={lock.unlocked ? "info" : "warning"}>{lock.unlocked ? "Unlocked" : `${lock.status.total - lock.status.doneCount} to go`}</Chip>}
+          {lock.status && !lock.ready && <Chip variant={lock.unlocked ? "info" : "warning"}>{lock.unlocked ? "Unlocked" : `${lock.status.doneCount} of ${lock.status.total} set up`}</Chip>}
         </>
       ),
     },

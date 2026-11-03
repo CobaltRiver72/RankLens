@@ -41,7 +41,11 @@ export function StatCard({
     <div title={title} className={cn("flex h-full min-h-24 min-w-0 flex-col rounded-xl border bg-card p-4 shadow-soft", className)}>
       <div className="truncate text-xs font-medium text-muted-foreground">{label}</div>
       <div className={cn("mt-1 truncate text-2xl font-semibold tabular-nums", TONE[tone])}>{value}</div>
-      {meta && <div className="mt-0.5 truncate text-xs text-muted-foreground">{meta}</div>}
+      {meta && (
+        <div className="mt-0.5 truncate text-xs text-muted-foreground" title={typeof meta === "string" ? meta : undefined}>
+          {meta}
+        </div>
+      )}
       {link && onLink && (
         <button type="button" onClick={onLink} className="mt-auto inline-flex items-center gap-1 pt-2 text-xs font-medium text-primary hover:underline">
           {link} <ArrowRight className="h-3 w-3" aria-hidden />

@@ -3,6 +3,7 @@
 // The month running is "so far". Earlier months are rebuilt only from what is already stored (the button says so): nothing here is ever bought.
 // A place nobody measures says "not measured" here (the client copy leaves it out): never a zero.
 
+import { chipLabel } from "@/lib/market/visibility";
 import * as React from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { ArrowDown, ArrowUp, Loader2, RefreshCw } from "lucide-react";
@@ -44,7 +45,7 @@ function PlaceCell({ p }: { p: PlaceView }) {
     <span className="block min-w-0" title={[p.label, `${MOVE_WORD[p.move]}${p.before ? ` (was ${p.before.label})` : ""}`, p.leader ? `Leads: ${p.leader.name} (${p.leader.why})` : p.youLead ? "The client leads here" : ""].filter(Boolean).join("\n")}>
       <span className="flex min-w-0 items-center gap-1">
         <span className="sr-only">{MOVE_WORD[p.move]}: </span>
-        <Chip variant="neutral">{p.label}</Chip>
+        <Chip variant="neutral">{chipLabel(p.label)}</Chip>
         <Arrow move={p.move} />
       </span>
       {under && <span className="mt-0.5 block truncate text-xs text-muted-foreground">{under}</span>}
@@ -217,6 +218,7 @@ export function ShareOfMarket({ projectId }: { projectId: string }) {
             ) : (
               <>
                 <span className="font-semibold tabular-nums">About {view.overall.share}%</span> of {view.overall.markets === 1 ? "its market" : `its ${view.overall.markets} markets`}
+                {markets.length > view.overall.markets ? ` (the other ${markets.length - view.overall.markets} of the ${markets.length} below have too few places read)` : ""}
                 {view.overall.before != null && view.overall.move !== "same" ? `, ${view.overall.move} from ${view.overall.before}%` : view.overall.before != null ? `, about the same as last month (${view.overall.before}%)` : ", first month"}
                 {view.against ? ` (against ${monthLabel(view.against.month)})` : ""}.
               </>

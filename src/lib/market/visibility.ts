@@ -54,6 +54,9 @@ export function organicCell(o: { position: number | null; depth: number; checked
   };
 }
 
+/** A cell's label as a chip in a narrow column: "#8 (outside the top 3)" is cut to "#8 (outside the t…" there, so it reads "#8 (not top 3)" (the full words stay in the hover). */
+export const chipLabel = (label: string): string => label.replace(/ \(outside the top 3\)$/, " (not top 3)");
+
 /** The client's best position in the map pack check (the top 3 counts for the number; 4-10 is close). */
 export function mapPackCell(o: { position: number | null; depth: number; checkedAt: number; place: string | null; proof: Proof }): Cell {
   const { position: pos } = o;
