@@ -39,3 +39,10 @@ assert.equal(r.ok, true);
 const files = fs.readdirSync(path.join(dir, "spend")).filter((f) => f.endsWith(".json")).sort();
 assert.deepEqual(files, ["2026-10-22.json"], `the spend went to the day it was read for, not the next one (${files})`);
 ok("a reserve straddling Pacific midnight is written to the day it read");
+
+// 4. The Costs headline in a ledger month is the sum of what was charged, not the larger "reserved" daily log
+import { buildCostReport } from "../src/lib/costs/report.ts";
+const mk = (feature, amount, extra = {}) => ({ month: "2026-11", vendor: "DataForSEO", category: "data-apis", feature, client: "c1", amount, currency: "USD", how: "charged", ...extra });
+const rep = buildCostReport({ month: "2026-11", generatedOn: "2026-11-02", lines: [], overrides: [], measured: [mk("rankings", 1.0, { charged: true }), mk("grid", 0.5, { charged: true })], daily: [{ day: "2026-11-01", dataforseoUsd: 3.2, aiUsd: 0, ahrefsUnits: 0, semrushUnits: 0 }], clients: [{ id: "c1", name: "One" }], comparison: [] });
+assert.equal(rep.dataforseo.total, 1.5, "headline = itemised charges (the 3.2 reserved is not added on top)");
+ok("the Costs headline matches its lines in a ledger month");
