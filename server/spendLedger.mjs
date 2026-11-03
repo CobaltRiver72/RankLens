@@ -499,11 +499,12 @@ export function openSpendLedger(db, { now = Date.now, readBalance = async () => 
         .prepare(
           `SELECT client, COUNT(*) AS calls, COALESCE(SUM(COALESCE(expected, 0)), 0) AS expected, COALESCE(SUM(charged), 0) AS charged, COALESCE(SUM(over), 0) AS flagged,
                   COALESCE(SUM(CASE WHEN over = 1 THEN charged - COALESCE(expected, 0) END), 0) AS over,
-                  COALESCE(SUM(CASE WHEN feature IN (${planList}) THEN charged END), 0) AS planned
+                  COALESCE(SUM(CASE WHEN feature IN (${planList}) THEN charged END), 0) AS planned,
+                  COALESCE(SUM(CASE WHEN feature = 'volumes' THEN charged END), 0) AS volumes
            FROM dfs_call WHERE month = ? GROUP BY client`,
         )
         .all(month)) {
-        out[r.client] = { calls: r.calls, expected: round6(r.expected), charged: round6(r.charged), flagged: r.flagged, over: round6(r.over), planned: round6(r.planned) };
+        out[r.client] = { calls: r.calls, expected: round6(r.expected), charged: round6(r.charged), flagged: r.flagged, over: round6(r.over), planned: round6(r.planned), volumes: round6(r.volumes) };
       }
       return out;
     },

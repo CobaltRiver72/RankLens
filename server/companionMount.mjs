@@ -90,12 +90,15 @@ export function createSpendGuard(stateDir, { now = Date.now } = {}) {
    * permissions or disk error) throws, because answering "0 spent" there reset the ceiling for the day and let every
    * paid call through uncounted — a failure that costs money and says nothing.
    */
+  /** The record carries the day it was read for (not listed when saved), so the write after it goes to the SAME day's file even across Pacific midnight. */
+  const forDay = (rec, day) => Object.defineProperty(rec, "day", { value: day, enumerable: false });
   async function read() {
+    const day = today();
     let raw;
     try {
-      raw = await fs.readFile(file(), "utf8");
+      raw = await fs.readFile(path.join(dir, `${day}.json`), "utf8");
     } catch (e) {
-      if (e?.code === "ENOENT") return { ahrefsUnits: 0, dataforseoUsd: 0, semrushUnits: 0, mangoolsRows: 0, aiUsd: 0 };
+      if (e?.code === "ENOENT") return forDay({ ahrefsUnits: 0, dataforseoUsd: 0, semrushUnits: 0, mangoolsRows: 0, aiUsd: 0 }, day);
       throw new Error(`today's spend file cannot be read (${e?.code || e?.message || e})`);
     }
     let rec;
@@ -113,7 +116,7 @@ export function createSpendGuard(stateDir, { now = Date.now } = {}) {
       const v = rec?.today?.[k] ?? (k === "dataforseoUsd" ? rec?.limitUsd : undefined);
       if (typeof v === "number" && Number.isFinite(v) && v > 0) todayLimits[k] = v;
     }
-    return { ahrefsUnits: num(rec?.ahrefsUnits), dataforseoUsd: num(rec?.dataforseoUsd), semrushUnits: num(rec?.semrushUnits), mangoolsRows: num(rec?.mangoolsRows), aiUsd: num(rec?.aiUsd), ...(Object.keys(todayLimits).length ? { today: todayLimits } : {}) };
+    return forDay({ ahrefsUnits: num(rec?.ahrefsUnits), dataforseoUsd: num(rec?.dataforseoUsd), semrushUnits: num(rec?.semrushUnits), mangoolsRows: num(rec?.mangoolsRows), aiUsd: num(rec?.aiUsd), ...(Object.keys(todayLimits).length ? { today: todayLimits } : {}) }, day);
   }
 
   /** What a refused call says when the count cannot be trusted: nothing is spent until it can. */
@@ -134,10 +137,13 @@ export function createSpendGuard(stateDir, { now = Date.now } = {}) {
 
   async function write(rec) {
     await fs.mkdir(dir, { recursive: true });
-    const tmp = `${file()}.${process.pid}.${Date.now()}.tmp`;
+    // The day the record was read for: a reserve straddling Pacific midnight used to write day D's totals into D+1's file (and the log), inflating the new day for good.
+    const day = rec.day ?? today();
+    const target = path.join(dir, `${day}.json`);
+    const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
     await fs.writeFile(tmp, JSON.stringify(rec), "utf8");
-    await fs.rename(tmp, file());
-    logDay(today(), rec);
+    await fs.rename(tmp, target);
+    logDay(day, rec);
   }
 
   // Check and record are ONE step. As two separate awaits, ten jobs posted
