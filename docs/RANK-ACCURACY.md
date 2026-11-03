@@ -135,6 +135,44 @@ between the two runs becomes the default: `set_check_location { project, mode, n
 two choices on the Check location card in Client → Location. If the pin also beats the city name for own-city keywords at a client whose shop is far
 from its city's centre, that client alone is set to the pin. Changing it starts a new baseline in the change log; stored checks are never changed.
 
+## 6b. Test results so far (3 Nov, interim: one run, no repeat yet)
+
+Run through the live tools (this branch is not deployed, so the arms are the live rules: **pin** = the client's confirmed pin, no location override;
+**city name** = `location: "Fresno, CA"`; **ZIP** = `location: "93710,California,United States"`). All stored as normal checks (their `location`,
+`checkedFrom` and `askedLocation` say which arm). Computer + phone, depth 20, standard queue. Spent about **$0.13 of the $1.00 cap**.
+Only Tint Pros Fresno has all three arms so far.
+
+**DataForSEO accepts the ZIP name `93710,California,United States`** (so the ZIP name format in §2 is confirmed for that ZIP).
+
+Tint Pros Fresno: the client's organic position, and the 3-pack place, per arm (c = city name, p = shop pin, z = ZIP 93710; "-" = not in the top 20 read; pack "-" = not in the 3-pack):
+
+| Keyword (type) | Device | City name | Shop pin | ZIP 93710 |
+|---|---|---|---|---|
+| ppf fresno (own city) | computer | 1 | 1 | 6 |
+| | phone | 9 | 9 | 13 |
+| paint protection film fresno (own city) | computer | 3 | 3 | 7 |
+| | phone | 11 | 11 | 6 |
+| ceramic coating fresno (own city) | computer | 16 | - | 6 |
+| | phone | - | 6 | 6 |
+| tint shop fresno (own city) | computer, pack | #1 | - | #1 |
+| | phone, pack | #1 | #2 | #1 |
+| ppf near me | computer / phone | - / 13 | - / - | - / - |
+| ceramic coating near me | computer / phone | - / - | - / - | - / - |
+| car tint near me | computer, pack | #3 | #2 | #1 |
+| | phone: organic, pack | 1, #3 | -, - | -, #1 |
+| tint shop near me | computer, pack | #3 | - | #2 |
+| | phone: organic, pack | 5, #3 | 5, - | 5, #1 |
+
+Search Console, 4 Oct to 3 Nov, all devices, average position: ppf fresno **17.0**, ceramic coating fresno **16.3**, ppf near me **18.8**, tint near me **4.5**.
+
+What this much shows, and what it does not:
+
+- **City name and pin agreed on every own-city "ppf fresno" and "paint protection film fresno" cell** (same position on both devices): for own-city keywords the two are interchangeable at this shop. The ZIP moved the same cells (desktop 1 to 6, 3 to 7), so the ZIP is a different place from both.
+- **On near-me and pack results the three arms disagree** (the 3-pack place for "car tint near me" was #3 / #2 / #1 and, on a phone, present / absent / present). Whether that is the method or run-to-run noise cannot be told without the repeat run; **this is the number the repeat must give before anything is concluded.**
+- Against Search Console, the city-name check is closest on "ceramic coating fresno" (desktop 16 against 16.3 in Search Console) and "ppf near me" (phone 13 against 18.8); no arm is close on "ppf fresno" (all arms 1 to 13 against 17). One shop, one run: not a winner yet.
+- **Not done yet:** Kalraj's own searches (the Fresno set is stored: city 21:24 UTC, pin 21:28, ZIP 21:34, 8 keywords, both devices), the repeat an hour later, the 407 Sunset Customs and DaVinci of Michigan arms (their pin arms and 407's city arm are stored but each job is held open by one slow DataForSEO task, which blocks that client's next job), and the third client. No recommendation changes until those are in; the defaults in §5 stand.
+- **AI Overview refund:** not tested (no `load_async_ai_overview` was added to these checks); the spend ledger can show it on the next check that asks for it.
+
 ## 7. Other DataForSEO features worth adding, with their cost
 
 | Feature | What it gives | Cost | Verdict |
