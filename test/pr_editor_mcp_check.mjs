@@ -306,6 +306,20 @@ assert.ok(row.bodyHtml.includes('href="tel:+13038565983"') && !row.links.some((l
   assert.ok(!(await vaultTable("placementKit")).find((k) => k.id === "kit|lp1").copyHtml.includes("Dry?"));
   log("  ok: kits take bodyHtml and blocks; meta fields, rel and extra links follow; reads return them; hard rules and the server rule hold");
 
+  // 6. the server's routes behind the sign-in: the link check never asks a private address, and needs the session.
+  log("\n6. routes");
+  const anon = await realFetch(`${base}/api/links/check`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ urls: ["https://example.com/"] }), redirect: "manual" });
+  assert.ok(anon.status === 401 || anon.status === 302 || anon.status === 403, `signed-out is turned away: ${anon.status}`);
+  const lc = await realFetch(`${base}/api/links/check`, { method: "POST", headers: { cookie, "content-type": "application/json" }, body: JSON.stringify({ urls: ["http://127.0.0.1:9/", "not a url"] }) });
+  assert.equal(lc.status, 200);
+  const lcb = await lc.json();
+  assert.equal(lcb.results.length, 2);
+  assert.ok(lcb.results.every((r) => r.ok === false), JSON.stringify(lcb));
+  assert.match(lcb.results[0].error, /not a public website/, "a private address is never asked");
+  const rawFile = await realFetch(`${base}/api/files/${"0".repeat(64)}?raw=1`, { headers: { cookie } });
+  assert.ok([404, 503].includes(rawFile.status), `no file store here: ${rawFile.status}`);
+  log("  ok: /api/links/check needs the session and never asks a private address; ?raw=1 is routed");
+
   console.log("\npr_editor_mcp_check: all passed");
 }
 

@@ -40,7 +40,7 @@ export async function checkOne(url, fetchImpl = safeFetch) {
     if (res.status === 405 || res.status === 501 || res.status === 403) res = await attempt("GET");
     return { url, status: res.status, ok: res.status >= 200 && res.status < 400, ...(res.redirected || (res.url && res.url !== u.toString()) ? { redirected: true, finalUrl: String(res.url) } : {}) };
   } catch (e) {
-    return { url, status: null, ok: false, error: e?.name === "AbortError" ? "It did not answer in time." : /private|blocked/i.test(String(e?.message)) ? "That address is not a public website." : "It could not be reached." };
+    return { url, status: null, ok: false, error: e?.name === "AbortError" ? "It did not answer in time." : (e?.name === "BlockedAddressError" || e?.code === "ERR_BLOCKED_ADDRESS" || /private|blocked/i.test(String(e?.message))) ? "That address is not a public website." : "It could not be reached." };
   }
 }
 
