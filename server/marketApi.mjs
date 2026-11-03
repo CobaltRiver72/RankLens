@@ -12,6 +12,7 @@
 // POST /api/market/changes/note?client=&id=   body { note?, reviewed?, action?, annotationId? }: write a note on a change or a day
 // GET  /api/market/preview[?client=&force=1]      what is due now (force: every scheduled keyword) and what it would cost (spends nothing)
 // POST /api/market/run?client=[&force=1]          run what is due for a client now (force: all its scheduled keywords). Spends.
+// POST /api/market/recover-checks[?confirm=1]      FREE: Google checks bought but lost (errored, task id kept, last 29 days): read again by task id and stored as good checks. Without confirm=1 only the count.
 //
 // Where checks are run from (docs/LOCAL-AND-AI-PLAN.md, L0):
 // GET  /api/market/listings?client=&domain=&name=[&name=]   the client's own Google listing in the stored map checks, with its pin
@@ -691,6 +692,14 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
         }
         void scheduler.run({ projectId: client, force: url.searchParams.get("force") === "1" }).catch(() => {});
         return sendJson(res, 202, { ok: true, started: true, progress: scheduler.progress(client) }), true;
+      }
+      // Free recovery of Google checks whose answer was thrown away (server/recoverChecks.mjs): reads the tasks again by id (task_get, free; nothing is posted)
+      // and stores each answer as a good check at the time it was bought. A dry run (the default) only counts; ?confirm=1 reads and stores.
+      if (req.method === "POST" && p === "/api/market/recover-checks") {
+        const { recoverLostChecks } = await import("./recoverChecks.mjs");
+        const { dataforseoSerp } = await import("./rankScheduler.mjs");
+        const r = await recoverLostChecks({ store, serp: dataforseoSerp(), now, dryRun: url.searchParams.get("confirm") !== "1" });
+        return sendJson(res, 200, { ok: true, ...r }), true;
       }
       // After the app's own Google checks (SERP Explorer, Check again): copy them into the store and let each keyword's depth follow its ranking.
       if (req.method === "POST" && p === "/api/market/adapt-depth") {

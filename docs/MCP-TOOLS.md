@@ -1586,6 +1586,14 @@ Write (dryRun: true first). Reads one file from THIS computer (an absolute path 
 | `name` | string |  | A display name (default: the file name). |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
+### `recover_lost_checks`
+
+FREE: reads answers DataForSEO already holds, no new tasks are posted and nothing is bought. Some scheduled Google checks (28-31 Oct 2026) were bought but their answers were thrown away: the check was stored as an errored 'Task Not Found' check with its task id kept. DataForSEO keeps a task's answer 30 days and reading it again by id costs nothing. Without confirm: true this is a DRY RUN: it says how many such checks there are (within the last 29 days) and for which clients, and reads nothing. With confirm: true it reads each answer and stores it as a good check in the history, stamped with the time of the original attempt. The errored row stays; the vault's latest check per keyword is not touched. An answer still not found is left for a later run; running it twice stores nothing twice. Reports { candidates, recovered, stillNotFound, alreadyRecovered, errors, byClient }.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `confirm` | boolean |  | true: really read and store the answers (free). Without it only counts, and reads nothing. |
+
 ## Read tools (new)
 
 ### `links_to_page`
