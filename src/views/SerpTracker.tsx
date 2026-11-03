@@ -32,6 +32,7 @@ import { Tabs, type TabItem } from "@/components/ui/tabs";
 import { fmtAgo, fmtMoney } from "@/lib/ui/format";
 import type { SerpCheckRow } from "@/views/serp/columns";
 import { SerpDetailSheet } from "@/views/serp/SerpDetailSheet";
+import { InFlightChecks } from "@/views/serp/InFlightChecks";
 import { CheckAgain, CheckDeeper } from "@/views/serp/CheckAgain";
 import { CheckNow, type PlaceDefaults } from "@/views/serp/CheckNow";
 import { EveryCheck } from "@/views/serp/EveryCheck";
@@ -230,6 +231,8 @@ export function SerpTracker() {
           title={`${spend.estimated ? "Includes the list price for checks made before DataForSEO's own price was kept (13 Oct 2026). " : ""}Counts only the checks kept in this view: a scheduled keyword keeps its newest check here, the others are stored on the server. The month's whole spend is on the Costs page.`}
         />
       </StatGrid>
+
+      <InFlightChecks projectId={projectId} />
 
       <Tabs label="SERP Explorer" tabs={tabs} value={tab} onChange={setTab} />
 

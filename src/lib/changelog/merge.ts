@@ -50,6 +50,15 @@ export interface SpendRunIn {
   charged: number;
   calls?: number;
 }
+/** A Google check job on the server (server/serpJobs.mjs), as far as the Log needs it. */
+export interface SerpJobIn {
+  id: string;
+  startedAt: number;
+  source: string;
+  label: string;
+  depth?: number;
+  entries: readonly { keyword: string; location: string; device: string; status: string; error?: string; checkId?: string }[];
+}
 export interface CheckIn {
   id: string;
   keyword: string;
@@ -147,6 +156,8 @@ export interface LogSources {
   records?: RecordsIn;
   spend?: readonly SpendRunIn[];
   checks?: readonly CheckIn[];
+  /** Google check jobs on the server: a check is a row from the moment it is posted ("waiting"), not only once its answer is stored. */
+  serpJobs?: readonly SerpJobIn[];
   scans?: readonly ScanIn[];
   scanAsides?: readonly ScanAsideIn[];
   scanDeletes?: readonly ScanDeleteIn[];
@@ -584,6 +595,59 @@ export function entriesFromChecks(checks: readonly CheckIn[], runs: readonly Spe
   return { entries, used };
 }
 
+/**
+ * A check a person (or Claude) started, from the moment DataForSEO has it: "SERP check: car wrap fresno (waiting for Google)". When its answer is
+ * stored the check's own row (entriesFromChecks) takes over, so a job lists only what is still on its way, or what failed with nothing stored.
+ * The spend run that opened with it is returned in `used`, so it is not listed a second time as "Paid: Check again".
+ */
+export function entriesFromSerpJobs(jobs: readonly SerpJobIn[], runs: readonly SpendRunIn[] = []): { entries: ChangeEntry[]; used: Set<string> } {
+  const used = new Set<string>();
+  const entries: ChangeEntry[] = [];
+  for (const j of jobs) {
+    const waiting = j.entries.filter((e) => e.status === "posted" || e.status === "queued" || e.status === "posting");
+    const lost = j.entries.filter((e) => e.status === "failed" && !e.checkId);
+    if (!waiting.length && !lost.length) continue;
+    const run = runs.find((r) => !used.has(r.id) && r.label === j.label && Math.abs(r.startedAt - j.startedAt) < 120_000);
+    if (run) used.add(run.id);
+    const who = whoOfSpend(j.source);
+    const cost = run && run.charged > 0 ? { usd: run.charged, balanceBefore: run.balanceBefore ?? null, balanceAfter: run.balanceAfter ?? null } : undefined;
+    const group = (list: typeof j.entries) => {
+      const keywords = [...new Set(list.map((e) => e.keyword))];
+      const places = [...new Set(list.map((e) => `${String(e.location).split(",")[0]} · ${e.device === "mobile" ? "phone" : "computer"}`))];
+      return { keywords, single: keywords.length === 1, place: places.length === 1 ? places[0] : `${places.length} places` };
+    };
+    if (waiting.length) {
+      const g = group(waiting);
+      entries.push({
+        id: `job|${j.id}|waiting`,
+        at: j.startedAt,
+        kind: "checks",
+        who,
+        title: g.single ? `SERP check: ${g.keywords[0]} (waiting for Google)` : `SERP check: ${g.keywords.length} keywords (waiting for Google)`,
+        detail: `Posted to DataForSEO${j.depth ? `, top ${j.depth}` : ""} · ${g.place}. The answer is stored when Google gives it, even if no page is open.`,
+        ...(g.single ? { subject: { kind: "keyword" as const, value: g.keywords[0] } } : { items: g.keywords.slice(0, 8), count: g.keywords.length }),
+        ...(cost ? { cost } : {}),
+        source: "serp-job",
+      });
+    }
+    if (lost.length) {
+      const g = group(lost);
+      entries.push({
+        id: `job|${j.id}|failed`,
+        at: j.startedAt,
+        kind: "checks",
+        who,
+        title: g.single ? `SERP check failed: ${g.keywords[0]}` : `SERP check failed: ${g.keywords.length} keywords`,
+        detail: `${lost[0].error ?? "No answer was stored."} · ${g.place}`,
+        ...(g.single ? { subject: { kind: "keyword" as const, value: g.keywords[0] } } : { items: g.keywords.slice(0, 8), count: g.keywords.length }),
+        ...(cost && !waiting.length ? { cost } : {}),
+        source: "serp-job",
+      });
+    }
+  }
+  return { entries, used };
+}
+
 /** A map grid scan, one entry each, with its own cost. */
 export function entriesFromScans(scans: readonly ScanIn[]): ChangeEntry[] {
   return scans.map((s) => {
@@ -738,11 +802,13 @@ export function buildChangeLog(s: LogSources): ChangeEntry[] {
   const runs = s.spend ?? [];
   const checks = entriesFromChecks(s.checks ?? [], runs);
   const scans = entriesFromScans(s.scans ?? []);
-  const spend = entriesFromSpend(runs, { used: checks.used, scans: s.scans });
+  const jobs = entriesFromSerpJobs(s.serpJobs ?? [], runs.filter((r) => !checks.used.has(r.id)));
+  const spend = entriesFromSpend(runs, { used: new Set([...checks.used, ...jobs.used]), scans: s.scans });
   const all = [
     ...activity,
     ...records,
     ...checks.entries,
+    ...jobs.entries,
     ...scans,
     ...entriesFromScanAsides(s.scanAsides ?? []),
     ...entriesFromScanDeletes(s.scanDeletes ?? [], s.tz),

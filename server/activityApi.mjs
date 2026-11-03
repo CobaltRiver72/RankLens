@@ -34,7 +34,7 @@ export function recentClaude(entries, now) {
   return entries.filter((e) => e.who === "claude" && !e.dayOnly && now - e.at < CLAUDE_WINDOW_MS && e.at <= now + 60_000).sort((a, b) => b.at - a.at);
 }
 
-export function createActivityApi({ ledger, scheduler, changeLog, names, sendJson, now = () => Date.now() }) {
+export function createActivityApi({ ledger, scheduler, changeLog, names, sendJson, serpJobs = () => null, now = () => Date.now() }) {
   async function read(client) {
     const t = now();
     const nameOf = await names().catch(() => new Map());
@@ -43,6 +43,18 @@ export function createActivityApi({ ledger, scheduler, changeLog, names, sendJso
     for (const p of scheduler()?.progressAll?.() ?? []) {
       if (p.done) continue;
       running.push({ kind: "rank", client: p.client, clientName: nameOf.get(p.client) ?? null, label: "Google checks", startedAt: p.startedAt, progress: { done: p.answered ?? 0, total: p.total ?? 0 } }); // a failed answer is an answer: `failed` is a subset of `answered`
+    }
+    // Google checks a person or Claude started (server/serpJobs.mjs) that DataForSEO has and whose answer is not stored yet: listed by client and keyword, so a
+    // reload does not leave a paid check nobody can see (2026-11-03, Tint Pros Fresno).
+    const jobLabels = [];
+    for (const j of serpJobs()?.list?.() ?? []) {
+      const open = j.entries.filter((e) => e.status === "posted" || e.status === "queued" || e.status === "posting");
+      if (!open.length || t - j.startedAt >= STALE_ANY_MS) continue;
+      const keywords = [...new Set(open.map((e) => e.keyword))];
+      const places = [...new Set(open.map((e) => String(e.location).split(",")[0]))];
+      const devices = [...new Set(open.map((e) => e.device))];
+      jobLabels.push({ label: j.label, at: j.startedAt });
+      running.push({ kind: "check", client: j.client, clientName: nameOf.get(j.client) ?? null, label: String(j.action || "Google check"), source: j.source, startedAt: j.startedAt, jobId: j.id, keywords: keywords.slice(0, 5), keywordCount: keywords.length, place: places.length === 1 ? places[0] : `${places.length} places`, device: devices.length === 1 ? devices[0] : "both", depth: j.depth, progress: { done: j.entries.length - open.length, total: j.entries.length } });
     }
     const l = ledger();
     if (l) {
@@ -53,6 +65,7 @@ export function createActivityApi({ ledger, scheduler, changeLog, names, sendJso
         // The rank pass already shows above with its progress: the same work is not listed twice (its run carries no feature, only its label).
         const rankPass = r.feature === "google-check" || /^(scheduled )?rank checks/i.test(r.label ?? "");
         if (rankPass && running.some((x) => x.kind === "rank" && (x.client === client || !client))) continue;
+        if (jobLabels.some((x) => x.label === r.label && Math.abs(x.at - r.startedAt) < 120_000)) continue; // listed above, with its keywords
         running.push({ kind: "run", client, clientName: client ? (nameOf.get(client) ?? null) : null, label: r.label, source: r.source, startedAt: r.startedAt, checks: r.calls, charged: +Number(r.charged || 0).toFixed(4) });
       }
     }

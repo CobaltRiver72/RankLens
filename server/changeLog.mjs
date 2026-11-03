@@ -27,7 +27,7 @@ const MAX_SERIES = 40;
  * @param {{
  *   learn: ReturnType<typeof import("./learnData.mjs").createLearnData>,
  *   activity: { read(o: object): Promise<object[]> },
- *   market?: () => any | null, watch?: () => any | null, patches?: () => any | null, spend?: () => any | null,
+ *   market?: () => any | null, watch?: () => any | null, patches?: () => any | null, spend?: () => any | null, serpJobs?: () => any | null,
  *   zone?: () => Promise<string> | string,
  *   now?: () => number,
  * }} deps
@@ -38,6 +38,7 @@ export function createChangeLog(deps) {
   const w = () => deps.watch?.() ?? null;
   const ps = () => deps.patches?.() ?? null;
   const sp = () => deps.spend?.() ?? null;
+  const sj = () => deps.serpJobs?.() ?? null;
   const zone = async () => (deps.zone ? await deps.zone() : "America/Los_Angeles");
   const built = new Map(); // client → { at, entries }
 
@@ -113,6 +114,14 @@ export function createChangeLog(deps) {
       spend = [];
     }
 
+    // Google checks a person or Claude started: a row from the moment they are posted (waiting), before any answer is stored.
+    let serpJobs = [];
+    try {
+      serpJobs = sj() ? sj().list(clientId).filter((j) => t - j.startedAt < 3 * DAY).map((j) => ({ id: j.id, startedAt: j.startedAt, source: j.source, label: j.label, depth: j.depth, entries: j.entries.map((e) => ({ keyword: e.keyword, location: e.location, device: e.device, status: e.status, error: e.error, checkId: e.checkId })) })) : [];
+    } catch {
+      serpJobs = [];
+    }
+
     let activityRows = [];
     try {
       activityRows = await activity.read({ project: clientId, limit: ACTIVITY_CAP, cap: ACTIVITY_CAP });
@@ -134,6 +143,7 @@ export function createChangeLog(deps) {
       },
       spend,
       checks,
+      serpJobs,
       scans,
       scanAsides,
       scanDeletes,

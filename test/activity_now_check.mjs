@@ -66,6 +66,26 @@ assert.equal(r.claude.count, 13, "12 filed at once + 1");
 assert.equal(r.claude.lastAt, NOW - 2 * MIN);
 ok("the read: this client's checks first with progress, other clients' runs named, no double counting, Claude's count");
 
+// --- a Google check the server is waiting on is listed by client and keyword (2026-11-03: Tint Pros Fresno, nothing to see after a reload)
+{
+  const job = { id: "job_1", client: "p2", action: "Check again", label: "Check again: 1 keyword, Fresno", source: "person", startedAt: NOW - 3 * MIN, depth: 100, status: "running", entries: [{ keyword: "car wrap fresno", location: "Fresno,California,United States", device: "desktop", status: "posted" }] };
+  const withJob = createActivityApi({
+    now: () => NOW,
+    names: async () => new Map([["p2", "Tint Pros Fresno"]]),
+    scheduler: () => ({ progressAll: () => [] }),
+    serpJobs: () => ({ list: () => [job, { ...job, id: "job_2", entries: [{ ...job.entries[0], status: "answered" }] }] }),
+    // The spend run that opened with it is not a second row.
+    ledger: () => ({ runs: () => [{ id: "r9", startedAt: NOW - 3 * MIN + 1000, endedAt: null, client: "p2", feature: "", label: "Check again: 1 keyword, Fresno", source: "person", charged: 0.003 }], openProgress: () => new Map([["r9", { calls: 1, charged: 0.003, lastAt: NOW - MIN }]]) }),
+    changeLog: async () => null,
+    sendJson: () => {},
+  });
+  const out = await withJob.read(null);
+  assert.equal(out.running.length, 1, "one row: the waiting check (an answered job is not waiting, and its spend run is not listed twice)");
+  const row = out.running[0];
+  assert.deepEqual([row.kind, row.clientName, row.keywords, row.device, row.place, row.jobId], ["check", "Tint Pros Fresno", ["car wrap fresno"], "desktop", "Fresno", "job_1"]);
+  ok("running: a Google check the server is waiting on is listed with its client and keyword, once");
+}
+
 // --- schedule lines
 const lines = scheduleLines({ rankSchedule: { cadence: "weekly", depth: 20 }, mapsSchedule: { on: true }, mapGrid: { scheduled: [{ keyword: "a", cadence: "weekly" }, { keyword: "b", cadence: "weekly" }, { keyword: "c", cadence: "monthly" }] }, aiTracking: { on: true, cadence: "weekly" }, gbpTracking: { on: false } }, 71);
 assert.deepEqual(lines.map((l) => `${l.label}: ${l.value}`), ["Google results: Weekly · 71 keywords", "Google Maps: Weekly, with Google results", "Map grid: 3 keywords: 2 weekly, 1 monthly", "AI answers: Weekly", "Business Profiles: Off"]);

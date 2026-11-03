@@ -301,6 +301,7 @@ let changeLogRef = null;
 let activityApi = null;
 let spendApi = null;
 let marketStoreRef = null;
+let serpJobsRef = null;
 let aiStoreRef = null;
 // "Is tracking ready?" (onboardingStatus.mjs, onboardingApi.mjs): built on first use from the stores that are up.
 let onboardingApiHandle = null;
@@ -1115,6 +1116,7 @@ async function handleRequestInner(req, res) {
         const M = await import("./placementMonitor.mjs");
         activityApi = createActivityApi({
           ledger: () => spendLedger,
+          serpJobs: () => serpJobsRef,
           scheduler: () => rankSchedulerRef,
           changeLog: async () => {
             learnApiHandle ??= await buildLearnApi();
@@ -1534,6 +1536,7 @@ async function buildLearnApi() {
     watch: () => watchStoreRef,
     patches: () => wsStoreRef,
     spend: () => spendLedger,
+    serpJobs: () => serpJobsRef,
     zone: () => ownerSettings.timeZone(),
   }));
   return createLearnApi({ learn, sendJson: json, changeLog });
@@ -1753,6 +1756,7 @@ async function startMarket() {
       serpJobs = SJ.createSerpJobs({ adaptDepths: depthAdapter, vault: M2.createInProcessVault(vault.handle, "serp-jobs"), store: opened.store, spend: companion.spend, serp: R2.dataforseoSerp(), stateFile: path.join(STATE_DIR, "market", "serp-jobs.json") });
       void serpJobs.resume().then((r) => r.resumed && console.log(`[ranklens] serp jobs  picked up ${r.resumed} job(s) after the restart`)).catch((e) => console.warn("[ranklens] serp jobs  resume failed:", e?.message || e));
       serpJobs.startSweep();
+      serpJobsRef = serpJobs;
     });
     marketApi = createMarketApi({ store: opened.store, scheduler, adaptDepths: depthAdapter, sendJson: json, paid, serpJobs, overview: getMarketOverview, spend: companion.spend, gbp: gbpTracker, grid: gridScanner, area: areaTracker, volumes: volumeTracker, shots: shotTracker, readTables: async (names) => (await M0.createInProcessVault(vault.handle, "market-api").read(names))?.tables ?? {}, readProject: async (id) => (((await M0.createInProcessVault(vault.handle, "market-api").read(["project"]))?.tables.project) || []).find((p) => p.id === id && !p.trashedAt) ?? null, mapsLive: (await import("./rankScheduler.mjs")).dataforseoMapsLive() });
     marketState = "on";

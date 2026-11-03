@@ -7,7 +7,7 @@ import { normalizeMapsSchedule } from "../rank/mapsSchedule.ts";
 import { GRID_CADENCE_LABEL, GRID_CADENCES, gridSchedule } from "../grid/schedule.ts";
 
 export interface RunningItem {
-  kind: "rank" | "run";
+  kind: "rank" | "run" | "check";
   client: string | null;
   clientName: string | null;
   label: string;
@@ -16,6 +16,13 @@ export interface RunningItem {
   progress?: { done: number; total: number };
   checks?: number;
   charged?: number;
+  /** kind "check": a Google check the server holds (Check now / again / deeper), by keyword. */
+  jobId?: string;
+  keywords?: string[];
+  keywordCount?: number;
+  place?: string;
+  device?: string;
+  depth?: number;
 }
 export interface ActivityNow {
   ok: boolean;
@@ -38,7 +45,7 @@ export const isBusy = (a: ActivityNow | null, now = Date.now()) => !!a && (a.run
 /** The Market cards ("What is measured") a running item belongs to, from its kind and label (most runs carry no feature). */
 export type ActivityPlace = "organic" | "mapPack" | "grid" | "ai" | "aiKeyword" | "aiOverview" | "demand";
 export function placesOf(r: Pick<RunningItem, "kind" | "label">): ActivityPlace[] {
-  if (r.kind === "rank") return ["organic"];
+  if (r.kind === "rank" || r.kind === "check") return ["organic"];
   const l = r.label.toLowerCase();
   if (/^map grid/.test(l)) return ["grid"];
   if (/^(scheduled rank checks|rank checks|check now|check deeper|claude check|google checks)/.test(l)) return ["organic"];

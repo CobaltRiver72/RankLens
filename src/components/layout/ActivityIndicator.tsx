@@ -24,7 +24,7 @@ import { isBusy, scheduleLines, WHO_LABEL, type RunningItem } from "@/lib/activi
 import { useActivity } from "@/lib/activity/useActivity";
 
 export function ActivityIndicator() {
-  const { projectId, setView, setScreenTab } = useAppState();
+  const { projectId, setProjectId, setView, setScreenTab } = useAppState();
   const [open, setOpen] = React.useState(false);
   const { data, failed } = useActivity(projectId, open);
   const zone = useOwnerZone();
@@ -67,7 +67,12 @@ export function ActivityIndicator() {
               ) : (
                 <ul className="space-y-3">
                   {data.running.map((r, i) => (
-                    <RunningRow key={`${r.kind}-${r.client}-${r.startedAt}-${i}`} r={r} here={r.client === projectId} />
+                    <RunningRow
+                      key={`${r.kind}-${r.client}-${r.startedAt}-${i}`}
+                      r={r}
+                      here={r.client === projectId}
+                      onOpen={r.kind === "check" && r.client ? () => go(() => { if (r.client !== projectId) setProjectId(r.client!); setView("serp"); }) : undefined}
+                    />
                   ))}
                 </ul>
               )}
@@ -144,7 +149,8 @@ function Part({ title, action, children }: { title: string; action?: React.React
   );
 }
 
-function RunningRow({ r, here }: { r: RunningItem; here: boolean }) {
+function RunningRow({ r, here, onOpen }: { r: RunningItem; here: boolean; onOpen?: () => void }) {
+  if (r.kind === "check") return <CheckRow r={r} onOpen={onOpen} />;
   const pct = r.progress && r.progress.total > 0 ? Math.min(100, Math.round((r.progress.done / r.progress.total) * 100)) : null;
   return (
     <li className="space-y-1">
@@ -171,4 +177,40 @@ function RunningRow({ r, here }: { r: RunningItem; here: boolean }) {
       {r.progress && <Progress value={pct ?? 0} label={`${r.label}: ${r.progress.done} of ${r.progress.total} checked`} />}
     </li>
   );
+}
+
+/** A Google check the server holds, by client and keyword: "Tint Pros Fresno · car wrap fresno · computer · waiting 3 min", with a way to open it. */
+function CheckRow({ r, onOpen }: { r: RunningItem; onOpen?: () => void }) {
+  const words = (r.keywords ?? []).join(", ") + ((r.keywordCount ?? 0) > (r.keywords?.length ?? 0) ? ` +${(r.keywordCount ?? 0) - (r.keywords?.length ?? 0)} more` : "");
+  const device = r.device === "mobile" ? "phone" : r.device === "both" ? "computer and phone" : "computer";
+  return (
+    <li className="space-y-1">
+      <div className="flex items-baseline justify-between gap-2 text-xs">
+        <span className="min-w-0 truncate font-medium" title={`${r.clientName ?? ""} · ${words}`}>
+          {r.clientName ? `${r.clientName} · ` : ""}
+          {words}
+        </span>
+        <span className="shrink-0 text-muted-foreground">{waitingFor(r.startedAt)}</span>
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+        <span>{r.label}</span>
+        <span>
+          {r.place} · {device}
+          {r.depth ? ` · top ${r.depth}` : ""}
+        </span>
+        {r.source && <span>{WHO_LABEL[r.source] ?? r.source}</span>}
+        {onOpen && (
+          <Button variant="link" size="sm" className="h-auto px-0 text-xs" onClick={onOpen}>
+            Open <ArrowRight />
+          </Button>
+        )}
+      </div>
+    </li>
+  );
+}
+
+/** "waiting 3 min", "waiting under a minute". */
+export function waitingFor(startedAt: number, now: number = Date.now()): string {
+  const min = Math.round((now - startedAt) / 60_000);
+  return min < 1 ? "waiting under a minute" : min < 60 ? `waiting ${min} min` : `waiting ${Math.round(min / 60)} h`;
 }
