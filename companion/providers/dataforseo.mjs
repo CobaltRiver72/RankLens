@@ -48,6 +48,8 @@ const POLL_DELAY_MS = 5000;
 // 60s-per-item budget timed out on virtually every queued task and discarded
 // the PAID task ids. One wall-clock deadline covers the whole batch: once the
 // queue catches up, later items resolve on their first poll.
+// This is the wait for a caller that has someone waiting on the answer (SERP Explorer's "Check now", a job for Claude). The scheduler
+// does NOT wait this long: it passes `deadlineMs` (a share of one pass's wait) and reads whatever is still open on a later pass, free.
 const BATCH_DEADLINE_MS = 45 * 60 * 1000;
 
 function sleep(ms) {
@@ -166,7 +168,9 @@ async function pollTaskItems(id, auth, deadline, { initialDelay = true, signal, 
   // so this costs nothing and avoids the race entirely in the common case.
   if (initialDelay) await sleep(POLL_DELAY_MS);
   let notFoundSince = 0;
-  while (Date.now() < deadline) {
+  // Always asks at least ONCE, even when the deadline has already passed: a caller that has used up its wait still gets an answer that is
+  // already there (a pass that ran out of time used to give up on tasks that were long since ready, without looking).
+  for (let first = true; first || Date.now() < deadline; first = false) {
     if (signal?.aborted) throw new Error("Cancelled");
     const json = await dfsRequest(`/v3/serp/google/${family}/task_get/advanced/${id}`, "GET", auth, undefined, signal);
     const task = Array.isArray(json.tasks) ? json.tasks[0] : null;
@@ -187,6 +191,7 @@ async function pollTaskItems(id, auth, deadline, { initialDelay = true, signal, 
     } else if (!isPending && code) {
       throw new Error(task?.status_message || `task_get status ${code}`);
     }
+    if (Date.now() >= deadline) break; // no wait left: it was asked once, and it is not ready
     await sleep(POLL_DELAY_MS);
   }
   throw new Error(`Timed out waiting for DataForSEO task ${id} — it stays retrievable (free) for 30 days`);
@@ -212,27 +217,47 @@ async function liveBatch(batch, auth, payloadFn, resultBuilder, signal, family =
   });
 }
 
+/**
+ * Did DataForSEO take this task? Only 20100 ("Task Created") is a task; any other status is a refusal and is not billed. A reply with no
+ * status at all but an id is given the benefit of the doubt (it may have been taken and paid for: losing its id would lose the answer).
+ */
+const taskAccepted = (t) => (typeof t?.status_code === "number" ? t.status_code === 20100 && !!t.id : !!t?.id);
+const notAcceptedMessage = (t) => (t?.id || t?.status_code ? `DataForSEO did not accept the task (${t.status_code ?? "no status"}${t.status_message ? `: ${t.status_message}` : ""})` : t?.status_message || "DataForSEO returned no task id");
+
 async function standardBatch(batch, auth, payloadFn, resultBuilder, signal, family = "organic", hooks = {}) {
   const body = batch.map(payloadFn);
   const json = await dfsRequest(`/v3/serp/google/${family}/task_post`, "POST", auth, body, signal);
   const tasks = Array.isArray(json.tasks) ? json.tasks : [];
   // Paid the moment it is posted: the caller writes each task id down NOW, so a dropped connection, a timeout or a restart while
-  // waiting never loses an answer it paid for (it is read later, free, by id).
+  // waiting never loses an answer it paid for (it is read later, free, by id). A task DataForSEO REFUSED (a bad field: 40501) is not a
+  // task and is not written down: it is an error at once, with DataForSEO's own words (it used to be polled as "Task Not Found" for 15
+  // minutes, one task after another, holding every task behind it).
   if (hooks.onPosted) {
     try {
-      await hooks.onPosted(batch.map((it, i) => ({ id: it.id, taskId: tasks[i]?.id ?? null })).filter((x) => x.taskId));
+      await hooks.onPosted(batch.map((it, i) => ({ id: it.id, taskId: taskAccepted(tasks[i]) ? tasks[i].id : null })).filter((x) => x.taskId));
     } catch {
       /* writing it down failed: the answers still come back below */
     }
   }
-  const deadline = Date.now() + BATCH_DEADLINE_MS;
+  // `hooks.deadlineMs`: how much longer this caller will wait for the whole batch (the scheduler's share of one pass's wait); the default
+  // is the 45 minutes DataForSEO guarantees. 0 = ask each task once and leave the rest for later.
+  const wait = typeof hooks.deadlineMs === "number" ? Math.max(0, hooks.deadlineMs) : BATCH_DEADLINE_MS;
+  const deadline = Date.now() + wait;
   const out = [];
   let waited = false;
   for (let i = 0; i < batch.length; i++) {
     const it = batch[i];
-    const id = tasks[i]?.id;
+    const id = taskAccepted(tasks[i]) ? tasks[i].id : null;
     if (!id) {
-      out.push(resultBuilder(it, undefined, tasks[i]?.status_message || "DataForSEO returned no task id"));
+      out.push(resultBuilder(it, undefined, notAcceptedMessage(tasks[i])));
+      // Reported like any other answer (the caller counts and stores it).
+      if (hooks.onItem) {
+        try {
+          await hooks.onItem(out[out.length - 1]);
+        } catch {
+          /* the caller's trouble: the result is still returned */
+        }
+      }
       continue;
     }
     // The task id travels with the result, success or not: a task that timed
@@ -241,7 +266,8 @@ async function standardBatch(batch, auth, payloadFn, resultBuilder, signal, fami
     // Posting is what is billed: the task_post answer says what each task cost.
     const postCost = typeof tasks[i]?.cost === "number" && tasks[i].cost > 0 ? tasks[i].cost : undefined;
     try {
-      const got = await pollTaskItems(id, auth, deadline, { initialDelay: !waited, signal, family });
+      // No wait left: no initial pause either (it would add 5 s per group for nothing).
+      const got = await pollTaskItems(id, auth, deadline, { initialDelay: !waited && Date.now() < deadline, signal, family });
       out.push({ ...resultBuilder(it, got.items, undefined, postCost != null ? { ...(got.proof ?? {}), costUsd: postCost } : got.proof), taskId: id });
     } catch (e) {
       out.push({ ...resultBuilder(it, undefined, e?.message || e), taskId: id });
@@ -618,7 +644,7 @@ function buildSerpResult(item, items, error, proof) {
  * @param {(r:object)=>void} [onResult] called as each result is produced
  */
 export async function serpCheck(items, opts = {}, onResult) {
-  const { login, password, mode = "standard", language = DEFAULT_LANGUAGE, signal, locationBook, onPosted, onItem } = opts;
+  const { login, password, mode = "standard", language = DEFAULT_LANGUAGE, signal, locationBook, onPosted, onItem, deadlineMs } = opts;
   if (!login || !password) {
     throw new Error("DataForSEO requires login and password.");
   }
@@ -626,7 +652,7 @@ export async function serpCheck(items, opts = {}, onResult) {
   // A place with no coordinate asks by its numeric code (the free list), not by a typed name.
   if (locationBook) await locationBook.resolveItems(items);
   const payloadFn = (it) => serpTaskPayload(it, language);
-  return runBatched(items, auth, mode, payloadFn, buildSerpResult, (it, e) => serpErrResult(it, e), onResult, signal, "organic", { onPosted, onItem });
+  return runBatched(items, auth, mode, payloadFn, buildSerpResult, (it, e) => serpErrResult(it, e), onResult, signal, "organic", { onPosted, onItem, deadlineMs });
 }
 
 
@@ -812,7 +838,7 @@ async function pollDurable(family, tasks, resultBuilder, auth, { deadline, signa
     pending = next;
     if (!pending.length) break;
     if (Date.now() >= deadline) {
-      for (const t of pending) await onResult({ ...resultBuilder(t.item, undefined, "Timed out waiting for DataForSEO (45 minutes). The answer stays retrievable there, free, for 30 days."), taskId: t.taskId });
+      for (const t of pending) await onResult({ ...resultBuilder(t.item, undefined, "Timed out waiting for DataForSEO (still not answered). The answer stays retrievable there, free, for 30 days."), taskId: t.taskId });
       break;
     }
     await sleep(delayMs);
@@ -1123,7 +1149,7 @@ const BIZ_PARSE = { my_business_info: (items) => parseBusinessInfo(items?.[0]), 
 async function pollBusinessTask(family, id, auth, deadline, { initialDelay, signal }) {
   if (initialDelay) await sleep(POLL_DELAY_MS);
   let notFoundSince = 0;
-  while (Date.now() < deadline) {
+  for (let first = true; first || Date.now() < deadline; first = false) {
     if (signal?.aborted) throw new Error("Cancelled");
     const json = await dfsRequest(`/v3/business_data/google/${family}/task_get/${id}`, "GET", auth, undefined, signal);
     const task = Array.isArray(json.tasks) ? json.tasks[0] : null;
@@ -1178,9 +1204,10 @@ async function businessCheck(family, items, opts = {}) {
     let waited = false;
     for (let k = 0; k < batch.length; k++) {
       const it = batch[k];
-      const tid = tasks[k]?.id;
+      // A task DataForSEO refused is an error at once (it used to be polled as "Task Not Found" for 15 minutes, holding the tasks behind it).
+      const tid = taskAccepted(tasks[k]) ? tasks[k].id : null;
       if (!tid) {
-        results.push({ id: it.id, cid: it.cid, ok: false, error: tasks[k]?.status_message || "DataForSEO returned no task id" });
+        results.push({ id: it.id, cid: it.cid, ok: false, error: notAcceptedMessage(tasks[k]) });
         continue;
       }
       try {

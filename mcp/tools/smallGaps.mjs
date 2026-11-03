@@ -42,6 +42,15 @@ const SECRETISH = /(^|\/)(\.[^/]+|node_modules|\.ssh|\.aws|\.gnupg|Library\/Keyc
 
 const mb = (n) => (typeof n === "number" ? +(n / 1e6).toFixed(2) : null);
 
+/**
+ * Who was first in a stored check: the first ORGANIC result for a Google check (a check's first rows used to be the 3-business local pack, so "first" named
+ * a map pack business), else the first row (a map pack or Local Finder check is a list of businesses).
+ */
+export const firstResultOf = (c) => {
+  const it = (c.items ?? []).find((x) => x.type === "organic") ?? c.items?.[0];
+  return it?.domain ?? it?.title ?? null;
+};
+
 export function registerSmallGapTools(server) {
   server.registerTool(
     "update_annotation",
@@ -126,7 +135,7 @@ export function registerSmallGapTools(server) {
       const p = await resolveProject(project);
       // The server answers the OLDEST 5,000 checks of the period; past that, a shorter period is read so the newest are never the ones dropped.
       const CAP = 5000;
-      const read = (d) => market(`checks?client=${q(p.id)}&kind=${kind}&days=${d}&items=3${keyword ? `&keyword=${q(rosterKey(keyword))}` : ""}`);
+      const read = (d) => market(`checks?client=${q(p.id)}&kind=${kind}&days=${d}&items=4${keyword ? `&keyword=${q(rosterKey(keyword))}` : ""}`);
       let span = days;
       let r = await read(span);
       while ((r.checks?.length ?? 0) >= CAP && span > 1) {
@@ -142,7 +151,7 @@ export function registerSmallGapTools(server) {
         ...(span < days ? { note: `More than ${CAP} checks in the last ${days} days: only the last ${span} days were read.` } : {}),
         total: r.checks?.length ?? 0,
         returned: rows.length,
-        checks: rows.map((c) => ({ id: c.id, keyword: c.keyword, location: c.location, device: c.device, depth: c.depth, checkedAt: iso(c.checkedAt), first: c.items?.[0]?.domain ?? c.items?.[0]?.title ?? null })),
+        checks: rows.map((c) => ({ id: c.id, keyword: c.keyword, location: c.location, device: c.device, depth: c.depth, checkedAt: iso(c.checkedAt), first: firstResultOf(c) })),
       });
     }),
   );

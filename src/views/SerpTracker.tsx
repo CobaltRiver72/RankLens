@@ -222,10 +222,12 @@ export function SerpTracker() {
           />
         )}
         <StatCard
-          label="SERP checks this month · this client"
+          // Only the checks KEPT in this view: a scheduled keyword keeps ONE row here (its newest), every scheduled check is stored on the server, so this
+          // is not the month's whole spend (the Costs page is).
+          label="SERP checks kept here this month · this client"
           value={`${spend.estimated ? "~" : ""}${fmtMoney(spend.usd)}`}
-          meta={`${spend.checks} check${spend.checks === 1 ? "" : "s"} · ${spend.estimated ? "includes list prices (~)" : "DataForSEO's own prices"}`}
-          title={spend.estimated ? "Includes the list price for checks made before DataForSEO's own price was kept (13 Oct 2026)" : "What DataForSEO charged"}
+          meta={`${spend.checks} check${spend.checks === 1 ? "" : "s"} kept in this view · ${spend.estimated ? "includes list prices (~)" : "DataForSEO's own prices"}`}
+          title={`${spend.estimated ? "Includes the list price for checks made before DataForSEO's own price was kept (13 Oct 2026). " : ""}Counts only the checks kept in this view: a scheduled keyword keeps its newest check here, the others are stored on the server. The month's whole spend is on the Costs page.`}
         />
       </StatGrid>
 

@@ -83,6 +83,7 @@ function CoverageCard({ row, nav, running }: { row: CoverageRow; nav: MarketNav;
 
 export function Coverage({ data, nav, projectId, onSettled }: { data: MarketOverview; nav: MarketNav; projectId: string | null; onSettled?: () => void }) {
   const blind = data.coverage.filter((c) => c.state === "off").length;
+  const partly = data.coverage.filter((c) => c.state === "partial").length;
   // This client's work, and the all-clients schedule passes (no client), by card.
   const { data: activity } = useActivity(projectId);
   const byPlace = new Map<ActivityPlace, RunningItem[]>();
@@ -102,8 +103,10 @@ export function Coverage({ data, nav, projectId, onSettled }: { data: MarketOver
       title="What is measured"
       description={
         blind > 0
-          ? `${blind} of ${data.coverage.length} are not measured, and a place that is not measured is never shown as a zero. A switch shows its price before you confirm.`
-          : "Every place is being read."
+          ? `${blind} of ${data.coverage.length} are not measured${partly > 0 ? ` and ${partly} only partly` : ""}, and a place that is not measured is never shown as a zero. A switch shows its price before you confirm.`
+          : partly > 0
+            ? `${partly} of ${data.coverage.length} are only partly measured: some keywords are not read yet, or were read a while ago. The card says which.`
+            : "Every place is being read."
       }
     >
       <div className="grid grid-cols-1 items-stretch gap-3 sm:grid-cols-2 lg:grid-cols-3">

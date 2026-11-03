@@ -71,7 +71,8 @@ export function registerCompetitorTools(server) {
       const { p, tables } = await freshProject(project);
       const roster = (tables.trackedKeyword || []).filter((k) => k.projectId === p.id && k.status === "active" && (!keyword || rosterKey(k.query) === rosterKey(keyword)));
       if (!roster.length) throw new Error(keyword ? `"${keyword}" is not an active tracked keyword for ${p.name}.` : `${p.name} has no active tracked keywords.`);
-      const { checks } = await market(`latest?client=${encodeURIComponent(p.id)}&items=20`);
+      // 100 results: the client's own position is read from the same rows, and a check that read 50 deep had it cut to 20 (a client at #34 read "not found").
+      const { checks } = await market(`latest?client=${encodeURIComponent(p.id)}&items=100`);
       // The map pack's newest good check per keyword: the top businesses to compare the client's Google Business Profile with.
       const maps = (await market(`latest?client=${encodeURIComponent(p.id)}&items=20&kind=maps`).catch(() => ({ checks: [] }))).checks;
       const domain = projectDomain(p);

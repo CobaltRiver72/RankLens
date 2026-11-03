@@ -16,6 +16,9 @@ import { rosterKey } from "../src/lib/rank/types.ts";
 import { pageKey } from "../src/lib/rank/trackedPositions.ts";
 import { gridSchedule } from "../src/lib/grid/schedule.ts";
 import { switchCosts } from "../src/lib/rank/switchCosts.ts";
+import { keywordDevices } from "../src/lib/rank/schedule.ts";
+import { toSerpLocation } from "../src/lib/serp/location.ts";
+import { clientCid } from "../src/lib/client/listingId.ts";
 
 const TABLES = ["project", "servicePage", "trackedKeyword", "sitePage"];
 
@@ -106,24 +109,45 @@ export function createOnboardingStatus(deps) {
     const checked = new Map(); // keyword → deepest stored depth
     let mapsResults = 0;
     const mapsKeys = new Set();
+    // The stored checks as the store keys them (`keyword|place|device`), kept whole: "has a check" has to be read at the keyword's CURRENT place
+    // and on every device it is scheduled on, not on the keyword alone (below).
+    let organicLast = new Map();
+    let mapsLast = new Map();
     if (m) {
       try {
-        for (const [k, v] of m.lastChecked(p.id, "organic")) {
+        organicLast = m.lastChecked(p.id, "organic");
+        for (const [k, v] of organicLast) {
           const kw = kwOfKey(k);
           checked.set(kw, Math.max(checked.get(kw) ?? 0, v.depth ?? 0));
         }
-        for (const k of m.lastChecked(p.id, "maps").keys()) mapsKeys.add(kwOfKey(k));
+        mapsLast = m.lastChecked(p.id, "maps");
+        for (const k of mapsLast.keys()) mapsKeys.add(kwOfKey(k));
         mapsResults = mapsKeys.size;
       } catch {
         /* a store that has no checks of that kind */
       }
     }
-    let volumeKeys = new Set();
+    // A keyword counts as checked when EVERY device it is scheduled on has a good check at its current place: a keyword set to both devices with only
+    // the computer one stored, or moved to another city, used to count (the key lost its place and device). A place that cannot be read: by keyword
+    // alone, as before.
+    const checkedHere = (last, kwKey, row, fallback) => {
+      const loc = toSerpLocation(row.location);
+      if (!loc) return fallback;
+      const at = loc.locationName.toLowerCase();
+      return keywordDevices(p, row).every((d) => last.has(`${kwKey}|${at}|${d}`));
+    };
+    // Volumes: a stored row is a keyword ASKED, a row with a number is one with a number (no data at Google is a final answer: coverage.ts says so too).
+    const volumeKeys = new Set();
+    const volumeNumberKeys = new Set();
     if (m) {
       try {
-        volumeKeys = new Set(m.volumesOf(p.id).map((v) => rosterKey(String(v.keyword))));
+        for (const v of m.volumesOf(p.id)) {
+          const k = rosterKey(String(v.keyword));
+          volumeKeys.add(k);
+          if (v.volume != null) volumeNumberKeys.add(k);
+        }
       } catch {
-        volumeKeys = new Set();
+        /* no volumes stored */
       }
     }
 
@@ -136,9 +160,10 @@ export function createOnboardingStatus(deps) {
         ...(v.row.tags?.length ? { tags: v.row.tags } : {}),
         mapCompetitors: v.mapCompetitors,
         ...(v.row.schedule?.cadence === "off" ? { scheduleOff: true } : {}),
-        checked: checked.has(k),
-        mapsChecked: mapsKeys.has(k),
+        checked: checkedHere(organicLast, k, v.row, checked.has(k)),
+        mapsChecked: checkedHere(mapsLast, k, v.row, mapsKeys.has(k)),
         hasVolume: volumeKeys.has(k),
+        hasVolumeNumber: volumeNumberKeys.has(k),
       }));
 
     // City keywords: on a location page (its URL is the keyword's target page), or tagged "location".
@@ -169,19 +194,34 @@ export function createOnboardingStatus(deps) {
     }
 
     let gridScans = 0;
+    const scannedKeys = new Set(); // keywords with a good scan (their own, or one imported from another tool)
     if (m) {
       try {
-        for (const k of m.scanKeywords(p.id)) gridScans += (k.scans || 0) + (k.lastImportedAt ? 1 : 0);
+        for (const k of m.scanKeywords(p.id)) {
+          gridScans += (k.scans || 0) + (k.lastImportedAt ? 1 : 0);
+          if ((k.scans || 0) > 0 || k.lastImportedAt) scannedKeys.add(rosterKey(String(k.keyword)));
+        }
       } catch {
         gridScans = 0;
       }
     }
     let gbpReads = 0;
+    let gbpOwnRead; // unknown (undefined) unless the client's own listing id is known
     if (m) {
       try {
         gbpReads = Number(m.db.prepare("SELECT COUNT(DISTINCT cid) AS n FROM gbp_profile WHERE client = ?").get(String(p.id))?.n) || 0;
       } catch {
         gbpReads = Object.keys(m.latestProfiles(p.id) ?? {}).length;
+      }
+      // Any profile counted: a competitor's profile read first made the item "done" with nothing of the client's own stored. With the client's listing
+      // id known (the pin's, else the saved listing link's) its own profile is looked for; with none, unknown, as before.
+      const cid = clientCid(p);
+      if (cid && gbpReads) {
+        try {
+          gbpOwnRead = Number(m.db.prepare("SELECT COUNT(*) AS n FROM gbp_profile WHERE client = ? AND cid = ?").get(String(p.id), String(cid))?.n) > 0;
+        } catch {
+          gbpOwnRead = undefined;
+        }
       }
     }
     let aiDone = 0;
@@ -196,7 +236,9 @@ export function createOnboardingStatus(deps) {
     }
 
     const sched = p.rankSchedule;
-    const rankOn = (!!sched && sched.cadence !== "off") || keywords.some((k) => byKey.get(k.query)?.row.schedule && byKey.get(k.query).row.schedule.cadence !== "off");
+    // The scheduler's own rule (src/lib/rank/schedule.ts, effectiveSchedule): a client whose schedule is off is checked on NO schedule, whatever a
+    // keyword's own cadence says (a keyword's cadence only overrides how often). A keyword's own "daily" used to read as "checks on" here.
+    const rankOn = !!sched && sched.cadence !== "off";
     const mapsOn = !!p.mapsSchedule?.on && (p.mapsSchedule.cadence ? true : rankOn);
     const prompts = (p.aiPrompts ?? []).filter((x) => x && x.active !== false).length;
     const day = startedDay(p);
@@ -210,8 +252,8 @@ export function createOnboardingStatus(deps) {
       maps: { on: mapsOn, results: mapsResults },
       cities,
       competitorDomains: domains.size,
-      grid: { scheduled: gridSchedule(p.mapGrid).length, scans: gridScans },
-      gbp: { on: !!p.gbpTracking?.on, reads: gbpReads },
+      grid: { scheduled: gridSchedule(p.mapGrid).length, scans: gridScans, scheduledKeywords: gridSchedule(p.mapGrid).map((g) => ({ keyword: g.keyword, scanned: scannedKeys.has(rosterKey(g.keyword)) })) },
+      gbp: { on: !!p.gbpTracking?.on, reads: gbpReads, ...(gbpOwnRead !== undefined ? { ownRead: gbpOwnRead } : {}) },
       ai: { prompts, on: !!p.aiTracking?.on, answers: aiDone },
       aiKeywords: { on: !!p.aiTracking?.keywords, answers: aiKwDone },
       volumes: { on: !!p.keywordVolumes?.on },
