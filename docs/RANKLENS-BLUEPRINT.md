@@ -202,8 +202,10 @@ and the line at the bottom of the sidebar that says whether your data is backed 
     the backlink rows are being moved, this tab is an older version, signed out, offline…). Kept until a later save works, then greyed as resolved.
 - *Top bar*
   - **Menu** (phones only): opens the sidebar as a drawer.
-  - **Search keywords, pages, or jump to a view… (⌘K / Ctrl+K)**: one box that jumps to any page, finds a keyword or a page of the open
-    client (from the date range on screen) and opens its detail panel.
+  - **Search or jump to… (⌘K / Ctrl+K)**: one box that jumps to any page, finds a keyword or a page of the open
+    client (from the date range on screen) and opens its detail panel. Below 1280 px (a tablet, a phone) the bar keeps icons only (the
+    search, the compare picker and Import show no words, the range its short form); the time-zone clock, the compare picker and the
+    Change Log icon wait for 640 px, so nothing is pushed off a 375 px screen.
   - **Date range** (clients with Search Console): Last 24 hours, 3, 7, 14, 28 days, 3, 6, 12, 16 months, **All stored history**, or a
     **Custom range** with **Apply range**. Every window ends today. Nothing is copied: the server adds up the stored days. If the client
     was never synced it offers **Sync 16 months** (free).
@@ -653,8 +655,9 @@ would take to pass them, and its check history.
   mixed), and a **Phone vs computer** column ("phone −4" = four places lower on a phone; sort it to find the biggest gap; empty
   until both devices found the client). A keyword on one device shows in its device's column ("—" in the other). Phone cards carry
   the same three lines. With no keyword on both, the table is as it was.
-- Default columns: a tick box, **Keyword / target page** (with "money" tag, where it is checked: "Wilmington, NC", "NC statewide"
-  or "Nationwide", phone/computer, priority, tags, and the target page with where it ranks), **SERP check** (position, move since the check before, a small trend line, the check date, "Ads" tag when
+- Default columns: a tick box, **Keyword / target page** (two lines, always: the keyword with its ★ and ✦, whole width, full text in the
+  hover; under it the "not in Google's top N" chip, then one quiet line: "supporting", the automatic-depth note, where it is checked
+  when that differs from most rows, phone, tags, and the target page with where it ranks; what does not fit is cut at the end and sits whole in the hover), **SERP check** (position, move since the check before, a small trend line, the check date, "Ads" tag when
   Local Services Ads show), **Maps** (the client's own Google Maps position from the latest map check, "#14" or "Not in top 100",
   with its move; "3-pack #2", "Not in 3-pack" or "No 3-pack shown" under it from the SERP check; without map checks the 3-pack
   alone), **GSC avg · 7d** (free; with 28-day clicks), **Attention** ("Missing location" or "Location can't be read", which opens
@@ -883,7 +886,9 @@ each check cost. It is also where you run a one-off check of any keyword.
 - **Check the not found deeper** (Top 20 / 30 / 40 / 50 / 100): re-runs only the searches whose newest check did not find the
   client, reading more results ("Not in top 19" → "#34"). Also in a check's detail as **Check deeper**. (paid, asks first) Found
   deeper: set that keyword's own tracking depth (keyword → Checks).
-- *One line per search*: keyword, place and device; **Google** position and move; **Map pack**; **Trend**; **Last checked**;
+- *One line per search*: keyword, and under it a **Computer** or **Phone** chip (and the place) on every row whenever the list mixes them
+  (a computer and a phone of one search are two rows side by side, never two lookalikes); the place or device every row shares is said once
+  above the list ("All checked in Fresno, California; each line says its device."). The detail sheet opens on the device, the place and the day; **Google** position and move; **Map pack**; **Trend**; **Last checked**;
   **Checks · cost**; **Check again** (paid, asks first). Click the line to list every check of that search; click a check to open
   its detail.
 - *Show every check*: a flat table (Keyword, Where, Location, Device, Google #, Map pack, Checked, Cost, Status) with **Columns**

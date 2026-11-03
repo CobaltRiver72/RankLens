@@ -165,7 +165,9 @@ not free space. A short table (6 columns or fewer) is simply as wide as its colu
   a bug. Text is left-aligned. A header sits over its column's alignment.
 - **Truncation:** `truncate` plus a `title` with the full text. No wrapping inside a row, except the second line of a `twoLine` row.
 - **Show only what differs.** If every row would say the same place, device or service, say it once above the table (as SERP Tracker
-  does with the shared place) and let a row speak only when it differs.
+  does with the shared place) and let a row speak only when it differs. **A part that varies across the list is said by every row**, never by
+  just the odd one out: an unlabelled row beside its labelled twin reads as a duplicate (a computer and a phone of one search, 2026-11-03).
+  A cell is at most as tall as its row (`DataTable` clips it); a `twoLine` cell is two lines, nothing beside the first line that can squeeze it.
 - **Toolbar order:** filters and switches on the **left**; search, Columns and Export on the **right** (`Toolbar`; DataTable's own
   toolbar already puts search, Columns and Export on the right, and `toolbarLeft` is the left).
 - A row that opens something is clickable with `cursor-pointer`, a hover tint and keyboard access (Enter or Space) (DataTable does all
