@@ -125,6 +125,24 @@ export function createFilesStore({ config = filesConfigFromEnv(), client, now = 
       return ref;
     },
 
+    /**
+     * The bytes of one picture (for exports: the browser can't read the signed link, its CSP allows only this server). Pictures only, and
+     * never more than MAX_FILE_BYTES. null when there is no such file.
+     */
+    async read(sha256) {
+      if (!r2) throw new FileRefused("not-configured", `The file store is ${config.reason}.`, 503);
+      if (!SHA_RE.test(String(sha256))) throw new FileRefused("bad-id", "A file id is its sha256: 64 hex characters.");
+      const key = keyOf(sha256);
+      const head = await r2.head(key);
+      if (!head) return null;
+      if (head.size > MAX_FILE_BYTES) throw new FileRefused("too-large", "That file is too large to hand over.", 413);
+      const bytes = Buffer.from(await new Response(await r2.get(key)).arrayBuffer());
+      // What the bytes are, not what the store's header says: a picture goes out as that picture type, anything else is refused.
+      const kind = sniff(bytes);
+      if (!kind || !/^image\//.test(kind.contentType) || kind.contentEncoding) throw new FileRefused("not-a-picture", "Only pictures are handed over this way.", 415);
+      return { bytes, contentType: kind.contentType };
+    },
+
     /** A link to one file, good for `expiresS` seconds; null when there is no such file. */
     async signedUrl(sha256, { expiresS = 300 } = {}) {
       if (!r2) throw new FileRefused("not-configured", `The file store is ${config.reason}.`, 503);

@@ -16,6 +16,8 @@ import type { FileRef, KitImage, PlacementKit } from "@/lib/placement/types";
 import { RichEditorLazy, type EditorChange } from "@/components/editor/RichEditorLazy";
 import { useEditorContext } from "@/components/editor/useEditorContext";
 import { LinksInText, PicturesInText } from "@/components/editor/ReleaseExtras";
+import { CopyChecksPanel, useComparisonCopy } from "@/components/editor/CopyChecksPanel";
+import { ExportBar } from "@/components/editor/ExportBar";
 import { extractImages } from "@/lib/html/extract";
 import { kitExtraLinks, mergeImages } from "@/lib/pr/richCopy";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
@@ -143,6 +145,7 @@ function KitEditor({ item, onUnsaved }: { item: LinkPlanItem; onUnsaved: (unsave
   const finalImages = React.useMemo(() => mergeImages(html, extras, [...(stored?.images ?? []).map((i) => i.file), ...editorFiles], ""), [html, extras, stored, editorFiles]);
   const extraLinks = React.useMemo(() => kitExtraLinks(html, target, stored?.extraLinks ?? [], stored?.copyHtml ?? ""), [html, target, stored]);
   const wordCountTarget = Number(wordTarget) > 0 ? Number(wordTarget) : null;
+  const comparison = useComparisonCopy(item.projectId, { kind: "article", id: kitId(item.id) });
 
   // The draft as a kit, for the live checks.
   const draft = React.useMemo<PlacementKit>(() => {
@@ -405,6 +408,13 @@ function KitEditor({ item, onUnsaved }: { item: LinkPlanItem; onUnsaved: (unsave
         ))}
         {noAlt && <Note tone="warning">Every picture needs alt text.</Note>}
       </Section>
+
+      {ctx && (
+        <Section title="Copy checks and export">
+          <CopyChecksPanel projectId={item.projectId} ctx={ctx} input={{ kind: "article", html, images: finalImages, mainTarget: target, wordTarget: wordCountTarget ?? undefined, others: comparison }} />
+          <ExportBar piece={{ title, bodyHtml: html, author: profile ? { name: profile.name, bio: profile.bio } : undefined }} files={[...(stored?.images ?? []).map((i) => i.file), ...editorFiles]} name={title} />
+        </Section>
+      )}
 
       {result ? <ChecksList result={result} stale={dirty} /> : <p className="text-xs text-muted-foreground">Checking…</p>}
 

@@ -24,6 +24,8 @@ import { htmlToPlain } from "@/lib/html/extract";
 import { RichEditorLazy, type EditorChange } from "@/components/editor/RichEditorLazy";
 import { useEditorContext } from "@/components/editor/useEditorContext";
 import { LinksInText, PicturesInText } from "@/components/editor/ReleaseExtras";
+import { CopyChecksPanel, useComparisonCopy } from "@/components/editor/CopyChecksPanel";
+import { ExportBar } from "@/components/editor/ExportBar";
 import type { FileRef } from "@/lib/placement/types";
 import { monthSyndicationReport, type RowView, type SyndicationRecord } from "@/lib/pr/syndicationRows";
 import type { ControlVerdict } from "@/lib/pr/syndication";
@@ -277,6 +279,9 @@ function ReleaseCard({ release }: { release: PrRelease }) {
   const status = STATUS_CHIP[release.status];
   const tracking = useTrackingLock(release.projectId);
   const shownHtml = html ?? releaseHtml(release);
+  const others = useComparisonCopy(release.projectId, { kind: "release", id: release.id, month: release.month });
+  // What the release's pictures would be if saved now (the checks read their size and alt text).
+  const copy = React.useMemo(() => copyFromHtml(shownHtml, { manualLinks: linesToLinks(manual), storedImages: release.images, files, prevHtml: releaseHtml(release) }), [shownHtml, manual, release, files]);
 
   // Three parts of this card save on their own (the copy, the fact check, the distribution), so leaving with any of them unsaved asks first.
   const anyDirty = dirty || factDirty || distDirty;
@@ -350,6 +355,13 @@ function ReleaseCard({ release }: { release: PrRelease }) {
         <LinksInText html={shownHtml} manual={linesToLinks(manual).filter((m) => m.url)} />
         <PicturesInText html={shownHtml} files={files} />
       </div>
+
+      {ctx && (
+        <div className="grid gap-4 border-t pt-3 md:grid-cols-2">
+          <CopyChecksPanel projectId={release.projectId} ctx={ctx} input={{ kind: "release", html: shownHtml, images: copy.images, factCheck: release.factCheck, others }} />
+          <ExportBar piece={{ title: headline, subheadline, dateline, bodyHtml: shownHtml, boilerplate, contact }} files={files} name={`${release.month}-${headline}`} />
+        </div>
+      )}
 
       <div className="grid gap-3 md:grid-cols-2">
         <Field label="Boilerplate" htmlFor="pr-boilerplate">
