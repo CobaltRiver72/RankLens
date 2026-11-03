@@ -168,11 +168,24 @@ async function pollTaskItems(id, auth, deadline, { initialDelay = true, signal, 
   // so this costs nothing and avoids the race entirely in the common case.
   if (initialDelay) await sleep(POLL_DELAY_MS);
   let notFoundSince = 0;
+  let lastReadError = "";
   // Always asks at least ONCE, even when the deadline has already passed: a caller that has used up its wait still gets an answer that is
   // already there (a pass that ran out of time used to give up on tasks that were long since ready, without looking).
   for (let first = true; first || Date.now() < deadline; first = false) {
     if (signal?.aborted) throw new Error("Cancelled");
-    const json = await dfsRequest(`/v3/serp/google/${family}/task_get/advanced/${id}`, "GET", auth, undefined, signal);
+    let json;
+    try {
+      json = await dfsRequest(`/v3/serp/google/${family}/task_get/advanced/${id}`, "GET", auth, undefined, signal);
+    } catch (e) {
+      // A read that failed (a 5xx, a 429, a dropped connection) says nothing about the task, which is paid for and still there: asked again. It
+      // used to throw, was stored as an errored check, and the answer was never read (the ledger entry closed). Only a task still unreadable at
+      // the deadline ends as "Timed out", which the late sweeps keep open and read again.
+      if (signal?.aborted) throw e;
+      lastReadError = String(e?.message || e);
+      if (Date.now() >= deadline) break;
+      await sleep(POLL_DELAY_MS);
+      continue;
+    }
     const task = Array.isArray(json.tasks) ? json.tasks[0] : null;
     const code = task?.status_code;
     // 20000 = ok/ready. 40102 = "No Search Results" — a definitive empty
@@ -194,7 +207,7 @@ async function pollTaskItems(id, auth, deadline, { initialDelay = true, signal, 
     if (Date.now() >= deadline) break; // no wait left: it was asked once, and it is not ready
     await sleep(POLL_DELAY_MS);
   }
-  throw new Error(`Timed out waiting for DataForSEO task ${id} — it stays retrievable (free) for 30 days`);
+  throw new Error(`Timed out waiting for DataForSEO task ${id} — it stays retrievable (free) for 30 days${lastReadError ? ` (the last read failed: ${lastReadError.slice(0, 120)})` : ""}`);
 }
 
 async function liveBatch(batch, auth, payloadFn, resultBuilder, signal, family = "organic") {
