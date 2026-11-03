@@ -11,7 +11,9 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import { networkOf, pageId, runPlacementChecks, checksSummary, storageBlocks } from "../../src/lib/placement/checks.ts";
-import { authorProfileId, buildAuthorProfile, buildKit, kitId, patchKit, pickableProfiles, placementPeers, planPressure, readiness, sentVersionFor, withChecks } from "../../src/lib/placement/kit.ts";
+import { BLOCKS, EDITS, applyBlocks, applyChanges, copyView, knownFiles } from "./richBlocks.mjs";
+import { kitExtraLinks, mergeImages } from "../../src/lib/pr/richCopy.ts";
+import { authorProfileId, buildAuthorProfile, buildKit, copyBoth, kitId, patchKit, pickableProfiles, placementPeers, planPressure, readiness, sentVersionFor, withChecks } from "../../src/lib/placement/kit.ts";
 import { profileViolations } from "../../src/lib/placement/guards.ts";
 import { projectDomain } from "../../src/lib/projectDomain.ts";
 import { loadFromVault } from "../vaultSource.mjs";
@@ -64,7 +66,10 @@ export const showKit = (k) => ({
   extraLinks: k.extraLinks ?? [],
   authorProfileId: k.authorProfileId ?? null,
   byline: k.byline ?? null,
-  images: (k.images ?? []).map((i) => ({ sha256: i.file.sha256, alt: i.alt, caption: i.caption ?? null, source: i.source ?? null, license: i.license ?? null })),
+  images: (k.images ?? []).map((i) => ({ sha256: i.file.sha256, alt: i.alt, caption: i.caption ?? null, source: i.source ?? null, license: i.license ?? null, size: i.size ?? null, align: i.align ?? null, featured: !!i.featured })),
+  metaTitle: k.metaTitle ?? null,
+  metaDescription: k.metaDescription ?? null,
+  wordCountTarget: k.wordCountTarget ?? null,
   sentVersionId: k.sentVersionId ?? null,
   checkedAt: iso(k.checkedAt),
   findings: (k.findings ?? []).map((f) => ({ check: f.check, level: f.level, message: f.message })),
@@ -202,8 +207,12 @@ export function registerPlacementTools(server) {
         project: PROJECT,
         linkPlanItemId: z.string().describe("The planned link (from link_plan)."),
         title: z.string().min(1).max(300),
-        copyHtml: z.string().max(200_000).optional().describe("The article as HTML, with the link in it. Give this or copyText."),
+        copyHtml: z.string().max(200_000).optional().describe("The article as HTML, with the link in it: the editor's own copy (headings, paragraphs, lists, quotes, tables, links with rel, pictures, embeds), cleaned the same way the app cleans it. Give this or copyText. Add links, pictures, the Business Profile map and the business details with blocks."),
         copyText: z.string().max(200_000).optional(),
+        blocks: BLOCKS,
+        metaTitle: z.string().max(200).optional().describe("For a guest post that asks for a meta title."),
+        metaDescription: z.string().max(400).optional(),
+        wordCountTarget: z.number().int().min(50).max(10_000).optional().describe("The length the vendor asked for, in words."),
         anchorText: z.string().max(300).optional().describe("Default: the planned anchor."),
         anchorType: ANCHOR_TYPE.optional().describe("Default: the planned anchor type."),
         targetUrl: z.string().max(2000).optional().describe("Default: the planned target page."),
@@ -216,7 +225,7 @@ export function registerPlacementTools(server) {
         dryRun: DRY_RUN,
       },
     },
-    guarded(async ({ project, linkPlanItemId, dryRun, author, images, ...a }) => {
+    guarded(async ({ project, linkPlanItemId, dryRun, author, images, blocks, ...a }) => {
       const p = await resolveProject(project);
       await assertTrackingReady(p);
       const projects = (await readTables(["project"])).tables.project || [];
@@ -229,26 +238,41 @@ export function registerPlacementTools(server) {
         const profs = (t0.authorProfile || []).filter((x) => x.projectId === p.id);
         return json({ project: projectRef(p), summary: "This planned link already has a kit (update_placement_kit changes it).", kit: showKit(prior0), checks: showCheck(runPlacementChecks({ kit: prior0, profiles: profs })) });
       }
-      if (!a.copyHtml && !a.copyText) throw new Error("Give the article: copyHtml or copyText.");
+      if (!a.copyHtml && !a.copyText && !blocks) throw new Error("Give the article: copyHtml or copyText.");
       // Placeholders first: nothing goes to the file store until the hard-block check has passed.
       const placeholders = await storeImages(images, true);
       const { now } = clock();
       let profile;
       if (author) profile = findProfile(t0.authorProfile || [], p.id, author);
+      // The editor's helpers, from the client record, before the kit is built.
+      let startHtml = a.copyHtml;
+      let blockImages = [];
+      let blockNotes = [];
+      if (blocks) {
+        const author0 = author ? findProfile(t0.authorProfile || [], p.id, author) : undefined;
+        const r = applyBlocks(a.copyHtml ?? copyBoth(undefined, a.copyText).copyHtml, blocks, { client: p, authors: (t0.authorProfile || []).filter((x) => x.projectId === p.id), files: knownFiles(t0, p.id), kitAuthor: author0 });
+        startHtml = r.html;
+        blockImages = r.images;
+        blockNotes = r.notes;
+      }
+      const kitUrl = a.targetUrl ?? item0.targetPage;
       const kit = buildKit(
         {
           projectId: p.id,
           linkPlanItemId,
           title: a.title,
-          copyHtml: a.copyHtml,
-          copyText: a.copyText,
+          copyHtml: startHtml,
+          copyText: blocks ? undefined : a.copyText,
+          metaTitle: a.metaTitle,
+          metaDescription: a.metaDescription,
+          wordCountTarget: a.wordCountTarget,
           anchorText: a.anchorText ?? item0.anchorText ?? "",
           anchorType: a.anchorType ?? item0.anchorType,
           targetUrl: a.targetUrl ?? item0.targetPage,
           authorProfileId: profile?.id,
           byline: a.byline,
-          images: placeholders,
-          extraLinks: a.extraLinks,
+          images: blocks ? mergeImages(startHtml, [...placeholders, ...blockImages], [], "") : placeholders,
+          extraLinks: blocks ? kitExtraLinks(startHtml, kitUrl, a.extraLinks ?? [], "") : a.extraLinks,
           evidence: a.evidence,
           dedupeKey: a.dedupeKey,
         },
@@ -272,7 +296,7 @@ export function registerPlacementTools(server) {
       );
       return json({
         project: projectRef(p),
-        ...writeReport(dryRun ? "Would create the kit." : out.changes[0].status === "exists" ? "Already there." : "Kit created.", out),
+        ...writeReport(`${dryRun ? "Would create the kit." : out.changes[0].status === "exists" ? "Already there." : "Kit created."}${blockNotes.length ? ` ${blockNotes.join(" ")}` : ""}`, out),
         kit: showKit(out.changes[0].after),
         checks: showCheck(checks),
       });
@@ -284,12 +308,17 @@ export function registerPlacementTools(server) {
     {
       title: "Update a placement kit",
       description:
-        "Change a kit's article, link, images, author or byline, re-run the checks, or move it on: status \"ready\" (needs no hard block) or \"sent\" (what goes to the vendor is frozen as the Sent version; a sent kit can't be edited). Any edit re-runs the checks and puts the kit back to draft. Warnings never stop status ready or sent; hard blocks do. With no changes it just re-checks (dryRun: true shows the result without saving).",
+        "Change a kit's article (copyHtml, or edits: change or take off a link, change a picture, remove or replace a block; or blocks: add a link, picture, map, business details, quote, table…), link, images, author or byline, meta title and description and word count target, re-run the checks, or move it on: status \"ready\" (needs no hard block) or \"sent\" (what goes to the vendor is frozen as the Sent version; a sent kit can't be edited). Any edit re-runs the checks and puts the kit back to draft. Warnings never stop status ready or sent; hard blocks do. With no changes it just re-checks (dryRun: true shows the result without saving).",
       inputSchema: {
         id: z.string().describe("The kit id (kit|<linkPlanItemId>) or the planned link's id."),
         title: z.string().min(1).max(300).optional(),
-        copyHtml: z.string().max(200_000).optional(),
+        copyHtml: z.string().max(200_000).optional().describe("The article as HTML (cleaned the way the app cleans it)."),
         copyText: z.string().max(200_000).optional(),
+        blocks: BLOCKS,
+        edits: EDITS,
+        metaTitle: z.string().max(200).nullable().optional().describe("null or \"\" clears it."),
+        metaDescription: z.string().max(400).nullable().optional(),
+        wordCountTarget: z.number().int().min(50).max(10_000).nullable().optional(),
         anchorText: z.string().max(300).optional(),
         anchorType: ANCHOR_TYPE.optional(),
         targetUrl: z.string().max(2000).optional(),
@@ -302,7 +331,7 @@ export function registerPlacementTools(server) {
         dryRun: DRY_RUN,
       },
     },
-    guarded(async ({ id, dryRun, author, images, status, ...patch }) => {
+    guarded(async ({ id, dryRun, author, images, status, blocks, edits, ...patch }) => {
       const names = ["placementKit", "placementVersion", "authorProfile", "prRelease", "linkPlanItem", "linkVendor"];
       const { tables: t0 } = await readTables(names);
       const kit0 = (t0.placementKit || []).find((k) => k.id === id || k.linkPlanItemId === id);
@@ -315,12 +344,26 @@ export function registerPlacementTools(server) {
       let checks;
       let ctx;
       let result;
+      let blockNotes = [];
+      const profs0 = (t0.authorProfile || []).filter((x) => x.projectId === kit0.projectId);
+      // The editor's helpers, on the article as it is now, from the client record.
+      const blockPatch = (kit, t, profs, base) => {
+        if (!blocks && !edits) return {};
+        const authorId = author === undefined ? kit.authorProfileId : author === null ? undefined : findProfile(profs, kit.projectId, author).id;
+        const r = applyChanges(clean.copyHtml ?? kit.copyHtml, { edits, blocks }, { client: p, authors: profs, files: knownFiles(t, kit.projectId), kitAuthor: profs.find((x) => x.id === authorId) });
+        blockNotes = r.notes;
+        return {
+          copyHtml: r.html,
+          copyText: undefined,
+          images: mergeImages(r.html, [...(base ?? kit.images), ...r.images], [], kit.copyHtml),
+          extraLinks: kitExtraLinks(r.html, clean.targetUrl ?? kit.link.targetUrl, clean.extraLinks ?? kit.extraLinks ?? [], kit.copyHtml),
+        };
+      };
       // The checks' outside data depends on the post-edit target; compute it from the patch first.
-      const preview = patchKit(kit0, { ...clean, ...(placeholders ? { images: placeholders } : {}) }, now, CLAUDE);
+      const preview = patchKit(kit0, { ...clean, ...(placeholders ? { images: placeholders } : {}), ...blockPatch(kit0, t0, profs0, placeholders) }, now, CLAUDE);
       ctx = await checkContext(p, preview, (t0.linkPlanItem || []).find((i) => i.id === kit0.linkPlanItemId));
       // Nothing is uploaded until the edit has passed the hard rules.
-      if (!dryRun && (Object.keys(clean).length || placeholders)) {
-        const profs0 = (t0.authorProfile || []).filter((x) => x.projectId === kit0.projectId);
+      if (!dryRun && (Object.keys(clean).length || placeholders || blocks || edits)) {
         const pre = author === undefined ? preview : { ...preview, authorProfileId: author === null ? undefined : findProfile(profs0, kit0.projectId, author).id };
         assertNoBlocks(runChecks({ p, kit: pre, t: t0, projects, ctx }), "save this kit");
       }
@@ -331,7 +374,7 @@ export function registerPlacementTools(server) {
           const cur = (t.placementKit || []).find((k) => k.id === kit0.id);
           if (!cur) throw new Error(`Kit ${kit0.id} is gone.`);
           const profs = (t.authorProfile || []).filter((x) => x.projectId === cur.projectId);
-          const kitPatch = { ...clean, ...(imgs ? { images: imgs } : {}) };
+          const kitPatch = { ...clean, ...(imgs ? { images: imgs } : {}), ...blockPatch(cur, t, profs, imgs) };
           if (author !== undefined) kitPatch.authorProfileId = author === null ? null : findProfile(profs, cur.projectId, author).id;
           const edited = Object.keys(kitPatch).length > 0;
           let next = edited ? patchKit(cur, kitPatch, now, CLAUDE) : { ...cur };
@@ -363,11 +406,13 @@ export function registerPlacementTools(server) {
         { dryRun },
       );
       const after = out.changes.find((c) => c.table === "placementKit").after;
+      const view = await copyView({ kind: "article", html: after.copyHtml, p, tables: (await readTables(["sitePage", "prRelease", "placementKit"])).tables, images: after.images, mainTarget: after.link.targetUrl, wordTarget: after.wordCountTarget, selfId: after.id });
       return json({
         project: projectRef(p),
-        ...writeReport(dryRun ? "Would update the kit." : `Kit is ${after.status}.`, out),
+        ...writeReport(`${dryRun ? "Would update the kit." : `Kit is ${after.status}.`}${blockNotes.length ? ` ${blockNotes.join(" ")}` : ""}`, out),
         ...(out.result ? out.result : {}),
         kit: showKit(after),
+        copy: view,
         checks: showCheck(checks),
       });
     }),

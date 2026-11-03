@@ -39,6 +39,9 @@ export function r2Origin(env = process.env) {
   return id ? `https://${id}.r2.cloudflarestorage.com` : "";
 }
 
+/** Where the editor's iframes may come from (the same hosts as IFRAME_HOSTS in src/lib/html/sanitize.ts). */
+export const FRAME_HOSTS = ["https://www.google.com", "https://maps.google.com", "https://www.youtube.com", "https://www.youtube-nocookie.com"];
+
 /** The directives for an environment. */
 export function directivesFor(env = process.env) {
   return [
@@ -51,6 +54,9 @@ export function directivesFor(env = process.env) {
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "font-src 'self' https://fonts.gstatic.com data:",
   "connect-src 'self'",
+  // The editor's embeds (src/lib/html/sanitize.ts IFRAME_HOSTS: the one allow-list, kept in step by test/pr_editor_sanitize_check.ts):
+  // the client's Google Business Profile map and directions, and YouTube videos. The sanitizer only lets those through.
+  `frame-src ${FRAME_HOSTS.join(" ")}`,
   "worker-src 'self' blob:",
   "frame-ancestors 'none'",
   "base-uri 'self'",

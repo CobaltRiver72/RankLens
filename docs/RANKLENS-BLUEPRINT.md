@@ -2168,9 +2168,15 @@ estimate), **Open kit**, Work item (**Open**). Moving to Ordered is blocked if t
 no kit.
 
 *Placement kit sheet (Open kit)*
-- **Title**, **Article (HTML, with the link in it)**, Anchor type, Anchor text, Target URL.
-- **Author (a saved profile)** and **Byline** (only if different), **Add an author**.
-- **Images**: **Add an image**, alt text (required), caption, source, licence, remove.
+- **Title**, **Article** (the rich editor, see *The editor* under Monthly PR; the main link is made with the toolbar's Link
+  button, and the line under it says which paragraph it sits in, its rel and the word count), Anchor type, Anchor text, Target URL.
+- **Author (a saved profile)** and **Byline** (only if different), **Add an author**. The editor gets an **About the author**
+  button that adds the saved person's bio.
+- **Guest post details**: **Meta title**, **Words asked for**, **Meta description** (with character counts).
+- **Links and pictures**: every link in the article (anchor, target, rel, new tab, type) and every picture (alt text, caption,
+  featured). A picture saved with the kit but not in the text is listed apart ("Saved with the kit, not in the text") with alt
+  text, caption and **Remove**.
+- **Copy checks and export**: the checks beside the editor and **Copy as HTML / Copy as text / .html / .docx / Markdown**.
 - **LinkMap's edit, use it?**: an edited article LinkMap wrote back, with **Use LinkMap's edit** or **Not now**. Your text is
   kept either way.
 - **Before you order**: hard blocks first (the agency's name, an author who isn't a saved profile, the word "disavow"), then
@@ -2240,11 +2246,13 @@ that matters, independent sources, sits beside the total number of placements.
 *Header*: **Month** dropdown. Version chips with their status; **New version** once the latest is not a draft.
 *Tracking first* (added 2026-10-23): while the client's tracking is not ready (Client → Setup) and Kalraj has not unlocked it, a banner says "Tracking isn't ready for <client>: missing X, Y. Finish setup →" and **Start the release**, **New version** and **Approve** are disabled. Editing a draft and recording where a release was published stay open. MCP: `create_pr_release` and `approve_pr_release` refuse with the same sentence.
 
-*No release yet*: **Headline** and **Body**, then **Start the release**.
+*No release yet*: **Headline** and **Body** (the editor below), then **Start the release**.
 
 *A draft*
-- **Headline**, **Body**, **Boilerplate**, **Links (one per line: url | anchor)**, **Save draft**. Saving changed copy drops
-  its fact check.
+- **Headline**, **Subheadline**, **Dateline** (with **Fill**: the business address's city and state and today's date), **Body**
+  (the editor), **Links and pictures** listed from the text, **Checks**, **Export**, **Boilerplate** and **Media contact** (each with
+  **Fill from the client record**), **Target keyword**, **Service focus**, **City focus**, **Other links** (links that belong with
+  the release but are not in the text, one per line: url | anchor), **Save draft**. Saving changed copy drops its fact check.
 - Blockers and warnings from the review show under the buttons.
 - **Approved by** (your name) and **Approve**: asks "Approve version N? Its copy is locked from then on." A failed fact check
   blocks approval.
@@ -2265,11 +2273,36 @@ that matters, independent sources, sits beside the total number of placements.
 - **Add URLs (one per line)** with **Organic pickup** and a **Published** date, then **Record**. Placements attach only to an
   approved, sent or published version.
 
-*Hard rules in the code*: the agency's name and "disavow" are refused in the copy; approval locks the copy on the server.
+*The editor* (the same one the placement kit uses; it loads when needed, not with the page). Toolbar, left to right: **Heading**,
+**Subheading**, **Bold**, **Italic** | **Bulleted list**, **Numbered list**, **Block quote**, **Divider**, **Table** (with add and
+remove row, column and table while the cursor is in it) | **Link** (URL or one of the client's own pages, anchor text, rel:
+followed, nofollow, sponsored or ugc, open in a new tab, anchor type: exact, partial, brand, naked, generic, read against the client's
+keywords when left on Auto), **Picture** (choose a file, drop or paste one into the text, or pick one already stored for the client;
+alt text is required; caption, credit, licence, full or half width, left, centre or right, and **featured**; clicking a picture
+edits it) | **Map** (the client's own Business Profile map, from its listing id; another location by pasting its Google Maps link
+or id), **YouTube video**, **Directions to the shop** | **Details** (name, address, phone, website and hours from the client
+record), **About** (the business description from Client → Business), **Contact** (owner, phone, email), **Call to action**
+(a button link), **Pull quote** (a saved person: the owner on the client record or a saved author, with a title), **Questions
+and answers** | **Undo**, **Redo**. An approved release shows the text without the toolbar.
+
+*Checks* (free; they never stop a save): word count, link count against the distribution service's usual limit of 3, alt text on
+every picture, no picture over 1.5 MB, a featured picture, **Check that the links answer** (the server makes a free request to
+each address; nothing is spent), a link to the client's own site, the phone in the text is the client's and a details block still
+matches the client record, the anchor mix, how much it repeats the client's earlier releases and articles (80% is a repeat), and
+the fact check. *Export*: **Copy as HTML**, **Copy as text**, **.html** and **.docx** (pictures inside), **Markdown** (a .zip with
+the pictures when there are any).
+
+*Stored*: `bodyHtml` (the editor's copy, cleaned by one sanitizer in the browser, the MCP and the server), `body` (the plain text made
+from it), `links` and `images` (read from it). A release made before the editor has no `bodyHtml` and opens as paragraphs of its text.
+
+*Hard rules in the code*: the agency's name and "disavow" are refused in the copy (the HTML included); approval locks the copy
+(the HTML included) on the server; a new or changed `bodyHtml` / `copyHtml` that is not clean (a script, an event handler, an
+unsafe link, an iframe that is not a Google Maps or YouTube embed) is refused.
 
 **How to use it.**
 1. Pick the month and click **Start the release** (or ask Claude to draft it).
-2. Edit the copy and **Save draft**.
+2. Write the copy with the editor (links, pictures, the map and the business details come from the toolbar), read the **Checks**,
+   and **Save draft**.
 3. Fact-check each claim with an evidence URL and **Save fact check**.
 4. Enter your name and **Approve**, then send it and **Mark sent**; fill in Distribution.
 5. When pickups appear, have Claude record them (it runs the checks), or **Record** them here.
@@ -2278,9 +2311,10 @@ that matters, independent sources, sits beside the total number of placements.
 
 | Task | Tool(s) | Read/Write |
 |---|---|---|
-| Releases and versions for a client | `list_pr_releases` | Read |
-| Write the first draft, or start a new version | `create_pr_release` | Write |
-| Edit a draft, record the fact check and distribution, mark sent or published (needs the user's yes) | `update_pr_release` | Write |
+| Releases and versions for a client (with `releaseId` or `copy`: the text, `bodyHtml`, boilerplate and contact) | `list_pr_releases` | Read |
+| One release in full: every field, the text and HTML, the outline (every block, link and picture with an id) and the editor's checks (`checkLinks` also asks each link's address) | `get_pr_release` | Read |
+| Write the first draft, or start a new version (`bodyHtml`, or text plus `blocks`) | `create_pr_release` | Write |
+| Edit a draft (every field; `bodyHtml` replaces the copy; `blocks` add a link on words in the text, a picture with alt text, the client's Business Profile map, the business details, a quote, a button, questions and answers, a table, a video, directions or any HTML; `edits` change or take off a link, change a picture, remove or replace a block, all by the ids the outline gives; every write answers with the updated outline and checks), record the fact check and distribution, mark sent or published (needs the user's yes) | `update_pr_release` | Write |
 | Approve (preview first, then confirm with the user's yes) | `approve_pr_release` | Write |
 | Record placements with the 404 control test and link check | `add_syndication_urls` | Write |
 | Placements and independent sources | `pr_syndication_report` | Read |

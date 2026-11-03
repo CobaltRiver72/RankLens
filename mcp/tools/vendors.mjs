@@ -14,6 +14,7 @@ import { CLAUDE, clock, randomId, readTables, writeTables } from "../vaultWrite.
 import { DRY_RUN, EVIDENCE, guarded, json, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
 import { showPlanItem, vendorTables, vendorView } from "./marketplace.mjs";
 import { checkContext, runChecks, showCheck, showKit, showProfile } from "./placement.mjs";
+import { copyView } from "./richBlocks.mjs";
 
 const VENDOR_STATUS = z.enum(["available", "shortlisted", "contacted", "purchased", "rejected"]);
 const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
@@ -155,11 +156,11 @@ export function registerVendorTools(server) {
     {
       title: "Read a placement kit",
       description:
-        "One planned link's placement kit, read in full: the article (HTML and text), the anchor and target, extra links, the author (the saved profile's name and bio) and byline, images with alt text, the pre-order checks run again now (blocks, warnings, what passed, what could not be checked), whether it is ready to send, the Sent version if one was frozen (what went to the vendor), and the planned link it belongs to. Pass the kit id or the planned link's id. A planned link with no kit returns the plan row and says so.",
-      inputSchema: { id: z.string().describe("The kit id (kit|<linkPlanItemId>) or the planned link's id (from link_plan).") },
+        "One planned link's placement kit, read in full: the article (HTML and text; the HTML is what the editor shows), the anchor and target (with its rel and the paragraph it sits in), extra links, the meta title and description and the word count asked for, the author (the saved profile's name and bio) and byline, images with alt text, the pre-order checks run again now (blocks, warnings, what passed, what could not be checked), whether it is ready to send, the Sent version if one was frozen (what went to the vendor), and the planned link it belongs to. Pass the kit id or the planned link's id. A planned link with no kit returns the plan row and says so.",
+      inputSchema: { id: z.string().describe("The kit id (kit|<linkPlanItemId>) or the planned link's id (from link_plan)."), checkLinks: z.boolean().optional().describe("Also ask each link's address (free, a few seconds).") },
     },
-    guarded(async ({ id }) => {
-      const names = ["placementKit", "placementVersion", "authorProfile", "prRelease", "linkPlanItem", "linkVendor", "project"];
+    guarded(async ({ id, checkLinks }) => {
+      const names = ["placementKit", "placementVersion", "authorProfile", "prRelease", "linkPlanItem", "linkVendor", "project", "sitePage"];
       const { tables: t } = await readTables(names);
       const kit = (t.placementKit || []).find((k) => k.id === id || k.linkPlanItemId === id);
       const item = (t.linkPlanItem || []).find((i) => i.id === (kit?.linkPlanItemId ?? id));
@@ -176,10 +177,12 @@ export function registerVendorTools(server) {
       const ready = readiness(kit, res);
       return json({
         project: projectRef(p),
-        kit: { ...showKit(kit), copyHtml: kit.copyHtml ?? null, images: (kit.images ?? []).map((i) => ({ sha256: i.file?.sha256 ?? null, name: i.file?.name ?? null, alt: i.alt, caption: i.caption ?? null, source: i.source ?? null, license: i.license ?? null })) },
+        kit: { ...showKit(kit), copyHtml: kit.copyHtml ?? null, images: (kit.images ?? []).map((i) => ({ sha256: i.file?.sha256 ?? null, name: i.file?.name ?? null, alt: i.alt, caption: i.caption ?? null, source: i.source ?? null, license: i.license ?? null, size: i.size ?? null, align: i.align ?? null, featured: !!i.featured })) },
         plan: item ? showPlanItem(item) : null,
         author: profile ? showProfile(profile) : null,
         checksNow: showCheck(res),
+        // The outline (every block, link and picture with an id) and the editor's copy checks; with checkLinks the server asks each link's address.
+        copy: await copyView({ kind: "article", html: kit.copyHtml || "", p, tables: t, images: kit.images, mainTarget: kit.link?.targetUrl, wordTarget: kit.wordCountTarget, selfId: kit.id, checkLinks, withAnchors: true }),
         readiness: ready,
         sentVersion: sent ? { id: sent.id, capturedAt: iso(sent.capturedAt), title: sent.title ?? null, links: sent.links ?? [], author: sent.author ?? null, copyText: sent.copyText } : null,
         storedChecksAt: iso(kit.checkedAt),

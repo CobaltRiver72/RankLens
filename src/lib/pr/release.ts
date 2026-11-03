@@ -19,6 +19,7 @@
 // ---------------------------------------------------------------------------
 import { PR_LOCKED_FIELDS, PR_LOCKED_STATUSES, type CheckFinding, type PrRelease, type PrStatus } from "../placement/types.ts";
 import { prViolations } from "../placement/guards.ts";
+import { normalizeRichPatch } from "./richCopy.ts";
 
 /** The fields the tools add to a release beyond the shared type: who approved it, how, and on what word. */
 export type PrReleaseRecord = PrRelease & {
@@ -33,7 +34,7 @@ export type PrReleaseRecord = PrRelease & {
 
 export type Via = { via: "app" | "mcp"; evidence?: string };
 
-export type ReleaseCopy = Pick<PrRelease, "headline" | "subheadline" | "dateline" | "body" | "boilerplate" | "contact" | "links" | "images">;
+export type ReleaseCopy = Pick<PrRelease, "headline" | "subheadline" | "dateline" | "body" | "bodyHtml" | "boilerplate" | "contact" | "links" | "images">;
 export type FactCheck = NonNullable<PrRelease["factCheck"]>;
 
 export const isLocked = (status: PrStatus): boolean => PR_LOCKED_STATUSES.includes(status);
@@ -77,7 +78,10 @@ export function factCheckFrom(facts: FactCheck["facts"], now: number): FactCheck
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 /** The optional text fields: "" clears one (and equals not having it). */
-const OPTIONAL_TEXT = new Set<string>(["subheadline", "dateline", "boilerplate", "contact"]);
+const OPTIONAL_TEXT = new Set<string>(["subheadline", "dateline", "bodyHtml", "boilerplate", "contact"]);
+
+/** What a release is aimed at: kept on the release, never part of the locked copy. */
+const FOCUS_FIELDS = ["targetKeyword", "focusService", "focusCity"] as const;
 const norm = (f: string, v: unknown) => (OPTIONAL_TEXT.has(f) && v === "" ? undefined : v);
 
 /**
@@ -92,6 +96,9 @@ export function copyFieldsChanged(release: Partial<PrRelease>, patch: Partial<Re
 export interface PrPatch extends Partial<ReleaseCopy> {
   factCheck?: FactCheck;
   distribution?: PrRelease["distribution"];
+  targetKeyword?: string;
+  focusService?: string;
+  focusCity?: string;
 }
 
 /**
@@ -100,7 +107,8 @@ export interface PrPatch extends Partial<ReleaseCopy> {
  * check unless the same edit brings a new one. Distribution and the fact check
  * can be recorded at any stage: they are not part of the locked copy.
  */
-export function applyPrPatch(release: PrRelease, patch: PrPatch, now: number, actor: string): PrRelease {
+export function applyPrPatch(release: PrRelease, rawPatch: PrPatch, now: number, actor: string): PrRelease {
+  const patch = normalizeRichPatch(release, rawPatch);
   const changed = copyFieldsChanged(release, patch);
   if (changed.length && isLocked(release.status)) {
     throw new Error(`Version ${release.version} is ${release.status}: its copy is locked (${changed.join(", ")}). Start a new version with create_pr_release and approve that.`);
@@ -112,6 +120,11 @@ export function applyPrPatch(release: PrRelease, patch: PrPatch, now: number, ac
     if (norm(f, patch[f]) === undefined) delete rec[f]; // "" clears an optional field
     else rec[f] = patch[f];
   }
+  for (const f of FOCUS_FIELDS) {
+    if (patch[f] === undefined) continue;
+    if (patch[f] === "") delete next[f]; // "" clears it
+    else next[f] = patch[f];
+  }
   if (patch.factCheck) next.factCheck = patch.factCheck;
   else if (changed.length && release.factCheck) delete next.factCheck;
   if (patch.distribution) next.distribution = { ...release.distribution, ...patch.distribution };
@@ -119,9 +132,15 @@ export function applyPrPatch(release: PrRelease, patch: PrPatch, now: number, ac
 }
 
 /** The next version of a month's release, as a draft: the copy carries over, the fact check and approval do not. */
-export function nextVersion(base: PrRelease, latestVersion: number, patch: PrPatch, ids: { id: string }, now: number, actor: string): PrRelease {
+export function nextVersion(base: PrRelease, latestVersion: number, rawPatch: PrPatch, ids: { id: string }, now: number, actor: string): PrRelease {
+  const patch = normalizeRichPatch(base, rawPatch);
   const copy: Partial<ReleaseCopy> = {};
-  for (const f of PR_LOCKED_FIELDS) (copy as Record<string, unknown>)[f] = patch[f] ?? base[f];
+  for (const f of PR_LOCKED_FIELDS) {
+    const v = patch[f] ?? base[f];
+    if (v !== undefined) (copy as Record<string, unknown>)[f] = v;
+  }
+  const focus: Partial<Pick<PrRelease, (typeof FOCUS_FIELDS)[number]>> = {};
+  for (const f of FOCUS_FIELDS) if ((patch[f] ?? base[f]) !== undefined && (patch[f] ?? base[f]) !== "") focus[f] = patch[f] ?? base[f];
   return {
     id: ids.id,
     projectId: base.projectId,
@@ -130,6 +149,7 @@ export function nextVersion(base: PrRelease, latestVersion: number, patch: PrPat
     previousId: base.id,
     status: "draft",
     ...(copy as ReleaseCopy),
+    ...focus,
     ...(patch.factCheck ? { factCheck: patch.factCheck } : {}),
     // The service carries over (same distributor); what was sent and when does not.
     ...(base.distribution?.service || patch.distribution ? { distribution: { ...(base.distribution?.service ? { service: base.distribution.service } : {}), ...patch.distribution } as NonNullable<PrRelease["distribution"]> } : {}),

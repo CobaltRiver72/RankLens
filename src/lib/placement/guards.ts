@@ -17,6 +17,7 @@
 
 import type { AuthorProfile, PlacementKit, PrRelease } from "./types.ts";
 import { PR_LOCKED_FIELDS, PR_LOCKED_STATUSES } from "./types.ts";
+import { isCleanHtml } from "../html/sanitize.ts";
 
 /** "shoppositioner", "Shop Positioner", "shop-positioner", "shoppositioner.com", "SHOP.POSITIONER". */
 // Any run of up to 3 non-letters between the words: spaces, dots, dashes, em dashes, middle dots, slashes.
@@ -51,7 +52,7 @@ export function ruleBrokenBy(text: unknown): "agency-name" | "disavow" | null {
 export interface GuardViolation {
   table: "placementKit" | "prRelease" | "authorProfile" | "linkPlanItem" | "workItem";
   id: string;
-  code: "agency-name" | "disavow" | "author-not-saved" | "author-required" | "byline-mismatch" | "pr-locked";
+  code: "agency-name" | "disavow" | "author-not-saved" | "author-required" | "byline-mismatch" | "pr-locked" | "unsafe-html";
   message: string;
   /** Where it was found, when it is a text rule. */
   field?: string;
@@ -67,6 +68,8 @@ function kitTexts(k: Partial<PlacementKit>): [string, string][] {
     ["copyText", str(k.copyText)],
     ["copyHtml", str(k.copyHtml)],
     ["byline", str(k.byline)],
+    ["metaTitle", str(k.metaTitle)],
+    ["metaDescription", str(k.metaDescription)],
     ["link.anchorText", str(k.link?.anchorText)],
     ["link.targetUrl", str(k.link?.targetUrl)],
     ["link.sentence", str(k.link?.sentence)],
@@ -82,10 +85,12 @@ function prTexts(r: Partial<PrRelease>): [string, string][] {
     ["subheadline", str(r.subheadline)],
     ["dateline", str(r.dateline)],
     ["body", str(r.body)],
+    ["bodyHtml", str(r.bodyHtml)],
     ["boilerplate", str(r.boilerplate)],
     ["contact", str(r.contact)],
   ];
   (r.links ?? []).forEach((l, i) => out.push([`links[${i}].url`, str(l?.url)], [`links[${i}].anchor`, str(l?.anchor)]));
+  out.push(["targetKeyword", str(r.targetKeyword)], ["focusService", str(r.focusService)], ["focusCity", str(r.focusCity)]);
   (r.images ?? []).forEach((im, i) => out.push([`images[${i}].alt`, str(im?.alt)], [`images[${i}].caption`, str(im?.caption)], [`images[${i}].source`, str(im?.source)], [`images[${i}].license`, str(im?.license)]));
   return out;
 }
@@ -275,10 +280,17 @@ export function guardViolations(prev: GuardTables, next: GuardTables): GuardViol
   const profiles = (next.authorProfile ?? []) as Partial<AuthorProfile>[];
   const kits = (next.placementKit ?? []) as Partial<PlacementKit>[];
   const out: GuardViolation[] = [];
+  // The editor's HTML is stored already sanitized (src/lib/html/sanitize.ts). A new or edited copy that is not is refused; one that
+  // was already stored and did not change is left alone, so older rows never lock up saving something else on them.
+  const unsafe = (table: "placementKit" | "prRelease", id: string, field: string): GuardViolation => ({ table, id, code: "unsafe-html", field, message: `The ${field} has HTML that is not allowed (scripts, event handlers, unsafe links or an embed from another site). Save it through the editor, or send it through the MCP, which cleans it.` });
   for (const { row } of changed("authorProfile")) out.push(...profileViolations(row as Partial<AuthorProfile>));
-  for (const { row } of changed("placementKit")) out.push(...kitViolations(row as Partial<PlacementKit>, profiles));
+  for (const { row, before } of changed("placementKit")) {
+    out.push(...kitViolations(row as Partial<PlacementKit>, profiles));
+    if (row.copyHtml !== before?.copyHtml && !isCleanHtml(row.copyHtml)) out.push(unsafe("placementKit", str(row.id), "copyHtml"));
+  }
   for (const { row, before } of changed("prRelease")) {
     out.push(...prViolations(row as Partial<PrRelease>));
+    if (row.bodyHtml !== before?.bodyHtml && !isCleanHtml(row.bodyHtml)) out.push(unsafe("prRelease", str(row.id), "bodyHtml"));
     const lock = prLockViolation(before as Partial<PrRelease> | null, row as Partial<PrRelease>);
     if (lock) out.push(lock);
   }

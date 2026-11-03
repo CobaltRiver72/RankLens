@@ -78,6 +78,7 @@ import { createGa4Api } from "./ga4Api.mjs";
 import { createGa4Reader, createGa4Writer } from "./ga4Workers.mjs";
 import { createFilesStore } from "./filesStore.mjs";
 import { createFilesApi } from "./filesApi.mjs";
+import { createLinkCheckApi } from "./linkCheckApi.mjs";
 import { startedDay } from "../src/lib/report/startDate.ts";
 import { storedReportTitle, withHtmlTitle } from "../src/lib/reports/fileName.ts";
 import {
@@ -248,6 +249,7 @@ let ga4Api = null;
 // The file store: its own R2 bucket, ranklens-files, capped at 4 GB.
 const files = createFilesStore();
 const filesApi = createFilesApi({ files, sendJson: json });
+const linkCheckApi = createLinkCheckApi({ sendJson: json });
 
 // The weekly re-check of live links and PR placements (placementMonitor.mjs).
 // Loaded after listen() and never at the top: it imports TypeScript by Node's
@@ -786,14 +788,16 @@ async function handleRequestInner(req, res) {
       const isMeta = req.method === "GET" && pathname === "/__vault/meta";
       const isTables = req.method === "GET" && (pathname === "/__vault/tables" || pathname === "/__vault/activity");
       const isPatch = (req.method === "POST" && pathname === "/__vault/patch") || (req.method === "POST" && pathname === "/__vault/activity");
+      // The MCP's reads and patches have their own buckets; RANKLENS_VAULT_API_LIMIT_SCALE multiplies them (the tests that drive dozens of edits a minute set it).
+      const scale = Math.max(1, Number(process.env.RANKLENS_VAULT_API_LIMIT_SCALE) || 1);
       const [bucket, max] = isPut
         ? ["vput", 30]
         : isMeta
-          ? ["vmeta", 120]
+          ? ["vmeta", 120 * scale]
           : isTables
-            ? ["vtables", 120]
+            ? ["vtables", 120 * scale]
             : isPatch
-              ? ["vpatch", 60]
+              ? ["vpatch", 60 * scale]
               : ["vget", 10];
       const retryS = overLimit(`${ip}:${bucket}`, max, 60 * 1000);
       if (retryS) return rateLimited(res, retryS);
@@ -865,6 +869,13 @@ async function handleRequestInner(req, res) {
         if (retryS) return rateLimited(res, retryS);
       }
       if (await filesApi(req, res, url)) return;
+    }
+
+    // "Does this link's target answer?" for the editor's links panel (linkCheckApi.mjs): a free HEAD request per URL, public hosts only.
+    if (pathname === "/api/links/check") {
+      const retryS = overLimit(`${ip}:linkcheck`, 20, 60 * 1000);
+      if (retryS) return rateLimited(res, retryS);
+      if (await linkCheckApi(req, res, url)) return;
     }
 
     // Placement alerts and the weekly re-check (placementMonitor.mjs).

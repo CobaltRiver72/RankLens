@@ -97,3 +97,24 @@ A. The editor component + sanitizer + storage fields; the Monthly PR page uses i
 B. Placement kit (link article) screen uses it; author byline, meta fields, main link.
 C. MCP tools: bodyHtml and the helpers.
 D. Checks panel and exports.
+
+## Status (built on branch claude/pr-editor-8b202a)
+
+All four phases are built; the page sections are in docs/RANKLENS-BLUEPRINT.md (Monthly PR, Link Plan → placement kit sheet).
+
+Where the build differs from, or adds to, the plan:
+
+- **One sanitizer**, `src/lib/html/sanitize.ts`, no dependencies and erasable TypeScript only (the server loads it from `src/`). Pictures are
+  allowed from the file store only (`/api/files/<sha256>`), never an outside URL: the CSP shows nothing else. The server refuses a new or changed
+  `bodyHtml` / `copyHtml` that is not already clean (`unsafe-html`, in `guards.ts`); rows that did not change are left alone.
+- **CSP**: `frame-src` for google.com, maps.google.com, youtube.com and youtube-nocookie.com (`server/csp.mjs`, kept equal to the sanitizer's
+  list by a test).
+- **Phone and email links** stay in the HTML but are not counted in `links[]`, the link count or the extra links.
+- **Link check** is a new route, `POST /api/links/check` (`server/linkCheckApi.mjs`): HEAD, then GET, public hosts only, 12 URLs a call.
+  **Picture bytes** for exports come from `GET /api/files/<sha256>?raw=1` (pictures only): the browser's CSP can't read the signed R2 link.
+- **MCP**: `bodyHtml` / `copyHtml` plus a `blocks` list on create and update (`mcp/tools/richBlocks.mjs`) instead of separate "add a link"
+  tools: the same write path, lock, hard rules and fact-check drop. Block `image` takes the reference `upload_file` returned (or the id of a
+  file already on one of the client's records).
+- **Full access for Claude** (added after phase C, from Kalraj): `get_pr_release` and `get_placement_kit` return everything in one call plus an outline and the editor's checks; `update_pr_release` / `update_placement_kit` take `edits` (set_link, remove_link, set_image, remove, replace) beside `blocks`, and answer with the updated outline and checks. Ids are not stored in the HTML (that would have to survive the editor's round trip): they are the nth thing of its kind (`nap1`, `p3`, `link2`, a picture also by file id) and every answer lists them again. Locked versions refuse every edit and `get_pr_release` says to start the next version with `create_pr_release`. The classifier-based anchor check is in the reads only (a write would read the whole vault); `RANKLENS_VAULT_API_LIMIT_SCALE` (default 1) scales the vault read/patch rate limits, which the MCP round-trip test raises.
+- Not built: the plan's "pick which listing" for a client with several locations is a pasted Google Maps link or id (the client record holds one
+  listing id); exports do not include a distribution service's own template.

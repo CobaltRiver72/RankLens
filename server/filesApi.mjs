@@ -8,6 +8,7 @@
 //   GET  /api/files/<sha256>        → 302 to a 5-minute signed R2 link
 //                                   (so <img src="/api/files/…"> just works)
 //   GET  /api/files/<sha256>?json=1 → { url, expiresAt }
+//   GET  /api/files/<sha256>?raw=1  → the picture's bytes (exports only; pictures only)
 //
 // The bytes never pass through the vault, and a read never streams them
 // through this server: R2 serves them from the signed link.
@@ -43,6 +44,16 @@ export function createFilesApi({ files, sendJson }) {
         return sendJson(res, 200, { ok: true, ...(await files.usage()) }), true;
       }
       const m = /^\/api\/files\/([0-9a-f]{64})$/.exec(p);
+      if (m && req.method === "GET" && url.searchParams.get("raw") === "1") {
+        const f = await files.read(m[1]);
+        if (!f) return sendJson(res, 404, { ok: false, code: "not-found" }), true;
+        res.statusCode = 200;
+        res.setHeader("Content-Type", f.contentType);
+        res.setHeader("Content-Length", String(f.bytes.length));
+        res.setHeader("Cache-Control", "private, max-age=240");
+        res.setHeader("X-Content-Type-Options", "nosniff");
+        return res.end(f.bytes), true;
+      }
       if (m && req.method === "GET") {
         const s = await files.signedUrl(m[1]);
         if (!s) return sendJson(res, 404, { ok: false, code: "not-found" }), true;
