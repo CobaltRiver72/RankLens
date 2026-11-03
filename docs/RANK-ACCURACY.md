@@ -193,7 +193,7 @@ Per keyword, our position by arm, desktop / phone (`-` = not in the top ~19 read
 | tint shop near me (7 / 5) | - / **5** | - / **5** | - / **5** |
 | ppf clovis (1 / 1), city name only | - / **1** | not run | not run |
 
-(Marks: **bold** = right; ~n~ n = within 2.)
+(**Bold** = right. Within 2: ppf fresno phone 9 on city and pin; ceramic coating fresno phone 6 on pin and ZIP, desktop 6 on ZIP; paint protection film fresno phone 11 on city and pin.)
 
 Tally over the 16 cells (8 keywords × computer and phone; "ppf clovis" left out because only the city name was run):
 
