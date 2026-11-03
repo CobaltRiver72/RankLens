@@ -728,8 +728,9 @@ function createMarketStore(db, file) {
   /** Every check of one keyword between two times (ms), oldest first. */
   function history(project, keyword, { from = 0, to = Date.now(), location = null, device = null, items = 20, limit = 400, kind = "organic" } = {}) {
     const rows = prep(
-      `SELECT * FROM serp_check WHERE project = ? AND kind = ? AND keyword = ? AND checked_at BETWEEN ? AND ?
-         AND (? IS NULL OR location = ?) AND (? IS NULL OR device = ?) ORDER BY checked_at LIMIT ?`,
+      // The NEWEST `limit` checks, oldest first: with ORDER BY checked_at LIMIT the cap cut off the newest days.
+      `SELECT * FROM (SELECT * FROM serp_check WHERE project = ? AND kind = ? AND keyword = ? AND checked_at BETWEEN ? AND ?
+         AND (? IS NULL OR location = ?) AND (? IS NULL OR device = ?) ORDER BY checked_at DESC LIMIT ?) ORDER BY checked_at`,
     ).all(String(project), kind, kwKey(keyword), from, to, location, location, device, device, limit);
     const later = prep("SELECT 1 FROM serp_check WHERE project = ? AND kind = ? AND keyword = ? AND location = ? AND device = ? AND checked_at > ? AND error IS NULL AND suspect IS NULL LIMIT 1");
     return rows.map((r) => ({ ...rowOut(r, items), ...(r.suspect ? { rechecked: !!later.get(r.project, r.kind, r.keyword, r.location, r.device, r.checked_at) } : {}) }));
@@ -961,7 +962,8 @@ function createMarketStore(db, file) {
   /** Good checks of a client in a time range (for the Competitors view and "who moved when"): results capped per check. */
   function checksBetween(project, { from = 0, to = Date.now(), kind = "organic", keyword = null, items = 20, limit = 5000 } = {}) {
     return prep(
-      `SELECT * FROM serp_check WHERE project = ? AND kind = ? AND error IS NULL AND suspect IS NULL AND checked_at BETWEEN ? AND ? AND (? IS NULL OR keyword = ?) ORDER BY checked_at LIMIT ?`,
+      // The NEWEST `limit` checks, oldest first (a cap used to cut off the newest days of a busy client's report month).
+      `SELECT * FROM (SELECT * FROM serp_check WHERE project = ? AND kind = ? AND error IS NULL AND suspect IS NULL AND checked_at BETWEEN ? AND ? AND (? IS NULL OR keyword = ?) ORDER BY checked_at DESC LIMIT ?) ORDER BY checked_at`,
     )
       .all(String(project), kind, from, to, keyword ? kwKey(keyword) : null, keyword ? kwKey(keyword) : null, limit)
       .map((r) => ({ ...rowOut(r, items), itemTypes: r.item_types ? String(r.item_types).split(",") : [] }));
