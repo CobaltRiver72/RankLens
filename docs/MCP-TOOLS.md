@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 321 tools: 302 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 322 tools: 303 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -3187,6 +3187,14 @@ Read-only. Is Analytics tracking this client properly: the tag seen in the last 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string |  | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+
+### `tracking_health_check`
+
+Read-only, nothing is called or spent: it reads what RankLens has stored. The server works it out once a day and when asked (kept 5 minutes). For each client, over its TRACKED keywords only (retired and filed ones are ignored; a check switched off on purpose is not a failure): `stale` = a keyword with no good Google, Google Maps or Local Finder result newer than its cadence plus slack (a day, or twice the cadence for weekly and slower; a keyword tracked less than a day with no check yet is new, not stale; a keyword with no readable location is listed as such); `failing` = checks that keep erroring (the same list as rank_schedule's preview `failing`: a failed check is retried a day later, a week after three failures); `scheduler` = the rank scheduler or the AI scheduler has not finished a run in over an hour (not per client: every client shows it); `grid-gave-up` = scheduled map grid keywords that stopped after two failed scans in a row (scan by hand to start again); `pass-failing` = Business Profile reads, search volumes or AI posting that keep failing, or the last scheduled Google / Maps / Finder / grid pass failing whole. Each item has a `severity` (warn or bad), a plain-sentence `summary` ("9 keywords have no Google Maps result in 3 days: ppf fresno, ..."), the `keywords`, when it began (`since`) and a `detail`. A client is `level` ok, warn or bad. project: a client (name, domain or id), or "all" (the default) for every client that has a problem. Use it before trusting a rank change (a quiet keyword is not a ranking drop) and as the morning check; then fix the cause (set_rank_schedule, set_maps_schedule, a keyword's location, a hand scan) with the owner's say-so.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string |  | A client, or "all" (default): every client, listing only those with a problem. |
 
 ### `list_site_pages`
 

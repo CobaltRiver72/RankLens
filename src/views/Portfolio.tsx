@@ -35,6 +35,8 @@ import { Progress } from "@/components/ui/progress";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { COL_W, TABLE_MEDIA } from "@/lib/ui/sizes";
 import { fmtRange } from "@/lib/ui/format";
+import { FleetHealthNote, HealthChip, healthSortValue, useFleetHealth } from "@/views/market/TrackingHealth";
+import type { ClientHealth } from "@/lib/health/trackingHealth";
 import { cn, fmtInt, fmtPos } from "@/lib/utils";
 
 interface Totals {
@@ -94,6 +96,8 @@ interface Row {
   /** Leads from Google (Google Analytics, the same 28 days) and the 28 before; null for a client with no Analytics, or nothing stored yet. */
   leads: number | null;
   prevLeads: number | null;
+  /** What quietly stopped measuring (the server's daily tracking health check); null while it is read or when the server cannot say. */
+  health: ClientHealth | null;
 }
 
 const DAY = 86_400_000;
@@ -271,6 +275,14 @@ const COLUMNS: ColumnDef<Row, unknown>[] = [
     accessorFn: (r) => (r.ai?.named.of ? r.ai.named.hits / r.ai.named.of : -1),
     cell: ({ row }) => <AiCell line={row.original.ai} />,
     meta: { label: "AI Visibility (named in the newest AI answers)", align: "right" } satisfies ColumnMetaRL,
+  },
+  {
+    id: "health",
+    header: () => <span title="Keywords that quietly stopped being measured: no recent result, checks failing, a silent scheduler, a map grid that gave up">Measuring</span>,
+    size: COL_W.number,
+    accessorFn: (r) => healthSortValue(r.health),
+    cell: ({ row }) => <HealthChip health={row.original.health} />,
+    meta: { label: "Tracking health (problems found)", exportValue: ((r: Row) => (r.health ? (r.health.ok ? "OK" : `${r.health.items.length} problems`) : undefined)) as never } satisfies ColumnMetaRL,
   },
   { id: "history", header: "GSC history", size: COL_W.status, accessorFn: (r) => r.history, cell: ({ row }) => <HistoryCell row={row.original} />, meta: { label: "GSC history" } satisfies ColumnMetaRL },
   // Off by default (the change shows under each number); on, they sort by change, and they are always in the CSV.
@@ -538,6 +550,9 @@ export function Portfolio() {
     };
   }, []);
 
+  // Tracking health: one read for every client (the server works it out daily and keeps the last result).
+  const fleetHealth = useFleetHealth();
+
   const rows = React.useMemo<Row[]>(() => {
     const cur = new Map((fleet?.cur ?? []).filter((c) => c.projectId).map((c) => [c.projectId as string, c]));
     const prev = new Map((fleet?.prev ?? []).filter((c) => c.projectId).map((c) => [c.projectId as string, c]));
@@ -583,10 +598,11 @@ export function Portfolio() {
           tracking: trackingLines?.get(project.id) ? { ...(trackingLines.get(project.id) as TrackingLine), unlocked: !!project.onboarding?.override, ...(project.onboarding?.override ? { override: project.onboarding.override } : {}) } : null,
           leads: analytics?.leads.get(project.id)?.leads ?? null,
           prevLeads: analytics?.leads.get(project.id)?.prev ?? null,
+          health: fleetHealth?.clients.find((c) => c.client === project.id) ?? null,
         };
       })
       .sort((a, b) => (b.clicks ?? -1) - (a.clicks ?? -1) || a.project.name.localeCompare(b.project.name));
-  }, [projects, fleet, status, aiLines, analytics, trackingLines]);
+  }, [projects, fleet, status, aiLines, analytics, trackingLines, fleetHealth]);
   const hasLeads = rows.some((r) => r.leads !== null);
   const columns = React.useMemo(() => (hasLeads ? [...COLUMNS.slice(0, 5), LEADS_COLUMN, ...COLUMNS.slice(5)] : COLUMNS), [hasLeads]);
   // The Search Console alerts and the Analytics ones in one list, worst first (the sort is stable: each source keeps its own order).
@@ -637,6 +653,7 @@ export function Portfolio() {
         />
       )}
       {status?.available && <OrphanGscData />}
+      <FleetHealthNote fleet={fleetHealth} />
       {(alerts || allAlerts.length > 0) && (
         <AlertsPanel
           alerts={allAlerts}
@@ -674,6 +691,7 @@ export function Portfolio() {
               { label: "Position", value: <span className="tabular-nums">{fmtPos(r.position)}</span> },
               { label: "AI Visibility", value: <AiCell line={r.ai} /> },
               ...(r.leads !== null ? [{ label: "Leads from Google, 28 days", value: <ValueWithDelta value={r.leads} prev={r.prevLeads} /> }] : []),
+              { label: "Measuring", value: <HealthChip health={r.health} /> },
               { label: "GSC history", value: <HistoryCell row={r} /> },
             ]}
             onOpen={openClient}

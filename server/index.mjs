@@ -1346,6 +1346,7 @@ async function startAi(marketStore) {
     if (/^(0|false|off|no)$/i.test((process.env.RANKLENS_AI ?? "").trim())) console.log("[ranklens] ai         store on; runs off (RANKLENS_AI=0)");
     else {
       scheduler.start();
+      (await import("./trackingHealth.mjs")).setAiScheduler(scheduler); // the tracking health check watches that it keeps ticking (not when RANKLENS_AI=0 turned it off)
       console.log("[ranklens] ai         store on; runs on (only clients whose AI tracking is switched on)");
     }
   } catch (e) {

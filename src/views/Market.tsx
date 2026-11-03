@@ -20,6 +20,7 @@ import { Button } from "@/components/ui/button";
 import { Note } from "@/components/ui/note";
 import { fmtDate } from "@/lib/ui/format";
 import { Coverage } from "@/views/market/Coverage";
+import { TrackingHealthBanner } from "@/views/market/TrackingHealth";
 import { Scoreboard } from "@/views/market/Scoreboard";
 import { ShareOfMarket } from "@/views/market/ShareOfMarket";
 import { Owners } from "@/views/market/Owners";
@@ -89,6 +90,7 @@ export function Market() {
             As of {fmtDate(data.asOf)} · checks made from {data.checkedFrom}
             {loading ? " · refreshing…" : ""}
           </p>
+          <TrackingHealthBanner projectId={projectId} />
           <Coverage data={data} nav={nav} projectId={projectId} onSettled={reload} />
           <ShareOfMarket projectId={projectId} />
           <Scoreboard data={data} nav={nav} />

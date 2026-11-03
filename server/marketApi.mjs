@@ -3,6 +3,7 @@
 // (docs/COMPETITOR-PLAN.md, Phase 1). Read by the SERP Tracker and the MCP.
 //
 // GET  /api/market/status                         the schedule's last runs, the store's size
+// GET  /api/market/health?client=[&fresh=1]       what quietly stopped measuring for one client (stale, failing, silent scheduler, grid gave up, a pass failing); GET /api/market/health/fleet for all (server/trackingHealthApi.mjs). Reads only.
 // GET  /api/market/latest?client=[&kind=maps]     latest check per keyword (+ the one before), with results; kind=maps: the map pack's businesses
 // GET  /api/market/history?client=&keyword=[&days=&location=&device=&kind=maps]   every check of one keyword
 // GET  /api/market/positions?client=&keyword=&domains=a,b[&days=&location=&device=]   each domain's position per check
@@ -109,6 +110,7 @@ import { pickService } from "../src/lib/market/recommend.ts";
 import { gridConfigOut, hasOwnGrid, keywordGridOf } from "../src/lib/grid/schedule.ts";
 import { confirmedHome } from "../src/lib/serp/point.ts";
 import { importSummary, placeImportedPoints, validateGridImport } from "../src/lib/grid/import.ts";
+import { createTrackingHealthApi } from "./trackingHealthApi.mjs";
 
 const DAY = 86_400_000;
 const MAX_BODY = 12 * 1024 * 1024;
@@ -185,6 +187,7 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
     return { job, already: false };
   }
   const difficulty = store?.db ? createDifficultyStore(store.db) : null;
+  const trackingHealth = readTables ? createTrackingHealthApi({ store, scheduler, readTables, sendJson, now }) : null;
   const recommender = createRecommend({ store, overview: async () => (overview ? overview() : null), readTables: async (names) => (readTables ? readTables(names) : {}), now });
 
   return async function handle(req, res, url) {
@@ -200,6 +203,7 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
       return true;
     };
     try {
+      if (trackingHealth && (await trackingHealth(req, res, url))) return true;
       if (req.method === "GET" && p === "/api/market/status") {
         return sendJson(res, 200, { ok: true, ...(scheduler ? await scheduler.status() : { on: false, store: store.stats() }) }), true;
       }

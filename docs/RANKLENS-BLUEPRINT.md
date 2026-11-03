@@ -284,6 +284,8 @@ how far each client's history has synced, AI visibility, and what needs attentio
 - The server's alerts, worked out from the same store and cached 30 minutes (free).
 - The AI tracker's newest cycle per client (free to read; the tracking itself is a paid switch on AI Visibility).
 - *Tracking* (added 2026-10-23): one read of `/api/onboarding/summary`: how many of the 14 tracking items each client has set up (Client → Setup). Free.
+- *Measuring* (added 2026-11-03): one read of `/api/market/health/fleet`, the daily tracking health check. A column with "OK" or the number of problems per client
+  (amber or red; sortable, worst first; hover for the sentences), and one red note above the table when the rank or AI scheduler has been silent for over an hour. Free.
 - Your Google account's list of properties, only when you press "Check my Google account" (free).
 
 **On the page.**
@@ -523,6 +525,10 @@ shows who beats the client, why, and what to do next. Market itself never spends
 **On the page.**
 - **Try again**: shown when the read failed; the numbers stay from the last good read.
 - A line: "As of <day> · checks made from <place>".
+- *Tracking health banner* (above What is measured; nothing at all when the client is fine; added 2026-11-03): amber or red, one plain sentence per problem and how long
+  ("9 keywords have no Google Maps result in 3 days: …"): tracked keywords with no good result newer than their cadence plus slack, checks that keep failing,
+  the rank or AI scheduler silent for over an hour (shown on every client), map grid keywords that gave up after two failed scans, and Business Profile, search
+  volume or AI passes that keep failing. Free: it reads what is stored (the server works it out daily, kept 5 minutes). Claude reads it with `tracking_health_check`.
 - *What is measured* (seven cards: Google results, Map pack, Map grid, AI · questions, AI · keyword, AI Overview, Demand)
   - Each says Measured, Partly measured or Not measured, how often it is read, when it was last read, and what it covers.
   - **Switch button** on a place that is not fully on, with its monthly cost: Google rank checks (daily, top 20) (paid: ~$0.58 a month),
@@ -580,6 +586,7 @@ shows who beats the client, why, and what to do next. Market itself never spends
 | Who owns what, by service | `competitor_map` | Read |
 | Share of market, a month (the report's numbers), with the change since last month | `market_share` (month) | Read |
 | Every client's markets at once | `market_fleet` | Read |
+| What quietly stopped measuring (stale keywords, failing checks, a silent scheduler, a grid that gave up) | `tracking_health_check` | Read |
 | Cell proof: SERP check | `serp_snapshot`, `list_serp_checks` | Read |
 | Cell proof: map grid | `grid_results`, `grid_competitors` | Read |
 | Cell proof: AI answers | `ai_answer`, `ai_visibility` | Read |
