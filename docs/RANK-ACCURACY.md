@@ -271,6 +271,28 @@ The phone is **closer, but not by much**, and the two devices are equally often 
 4. **Build:** keep Search Console **query × device** in the store (free), so each device can be scored against its own average and a report can show "Search Console says phone average 8.1" next to our check.
 5. Do not change a client's own-city method on any of this: the city name was the most stable of the three methods tried.
 
+### 6e. Second batch (the PM's jobs, 3 Nov ~23:05 UTC, one run): AO Detail, 808 Shine Auto Detail, Alta Mere Plano
+
+One run each, city name, computer and phone, depth 20, scored against the **all-device** Search Console average (28 days to 3 Nov; the per-query device split is not stored). Only keywords with a Search Console average of 20 or better and the exact same query are scored (a GSC average past 20 cannot be matched by a top-20 check; "paint correction pennsauken" at 46.8 was left out). Not found = 20.
+
+| Client / keyword | GSC avg | Computer | Phone |
+|---|---|---|---|
+| AO Detail: car detailing pennsauken nj | 1.9 | 1 | 1 |
+| AO Detail: window tint pennsauken nj | 5.8 | - | - |
+| AO Detail: window tinting pennsauken township | 13.9 | - | - |
+| 808 Shine: auto detailing hilo | 4.6 | 6 | 7 |
+| 808 Shine: car detailing hilo | 4.6 | 7 | - |
+| 808 Shine: ceramic coating hilo | 3.9 | - | - |
+| Alta Mere: best ceramic coating plano tx | 9.8 | 4 | 1 |
+| Alta Mere: ceramic coating plano | 14.2 | 13 | 1 |
+| Alta Mere: ceramic coating price plano tx | 7.3 | 9 | 5 |
+| Alta Mere: ppf plano | 5.6 | 4 | 4 |
+| Alta Mere: window tinting plano | 8.7 | 6 | - |
+| **Within 3 places of GSC** | | **7 of 11** | **4 of 11** |
+| **Median distance from GSC** | | **2.4 places** | **8.8 places** |
+
+This batch favours the computer (the opposite of §6d), on 11 keywords and one run. Pooled with §6d (two-run averages, 22 keywords): **within 3 places 15 of 33 on a computer (45%), 12 of 33 on a phone (36%)**. So **neither device is consistently closer to Search Console**; the difference between devices is smaller than the run-to-run noise in §6d. The claim in §6d that the phone is "closer" does not hold up on this larger sample; the phone-first recommendation rests on where the searches are, near-me locality and no worse stability, not on accuracy. Keywords with no Search Console impressions or a different spelling (407's alignment, ceramic coating installation, paint protection kissimmee; 808's prices, shop, polishing, cost; Plano's car tint and paint protection film) were stored but could not be scored. The hour-later repeat of this batch is not run yet.
+
 ## 7. Other DataForSEO features worth adding, with their cost
 
 | Feature | What it gives | Cost | Verdict |
