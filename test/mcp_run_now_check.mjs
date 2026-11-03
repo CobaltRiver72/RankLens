@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import http from "node:http";
 import { serpCheckCost } from "../src/lib/serp/depth.ts";
+import { AI_OVERVIEW_EXTRA } from "../src/lib/dataforseo/prices.ts";
 import { startThrowawayServer } from "./lib/throwawayServer.mjs";
 
 const ok = (m) => console.log(`  ✓ ${m}`);
@@ -34,7 +35,7 @@ const PAGE = http.createServer((req, res) => {
 await new Promise((r) => PAGE.listen(0, "127.0.0.1", r));
 const pageUrl = `http://127.0.0.1:${PAGE.address().port}/article`;
 
-const CEILING = 0.005; // dollars a day: three depth-20 checks fit, ten do not
+const CEILING = 0.006; // dollars a day: three depth-20 first checks (each $0.0018 with the AI Overview) fit, ten do not
 const srv = await startThrowawayServer({
   password: PASSWORD,
   env: {
@@ -83,7 +84,8 @@ try {
     }
   };
   const spent = async () => (await call("spend_status")).dataforseo.usedUsd;
-  const one = serpCheckCost(20);
+  // Every keyword here is a first computer check (nothing stored yet), which also asks for the Google AI Overview: +$0.0006.
+  const one = serpCheckCost(20) + AI_OVERVIEW_EXTRA;
 
   // --- run_due_checks: a preview until confirm
   const pv = await call("run_due_checks", { project: "p1" });
@@ -182,7 +184,7 @@ try {
   const postsP = dfsPosts;
   const prun = await call("placement_recheck", { id: "lp1", confirm: true });
   assert.equal(prun.result.checked, 1, JSON.stringify(prun));
-  // The 3 checks above used $0.0036 of the $0.005 day, so the $0.002 index check does not fit: the guard skips it, the page fetch still happens.
+  // The 3 checks above used $0.0054 of the $0.006 day, so the $0.002 index check does not fit: the guard skips it, the page fetch still happens.
   assert.equal(dfsPosts, postsP, "the spend guard kept the index check from buying past the ceiling");
   ok("placement_recheck: exactly one mode, a preview with the cost, a confirmed re-check fetches the page, and the spend guard keeps the index check inside the ceiling");
 

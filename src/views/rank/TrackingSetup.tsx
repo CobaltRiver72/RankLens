@@ -28,6 +28,7 @@ import { CADENCE_LABEL, DEFAULT_RANK_SCHEDULE, DEVICE_CHOICES, DEVICE_LABEL, OWN
 import { keywordState } from "@/lib/rank/keywordState";
 import { autoDepthExtra, autoDepthOn } from "@/lib/rank/adaptiveDepth";
 import { useScheduledKeys } from "@/components/KeywordStateChip";
+import { useAiBoxKeys } from "@/components/useAiBoxKeys";
 import { mapsMonthlyCost, normalizeMapsSchedule } from "@/lib/rank/mapsSchedule";
 import { finderMonthlyCost, normalizeFinderSchedule } from "@/lib/rank/finderSchedule";
 import { TRACKING_LINE_LABEL, trackingCostChange, trackingMonthlyCost, type TrackingSetup as Setup } from "@/lib/rank/trackingCost";
@@ -154,6 +155,8 @@ export function TrackingSetup({ projectId, onChanged }: { projectId: string; onC
   // Every row of the client: the filed ones (on the list, not tracked) show their ready settings below, the retired ones are counted.
   const roster = useLiveQuery(() => db.trackedKeyword.where("projectId").equals(projectId).toArray(), [projectId]);
   const scheduled = useScheduledKeys(projectId);
+  // Computer checks of keywords that show a Google AI Overview ask for its text too (+$0.0006 each): in the totals below.
+  const aiBox = useAiBoxKeys(projectId, roster);
   const { setView, setScreenTab, registerNavGuard } = useAppState();
   const [draft, setDraft] = React.useState<Draft | null>(null);
   const [busy, setBusy] = React.useState(false);
@@ -217,8 +220,8 @@ export function TrackingSetup({ projectId, onChanged }: { projectId: string; onC
     setError(null);
   };
   const after: Setup = { ...project, ...applied.patch };
-  const change = trackingCostChange(project, after, keywords, keywordsAfter);
-  const lines = trackingMonthlyCost(after, keywordsAfter).lines;
+  const change = trackingCostChange(project, after, keywords, keywordsAfter, { aiBox });
+  const lines = trackingMonthlyCost(after, keywordsAfter, { aiBox }).lines;
   const autoExtra = autoDepthExtra(after, keywordsAfter);
   const ready = keywords.filter((k) => !unschedulable(k)).length;
   const missing = keywords.length - ready;
@@ -361,7 +364,7 @@ export function TrackingSetup({ projectId, onChanged }: { projectId: string; onC
             <InfoNote id="info-autodepth">After each Google check, a keyword found below the depth it reads (say #67 while it reads the top 20) is read deeper from then on: top 50 or 100, whichever leaves it room. When it climbs back and stays for two scheduled checks it steps back down, never below the client's depth. A keyword that drops out is looked for one step deeper; not found even at 100, it goes back to the client's depth. A depth you set by hand on a keyword is never changed. DataForSEO bills per 10 results, so a deeper keyword costs more every check.</InfoNote>
           </div>
         </div>
-        <FiledKeywords project={project} setup={after} tracking={keywordsAfter} roster={roster ?? []} scheduled={scheduled} />
+        <FiledKeywords project={project} setup={after} tracking={keywordsAfter} roster={roster ?? []} scheduled={scheduled} aiBox={aiBox} />
         <KeywordTicks
           keywords={keywords}
           off={off}
@@ -644,14 +647,14 @@ export function TrackingSetup({ projectId, onChanged }: { projectId: string; onC
  * switched on (set on the keyword, by Claude or in its Location box; otherwise the client's). Nothing here is checked or spent. The cost
  * line is the same function as the footer's total, with every filed keyword switched on.
  */
-function FiledKeywords({ project, setup, tracking, roster, scheduled }: { project: Project; setup: Setup; tracking: readonly TrackedKeyword[]; roster: readonly TrackedKeyword[]; scheduled: ReadonlySet<string> }) {
+function FiledKeywords({ project, setup, tracking, roster, scheduled, aiBox }: { project: Project; setup: Setup; tracking: readonly TrackedKeyword[]; roster: readonly TrackedKeyword[]; scheduled: ReadonlySet<string>; aiBox: ReadonlySet<string> | null }) {
   const [open, setOpen] = React.useState(false);
   const states = roster.map((k) => ({ k, state: keywordState(k, scheduled.has(rosterKey(k.query))) }));
   const filed = states.filter((x) => x.state === "filed").map((x) => x.k).sort((a, b) => (a.tier === "money" ? 0 : 1) - (b.tier === "money" ? 0 : 1) || a.query.localeCompare(b.query));
   const retired = states.filter((x) => x.state === "retired").length;
   if (!filed.length && !retired) return null;
   const all = [...tracking, ...filed.map((k) => ({ ...k, status: "active" as const }))];
-  const more = trackingCostChange(setup, setup, tracking, all).delta;
+  const more = trackingCostChange(setup, setup, tracking, all, { aiBox }).delta;
   const clientCadence = project.rankSchedule && project.rankSchedule.cadence !== "off" ? scheduleText(project.rankSchedule) : "off";
   const clientDepth = normalizeSerpDepth(project.rankSchedule?.depth ?? DEFAULT_RANK_SCHEDULE.depth);
   return (

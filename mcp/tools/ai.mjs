@@ -320,7 +320,7 @@ export function registerAiTools(server) {
     {
       title: "How visible a client is in AI answers to its keywords",
       description:
-        "Read-only. Each tracked keyword exactly as typed (\"ppf naples\"), across the places that answer it: Google's AI Overview on that search (read from the Google check: free, no run), AI Mode and the chat assistants (ChatGPT, Gemini, Copilot, Claude, Perplexity: the keyword switch, off until the user turns it on). Per keyword and platform: named or not, the position among the businesses named, whether the client's site is cited, when. 'named on 3 of 5' counts the platforms read, never a bare percentage. A keyword that names the client is a brand check and is not counted. googleAiOverview says 'shown', 'none' (Google showed no AI Overview on that search) or 'unread' (shown, but it loads late and the check did not read it); checks made before the box was kept say nothing. Different from ai_visibility, which is about the saved prompts (questions).",
+        "Read-only. Each tracked keyword exactly as typed (\"ppf naples\"), across the places that answer it: Google's AI Overview on that search (read with the computer rank check of a keyword that shows one, $0.0006 more per check: no run of its own), AI Mode and the chat assistants (ChatGPT, Gemini, Copilot, Claude, Perplexity: the keyword switch, off until the user turns it on). Per keyword and platform: named or not, the position among the businesses named, whether the client's site is cited, when. 'named on 3 of 5' counts the platforms read, never a bare percentage. A keyword that names the client is a brand check and is not counted. googleAiOverview says 'shown', 'none' (Google showed no AI Overview on that search) or 'unread' (shown, but it loads late and the check did not read it: the scheduled computer check of a keyword whose last check showed a box now waits for it, so this is mostly a phone-only keyword or a box that was still loading); checks made before the box was kept say nothing. Different from ai_visibility, which is about the saved prompts (questions).",
       inputSchema: { project: PROJECT },
     },
     guarded(async ({ project }) => {
@@ -341,7 +341,7 @@ export function registerAiTools(server) {
           googleAiOverview: r.overview ? { state: r.overview.state, at: iso(r.overview.at), checkId: r.overview.checkId } : null,
           platforms: Object.fromEntries(Object.entries(r.reads).map(([id, x]) => [id, { named: x.mentioned, rank: x.rank, siteCited: x.cited, at: iso(x.at), fromGoogleCheck: x.fromGoogleCheck, namedBusinesses: x.named.map((n) => n.name), sources: x.sources.slice(0, 8).map((s) => s.domain) }])),
         })),
-        ...(k.on ? {} : { note: `Only Google's AI Overview is read (free). AI Mode and the chat assistants are off: switching them on costs about $${k.preview.cost.monthlyUsd.toFixed(2)} a month for ${k.preview.keywords} keywords${k.preview.cost.estimate ? " (an estimate)" : ""}; set_ai_tracking with keywords: true, after the user's yes.` }),
+        ...(k.on ? {} : { note: `Only Google's AI Overview is read (with the rank check, $0.0006 each). AI Mode and the chat assistants are off: switching them on costs about $${k.preview.cost.monthlyUsd.toFixed(2)} a month for ${k.preview.keywords} keywords${k.preview.cost.estimate ? " (an estimate)" : ""}; set_ai_tracking with keywords: true, after the user's yes.` }),
         status: k.status,
       });
     }),

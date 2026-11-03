@@ -183,7 +183,9 @@ ok("month totals per client, feature and source; the three flags; the plan check
 
 // --- the endpoint tables ---------------------------------------------------------------------------------------------------------------
 assert.equal(featureOfCall("/v3/serp/google/organic/task_post", { keyword: "site:https://x.com/a" }), "index-check");
-assert.equal(featureOfCall("/v3/serp/google/organic/task_post", { keyword: "plumber", load_async_ai_overview: true }), "ai-overview");
+// The AI pass's own Overview tasks carry a `tag` (the run id); a rank check that also asks for the Overview has none and stays a Google check.
+assert.equal(featureOfCall("/v3/serp/google/organic/task_post", { keyword: "plumber", load_async_ai_overview: true, tag: "run1" }), "ai-overview");
+assert.equal(featureOfCall("/v3/serp/google/organic/task_post", { keyword: "plumber", load_async_ai_overview: true }), "google-check");
 assert.equal(featureOfCall("/v3/serp/google/organic/task_post", { keyword: "plumber" }), "google-check");
 assert.equal(featureOfCall("/v3/serp/google/maps/task_post", {}), "map-pack");
 assert.equal(featureOfCall("/v3/serp/google/local_finder/task_post", {}), "local-finder");

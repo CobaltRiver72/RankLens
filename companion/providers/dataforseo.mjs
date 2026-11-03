@@ -476,6 +476,9 @@ function serpTaskPayload(item, language) {
     // old behaviour, so nothing costs more by accident.
     depth: serpDepth(item.depth),
     ...locationFields(item),
+    // Ask DataForSEO to wait for Google's late-loading AI Overview and return its text (+$0.0006 a check). Only the scheduler sets it, for a
+    // computer check of a keyword that shows a box. No `tag`: that is how the AI pass's own Overview tasks are told apart in the spend ledger.
+    ...(item.aiOverview ? { load_async_ai_overview: true } : {}),
   };
 }
 

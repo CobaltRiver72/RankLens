@@ -157,7 +157,8 @@ const mapItems = (n) => Array.from({ length: n }, (_, i) => ({ type: "maps", ran
   // What is due, and the price: one check per device, the price counts every one.
   const pre = await sched.preview();
   assert.equal(pre.due, 2 /* both kw */ + 1 + 1 + 1 + 1 + 2 /* client both kw */ + 1, "a keyword on both is due once per device");
-  assert.equal(pre.costUsd, +(pre.due * 0.0012 + pre.mapsDue * 0.0006 + pre.finderDue * 0.0012).toFixed(4));
+  // Each first COMPUTER check (nothing stored yet) also asks for the Google AI Overview, +$0.0006; a phone check never does (5 computer checks here).
+  assert.equal(pre.costUsd, +(pre.due * 0.0012 + 5 * 0.0006 + pre.mapsDue * 0.0006 + pre.finderDue * 0.0012).toFixed(4));
   assert.equal(pre.mapsDue, 4, "Maps follow the same devices (only client c has Maps on): both kw ×2, desktop kw, plain kw");
 
   const r1 = await sched.run();
@@ -171,6 +172,8 @@ const mapItems = (n) => Array.from({ length: n }, (_, i) => ({ type: "maps", ran
     "own computer kw|desktop",
     "plain kw|desktop",
   ].sort(), "each device asked for, and the client's own device is used when a keyword has none (phone client → phone)");
+  assert.deepEqual(asked.serp.filter((a) => a.aiOverview).map((a) => a.device), ["desktop", "desktop", "desktop", "desktop", "desktop"], "only the computer checks ask for the AI Overview");
+  assert.ok(!asked.maps.some((a) => a.aiOverview) && !asked.finder.some((a) => a.aiOverview), "never a Maps or Local Finder check");
   assert.deepEqual(askedOf("maps"), ["both kw|desktop", "both kw|mobile", "desktop kw|desktop", "plain kw|desktop"]);
   assert.deepEqual(askedOf("finder"), askedOf("maps"), "the Local Finder follows too");
   assert.ok(Math.abs(spent - (r1.costUsd)) < 1e-9, "the spend guard was asked for every check, both devices included");

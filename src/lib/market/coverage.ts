@@ -184,13 +184,13 @@ export function coverageRows(i: CoverageInputs): CoverageRow[] {
   };
 
   // --- AI for the keyword as typed ---
-  // Google's AI Overview on the keyword is read from the SERP check (free); AI Mode and the chat assistants are the keyword switch (its own cost).
+  // Google's AI Overview on the keyword is read from the SERP check (the computer check of a keyword that shows one asks for its text: +$0.0006 a check, see lib/rank/aiBox.ts); AI Mode and the chat assistants are the keyword switch (its own cost).
   const kwIn = i.aiKeyword ?? { answers: 0, paid: 0, overviews: 0, cycles: 0, lastAt: null };
   const kwOn = keywordsOn(ai);
   const kwState: CoverageState = kwIn.answers <= 0 ? "off" : kwOn && kwIn.paid > 0 && kwIn.cycles >= 2 ? "measured" : "partial";
   const kwCost = keywordCost({ ...ai, keywords: true, cadence: ai.cadence ?? "weekly" }, active, i.measuredPrices).monthlyUsd;
   const kwNote = kwIn.answers
-    ? `${kwIn.overviews} Google AI Overview${kwIn.overviews === 1 ? "" : "s"} read (free)${kwIn.paid ? `, ${kwIn.paid} answer${kwIn.paid === 1 ? "" : "s"} from the other platforms` : kwOn ? ", the other platforms are on, waiting for their first cycle" : ", the other platforms are off"}`
+    ? `${kwIn.overviews} Google AI Overview${kwIn.overviews === 1 ? "" : "s"} read with the rank check, $0.0006 each${kwIn.paid ? `, ${kwIn.paid} answer${kwIn.paid === 1 ? "" : "s"} from the other platforms` : kwOn ? ", the other platforms are on, waiting for their first cycle" : ", the other platforms are off"}`
     : kwOn
       ? "on, waiting for the first answers"
       : "not measured";

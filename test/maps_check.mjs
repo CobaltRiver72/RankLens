@@ -171,7 +171,8 @@ function fakeVault(tables) {
   assert.equal(preview.due, 2);
   assert.equal(preview.mapsDue, 2, "two keywords with a location");
   assert.equal(preview.mapsCostUsd, 0.0012);
-  assert.equal(preview.costUsd, +(2 * 0.0012 + 0.0012).toFixed(4), "organic and maps together: what 'Check now' shows");
+  // The two keywords have no stored computer check yet, so each first Google check also asks for the AI Overview (+$0.0006).
+  assert.equal(preview.costUsd, +(2 * (0.0012 + 0.0006) + 0.0012).toFixed(4), "organic and maps together: what 'Check now' shows");
 
   const r1 = await sched.run();
   assert.equal(r1.checked, 2, "organic checks as before: the maps client's two (the Google-only client was checked above)");

@@ -23,6 +23,8 @@
 
 import { normalizeSerpDepth, serpCheckCost } from "../serp/depth.ts";
 import { toSerpLocation } from "../serp/location.ts";
+import { AI_OVERVIEW_EXTRA } from "../dataforseo/prices.ts";
+import { rosterKey } from "./types.ts";
 
 export type RankCadence = "off" | "daily" | "weekly" | "biweekly" | "monthly" | "custom";
 
@@ -172,12 +174,25 @@ export function unschedulable(kw: { location?: string }): string | null {
 }
 
 /**
+ * The key one keyword carries in the set of keywords whose computer checks ask for the Google AI Overview (src/lib/rank/aiBox.ts):
+ * the keyword as the roster keys it and the place its checks run in, lower case (the same pair the store keys a check by).
+ */
+export function aiBoxKey(kw: { query?: string; location?: string }): string {
+  const place = toSerpLocation(kw.location)?.locationName ?? String(kw.location ?? "");
+  return `${rosterKey(String(kw.query ?? ""))}|${place.toLowerCase()}`;
+}
+
+/**
  * The cost of a schedule over 30 days, in dollars, for the given keywords:
  * what the editor shows before anything is saved. A keyword on both devices counts twice (two checks a due day).
+ *
+ * `aiBox` (optional) is the set of keywords whose computer checks also ask for the Google AI Overview (aiBoxKey; built by aiBoxKeywords in
+ * lib/rank/aiBox.ts from what is stored): each of those computer checks costs AI_OVERVIEW_EXTRA more. Absent = priced as before, no extra.
  */
 export function monthlyCost(
   client: { rankSchedule?: RankSchedule | null },
-  keywords: readonly { schedule?: KeywordSchedule | null; device?: DeviceChoice; status?: string; location?: string; depth?: number | null }[],
+  keywords: readonly { query?: string; schedule?: KeywordSchedule | null; device?: DeviceChoice; status?: string; location?: string; depth?: number | null }[],
+  opts: { aiBox?: ReadonlySet<string> | null } = {},
 ): { usd: number; checks: number; keywords: number; skipped: number } {
   let usd = 0;
   let checks = 0;
@@ -193,6 +208,8 @@ export function monthlyCost(
     const n = (30 / e.everyDays) * e.devices.length;
     checks += n;
     usd += n * serpCheckCost(e.depth);
+    // Only the computer check carries the AI Overview flag (a phone check never does).
+    if (opts.aiBox?.has(aiBoxKey(k)) && e.devices.includes("desktop")) usd += (30 / e.everyDays) * AI_OVERVIEW_EXTRA;
     counted++;
   }
   return { usd: +usd.toFixed(2), checks: Math.round(checks), keywords: counted, skipped };

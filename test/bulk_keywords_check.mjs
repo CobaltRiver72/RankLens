@@ -7,8 +7,13 @@ import { startThrowawayServer } from "./lib/throwawayServer.mjs";
 import { keywordState } from "../src/lib/rank/keywordState.ts";
 import { rosterPatch, addedRow, stoppedRow } from "../src/lib/rank/rosterRow.ts";
 import { trackingMonthlyCost } from "../src/lib/rank/trackingCost.ts";
+import { aiBoxKeywords } from "../src/lib/rank/aiBox.ts";
+
+// The screen's total with the computer checks that also ask for the Google AI Overview (+$0.0006 each): nothing is stored in this test, so every keyword counts as a first check.
+const tmc = (p, rows) => trackingMonthlyCost(p, rows, { aiBox: aiBoxKeywords(rows, []) });
 import { rosterSummary } from "../src/lib/rank/rosterSummary.ts";
 import { mapsCheckCost, serpCheckCost } from "../src/lib/serp/depth.ts";
+import { AI_OVERVIEW_EXTRA } from "../src/lib/dataforseo/prices.ts";
 
 const log = (...a) => console.log(...a);
 const PW = "bulk keywords check";
@@ -103,7 +108,8 @@ async function table(name) {
 const row = async (q) => (await table("trackedKeyword")).find((k) => k.query === q);
 const near = (a, b, tol = 0.02) => Math.abs(a - b) <= tol;
 /** One keyword's own monthly cost from the price list, independent of the code under test: weekly checks of Google and of Maps. */
-const priceOf = ({ everyDays = 7, devices = 1, depth = 20 }) => (30 / everyDays) * devices * (serpCheckCost(depth) + mapsCheckCost(100));
+// Every keyword here is on a computer (alone or with a phone) with nothing stored yet, so each due computer check also asks for the Google AI Overview (+$0.0006).
+const priceOf = ({ everyDays = 7, devices = 1, depth = 20 }) => (30 / everyDays) * (devices * (serpCheckCost(depth) + mapsCheckCost(100)) + AI_OVERVIEW_EXTRA);
 
 try {
   const put = await srv.putVault({
@@ -183,8 +189,8 @@ try {
     kw("best ceramic coating alpharetta", { schedule: { cadence: "daily" } }),
     kw("ceramic coating 30004", { device: "both" }),
   ];
-  const wantAfter = trackingMonthlyCost(proj, afterRoster).usd;
-  const wantBefore = trackingMonthlyCost(proj, [kw("ceramic coating")]).usd;
+  const wantAfter = tmc(proj, afterRoster).usd;
+  const wantBefore = tmc(proj, [kw("ceramic coating")]).usd;
   assert.equal(dry.cost.over30Days.before, wantBefore, "before = the screen's total today");
   assert.equal(dry.cost.over30Days.after, wantAfter, "after = the screen's total with these two switched on");
   assert.ok(near(dry.cost.over30Days.added, wantAfter - wantBefore, 0.001));
@@ -225,7 +231,7 @@ try {
   assert.equal(r.checkDepth, 50);
   // Filing costs nothing: the schedule's cost counts only the keywords that track.
   const rs = await call("rank_schedule", { project: P.id });
-  assert.equal(rs.costOver30Days.usd, trackingMonthlyCost(P, afterRoster).lines.google, "rank_schedule's Google total = the bulk total's line");
+  assert.equal(rs.costOver30Days.usd, tmc(P, afterRoster).lines.google, "rank_schedule's Google total = the bulk total's line");
   assert.deepEqual(rs.keywords.map((k) => k.keyword).sort(), ["best ceramic coating alpharetta", "ceramic coating", "ceramic coating 30004"], "only the tracking ones are scheduled");
   // The same list again: everything is a duplicate, nothing is written.
   const again = await call("add_tracked_keywords", { project: P.id, keywords: list.filter((x) => !["ceramic coating buford", "broken custom"].includes(x.keyword)), confirm: true });
@@ -247,8 +253,8 @@ try {
   assert.equal(upDry.skipped[0].code, "not-on-roster");
   assert.equal(upDry.counts.startTracking, 1);
   const base = [kw("ceramic coating"), kw("best ceramic coating alpharetta", { schedule: { cadence: "daily" } }), kw("ceramic coating 30004", { device: "both" })];
-  const wantUp = trackingMonthlyCost(P, [{ ...base[0], device: "both" }, base[1], base[2], kw("ceramic coating cost", { schedule: { cadence: "biweekly" }, device: "both", depth: 50 })]).usd;
-  assert.equal(upDry.cost.over30Days.before, trackingMonthlyCost(P, base).usd);
+  const wantUp = tmc(P, [{ ...base[0], device: "both" }, base[1], base[2], kw("ceramic coating cost", { schedule: { cadence: "biweekly" }, device: "both", depth: 50 })]).usd;
+  assert.equal(upDry.cost.over30Days.before, tmc(P, base).usd);
   assert.equal(upDry.cost.over30Days.after, wantUp, "the screen's total with the device change and the new tracking");
   assert.ok(upDry.cost.over30Days.added > 0);
   assert.equal((await row("ceramic coating")).device, undefined, "dry run: nothing saved");
@@ -302,7 +308,7 @@ try {
   assert.equal(sum.states.tracking + sum.states.filed + sum.states.retired, sum.total);
   assert.equal(sum.states.tracking, rosterNow.filter((k) => k.status === "active").length);
   assert.equal(sum.states.retired, 4, "ppf alpharetta (marked), old thing (a scheduled check stored) and the two stopped just now");
-  assert.equal(sum.cost.over30Days, trackingMonthlyCost(P, rosterNow).usd, "the summary's cost is the screen's total");
+  assert.equal(sum.cost.over30Days, tmc(P, rosterNow).usd, "the summary's cost is the screen's total");
   assert.ok(sum.cost.ifFiledWereTracked.added > 0);
   const svc = sum.byService.find((s) => s.service === "Ceramic Coating");
   assert.ok(svc && svc.total >= 5, "keywords grouped by the service their page is");

@@ -28,6 +28,7 @@ import { summarizeTracked, type TrackedSummary } from "@/lib/rank/trackedPositio
 import { rosterKey } from "@/lib/rank/types";
 import { keywordState } from "@/lib/rank/keywordState";
 import { useScheduledKeys } from "@/components/KeywordStateChip";
+import { useAiBoxKeys } from "@/components/useAiBoxKeys";
 import { useFocusRecord } from "@/lib/recordNav";
 import { ByFilterSwitch, ClaudeBadge, EvidenceLine, matchesBy, type ByFilter } from "@/components/Provenance";
 import { DataTable, type ColumnMetaRL } from "@/components/DataTable";
@@ -701,6 +702,7 @@ export function TrackedPanel({ projectId, onOpenSetup, onOpenCompare }: { projec
   // The other two states of the client's list (lib/rank/keywordState.ts): filed (never tracked) and retired (tracking stopped).
   const roster = useLiveQuery(() => db.trackedKeyword.where("projectId").equals(projectId).toArray(), [projectId]);
   const scheduledKeys = useScheduledKeys(projectId);
+  const aiBox = useAiBoxKeys(projectId, tracked);
   const project = useLiveQuery(() => db.project.get(projectId), [projectId]);
   const services = useLiveQuery(() => db.servicePage.where("projectId").equals(projectId).toArray(), [projectId]);
   const [checks, setChecks] = React.useState<MarketCheck[] | null>(null);
@@ -927,7 +929,7 @@ export function TrackedPanel({ projectId, onOpenSetup, onOpenCompare }: { projec
     project?.finderSchedule?.on && (googleOn || finderOwn) ? `More businesses rank ${finderOwn ? scheduleText({ cadence: finderOwn }).toLowerCase() : "with Google"}` : null,
     gridOn ? `map grid ${gridOn} keyword${gridOn === 1 ? "" : "s"}` : null,
   ].filter((x): x is string => !!x);
-  const total = project ? trackingMonthlyCost(project, tracked).usd : 0;
+  const total = project ? trackingMonthlyCost(project, tracked, { aiBox }).usd : 0;
   const anyAuto = googleOn || others.length > 0 || !!project?.keywordVolumes?.on || !!project?.reportShots?.on;
   const canCheck = googleOn || (!!project?.mapsSchedule?.on && !!mapsOwn) || (!!project?.finderSchedule?.on && !!finderOwn);
 

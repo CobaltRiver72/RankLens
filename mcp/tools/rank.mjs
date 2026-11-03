@@ -29,6 +29,7 @@ import { organicCoordinate, resolveCheckPoint, checkedFromLabel } from "../../sr
 import { KEYWORD_CADENCES, addedRow, rosterPatch, withStatus } from "../../src/lib/rank/rosterRow.ts";
 import { keywordState, SCHEDULED_CHECK_PREFIX } from "../../src/lib/rank/keywordState.ts";
 import { rosterSummary } from "../../src/lib/rank/rosterSummary.ts";
+import { aiBoxKeywords } from "../../src/lib/rank/aiBox.ts";
 import { isManualDepth } from "../../src/lib/rank/adaptiveDepth.ts";
 
 import { lsaOf } from "../../src/lib/serp/lsa.ts";
@@ -241,7 +242,9 @@ export function registerRankTools(server) {
       const roster = (tables.trackedKeyword || []).filter((k) => k.projectId === p.id);
       if (summary) {
         const services = (tables.servicePage || []).filter((s) => s.projectId === p.id).map((s) => ({ name: s.name, page: s.url }));
-        return json({ project: projectRef(p), ...rosterSummary(fresh, roster, services, scheduled) });
+        // The computer checks of keywords that show a Google AI Overview ask for its text too (+$0.0006 each): priced from the stored checks.
+        const aiBox = aiBoxKeywords(roster, mine);
+        return json({ project: projectRef(p), ...rosterSummary(fresh, roster, services, scheduled, aiBox) });
       }
       const stateOf = (k) => keywordState(k, scheduled.has(rosterKey(k.query)));
       const want = status ?? "active";

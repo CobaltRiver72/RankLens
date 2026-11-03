@@ -259,7 +259,10 @@ export function keywordBoard(o: { keywords: readonly { query: string }[]; runs: 
       if (!cur || r.at > cur.at) reads[r.platform] = readOf(r, false);
     }
     const ovs = o.overviews.filter((v) => rosterKey(v.keyword) === key && v.at >= since).sort((a, b) => b.at - a.at);
-    const ov = ovs[0] ?? null;
+    // A keyword checked on a computer AND a phone has two checks a due day, and only the computer one asks for the AI Overview's text
+    // (src/lib/rank/aiBox.ts): when the newest is the phone's "unread" box, the computer check of the same days that read it speaks for the keyword.
+    const newest = ovs[0] ?? null;
+    const ov = newest?.state === "unread" ? (ovs.find((v) => v.state === "shown" && newest.at - v.at <= 2 * 86_400_000) ?? newest) : newest;
     if (ov?.run) reads[OVERVIEW_PLATFORM] = readOf(ov.run, true, ov);
     const list = Object.values(reads);
     return {

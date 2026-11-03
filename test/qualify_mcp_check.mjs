@@ -8,6 +8,7 @@ import path from "node:path";
 import { startThrowawayServer } from "./lib/throwawayServer.mjs";
 import { serpCheckCost } from "../src/lib/serp/depth.ts";
 import { trackingMonthlyCost } from "../src/lib/rank/trackingCost.ts";
+import { aiBoxKeywords } from "../src/lib/rank/aiBox.ts";
 import { trackingCost as gbpCost, readCap, normalizeTracking as gbpTracking } from "../src/lib/gbp/tracking.ts";
 import { aiCost } from "../src/lib/ai/cost.ts";
 import { keywordCost, keywordPlatformsOf } from "../src/lib/ai/keywords.ts";
@@ -321,7 +322,9 @@ try {
   const tcs = await call("tracking_cost_summary", { project: P.id });
   const line = (name) => tcs.switches.find((s) => s.switch === name)?.usd;
   const cent = (n) => +n.toFixed(2);
-  const t = trackingMonthlyCost(P, active);
+  // The computer checks that also ask for the Google AI Overview (+$0.0006 each) are in the Google line: read from the stored checks, as the tools do.
+  const aiBox = aiBoxKeywords(mine, (await table("serpCheck")).filter((c) => c.projectId === P.id));
+  const t = trackingMonthlyCost(P, active, { aiBox });
   assert.equal(line("Google rankings"), cent(t.lines.google));
   assert.equal(line("Google Maps rank"), cent(t.lines.maps));
   assert.equal(line("Keyword volumes"), cent(t.lines.volumes));
@@ -339,7 +342,7 @@ try {
   assert.ok(tcs.trackedKeywords === 4);
   // ... and it is what the Tracking setup screen adds (list_tracked_keywords summary) and what onboarding_status reads
   const lt = await call("list_tracked_keywords", { project: P.id, summary: true });
-  assert.equal(lt.cost.over30Days, trackingMonthlyCost(P, mine).usd, "the roster summary's total is the screen's");
+  assert.equal(lt.cost.over30Days, trackingMonthlyCost(P, mine, { aiBox }).usd, "the roster summary's total is the screen's");
   const screenLines = t.lines.google + t.lines.maps + t.lines.finder + t.lines.grid + t.lines.volumes + t.lines.shots;
   const ob = await call("onboarding_status", { project: P.id });
   const cost = (k) => ob.items.find((i) => i.key === k)?.monthlyCost;

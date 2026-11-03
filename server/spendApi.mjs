@@ -16,6 +16,7 @@
 
 import { readJsonBody } from "./v1Api.mjs";
 import { trackingMonthlyCost } from "../src/lib/rank/trackingCost.ts";
+import { aiBoxFromLast } from "../src/lib/rank/aiBox.ts";
 import { MONTH_RE, addMonths } from "../src/lib/costs/model.ts";
 import {
   FEATURE_NAME,
@@ -44,10 +45,11 @@ const monthStart = (m) => Date.parse(`${m}-01T00:00:00Z`);
  *   vault: { read(names: string[]): Promise<{ tables: Record<string, any[]> } | null> },
  *   balance: () => Promise<{ ok: boolean, balanceUsd: number | null, at: string } | null>,
  *   measurer?: { measured(from: string, to: string): Promise<{ items: any[], problems: string[] }> } | null,
+ *   market?: (() => { lastDesktopBoxes?(project: string): Map<string, { checkedAt: number, box: boolean }> } | null) | null,
  *   sendJson: Function, now?: () => number,
  * }} o
  */
-export function createSpendApi({ ledger, vault, balance, measurer = null, sendJson, now = Date.now }) {
+export function createSpendApi({ ledger, vault, balance, measurer = null, market = null, sendJson, now = Date.now }) {
   async function projects() {
     const snap = await vault.read(["project", "trackedKeyword"]).catch(() => null);
     return { projects: (snap?.tables.project ?? []).filter((p) => p && p.id), keywords: snap?.tables.trackedKeyword ?? [] };
@@ -62,7 +64,10 @@ export function createSpendApi({ ledger, vault, balance, measurer = null, sendJs
       if (p.trashedAt || p.deletedAt) continue;
       try {
         const kws = keywords.filter((k) => k && k.projectId === p.id);
-        const t = trackingMonthlyCost(p, kws.map((k) => ({ query: k.query, status: k.status, location: k.location, device: k.device, schedule: k.schedule, depth: k.depth, depthAuto: k.depthAuto })));
+        const rows = kws.map((k) => ({ query: k.query, status: k.status, location: k.location, device: k.device, schedule: k.schedule, depth: k.depth, depthAuto: k.depthAuto }));
+        // The computer checks that also ask for the Google AI Overview (+$0.0006 each) are part of what the Google line should cost: the ledger books them as rank checks.
+        const boxes = market?.()?.lastDesktopBoxes?.(p.id);
+        const t = trackingMonthlyCost(p, rows, { aiBox: boxes ? aiBoxFromLast(rows, boxes) : null });
         plan[p.id] = { usd: t.usd, lines: t.lines };
       } catch {
         /* a client whose setup cannot be priced has no plan: it is simply not judged against one */

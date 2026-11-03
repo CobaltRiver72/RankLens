@@ -165,7 +165,8 @@ function fakeVault(tables) {
 
   const preview = await sched.preview();
   assert.equal(preview.due, 2, "only the switched-on client's active keywords with a location");
-  assert.equal(preview.costUsd, +(2 * 0.0012).toFixed(4));
+  // Neither keyword has a stored computer check yet: each first check also asks for the Google AI Overview (+$0.0006, src/lib/rank/aiBox.ts).
+  assert.equal(preview.costUsd, +(2 * (0.0012 + 0.0006)).toFixed(4));
   assert.ok(preview.skipped.some((s) => s.keyword === "no place"));
 
   const r1 = await sched.run();
@@ -176,7 +177,7 @@ function fakeVault(tables) {
     ["ceramic coating naples", 20, "Naples,Florida,United States", "desktop"],
     ["ppf naples", 20, "Naples,Florida,United States", "desktop"],
   ]);
-  assert.equal(spent, +(2 * 0.0012).toFixed(6), "spent only through the ceiling, before the call");
+  assert.equal(spent, +(2 * (0.0012 + 0.0006)).toFixed(6), "spent only through the ceiling, before the call (a first computer check adds the AI Overview's $0.0006)");
   const rowId = scheduledRowId("on", "ceramic coating naples", "Naples,Florida,United States", "desktop");
   const latestRow = vault.tables.serpCheck.find((r) => r.id === rowId);
   assert.ok(latestRow, "the latest scheduled check is in the vault for the SERP Tracker");

@@ -40,6 +40,8 @@ export function rosterSummary(
   services: readonly { name: string; page?: string | null }[],
   /** Keywords (rosterKey) with a scheduled check stored: a stop that predates `stoppedAt` reads "retired" from it. */
   scheduled: ReadonlySet<string> = new Set(),
+  /** The keywords whose computer checks also ask for the Google AI Overview (aiBoxKeywords, lib/rank/aiBox.ts): priced into the Google line. Absent = no extra. */
+  aiBox: ReadonlySet<string> | null = null,
 ) {
   const states: Record<KeywordState, number> = { filed: 0, tracking: 0, retired: 0 };
   const tier: Record<string, number> = {};
@@ -70,8 +72,8 @@ export function rosterSummary(
     if (state === "tracking" && unschedulable({ location: k.location })) noLocation++;
   }
 
-  const now = trackingMonthlyCost(project, roster);
-  const ifFiled = trackingMonthlyCost(project, roster.map((k) => ({ ...k, status: stateOf(k) === "filed" ? "active" : k.status })));
+  const now = trackingMonthlyCost(project, roster, { aiBox });
+  const ifFiled = trackingMonthlyCost(project, roster.map((k) => ({ ...k, status: stateOf(k) === "filed" ? "active" : k.status })), { aiBox });
   return {
     total: roster.length,
     states,

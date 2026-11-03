@@ -15,6 +15,7 @@ import { clientKeywordLocation } from "../../src/lib/rank/keywordLocation.ts";
 import { addedRow, rosterPatch, stoppedRow } from "../../src/lib/rank/rosterRow.ts";
 import { SCHEDULED_CHECK_PREFIX, keywordState } from "../../src/lib/rank/keywordState.ts";
 import { TRACKING_LINES, TRACKING_LINE_LABEL, trackingMonthlyCost } from "../../src/lib/rank/trackingCost.ts";
+import { aiBoxKeywords } from "../../src/lib/rank/aiBox.ts";
 import { unschedulable } from "../../src/lib/rank/schedule.ts";
 import { pageKey } from "../../src/lib/rank/trackedPositions.ts";
 import { confirmedHome } from "../../src/lib/serp/point.ts";
@@ -50,12 +51,13 @@ const same = (a, b) => {
 };
 
 /** The client's tracking cost over 30 days for a roster: the total and each line, from the Tracking setup screen's function. */
-const costOf = (p, rows) => trackingMonthlyCost(p, rows);
+// `aiBox`: the keywords whose computer checks also ask for the Google AI Overview (+$0.0006 each; lib/rank/aiBox.ts), from the client's stored checks.
+const costOf = (p, rows, aiBox) => trackingMonthlyCost(p, rows, { aiBox });
 
 /** The cost block of a plan: before → after for the whole client, the lines that moved, and what each newly tracking keyword adds. */
-function costBlock(p, beforeRows, afterRows, perItem) {
-  const b = costOf(p, beforeRows);
-  const a = costOf(p, afterRows);
+function costBlock(p, beforeRows, afterRows, perItem, aiBox) {
+  const b = costOf(p, beforeRows, aiBox);
+  const a = costOf(p, afterRows, aiBox);
   const lines = {};
   for (const l of TRACKING_LINES) if (Math.abs(a.lines[l] - b.lines[l]) > 1e-9) lines[TRACKING_LINE_LABEL[l]] = { before: b.lines[l], after: a.lines[l] };
   return {
@@ -67,9 +69,9 @@ function costBlock(p, beforeRows, afterRows, perItem) {
 }
 
 /** One keyword's own monthly cost (Google, Maps, More businesses) to four decimals, as the screens price it: 100 copies, divided. */
-function itemCost(p, row) {
+function itemCost(p, row, aiBox) {
   const n = 100;
-  const lines = costOf(p, Array.from({ length: n }, () => row)).lines;
+  const lines = costOf(p, Array.from({ length: n }, () => row), aiBox).lines;
   return +((lines.google + lines.maps + lines.finder) / n).toFixed(4);
 }
 
@@ -387,7 +389,8 @@ async function finish({ p, tables, scheduled, plan, confirm, dryRun, verb, noun 
   const afterRows = roster.map((k) => replaced.get(k.id) ?? k).concat(results.filter((r) => !roster.some((k) => k.id === r.row.id)).map((r) => r.row));
   const startsTracking = results.filter((r) => r.row.status === "active" && r.prior?.status !== "active");
   const stops = results.filter((r) => r.row.status !== "active" && r.prior?.status === "active");
-  const cost = costBlock(proj, beforeRows, afterRows, verb !== "untrack");
+  const aiBox = aiBoxKeywords([...beforeRows, ...afterRows], (tables.serpCheck || []).filter((c) => c.projectId === proj.id));
+  const cost = costBlock(proj, beforeRows, afterRows, verb !== "untrack", aiBox);
   const delta = cost.over30Days.added;
   const added = results.filter((r) => !r.prior);
   const updated = results.filter((r) => r.prior);
@@ -399,8 +402,8 @@ async function finish({ p, tables, scheduled, plan, confirm, dryRun, verb, noun 
       result: r.prior ? "updated" : "added",
       state: to,
       ...(from && from !== to ? { was: from } : {}),
-      ...(to === "tracking" && from !== "tracking" ? { startsTracking: true, costPerMonth: itemCost(proj, r.row) } : {}),
-      ...(to === "retired" && from === "tracking" ? { stopsTracking: true, savesPerMonth: itemCost(proj, r.prior) } : {}),
+      ...(to === "tracking" && from !== "tracking" ? { startsTracking: true, costPerMonth: itemCost(proj, r.row, aiBox) } : {}),
+      ...(to === "retired" && from === "tracking" ? { stopsTracking: true, savesPerMonth: itemCost(proj, r.prior, aiBox) } : {}),
       ...(verb !== "untrack" ? { targetPage: r.row.pageUrl ?? null, tier: r.row.tier ?? null, ...(r.row.location ? { location: r.row.location } : {}), ...(r.row.device ? { device: r.row.device } : {}), ...(r.row.schedule ? { cadence: r.row.schedule } : {}), ...(r.row.depth ? { depth: r.row.depth } : {}) } : {}),
     };
   });

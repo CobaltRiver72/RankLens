@@ -88,7 +88,9 @@ const text = (v, max) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().
 /** The feature an endpoint (and its request) belongs to, when the caller said nothing. */
 export function featureOfCall(p, rt) {
   const kw = typeof rt?.keyword === "string" ? rt.keyword : "";
-  if (/\/serp\/google\/organic\//.test(p)) return rt?.load_async_ai_overview ? "ai-overview" : /^site:/i.test(kw) ? "index-check" : "google-check";
+  // The AI pass's own Overview tasks carry a `tag` (the run id); a rank check that also asks for the Overview (+$0.0006, a computer check of a
+  // keyword that shows a box) has none, and stays a Google check: it is still one rank check, in the cost screens and the plan comparison.
+  if (/\/serp\/google\/organic\//.test(p)) return rt?.load_async_ai_overview && rt?.tag ? "ai-overview" : /^site:/i.test(kw) ? "index-check" : "google-check";
   if (/\/serp\/google\/maps\//.test(p)) return "map-pack";
   if (/\/serp\/google\/local_finder\//.test(p)) return "local-finder";
   if (/\/serp\/google\/ai_mode\//.test(p) || /\/serp\/bing\/organic\//.test(p)) return "ai-questions";

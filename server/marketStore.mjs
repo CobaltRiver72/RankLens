@@ -853,6 +853,23 @@ function createMarketStore(db, file) {
     return [...out.values()].sort((a, b) => (a.matchedBy === b.matchedBy ? b.seenIn - a.seenIn : a.matchedBy === "website" ? -1 : 1)).slice(0, limit);
   }
 
+  /**
+   * For each keyword + location of a client: its latest good COMPUTER check, and whether that check kept an `ai_overview` item (a box was shown,
+   * read or not). One query for the whole client: the scheduler decides per keyword whether a check asks for the AI Overview text from it
+   * (src/lib/rank/aiBox.ts). Keys: `keyword|location` (location lower case). A keyword with no good computer check has no entry.
+   */
+  function lastDesktopBoxes(project) {
+    const out = new Map();
+    const rows = prep(
+      `SELECT c.keyword, c.location, c.checked_at AS at, EXISTS (SELECT 1 FROM serp_item i WHERE i.check_id = c.id AND i.type = 'ai_overview') AS box
+         FROM serp_check c
+        WHERE c.project = ? AND c.kind = 'organic' AND c.device = 'desktop' AND c.error IS NULL AND c.suspect IS NULL
+          AND c.checked_at = (SELECT MAX(d.checked_at) FROM serp_check d WHERE d.project = c.project AND d.kind = 'organic' AND d.keyword = c.keyword AND d.location = c.location AND d.device = 'desktop' AND d.error IS NULL AND d.suspect IS NULL)`,
+    ).all(String(project));
+    for (const r of rows) out.set(`${r.keyword}|${String(r.location).toLowerCase()}`, { checkedAt: r.at, box: !!r.box });
+    return out;
+  }
+
   /** The latest good check of one keyword + location + device before a time (or now), with ALL its results, for judging the next one. */
   function lastGood(project, keyword, location, device, before = Infinity, kind = "organic") {
     const r = prep("SELECT * FROM serp_check WHERE project = ? AND kind = ? AND keyword = ? AND location = ? AND device = ? AND error IS NULL AND suspect IS NULL AND checked_at < ? ORDER BY checked_at DESC LIMIT 1").get(
@@ -1718,5 +1735,5 @@ function createMarketStore(db, file) {
     return r?.at ?? null;
   }
 
-  return { file, db, addCheck, has, latest, newestCheck, history, positions, lastChecked, failedChecks, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, createScan, importGridScan, importedMeta, addGridPoints, addScanCost, setWidening, scanKeywords, addGridTasks, gridTasksOf, finishGridTask, runningScans, scanProgress, addListTask, pendingListTasks, finishListTask, taskKnown, finishScan, markGridBaselines, scansOf, asideCount, setScanAside, asideLog, deleteScan, deleteLog, businessLocations, scanById, scanPoints, lastScans, failStaleScans, recentScans, addVolumeTask, pendingVolumeTasks, volumeTasks, finishVolumeTask, putVolumes, volumesOf, checkRow, addShot, shotOf, shotsOf, shotKeywords, lastShotSetAt, putArea, areaShops, areaPulls, firstAreaPull, suspectsBefore, markSuspect, noteCheck, removeStrayChecks, goodChecksSince, organicChecksAfter, lastCheckCursor, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, mergedFor, competitorSummaries, competitorImports, competitorDomains, competitorLinks, addInternal, internalOf, close: () => db.close() };
+  return { file, db, addCheck, has, latest, newestCheck, history, positions, lastChecked, failedChecks, lastDesktopBoxes, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, createScan, importGridScan, importedMeta, addGridPoints, addScanCost, setWidening, scanKeywords, addGridTasks, gridTasksOf, finishGridTask, runningScans, scanProgress, addListTask, pendingListTasks, finishListTask, taskKnown, finishScan, markGridBaselines, scansOf, asideCount, setScanAside, asideLog, deleteScan, deleteLog, businessLocations, scanById, scanPoints, lastScans, failStaleScans, recentScans, addVolumeTask, pendingVolumeTasks, volumeTasks, finishVolumeTask, putVolumes, volumesOf, checkRow, addShot, shotOf, shotsOf, shotKeywords, lastShotSetAt, putArea, areaShops, areaPulls, firstAreaPull, suspectsBefore, markSuspect, noteCheck, removeStrayChecks, goodChecksSince, organicChecksAfter, lastCheckCursor, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, mergedFor, competitorSummaries, competitorImports, competitorDomains, competitorLinks, addInternal, internalOf, close: () => db.close() };
 }

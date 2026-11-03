@@ -35,7 +35,8 @@ import { assessRun, assessMaps, RETRY_AFTER_MS, ACCEPT_AFTER_SUSPECTS } from "..
 import { mapsCheckCost } from "../src/lib/serp/depth.ts";
 import { effectiveMapsSchedule } from "../src/lib/rank/mapsSchedule.ts";
 import { effectiveFinderSchedule } from "../src/lib/rank/finderSchedule.ts";
-import { localFinderCost } from "../src/lib/dataforseo/prices.ts";
+import { AI_OVERVIEW_EXTRA, localFinderCost } from "../src/lib/dataforseo/prices.ts";
+import { asksAiOverview } from "../src/lib/rank/aiBox.ts";
 import { syncEvents } from "./serpChanges.mjs";
 import { lastApiPull } from "./backlinkPull.mjs";
 import { runScope, withDfsContext } from "./dfsClient.mjs";
@@ -144,9 +145,14 @@ function requestItems(chunk, g, maps) {
       device: g.device,
       depth: g.depth,
       ...(maps === true && c.project.mapsSchedule?.searchPlaces === false ? { searchPlaces: false } : {}),
+      // A scheduled computer check of a keyword that shows a Google AI Overview also asks for its text (+$0.0006; src/lib/rank/aiBox.ts).
+      ...(!maps && c.aiOverview ? { aiOverview: true } : {}),
     };
   });
 }
+
+/** What one Google check costs DataForSEO: the depth's price, and the AI Overview extra when this check asks for it. */
+const serpCostOf = (c, depth) => serpCheckCost(depth) + (c.aiOverview ? AI_OVERVIEW_EXTRA : 0);
 
 /**
  * @param {{
@@ -221,6 +227,8 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
       if (!p.rankSchedule || p.rankSchedule.cadence === "off") continue;
       const last = store.lastChecked(p.id);
       const failed = store.failedChecks(p.id);
+      // What each keyword's last computer check showed of the AI Overview: a computer check of one that showed a box asks for its text too.
+      const boxes = store.lastDesktopBoxes?.(p.id) ?? new Map();
       // Posted and paid for, answer not read yet (a pass that ran out of wait leaves its tasks pending; a restart leaves them too): not due
       // again, or it would be bought twice. Kept even for "check now": the answer is on its way, free.
       const waiting = new Set();
@@ -261,7 +269,9 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
           }
           const key = `${loc.locationName}|${loc.locationCode ?? ""}|${device}|${e.depth}`;
           if (!groups.has(key)) groups.set(key, { loc, device, depth: e.depth, items: [] });
-          groups.get(key).items.push({ project: p, keyword: k.query, tracked: k, ...originOf(p, k, loc) });
+          // Per item, not part of the group's key: the flag only adds a field to the task, so it never splits a batch.
+          const aiOverview = device === "desktop" && asksAiOverview(boxes.get(`${rosterKey(k.query)}|${loc.locationName.toLowerCase()}`));
+          groups.get(key).items.push({ project: p, keyword: k.query, tracked: k, ...originOf(p, k, loc), ...(aiOverview ? { aiOverview: true } : {}) });
           due++;
         }
       }
@@ -965,7 +975,7 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
               run.stopped = `the most checks one run makes (${maxPerRun}); the rest go next time`;
               break outer;
             }
-            const cost = +(chunk.length * serpCheckCost(g.depth)).toFixed(6);
+            const cost = +chunk.reduce((n, c) => n + serpCostOf(c, g.depth), 0).toFixed(6);
             const verdict = await spend.reserve({ dataforseoUsd: cost });
             if (!verdict.ok) {
               run.stopped = verdict.reason || "the daily DataForSEO spend ceiling";
@@ -1162,7 +1172,7 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
         }
       }
       failing.sort((a, b) => b.lastFailedAt - a.lastFailedAt);
-      return { due, mapsDue: m.due, ...(f.due ? { finderDue: f.due } : {}), failing: failing.slice(0, 200), costUsd: +(groups.reduce((n, g) => n + g.items.length * serpCheckCost(g.depth), 0) + mapsCostUsd + finderCostUsd).toFixed(4), mapsCostUsd, ...(f.due ? { finderCostUsd } : {}), skipped };
+      return { due, mapsDue: m.due, ...(f.due ? { finderDue: f.due } : {}), failing: failing.slice(0, 200), costUsd: +(groups.reduce((n, g) => n + g.items.reduce((sum, c) => sum + serpCostOf(c, g.depth), 0), 0) + mapsCostUsd + finderCostUsd).toFixed(4), mapsCostUsd, ...(f.due ? { finderCostUsd } : {}), skipped };
     },
     async status() {
       await load();

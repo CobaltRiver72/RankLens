@@ -13,6 +13,7 @@ import { keywordState } from "../../src/lib/rank/keywordState.ts";
 import { SCHEDULED_CHECK_PREFIX } from "../../src/lib/rank/keywordState.ts";
 import { readSerp, mapPackWord } from "../../src/lib/rank/serpRead.ts";
 import { switchCosts } from "../../src/lib/rank/switchCosts.ts";
+import { aiBoxKeywords } from "../../src/lib/rank/aiBox.ts";
 import { DEFAULT_MIN_IMPRESSIONS, HOME_OFFICE_FLAG, HOME_OFFICE_WORDS, cityCandidates, offersHomeOfficeWork } from "../../src/lib/local/cityCandidates.ts";
 import { enrichLocal } from "../../src/lib/local/enrichLocal.ts";
 import { makeBrandMatcher } from "../../src/lib/engine/enrich.ts";
@@ -172,9 +173,11 @@ export function registerOnboardingReadTools(server) {
     },
     guarded(async ({ project }) => {
       const p0 = await resolveProject(project);
-      const { tables } = await readTables(["project", "trackedKeyword"]);
+      const { tables } = await readTables(["project", "trackedKeyword", "serpCheck"]);
       const p = (tables.project || []).find((x) => x.id === p0.id) ?? p0;
       const rows = (tables.trackedKeyword || []).filter((k) => k.projectId === p.id);
+      // The computer checks that also ask for the Google AI Overview (+$0.0006 each): read from the client's stored checks, priced into Google rankings.
+      const aiBox = aiBoxKeywords(rows, (tables.serpCheck || []).filter((c) => c.projectId === p.id));
       const notes = [];
       let gbpExtras = null;
       try {
@@ -191,7 +194,7 @@ export function registerOnboardingReadTools(server) {
       } catch {
         /* no measured prices: Claude and Perplexity are counted as not asked, which is what the scheduler does without them */
       }
-      const c = switchCosts({ project: p, keywords: rows, gbpExtras, measured });
+      const c = switchCosts({ project: p, keywords: rows, gbpExtras, measured, aiBox });
       const units = c.lines.filter((l) => l.units);
       return json({
         project: projectRef(p),

@@ -1465,7 +1465,7 @@ async function startCosts() {
     apiUseLog = openApiUse(costStore.db);
     setApiUse(apiUseLog);
     const measurer = createCostMeasurer({ market: () => marketStoreRef, ai: () => aiStoreRef, vault: reader, spend: spendLedger });
-    spendApi = createSpendApi({ ledger: spendLedger, vault: reader, balance: () => dfsBalanceNow(false), measurer, sendJson: json });
+    spendApi = createSpendApi({ ledger: spendLedger, vault: reader, balance: () => dfsBalanceNow(false), measurer, market: () => marketStoreRef, sendJson: json });
     v1Api.add(...spendApi.v1Routes);
     costApi = createCostApi({ store: costStore, measurer, vault: reader, sendJson: json, spend: () => spendApi, usage: () => apiUseLog });
     const earlier = await costApi.importSpendFiles(companion.spend.dir);

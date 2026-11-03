@@ -63,19 +63,21 @@ export interface SwitchInputs {
   gbpExtras?: Partial<Record<"reviews" | "posts", { on?: boolean; monthlyUsd?: number; costWords?: string }>> | null;
   /** The AI prices measured from real runs, when the caller has them (the onboarding profile does); absent = the list prices. */
   measured?: MeasuredPrices;
+  /** The keywords whose computer checks also ask for the Google AI Overview (aiBoxKeywords, lib/rank/aiBox.ts): priced into Google rankings. Absent = no extra. */
+  aiBox?: ReadonlySet<string> | null;
 }
 
 const cents = (n: number) => +Number(n).toFixed(2);
 const dollars = (n: number) => +Number(n).toFixed(4);
 
-export function switchCosts({ project: p, keywords, gbpExtras, measured }: SwitchInputs): SwitchCosts {
+export function switchCosts({ project: p, keywords, gbpExtras, measured, aiBox }: SwitchInputs): SwitchCosts {
   const active = keywords.filter((k) => !k.status || k.status === "active");
   const lines: SwitchLine[] = [];
   const add = (l: SwitchLine) => {
     if (l.usd > 0 || l.units) lines.push(l);
   };
 
-  const t = trackingMonthlyCost(p, active);
+  const t = trackingMonthlyCost(p, active, { aiBox });
   // Each keyword is priced at its own depth (monthlyCost reads it); what the automatic depths add is said, so it is never a surprise.
   const autoExtra = autoDepthExtra(p, active);
   add({ key: "google", label: "Google rankings", usd: t.lines.google, detail: `SERP checks on each keyword's schedule, every device it is set to${autoExtra.keywords && autoExtra.usd > 0 ? `; auto depth adds $${autoExtra.usd.toFixed(2)} a month` : ""}` });

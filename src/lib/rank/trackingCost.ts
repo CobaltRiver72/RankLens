@@ -55,11 +55,19 @@ export function volumesOneTimeCost(setup: TrackingSetup, keywords: readonly Trac
   return monthlyVolumesCost(keywords.filter((k) => !k.status || k.status === "active")).usd;
 }
 
+/**
+ * What the cost reads beyond the setup and the keywords: `aiBox`, the keywords whose computer checks also ask for the Google AI Overview
+ * (aiBoxKeywords in lib/rank/aiBox.ts), priced into the Google line. Absent = no extra, as before.
+ */
+export interface TrackingCostOpts {
+  aiBox?: ReadonlySet<string> | null;
+}
+
 /** Each line's dollars over 30 days for this setup and these keywords (retired ones never count), and the total. */
-export function trackingMonthlyCost(setup: TrackingSetup, keywords: readonly TrackingKeyword[]): { lines: Record<TrackingLine, number>; usd: number } {
+export function trackingMonthlyCost(setup: TrackingSetup, keywords: readonly TrackingKeyword[], opts: TrackingCostOpts = {}): { lines: Record<TrackingLine, number>; usd: number } {
   const active = keywords.filter((k) => !k.status || k.status === "active");
   const lines: Record<TrackingLine, number> = {
-    google: monthlyCost(setup, active).usd,
+    google: monthlyCost(setup, active, { aiBox: opts.aiBox }).usd,
     maps: mapsMonthlyCost(setup, active).usd,
     finder: finderMonthlyCost(setup, active).usd,
     grid: gridMonthlyCost(setup.mapGrid, gridSchedule(setup.mapGrid)).usd,
@@ -81,9 +89,10 @@ export function trackingCostChange(
   keywords: readonly TrackingKeyword[],
   /** The keywords as the change leaves them (some paused or started), when that differs from `keywords`. */
   keywordsAfter: readonly TrackingKeyword[] = keywords,
+  opts: TrackingCostOpts = {},
 ): { before: number; after: number; delta: number; raised: { line: TrackingLine; before: number; after: number }[] } {
-  const b = trackingMonthlyCost(before, keywords);
-  const a = trackingMonthlyCost(after, keywordsAfter);
+  const b = trackingMonthlyCost(before, keywords, opts);
+  const a = trackingMonthlyCost(after, keywordsAfter, opts);
   const raised = TRACKING_LINES.filter((l) => a.lines[l] > b.lines[l] + 1e-9).map((line) => ({ line, before: b.lines[line], after: a.lines[line] }));
   return { before: b.usd, after: a.usd, delta: +(a.usd - b.usd).toFixed(4), raised };
 }

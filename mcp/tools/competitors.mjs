@@ -17,6 +17,7 @@ import { normalizeSerpDepth } from "../../src/lib/serp/depth.ts";
 import { normalizeDomain, projectDomain } from "../../src/lib/projectDomain.ts";
 import { positionOf, suggestCompetitors, topDomains, topOrganicPick, withCompetitors, withoutCompetitor } from "../../src/lib/rank/competitors.ts";
 import { NOTE_MAX, withCompetitorNote } from "../../src/lib/rank/competitorNotes.ts";
+import { aiBoxKeywords } from "../../src/lib/rank/aiBox.ts";
 import { CADENCE_LABEL, DEVICE_LABEL, effectiveSchedule, monthlyCost, normalizeSchedule, unschedulable } from "../../src/lib/rank/schedule.ts";
 import { autoDepthExtra, autoDepthOn, isManualDepth } from "../../src/lib/rank/adaptiveDepth.ts";
 import { mapsMonthlyCost, normalizeMapsSchedule } from "../../src/lib/rank/mapsSchedule.ts";
@@ -47,11 +48,14 @@ export async function market(pathAndQuery, init) {
 }
 
 /** The client's row as it is now (resolveProject's list is cached for a while; a schedule just set must read back). */
-async function freshProject(project) {
+async function freshProject(project, more = []) {
   const p = await resolveProject(project);
-  const { tables } = await readTables(["project", "trackedKeyword"]);
+  const { tables } = await readTables(["project", "trackedKeyword", ...more]);
   return { p: (tables.project || []).find((x) => x.id === p.id) ?? p, tables };
 }
+
+/** The keywords whose computer checks also ask for the Google AI Overview (+$0.0006 each; lib/rank/aiBox.ts), read from the client's stored checks, for the 30-day costs. */
+const aiBoxOf = (p, tables, roster) => aiBoxKeywords(roster, (tables.serpCheck || []).filter((c) => c.projectId === p.id));
 
 const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
 
@@ -331,8 +335,9 @@ export function registerCompetitorTools(server) {
       inputSchema: { project: PROJECT, summary: z.boolean().optional().describe("true: counts instead of one row per keyword. The schedule, costs, due-now and server blocks are the same.") },
     },
     guarded(async ({ project, summary }) => {
-      const { p, tables } = await freshProject(project);
+      const { p, tables } = await freshProject(project, ["serpCheck"]);
       const roster = (tables.trackedKeyword || []).filter((k) => k.projectId === p.id && k.status === "active");
+      const aiBox = aiBoxOf(p, tables, roster);
       const [status, preview] = await Promise.all([market("status").catch((e) => ({ error: e.message })), market(`preview?client=${encodeURIComponent(p.id)}`).catch((e) => ({ error: e.message }))]);
       const keywordRows = roster.map((k) => {
         const e = effectiveSchedule(p, k);
@@ -367,7 +372,7 @@ export function registerCompetitorTools(server) {
         schedule: p.rankSchedule ?? { cadence: "off" },
         // "Adjust depth automatically" (on unless switched off): keywords found deeper than their depth are read deeper, and step back down when they climb.
         autoDepth: { on: autoDepthOn(p.rankSchedule), keywordsRaised: autoDepthExtra(p, roster).keywords, addsOver30Days: autoDepthExtra(p, roster).usd },
-        costOver30Days: monthlyCost(p, roster),
+        costOver30Days: monthlyCost(p, roster, { aiBox }),
         mapsSchedule: { on: !!p.mapsSchedule?.on, depth: normalizeMapsSchedule(p.mapsSchedule).depth, cadence: normalizeMapsSchedule(p.mapsSchedule).cadence ?? "same", howOften: listCadenceText(normalizeMapsSchedule(p.mapsSchedule).cadence, p.rankSchedule), costOver30Days: mapsMonthlyCost({ ...p, mapsSchedule: { ...normalizeMapsSchedule(p.mapsSchedule), on: true } }, roster) },
         ...(summary ? { keywordSummary: keywordSummary() } : { keywords: keywordRows }),
         dueNow: preview.error ? { error: preview.error } : { keywords: preview.due, costUsd: preview.costUsd },
@@ -402,14 +407,15 @@ export function registerCompetitorTools(server) {
       },
     },
     guarded(async ({ project, cadence, everyDays, depth, autoDepth, device, keyword, confirm, dryRun }) => {
-      const { p: p0, tables } = await freshProject(project);
+      const { p: p0, tables } = await freshProject(project, ["serpCheck"]);
       if (cadence === "inherit" && !keyword) throw new Error('cadence "inherit" resets one keyword to the client\'s schedule: pass keyword.');
       const inherit = cadence === "inherit";
       // What isn't passed keeps the client's saved value (a cadence change alone used to reset depth and device to the defaults).
       const was = keyword ? {} : p0.rankSchedule ?? {};
       const sched = normalizeSchedule({ cadence: inherit ? "off" : cadence, everyDays: everyDays ?? was.everyDays, depth: depth ?? was.depth, device: device ?? was.device, autoDepth: autoDepth ?? was.autoDepth });
       const roster = (tables.trackedKeyword || []).filter((k) => k.projectId === p0.id && k.status === "active");
-      const beforeCost = monthlyCost(p0, roster);
+      const aiBox = aiBoxOf(p0, tables, roster);
+      const beforeCost = monthlyCost(p0, roster, { aiBox });
       let after;
       // The client and the roster as the change leaves them: what the Maps and More businesses checks (which follow them) are priced on too.
       let afterProject = p0;
@@ -421,10 +427,10 @@ export function registerCompetitorTools(server) {
         if (!k && !filed) throw new Error(`"${keyword}" is not on ${p0.name}'s list of keywords: add_tracked_keyword (track: false) files it first.`);
         const own = { cadence: sched.cadence, ...(sched.everyDays ? { everyDays: sched.everyDays } : {}) };
         afterRoster = k ? roster.map((x) => (x === k ? (inherit ? (({ schedule: _drop, ...rest }) => rest)(x) : { ...x, schedule: own }) : x)) : roster;
-        after = monthlyCost(p0, afterRoster);
+        after = monthlyCost(p0, afterRoster, { aiBox });
       } else {
         afterProject = { ...p0, rankSchedule: sched };
-        after = monthlyCost(afterProject, roster);
+        after = monthlyCost(afterProject, roster, { aiBox });
       }
       // A device change moves the Maps and More businesses checks too (they follow the keyword's devices): said apart, for the owner.
       const followers = [

@@ -297,7 +297,7 @@ export function Keywords({ project, goSettings }: { project: Project; goSettings
         </div>
       )}
       <p className="text-xs text-muted-foreground">
-        Each keyword is asked exactly as typed. # is the client's position among the businesses the answer names; a link icon: its site was cited. Google's AI Overview is read from checks made since {data.overviewKeptFrom}; "none shown" means Google showed no AI Overview on that search, and "shown, not read" means it showed one that loads late and the check did not wait for.
+        Each keyword is asked exactly as typed. # is the client's position among the businesses the answer names; a link icon: its site was cited. Google's AI Overview is read from checks made since {data.overviewKeptFrom}; "none shown" means Google showed no AI Overview on that search, and "shown, not read" means it showed one that loads late and the check did not wait for (the computer check of a keyword that shows one waits for it, $0.0006 more).
         {apiLabels.length > 0 ? ` ${apiLabels.join(" and ")} answers come from the model's API and may differ from the app.` : ""}
       </p>
       {open && !open.read.fromGoogleCheck && <AnswerDrawer project={project} promptId={open.row.id} platform={open.read.platform} onClose={() => setOpen(null)} />}
