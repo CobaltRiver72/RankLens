@@ -42,6 +42,16 @@ export interface SerpGroup {
 export const groupKey = (c: Pick<SerpCheck, "keyword" | "locationName" | "device">): string =>
   `${c.keyword.trim().toLowerCase()}|${c.locationName.trim().toLowerCase()}|${c.device}`;
 
+/**
+ * The newest check of a search that is newer than the one a sheet shows, or null. The sheet opens ONE check (the newest at the click); a check run from
+ * the sheet lands in `history` afterwards, and the sheet used to go on showing the old one (2026-11-03: the 28 Oct check under a new "Check again").
+ */
+export function newerCheckOf<T extends { checkedAt: number }>(history: readonly T[], shown: { checkedAt: number }): T | null {
+  let best: T | null = null;
+  for (const c of history) if (c.checkedAt > shown.checkedAt && (!best || c.checkedAt > best.checkedAt)) best = c;
+  return best;
+}
+
 const positionOf = (c: GroupableCheck): number | null => (c.domainMatch.featuredSnippet ? 0 : c.domainMatch.organicPosition ?? null);
 
 export function groupChecks(rows: readonly GroupableCheck[]): SerpGroup[] {

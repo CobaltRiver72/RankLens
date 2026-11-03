@@ -24,6 +24,7 @@ import { Camera, ExternalLink } from "lucide-react";
 import { shotStatus, storeCheckId, takeShot, type ShotView } from "@/lib/shots/client";
 import { CheckAgain, CheckDeeper } from "@/views/serp/CheckAgain";
 import { checkCost } from "@/lib/serp/balance";
+import { newerCheckOf } from "@/lib/serp/groups";
 import { MAP_H } from "@/lib/ui/sizes";
 import { fmtMoney } from "@/lib/ui/format";
 import { fmtWhen } from "@/views/serp/shared";
@@ -123,6 +124,19 @@ export function SerpDetailSheet({
   // Who each result is, across services (docs/MARKET-PLAN-2.md §1): a chip per service the business competes in.
   const { map } = useCompetitorMap(pid, open);
   const lsa = React.useMemo(() => lsaOf(check?.items, projectDomain, identity, check?.itemTypes), [check, projectDomain, identity]);
+  // A check run from this sheet: when it is stored, the sheet shows IT, not the older check it was opened on.
+  const [follow, setFollow] = React.useState(false);
+  const shownId = check?.id;
+  React.useEffect(() => setFollow(false), [open, check?.keyword, check?.locationName, check?.device]);
+  React.useEffect(() => {
+    if (!follow || !check) return;
+    const newer = newerCheckOf(history, check);
+    if (newer) {
+      setFollow(false);
+      onPick?.(newer);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [follow, history, shownId]);
   if (!check) return null;
 
   return (
@@ -143,8 +157,8 @@ export function SerpDetailSheet({
           </p>
           <div className="mt-2">
             <div className="flex flex-wrap items-center gap-2">
-              <CheckAgain checks={[check]} />
-              <CheckDeeper checks={[{ ...check, domainMatch: matchDomainInItems(check.items, projectDomain, identity) }]} />
+              <CheckAgain checks={[check]} onDone={() => setFollow(true)} />
+              <CheckDeeper checks={[{ ...check, domainMatch: matchDomainInItems(check.items, projectDomain, identity) }]} onDone={() => setFollow(true)} />
             </div>
           </div>
         </div>
@@ -173,7 +187,10 @@ export function SerpDetailSheet({
                       <li key={h.id}>
                         <button
                           type="button"
-                          onClick={() => onPick?.(h)}
+                          onClick={() => {
+                            setFollow(false);
+                            onPick?.(h);
+                          }}
                           aria-current={here ? "true" : undefined}
                           className={cn("flex min-h-11 w-full min-w-0 items-center justify-between gap-3 px-3 py-1.5 text-left hover:bg-muted/50", here && "bg-muted")}
                         >
