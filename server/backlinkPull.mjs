@@ -140,7 +140,16 @@ async function dataforseo({ target, perDomain, limit, fetchImpl, env, reserve })
       break;
     }
     const task = { target, limit: want, offset, mode: perDomain ? "one_per_domain" : "as_is", order_by: ["rank,desc"], include_subdomains: true, backlinks_status_type: "live" };
-    const res = await dfsFetch(url, { method: "POST", headers: { authorization: auth, "content-type": "application/json" }, body: JSON.stringify([task]) }, { fetchImpl, expected: dfsCost(want) });
+    // A network error on page 7 of 20 must not throw away the 6 pages already paid for: with rows in hand it is a stop, like the Mangools path.
+    let res;
+    try {
+      res = await dfsFetch(url, { method: "POST", headers: { authorization: auth, "content-type": "application/json" }, body: JSON.stringify([task]) }, { fetchImpl, expected: dfsCost(want) });
+    } catch (e) {
+      const why = `DataForSEO: ${String(e?.message || e).slice(0, 160)}`;
+      if (!rows.length) throw new Error(why);
+      stopped = why;
+      break;
+    }
     const json = await res.json().catch(() => null);
     const t = json?.tasks?.[0];
     if (!res.ok || !t || t.status_code !== 20000) {
@@ -202,7 +211,16 @@ async function ahrefs({ target, perDomain, limit, fetchImpl, env, reserve, spend
       order_by: "first_seen:desc",
     });
     if (cursor) qs.set("where", JSON.stringify({ field: "first_seen", is: [strict ? "lt" : "lte", cursor] }));
-    const res = await fetchImpl(`https://api.ahrefs.com/v3/site-explorer/all-backlinks?${qs}`, { headers: { authorization: `Bearer ${env.AHREFS_API_KEY}` } });
+    // Same as DataForSEO: a dropped connection after some pages are paid for keeps those pages and stops, it does not reject the whole pull.
+    let res;
+    try {
+      res = await fetchImpl(`https://api.ahrefs.com/v3/site-explorer/all-backlinks?${qs}`, { headers: { authorization: `Bearer ${env.AHREFS_API_KEY}` } });
+    } catch (e) {
+      const why = `Ahrefs: ${String(e?.message || e).slice(0, 160)}`;
+      if (!rows.length) throw new Error(why);
+      stopped = why;
+      break;
+    }
     const json = await res.json().catch(() => null);
     if (!res.ok) {
       const why = `Ahrefs: ${json?.error?.message || json?.error || json?.message || `HTTP ${res.status}`}`;
@@ -392,7 +410,29 @@ export async function fetchBacklinks(deps, o) {
   return { ...got, estimate, target };
 }
 
-/** Fetch one competitor's backlinks and store them as a committed import in the market store. */
+/**
+ * When this competitor was last pulled from this API, as { at, rows }: the newest API import, committed or kept apart as partial (stored,
+ * uncommitted). A kept-apart pull was paid for, so the once-a-day rule and the monthly schedule must count it; `store.lastImportAt` and
+ * `competitorImports` read committed imports only. `sinceMs`: ignore pulls before this time. Null when none (or the store has no such table).
+ */
+export function lastApiPull(store, project, competitor, tool, sinceMs = 0) {
+  try {
+    const r = store.db?.prepare?.("SELECT started_at AS at, rows FROM bl_import WHERE project = ? AND competitor = ? AND tool = ? AND source = 'api' AND started_at >= ? ORDER BY started_at DESC LIMIT 1").get(String(project), host(competitor) ?? "", String(tool), sinceMs);
+    return r ? { at: Number(r.at), rows: Number(r.rows) } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Fetch one competitor's backlinks and store them as an import in the market store.
+ *
+ * A pull that does not reach the end of the competitor's links (stopped at the daily ceiling, a network error, a 1,000-row sample
+ * of 20,000, or one link per site) must not retire a bigger current import: the store takes the NEWEST complete import per
+ * competitor + tool + report as current, so a pull stopped at 3,000 rows would silently shrink a 20,000-row import's links,
+ * dofollow share, anchors and link gap. Such a pull is kept (rows stored, never deleted) but left uncommitted, i.e. not current,
+ * and the answer says so. With no bigger import to protect, any rows it got are committed as before.
+ */
 export async function pullCompetitorBacklinks(deps, o) {
   const { store, now = Date.now } = deps;
   const got = await fetchBacklinks(deps, { target: o.competitor, source: o.source, perDomain: o.perDomain, limit: o.limit, project: o.project, onProgress: o.onProgress });
@@ -400,6 +440,14 @@ export async function pullCompetitorBacklinks(deps, o) {
   const id = `bli_${now()}_${o.source}_${Math.random().toString(36).slice(2, 8)}`;
   store.beginImport({ id, project: o.project, competitor: got.target, tool: o.source, report: got.report, fileName: null, asOf: new Date(now()).toISOString().slice(0, 10), source: "api", now: now() });
   const stored = store.addLinkRows(id, got.rows);
-  store.commitImport(id);
-  return { ok: true, importId: id, competitor: got.target, source: o.source, report: got.report, rows: stored, total: got.total, pages: got.pages, ...(got.pageCap ? { pageCap: got.pageCap } : {}), ...(got.stopped ? { stopped: got.stopped } : {}), estimate: got.estimate, spent: got.spent };
+  // Did this pull read to the end of what the competitor has? A cap at the asked-for limit, a stop, or a per-site view did not.
+  const reachedEnd = !got.stopped && !o.perDomain && (got.rows.length < got.estimate.rows || (got.total != null && got.rows.length >= got.total));
+  const bigger = store.currentImports(o.project, got.target).filter((i) => i.tool === o.source && i.report === got.report && i.rows > stored);
+  const keepApart = !reachedEnd && bigger.length > 0;
+  if (!keepApart) store.commitImport(id);
+  const base = { ok: true, importId: id, competitor: got.target, source: o.source, report: got.report, rows: stored, total: got.total, pages: got.pages, ...(got.pageCap ? { pageCap: got.pageCap } : {}), ...(got.stopped ? { stopped: got.stopped } : {}), estimate: got.estimate, spent: got.spent };
+  if (!keepApart) return base;
+  const best = Math.max(...bigger.map((i) => i.rows));
+  const why = got.stopped ? `stopped at ${stored.toLocaleString("en-US")} rows` : o.perDomain ? `${stored.toLocaleString("en-US")} links, one per site` : `${stored.toLocaleString("en-US")} of ${(got.total ?? got.estimate.rows).toLocaleString("en-US")}+ links`;
+  return { ...base, current: false, keptAsPartial: true, message: `${why}: kept as partial, the earlier import (${best.toLocaleString("en-US")} links) stays current.` };
 }

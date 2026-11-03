@@ -6,7 +6,7 @@
 // Pure: the app and the tests load it.
 // ---------------------------------------------------------------------------
 
-import { GRID_CADENCE_LABEL, type GridScheduled } from "./schedule.ts";
+import { GRID_CADENCE_LABEL, GRID_MAX_FAILS_IN_A_ROW, type GridScheduled } from "./schedule.ts";
 import { sourceName } from "./import.ts";
 
 export interface KeywordScanState {
@@ -15,6 +15,17 @@ export interface KeywordScanState {
   scans: number;
   lastImportedAt: number | null;
   running: boolean;
+  /** The schedule gave up on this keyword (two failed scans in a row: it would be buying the same broken scan again). */
+  gaveUp?: boolean;
+  /** The last failed scan's error, when the server has it. */
+  gaveUpError?: string | null;
+}
+
+/** "Gave up after 2 failed scans: <error>. Scan by hand to start again." for a keyword whose scheduled scans stopped; null otherwise. */
+export function gaveUpText(s: Pick<KeywordScanState, "gaveUp" | "gaveUpError"> | null | undefined): string | null {
+  if (!s?.gaveUp) return null;
+  const why = String(s.gaveUpError ?? "").trim().replace(/[.\s]+$/, "");
+  return `Gave up after ${GRID_MAX_FAILS_IN_A_ROW} failed scans${why ? `: ${why}` : ""}. Scan by hand to start again.`;
 }
 
 export type KeywordGroup = "scheduled" | "scanned" | "imported" | "never";
@@ -60,6 +71,7 @@ export function keywordOptions(
     const own = ownGrid(k.query);
     if (own) bits.push(own);
     if (s?.running) bits.push("scanning now");
+    if (s?.gaveUp) bits.push(`gave up after ${GRID_MAX_FAILS_IN_A_ROW} failed scans`);
     if (s?.lastScanAt) bits.push(`last ${fmtDay(s.lastScanAt)}${s.scans > 1 ? ` (${s.scans} scans)` : ""}`);
     else if (c) bits.push("not scanned yet");
     if (!s?.lastScanAt && s?.lastImportedAt) bits.push(`${importedName} ${fmtDay(s.lastImportedAt)}`);

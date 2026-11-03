@@ -27,7 +27,7 @@
 // The local map grid (phase L2; each scan SPENDS, a person starts it):
 // GET  /api/market/grid/plan?client=&keywords=a|b[&size=&spacing=&zoom=]   what a scan would be and cost. Spends nothing.
 // POST /api/market/grid/scan?client=&keywords=a|b[&size=&spacing=&zoom=][&confirm=1]   start scans (they run in the background). Without confirm=1 only the cost.
-// GET  /api/market/grid/scans?client=[&keyword=][&includeSetAside=1]   the scans, newest first, each with the client's four numbers and the change since the scan before; scans SET ASIDE are left out unless asked for (and `setAsideCount` says how many)
+// GET  /api/market/grid/scans?client=[&keyword=][&includeSetAside=1][&limit=]   the scans, newest first, each with the client's four numbers and the change since the scan before; scans SET ASIDE are left out unless asked for (and `setAsideCount` says how many)
 // GET  /api/market/grid/overview?client=      one row per keyword: its newest scan, the four numbers and the change, a thumbnail of the grid, who owns it
 // GET  /api/market/grid/businesses?client=&id=   where the businesses of a scan are (lat/lng) with their share of the top 3 and average rank, for "Show businesses"
 // POST /api/market/grid/delete?client=&id=&confirm=DELETE   DELETE a map grid scan (the owner's own exception, grid scans only, the app only: refused from the MCP). Logged.
@@ -86,7 +86,7 @@
 import { NEW_PARAMS, linkView, parseLinkQuery } from "./competitorLinks.mjs";
 import { createCompetitorSpam } from "./competitorSpam.mjs";
 import { competitorsOf } from "../src/lib/market/pullSchedule.ts";
-import { estimatePull, estimatePullWithQuota, fetchBacklinks, pullCompetitorBacklinks, pullSources } from "./backlinkPull.mjs";
+import { estimatePull, estimatePullWithQuota, fetchBacklinks, lastApiPull, pullCompetitorBacklinks, pullSources } from "./backlinkPull.mjs";
 import { createDifficultyStore, planDifficulty, pullDifficulty, rowOut as difficultyOut } from "./keywordDifficulty.mjs";
 import { REUSE_DAYS as DIFFICULTY_REUSE_DAYS } from "../src/lib/difficulty/difficulty.ts";
 import { groupByDay } from "../src/lib/serp/changes.ts";
@@ -96,18 +96,18 @@ import { gbpCompare, gbpGap, keywordsOf } from "./gbpTracker.mjs";
 import { reportData, reportOptions } from "./reportData.mjs";
 import { marketSnapshot, specFromQuery } from "./snapshotData.mjs";
 import { reviewStats } from "../src/lib/gbp/tracking.ts";
-import { scanSummary } from "./gridScanner.mjs";
+import { gaveUpOf, scanSummary } from "./gridScanner.mjs";
 import { fromMcp } from "./paidConfirm.mjs";
 import { areaView } from "./areaShops.mjs";
 import { areaLabel, worthPerMonth } from "../src/lib/volumes/volumes.ts";
 import { monthlyShotsCost, normalizeReportShots, pickForSet, shotsCost } from "../src/lib/shots/shots.ts";
-import { allMetrics, clientMetrics, deltaOf } from "../src/lib/grid/metrics.ts";
+import { allMetrics, clientMetrics, deltaOf, sameGrid } from "../src/lib/grid/metrics.ts";
 import { ownKeyOf } from "../src/lib/grid/compare.ts";
 import { createRecommend } from "./marketRecommend.mjs";
 import { pickService } from "../src/lib/market/recommend.ts";
 import { gridConfigOut, hasOwnGrid, keywordGridOf } from "../src/lib/grid/schedule.ts";
 import { confirmedHome } from "../src/lib/serp/point.ts";
-import { gridFamily, importSummary, placeImportedPoints, validateGridImport } from "../src/lib/grid/import.ts";
+import { importSummary, placeImportedPoints, validateGridImport } from "../src/lib/grid/import.ts";
 
 const DAY = 86_400_000;
 const MAX_BODY = 12 * 1024 * 1024;
@@ -152,6 +152,22 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
   const pullJobs = new Map();
   const jobView = (j) => ({ id: j.id, client: j.client, competitor: j.competitor, source: j.source, state: j.state, pages: j.pages, expectedPages: j.expectedPages, rows: j.rows, total: j.total, startedAt: j.startedAt, finishedAt: j.finishedAt });
   const hostOf = (raw) => String(raw ?? "").trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/[/?#:].*$/, "");
+  /**
+   * Paid pulls running right now, one per client + competitor + API (all sources, not just Mangools): a DataForSEO pull of 20,000 rows can
+   * outlast the proxy's timeout (a 504 to the browser while the server goes on buying pages), and the retry would start a second paid pull
+   * that no committed import yet blocks. In memory only: the server forgets it on a restart, which also ends the pull.
+   */
+  const pullsInFlight = new Set();
+  const pullKey = (o) => `${o.project}|${hostOf(o.competitor)}|${o.source}`;
+  /**
+   * When this competitor was last pulled from this API, committed or not: a pull that was kept apart as partial (stopped at the ceiling, or
+   * smaller than the import it would have replaced) is stored uncommitted and is not in competitorImports, but it was paid for, so it counts for the once-a-day rule.
+   */
+  function lastApiPullOf(clientId, competitor, source) {
+    const kept = lastApiPull(store, clientId, competitor, source, now() - PULL_EVERY_MS);
+    const done = store.competitorImports(clientId, competitor).find((i) => i.tool === source && i.source === "api" && now() - i.at < PULL_EVERY_MS);
+    return done && (!kept || done.at >= kept.at) ? { at: done.at, rows: done.rows } : kept;
+  }
   function startPullJob(o) {
     const competitor = hostOf(o.competitor);
     const running = [...pullJobs.values()].find((j) => j.state === "running" && j.client === o.project && j.competitor === competitor && j.source === o.source);
@@ -461,9 +477,7 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
         };
         // "The scan before" is the last one of the same keyword over the SAME grid: center, size, spacing, zoom and device. Points are matched by
         // row and column, so a 9×9 against a 7×7, another spacing or zoom, a moved pin or the other device compared different places.
-        const sameGrid = (a, b) =>
-          gridFamily(a.source) === gridFamily(b.source) && // a BrightLocal scan never stands in for a RankLens one, nor the other way round
-          a.size === b.size && a.spacingMiles === b.spacingMiles && (a.zoom ?? 0) === (b.zoom ?? 0) && a.device === b.device && Math.abs(a.center.lat - b.center.lat) < 1e-5 && Math.abs(a.center.lng - b.center.lng) < 1e-5;
+        // The app's own rule (grid/metrics.ts sameGrid: 1e-4 of a degree), so the server and the screen agree on which scan is "the one before".
         const scanBefore = (list, sc) => list.find((x) => x.keyword === sc.keyword && x.startedAt < sc.startedAt && !x.setAside && (x.status === "done" || x.status === "partial") && sameGrid(x, sc)); // a scan set aside is never "the scan before"
         // The client's four numbers for a scan, and how they moved since the scan of the same keyword before it.
         const withMetrics = (list) =>
@@ -519,11 +533,20 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
         }
         // Per keyword: its newest RankLens scan, how many, its newest imported one, whether one runs (the Map grid's keyword list).
         if (req.method === "GET" && p === "/api/market/grid/keywords") {
-          return sendJson(res, 200, { ok: true, keywords: store.scanKeywords(client) }), true;
+          // A scheduled keyword whose scans gave up (two failed in a row) says so, with the last error: nothing else on screen did.
+          const keywords = store.scanKeywords(client).map((k) => {
+            const g = gaveUpOf(store, client, project, k.keyword, now());
+            return g ? { ...k, gaveUp: true, gaveUpError: g.error, gaveUpAt: g.at } : k;
+          });
+          return sendJson(res, 200, { ok: true, keywords }), true;
         }
         if (req.method === "GET" && p === "/api/market/grid/scans") {
           const includeSetAside = q("includeSetAside") === "1";
-          const list = store.scansOf(client, { keyword: q("keyword"), includeSetAside });
+          // The store's own default is 60 scans for the whole client: 17 weekly keywords' worth is about 3.5 weeks, so every report, KPI history and
+          // baseline that reads all keywords at once lost its older months (the oldest scans, BrightLocal imports included, went first). A client-wide
+          // read takes 400 (a person's list) and `limit` (up to 1,000) lets a report read what it needs; one keyword keeps 60.
+          const limit = Number(q("limit")) > 0 ? Math.min(Math.floor(Number(q("limit"))), 1000) : q("keyword") ? 60 : 400;
+          const list = store.scansOf(client, { keyword: q("keyword"), includeSetAside, limit });
           return sendJson(res, 200, { ok: true, config: gridConfigOut(project.mapGrid), scans: withMetrics(list), setAsideCount: store.asideCount(client, q("keyword")), includesSetAside: includeSetAside }), true;
         }
         // Every keyword at a glance: its newest finished scan (never one set aside), the four numbers and how they moved since the scan before on the
@@ -745,11 +768,12 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
           const o = { project: client, competitor: q("competitor"), source: q("source"), perDomain: q("perDomain") === "1", limit: Number(q("limit")) || 1000 };
           // One paid pull per competitor and API a day (Kalraj, 2026-10-29): a second press within 24 hours buys the same links again.
           // Said in the estimate too, so the app shows it before the button is pressed. Files are free and never limited.
-          const last = o.competitor ? store.competitorImports(client, o.competitor).find((i) => i.tool === o.source && i.source === "api" && now() - i.at < PULL_EVERY_MS) : null;
+          const last = o.competitor ? lastApiPullOf(client, o.competitor, o.source) : null;
           const running = o.source === "mangools" && [...pullJobs.values()].some((j) => j.state === "running" && j.client === client && j.competitor === hostOf(o.competitor));
+          const inFlight = pullsInFlight.has(pullKey(o));
           const lock = last ? { lastPulledAt: new Date(last.at).toISOString(), rows: last.rows, nextPullAt: new Date(last.at + PULL_EVERY_MS).toISOString(), message: `${hostOf(o.competitor)} was pulled from ${o.source} ${agoWords(now() - last.at)} ago (${last.rows} links). Once a day: the next pull opens ${agoWords(last.at + PULL_EVERY_MS - now())} from now.` } : null;
           // Without confirm=1: the estimate only. Nothing is spent (Mangools' rows left are read, which is free).
-          if (q("confirm") !== "1") return sendJson(res, 200, { ok: true, dryRun: true, estimate: await estimatePullWithQuota(o, pullDeps), sources: pullSources(pullDeps.env), ...(lock ? { pulledToday: lock } : {}) }), true;
+          if (q("confirm") !== "1") return sendJson(res, 200, { ok: true, dryRun: true, estimate: await estimatePullWithQuota(o, pullDeps), sources: pullSources(pullDeps.env), ...(lock ? { pulledToday: lock } : {}), ...(inFlight ? { pullRunning: true } : {}) }), true;
           if (lock && !running) return sendJson(res, 429, { ok: false, code: "pulled-today", ...lock }), true;
           if (!spend) return sendJson(res, 503, { ok: false, code: "no-spend-guard" }), true;
           if (o.source === "mangools") {
@@ -759,8 +783,15 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
             const { job, already } = startPullJob(o);
             return sendJson(res, 202, { ok: true, started: !already, alreadyRunning: already, jobId: job.id, job: jobView(job), estimate: estimatePull(o) }), true;
           }
-          const r = await pullCompetitorBacklinks({ store, spend, now }, o);
-          return sendJson(res, r.ok ? 200 : 429, { ...r, ok: r.ok }), true;
+          // The same pull already running (a slow answer, a proxy 504, a second press): never a second paid one.
+          if (inFlight) return sendJson(res, 429, { ok: false, code: "pull-running", message: `A pull of ${hostOf(o.competitor)} from ${o.source} is still running on the server. Wait for it to finish; its links appear in Backlinks → Compare.` }), true;
+          pullsInFlight.add(pullKey(o));
+          try {
+            const r = await pullCompetitorBacklinks({ store, spend, now, ...pullDeps }, o);
+            return sendJson(res, r.ok ? 200 : 429, { ...r, ok: r.ok }), true;
+          } finally {
+            pullsInFlight.delete(pullKey(o));
+          }
         }
         if (req.method === "GET" && p === "/api/market/backlinks/pull-status") {
           let job = null;

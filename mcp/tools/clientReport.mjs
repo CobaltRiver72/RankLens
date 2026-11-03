@@ -51,7 +51,7 @@ async function localFor(p, month, tracked = [], selection = null) {
   const main = tracked.filter((k) => k.projectId === p.id && k.tier === "money" && k.status !== "retired").map((k) => String(k.query));
   const local = await readLocalInput(
     {
-      grid: () => market(`grid/scans?client=${id}`),
+      grid: () => market(`grid/scans?client=${id}&limit=1000`),
       gbp: () => market(`gbp/compare?client=${id}`),
       shots: () => market(`shots?client=${id}`),
       gridScan: (scanId) => market(`grid/scan?client=${id}&id=${encodeURIComponent(scanId)}`),

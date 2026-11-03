@@ -291,7 +291,7 @@ export function registerCompetitorBacklinkTools(server, h) {
       const res = await authedFetch(`/api/market/backlinks/pull?${qs}`, { method: "POST" });
       const body = await res.json().catch(() => null);
       if (!body) throw new Error(`Pull: HTTP ${res.status}`);
-      if (!confirm) return json({ project: p.project.name, dryRun: true, summary: `Would pull up to ${body.estimate?.rows} rows of ${competitor}'s backlinks from ${source}: ${body.estimate?.label}. Nothing was called — pass confirm: true to pull.`, estimate: body.estimate, keysOnServer: body.sources });
+      if (!confirm) return json({ project: p.project.name, dryRun: true, summary: `Would pull up to ${body.estimate?.rows} rows of ${competitor}'s backlinks from ${source}: ${body.estimate?.label}. Nothing was called — pass confirm: true to pull.`, estimate: body.estimate, keysOnServer: body.sources, ...(body.pulledToday ? { pulledToday: body.pulledToday, blocked: `${body.pulledToday.message} A pull with confirm: true is refused until then.` } : {}), ...(body.pullRunning ? { pullRunning: true } : {}) });
       if (body.jobId) {
         // Mangools: a background job. Wait for it a while, so a normal 1,000-row pull answers in one call.
         const state = await mangoolsJobState(body.jobId, MANGOOLS_WAIT_MS);

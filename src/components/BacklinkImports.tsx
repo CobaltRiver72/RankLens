@@ -14,7 +14,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { Link2, Upload } from "lucide-react";
 import { db } from "@/lib/db";
 import { normalizeDomain, projectDomain } from "@/lib/projectDomain";
-import { importOwnFromApi, ownFetchEstimate, type ApiSource } from "@/lib/backlinks/apiImport";
+import { BoughtNotSavedError, importOwnFromApi, ownFetchEstimate, saveFetchedOwn, type ApiFetchResult, type ApiSource } from "@/lib/backlinks/apiImport";
 import { pullEstimate, pullNow, pullSources, type PullSource } from "@/lib/market/backlinks";
 import { ImportBacklinksDialog } from "@/views/backlinks/ImportBacklinksDialog";
 import { Button } from "@/components/ui/button";
@@ -104,6 +104,8 @@ export function BacklinkImports({ projectId, initialWhose = "client", bare = fal
   const [busy, setBusy] = React.useState(false);
   const [note, setNote] = React.useState<{ ok: boolean; text: string } | null>(null);
   const [progress, setProgress] = React.useState<string | null>(null);
+  // Own links that were fetched and paid for but not saved in this browser: kept here so saving can be tried again at no cost (lost on a page reload).
+  const [unsaved, setUnsaved] = React.useState<{ target: string; source: ApiSource; fetched: ApiFetchResult } | null>(null);
 
   const competitor = whose === "client" ? null : whose === "__other__" ? normalizeDomain(other) ?? null : whose;
   const target = competitor ?? own ?? null;
@@ -152,7 +154,7 @@ export function BacklinkImports({ projectId, initialWhose = "client", bare = fal
         if (!r.ok) setNote({ ok: false, text: `Not fetched: ${r.stopped ?? r.message ?? "refused"}.` });
         else {
           if (project && !(project.competitorDomains ?? []).includes(competitor)) await db.project.update(project.id, { competitorDomains: [...(project.competitorDomains ?? []), competitor], updatedAt: Date.now() });
-          setNote({ ok: true, text: `${fmtInt(r.rows ?? 0)} ${r.report === "refdomains" ? "referring domains" : "links"} for ${competitor} from ${SOURCE_LABEL[source]}${totalText(r)}${spentText(r.spent)}. See Backlinks → Compare.${r.stopped ? ` Stopped early: ${r.stopped}.` : ""}` });
+          setNote({ ok: true, text: `${fmtInt(r.rows ?? 0)} ${r.report === "refdomains" ? "referring domains" : "links"} for ${competitor} from ${SOURCE_LABEL[source]}${totalText(r)}${spentText(r.spent)}. See Backlinks → Compare.${r.stopped ? ` Stopped early: ${r.stopped}.` : ""}${r.keptAsPartial && r.message ? ` Not made current: ${r.message}` : ""}` });
         }
       } else {
         const { fetched, summary } = await importOwnFromApi(projectId, target, source as ApiSource, perDomain, limit);
@@ -160,10 +162,30 @@ export function BacklinkImports({ projectId, initialWhose = "client", bare = fal
         else setNote({ ok: true, text: `${fmtInt(fetched.rows.length)} ${fetched.report === "refdomains" ? "referring domains" : "links"} from ${SOURCE_LABEL[source]}${totalText(fetched)}${spentText(fetched.spent)}, imported for ${target}: now ${fmtInt(summary.uniqueLinks)} links from ${fmtInt(summary.refDomains)} referring domains across every source.${fetched.stopped ? ` Stopped early: ${fetched.stopped}.` : ""}` });
       }
     } catch (e) {
-      setNote({ ok: false, text: `Not fetched. ${e instanceof Error ? e.message : ""}`.trim() });
+      // The money is spent: say so, and keep the rows for a free retry of the save, never "Not fetched" (which invites paying again).
+      if (e instanceof BoughtNotSavedError) {
+        setUnsaved({ target: e.target, source: e.source, fetched: e.fetched });
+        setNote({ ok: false, text: `Bought but not saved. ${e.message} Press "Save again" (it costs nothing); don't fetch again.` });
+      } else setNote({ ok: false, text: `Not fetched. ${e instanceof Error ? e.message : ""}`.trim() });
     } finally {
       setBusy(false);
       setProgress(null);
+      setTick((n) => n + 1);
+    }
+  }
+
+  async function saveAgain() {
+    if (!unsaved) return;
+    setNote(null);
+    setBusy(true);
+    try {
+      const summary = await saveFetchedOwn(projectId, unsaved.target, unsaved.source, unsaved.fetched);
+      setNote({ ok: true, text: `${fmtInt(unsaved.fetched.rows.length)} links saved for ${unsaved.target}${summary ? `: now ${fmtInt(summary.uniqueLinks)} links from ${fmtInt(summary.refDomains)} referring domains across every source` : ""}. Nothing more was charged.` });
+      setUnsaved(null);
+    } catch (e) {
+      setNote({ ok: false, text: `Still not saved: ${e instanceof Error ? e.message : String(e)}. The links are still held here: try again, or reload to start over (a reload loses them and they would have to be bought again).` });
+    } finally {
+      setBusy(false);
       setTick((n) => n + 1);
     }
   }
@@ -250,6 +272,11 @@ export function BacklinkImports({ projectId, initialWhose = "client", bare = fal
       </div>
       {busy && progress && <p className="text-xs text-muted-foreground">{progress}</p>}
       {note && <Note tone={note.ok ? "good" : "bad"}>{note.text}</Note>}
+      {unsaved && !busy && (
+        <Button variant="outline" onClick={() => void saveAgain()}>
+          Save again (no cost): {fmtInt(unsaved.fetched.rows.length)} links for {unsaved.target}
+        </Button>
+      )}
 
       <ImportBacklinksDialog open={dialog} onOpenChange={(v) => (setDialog(v), !v && setTick((n) => n + 1))} projectId={projectId} initialOwner={competitor ?? "client"} />
     </Card>

@@ -2,7 +2,7 @@
 // stood on Google and in the map pack, the shop's rating and reviews on its map listing, and the map grid scans. Read-only; nothing here spends
 // or writes. (The Search Console, AI, links and work parts are read elsewhere: mcp/tools/reportSnapshot.mjs.)
 
-import { projectDomain } from "../src/lib/projectDomain.ts";
+import { clientIdentity } from "./reportData.mjs";
 import { addDays } from "../src/lib/placement/results.ts";
 import { gbpSnapshot, gridSnapshot, pickFor, rankingsSnapshot, dayStartMs } from "../src/lib/report/snapshot.ts";
 import { monthRange } from "../src/lib/report/monthly.ts";
@@ -29,14 +29,8 @@ export function marketSnapshot(store, project, spec) {
   const read = (kind) => (range ? store.checksBetween(project.id, { from: range[0], to: range[1], kind, items: 100, limit: 20000 }) : []);
   const organic = read("organic");
   const maps = read("maps");
-  const domain = projectDomain(project) ?? null;
-  let cids = [];
-  try {
-    cids = store.mapsListings(project.id, { domains: domain ? [domain] : [], names: [project.name], limit: 5 }).map((l) => l.cid).filter(Boolean);
-  } catch {
-    /* no map data */
-  }
-  const id = { domain, cids, names: [project.name] };
+  // The client's own listing id first (the pin's, else the saved link's): another branch on the same website is never "you".
+  const id = clientIdentity(store, project);
 
   // The map grid: choose each keyword's scan from the list (no points read), then read the points of the chosen ones only.
   let mapGrid = null;

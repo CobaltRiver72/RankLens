@@ -33,8 +33,8 @@ export function createGbpExtrasScheduler({ extras, readProject, now = Date.now, 
               entry.status = "client not found or in the trash";
               continue;
             }
-            const runs = extras.xstore.lastRuns(sw.client, feature);
-            if (!monthlyDue({ on: true, lastOkAt: runs.okAt, lastFailAt: runs.failAt }, now())) {
+            const runs = extras.xstore.lastPass(sw.client, feature);
+            if (!monthlyDue({ on: true, lastOkAt: runs.okAt, lastFailAt: runs.failAt, failedInARow: runs.failedInARow }, now())) {
               entry.status = "not due";
               continue;
             }

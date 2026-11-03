@@ -20,6 +20,12 @@ export interface RankIdentity {
   /** The client's own Google listing ids and name(s), to find it in a map pack when its listing has no website. */
   cids?: readonly string[];
   names?: readonly string[];
+  /**
+   * The client's OWN listing id (the confirmed pin's, else the saved listing link's: lib/client/listingId.ts). When it is known, a map result
+   * with a different listing id is another listing, even on the same website: a client with two branches (Eclipse: Sturgis and Elkhart) was
+   * reported at the better of the two. Without it, the website / listing ids in `cids` / name decide as before.
+   */
+  cid?: string | null;
 }
 
 export interface KeywordRank {
@@ -101,8 +107,11 @@ export function ownMapItem(items: RankCheck["items"], id: RankIdentity): RankChe
   for (const it of items) {
     if (it.type !== "maps" || it.rankGroup == null) continue;
     const d = domainOf(it);
-    const mine = (d && want && (d === want || d.endsWith(`.${want}`))) || (it.cid && cids.has(it.cid)) || (it.title && names.includes(plain(it.title)));
-    if (mine && (best === null || it.rankGroup < (best.rankGroup as number))) best = it;
+    // Both listing ids known and different: another listing (a sister branch on the same website is never "you").
+    if (id.cid && it.cid) {
+      if (String(it.cid) !== String(id.cid)) continue;
+    } else if (!((d && want && (d === want || d.endsWith(`.${want}`))) || (it.cid && cids.has(it.cid)) || (it.title && names.includes(plain(it.title))))) continue;
+    if (best === null || it.rankGroup < (best.rankGroup as number)) best = it;
   }
   return best;
 }

@@ -12,6 +12,7 @@ import { GRID_SIZES, MAX_SPACING, MIN_SPACING, isZoomChoice, savedGrid, scanCost
 import { GRID_IMPORT_SOURCES, importLabel, isImportedSource, scanLabel } from "../../src/lib/grid/import.ts";
 import { GRID_CADENCE_LABEL, gridMonthlyCost, gridSchedule, hasOwnGrid, keywordGridOf, withClientGrid, withGridSchedule, withKeywordGrid } from "../../src/lib/grid/schedule.ts";
 import { rankIn, wideningText } from "../../src/lib/grid/metrics.ts";
+import { gaveUpText } from "../../src/lib/grid/keywordStatus.ts";
 import { rosterKey } from "../../src/lib/rank/types.ts";
 import { clock, readTables, writeTables } from "../vaultWrite.mjs";
 import { DRY_RUN, PROJECT, guarded, json, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
@@ -38,6 +39,19 @@ const textMap = (points, size) => {
   return Array.from({ length: size }, (_, r) => Array.from({ length: size }, (_, c) => (at.get(`${r}:${c}`)?.suspect ? "x" : at.get(`${r}:${c}`)?.rank == null ? "." : String(at.get(`${r}:${c}`).rank)).padStart(2)).join(" "));
 };
 
+/**
+ * Scheduled keywords whose scans gave up for good (two failed scans in a row: the schedule stops buying the same broken scan), with the last
+ * error. Nothing said so before except the scheduler's log. A scan by hand that works starts it again. [] when none, or when the store can't say.
+ */
+async function gaveUpList(p) {
+  try {
+    const r = await market(`grid/keywords?client=${q(p)}`);
+    return (r.keywords ?? []).filter((k) => k.gaveUp).map((k) => ({ keyword: k.keyword, error: k.gaveUpError ?? null, at: iso(k.gaveUpAt), text: gaveUpText(k) }));
+  } catch {
+    return [];
+  }
+}
+
 export function registerGridTools(server) {
   server.registerTool(
     "grid_scan",
@@ -59,6 +73,9 @@ export function registerGridTools(server) {
       const p = await resolveProject(project);
       const base = `grid/scan?client=${q(p)}&keywords=${encodeURIComponent(keywords.join("|"))}${opts({ size, spacing, zoom })}`;
       const plan = await market(base, { method: "POST" });
+      const asked = new Set(keywords.map((k) => rosterKey(k)));
+      const gaveUp = (await gaveUpList(p)).filter((g) => asked.has(rosterKey(g.keyword)));
+      const gaveUpOut = gaveUp.length ? { gaveUp, gaveUpNote: "These keywords' scheduled scans gave up after two failed scans in a row; the scan below is the by-hand scan that starts them again." } : {};
       if (!confirm || dryRun) {
         return json({
           project: projectRef(p),
@@ -67,10 +84,11 @@ export function registerGridTools(server) {
           summary: `${plan.keywords.length} keyword(s) × ${plan.cost.points} points = ${plan.cost.checks} map checks, about $${plan.cost.usd} (${plan.cfg.size}×${plan.cfg.spacingMiles}-mile grid around the confirmed shop pin). This spends money: pass confirm: true to start them.`,
           grid: plan.cfg,
           cost: plan.cost,
+          ...gaveUpOut,
         });
       }
       const r = await market(`${base}&confirm=1&source=claude`, { method: "POST" });
-      return json({ project: projectRef(p), dryRun: false, started: r.started, costUsd: r.costUsd, note: "The scans run in the background and take a few minutes. Read them with grid_results.", ...(r.code === "spend-ceiling" ? { stopped: r.reason } : {}) });
+      return json({ project: projectRef(p), dryRun: false, started: r.started, costUsd: r.costUsd, ...gaveUpOut, note: "The scans run in the background and take a few minutes. Read them with grid_results.", ...(r.code === "spend-ceiling" ? { stopped: r.reason } : {}) });
     }),
   );
 
@@ -343,19 +361,23 @@ export function registerGridTools(server) {
         const g = keywordGridOf(after, k);
         return { size: g.size, spacingMiles: g.spacingMiles, zoom: g.zoom, own: hasOwnGrid(after, k), perScanUsd: scanCost(g, 1).perKeywordUsd };
       };
-      const listOut = next.map((x) => ({ keyword: x.keyword, cadence: x.cadence, howOften: GRID_CADENCE_LABEL[x.cadence].toLowerCase(), grid: gridOut(x.keyword) }));
+      const gaveUpBy = new Map((await gaveUpList(p)).map((g) => [rosterKey(g.keyword), g]));
+      const listOut = next.map((x) => {
+        const g = gaveUpBy.get(rosterKey(x.keyword));
+        return { keyword: x.keyword, cadence: x.cadence, howOften: GRID_CADENCE_LABEL[x.cadence].toLowerCase(), grid: gridOut(x.keyword), ...(g ? { status: g.text, gaveUp: true, gaveUpError: g.error } : {}) };
+      });
       const weeklyOut = next.filter((x) => x.cadence === "weekly").map((x) => x.keyword);
       const owns = Object.keys(after.keywordGrid ?? {}).map((k) => ({ keyword: k, ...gridOut(k) }));
       const gridText = (x) => `${x.keyword}: ${x.howOften}, ${x.grid.size}×${x.grid.size} ${x.grid.spacingMiles} mi${x.grid.own ? " (its own grid)" : ""}`;
       if (dryRun || (spendsMore && !confirm)) {
-        return json({ project: projectRef(p), dryRun: true, wrote: false, summary: `${next.length} keyword(s) scanned on a schedule (${listOut.map(gridText).join("; ") || "none"}); the client's grid is ${cfg.size}×${cfg.size}, ${cfg.spacingMiles} mile(s) apart: $${per} a scan, about $${month} over 30 days (now $${oldMonth}).${spendsMore ? " This spends money: pass confirm: true to save it." : ""}`, grid: cfg, keywordGrids: owns, schedule: listOut, weekly: weeklyOut, costOver30Days: month, costBefore30Days: oldMonth });
+        return json({ project: projectRef(p), dryRun: true, wrote: false, summary: `${next.length} keyword(s) scanned on a schedule (${listOut.map(gridText).join("; ") || "none"}); the client's grid is ${cfg.size}×${cfg.size}, ${cfg.spacingMiles} mile(s) apart: $${per} a scan, about $${month} over 30 days (now $${oldMonth}).${spendsMore ? " This spends money: pass confirm: true to save it." : ""}`, grid: cfg, keywordGrids: owns, schedule: listOut, weekly: weeklyOut, costOver30Days: month, costBefore30Days: oldMonth, ...(gaveUpBy.size ? { gaveUp: [...gaveUpBy.values()] } : {}) });
       }
       const out = await writeTables(["project"], (t) => {
         const cur = (t.project || []).find((x) => x.id === p.id);
         if (!cur) throw new Error(`${p.name} was not found.`);
         return { ops: [{ op: "put", table: "project", row: { ...cur, mapGrid: build(cur.mapGrid), updatedAt: clock().now } }] };
       });
-      return json({ project: projectRef(p), ...writeReport(next.length ? `Map grid scans on a schedule for ${next.length} keyword(s) (about $${month} over 30 days).` : "No scheduled map grid scans.", out), grid: cfg, keywordGrids: owns, schedule: listOut, weekly: weeklyOut, costOver30Days: month, costBefore30Days: oldMonth });
+      return json({ project: projectRef(p), ...writeReport(next.length ? `Map grid scans on a schedule for ${next.length} keyword(s) (about $${month} over 30 days).` : "No scheduled map grid scans.", out), grid: cfg, keywordGrids: owns, schedule: listOut, weekly: weeklyOut, costOver30Days: month, costBefore30Days: oldMonth, ...(gaveUpBy.size ? { gaveUp: [...gaveUpBy.values()] } : {}) });
     }),
   );
 }

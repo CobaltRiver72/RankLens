@@ -350,7 +350,7 @@ const snapshot = () => JSON.stringify({ x: xstore.stats(), r: mstore.reviewCount
   assert.equal(mstore.reviewCounts("p").r1, 2, "stored where GBP tracking reads them");
   assert.equal(r.spentUsd, +(4 * 0.5 * reviewsCost(100)).toFixed(6), "what each response said it cost, not the list price");
   assert.ok(r.spentUsd < plan.usd);
-  assert.equal(xstore.readsOf("p", "reviews").filter((x) => x.status === "ok").length, 4);
+  assert.equal(xstore.readsOf("p", "reviews").filter((x) => x.status === "ok" && x.kind !== "pass").length, 4);
   assert.ok(xstore.backfilled("p", "reviews", "reviews").has("r1"), "the 12-month history is marked bought");
   // Read again at once: everything is fresh, so nothing is asked and nothing is reserved.
   const asks = asked.length;

@@ -11,7 +11,7 @@ import { Building2, Check, MapPin, TriangleAlert, X } from "lucide-react";
 import { db, type Project } from "@/lib/db";
 import { gbpCompare, gbpPlan, gbpRunEstimate, gbpRunNow, type GbpCompareResponse, type GbpPlanResponse } from "@/lib/gbp/client";
 import type { ColumnKey, GbpRow } from "@/lib/gbp/compare";
-import { DEFAULT_READ_CAP, REVIEWS_BACKFILL, normalizeTracking } from "@/lib/gbp/tracking";
+import { DEFAULT_READ_CAP, REVIEWS_BACKFILL, lastProfileRead, normalizeTracking } from "@/lib/gbp/tracking";
 import { reviewsCost, usd } from "@/lib/dataforseo/prices";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -287,7 +287,8 @@ function Tracking({ project, g, onChanged }: { project: Project; g: GbpCompareRe
   }
 
   const cost = plan?.cost;
-  const lastRead = Math.max(0, ...Object.values(g.runs).map((r) => r.okAt ?? 0));
+  // Not the shops-nearby pull's row ("-|area"), which lives in the same table.
+  const lastRead = lastProfileRead(g.runs);
   const changed = opts.reviews !== (live.reviews !== false) || opts.posts !== (live.posts !== false) || opts.backfill !== !!live.backfill || opts.list !== (live.list ?? "auto") || (opts.list === "chosen" && plan != null && plan.businesses.length !== (live.businesses ?? 0));
   // What is saved: the options, the explicit list (or its absence) and what the owner agrees to read at this price.
   const saved = (extra: Partial<typeof live>): typeof live => ({ ...live, reviews: opts.reviews, posts: opts.posts, backfill: opts.backfill, businesses: opts.list === "chosen" ? plan?.businesses.length ?? live.businesses : live.businesses, ...extra, ...(opts.list === "chosen" ? { list: "chosen" as const } : { list: undefined }) });

@@ -23,6 +23,7 @@ import { collectBusinesses, ownCid, withPaid } from "../src/lib/gbp/compare.ts";
 import { buildChecklist, factsOf } from "../src/lib/gbp/checklist.ts";
 import { FEATURE_LABEL, monthlyDue, monthlyWords, normalizeSwitch, pickRivals, planOtherSites, planPosts, planReviews, usdWords, EXTRAS_FEATURES } from "../src/lib/gbp/extras.ts";
 import { buildOtherSites } from "../src/lib/gbp/otherSites.ts";
+import { hasProfileData } from "../src/lib/gbp/tracking.ts";
 import { buildPosts } from "../src/lib/gbp/postsPhotos.ts";
 import { buildRace, thingOf, unansweredOf } from "../src/lib/gbp/reviewRace.ts";
 import { detectSpam, hostOf, needsSiteTitle, positionsText, reportLinks } from "../src/lib/gbp/spam.ts";
@@ -275,7 +276,8 @@ export function createGbpExtras(deps) {
       const sw = normalizeSwitch({ ...xstore.getSwitch(project.id, f) });
       const pl = f === "reviews" ? planReviews(states, t) : planPosts(states, t);
       const runs = xstore.lastRuns(project.id, f);
-      out[f] = { feature: f, label: FEATURE_LABEL[f], ...sw, businesses: people.length, monthlyUsd: pl.monthlyUsd, firstExtraUsd: pl.firstExtraUsd, nextReadUsd: pl.usd, costWords: monthlyWords(pl), lastOkAt: runs.okAt, lastFailAt: runs.failAt, due: monthlyDue({ on: sw.on, lastOkAt: runs.okAt, lastFailAt: runs.failAt }, t) };
+      const pass = xstore.lastPass(project.id, f);
+      out[f] = { feature: f, label: FEATURE_LABEL[f], ...sw, businesses: people.length, monthlyUsd: pl.monthlyUsd, firstExtraUsd: pl.firstExtraUsd, nextReadUsd: pl.usd, costWords: monthlyWords(pl), lastOkAt: runs.okAt, lastFailAt: runs.failAt, due: monthlyDue({ on: sw.on, lastOkAt: pass.okAt, lastFailAt: pass.failAt, failedInARow: pass.failedInARow }, t) };
     }
     return { switches: out, spentThisMonthUsd: xstore.spentIn(project.id, new Date(t).toISOString().slice(0, 7)) };
   }
@@ -427,8 +429,10 @@ export function createGbpExtras(deps) {
       }
       for (const p of picks) {
         const r = results.find((x) => x.cid === p.item.cid);
-        if (!r || !r.ok) {
-          const why = r?.error || "no answer";
+        // An empty profile answer is a failed read, not a profile ({ cid } stored and diffed made false "categories removed" events).
+        const empty = !!r?.ok && kind === "profile" && !hasProfileData(r.data);
+        if (!r || !r.ok || empty) {
+          const why = empty ? "DataForSEO had no profile data for this business" : r?.error || "no answer";
           xstore.addRead({ client: project.id, feature, cid: p.item.cid, kind, depth: p.read.depth ?? null, status: "failed", note: why, trigger, at });
           if (kind !== "other-sites") store.markGbpRun(project.id, p.item.cid, kind === "reviews" ? "reviews" : kind, false, at, why);
           done.push({ cid: p.item.cid, name: p.item.name, kind, ok: false, error: why });
@@ -452,8 +456,15 @@ export function createGbpExtras(deps) {
     } else {
       await batch("other-sites", pick("other-sites"), (req) => provider.extended(req), (item, data) => xstore.addExtReviews(project.id, item.cid, data ?? [], at));
     }
-    // A scheduled pass that found everything fresh still counts as this month's pass (so it isn't tried again every hour).
-    if (trigger === "schedule" && feature !== "other-sites" && !stopped) xstore.addRead({ client: project.id, feature, cid: "*", kind: "pass", usd: 0, status: done.some((d) => !d.ok) && !done.some((d) => d.ok) ? "failed" : "ok", note: done.length ? null : "everything was read lately", trigger, at });
+    // The pass itself is written down once, as the whole pass: ok only when every business of every batch was read, failed when any batch failed or was
+    // stopped at the spend ceiling or only SOME businesses answered. Whether the month's pass is due reads these (xstore.lastPass), not the per-business
+    // rows: the profile batch's ok rows made a pass whose posts batch failed look done, and nothing was tried again for 29 days. A failed pass is tried
+    // again after a day, and only the businesses not read lately are bought. A pass that found everything fresh still counts (not tried every hour).
+    if (feature !== "other-sites") {
+      const bad = done.filter((d) => !d.ok);
+      const why = stopped ? `stopped: ${stopped}` : bad.length ? `${bad.length} of ${done.length} reads failed: ${bad[0].error}` : done.length ? null : "everything was read lately";
+      xstore.addRead({ client: project.id, feature, cid: "*", kind: "pass", usd: 0, status: stopped || bad.length ? "failed" : "ok", note: why, trigger, at: Math.max(at, now()) });
+    }
     const okN = done.filter((d) => d.ok).length;
     return { ok: !stopped || okN > 0, code: stopped ? "spend-ceiling" : undefined, stopped: stopped ?? undefined, message: stopped ? `Stopped: ${stopped}. What was read so far is kept.` : undefined, dryRun: false, wrote: okN > 0, ...pl, reads: done, spentUsd: +spent.toFixed(6) };
   }

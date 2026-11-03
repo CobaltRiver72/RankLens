@@ -193,6 +193,21 @@ export function createGbpExtrasStore(db, { now = Date.now } = {}) {
     const fail = prep("SELECT MAX(at) AS at FROM gbpx_read WHERE client = ? AND feature = ? AND status = 'failed'").get(String(client), feature)?.at ?? null;
     return { okAt: ok, failAt: fail };
   }
+  /**
+   * The newest WHOLE-PASS result of a feature for a client: { okAt, failAt } from the `cid` "*" pass rows only. This is what "is this month's pass due"
+   * reads. lastRuns counts every business's ok row, so a pass whose profile batch worked and whose posts batch failed (or stopped at the ceiling, or in
+   * which only some businesses answered) looked finished and was not tried again for 29 days. A client with no pass row at all (reads made before the
+   * pass was written down) falls back to lastRuns, as before.
+   */
+  function lastPass(client, feature) {
+    const at = (status) => prep("SELECT MAX(at) AS at FROM gbpx_read WHERE client = ? AND feature = ? AND cid = '*' AND kind = 'pass' AND status = ?").get(String(client), feature, status)?.at ?? null;
+    const okAt = at("ok");
+    const failAt = at("failed");
+    if (okAt == null && failAt == null) return lastRuns(client, feature);
+    // How many passes failed since the last good one (a business that never answers must not be bought every day for ever).
+    const failedInARow = Number(prep("SELECT COUNT(*) AS n FROM gbpx_read WHERE client = ? AND feature = ? AND cid = '*' AND kind = 'pass' AND status = 'failed' AND at > ?").get(String(client), feature, okAt ?? 0)?.n ?? 0);
+    return { okAt, failAt, failedInARow };
+  }
   /** Businesses whose 12-month history of this feature was already bought: a Set of cids. */
   const backfilled = (client, feature, kind) => new Set(prep("SELECT DISTINCT cid FROM gbpx_read WHERE client = ? AND feature = ? AND kind = ? AND first = 1 AND status = 'ok'").all(String(client), feature, kind).map((r) => r.cid));
   const readsOf = (client, feature = null, limit = 100) => prep("SELECT * FROM gbpx_read WHERE client = ? AND (? IS NULL OR feature = ?) ORDER BY id DESC LIMIT ?").all(String(client), feature, feature, limit).map(readOut);
@@ -229,5 +244,5 @@ export function createGbpExtrasStore(db, { now = Date.now } = {}) {
     return { marks: c("gbpx_mark"), ticks: c("gbpx_tick"), drafts: c("gbpx_draft"), reads: c("gbpx_read"), otherSiteReviews: c("gbpx_ext_review"), siteTitles: c("gbpx_site") };
   };
 
-  return { setMark, marksOf, markLog, setTick, ticksOf, setDraft, draftsOf, getSwitch, setSwitch, switchesOn, addRead, lastRuns, backfilled, readsOf, spentIn, addExtReviews, extReviewsOf, extReadAt, getSiteTitle, putSiteTitle, stats };
+  return { setMark, marksOf, markLog, setTick, ticksOf, setDraft, draftsOf, getSwitch, setSwitch, switchesOn, addRead, lastRuns, lastPass, backfilled, readsOf, spentIn, addExtReviews, extReviewsOf, extReadAt, getSiteTitle, putSiteTitle, stats };
 }

@@ -100,19 +100,22 @@ export function toParsedRow(r: ApiRow, granularity: "link" | "domain"): ParsedBa
   return out;
 }
 
-/**
- * Fetch the client's own links from an API (SPENDS, inside the server's ceiling) and import them like an export.
- * @returns what was fetched and the import summary, or `stopped` when nothing could be fetched.
- */
-export async function importOwnFromApi(
-  projectId: string,
-  target: string,
-  source: ApiSource,
-  perDomain: boolean,
-  limit: number,
-): Promise<{ fetched: ApiFetchResult; summary: BacklinkImportSummary | null }> {
-  const fetched = await call(target, source, perDomain, limit, true, projectId);
-  if (!fetched.rows.length) return { fetched, summary: null };
+/** The links were fetched and PAID FOR, but saving them in this browser failed: `fetched` still holds them so saving can be tried again at no cost. */
+export class BoughtNotSavedError extends Error {
+  constructor(
+    readonly fetched: ApiFetchResult,
+    readonly target: string,
+    readonly source: ApiSource,
+    cause: unknown,
+  ) {
+    super(`${fetched.rows.length.toLocaleString("en-US")} links were bought but not saved (${cause instanceof Error ? cause.message : String(cause)}).`);
+    this.name = "BoughtNotSavedError";
+  }
+}
+
+/** Turn what the server fetched into an import file and commit it (no network, no cost): the second half of importOwnFromApi, also the retry of a save that failed. */
+export async function saveFetchedOwn(projectId: string, target: string, source: ApiSource, fetched: ApiFetchResult): Promise<BacklinkImportSummary | null> {
+  if (!fetched.rows.length) return null;
   const map = TOOL_REPORT[source];
   const granularity = fetched.report === "refdomains" ? "domain" : "link";
   const rows = fetched.rows.map((r) => toParsedRow(r, granularity)).filter((r): r is ParsedBacklinkRow => !!r);
@@ -133,6 +136,27 @@ export async function importOwnFromApi(
     encoding: "api",
     rows,
   };
-  const summary = await commitParsedBacklinks(projectId, { files: [file] });
-  return { fetched, summary };
+  return commitParsedBacklinks(projectId, { files: [file] });
+}
+
+/**
+ * Fetch the client's own links from an API (SPENDS, inside the server's ceiling) and import them like an export.
+ * When the fetch succeeds and the save in this browser then throws, the error is a BoughtNotSavedError that carries the rows: the
+ * money is spent, so the caller keeps them and retries saveFetchedOwn instead of fetching (and paying) again.
+ * @returns what was fetched and the import summary, or `stopped` when nothing could be fetched.
+ */
+export async function importOwnFromApi(
+  projectId: string,
+  target: string,
+  source: ApiSource,
+  perDomain: boolean,
+  limit: number,
+): Promise<{ fetched: ApiFetchResult; summary: BacklinkImportSummary | null }> {
+  const fetched = await call(target, source, perDomain, limit, true, projectId);
+  if (!fetched.rows.length) return { fetched, summary: null };
+  try {
+    return { fetched, summary: await saveFetchedOwn(projectId, target, source, fetched) };
+  } catch (e) {
+    throw new BoughtNotSavedError(fetched, target, source, e);
+  }
 }

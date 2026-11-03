@@ -106,6 +106,16 @@ export interface AreaRow extends AreaShop {
   watched: boolean;
 }
 
+/**
+ * The pull every later shop is measured against: the FIRST ONE THAT FOUND SHOPS. A first pull that returned nothing (the categories were wrong, a
+ * bad day at DataForSEO) used to be the baseline, so every shop in the next pull counted as new: dozens of "new shop" events for shops that had
+ * been there for years. Null when no pull has found a shop yet.
+ */
+export function baselinePullAt(pulls: readonly { at: number; found?: number | null }[]): number | null {
+  const withShops = pulls.filter((p) => (p.found ?? 0) > 0).map((p) => p.at);
+  return withShops.length ? Math.min(...withShops) : null;
+}
+
 /** A shop is new when the first pull did not have it and it appeared within the last NEW_FOR_DAYS. */
 export function isNewShop(s: Pick<AreaShop, "firstSeen">, firstPullAt: number | null | undefined, now: number): boolean {
   if (firstPullAt == null) return false;
