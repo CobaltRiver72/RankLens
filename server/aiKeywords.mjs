@@ -45,7 +45,14 @@ export function collectKeywordAi({ project, tracked, aiStore, marketStore = null
   let checks = organic;
   if (!checks) {
     try {
-      checks = marketStore ? marketStore.latest(project.id, { items: 100, kind: "organic" }) : [];
+      if (!marketStore) checks = [];
+      else if (at != null && marketStore.checksBetween) {
+        // As of a past day (a closed month's report): the newest good check per search up to THEN. `latest` is the newest of all, which on the
+        // first days of the next month is a check made after `at`, dropped below, so every keyword lost its Google AI box.
+        const newest = new Map();
+        for (const c of marketStore.checksBetween(project.id, { from: OVERVIEW_KEPT_FROM, to, kind: "organic", items: 100 })) newest.set(`${c.keyword}|${c.location}|${c.device}`, c);
+        checks = [...newest.values()];
+      } else checks = marketStore.latest(project.id, { items: 100, kind: "organic" });
     } catch {
       checks = [];
     }
