@@ -10,6 +10,7 @@
 
 import { dfsFetch, runScope } from "./dfsClient.mjs";
 import { logApiUse } from "./apiUseSink.mjs";
+import { dataforseoBase } from "../companion/providers/dataforseo.mjs";
 import {
   AHREFS_PER_REQUEST,
   DEFAULT_SOURCE,
@@ -96,7 +97,8 @@ export function planDifficulty({ difficulty, env = process.env, now = Date.now }
 
 async function viaDataforseo({ keywords, fetchImpl, env, reserve, location }) {
   const auth = "Basic " + Buffer.from(`${env.DATAFORSEO_LOGIN}:${env.DATAFORSEO_PASSWORD}`).toString("base64");
-  const url = "https://api.dataforseo.com/v3/dataforseo_labs/google/bulk_keyword_difficulty/live";
+  // The base the rest of DataForSEO uses: DATAFORSEO_SANDBOX (free dummy data) and a local DATAFORSEO_BASE_URL (tests) are honoured here too.
+  const url = `${dataforseoBase(env)}/v3/dataforseo_labs/google/bulk_keyword_difficulty/live`;
   const out = [];
   let spentUsd = 0;
   let requests = 0;
@@ -109,9 +111,20 @@ async function viaDataforseo({ keywords, fetchImpl, env, reserve, location }) {
       break;
     }
     const task = { keywords: part, location_code: location.code, language_code: location.language };
-    const res = await dfsFetch(url, { method: "POST", headers: { authorization: auth, "content-type": "application/json" }, body: JSON.stringify([task]) }, { fetchImpl, expected });
-    const json = await res.json().catch(() => null);
-    const t = json?.tasks?.[0];
+    // A network error on a later chunk keeps the numbers of the chunks already paid for (it used to throw them all away).
+    let res;
+    let json;
+    let t;
+    try {
+      res = await dfsFetch(url, { method: "POST", headers: { authorization: auth, "content-type": "application/json" }, body: JSON.stringify([task]) }, { fetchImpl, expected });
+      json = await res.json().catch(() => null);
+      t = json?.tasks?.[0];
+    } catch (e) {
+      const why = `DataForSEO: ${String(e?.message || e)}`;
+      if (!out.length) throw new Error(why);
+      stopped = why;
+      break;
+    }
     if (!res.ok || !t || t.status_code !== 20000) {
       const why = `DataForSEO: ${t?.status_message || json?.status_message || `HTTP ${res.status}`}${t?.status_code ? ` (${t.status_code})` : ""}`;
       if (!out.length) throw new Error(why);
@@ -155,8 +168,17 @@ async function viaAhrefs({ keywords, fetchImpl, env, reserve, spend, location })
     }
     reserved += est;
     const qs = new URLSearchParams({ select: "keyword,difficulty", country: location.country, keywords: part.map((k) => k.replace(/,/g, " ")).join(","), limit: String(part.length) });
-    const res = await fetchImpl(`https://api.ahrefs.com/v3/keywords-explorer/overview?${qs}`, { headers: { authorization: `Bearer ${env.AHREFS_API_KEY}` } });
-    const json = await res.json().catch(() => null);
+    let res;
+    let json;
+    try {
+      res = await fetchImpl(`https://api.ahrefs.com/v3/keywords-explorer/overview?${qs}`, { headers: { authorization: `Bearer ${env.AHREFS_API_KEY}` } });
+      json = await res.json().catch(() => null);
+    } catch (e) {
+      const why = `Ahrefs: ${String(e?.message || e)}`;
+      if (!out.length) throw new Error(why);
+      stopped = why;
+      break;
+    }
     if (!res.ok) {
       const why = `Ahrefs: ${json?.error?.message || json?.error || json?.message || `HTTP ${res.status}`}`;
       if (!out.length) throw new Error(why);

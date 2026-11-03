@@ -201,7 +201,15 @@ export function createVolumeTracker({ store, spend, provider, now = Date.now }) 
         out.fallbacks += sub.posted;
         out.costUsd = +(out.costUsd + sub.costUsd).toFixed(6);
         if (sub.posted) continue;
+        // The ask for the county or state did not happen (the spend ceiling stopped it, or the post failed): "no data" is NOT what was found, so
+        // nothing is stored. It used to write "no data" at the city level, which replaced last month's number and, for a switch that reads once,
+        // counted the keyword as read for good.
+        out.fallbackMissed = (out.fallbackMissed ?? 0) + missing.length;
+        continue;
       }
+      // A fall-back is wanted but the client's switch is off (or the client is gone): not asked, so nothing is stored either. Only when there is no
+      // wider area left to ask is "no data" what Google said.
+      if (next) continue;
       store.putVolumes(t.client, missing.map((k) => ({ keyword: k, volume: null, cpc: null })), { locationName: t.locationName, level: t.level, at, place: t.place });
     }
     return out;

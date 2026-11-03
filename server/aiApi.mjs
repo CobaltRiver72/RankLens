@@ -172,6 +172,11 @@ export function createAiApi({ store, scheduler, vault, sendJson, marketStore = n
     return { ...guardPayload({ answersCycleAt: cyc.cycleAt ? new Date(cyc.cycleAt).toISOString() : null, answersTotal: pg.total, answers: out }).payload, nextCursor: pg.nextCursor };
   }
   const enabled = (p) => trackingOf(p).platforms.map(platformOf).filter(Boolean);
+  /**
+   * The run state with what is stuck: `failing` lists the platforms whose posting failed as a whole (a network error, no funds), how many of
+   * this client's runs wait on each, the error and when it is tried again. They stay queued; the screens and the MCP read this one object.
+   */
+  const statusOf = (p, base = store.status(p.id)) => ({ ...base, failing: scheduler.failing?.(p.id) ?? [] });
 
   async function handle(req, res, url) {
     const path = url.pathname;
@@ -187,7 +192,7 @@ export function createAiApi({ store, scheduler, vault, sendJson, marketStore = n
           tracking: t,
           cost: aiCost(t, prompts, measured()),
           measured: store.measuredPrices(),
-          status: store.status(p.id),
+          status: statusOf(p),
           scheduler: scheduler.status(),
           dataforseoKey: !!(env.DATAFORSEO_LOGIN && env.DATAFORSEO_PASSWORD),
           sandbox: isSandbox(env),
@@ -204,7 +209,7 @@ export function createAiApi({ store, scheduler, vault, sendJson, marketStore = n
           board: d.board,
           columns: KEYWORD_COLUMNS,
           preview: await scheduler.keywordsPreview(p.id),
-          status: store.keywordStatus(p.id),
+          status: statusOf(p, store.keywordStatus(p.id)),
           clientDomain: projectDomain(p) ?? null,
           // A Google check made before this day kept no AI Overview, so it says nothing about whether one was shown.
           overviewKeptFrom: new Date(OVERVIEW_KEPT_FROM).toISOString().slice(0, 10),
@@ -240,7 +245,7 @@ export function createAiApi({ store, scheduler, vault, sendJson, marketStore = n
           counted: rows.length,
           // The brand checks, shown on their own: never in the numbers above.
           brand: { prompts: (p.aiPrompts ?? []).filter((x) => b.has(x.id)).map((x) => ({ id: x.id, text: x.text })), platforms: brandRows.length ? platformScores(brandRows, plats) : [] },
-          status: store.status(p.id),
+          status: statusOf(p),
         }), true;
       }
       if (req.method === "GET" && path === "/api/ai/matrix") {
@@ -291,7 +296,10 @@ export function createAiApi({ store, scheduler, vault, sendJson, marketStore = n
       if (req.method === "GET" && path === "/api/ai/mentions") {
         const { p } = await load(client);
         const d = store.mentions(p.id);
-        return sendJson(res, 200, { ok: true, on: !!p.aiTracking?.mentions, ...(d.pulledAt ? discoveryOut(d) : { pulledAt: null }), cost: aiCost({ ...DEFAULT_TRACKING, mentions: true }, [], {}).mentionsUsd }), true;
+        // `partial`: the pull stopped part way (some requests worked, one failed): what it got is shown, and `lastFailure` says why and that it is tried again.
+        const att = store.attemptState(p.id, "mentions");
+        const lastFailure = att.failsInRow > 0 ? { at: att.lastAt, error: att.lastError, failsInRow: att.failsInRow } : null;
+        return sendJson(res, 200, { ok: true, on: !!p.aiTracking?.mentions, ...(d.pulledAt ? discoveryOut(d) : { pulledAt: null }), partial: !!d.partial, lastFailure, cost: aiCost({ ...DEFAULT_TRACKING, mentions: true }, [], {}).mentionsUsd }), true;
       }
       if (req.method === "POST" && path === "/api/ai/mentions") {
         const { p } = await load(client);
@@ -358,7 +366,9 @@ export function createAiApi({ store, scheduler, vault, sendJson, marketStore = n
         // From Claude's MCP: a quote first, then the pass with the token the quote gave (server/paidConfirm.mjs). A person in the app is not gated.
         if (paid) {
           const pv = await scheduler.preview(p.id);
-          const held = paid.gate(req, { route: "POST /api/ai/tick", params: { client: p.id }, priceUsd: pv?.cost?.cycleUsd ?? 0, summary: `${pv?.due ?? 0} AI run(s) due` });
+          // The pass buys the prompts' cycle, the keyword runs that are due AND every run already queued (it posts every client's queue): all of it is the price.
+          const priceUsd = +((pv?.cost?.cycleUsd ?? 0) + (pv?.keywordDueUsd ?? 0) + (pv?.queuedUsd ?? 0)).toFixed(6);
+          const held = paid.gate(req, { route: "POST /api/ai/tick", params: { client: p.id }, priceUsd, summary: `${pv?.due ?? 0} AI run(s) due${pv?.keywordDue ? `, ${pv.keywordDue} keyword run(s) due` : ""}${pv?.queuedRuns ? `, ${pv.queuedRuns} already queued` : ""}` });
           if (held) return sendJson(res, held.status, held.body), true;
         }
         return sendJson(res, 200, { ok: true, run: await scheduler.tick({ clientId: p.id }) }), true;

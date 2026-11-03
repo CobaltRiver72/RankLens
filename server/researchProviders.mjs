@@ -17,6 +17,7 @@
 // ---------------------------------------------------------------------------
 
 import { dfsFetch } from "./dfsClient.mjs";
+import { dataforseoBase } from "../companion/providers/dataforseo.mjs";
 import { AHREFS_MIN_UNITS, DFS, LABS_MAX_ROWS, ahrefsRowUnits } from "../src/lib/research/prices.ts";
 
 const US = 2840;
@@ -45,13 +46,26 @@ const dfsAuth = (env) => "Basic " + Buffer.from(`${env.DATAFORSEO_LOGIN}:${env.D
 async function dfsPost(ctx, path, task, expected) {
   const verdict = await ctx.reserve({ dataforseoUsd: expected });
   if (!verdict.ok) return { stopped: verdict.reason, cost: 0, result: null };
-  const res = await dfsFetch(`https://api.dataforseo.com${path}`, { method: "POST", headers: { authorization: dfsAuth(ctx.env), "content-type": "application/json" }, body: JSON.stringify([task]) }, { fetchImpl: ctx.fetchImpl, expected });
+  // The base the rest of DataForSEO uses (DATAFORSEO_SANDBOX, a local DATAFORSEO_BASE_URL), not a hard-coded host.
+  const res = await dfsFetch(`${dataforseoBase(ctx.env)}${path}`, { method: "POST", headers: { authorization: dfsAuth(ctx.env), "content-type": "application/json" }, body: JSON.stringify([task]) }, { fetchImpl: ctx.fetchImpl, expected });
   const json = await res.json().catch(() => null);
   const t = json?.tasks?.[0];
   if (!res.ok || !t || t.status_code !== 20000) {
     throw new Error(`DataForSEO: ${t?.status_message || json?.status_message || `HTTP ${res.status}`}${t?.status_code ? ` (${t.status_code})` : ""}`);
   }
   return { cost: usdCost(t.cost), result: t.result?.[0] ?? {}, stopped: null };
+}
+
+/**
+ * `dfsPost` for a read that makes several requests: a failure comes back as { error } instead of throwing, so the caller keeps what the
+ * earlier requests already fetched (and paid for). Only a failure of the FIRST request, when nothing was fetched yet, is thrown by the caller.
+ */
+async function dfsTry(ctx, path, task, expected) {
+  try {
+    return await dfsPost(ctx, path, task, expected);
+  } catch (e) {
+    return { error: String(e?.message || e), cost: 0, result: null, stopped: null };
+  }
 }
 
 const serpEl = (el) => (el && typeof el === "object" ? (el.organic && typeof el.organic === "object" ? el.organic : el) : null);
@@ -63,6 +77,7 @@ export async function gapDataforseo(ctx, { domain, clientDomain, rows, method = 
   let spent = 0;
   let requests = 0;
   let stopped = null;
+  let error = null;
   let total = null;
   const want = Math.max(1, Math.min(rows, LABS_MAX_ROWS));
   const cost = (n) => +(DFS.labsRequest + n * DFS.labsRow).toFixed(4);
@@ -74,7 +89,14 @@ export async function gapDataforseo(ctx, { domain, clientDomain, rows, method = 
       { ...base, intersections: true, filters: [["first_domain_serp_element.rank_group", "<=", 20], "and", ["second_domain_serp_element.rank_group", ">", 10]] },
     ];
     for (const task of calls) {
-      const got = await dfsPost(ctx, "/v3/dataforseo_labs/google/domain_intersection/live", task, cost(want));
+      const got = await dfsTry(ctx, "/v3/dataforseo_labs/google/domain_intersection/live", task, cost(want));
+      if (got.error) {
+        // The second call failed after the first was paid for: its rows are kept and the read says it stopped short.
+        if (!requests) throw new Error(got.error);
+        stopped = got.error;
+        error = got.error;
+        break;
+      }
       if (got.stopped) {
         stopped = got.stopped;
         break;
@@ -88,12 +110,19 @@ export async function gapDataforseo(ctx, { domain, clientDomain, rows, method = 
         out.push({ keyword: i.keyword_data?.keyword, position: num(first?.rank_group), url: absUrl(domain, first?.url), volume: num(i.keyword_data?.keyword_info?.search_volume), traffic: num(first?.etv), cpc: num(i.keyword_data?.keyword_info?.cpc), clientPosition: num(second?.rank_group) });
       }
     }
-    return { rows: out, total, requests, stopped, spent: { dataforseoUsd: +spent.toFixed(4) } };
+    return { rows: out, total, requests, stopped, ...(error ? { error } : {}), spent: { dataforseoUsd: +spent.toFixed(4) } };
   }
   for (let offset = 0; offset < want; offset += LABS_MAX_ROWS) {
     const n = Math.min(LABS_MAX_ROWS, want - offset);
     const task = { target: domain, location_code: US, language_code: LANG, item_types: ["organic"], ignore_synonyms: true, limit: n, offset, filters: ["ranked_serp_element.serp_item.rank_group", "<=", 20], order_by: ["keyword_data.keyword_info.search_volume,desc"] };
-    const got = await dfsPost(ctx, "/v3/dataforseo_labs/google/ranked_keywords/live", task, cost(n));
+    const got = await dfsTry(ctx, "/v3/dataforseo_labs/google/ranked_keywords/live", task, cost(n));
+    if (got.error) {
+      // A later page failed: the pages already paid for are kept.
+      if (!requests) throw new Error(got.error);
+      stopped = got.error;
+      error = got.error;
+      break;
+    }
     if (got.stopped) {
       stopped = got.stopped;
       break;
@@ -108,7 +137,7 @@ export async function gapDataforseo(ctx, { domain, clientDomain, rows, method = 
     }
     if (items.length < n) break;
   }
-  return { rows: out, total, requests, stopped, spent: { dataforseoUsd: +spent.toFixed(4) } };
+  return { rows: out, total, requests, stopped, ...(error ? { error } : {}), spent: { dataforseoUsd: +spent.toFixed(4) } };
 }
 
 /** Top pages, DataForSEO: relevant_pages (traffic and keyword count; it names no top keyword: the caller fills it from stored keywords). */
@@ -140,9 +169,12 @@ export async function authorityDataforseo(ctx, { domain, from }) {
     p.orgKeywords = num(i.metrics?.organic?.count);
   }
   let stopped = null;
+  let error = null;
   const back = await dfsPost(ctx, "/v3/backlinks/history/live", { target: domain, date_from: from, date_to: dayOf(ctx), rank_scale: "one_hundred" }, +(DFS.backlinksRequest + nMonths * DFS.backlinksRow).toFixed(4)).catch((e) => ({ error: e }));
-  if (back.error) stopped = String(back.error?.message || back.error);
-  else if (back.stopped) stopped = back.stopped;
+  if (back.error) {
+    stopped = String(back.error?.message || back.error);
+    error = stopped;
+  } else if (back.stopped) stopped = back.stopped;
   else {
     requests++;
     spent += back.cost;
@@ -156,7 +188,7 @@ export async function authorityDataforseo(ctx, { domain, from }) {
     }
   }
   const points = [...months.values()].filter((p) => p.month >= from.slice(0, 7)).sort((a, b) => a.month.localeCompare(b.month));
-  return { points, requests, stopped, spent: { dataforseoUsd: +spent.toFixed(4) } };
+  return { points, requests, stopped, ...(error ? { error } : {}), spent: { dataforseoUsd: +spent.toFixed(4) } };
 }
 
 /** Broken backlinks, DataForSEO: the backlinks endpoint filtered to broken targets; kept when the page answers 404 or 410. */
@@ -165,10 +197,18 @@ export async function brokenDataforseo(ctx, { domain, rows }) {
   let spent = 0;
   let requests = 0;
   let stopped = null;
+  let error = null;
   for (let offset = 0; offset < rows; offset += 1000) {
     const n = Math.min(1000, rows - offset);
     const task = { target: domain, mode: "as_is", filters: ["is_broken", "=", true], order_by: ["rank,desc"], limit: n, offset, include_subdomains: true, backlinks_status_type: "live" };
-    const got = await dfsPost(ctx, "/v3/backlinks/backlinks/live", task, +(DFS.backlinksRequest + n * DFS.backlinksRow).toFixed(4));
+    const got = await dfsTry(ctx, "/v3/backlinks/backlinks/live", task, +(DFS.backlinksRequest + n * DFS.backlinksRow).toFixed(4));
+    if (got.error) {
+      // A later page failed: the pages already paid for are kept.
+      if (!requests) throw new Error(got.error);
+      stopped = got.error;
+      error = got.error;
+      break;
+    }
     if (got.stopped) {
       stopped = got.stopped;
       break;
@@ -183,7 +223,7 @@ export async function brokenDataforseo(ctx, { domain, rows }) {
     }
     if (items.length < n) break;
   }
-  return { rows: out, requests, stopped, spent: { dataforseoUsd: +spent.toFixed(4) } };
+  return { rows: out, requests, stopped, ...(error ? { error } : {}), spent: { dataforseoUsd: +spent.toFixed(4) } };
 }
 
 // --- Ahrefs -------------------------------------------------------------------------------------------------------------------------
@@ -241,9 +281,12 @@ export async function authorityAhrefs(ctx, { domain, from }) {
     if (m) at(m).dr = num(r.domain_rating);
   }
   let stopped = null;
+  let error = null;
   const met = await ahrefsGet(ctx, "metrics-history", { ...base, mode: "subdomains", protocol: "both" }, minimum).catch((e) => ({ error: e }));
-  if (met.error) stopped = String(met.error?.message || met.error);
-  else if (met.stopped) stopped = met.stopped;
+  if (met.error) {
+    stopped = String(met.error?.message || met.error);
+    error = stopped;
+  } else if (met.stopped) stopped = met.stopped;
   else {
     requests++;
     for (const r of met.json?.metrics ?? []) {
@@ -254,8 +297,10 @@ export async function authorityAhrefs(ctx, { domain, from }) {
       p.paidTraffic = num(r.paid_traffic);
     }
     const ref = await ahrefsGet(ctx, "refdomains-history", { ...base, mode: "subdomains", protocol: "both" }, minimum).catch((e) => ({ error: e }));
-    if (ref.error) stopped = String(ref.error?.message || ref.error);
-    else if (ref.stopped) stopped = ref.stopped;
+    if (ref.error) {
+      stopped = String(ref.error?.message || ref.error);
+      error = stopped;
+    } else if (ref.stopped) stopped = ref.stopped;
     else {
       requests++;
       for (const r of ref.json?.refdomains ?? []) {
@@ -265,7 +310,7 @@ export async function authorityAhrefs(ctx, { domain, from }) {
     }
   }
   const points = [...months.values()].filter((p) => p.month >= from.slice(0, 7)).sort((a, b) => a.month.localeCompare(b.month));
-  return { points, requests, stopped, spent: {} };
+  return { points, requests, stopped, ...(error ? { error } : {}), spent: {} };
 }
 
 /** Broken backlinks, Ahrefs: links whose target page answers 404 or 410. */

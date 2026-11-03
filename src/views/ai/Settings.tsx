@@ -10,7 +10,7 @@ import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { Loader2, Plus, Star, Trash2, Wand2 } from "lucide-react";
 import { db, type Project } from "@/lib/db";
-import { aiPilotPreview, aiPilotRun, aiRunNow, aiRunPreview, aiSettings, aiSuggest, aiTick, type AiPilot, type AiSettings } from "@/lib/ai/client";
+import { aiPilotPreview, aiPilotRun, aiRunNow, aiRunPreview, aiSettings, aiSuggest, aiTick, runTrouble, type AiPilot, type AiSettings } from "@/lib/ai/client";
 import { aiCost, monthlySpend, samplesOf, spendsMoreThanSaved, trackingForTier } from "@/lib/ai/cost";
 import { buildAiPrompts, draftAsPrompts, promptInputsOf, type PromptDraft } from "@/lib/ai/builder";
 import { promptId, promptProblem, withPromptIds } from "@/lib/ai/prompts";
@@ -24,7 +24,7 @@ import { CheckRow, Field, Select } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Note } from "@/components/ui/note";
 import { Segmented } from "@/components/ui/segmented";
-import { fmtMoney } from "@/lib/ui/format";
+import { fmtDateTime, fmtMoney } from "@/lib/ui/format";
 import { useAppState } from "@/store/appState";
 import { cn } from "@/lib/utils";
 
@@ -206,11 +206,8 @@ export function AiSettingsTab({ project, onDirty }: { project: Project; onDirty?
     setActionNote(null);
     try {
       const r = await aiRunNow(project.id);
-      setActionNote(
-        r.run.stopped
-          ? { where: "run", tone: "warning", text: `Stopped: ${r.run.stopped}` }
-          : { where: "run", tone: "good", text: `Queued and sent ${r.run.posted} answers (${fmtMoney(r.run.costUsd)}). They arrive within minutes to an hour.` },
-      );
+      const trouble = runTrouble(r.run);
+      setActionNote(trouble ? { where: "run", ...trouble } : { where: "run", tone: "good", text: `Queued and sent ${r.run.posted} answers (${fmtMoney(r.run.costUsd)}). They arrive within minutes to an hour.` });
       setPriceTick((n) => n + 1);
       void refresh();
     } catch {
@@ -224,9 +221,10 @@ export function AiSettingsTab({ project, onDirty }: { project: Project; onDirty?
     setActionNote(null);
     try {
       const r = await aiPilotRun(project.id);
+      const trouble = runTrouble(r.run);
       setActionNote(
-        r.run?.stopped
-          ? { where: "pilot", tone: "warning", text: `Stopped: ${r.run.stopped}` }
+        trouble
+          ? { where: "pilot", ...trouble }
           : { where: "pilot", tone: "good", text: `Sent ${r.run?.posted ?? 0} of ${r.calls} price-check calls. The answers arrive within minutes to a few hours; once they are in, Claude and Perplexity show their real price here and can be ticked.` },
       );
       setPriceTick((n) => n + 1);
@@ -242,7 +240,8 @@ export function AiSettingsTab({ project, onDirty }: { project: Project; onDirty?
     setActionNote(null);
     try {
       const r = await aiTick(project.id);
-      setActionNote({ where: "run", tone: "good", text: `Read ${r.run.ingested} finished answers; sent ${r.run.posted}${r.run.stopped ? `; stopped: ${r.run.stopped}` : ""}.` });
+      const trouble = runTrouble(r.run);
+      setActionNote({ where: "run", tone: trouble?.tone ?? "good", text: `Read ${r.run.ingested ?? 0} finished answers; sent ${r.run.posted}${trouble ? `. ${trouble.text}` : ""}.` });
       void refresh();
     } catch {
       setActionNote({ where: "run", tone: "bad", text: "Couldn't check for answers. Try again in a minute." });
@@ -634,10 +633,16 @@ export function AiSettingsTab({ project, onDirty }: { project: Project; onDirty?
         <Card className="space-y-3 p-4">
           <h3 className="text-sm font-semibold">Answers</h3>
           <p className="text-xs text-muted-foreground">
-            {info.status.counts.done} answers stored, {waiting} waiting, {info.status.counts.error} failed. Spent in the last 30 days: {fmtMoney(info.spentThisMonth.usd)} on {info.spentThisMonth.n} answers.
+            {info.status.counts.done} answers stored, {waiting} waiting, {info.status.counts.error} failed.
+            {info.status.counts.noAnswer ? ` ${info.status.counts.noAnswer} answer${info.status.counts.noAnswer === 1 ? "" : "s"} came back unreadable (paid, but nothing could be read from them).` : ""} Spent in the last 30 days: {fmtMoney(info.spentThisMonth.usd)} on {info.spentThisMonth.n} answers.
             {info.status.lastError ? ` Last problem: ${info.status.lastError.error}` : ""}
             {info.scheduler.lastError ? ` The scheduler: ${info.scheduler.lastError.message}` : ""}
           </p>
+          {(info.status.failing ?? []).map((f) => (
+            <Note key={f.platform} tone="warning">
+              {f.runs} {f.label} answer{f.runs === 1 ? "" : "s"} could not be sent ({f.error ?? "the request failed"}). They stay queued{f.retryAt ? `; tried again ${fmtDateTime(f.retryAt)}` : ""} (tried {f.tries} time{f.tries === 1 ? "" : "s"} so far).
+            </Note>
+          ))}
           <div className="flex flex-wrap items-center gap-2">
             {saved.tracking.on ? (
               <ConfirmCost

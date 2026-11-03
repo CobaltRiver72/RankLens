@@ -339,8 +339,9 @@ const kw = (query, location = "Naples, FL") => ({ id: `p|${query}`, projectId: "
     assert.equal(posts.length, expectFallback ? 2 : 1, label);
     assert.equal(reserved.length - before, expectFallback ? 1 : 0, `${label}: nothing reserved for a fall-back that isn't wanted`);
     if (!expectFallback) {
-      const v = store.volumesOf("p").find((x) => x.keyword === "tint estero");
-      assert.deepEqual([v?.volume, v?.level], [null, "city"], `${label}: stored as no data, at the level it was asked`);
+      // Not asked for the county or state, so "no data" is not what was found: nothing is stored (it used to store a city-level "no data", which
+      // replaced last month's number and made a read-once keyword count as read for good; test/bughunt_vol_check.mjs).
+      assert.equal(store.volumesOf("p").find((x) => x.keyword === "tint estero"), undefined, `${label}: nothing stored: the wider area was never asked`);
     }
     clock += 40 * DAY;
   }

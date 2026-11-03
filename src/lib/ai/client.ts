@@ -7,10 +7,53 @@ import type { PlatformId } from "./platforms";
 import type { KeywordBoard } from "./keywords";
 import type { AiPrompt, AiTracking } from "./types";
 
+/** Posting that failed as a whole (a network error, no funds): the runs stay queued and are tried again, with the error and when. */
+export interface AiFailing {
+  platform: PlatformId;
+  label: string;
+  /** How many runs (of this client; of every client when read for the scheduler) wait on it. */
+  runs: number;
+  error: string | null;
+  tries: number;
+  since: number | null;
+  at: number | null;
+  retryAt: number | null;
+}
+
 export interface AiStatus {
-  counts: { queued: number; posted: number; done: number; error: number };
+  counts: { queued: number; posted: number; done: number; error: number; /** Paid runs whose reply could not be read ("no answer"). */ noAnswer?: number };
   lastError: { error: string; at: number } | null;
   lastDoneAt: number | null;
+  /** What is held back because posting failed as a whole (see AiFailing). */
+  failing?: AiFailing[];
+}
+
+/** What a pass reports (POST /api/ai/run, /tick, /keywords/run, /pilot). */
+export interface AiRunResult {
+  posted: number;
+  queued: number;
+  costUsd: number;
+  ingested?: number;
+  stopped?: string;
+  /** The request itself failed: the runs stay queued and are tried again by themselves. */
+  error?: string;
+  /** Runs the provider refused one by one. */
+  errors?: number;
+  /** Runs left queued because posting failed as a whole. */
+  postFailed?: number;
+}
+
+/**
+ * The note for a pass that went wrong, or null when it went fine: a stop at the ceiling is a warning; an error is bad when nothing was sent
+ * ("0 sent: <error>") and a warning when only part of it went. The old notes said "Queued and sent 0 answers ($0.12)" over a failure.
+ */
+export function runTrouble(run: AiRunResult | undefined | null): { tone: "warning" | "bad"; text: string } | null {
+  if (!run) return null;
+  if (run.stopped) return { tone: "warning", text: `Stopped: ${run.stopped}` };
+  if (!run.error && !run.errors) return null;
+  const sent = run.posted ?? 0;
+  const text = `${sent} sent${run.errors ? `, ${run.errors} refused` : ""}${run.error ? `: ${run.error}` : ""}${run.postFailed ? `. ${run.postFailed} stay queued and are tried again by themselves.` : ""}`;
+  return { tone: sent === 0 ? "bad" : "warning", text };
 }
 
 /** What the keyword switch would do as set (GET /api/ai/settings → `keywords`, and the Keywords tab). */
@@ -123,11 +166,11 @@ export const aiMatrix = (c: string) => call<AiMatrix>("GET", `matrix?client=${q(
 export const aiCell = (c: string, prompt: string, platform: string) => call<AiCell>("GET", `cell?client=${q(c)}&prompt=${q(prompt)}&platform=${q(platform)}`);
 export const aiSuggest = (c: string) => call<{ prompts: AiPrompt[]; notes: string[] }>("POST", `suggest?client=${q(c)}`);
 export const aiRunPreview = (c: string, o: { promptIds?: string[]; platforms?: string[] } = {}) => call<{ dryRun: true; runs: number; costUsd: number; estimate: boolean; needsPilot: string[] }>("POST", `run?client=${q(c)}`, o);
-export const aiRunNow = (c: string, o: { promptIds?: string[]; platforms?: string[] } = {}) => call<{ run: { posted: number; queued: number; costUsd: number; stopped?: string; error?: string } }>("POST", `run?client=${q(c)}`, { ...o, confirm: true });
+export const aiRunNow = (c: string, o: { promptIds?: string[]; platforms?: string[] } = {}) => call<{ run: AiRunResult }>("POST", `run?client=${q(c)}`, { ...o, confirm: true });
 export const aiKeywords = (c: string) => call<AiKeywords>("GET", `keywords?client=${q(c)}`);
 export const aiKeywordsRunPreview = (c: string) => call<{ dryRun: true; runs: number; costUsd: number; estimate: boolean; needsPilot: string[]; platforms: PlatformId[]; keywords: number }>("POST", `keywords/run?client=${q(c)}`, {});
-export const aiKeywordsRunNow = (c: string) => call<{ run: { posted: number; queued: number; costUsd: number; stopped?: string; error?: string } }>("POST", `keywords/run?client=${q(c)}`, { confirm: true });
-export const aiTick = (c: string) => call<{ run: { posted: number; ingested: number; queued: number; stopped?: string } }>("POST", `tick?client=${q(c)}`);
+export const aiKeywordsRunNow = (c: string) => call<{ run: AiRunResult }>("POST", `keywords/run?client=${q(c)}`, { confirm: true });
+export const aiTick = (c: string) => call<{ run: AiRunResult }>("POST", `tick?client=${q(c)}`);
 
 export interface AiCompetitors {
   competitors: CompetitorRow[];
@@ -158,7 +201,7 @@ export interface AiPilot {
   prompts: number;
   done?: boolean;
   blocked?: string;
-  run?: { posted: number; queued: number; costUsd: number; stopped?: string; error?: string };
+  run?: AiRunResult;
 }
 export const aiCompetitors = (c: string) => call<AiCompetitors>("GET", `competitors?client=${q(c)}`);
 export const aiSources = (c: string) => call<AiSources>("GET", `sources?client=${q(c)}`);
@@ -169,6 +212,10 @@ export const aiPilotRun = (c: string) => call<AiPilot>("POST", `pilot?client=${q
 export interface AiMentions {
   on: boolean;
   pulledAt: string | null;
+  /** The newest pull stopped part way (some requests worked, one failed): what is shown is what it got. */
+  partial?: boolean;
+  /** The last automatic or manual pull failed: why, when, and how many in a row (a failure is tried again a day later, twice at most). */
+  lastFailure?: { at: number | null; error: string | null; failsInRow: number } | null;
   domain?: Record<string, { total: number }>;
   questions?: { platform: string; question: string; cited: boolean }[];
   topSources?: { domain: string; mentions: number }[];
@@ -182,7 +229,7 @@ export interface AiMentionsPreview {
   topics: string[];
   lastPulledAt: number | null;
   on: boolean;
-  run?: { pulled?: number; costUsd?: number; stopped?: string; skipped?: string; error?: string };
+  run?: { pulled?: number; costUsd?: number; stopped?: string; skipped?: string; error?: string; failed?: string; partial?: boolean };
 }
 export const aiMentions = (c: string) => call<AiMentions>("GET", `mentions?client=${q(c)}`);
 export const aiMentionsPreview = (c: string) => call<AiMentionsPreview>("POST", `mentions?client=${q(c)}`, {});

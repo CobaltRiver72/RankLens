@@ -49,7 +49,7 @@ export function registerKeywordGapTools(server) {
       if (pulled?.dryRun) return json({ project: projectRef(p), dryRun: true, wrote: false, spends: false, summary: pulled.summary, plan: pulled.plan });
       const [r, sc, { tables }] = await Promise.all([researchRead(`gap?client=${enc(p.id)}`), gscQueries(p.id).catch((e) => ({ rows: [], range: null, error: String(e?.message || e) })), readTables(["servicePage"])]);
       const services = (tables.servicePage || []).filter((s) => s.projectId === p.id).map((s) => ({ name: s.name, keywords: s.keywords, mainKeyword: s.mainKeyword, synonyms: s.synonyms, core: s.core }));
-      const own = ownPositions({ gsc: sc.rows, checks: (r.ownChecks ?? []).map((c) => ({ keyword: c.keyword, position: c.position })) });
+      const own = ownPositions({ gsc: sc.rows, checks: (r.ownChecks ?? []).map((c) => ({ keyword: c.keyword, position: c.position, device: c.device, location: c.location })) });
       const g = computeKeywordGap({ rows: r.rows, own, services, cities: r.cities ?? [], filters: { competitor, service, localOnly, minVolume, all } });
       const readsBy = new Map((r.reads ?? []).map((x) => [x.domain, x]));
       const rows = g.rows.map((x) => ({

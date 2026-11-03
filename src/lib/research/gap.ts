@@ -92,10 +92,23 @@ export function localOf(keyword: string, cities: readonly string[]): { local: "c
   return { local: null, place: null };
 }
 
-/** The client's own free positions by keyword: Search Console rows ({query, position, impressions}) win, then the latest SERP checks (position by keyword). */
-export function ownPositions(o: { gsc?: readonly { query: string; position: number; impressions?: number }[]; checks?: readonly { keyword: string; position: number | null }[] }): Map<string, OwnPosition> {
+/**
+ * The client's own free positions by keyword: Search Console rows ({query, position, impressions}) win, then the latest SERP checks (position by keyword).
+ * A keyword is checked once per place and device, so it can have several checks: the DESKTOP one is used (the same one every time), else the best
+ * (lowest) position, never whichever happened to come last. A check without a device counts as desktop.
+ */
+export function ownPositions(o: { gsc?: readonly { query: string; position: number; impressions?: number }[]; checks?: readonly { keyword: string; position: number | null; device?: string | null; location?: string | null }[] }): Map<string, OwnPosition> {
   const out = new Map<string, OwnPosition>();
-  for (const c of o.checks ?? []) if (c.position != null && c.position > 0) out.set(norm(c.keyword), { position: c.position, source: "check" });
+  const best = new Map<string, { position: number; desktop: boolean; place: string }>();
+  for (const c of o.checks ?? []) {
+    if (c.position == null || !(c.position > 0)) continue;
+    const key = norm(c.keyword);
+    const mine = { position: c.position, desktop: !c.device || c.device === "desktop", place: String(c.location ?? "") };
+    const had = best.get(key);
+    const better = !had || (mine.desktop !== had.desktop ? mine.desktop : mine.position !== had.position ? mine.position < had.position : mine.place < had.place);
+    if (better) best.set(key, mine);
+  }
+  for (const [key, b] of best) out.set(key, { position: b.position, source: "check" });
   for (const g of o.gsc ?? []) if (g.position > 0 && (g.impressions ?? 1) > 0) out.set(norm(g.query), { position: Math.round(g.position * 10) / 10, source: "gsc" });
   return out;
 }

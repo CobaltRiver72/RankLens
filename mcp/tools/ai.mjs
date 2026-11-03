@@ -226,7 +226,7 @@ export function registerAiTools(server) {
       if (out.dryRun) {
         return json({ project: projectRef(p), dryRun: true, wouldSend: out.runs, costUsd: out.costUsd, estimate: out.estimate, needsPilot: out.needsPilot, summary: `Would send ${out.runs} runs for about $${out.costUsd}${out.estimate ? " (an estimate)" : ""}. Nothing was sent: pass confirm: true after the user's yes.` });
       }
-      return json({ project: projectRef(p), sent: out.run.posted, queued: out.run.queued, costUsd: out.run.costUsd, stopped: out.run.stopped ?? null, error: out.run.error ?? null, note: "The answers arrive within minutes to an hour. Read them with ai_visibility." });
+      return json({ project: projectRef(p), sent: out.run.posted, queued: out.run.queued, costUsd: out.run.costUsd, stopped: out.run.stopped ?? null, error: out.run.error ?? null, refused: out.run.errors ?? 0, stillQueued: out.run.postFailed ?? 0, note: "The answers arrive within minutes to an hour. Read them with ai_visibility. A request that failed as a whole leaves its runs queued; the server tries them again by itself (ai_prompts → status.failing says when)." });
     }),
   );
 
@@ -244,7 +244,7 @@ export function registerAiTools(server) {
       if (out.done) return json({ project: projectRef(p), done: true, summary: "Both prices are already measured." });
       if (out.blocked) return json({ project: projectRef(p), blocked: out.blocked });
       if (out.dryRun) return json({ project: projectRef(p), dryRun: true, platforms: out.platforms, calls: out.calls, estimateUsd: out.estimateUsd, summary: `Would send ${out.calls} real calls (${out.platforms.join(" and ")}), about $${out.estimateUsd} by the estimate. Nothing was sent: pass confirm: true after the user's yes.` });
-      return json({ project: projectRef(p), sent: out.run?.posted ?? 0, calls: out.calls, stopped: out.run?.stopped ?? null, note: "The answers arrive within minutes to a few hours; then ai_prompts shows the measured prices." });
+      return json({ project: projectRef(p), sent: out.run?.posted ?? 0, calls: out.calls, stopped: out.run?.stopped ?? null, error: out.run?.error ?? null, refused: out.run?.errors ?? 0, note: "The answers arrive within minutes to a few hours; then ai_prompts shows the measured prices." });
     }),
   );
 
@@ -359,7 +359,7 @@ export function registerAiTools(server) {
       const p = await resolveProject(project);
       const out = await ai("POST", `keywords/run?client=${q(p.id)}`, { confirm: confirm === true });
       if (out.dryRun) return json({ project: projectRef(p), dryRun: true, wouldSend: out.runs, keywords: out.keywords, platforms: out.platforms, costUsd: out.costUsd, estimate: out.estimate, needsPilot: out.needsPilot, summary: `Would send ${out.runs} runs (${out.keywords} keywords on ${out.platforms.length} platforms) for about $${out.costUsd}${out.estimate ? " (an estimate)" : ""}. Nothing was sent: pass confirm: true after the user's yes.` });
-      return json({ project: projectRef(p), sent: out.run.posted, queued: out.run.queued, costUsd: out.run.costUsd, stopped: out.run.stopped ?? null, error: out.run.error ?? null, note: "The answers arrive within minutes to an hour. Read them with ai_keyword_visibility." });
+      return json({ project: projectRef(p), sent: out.run.posted, queued: out.run.queued, costUsd: out.run.costUsd, stopped: out.run.stopped ?? null, error: out.run.error ?? null, refused: out.run.errors ?? 0, stillQueued: out.run.postFailed ?? 0, note: "The answers arrive within minutes to an hour. Read them with ai_keyword_visibility." });
     }),
   );
 
@@ -374,7 +374,7 @@ export function registerAiTools(server) {
     guarded(async ({ project }) => {
       const p = await resolveProject(project);
       const d = await ai("GET", `mentions?client=${q(p.id)}`);
-      return json({ project: projectRef(p), discoveryOn: d.on, pulledAt: d.pulledAt, answersNamingOrCitingTheSite: d.domain ?? {}, questions: d.questions ?? [], sitesCitedForTheTopics: d.topSources ?? [], costPerMonthUsd: d.cost });
+      return json({ project: projectRef(p), discoveryOn: d.on, pulledAt: d.pulledAt, answersNamingOrCitingTheSite: d.domain ?? {}, questions: d.questions ?? [], sitesCitedForTheTopics: d.topSources ?? [], costPerMonthUsd: d.cost, ...(d.partial ? { partial: "The newest pull stopped part way: only the requests that worked are shown; the rest is asked again." } : {}), ...(d.lastFailure ? { lastFailure: d.lastFailure } : {}) });
     }),
   );
 
@@ -390,7 +390,7 @@ export function registerAiTools(server) {
       const p = await resolveProject(project);
       const out = await ai("POST", `mentions?client=${q(p.id)}`, { confirm: confirm === true });
       if (out.dryRun) return json({ project: projectRef(p), dryRun: true, requests: out.requests, maxCostUsd: out.maxUsd, domain: out.domain, topics: out.topics, summary: out.domain ? `Would ask DataForSEO ${out.requests} times (${out.domain} on Google and ChatGPT, then the sites cited for ${out.topics.length} topic${out.topics.length === 1 ? "" : "s"}), at most $${out.maxUsd}. Nothing was asked: pass confirm: true after the user's yes.` : "This client has no web address to look up." });
-      return json({ project: projectRef(p), pulled: out.run?.pulled ?? 0, costUsd: out.run?.costUsd ?? null, stopped: out.run?.stopped ?? null, skipped: out.run?.skipped ?? null, error: out.run?.error ?? null });
+      return json({ project: projectRef(p), pulled: out.run?.pulled ?? 0, costUsd: out.run?.costUsd ?? null, stopped: out.run?.stopped ?? null, skipped: out.run?.skipped ?? null, error: out.run?.error ?? null, ...(out.run?.partial ? { partial: true } : {}) });
     }),
   );
 }
