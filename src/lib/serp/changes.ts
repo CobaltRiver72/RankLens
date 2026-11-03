@@ -205,7 +205,11 @@ export function diffOrganic(prev: DiffCheck | null, cur: DiffCheck, ctx: DiffCon
     ev("organic-move", "normal", `${d} ${pos < p ? "rose" : "fell"} from #${p} to #${pos}.`, d, { before: p, after: pos });
   }
   if (own) {
-    const ownBefore = positionOf(prev.items, own);
+    // Only what BOTH checks read can have moved: #34 in a top-100 read against "not in the top 20" is two depths, not a ranking move.
+    const shared = Math.min(prev.depth ?? Infinity, cur.depth ?? Infinity);
+    const within = (p: number | null) => (p != null && p > shared ? null : p);
+    const ownBefore = within(positionOf(prev.items, own));
+    const ownNow = within(positionOf(cur.items, own));
     if (ownBefore !== ownNow) {
       const summary = ownBefore == null ? `You entered the results at ${ordinal(ownNow)}.` : ownNow == null ? `You dropped out of the results (was #${ownBefore}, now ${ordinal(null, cur.depth)}).` : `You ${ownNow < ownBefore ? "rose" : "fell"} from #${ownBefore} to #${ownNow}.`;
       ev("own-move", ownBefore == null || ownNow == null || Math.abs((ownBefore ?? 0) - (ownNow ?? 0)) >= MOVE_MIN ? "high" : "normal", summary, own, { before: ownBefore, after: ownNow });

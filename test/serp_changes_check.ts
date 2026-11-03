@@ -169,4 +169,17 @@ const check = (id: string, at: string, items: object[], itemTypes: string[] = ["
   ok("Competitors view: organic / maps / both, matched by website or by name, our own positions; who moved when by date");
 }
 
+// --- a change of read depth is not a ranking move (2026-11-03: Check deeper / adaptive depth wrote "You entered the results at #34") ----------------
+{
+  const ctx = { project: "p", keyword: "k", location: "Naples,Florida,United States", device: "desktop", ownDomain: "client.example", targetType: null };
+  const rows = (n: number, ownAt?: number) => org(Array.from({ length: n }, (_, i) => [i + 1 === ownAt ? "client.example" : `r${i}.example`] as [string]));
+  const shallow = { ...check("s", "2026-10-05T06:00:00Z", rows(20)), depth: 20 }; // not in the top 20
+  const deep = { ...check("d", "2026-10-06T06:00:00Z", rows(100, 34)), depth: 100 }; // #34 in the top 100
+  assert.ok(!diffOrganic(shallow, deep, ctx).some((e) => e.kind === "own-move"), "found at #34 by a deeper read of the same page: nothing moved");
+  assert.ok(!diffOrganic(deep, { ...shallow, id: "s2", checkedAt: deep.checkedAt + 86_400_000 }, ctx).some((e) => e.kind === "own-move"), "and a shallower read after it does not 'drop out'");
+  const real = { ...check("r", "2026-10-06T06:00:00Z", rows(100, 12)), depth: 100 };
+  assert.equal(diffOrganic(shallow, real, ctx).filter((e) => e.kind === "own-move").length, 1, "found at #12, inside what both read: a real entry");
+  ok("a deeper or shallower read is not a ranking move; a position inside both reads still is");
+}
+
 console.log("serp_changes_check: all passed");
