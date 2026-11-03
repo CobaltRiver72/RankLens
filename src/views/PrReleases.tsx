@@ -18,6 +18,13 @@ import { db } from "@/lib/db";
 import type { PrRelease } from "@/lib/placement/types";
 import { addPlacements, approve, createRelease, markStatus, recordFactCheck, saveRelease } from "@/lib/pr/store";
 import { currentRelease, isHttpUrl, isLocked, releasesOfMonth, reviewForApproval } from "@/lib/pr/release";
+import { copyFromHtml, manualLinksOf, releaseHtml } from "@/lib/pr/richCopy";
+import { aboutBlock, contactBlock } from "@/lib/html/blocks";
+import { htmlToPlain } from "@/lib/html/extract";
+import { RichEditorLazy, type EditorChange } from "@/components/editor/RichEditorLazy";
+import { useEditorContext } from "@/components/editor/useEditorContext";
+import { LinksInText, PicturesInText } from "@/components/editor/ReleaseExtras";
+import type { FileRef } from "@/lib/placement/types";
 import { monthSyndicationReport, type RowView, type SyndicationRecord } from "@/lib/pr/syndicationRows";
 import type { ControlVerdict } from "@/lib/pr/syndication";
 import { horizonMonths, monthKey, monthLabel } from "@/lib/work/store";
@@ -97,6 +104,8 @@ const linesToLinks = (s: string) =>
       return { url: url.trim(), anchor: rest.join("|").trim() };
     });
 const linksToLines = (links: PrRelease["links"]) => links.map((l) => `${l.url} | ${l.anchor}`).join("\n");
+/** The dateline the way a wire release prints it: "DENVER, CO — November 2, 2026". */
+const todayDateline = (city: string, region: string) => `${[city.toUpperCase(), region].filter(Boolean).join(", ")} — ${new Date().toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" })}`;
 const errorText = (e: unknown) => String((e as { message?: unknown } | null)?.message ?? e);
 
 export function PrReleases() {
@@ -168,18 +177,19 @@ export function PrReleases() {
 
 function NewRelease({ projectId, month, onCreated }: { projectId: string; month: string; onCreated: (id: string) => void }) {
   const [headline, setHeadline] = React.useState("");
-  const [body, setBody] = React.useState("");
+  const [change, setChange] = React.useState<EditorChange>({ html: "", files: [] });
   const [error, setError] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
   const { locked } = useTrackingLock(projectId);
+  const ctx = useEditorContext(projectId);
   return (
     <Card className="space-y-3 p-4">
       <p className="text-sm text-muted-foreground">No release for {monthLabel(month)} yet. Write it here, or ask Claude to draft it.</p>
       <Field label="Headline">
         <Input value={headline} onChange={(e) => setHeadline(e.target.value)} />
       </Field>
-      <Field label="Body">
-        <Textarea value={body} onChange={(e) => setBody(e.target.value)} rows={8} />
+      <Field label="Body" help="Links, pictures, the Google Business Profile map and the business details go in with the toolbar.">
+        {ctx ? <RichEditorLazy html="" onChange={setChange} context={ctx} /> : <div className="h-64 animate-pulse rounded-md border bg-muted/40" />}
       </Field>
       {error && <Note tone="bad">{error}</Note>}
       <div>
@@ -188,7 +198,8 @@ function NewRelease({ projectId, month, onCreated }: { projectId: string; month:
           title={locked ? "Tracking isn't ready for this client yet (see the note above)." : undefined}
           onClick={() => {
             setBusy(true);
-            createRelease(projectId, month, { headline, body })
+            const copy = copyFromHtml(change.html, { files: change.files });
+            createRelease(projectId, month, { headline, bodyHtml: copy.bodyHtml, body: copy.body, links: copy.links, images: copy.images })
               .then(onCreated)
               .catch((e) => setError(errorText(e)))
               .finally(() => setBusy(false));
@@ -229,19 +240,43 @@ function NewVersionButton({ projectId, month, onCreated }: { projectId: string; 
 function ReleaseCard({ release }: { release: PrRelease }) {
   const { registerNavGuard } = useAppState();
   const locked = isLocked(release.status);
+  const ctx = useEditorContext(release.projectId);
   const [headline, setHeadline] = React.useState(release.headline);
-  const [body, setBody] = React.useState(release.body);
+  const [subheadline, setSubheadline] = React.useState(release.subheadline ?? "");
+  const [dateline, setDateline] = React.useState(release.dateline ?? "");
+  // The editor's HTML is what is on screen; `baseline` is the same HTML as the editor first wrote it (it may tidy what was stored), so an
+  // untouched release is never "unsaved".
+  const [html, setHtml] = React.useState<string | null>(null);
+  const [baseline, setBaseline] = React.useState<string | null>(null);
+  const [files, setFiles] = React.useState<FileRef[]>(() => release.images.map((i) => i.file));
   const [boilerplate, setBoilerplate] = React.useState(release.boilerplate ?? "");
-  const [links, setLinks] = React.useState(linksToLines(release.links));
+  const [contact, setContact] = React.useState(release.contact ?? "");
+  const [manual, setManual] = React.useState(linksToLines(manualLinksOf(release)));
+  const [targetKeyword, setTargetKeyword] = React.useState(release.targetKeyword ?? "");
+  const [focusService, setFocusService] = React.useState(release.focusService ?? "");
+  const [focusCity, setFocusCity] = React.useState(release.focusCity ?? "");
   const [error, setError] = React.useState<string | null>(null);
   const [approver, setApprover] = React.useState("");
   const [factDirty, setFactDirty] = React.useState(false);
   const [distDirty, setDistDirty] = React.useState(false);
-  const dirty = headline !== release.headline || body !== release.body || boilerplate !== (release.boilerplate ?? "") || links !== linksToLines(release.links);
+  const bodyDirty = html !== null && baseline !== null && html !== baseline;
+  const manualDirty = manual !== linksToLines(manualLinksOf(release));
+  const dirty =
+    headline !== release.headline ||
+    subheadline !== (release.subheadline ?? "") ||
+    dateline !== (release.dateline ?? "") ||
+    bodyDirty ||
+    boilerplate !== (release.boilerplate ?? "") ||
+    contact !== (release.contact ?? "") ||
+    manualDirty ||
+    targetKeyword !== (release.targetKeyword ?? "") ||
+    focusService !== (release.focusService ?? "") ||
+    focusCity !== (release.focusCity ?? "");
   const review = reviewForApproval(release);
   const run = (p: Promise<unknown>) => p.then(() => setError(null)).catch((e) => setError(errorText(e)));
   const status = STATUS_CHIP[release.status];
   const tracking = useTrackingLock(release.projectId);
+  const shownHtml = html ?? releaseHtml(release);
 
   // Three parts of this card save on their own (the copy, the fact check, the distribution), so leaving with any of them unsaved asks first.
   const anyDirty = dirty || factDirty || distDirty;
@@ -250,6 +285,32 @@ function ReleaseCard({ release }: { release: PrRelease }) {
     return registerNavGuard(() => window.confirm("Unsaved changes. Leave without saving?"));
   }, [anyDirty, registerNavGuard]);
 
+  const onEditor = (c: EditorChange) => {
+    if (c.initial) setBaseline(c.html);
+    setHtml(c.html);
+    setFiles(c.files.length ? c.files : release.images.map((i) => i.file));
+  };
+
+  const save = () => {
+    // Only what changed, so saving one field never counts as editing the rest (which would drop the fact check).
+    const patch: Parameters<typeof saveRelease>[1] = {
+      ...(headline !== release.headline ? { headline } : {}),
+      ...(subheadline !== (release.subheadline ?? "") ? { subheadline } : {}), // "" clears it
+      ...(dateline !== (release.dateline ?? "") ? { dateline } : {}),
+      ...(boilerplate !== (release.boilerplate ?? "") ? { boilerplate } : {}),
+      ...(contact !== (release.contact ?? "") ? { contact } : {}),
+      ...(targetKeyword !== (release.targetKeyword ?? "") ? { targetKeyword } : {}),
+      ...(focusService !== (release.focusService ?? "") ? { focusService } : {}),
+      ...(focusCity !== (release.focusCity ?? "") ? { focusCity } : {}),
+    };
+    if (bodyDirty || manualDirty) {
+      const copy = copyFromHtml(shownHtml, { manualLinks: linesToLinks(manual), storedImages: release.images, files, prevHtml: releaseHtml(release) });
+      Object.assign(patch, { bodyHtml: copy.bodyHtml, body: copy.body, links: copy.links, images: copy.images });
+    }
+    return run(saveRelease(release.id, patch));
+  };
+
+  const person = ctx?.client;
   return (
     <Card className="space-y-4 p-4">
       <div className="flex flex-wrap items-center gap-2">
@@ -266,39 +327,70 @@ function ReleaseCard({ release }: { release: PrRelease }) {
       <Field label="Headline">
         <Input value={headline} onChange={(e) => setHeadline(e.target.value)} disabled={locked} />
       </Field>
-      <Field label="Body">
-        <Textarea value={body} onChange={(e) => setBody(e.target.value)} rows={10} disabled={locked} />
-      </Field>
       <div className="grid gap-3 md:grid-cols-2">
-        <Field label="Boilerplate">
-          <Textarea value={boilerplate} onChange={(e) => setBoilerplate(e.target.value)} rows={3} disabled={locked} />
+        <Field label="Subheadline" help="One line under the headline. Optional.">
+          <Input value={subheadline} onChange={(e) => setSubheadline(e.target.value)} disabled={locked} />
         </Field>
-        <Field label="Links" help="One per line: url | anchor">
-          <Textarea value={links} onChange={(e) => setLinks(e.target.value)} rows={3} disabled={locked} />
+        <Field label="Dateline" help="City, state and date: DENVER, CO — November 2, 2026.">
+          <div className="flex gap-2">
+            <Input value={dateline} onChange={(e) => setDateline(e.target.value)} disabled={locked} />
+            {!locked && person?.business?.addressLocality && (
+              <Button type="button" variant="outline" size="sm" className="shrink-0" title="Today's date and the business address's city and state" onClick={() => setDateline(todayDateline(person.business?.addressLocality ?? "", person.business?.addressRegion ?? ""))}>
+                Fill
+              </Button>
+            )}
+          </div>
         </Field>
       </div>
+      <Field label="Body">
+        {ctx ? <RichEditorLazy key={release.id} html={releaseHtml(release)} onChange={onEditor} editable={!locked} context={ctx} knownFiles={release.images.map((i) => i.file)} /> : <div className="h-64 animate-pulse rounded-md border bg-muted/40" />}
+      </Field>
+
+      <div className="grid gap-4 md:grid-cols-2">
+        <LinksInText html={shownHtml} manual={linesToLinks(manual).filter((m) => m.url)} />
+        <PicturesInText html={shownHtml} files={files} />
+      </div>
+
+      <div className="grid gap-3 md:grid-cols-2">
+        <Field label="Boilerplate" htmlFor="pr-boilerplate">
+          <Textarea id="pr-boilerplate" value={boilerplate} onChange={(e) => setBoilerplate(e.target.value)} rows={3} disabled={locked} />
+          {!locked && person && (
+            <Button type="button" variant="ghost" size="xs" className="mt-1" onClick={() => { const about = aboutBlock(person); if (about) setBoilerplate(htmlToPlain(about).replace(/^About [^\n]*\n\n/, "")); }} disabled={!aboutBlock(person)} title={aboutBlock(person) ? "The business description from Client → Business" : "Add the business description in Client → Business first"}>
+              Fill from the client record
+            </Button>
+          )}
+        </Field>
+        <Field label="Media contact" htmlFor="pr-contact">
+          <Textarea id="pr-contact" value={contact} onChange={(e) => setContact(e.target.value)} rows={3} disabled={locked} />
+          {!locked && person && (
+            <Button type="button" variant="ghost" size="xs" className="mt-1" onClick={() => { const c = contactBlock(person); if (c) setContact(htmlToPlain(c).replace(/^Media contact\n\n/, "")); }} disabled={!contactBlock(person)} title={contactBlock(person) ? "The owner, phone and email from the client record" : "The client record has no owner, phone or email yet"}>
+              Fill from the client record
+            </Button>
+          )}
+        </Field>
+      </div>
+      <div className="grid gap-3 md:grid-cols-3">
+        <Field label="Target keyword" help="What the release is aimed at.">
+          <Input value={targetKeyword} onChange={(e) => setTargetKeyword(e.target.value)} disabled={locked} />
+        </Field>
+        <Field label="Service focus">
+          <Input value={focusService} onChange={(e) => setFocusService(e.target.value)} disabled={locked} />
+        </Field>
+        <Field label="City focus">
+          <Input value={focusCity} onChange={(e) => setFocusCity(e.target.value)} disabled={locked} />
+        </Field>
+      </div>
+      <Field label="Other links" help="Links that belong with the release but are not in the text. One per line: url | anchor">
+        <Textarea value={manual} onChange={(e) => setManual(e.target.value)} rows={2} disabled={locked} />
+      </Field>
 
       {!locked && dirty && (
         <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3">
           <div className="min-w-0 text-xs">
             <span className="text-muted-foreground">Unsaved changes</span>
-            {release.factCheck && <span className="text-warning"> · Saving changes the copy: its fact check is dropped.</span>}
+            {release.factCheck && (bodyDirty || manualDirty || headline !== release.headline || subheadline !== (release.subheadline ?? "") || dateline !== (release.dateline ?? "") || boilerplate !== (release.boilerplate ?? "") || contact !== (release.contact ?? "")) && <span className="text-warning"> · Saving changes the copy: its fact check is dropped.</span>}
           </div>
-          <Button
-            onClick={() =>
-              void run(
-                saveRelease(release.id, {
-                  // Only what changed, so saving one field never counts as editing the rest (which would drop the fact check).
-                  ...(headline !== release.headline ? { headline } : {}),
-                  ...(body !== release.body ? { body } : {}),
-                  ...(boilerplate !== (release.boilerplate ?? "") ? { boilerplate } : {}), // "" clears it
-                  ...(links !== linksToLines(release.links) ? { links: linesToLinks(links) } : {}),
-                }),
-              )
-            }
-          >
-            Save draft
-          </Button>
+          <Button onClick={() => void save()}>Save draft</Button>
         </div>
       )}
 

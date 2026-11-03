@@ -6,6 +6,7 @@
 import { db, uid } from "@/lib/db";
 import type { PrRelease } from "@/lib/placement/types";
 import { prViolations } from "@/lib/placement/guards";
+import { normalizeRichPatch } from "./richCopy";
 import { advanceStatus, applyPrPatch, approveRelease, factCheckFrom, nextVersion, releasesOfMonth, supersededBy, type FactCheck, type PrPatch } from "./release";
 import { regroup, syndicationId, uncheckedRow, type SyndicationRecord } from "./syndicationRows";
 import { parseUrlList } from "./syndication";
@@ -24,7 +25,8 @@ async function get(id: string): Promise<PrRelease> {
 }
 
 /** A new month's release, or the next version when the latest is locked. A month with a draft edits it instead. */
-export async function createRelease(projectId: string, month: string, fields: PrPatch): Promise<string> {
+export async function createRelease(projectId: string, month: string, rawFields: PrPatch): Promise<string> {
+  const fields = normalizeRichPatch(null, rawFields);
   return db.transaction("rw", db.prRelease, async () => {
     const versions = releasesOfMonth(await db.prRelease.where("projectId").equals(projectId).toArray(), projectId, month);
     const latest = versions[versions.length - 1];
@@ -40,6 +42,10 @@ export async function createRelease(projectId: string, month: string, fields: Pr
         status: "draft",
         headline: fields.headline.trim(),
         body: fields.body,
+        ...(fields.bodyHtml ? { bodyHtml: fields.bodyHtml } : {}),
+        ...(fields.targetKeyword ? { targetKeyword: fields.targetKeyword } : {}),
+        ...(fields.focusService ? { focusService: fields.focusService } : {}),
+        ...(fields.focusCity ? { focusCity: fields.focusCity } : {}),
         subheadline: fields.subheadline,
         dateline: fields.dateline,
         boilerplate: fields.boilerplate,

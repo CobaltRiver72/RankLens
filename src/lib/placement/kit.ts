@@ -13,6 +13,8 @@
 // ---------------------------------------------------------------------------
 
 import type { AuthorProfile, CheckFinding, FileRef, KitImage, PlacementKit, PlacementVersion } from "./types.ts";
+import { sanitizeHtml } from "../html/sanitize.ts";
+import { htmlToPlain } from "../html/extract.ts";
 import { checksSummary, decodeEntities, htmlLinks, htmlToText, networkOf, pageId, runPlacementChecks, wordsOf } from "./checks.ts";
 import type { PeerPlacement, PlacementCheckInput, PlacementCheckResult } from "./checks.ts";
 
@@ -103,8 +105,9 @@ export interface KitInput {
  * the vendor, so every check must judge what it says. Text alone is turned into HTML.
  */
 export function copyBoth(copyHtml?: string, copyText?: string): { copyHtml: string; copyText: string } {
-  const html = copyHtml?.trim() ?? "";
-  if (html) return { copyHtml: html, copyText: htmlToText(html) };
+  // The HTML is sanitized here, so every writer (the editor, the MCP, LinkMap's revisions) stores it the same clean way.
+  const html = sanitizeHtml(copyHtml?.trim() ?? "");
+  if (html) return { copyHtml: html, copyText: htmlToPlain(html) };
   const text = copyText?.trim() ?? "";
   const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   return { copyHtml: text ? text.split(/\n{2,}/).map((p) => `<p>${esc(p).replace(/\n/g, "<br>")}</p>`).join("\n") : "", copyText: text };

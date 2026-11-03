@@ -60,6 +60,11 @@ export interface KitImage {
   caption?: string;
   source?: string;
   license?: string;
+  /** How wide it sits in the article, and on which side (the editor's picture options). */
+  size?: "full" | "half";
+  align?: "left" | "center" | "right";
+  /** The release's or article's featured image. At most one. */
+  featured?: boolean;
 }
 
 /** Everything that goes out for one link plan item. */
@@ -78,7 +83,14 @@ export interface PlacementKit extends Provenance {
     /** 1-based paragraph the link sits in, and the sentence around it. */
     paragraph?: number;
     sentence?: string;
+    /** rel on the main link (absent = a followed link). */
+    rel?: "nofollow" | "sponsored" | "ugc";
   };
+  /** Meta title and description, for a guest post that asks for them. */
+  metaTitle?: string;
+  metaDescription?: string;
+  /** The length the vendor asked for, in words. */
+  wordCountTarget?: number;
   /** Any other links in the article. */
   extraLinks?: { url: string; anchor: string; rel?: string }[];
   images: KitImage[];
@@ -134,7 +146,7 @@ export interface PlacementVersion extends Provenance {
 export const PR_STATUSES = ["draft", "approved", "sent", "published", "superseded"] as const;
 export type PrStatus = (typeof PR_STATUSES)[number];
 /** Once a release is approved these never change; an edit is a new version with its own approval. */
-export const PR_LOCKED_FIELDS = ["headline", "subheadline", "dateline", "body", "boilerplate", "contact", "links", "images"] as const;
+export const PR_LOCKED_FIELDS = ["headline", "subheadline", "dateline", "body", "bodyHtml", "boilerplate", "contact", "links", "images"] as const;
 export const PR_LOCKED_STATUSES: readonly PrStatus[] = ["approved", "sent", "published", "superseded"];
 
 /** One version of a client's monthly press release. */
@@ -150,11 +162,19 @@ export interface PrRelease extends Provenance {
   headline: string;
   subheadline?: string;
   dateline?: string;
+  /** The text of the release, always: made from `bodyHtml` when there is one. Reports, the MCP's older answers and the checks read this. */
   body: string;
+  /** The editor's copy: sanitized HTML (src/lib/html/sanitize.ts), the source of truth when present. Releases made before the editor have none and open as paragraphs of `body`. */
+  bodyHtml?: string;
   boilerplate?: string;
   contact?: string;
-  links: { url: string; anchor: string }[];
+  /** Kept in step with the links in `bodyHtml`; `manual` ones were added by hand and are not in the text. */
+  links: { url: string; anchor: string; rel?: "nofollow" | "sponsored" | "ugc"; newTab?: boolean; anchorType?: string; manual?: boolean }[];
   images: KitImage[];
+  /** What the release is aimed at (not part of the locked copy). */
+  targetKeyword?: string;
+  focusService?: string;
+  focusCity?: string;
   /** SOP-Press-Release-Verification: pass or fail per checked fact, with evidence. */
   factCheck?: { checkedAt: number; result: "pass" | "fail"; facts: { fact: string; pass: boolean; evidenceUrl?: string; note?: string }[] };
   approvedAt?: number;
