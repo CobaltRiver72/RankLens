@@ -1,7 +1,16 @@
 // ---------------------------------------------------------------------------
-// SERP Explorer — browser-side client for the companion's `serp-check` job
-// kind (see companion/providers/dataforseo.mjs). Always DataForSEO — the
-// companion itself rejects any other provider name for this job kind.
+// SERP Explorer — browser-side client for paid Google checks (Check now, Check
+// again, Check deeper, Checks for LinkMap). Always DataForSEO.
+//
+// The checks RUN ON THE SERVER (server/serpJobs.mjs, POST /api/market/serp-jobs/
+// start, source "person"): the page only starts a job and follows it. The
+// server writes every task id down the moment DataForSEO takes it, reads the
+// answers whether or not a page is open, and stores each one in the market
+// store AND the vault's serpCheck table once. Closing the tab, reloading or
+// pressing Stop loses nothing that was paid for (2026-11-03: a browser-held job
+// lost a paid answer for 407 Sunset Customs). Only when the server has no such
+// route (a local dev run with just the companion, a 404) does the older
+// companion path below run, as it always did.
 //
 // Deliberately reads dataforseoLogin/Password/Mode directly rather than
 // gating on `VerifyConfig.provider === "dataforseo"`: `provider` selects
@@ -25,6 +34,7 @@ import type { SerpCheck, SerpCheckedFrom, SerpResultItem, SerpDevice, SerpLocati
 import { adaptDepths } from "@/lib/market/client";
 import { DEFAULT_SERP_DEPTH, LEGACY_SERP_DEPTH, compactSerpItems, normalizeSerpDepth, serpCheckCost } from "@/lib/serp/depth";
 import { projectDomain } from "@/lib/projectDomain";
+import { pullVaultNow } from "@/lib/vault";
 
 export type ProgressFn = (pct: number, msg: string) => void;
 
@@ -139,6 +149,10 @@ export interface SerpRunOutcome {
   firstError?: string;
   stopped?: boolean;
   aborted?: boolean;
+  /** Checks the server has paid for whose answers are not back yet: it stores each one when it comes (nothing to do here). */
+  pending?: number;
+  /** The run was on the server: Stop ended the watching only, and what was posted keeps running there. */
+  onServer?: boolean;
 }
 
 // --- runs that outlive the page ---------------------------------------------
@@ -166,6 +180,10 @@ export interface InflightSerpJob {
   depth?: number;
   /** Where each keyword was checked from, by item id (a point, or the city's center). */
   origins?: Record<string, SerpCheckedFrom>;
+  /** A job on the server (server/serpJobs.mjs): `jobId` is the server's, and the answers are stored there. Absent: a companion job held by this browser. */
+  server?: boolean;
+  /** The keywords it asked, so a drawer can tell it is waiting on this one. */
+  keywords?: string[];
 }
 
 const INFLIGHT_KEY = "ranklens:serp-inflight";
@@ -232,7 +250,7 @@ export function subscribeInflightSerpJobs(fn: () => void): () => void {
 export class SerpJobLostError extends Error {
   constructor() {
     super(
-      "The companion no longer has this check — it restarted, or the results waited more than 30 minutes to be collected. Whatever it had already bought cannot be fetched from here, and nothing has been re-run.",
+      "The server no longer has this check in its list — it restarted, or the results waited more than 30 minutes to be collected. Whatever was already bought cannot be fetched from here, and nothing has been re-run.",
     );
     this.name = "SerpJobLostError";
   }
@@ -325,6 +343,195 @@ async function pollSerpJob(
   }
 }
 
+// --- checks that run on the server ---------------------------------------------
+
+/** One check of a server job (server/serpJobs.mjs). */
+interface ServerEntry {
+  n: number;
+  keyword: string;
+  location: string;
+  device: SerpDevice;
+  status: "queued" | "posting" | "posted" | "answered" | "failed" | "reused";
+  error?: string;
+  checkId?: string;
+}
+/** A server job as GET /api/market/serp-jobs?job= returns it. */
+interface ServerJob {
+  id: string;
+  client: string;
+  kind: string;
+  status: "running" | "waiting" | "done";
+  depth: number;
+  startedAt: number;
+  source?: string;
+  error?: string;
+  checksBought?: number;
+  entries: ServerEntry[];
+}
+/** One job of GET /api/market/serp-jobs?client= (the list: counts, not entries). */
+interface ServerJobSummary {
+  id: string;
+  client: string;
+  kind: string;
+  status: "running" | "waiting" | "done";
+  depth: number;
+  startedAt: number;
+  source?: string;
+  checksBought?: number;
+  open?: number;
+  keywords?: string[];
+  places?: string[];
+}
+
+/** A non-2xx from the server's own routes. `status` 404 on the start route means this server has no Google check jobs at all. */
+class ServerHttpError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+    readonly code?: string,
+  ) {
+    super(message);
+    this.name = "ServerHttpError";
+  }
+}
+
+async function serverCall<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
+  const res = await fetch(`/api/market/${path}`, {
+    method,
+    cache: "no-store",
+    ...(body !== undefined ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}),
+  });
+  const out = (await res.json().catch(() => null)) as ({ ok?: boolean; message?: string; code?: string } & T) | null;
+  if (!res.ok || out?.ok === false) throw new ServerHttpError(res.status, out?.message || `RankLens server: HTTP ${res.status}${out?.code ? ` (${out.code})` : ""}`, out?.code);
+  return out as T;
+}
+
+/** The server job's checks as the form reports them: the rows it has stored, the failures, and what is still on its way. */
+function outcomeOfServerJob(j: ServerJob): SerpRunOutcome {
+  const bought = j.entries.filter((e) => e.status !== "reused");
+  const failed = bought.filter((e) => e.status === "failed");
+  const stored = bought.filter((e) => e.checkId);
+  const open = bought.filter((e) => e.status === "posted" || e.status === "queued" || e.status === "posting").length;
+  return { checked: stored.length, errors: failed.length, firstError: failed.find((e) => e.error)?.error, ...(open ? { pending: open } : {}) };
+}
+
+/** Follow a server job until it is no longer running (every answer in, or the rest left to the server's own late sweep). Reads only. */
+async function pollServerJob(jobId: string, entry: Collecting, report: ProgressFn): Promise<{ job: ServerJob | null; stopped: boolean }> {
+  let last: ServerJob | null = null;
+  let failingSince = 0;
+  let retryMs = POLL_MS;
+  for (;;) {
+    // Stop only stops WATCHING: what was posted is paid for and keeps running here; the server stores each answer when Google gives it.
+    if (entry.stop) return { job: last, stopped: true };
+    try {
+      last = (await serverCall<{ job: ServerJob }>("GET", `serp-jobs?job=${encodeURIComponent(jobId)}`)).job;
+    } catch (e) {
+      if (e instanceof ServerHttpError && e.status === 404) throw new SerpJobLostError();
+      failingSince ||= Date.now();
+      if (Date.now() - failingSince > POLL_OUTAGE_MS) {
+        throw new Error("Lost contact with the RankLens server for five minutes. The check is still running there and its answers are stored as they arrive; reload to look again.");
+      }
+      report(entry.last?.pct ?? 1, "The server is not answering — still trying…");
+      await sleep(retryMs);
+      retryMs = Math.min(retryMs * 2, 30_000);
+      continue;
+    }
+    failingSince = 0;
+    retryMs = POLL_MS;
+    const bought = last.entries.filter((e) => e.status !== "reused");
+    const done = bought.filter((e) => e.status === "answered" || e.status === "failed").length;
+    if (bought.length > 0) {
+      const pct = Math.min(99, Math.round((done / bought.length) * 100));
+      report(pct, done ? `Checking SERP ${done}/${bought.length}…` : `Waiting for Google's answers (usually 1–5 minutes) · 0/${bought.length}`);
+    }
+    if (last.status !== "running") return { job: last, stopped: false };
+    await sleep(POLL_MS);
+  }
+}
+
+/**
+ * Jobs the server is still running that this browser does not know about (a reload, another tab or device, a job Claude started): written down here, so
+ * the form says "waiting" and collects them instead of showing an idle panel that invites buying the same keywords again. Free GETs. Never throws.
+ */
+export async function adoptServerJobs(projectId: string): Promise<void> {
+  try {
+    const { jobs } = await serverCall<{ jobs: ServerJobSummary[] }>("GET", `serp-jobs?client=${encodeURIComponent(projectId)}`);
+    for (const j of jobs) {
+      if (j.status !== "running" || j.kind !== "check" || known.has(j.id)) continue;
+      const [place, device] = String(j.places?.[0] ?? "|desktop").split("|");
+      remember({
+        jobId: j.id,
+        projectId,
+        server: true,
+        locationScope: "local",
+        locationName: place || "the saved place",
+        device: device === "mobile" ? "mobile" : "desktop",
+        keywordCount: j.checksBought ?? j.open ?? 0,
+        startedAt: j.startedAt,
+        depth: j.depth,
+        keywords: j.keywords,
+      });
+    }
+  } catch {
+    /* the server's list is a convenience: the checks themselves are stored on the server either way */
+  }
+}
+
+/** The client's own domain, phone and Business Profile name, so the server can keep the client's own result in full (as the tools' checks do). */
+async function whoOf(projectId: string): Promise<{ domain: string | null; phone: string | null; name: string | null }> {
+  const project = await db.project.get(projectId);
+  return { domain: (project ? projectDomain(project) : undefined) ?? null, phone: project?.business?.telephone ?? null, name: project?.business?.gmbName ?? null };
+}
+
+/** Start the run on the server. Returns null when this server has no such route (404): the caller then uses the companion path. */
+async function startServerJob(input: RunSerpChecksInput, keywords: string[], depth: number, cityFrom: SerpCheckedFrom): Promise<InflightSerpJob | null> {
+  const action = input.action ?? "Check now";
+  const entries = keywords.map((keyword) => {
+    const pt = input.points?.[keyword];
+    return {
+      keyword,
+      location: input.locationName,
+      scope: input.locationScope,
+      ...(input.locationCode != null ? { locationCode: input.locationCode } : {}),
+      device: input.device,
+      // A point asks for an exact spot; DataForSEO takes one location field, so the name and code stay home.
+      ...(pt ? { coordinate: pt.coordinate } : {}),
+      from: pt?.from ?? cityFrom,
+    };
+  });
+  let started: { job: ServerJob };
+  try {
+    started = await serverCall<{ job: ServerJob }>("POST", `serp-jobs/start?client=${encodeURIComponent(input.projectId)}`, {
+      client: input.projectId,
+      kind: "check",
+      source: "person",
+      action,
+      label: `${action}: ${keywords.length} keyword${keywords.length === 1 ? "" : "s"}, ${input.locationName.split(",")[0]}`,
+      depth,
+      who: await whoOf(input.projectId),
+      entries,
+    });
+  } catch (e) {
+    if (e instanceof ServerHttpError && e.status === 404 && !e.code) return null;
+    throw e;
+  }
+  const job: InflightSerpJob = {
+    jobId: started.job.id,
+    projectId: input.projectId,
+    server: true,
+    locationScope: input.locationScope,
+    locationCode: input.locationCode,
+    locationName: input.locationName,
+    device: input.device,
+    keywordCount: keywords.length,
+    startedAt: started.job.startedAt ?? Date.now(),
+    depth,
+    keywords,
+  };
+  remember(job);
+  return job;
+}
+
 async function storeResults(job: InflightSerpJob, results: RawSerpResult[]): Promise<SerpRunOutcome> {
   const now = Date.now();
   // Deeper pages kept as rank + domain (see compactSerpItems): the client's
@@ -379,6 +586,27 @@ export function collectSerpJob(job: InflightSerpJob): Promise<SerpRunOutcome> {
   // Registered BEFORE the first poll goes out, so a Stop or a second collector
   // arriving while that request is in flight finds this entry, not nothing.
   collecting.set(job.jobId, entry);
+  if (job.server) {
+    entry.promise = (async () => {
+      try {
+        const { job: done, stopped } = await pollServerJob(job.jobId, entry, report);
+        // Whatever the page does now, the server keeps the job and stores its answers. A watch that ended early (Stop) leaves it written down.
+        if (!stopped) forgetSerpJob(job.jobId);
+        // The answers were stored on the server (market store and vault): bring them into this browser now, so the screens show the new check at once.
+        await pullVaultNow();
+        const outcome = done ? outcomeOfServerJob(done) : { checked: 0, errors: 0 };
+        if (done?.error && outcome.checked === 0 && outcome.errors === 0) throw new Error(done.error);
+        return stopped ? { ...outcome, onServer: true, stopped, aborted: false } : { ...outcome, onServer: true };
+      } catch (e) {
+        if (e instanceof SerpJobLostError) forgetSerpJob(job.jobId);
+        throw e;
+      } finally {
+        collecting.delete(job.jobId);
+      }
+    })();
+    entry.promise.catch(() => {});
+    return entry.promise;
+  }
   entry.promise = (async () => {
     try {
       const { status, stopped, aborted } = await pollSerpJob(job.jobId, entry, report);
@@ -457,13 +685,27 @@ export async function freshSerpKeywords(
  * treats every call identically.
  */
 export async function runSerpChecks(input: RunSerpChecksInput, onProgress?: ProgressFn): Promise<SerpRunOutcome> {
-  const { login, password, mode } = requireDataForSeoCreds();
   const keywords = [...new Set(input.keywords.map((k) => k.trim()).filter(Boolean))];
   if (keywords.length === 0) return { checked: 0, errors: 0 };
   const depth = normalizeSerpDepth(input.depth ?? DEFAULT_SERP_DEPTH);
 
   onProgress?.(1, `Checking ${keywords.length} keyword(s)…`);
   const cityFrom: SerpCheckedFrom = { kind: "city-center", label: `${input.locationName.split(",")[0]} (city center)` };
+
+  // The server runs it, writes its task ids down and stores its answers; this page only follows. null: this server has no such route.
+  const onServer = await startServerJob(input, keywords, depth, cityFrom);
+  if (onServer) {
+    const collected = collectSerpJob(onServer);
+    const unwatch = onProgress ? watchSerpJob(onServer.jobId, onProgress) : () => {};
+    try {
+      return await collected;
+    } finally {
+      unwatch();
+    }
+  }
+
+  // No server route (a local run with only the companion): the companion job, held by this browser.
+  const { login, password, mode } = requireDataForSeoCreds();
   const origins: Record<string, SerpCheckedFrom> = {};
   const items = keywords.map((keyword, i) => {
     const pt = input.points?.[keyword];

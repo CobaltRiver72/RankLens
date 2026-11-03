@@ -13,6 +13,7 @@ import { Loader2, Search, ShieldCheck } from "lucide-react";
 import { db, type SerpCheck, type SerpDevice, type TrackedKeyword } from "@/lib/db";
 import { DepthPicker, useSerpDepth } from "@/views/serp/DepthPicker";
 import {
+  adoptServerJobs,
   collectSerpJob,
   estimateSerpRun,
   forgetSerpJob,
@@ -95,18 +96,21 @@ interface PlannedBatch {
   fresh: number;
 }
 
-function useInflightSerpJobs(): InflightSerpJob[] {
+function useInflightSerpJobs(projectId: string): InflightSerpJob[] {
   const [jobs, setJobs] = React.useState(inflightSerpJobs);
   React.useEffect(() => {
     const sync = () => setJobs(inflightSerpJobs());
     sync();
-    return subscribeInflightSerpJobs(sync);
-  }, []);
+    const off = subscribeInflightSerpJobs(sync);
+    // Checks the server is still running for this client (a reload, another tab, Claude): written down here so the form says "waiting" and collects them.
+    void adoptServerJobs(projectId);
+    return off;
+  }, [projectId]);
   return jobs;
 }
 
 function addOutcome(a: SerpRunOutcome | null, b: SerpRunOutcome): SerpRunOutcome {
-  return { checked: (a?.checked ?? 0) + b.checked, errors: (a?.errors ?? 0) + b.errors, firstError: a?.firstError ?? b.firstError };
+  return { checked: (a?.checked ?? 0) + b.checked, errors: (a?.errors ?? 0) + b.errors, firstError: a?.firstError ?? b.firstError, ...(a?.pending || b.pending ? { pending: (a?.pending ?? 0) + (b.pending ?? 0) } : {}) };
 }
 
 /** One tracked keyword with where it is checked and its newest good check. */
@@ -373,7 +377,7 @@ export function CheckNow({ projectId, projectDomain, identity, defaults, presele
   const stopRef = React.useRef(false);
 
   // A check started before this form mounted is collected here rather than forgotten: only ever re-polled, nothing posts a paid job again.
-  const inflight = useInflightSerpJobs();
+  const inflight = useInflightSerpJobs(projectId);
   const attached = React.useRef(new Set<string>());
   const [resumeProgress, setResumeProgress] = React.useState<{ pct: number; msg: string } | null>(null);
   const [recovered, setRecovered] = React.useState<SerpRunOutcome | null>(null);
@@ -488,6 +492,8 @@ export function CheckNow({ projectId, projectDomain, identity, defaults, presele
         out.checked += res.checked;
         out.errors += res.errors;
         out.firstError ??= res.firstError;
+        out.pending = (out.pending ?? 0) + (res.pending ?? 0);
+        out.onServer ||= res.onServer;
         if (res.stopped) {
           out.stopped = true;
           out.aborted = res.aborted;
@@ -738,7 +744,8 @@ export function CheckNow({ projectId, projectDomain, identity, defaults, presele
               It cost {fmtMoney(Math.max(0, result.balances.before - result.balances.after))}. DataForSEO balance ${result.balances.before.toFixed(4)} → ${result.balances.after.toFixed(4)}.
             </>
           )}
-          {result.stopped && (result.aborted ? " Nothing more will be posted." : " This companion could not cancel the job, so batches it had already queued may still be billed.")}
+          {result.pending ? ` ${result.pending} more ${result.pending === 1 ? "is" : "are"} still on the way from Google: the server stores each one when it arrives, nothing to do here.` : ""}
+          {result.stopped && (result.onServer ? " The searches already posted keep running on the server and are stored as Google answers; nothing more will be posted." : result.aborted ? " Nothing more will be posted." : " This companion could not cancel the job, so batches it had already queued may still be billed.")}
           {error ? ` Then: ${error}` : null}
         </Note>
       )}

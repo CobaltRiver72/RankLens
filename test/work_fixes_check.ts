@@ -51,6 +51,9 @@ g.fetch = (async (input: unknown, init?: { method?: string; body?: unknown }) =>
   const path = String(input).replace(/^.*?\/v1\//, "/v1/");
   const method = init?.method ?? "GET";
   const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : undefined;
+  // The server's own Google check jobs (server/serpJobs.mjs) are not part of these checks: this stub is "a server with no such route", so the
+  // companion path below is the one exercised. The server path is test/checknow_durable.ts.
+  if (path.startsWith("/api/market/serp-jobs")) return new Response(JSON.stringify({ error: "no route" }), { status: 404 });
   calls.push({ method, path, body });
   // A poll that never ends would hang the run with delays collapsed to zero.
   // Answering "gone" instead turns that into a failed assertion.

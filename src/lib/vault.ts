@@ -1852,6 +1852,19 @@ async function poll(): Promise<void> {
 
 /** The newest remote version seen and not yet pulled, and when the run of changes began. */
 let remoteSettling: { mtime: number; firstAt: number } | null = null;
+
+/**
+ * Pull what another writer saved, right now, instead of at the next 4-second tick (which also waits for the writer to go quiet). Used after the
+ * server stored an answer for this browser (a Google check run on the server): the screens then show the new check at once. Never throws.
+ */
+export async function pullVaultNow(): Promise<void> {
+  if (!enabled || !ready || syncSuspended()) return;
+  try {
+    await pullNow();
+  } catch {
+    /* the next tick does it */
+  }
+}
 /** The longest a pull waits for a busy remote writer to go quiet. */
 const PULL_SETTLE_MAX_MS = 20_000;
 

@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { ConfirmCost } from "@/components/ui/confirm-cost";
 import { Note } from "@/components/ui/note";
 import { Select } from "@/components/ui/field";
-import { estimateSerpRun, runSerpChecks, type SerpRunOutcome } from "@/lib/serp/serpCheck";
+import { adoptServerJobs, collectSerpJob, estimateSerpRun, inflightSerpJobs, runSerpChecks, subscribeInflightSerpJobs, watchSerpJob, type InflightSerpJob, type SerpRunOutcome } from "@/lib/serp/serpCheck";
 import { LEGACY_SERP_DEPTH, normalizeSerpDepth } from "@/lib/serp/depth";
 import type { SerpCheck, SerpCheckedFrom } from "@/lib/serp/types";
 import { fetchDfsBalance } from "@/lib/serp/balance";
@@ -21,6 +21,8 @@ import { fmtMoney } from "@/lib/ui/format";
 function runKey(c: SerpCheck, depth?: number): string {
   return [c.locationScope, c.locationCode ?? "", c.locationName.trim().toLowerCase(), c.device, depthOf(c, depth), c.askedLocation?.locationCoordinate ?? ""].join("|");
 }
+/** One search, whatever its newest check: keyword, place and device. */
+const searchKeyOf = (c: SerpCheck) => [c.keyword.trim().toLowerCase(), c.locationScope, c.locationCode ?? "", c.locationName.trim().toLowerCase(), c.device].join("|");
 /** The depth a re-run reads: the check's own, or deeper when `depth` asks for more (never shallower). */
 const depthOf = (c: SerpCheck, depth?: number) => Math.max(normalizeSerpDepth(c.depth ?? LEGACY_SERP_DEPTH), depth ? normalizeSerpDepth(depth) : 0);
 
@@ -47,12 +49,47 @@ export function CheckAgain({ checks, label = "Check again", depth, onDone }: { c
   // DataForSEO's balance just before and just after the run: the difference is what the run really cost.
   const [balances, setBalances] = React.useState<{ before: number | null; after: number | null } | null>(null);
   const cost = searches.reduce((sum, c) => sum + estimateSerpRun(1, depthOf(c, depth)).estUsd, 0);
-  const key = `${searches.map((c) => c.id).join(",")}|${depth ?? ""}`;
+  // The searches' identity, not their newest check's id: the new check lands in `checks` as soon as it is stored, and that must not wipe the note that says so.
+  const key = `${searches.map(searchKeyOf).join(",")}|${depth ?? ""}`;
   React.useEffect(() => {
     setPhase("idle");
     setError("");
     setResult(null);
   }, [key]);
+
+  // A check for this search that is already running on the server (the page was reloaded, or another tab started it): shown as waiting, collected, never bought again.
+  const projectId = checks[0]?.projectId;
+  const [waitingJob, setWaitingJob] = React.useState<InflightSerpJob | null>(null);
+  const attached = React.useRef(new Set<string>());
+  React.useEffect(() => {
+    if (!projectId) return;
+    const mine = new Set(searches.map((c) => c.keyword.trim().toLowerCase()));
+    const look = () => setWaitingJob(inflightSerpJobs().find((j) => j.server && j.projectId === projectId && (j.keywords ?? []).some((k) => mine.has(k.trim().toLowerCase()))) ?? null);
+    look();
+    const off = subscribeInflightSerpJobs(look);
+    void adoptServerJobs(projectId);
+    return off;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId, key]);
+  React.useEffect(() => {
+    if (!waitingJob || phase !== "idle" || attached.current.has(waitingJob.jobId)) return;
+    attached.current.add(waitingJob.jobId);
+    setPhase("running");
+    setMsg("Waiting for Google's answer (this check was started earlier)…");
+    const off = watchSerpJob(waitingJob.jobId, (_p, m) => setMsg(m));
+    collectSerpJob(waitingJob)
+      .then((o) => {
+        setResult(o);
+        setPhase("done");
+        onDone?.(o);
+      })
+      .catch((e) => {
+        setError(e instanceof Error ? e.message : String(e));
+        setPhase("idle");
+      })
+      .finally(off);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [waitingJob, phase]);
   if (!searches.length) return null;
 
   async function run() {
@@ -133,6 +170,7 @@ export function CheckAgain({ checks, label = "Check again", depth, onDone }: { c
             {result.checked} checked{result.errors ? `, ${result.errors} failed (hover for why)` : ""}.
           </span>{" "}
           The new result{result.checked === 1 ? " is" : "s are"} in the history; the old ones stay.
+          {result.pending ? ` ${result.pending} more ${result.pending === 1 ? "is" : "are"} still on the way from Google: the server stores each one when it arrives.` : ""}
           {balances?.before != null && balances.after != null && (
             <> DataForSEO balance ${balances.before.toFixed(4)} → ${balances.after.toFixed(4)} (spent {fmtMoney(Math.max(0, balances.before - balances.after))}).</>
           )}

@@ -12,8 +12,9 @@
 //   - one job at a time per client: a repeated call (a tool that timed out and was asked again) gets the running job, never a second purchase;
 //   - the spend ceiling is asked before anything is posted; nothing here starts on its own, and nothing is ever deleted.
 //
-// The browser's own "Check now" keeps its in-flight jobs in the browser (src/lib/serp/serpCheck.ts); this is the same idea on the server for
-// the tools, which have no browser to remember them.
+// The app's own "Check now" / "Check again" / "Check deeper" run here too (source "person", src/lib/serp/serpCheck.ts): the page only starts the job and
+// follows it. Before (2026-11-03, 407 Sunset Customs) the page held the task, so a reload, a closed tab or a stopped companion job lost an answer that was
+// already paid for. Now closing the page changes nothing: the job, its task ids and its answers live here.
 // ---------------------------------------------------------------------------
 
 import crypto from "node:crypto";
@@ -47,6 +48,7 @@ function proofRow(proof) {
     ...(proof.used ? { usedLocation: proof.used } : {}),
     ...(proof.seDomain ? { seDomain: proof.seDomain } : {}),
     ...(proof.resultsCount != null ? { resultsCount: proof.resultsCount } : {}),
+    ...(proof.costUsd != null ? { costUsd: proof.costUsd } : {}),
   };
 }
 
@@ -189,10 +191,11 @@ export function createSerpJobs({ vault, store, spend, serp, stateFile, now = Dat
       ...(entry.from ? { checkedFrom: entry.from } : {}),
       ...(taskId ? { taskId } : {}),
       ...(r.error ? { error: String(r.error) } : {}),
-      createdBy: actor,
+      // A check a person started in the app is theirs: it must not wear Claude's badge.
+      ...(job.source === "person" ? {} : { createdBy: actor }),
     };
     try {
-      store.addCheck(row, "claude");
+      store.addCheck(row, job.source === "person" ? "manual" : "claude");
     } catch (e) {
       log.warn?.(`[serp-jobs] a check could not be stored in the market store: ${e?.message || e}`);
     }
@@ -259,7 +262,7 @@ export function createSerpJobs({ vault, store, spend, serp, stateFile, now = Dat
               e.postedAt = postedAt;
               e.item = req.find((q) => q.id === String(t.id));
               // `ask`: what was asked, so the answer can still be stored if the job itself has dropped out of the state file (it keeps 40 jobs).
-              store.addListTask?.({ taskId: t.taskId, kind: "qualify", project: job.client, postedAt, request: { jobId: job.id, n: e.n, ask: askOf(job, e) } });
+              store.addListTask?.({ taskId: t.taskId, kind: "qualify", project: job.client, postedAt, request: { jobId: job.id, n: e.n, ask: askOf(job, e), ...(job.source === "person" ? { source: "person" } : {}) } });
             }
             save(); // every task id on disk at once
           },
@@ -318,16 +321,20 @@ export function createSerpJobs({ vault, store, spend, serp, stateFile, now = Dat
     const client = String(spec.client || "");
     if (!client) throw Object.assign(new Error("client is required"), { status: 400 });
     const kind = spec.kind === "qualify" ? "qualify" : "check";
-    const live = state.jobs.find((j) => j.client === client && j.status === "running" && j.kind === kind);
-    if (live) return { job: live, already: true };
+    const person = spec.source === "person";
+    const depth = Math.max(10, Math.min(100, Math.round(Number(spec.depth) / 10) * 10 || 20));
     // A job with late answers is "waiting", not "running": a second call for the same checks used to buy every one of them again while the
     // first job's answers were still on their way (free to read). A waiting job counts as live when the new list asks for one of the checks it
     // still has open; a different list is not held up behind it.
     const openKeys = (j) => new Set(j.entries.filter((x) => x.status === "posted").map((x) => openKey(x.keyword, x.location, x.device)));
     const wanted = (Array.isArray(spec.entries) ? spec.entries : []).filter((e) => !e.reuse).map((e) => openKey(e.keyword, e.location, e.device === "mobile" ? "mobile" : "desktop"));
+    // Claude's tools hold one running job per client (a tool that timed out and asks again gets it). A person in the app can have several going (Check
+    // again on one keyword while Check deeper waits on another): only a job that already has one of the same checks open, at least as deep, is joined.
+    const openNow = (j) => new Set(j.entries.filter((x) => x.status === "posted" || x.status === "queued" || x.status === "posting").map((x) => openKey(x.keyword, x.location, x.device)));
+    const live = state.jobs.find((j) => j.client === client && j.status === "running" && j.kind === kind && (!person || (j.depth >= depth && wanted.some((w) => openNow(j).has(w)))));
+    if (live) return { job: live, already: true };
     const waiting = state.jobs.find((j) => j.client === client && j.status === "waiting" && j.kind === kind && wanted.some((w) => openKeys(j).has(w)));
     if (waiting) return { job: waiting, already: true };
-    const depth = Math.max(10, Math.min(100, Math.round(Number(spec.depth) / 10) * 10 || 20));
     const entries = (Array.isArray(spec.entries) ? spec.entries : []).slice(0, 2000).map((e, n) => {
       const base = { n, keyword: String(e.keyword), location: String(e.location ?? ""), scope: e.scope === "state" ? "state" : "local", ...(e.locationCode != null ? { locationCode: e.locationCode } : {}), device: e.device === "mobile" ? "mobile" : "desktop", ...(e.coordinate ? { coordinate: String(e.coordinate) } : {}), ...(e.from ? { from: e.from } : {}) };
       return e.reuse ? { ...base, status: "reused", result: e.reuse.result, checkId: e.reuse.checkId, answeredAt: e.reuse.checkedAt } : { ...base, status: "queued" };
@@ -416,7 +423,7 @@ export function createSerpJobs({ vault, store, spend, serp, stateFile, now = Dat
           ...(e.from ? { checkedFrom: e.from } : {}),
           ...(c.taskId ? { taskId: c.taskId } : {}),
           ...(c.error ? { error: c.error } : {}),
-          createdBy: actor,
+          ...(job.source === "person" ? {} : { createdBy: actor }),
         };
         vaultQueue.push({ row, entry: e });
         n++;
@@ -521,7 +528,7 @@ export function createSerpJobs({ vault, store, spend, serp, stateFile, now = Dat
           // Stored in the market store under the id the job would have used (once: the same answer twice is a no-op). No vault row: the job's own
           // state, which says which client's SERP Explorer row it was, is gone.
           try {
-            store.addCheck({ id: `${t.request.jobId}|${t.request.n}`, projectId: t.project, keyword: a.keyword, locationScope: a.locationScope, ...(a.locationCode != null ? { locationCode: a.locationCode } : {}), locationName: a.locationName, device: a.device, checkedAt: r.checkedAt || t.postedAt, items: r.items ?? [], itemTypes: r.itemTypes ?? [], depth: a.depth, ...(r.proof ? { proof: r.proof } : {}), ...(a.from ? { checkedFrom: a.from } : {}), taskId: t.taskId, ...(r.error ? { error: String(r.error) } : {}) }, "claude");
+            store.addCheck({ id: `${t.request.jobId}|${t.request.n}`, projectId: t.project, keyword: a.keyword, locationScope: a.locationScope, ...(a.locationCode != null ? { locationCode: a.locationCode } : {}), locationName: a.locationName, device: a.device, checkedAt: r.checkedAt || t.postedAt, items: r.items ?? [], itemTypes: r.itemTypes ?? [], depth: a.depth, ...(r.proof ? { proof: r.proof } : {}), ...(a.from ? { checkedFrom: a.from } : {}), taskId: t.taskId, ...(r.error ? { error: String(r.error) } : {}) }, t.request?.source === "person" ? "manual" : "claude");
           } catch (e) {
             log.warn?.(`[serp-jobs] an answer for a job no longer kept could not be stored: ${e?.message || e}`);
             return;

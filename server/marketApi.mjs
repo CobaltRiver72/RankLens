@@ -768,7 +768,8 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
           return job ? sendJson(res, 200, { ok: true, job }) : sendJson(res, 404, { ok: false, code: "no-such-job", message: "No Google check job with that id (the server keeps the last 40)." }), true;
         }
         if (!needClient()) return true;
-        return sendJson(res, 200, { ok: true, jobs: serpJobs.list(client).map(({ entries, ...j }) => ({ ...j, entries: entries.length })) }), true;
+        // `entries` stays the count (fields are only added): `open` / `answered` / `failed` say how far a job is, `keywords` and `places` what it asked.
+        return sendJson(res, 200, { ok: true, jobs: serpJobs.list(client).map(({ entries, ...j }) => ({ ...j, entries: entries.length, open: entries.filter((e) => e.status === "posted" || e.status === "queued" || e.status === "posting").length, answered: entries.filter((e) => e.status === "answered").length, failed: entries.filter((e) => e.status === "failed").length, keywords: [...new Set(entries.map((e) => e.keyword))].slice(0, 100), places: [...new Set(entries.map((e) => `${e.location}|${e.device}`))].slice(0, 20) })) }), true;
       }
       if (p === "/api/market/serp-jobs/applied" && req.method === "POST") {
         if (!serpJobs) return sendJson(res, 503, { ok: false, code: "serp-jobs-off" }), true;
