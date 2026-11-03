@@ -653,6 +653,9 @@ function KeywordCell({ r }: { r: Row }) {
         <span className="min-w-0 truncate font-medium" title={[k.query, k.priority && `${k.priority} priority`, k.evidence && `Evidence: ${k.evidence}`].filter(Boolean).join("\n")}>
           {k.query}
         </span>
+      </div>
+      {/* The badges on their own line: beside the keyword they took the whole cell and the keyword shrank to nothing (2026-11-03). */}
+      <div className="flex flex-wrap items-center gap-1.5">
         <ClaudeBadge row={k} />
         {k.tier === "supporting" && <Chip variant="money">supporting</Chip>}
         {(() => {
