@@ -20,17 +20,30 @@ const DAY = 86_400_000;
 const KISS = "Kissimmee,Florida,United States";
 const PIN = { lat: 28.2881951, lng: -81.3550295, source: "gbp", confirmedAt: 1 };
 const base = { business: { addressLocality: "Kissimmee", addressRegion: "FL", postalCode: "34741" }, homePoint: PIN };
-const withMode = (mode, extra = {}) => ({ ...base, checkLocation: { mode, ...extra } });
+// Both query types on one mode (own city and "near me"); the defaults are the city name and the pin.
+const withMode = (mode, extra = {}) => ({ ...base, checkLocation: { mode, nearMe: mode, ...extra } });
 const own = { query: "ceramic coating kissimmee", location: "Kissimmee, FL" };
 const nearMe = { query: "tint near me", location: "Kissimmee, FL" };
 const other = { query: "window tinting st cloud fl", location: "St. Cloud, FL" };
 
 // --- the choice -----------------------------------------------------------------------------------------------------
 {
-  assert.equal(checkLocationMode(base), "city", "no setting: the city name");
+  assert.equal(checkLocationMode(base), "city", "no setting: the client's own city is asked by the city name");
+  assert.equal(checkLocationMode(base, "nearMe"), "pin", "no setting: a near-me keyword stays on the shop pin (a city-name near-me check came back statewide)");
+  const d0 = organicPlace(base, own);
+  assert.deepEqual([d0.kind, d0.point, d0.zip, d0.label], ["city-name", null, null, "Kissimmee, FL"], "default, own city: a confirmed pin is NOT used");
+  const dn = organicPlace(base, nearMe);
+  assert.deepEqual([dn.kind, dn.label, dn.point.lat], ["home", "Shop pin", PIN.lat], "default, near me: the pin");
+  assert.match(dn.why, /near me/);
+  const unconfirmed = { ...base, homePoint: { ...PIN, confirmedAt: undefined } };
+  assert.equal(organicPlace(unconfirmed, nearMe).kind, "city-name", "default, near me, no confirmed pin: the city name");
+  // The two types are set apart: near me can move without the own-city keywords, and the other way round.
+  assert.equal(organicPlace({ ...base, checkLocation: { mode: "city", nearMe: "city" } }, nearMe).kind, "city-name");
+  assert.equal(organicPlace({ ...base, checkLocation: { mode: "pin" } }, own).kind, "home");
+  assert.equal(organicPlace({ ...base, checkLocation: { mode: "pin" } }, nearMe).kind, "home", "nearMe left out: the pin");
+  assert.equal(organicPlace({ ...base, checkLocation: { mode: "zip", nearMe: "city" } }, own).kind, "zip");
+  assert.equal(organicPlace({ ...base, checkLocation: { mode: "zip", nearMe: "city" } }, nearMe).kind, "city-name");
   for (const k of [own, nearMe]) {
-    const d = organicPlace(base, k);
-    assert.deepEqual([d.kind, d.point, d.zip, d.label], ["city-name", null, null, "Kissimmee, FL"], "default: a confirmed pin is NOT used for the ordinary Google checks");
     assert.equal(organicPlace(withMode("city"), k).kind, "city-name");
     const z = organicPlace(withMode("zip"), k);
     assert.deepEqual([z.kind, z.zip, z.label, z.point], ["zip", { zip: "34741", locationName: "34741,Florida,United States" }, "ZIP 34741", null]);
@@ -60,10 +73,12 @@ const other = { query: "window tinting st cloud fl", location: "St. Cloud, FL" }
   // Maps, the Local Finder and the grid keep the pin whatever the setting is.
   for (const m of ["city", "zip", "pin"]) assert.equal(resolveCheckPoint(withMode(m), nearMe, { surface: "maps" }).kind, "home", `maps keep the pin (${m})`);
   assert.equal(resolveCheckPoint(base, nearMe, { surface: "maps" }).label, "Shop pin");
-  assert.equal(resolveCheckPoint(base, nearMe), null, "organic default: no point");
+  assert.equal(resolveCheckPoint(base, own), null, "organic default, own city: no point");
+  assert.equal(resolveCheckPoint(base, nearMe).kind, "home", "organic default, near me: the pin");
   assert.equal(resolveCheckPoint(withMode("pin"), nearMe).kind, "home");
   assert.deepEqual(placeFrom(organicPlace(withMode("zip"), own)), { kind: "zip", label: "ZIP 34741", zip: "34741" });
   assert.deepEqual(placeFrom(organicPlace(base, own)), { kind: "city-name", label: "Kissimmee, FL" });
+  assert.deepEqual(placeFrom(organicPlace(base, nearMe)), { kind: "home", label: "Shop pin", lat: PIN.lat, lng: PIN.lng });
   assert.equal(cityNameLabel("Kissimmee,Florida,United States"), "Kissimmee, FL");
   ok("the choice: city name by default; ZIP or pin only when the client's setting says so; other cities and state/national never move; Maps keeps the pin");
 }
@@ -201,8 +216,8 @@ function fakeVault(tables) {
   const proj = (id, extra) => ({ id, name: id, client: `https://${id}.invalid/`, ...base, rankSchedule: { cadence: "daily", depth: 20 }, mapsSchedule: { on: true, zoom: 12 }, ...extra });
   const kw = (id, query, location) => ({ id: `${id}|${query}`, projectId: id, query, status: "active", location });
   const vault = fakeVault({
-    project: [proj("pc"), proj("pz", { checkLocation: { mode: "zip" } }), proj("pp", { checkLocation: { mode: "pin" } })],
-    trackedKeyword: ["pc", "pz", "pp"].flatMap((id) => [kw(id, "tint near me", "Kissimmee, FL"), kw(id, "window tinting st cloud fl", "St. Cloud, FL")]),
+    project: [proj("pc"), proj("pz", { checkLocation: { mode: "zip", nearMe: "zip" } }), proj("pp", { checkLocation: { mode: "pin", nearMe: "city" } })],
+    trackedKeyword: ["pc", "pz", "pp"].flatMap((id) => [kw(id, "tint near me", "Kissimmee, FL"), kw(id, "ceramic coating kissimmee", "Kissimmee, FL"), kw(id, "window tinting st cloud fl", "St. Cloud, FL")]),
     serpCheck: [],
   });
   const b = book();
@@ -217,19 +232,21 @@ function fakeVault(tables) {
   const sched = createRankScheduler({ vault, store: st, spend: { async reserve() { return { ok: true }; } }, serp, maps, stateFile: path.join(dir, "s.json"), now: () => clock });
   await sched.run();
   const rowOf = (id, q) => st.latest(id).find((c) => c.keyword === q);
-  // Default client: the city name (its code), the row says so.
-  assert.equal(rowOf("pc", "tint near me").checkedFrom.kind, "city-name");
-  assert.equal(rowOf("pc", "tint near me").checkedFrom.label, "Kissimmee, FL");
-  assert.equal(rowOf("pc", "tint near me").askedLocation.locationCode, 1015116);
-  assert.equal(rowOf("pc", "tint near me").askedLocation.locationCoordinate, undefined);
-  // ZIP client: the ZIP's code for its own city / near me, the city for St. Cloud.
-  const z = rowOf("pz", "tint near me");
-  assert.deepEqual([z.checkedFrom.kind, z.checkedFrom.label, z.askedLocation.zip, z.askedLocation.locationCode], ["zip", "ZIP 34741", "34741", 9010999]);
+  // Default client: its own city by the city name (its code), "near me" from the pin (the default for that type); the rows say so.
+  const city = rowOf("pc", "ceramic coating kissimmee");
+  assert.deepEqual([city.checkedFrom.kind, city.checkedFrom.label, city.askedLocation.locationCode, city.askedLocation.locationCoordinate], ["city-name", "Kissimmee, FL", 1015116, undefined]);
+  const nm = rowOf("pc", "tint near me");
+  assert.deepEqual([nm.checkedFrom.kind, nm.checkedFrom.label, nm.askedLocation.locationCoordinate], ["home", "Shop pin", "28.2881951,-81.3550295,200"]);
+  // ZIP client: the ZIP's code for both types, the city for St. Cloud.
+  for (const q of ["tint near me", "ceramic coating kissimmee"]) {
+    const z = rowOf("pz", q);
+    assert.deepEqual([z.checkedFrom.kind, z.checkedFrom.label, z.askedLocation.zip, z.askedLocation.locationCode], ["zip", "ZIP 34741", "34741", 9010999]);
+  }
   assert.equal(rowOf("pz", "window tinting st cloud fl").checkedFrom.kind, "city-name");
   assert.equal(rowOf("pz", "window tinting st cloud fl").askedLocation.zip, undefined);
-  // Pin client: the coordinate.
-  const p = rowOf("pp", "tint near me");
-  assert.deepEqual([p.checkedFrom.kind, p.checkedFrom.label, p.askedLocation.locationCoordinate], ["home", "Shop pin", "28.2881951,-81.3550295,200"]);
+  // Own city on the pin, near me on the city name: set apart.
+  assert.deepEqual([rowOf("pp", "ceramic coating kissimmee").checkedFrom.kind, rowOf("pp", "ceramic coating kissimmee").askedLocation.locationCoordinate], ["home", "28.2881951,-81.3550295,200"]);
+  assert.deepEqual([rowOf("pp", "tint near me").checkedFrom.kind, rowOf("pp", "tint near me").askedLocation.locationCode], ["city-name", 1015116]);
   assert.equal(rowOf("pp", "window tinting st cloud fl").checkedFrom.kind, "city-name");
   // Maps: every client from the pin, at its zoom.
   const mapsFor = askedMaps.filter((m) => m.keyword === "tint near me");
@@ -237,7 +254,7 @@ function fakeVault(tables) {
   assert.ok(mapsFor.every((m) => m.locationCoordinate === "28.2881951,-81.3550295,12z"), "Maps keeps the pin for every Check location");
   // The ZIP the list lacks: the row says the city was used.
   clock += DAY;
-  vault.tables.project.find((x) => x.id === "pz").checkLocation = { mode: "zip", zip: "99999" };
+  vault.tables.project.find((x) => x.id === "pz").checkLocation = { mode: "zip", nearMe: "zip", zip: "99999" };
   await sched.run();
   const f = rowOf("pz", "tint near me");
   assert.deepEqual([f.checkedFrom.kind, f.checkedFrom.fellBackFrom, f.askedLocation.placeFallback, f.askedLocation.locationCode], ["city-name", "zip", true, 1015116]);
@@ -254,14 +271,15 @@ function fakeVault(tables) {
   ];
   const plan = (p, extra = {}) => planChecks({ p, tables: { serpCheck: [] }, roster, wanted, override: null, depth: 20, recheck: true, ...extra });
   const def = plan({ id: "p", ...base });
-  assert.deepEqual(def.entries.map((e) => [e.from.kind, e.from.label]), [["city-name", "Kissimmee, FL"], ["city-name", "Kissimmee, FL"], ["city-name", "St. Cloud, FL"]]);
-  assert.ok(def.entries.every((e) => !e.coordinate && !e.zip), "default: no coordinate, no ZIP");
+  assert.deepEqual(def.entries.map((e) => [e.from.kind, e.from.label]), [["home", "Shop pin"], ["city-name", "Kissimmee, FL"], ["city-name", "St. Cloud, FL"]], "default: near me from the pin, own city and other cities by name");
+  assert.deepEqual(def.entries.map((e) => e.coordinate ?? null), ["28.2881951,-81.3550295,200", null, null]);
+  assert.ok(def.entries.every((e) => !e.zip));
   assert.equal(def.count, 3);
-  const zip = plan({ id: "p", ...base }, { checkLocation: { mode: "zip" } });
+  const zip = plan({ id: "p", ...base }, { checkLocation: { mode: "zip", nearMe: "zip" } });
   assert.deepEqual(zip.entries.map((e) => e.zip?.zip ?? null), ["34741", "34741", null], "a ZIP for the own-city and near-me keywords, the city for St. Cloud, a keyword not on the roster included");
   assert.deepEqual(zip.entries.map((e) => e.from.label), ["ZIP 34741", "ZIP 34741", "St. Cloud, FL"]);
   assert.equal(zip.groups[0].checkedFrom["tint near me"], "ZIP 34741");
-  const pin = plan({ id: "p", ...base }, { checkLocation: { mode: "pin" } });
+  const pin = plan({ id: "p", ...base }, { checkLocation: { mode: "pin", nearMe: "pin" } });
   assert.deepEqual(pin.entries.map((e) => e.coordinate ?? null), ["28.2881951,-81.3550295,200", "28.2881951,-81.3550295,200", null]);
   // The client's saved setting is read when no one-run choice is given; an explicit location is never moved.
   assert.equal(plan({ id: "p", ...withMode("zip") }).entries[0].zip.zip, "34741");

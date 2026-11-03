@@ -87,7 +87,8 @@ const SFSC = { lat: 26.1421, lng: -81.7948 };
   assert.equal(resolveCheckPoint(pinMode(unconfirmed), { query: "x", location: "Estero, FL", checkFrom: estero }).kind, "city", "a point the user placed needs no shop pin");
   assert.equal(resolveCheckPoint(pinMode(unconfirmed), { query: "x", checkFrom: { kind: "home" } }), null, "'the shop' without a confirmed pin is not a point");
   assert.equal(resolveCheckPoint(pinMode(confirmed), { query: "x", checkFrom: { kind: "point", lat: 200, lng: 1 } }), null, "a bad point is no point, never a guess");
-  assert.equal(resolveCheckPoint(confirmed, { query: "auto detailing near me", location: "Naples, FL" }), null, "the default: the city name, not the pin");
+  assert.equal(resolveCheckPoint(confirmed, { query: "ceramic coating naples", location: "Naples, FL" }), null, "the default for the client's own city: the city name, not the pin");
+  assert.equal(resolveCheckPoint(confirmed, { query: "auto detailing near me", location: "Naples, FL" }).kind, "home", "the default for near me: the pin");
   assert.equal(resolveCheckPoint(confirmed, { query: "auto detailing near me", location: "Naples, FL" }, { surface: "maps" }).kind, "home", "Maps keeps the pin");
   assert.equal(checkedFromLabel(null, "Naples,Florida,United States"), "Naples (city center)");
   assert.equal(cityOf("Naples,Florida,United States"), "naples");
@@ -371,9 +372,11 @@ function fakeVault(tables) {
   // 2. The user confirms the pin: near-me and own-city keywords now run from the shop; Estero still from the city / its own point.
   clock += DAY;
   vault.tables.project[0].homePoint.confirmedAt = clock;
-  // The default is the city name now: a confirmed pin changes the ordinary Google checks only when the client's Check location is the pin.
+  // The defaults since 2026-11-03: the client's own city by the city name, near me from the pin.
+  askedSerp.length = 0;
   await sched.run();
-  assert.equal(by(askedSerp, "auto detailing near me").locationCoordinate, undefined, "a confirmed pin, default Check location: still the city name");
+  assert.equal(by(askedSerp, "auto detailing near me").locationCoordinate, "26.1421,-81.7948,200", "a confirmed pin, defaults: near me from the pin");
+  assert.equal(by(askedSerp, "ceramic coating naples").locationCoordinate, undefined, "a confirmed pin, defaults: the client's own city by the city name");
   clock += DAY;
   vault.tables.project[0].checkLocation = { mode: "pin" };
   askedSerp.length = 0;

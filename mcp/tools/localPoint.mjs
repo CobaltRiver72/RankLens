@@ -157,15 +157,16 @@ export function registerLocalPointTools(server) {
     {
       title: "Where a client's own-city and “near me” Google checks are made from",
       description:
-        "Read or set a client's Check location: `city` (Google is asked about the city by name: the default), `zip` (the shop's ZIP code, as a DataForSEO location; give `zip` or it uses the business postal code) or `pin` (the confirmed shop pin, an exact spot). It decides the client's own-city and “near me” keywords only: every other city is asked by its name, and the Google Maps check, the Local Finder and the map grid always use the pin. A keyword's own set_keyword_check_from wins over it. Without `mode` it only reads the setting and says where the client's keywords are checked from. It spends nothing, but the next check runs from the new place, so the change log notes a new starting point and reads no moves across it; checks already stored are never changed. Change a client only when the owner says so (docs/RANK-ACCURACY.md has the evidence). dryRun first.",
+        "Read or set a client's Check location, per type of keyword: `mode` for its own-city keywords (default `city`) and `nearMe` for its “near me” keywords (default `pin`: a city-name check of a near-me keyword came back statewide in organic, so those stay on the pin until docs/RANK-ACCURACY.md's comparison test says otherwise). Each is `city` (Google is asked about the city by name), `zip` (the shop's ZIP code, as a DataForSEO location; give `zip` or it uses the business postal code) or `pin` (the confirmed shop pin; with none confirmed the city name is used). Every other city is asked by its name, and the Google Maps check, the Local Finder and the map grid always use the pin. A keyword's own set_keyword_check_from wins. Without `mode` or `nearMe` it only reads the setting and says where the client's keywords are checked from. It spends nothing, but the next check runs from the new place, so the change log notes a new starting point and reads no moves across it; checks already stored are never changed. Change a client only when the owner says so. dryRun first.",
       inputSchema: {
         project: PROJECT,
-        mode: z.enum(CHECK_LOCATION_MODES).optional().describe('"city" (default), "zip" or "pin". Leave out to read.'),
-        zip: z.string().max(12).optional().describe("For mode zip: five digits. Default: the client's business postal code."),
+        mode: z.enum(CHECK_LOCATION_MODES).optional().describe('The own-city keywords: "city" (default), "zip" or "pin". Leave out to keep it.'),
+        nearMe: z.enum(CHECK_LOCATION_MODES).optional().describe('The “near me” keywords: "pin" (default), "city" or "zip". Leave out to keep it.'),
+        zip: z.string().max(12).optional().describe("For zip: five digits. Default: the client's business postal code."),
         dryRun: DRY_RUN,
       },
     },
-    guarded(async ({ project, mode, zip, dryRun }) => {
+    guarded(async ({ project, mode, nearMe, zip, dryRun }) => {
       const { p, tables } = await freshProject(project);
       const roster = (tables.trackedKeyword || []).filter((x) => x.projectId === p.id && x.status === "active");
       const sample = (pp) => {
@@ -176,24 +177,27 @@ export function registerLocalPointTools(server) {
         }
         return by;
       };
-      const cur = checkLocationMode(p);
+      const cur = { mode: checkLocationMode(p), nearMe: checkLocationMode(p, "nearMe") };
       const words = (m, z) => (m === "city" ? "the city name" : m === "zip" ? `ZIP ${z}` : "the shop pin");
-      const state = { project: projectRef(p), checkLocation: { mode: cur, isDefault: !p.checkLocation, ...(p.checkLocation?.zip ? { zip: p.checkLocation.zip } : {}), shopZip: homeZip(p)?.zip ?? null, pinConfirmed: !!confirmedHome(p) }, keywordsCheckedFrom: sample(p) };
-      if (!mode) return json({ ...state, summary: `${p.name}: Google checks of the client's own city and “near me” keywords are made from ${words(cur, homeZip(p)?.zip)}${p.checkLocation ? "" : " (the default)"}. Pass mode to change it.` });
+      const state = { project: projectRef(p), checkLocation: { ...cur, isDefault: !p.checkLocation, ...(p.checkLocation?.zip ? { zip: p.checkLocation.zip } : {}), shopZip: homeZip(p)?.zip ?? null, pinConfirmed: !!confirmedHome(p) }, keywordsCheckedFrom: sample(p) };
+      if (!mode && !nearMe) return json({ ...state, summary: `${p.name}: its own-city keywords are checked from ${words(cur.mode, homeZip(p)?.zip)}, its “near me” keywords from ${words(cur.nearMe, homeZip(p)?.zip)}${p.checkLocation ? "" : " (the defaults)"}. Pass mode and/or nearMe to change it.` });
       if (zip && !zip5(zip)) throw new Error(`"${zip}" is not a ZIP code (five digits).`);
-      const next = { mode, ...(mode === "zip" && zip ? { zip: zip5(zip) } : p.checkLocation?.zip && mode === "zip" ? { zip: p.checkLocation.zip } : {}), setAt: clock().now, by: CLAUDE };
+      const to = { mode: mode ?? cur.mode, nearMe: nearMe ?? cur.nearMe };
+      const usesZip = to.mode === "zip" || to.nearMe === "zip";
+      const next = { mode: to.mode, nearMe: to.nearMe, ...(usesZip && zip ? { zip: zip5(zip) } : usesZip && p.checkLocation?.zip ? { zip: p.checkLocation.zip } : {}), setAt: clock().now, by: CLAUDE };
       const after = { ...p, checkLocation: next };
-      if (mode === "zip" && !homeZip(after)) throw new Error(`${p.name} has no ZIP code to check from: pass zip, or fill in the postal code and state in Client → business facts.`);
-      const plan = { from: cur, to: mode, ...(mode === "zip" ? { zip: homeZip(after).zip } : {}), keywordsAfter: sample(after) };
-      const warn = mode === "pin" && !confirmedHome(p) ? " The shop pin is not confirmed yet, so these checks stay on the city name until the user confirms it (Client → Location)." : "";
-      const same = cur === mode && (mode !== "zip" || homeZip(after)?.zip === homeZip(p)?.zip);
-      if (dryRun || same) return json({ ...state, dryRun: true, wrote: false, summary: same && !dryRun ? `Already ${words(mode, plan.zip)}: nothing to change.` : `Would check the client's own-city and “near me” keywords from ${words(mode, plan.zip)} (now ${words(cur, homeZip(p)?.zip)}). The change log starts a new baseline for them.${warn}`, plan });
+      if (usesZip && !homeZip(after)) throw new Error(`${p.name} has no ZIP code to check from: pass zip, or fill in the postal code and state in Client → business facts.`);
+      const plan = { from: cur, to, ...(usesZip ? { zip: homeZip(after).zip } : {}), keywordsAfter: sample(after) };
+      const warn = (to.mode === "pin" || to.nearMe === "pin") && !confirmedHome(p) ? " The shop pin is not confirmed yet, so keywords set to the pin stay on the city name until the user confirms it (Client → Location)." : "";
+      const same = cur.mode === to.mode && cur.nearMe === to.nearMe && (!usesZip || homeZip(after)?.zip === homeZip(p)?.zip);
+      const say = `own-city keywords from ${words(to.mode, plan.zip)}, “near me” keywords from ${words(to.nearMe, plan.zip)}`;
+      if (dryRun || same) return json({ ...state, dryRun: true, wrote: false, summary: same && !dryRun ? `Already ${say}: nothing to change.` : `Would check ${say}. The change log starts a new baseline for the keywords that move.${warn}`, plan });
       const out = await writeTables(["project"], (t) => {
         const row = (t.project || []).find((x) => x.id === p.id);
         if (!row) throw new Error(`${p.name} was not found.`);
         return { ops: [{ op: "put", table: "project", row: { ...row, checkLocation: next, updatedAt: clock().now } }] };
       });
-      return json({ project: projectRef(p), ...writeReport(`${p.name}: the client's own-city and “near me” keywords are checked from ${words(mode, plan.zip)}.${warn}`, out), plan });
+      return json({ project: projectRef(p), ...writeReport(`${p.name}: ${say}.${warn}`, out), plan });
     }),
   );
 }

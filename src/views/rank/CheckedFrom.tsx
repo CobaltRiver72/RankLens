@@ -7,7 +7,7 @@ import * as React from "react";
 import { Loader2, MapPin } from "lucide-react";
 import { db, type Project, type TrackedKeyword } from "@/lib/db";
 import { geocode } from "@/lib/market/client";
-import { confirmedHome, organicPlace, validPoint, type CheckFrom } from "@/lib/serp/point";
+import { checkLocationMode, confirmedHome, organicPlace, validPoint, type CheckFrom, type CheckLocationMode } from "@/lib/serp/point";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { Field, Select } from "@/components/ui/field";
@@ -17,6 +17,7 @@ import { SettingRow } from "@/components/ui/setting-row";
 
 type Mode = "auto" | "home" | "city" | "point";
 
+const modeWords = (m: CheckLocationMode) => (m === "pin" ? "the shop pin" : m === "zip" ? "the shop's ZIP code" : "the city name");
 const modeOf = (k: TrackedKeyword): Mode => (k.checkFrom ? k.checkFrom.kind : "auto");
 
 /** The chip: "Shop", "Estero center", "Naples (city center)". */
@@ -97,8 +98,7 @@ export function CheckedFromEditor({ project, keyword }: { project: Project; keyw
       </div>
       {mode === "auto" && (
         <p className="text-xs text-muted-foreground">
-          {project.checkLocation?.mode === "pin" ? "The shop pin" : project.checkLocation?.mode === "zip" ? "The shop's ZIP code" : "The city name"} for “near me” searches and {project.business?.addressLocality ?? "the shop's own city"}; the city name for any other city (the client's Check location, in Client → Location).
-          {project.checkLocation?.mode === "pin" && !home && " The shop's pin isn't confirmed yet, so every check uses the city name."}
+          Searches for {project.business?.addressLocality ?? "the shop's own city"}: {modeWords(checkLocationMode(project))}; “near me” searches: {modeWords(checkLocationMode(project, "nearMe"))}; any other city: the city name (the client's Check location, in Client → Location).
         </p>
       )}
       {mode === "city" && (

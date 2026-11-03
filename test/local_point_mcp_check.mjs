@@ -191,14 +191,14 @@ async function main() {
   assert.equal(same.homePoint.confirmed, true, "the same pin stays confirmed");
   // Since 2026-11-03 a confirmed pin does not move the ordinary Google checks by itself: the client's Check location (default: the city name) decides.
   const reading = await call("set_check_location", { project: P.id });
-  assert.deepEqual([reading.checkLocation.mode, reading.checkLocation.isDefault, reading.checkLocation.pinConfirmed], ["city", true, true]);
+  assert.deepEqual([reading.checkLocation.mode, reading.checkLocation.nearMe, reading.checkLocation.isDefault, reading.checkLocation.pinConfirmed], ["city", "pin", true, true]);
   const dryPin = await call("set_check_location", { project: P.id, mode: "pin", dryRun: true });
   assert.equal(dryPin.wrote, false);
   assert.ok("Shop pin" in dryPin.plan.keywordsAfter, "the dry run says where the keywords would be checked from");
   assert.equal((await vaultTable("project"))[0].checkLocation, undefined, "a dry run writes nothing");
   await call("set_check_location", { project: P.id, mode: "zip" }, { expectError: true }); // no postal code on this client
   const setPin = await call("set_check_location", { project: P.id, mode: "pin" });
-  assert.equal(setPin.plan.to, "pin");
+  assert.deepEqual(setPin.plan.to, { mode: "pin", nearMe: "pin" });
   assert.equal((await vaultTable("project"))[0].checkLocation.mode, "pin");
   const plan = await call("set_keyword_check_from", { project: P.id, keyword: "auto detailing near me", from: "home", dryRun: true });
   assert.equal(plan.plan.after, "Shop pin");

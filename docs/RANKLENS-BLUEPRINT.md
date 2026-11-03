@@ -2796,7 +2796,7 @@ hold, and what they wrote in their intake form. Every other page reads it.
     keywords with their own location keep it. After a save: **Use Wilmington, NC for N** (the keywords with no location) and **Move N
     to …** / **Keep them** (the keywords on the old default). Free. Per-service locations are not built (see the SERP Tracker
     section).
-  - **Check location** card (2026-11-03): where the client's own-city and “near me” Google checks are made from: **The city name** (default), **The shop's ZIP code** (a ZIP field, default the business postal code, **Save**) or **The shop pin**. Other cities are always asked by name; the map pack, Local Finder and map grid always use the pin. Changing it starts a new baseline in the change log. MCP: `set_check_location`. Evidence and test plan: docs/RANK-ACCURACY.md.
+  - **Check location** card (2026-11-03): where the client's Google checks are made from, one choice for **Searches for {city}** (default **The city name**) and one for **“Near me” searches** (default **The shop pin**, because a city-name near-me check came back statewide), each **The city name**, **The shop's ZIP code** (a ZIP field, default the business postal code, **Save**) or **The shop pin**. Other cities are always asked by name; the map pack, Local Finder and map grid always use the pin. Changing it starts a new baseline in the change log. MCP: `set_check_location`. Evidence and test plan: docs/RANK-ACCURACY.md.
 - Owner tab: **First name**, **Last name**, **Goes by**, **Role** (Owner, Founder, CEO, Other), **Job title shown**,
   **Photo URL**, **Phone**, **Email**, **Gender** (for your reference only), **Date of birth**, **Education**, **Occupation**,
   **Disambiguating description**, **Short bio**.

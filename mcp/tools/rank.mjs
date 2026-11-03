@@ -724,7 +724,7 @@ export function registerRankTools(server) {
         device: DEVICE_OR_BOTH.optional().describe('Override every keyword\'s device: "desktop", "mobile", or "both" (each keyword checked on a computer AND a phone: twice the checks and the cost). Default: the keyword\'s saved device, else the client\'s (set_rank_schedule), else desktop; a keyword saved as both is checked on both.'),
         depth: z.number().int().min(10).max(100).optional().describe("How many Google results to read, 10–100 in steps of 10. Default 100. DataForSEO bills per 10 results: 100 costs $0.006 a keyword, 10 costs $0.0006."),
         recheck: z.boolean().optional().describe("Also re-buy keywords checked in the last 12 hours."),
-        checkLocation: z.enum(["city", "zip", "pin"]).optional().describe("For THIS run only, where the client's own-city and “near me” keywords are checked from: the city name, the shop's ZIP, or the shop pin. Default: the client's Check location (set_check_location). Nothing is saved. Use it for a comparison (docs/RANK-ACCURACY.md), with recheck: true, and run the client's own setting LAST so its latest check stays the normal one."),
+        checkLocation: z.enum(["city", "zip", "pin"]).optional().describe("For THIS run only (both own-city and “near me” keywords), where they are checked from: the city name, the shop's ZIP, or the shop pin. Default: the client's Check location (set_check_location). Nothing is saved. Use it for a comparison (docs/RANK-ACCURACY.md), with recheck: true, and run the client's own setting LAST so its latest check stays the normal one."),
         zip: z.string().max(12).optional().describe("With checkLocation zip: the ZIP (default: the client's business postal code)."),
         dryRun: DRY_RUN.describe("true: return the plan and estimated cost only. Same as leaving confirm off."),
         confirm: z.boolean().optional().describe("Must be true to actually run: real checks cost money."),
@@ -757,7 +757,7 @@ export function registerRankTools(server) {
       // Each keyword is checked from where the client's Check location says (the city name by default; set_check_location), or from a point of its own.
       // A location the caller names overrides this: they asked for that place.
       if (zip && !zip5(zip)) throw new Error(`"${zip}" is not a ZIP code (five digits).`);
-      const oneRun = checkLocation ? { mode: checkLocation, ...(checkLocation === "zip" && zip ? { zip: zip5(zip) } : {}) } : null;
+      const oneRun = checkLocation ? { mode: checkLocation, nearMe: checkLocation, ...(checkLocation === "zip" && zip ? { zip: zip5(zip) } : {}) } : null;
       if (oneRun?.mode === "zip" && !homeZip({ ...client, checkLocation: oneRun })) throw new Error(`${p.name} has no ZIP code to check from: pass zip, or fill in the postal code and state in Client → business facts.`);
       const planned = planChecks({ p: client, tables, roster, wanted, override, depth, recheck, open: await openChecksOf(p.id), checkLocation: oneRun });
       const count = planned.count;

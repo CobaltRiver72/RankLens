@@ -43,16 +43,21 @@ export interface CheckFrom {
 }
 
 /**
- * Where the client's own-city and "near me" Google checks (organic) are made from, one choice per client (2026-11-03, docs/RANK-ACCURACY.md):
- *   "city": the city name Google is asked about (DataForSEO location_name/code). The default.
+ * Where the client's own-city and "near me" Google checks (organic) are made from, one choice per query type (2026-11-03, docs/RANK-ACCURACY.md):
+ *   "city": the city name Google is asked about (DataForSEO location_name/code).
  *   "zip":  the shop's ZIP code as a DataForSEO location ("30004,Georgia,United States").
  *   "pin":  the shop's confirmed pin as an exact coordinate (what these checks used before 2026-11-03).
- * Other cities' keywords are always checked by city name, and Maps, the Local Finder and the map grid always use the pin.
- * A keyword's own `checkFrom` still wins over this.
+ * `mode` is for the client's own-city keywords (default "city"); `nearMe` for its "near me" keywords (default "pin": a city-name check of a
+ * "near me" keyword came back statewide in organic, Tint Pros Fresno 3 Nov, so those stay on the pin until the comparison test says otherwise;
+ * with no confirmed pin they use the city name). Other cities' keywords are always checked by city name, and Maps, the Local Finder and the
+ * map grid always use the pin. A keyword's own `checkFrom` still wins over this.
  */
 export type CheckLocationMode = "city" | "zip" | "pin";
 export interface CheckLocationSetting {
+  /** For the client's own-city keywords. */
   mode: CheckLocationMode;
+  /** For its "near me" keywords. Absent: the default, the pin. */
+  nearMe?: CheckLocationMode;
   /** The ZIP to check from in "zip" mode. Absent: the client's business postal code. */
   zip?: string;
   /** When and by whom it was set (the change log and the audit read it). */
@@ -61,6 +66,7 @@ export interface CheckLocationSetting {
 }
 export const CHECK_LOCATION_MODES: CheckLocationMode[] = ["city", "zip", "pin"];
 export const DEFAULT_CHECK_LOCATION: CheckLocationMode = "city";
+export const DEFAULT_NEAR_ME_LOCATION: CheckLocationMode = "pin";
 
 export interface LatLng {
   lat: number;
@@ -160,10 +166,10 @@ export interface ResolvedPoint extends LatLng {
   why: string;
 }
 
-/** The mode a client's organic checks use: its setting, or the default (the city name). */
-export function checkLocationMode(project: { checkLocation?: CheckLocationSetting | null } | null | undefined): CheckLocationMode {
-  const m = project?.checkLocation?.mode;
-  return m === "zip" || m === "pin" || m === "city" ? m : DEFAULT_CHECK_LOCATION;
+/** The mode a client's organic checks use for a type of keyword: its setting, or the default (the city name for its own city, the pin for "near me"). */
+export function checkLocationMode(project: { checkLocation?: CheckLocationSetting | null } | null | undefined, kind: "ownCity" | "nearMe" = "ownCity"): CheckLocationMode {
+  const m = kind === "nearMe" ? project?.checkLocation?.nearMe : project?.checkLocation?.mode;
+  return m === "zip" || m === "pin" || m === "city" ? m : kind === "nearMe" ? DEFAULT_NEAR_ME_LOCATION : DEFAULT_CHECK_LOCATION;
 }
 
 /** The ZIP's five digits from "34741", "34741-1234" or "FL 34741"; null when there are none. */
@@ -222,8 +228,8 @@ export function cityNameLabel(location?: string | null): string {
  * The one decision: where an organic Google check of this keyword is made from.
  *   1. The keyword's own `checkFrom` (a point, a city's point, the shop pin): as given.
  *   2. A keyword checked across its state or the whole country is never moved: that was chosen to see the wider results.
- *   3. The client's own city and its "near me" keywords follow the client's Check location: the city name (default), the shop's
- *      ZIP, or the confirmed pin. A ZIP or a pin that cannot be used (no ZIP saved, pin not confirmed) falls back to the city name.
+ *   3. The client's own city follows the client's Check location (default: the city name) and its "near me" keywords follow
+ *      the "near me" choice (default: the confirmed pin); either can be the city name, the shop's ZIP, or the confirmed pin. A ZIP or a pin that cannot be used (no ZIP saved, pin not confirmed) falls back to the city name.
  *   4. Every other city: the city name.
  */
 export function organicPlace(project: CheckProject, keyword: CheckKeyword): ResolvedPlace {
@@ -241,10 +247,10 @@ export function organicPlace(project: CheckProject, keyword: CheckKeyword): Reso
   const kwCity = cityOf(keyword?.location);
   const ownCityKeyword = !!own && !!kwCity && own === kwCity;
   if (!nearMe && !ownCityKeyword) return city;
-  const mode = checkLocationMode(project);
+  const mode = checkLocationMode(project, nearMe ? "nearMe" : "ownCity");
   const reason = nearMe ? "a “near me” search" : "the shop's own city";
   if (mode === "pin") {
-    if (!home) return { ...city, why: "checked by the city name (the shop pin is not confirmed yet)" };
+    if (!home) return { ...city, why: `checked by the city name (the shop pin is not confirmed yet)` };
     const why = `${reason} is checked from the shop pin`;
     return { kind: "home", point: { lat: home.lat, lng: home.lng, kind: "home", label: "Shop pin", why }, zip: null, label: "Shop pin", why };
   }

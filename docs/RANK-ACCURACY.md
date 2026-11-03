@@ -10,14 +10,17 @@ Read from DataForSEO's documentation (links at the end), the free parts of our o
 
 ## 1. The short answer
 
-1. **Default every client's own-city and "near me" Google checks to the city name** (done: per-client setting *Check location*, default
-   "The city name"). Keep the shop pin for Maps, the Local Finder and the map grid, where it is right.
+1. **The method depends on the type of query, so the setting is per type** (per-client *Check location*): the client's **own-city**
+   keywords default to **the city name**; its **"near me"** keywords **stay on the shop pin** (the pin is also what Maps, the Local Finder
+   and the grid always use). Why near me stays: on 3 Nov a city-name check of a near-me keyword (Tint Pros Fresno, "office window tinting
+   near me", location code 1013804) returned a Fresno 3-pack but organic results 1 to 18 from all over California (§4). The city-name
+   default for near me is therefore **not** adopted; it is a hypothesis for the test to settle.
 2. **The pin and the city name are closer than we assumed.** DataForSEO turns both into the same thing for Google: a spot and a
    10 km radius (§3). The 200 mm radius we send is not "an exact point"; Google is told "near here, within 10 km" either way. So a
    pin check was never more exact than a city check, only centred on the shop instead of on the middle of the city.
-3. **The remaining question is a fact, not an opinion: which of pin / city name / ZIP gives results closest to a real searcher in that
-   city.** My stored-data read cannot settle it (§4), and the three-way test from 30 Oct never came back. §6 is a small test that
-   costs **$0.29** (or $0.14 without a repeat). Until its results are in, only the default changes; no client is moved to a ZIP.
+3. **The remaining question is a fact, not an opinion: for each type of query, which of pin / city name / ZIP gives results closest to a
+   real searcher in that city.** My stored-data read cannot settle it (§4), and the three-way test from 30 Oct never came back. §6 is a small test that
+   costs **$0.29** (or $0.14 without a repeat). Until its results are in, only own-city keywords change (pin → city name, for clients whose pin was confirmed); near-me keywords stay as they were; no client is moved to a ZIP.
 4. Every check now records **what was sent** and **where DataForSEO says it ran**, and every screen and the monthly report say where it
    was made from ("Kissimmee, FL", "Shop pin", "ZIP 34741").
 
@@ -77,6 +80,7 @@ is open, not an answer.**
 | Observation | Where | What it says |
 |---|---|---|
 | "ceramic coating near me" **from the pin** (28 Oct): all 10 organic results are Orlando / Kissimmee businesses or local Yelp pages; the local pack is Orlando-area shops. | 407 Sunset Customs | A pin check of a "near me" keyword can look fully local. |
+| "office window tinting near me" **by the city name** (3 Nov 21:02 UTC, job `job_mw167x9t_mpb3pe`, `location_code 1013804`, computer, depth 20): the 3-pack is Fresno shops, but organic 1 to 18 are statewide (Modesto, Anaheim Yelp, Bakersfield, West Covina Yelp, Sonoma, Sacramento, Murrieta). | Tint Pros Fresno (the PM) | **The strongest evidence so far that a city-name check of a "near me" keyword is not local in organic.** Beside 407's pin check of "ceramic coating kissimmee" (28 Oct, organic all Kissimmee-local), it is why near me keeps the pin by default. Still two different keywords, clients and days: the test has to hold the keyword fixed. |
 | "tint near me" **by the city name** (30 Oct): Yelp pages for Dothan AL, Troy AL, Madison AL, Rayne LA, a Cleveland OH shop, a Natomas CA shop, a Tulsa OK Facebook post. The local pack is Kissimmee shops. | 407 Sunset Customs | A **city-name** check of a "near me" keyword can be full of far-away results. So "use the city name" does not by itself remove far-away results; for this keyword the organic list is noisy and **the local pack is the local answer**. (Different keyword and day from the row above: not a controlled comparison.) |
 | 24% of pin-checked "near me" results were far-away shops against 11% for city-name checks. | DaVinci Detail, stored-data comparison of 30 Oct (the PM's) | The only measured difference we have, and it points against the pin. One client, uncontrolled. |
 | The 3-way test (pin vs ZIP vs city name) of 30 Oct was posted but never compared: `job_mvum91sj_3vjl98` (Precision, ZIP 30004), `job_mvumc8wz_hz9tnj` (DaVinci, ZIP 48036), `job_mvun2pwv_j548l9` (Tint Pros, city). | PM | DataForSEO keeps a posted task's answer 30 days and reading it again is free: **those answers are readable until about 29 Nov**, worth reading before buying anything (§6, step 0). |
@@ -85,9 +89,9 @@ is open, not an answer.**
 
 | Check | Method | Why |
 |---|---|---|
-| Organic, the client's own city (e.g. "ceramic coating kissimmee") | **City name** (code), by default. ZIP or pin only if the test says so for that client. | One request that matches how a searcher in the city is placed; no dependence on a pin someone must confirm. |
+| Organic, the client's own city (e.g. "ceramic coating kissimmee") | **City name** (code), by default. ZIP or pin only if the test says so for that client. | The city is in the words of the query, so the query itself already places the search; no dependence on a pin someone must confirm. (To be confirmed by the test, §6.) |
 | Organic, another city (e.g. "window tinting st cloud fl") | **That city's name**, always. | A pin in Kissimmee is the wrong place to ask about St. Cloud. Unchanged. |
-| Organic, "near me" | **City name** by default (the client's city). Read it together with the local pack: the organic list of a "near me" keyword is noisy (§4). Candidate to move to ZIP after the test. | |
+| Organic, "near me" | **Shop pin** by default, until the test says otherwise (a city-name near-me check was statewide, §4). With no confirmed pin: the city name, and the row says so. ZIP is a candidate. Read the organic list together with the local pack. | A "near me" search has no city in the words, so the place has to come from the location we send; the pin is the only place that is the shop. |
 | Organic, whole state or whole country | **Unchanged**: never moved. | Chosen on purpose. |
 | Google Maps | **Pin**, zoom 12, depth 100, `search_places: false` for local-intent keywords (already a per-client switch). | Maps is a map: the point matters and zoom sets the window. |
 | Local Finder | **Pin**, zoom 12 (valid 4z–18z). | Same. |
@@ -105,11 +109,14 @@ Also read the free location list once (`GET /v3/serp/google/locations/us`) to co
 
 - Clients: **407 Sunset Customs** (Kissimmee FL, 34741), **Precision Auto Styling** (30004 GA), **DaVinci of Michigan** (48036 MI), **Tint Pros** (the one in the 30 Oct test). Chosen because their shops sit different distances from their city's centre and three of them were already in the 30 Oct test.
   Before the run: each needs its shop point and ZIP on record (a confirmed pin, or the listing's point).
-- Keywords per client: 4 own-city service searches, 3 "near me", 2 other-city, 1 broad. Taken from each client's tracked list.
+- Keywords per client, by type, because the answer is per type: **4 own-city** searches (city in the words), **3 "near me"** (no city in the
+  words), **2 other-city**, 1 broad. Taken from each client's tracked list, with the same keyword in all three ways. Include the exact
+  keyword from 3 Nov ("office window tinting near me", Tint Pros Fresno) as one of its near-me cases, and 407's "ceramic coating near me" and
+  "ceramic coating kissimmee" (a near-me and an own-city keyword of the same service).
 - Three ways: **pin** (`checkLocation: "pin"`), **city name** (`"city"`), **ZIP** (`"zip"`). All three are one run each with
   `run_serp_check { checkLocation, recheck: true }`; nothing is saved to the client. Run the client's own setting (city) **last**, so
   its latest stored check is the normal one (each arm is a stored check; the change log will note the switches as "info").
-- Compare per keyword: (a) how many of the top 20 are far-away (the city named in the result is outside the client's metro), (b) how
+- **Compare within each type** (own-city vs own-city, near me vs near me), never across types. Per keyword: (a) how many of the top 20 are far-away (the city named in the result is outside the client's metro), (b) how
   many of the top 10 agree with the other two, (c) where the client stands in each, (d) whether the local pack matches the Maps check
   from the same point, (e) repeat once to see the run-to-run noise: a difference smaller than the noise is not a difference.
 
@@ -123,9 +130,10 @@ Also read the free location list once (`GET /v3/serp/google/locations/us`) to co
 
 **Total I'm asking for: $0.29** (depth 20, with the repeat). Nothing else is spent.
 
-**How the result is used.** The method with the fewest far-away results, the best agreement with the Maps local pack, and that is stable
-between the two runs becomes the default per client with one call: `set_check_location { project, mode }` (or the Check location card in
-Client → Location). Changing it starts a new baseline in the change log; stored checks are never changed.
+**How the result is used.** Per type, the method with the fewest far-away results, the best agreement with the Maps local pack, and that is stable
+between the two runs becomes the default: `set_check_location { project, mode, nearMe }` (`mode` is the own-city type, `nearMe` the near-me type), or the
+two choices on the Check location card in Client → Location. If the pin also beats the city name for own-city keywords at a client whose shop is far
+from its city's centre, that client alone is set to the pin. Changing it starts a new baseline in the change log; stored checks are never changed.
 
 ## 7. Other DataForSEO features worth adding, with their cost
 
@@ -143,12 +151,13 @@ Client → Location). Changing it starts a new baseline in the change log; store
 
 ## 8. What was built (no spend)
 
-- **Per-client Check location** (`project.checkLocation`): `city` (default), `zip`, `pin`. One function decides, `organicPlace()` in
+- **Per-client Check location** (`project.checkLocation`), **per type of query**: `mode` for own-city keywords (default `city`) and `nearMe` for "near me"
+  keywords (default `pin`), each `city`, `zip` or `pin`. One function decides, `organicPlace()` in
   `src/lib/serp/point.ts`, and is used by the schedule, Check now, Check again, the MCP's `run_serp_check` and `qualify_keywords`, and the
   recover tool. Maps, the Local Finder and the grid call `resolveCheckPoint(…, { surface: "maps" })` and keep the pin.
 - **Where to flip a client:** Client → Location → *Check location*, or `set_check_location { project, mode, zip? }` (dry run first). Nothing is
-  changed for any client today except the default: **clients with a confirmed pin whose own-city and "near me" checks used the pin now use the city
-  name** (the change log notes one "now checked from Kissimmee, FL (was Shop pin)" per keyword).
+  changed for any client today except the default: **clients with a confirmed pin whose own-city checks used the pin now use the city
+  name** (the change log notes one "now checked from Kissimmee, FL (was Shop pin)" per keyword). "Near me" checks do not change.
 - **The check row records what was sent and where DataForSEO says it ran:** `askedLocation` (code, name, ZIP, coordinate, and whether a ZIP the
   list lacked fell back to the city), `checkedFrom` (kind and words), `usedLocation.point` (the spot and radius Google was given, from the check link).
 - **Every screen says where a check was made from:** the keyword chip ("Kissimmee, FL" / "ZIP 34741" / "Shop pin"), the check's detail sheet (with the

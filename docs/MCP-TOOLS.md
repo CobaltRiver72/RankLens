@@ -564,12 +564,13 @@ Set where a tracked keyword's Google checks are run from: `home` (the confirmed 
 
 ### `set_check_location`
 
-Read or set a client's Check location: where its own-city and “near me” Google checks are made from. `city` (the city name: the default), `zip` (the shop's ZIP as a DataForSEO location) or `pin` (the confirmed shop pin). Every other city is asked by its name; Maps, the Local Finder and the map grid always use the pin; a keyword's own `set_keyword_check_from` wins. Without `mode` it only reads. Spends nothing; the change log notes a new starting point; stored checks never change. Evidence: docs/RANK-ACCURACY.md.
+Read or set a client's Check location, per type of keyword: `mode` for its own-city keywords (default `city`) and `nearMe` for its “near me” keywords (default `pin`). Each is `city` (the city name), `zip` (the shop's ZIP as a DataForSEO location) or `pin` (the confirmed shop pin). Every other city is asked by its name; Maps, the Local Finder and the map grid always use the pin; a keyword's own `set_keyword_check_from` wins. Without `mode` it only reads. Spends nothing; the change log notes a new starting point; stored checks never change. Evidence: docs/RANK-ACCURACY.md.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
-| `mode` | `city` \| `zip` \| `pin` |  | Leave out to read. |
+| `mode` | `city` \| `zip` \| `pin` |  | Own-city keywords. Leave out to keep it. |
+| `nearMe` | `city` \| `zip` \| `pin` |  | “Near me” keywords. Leave out to keep it. |
 | `zip` | string |  | For mode zip: five digits. Default: the client's business postal code. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
