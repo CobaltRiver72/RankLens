@@ -12,6 +12,7 @@ import { originKey } from "../src/lib/serp/changes.ts";
 import { locationMismatch } from "../src/lib/serp/suspect.ts";
 import { itemOf } from "../server/recoverChecks.mjs";
 import { openMarketStore } from "../server/marketStore.mjs";
+import { planChecks } from "../mcp/serpJob.mjs";
 import { createRankScheduler } from "../server/rankScheduler.mjs";
 
 const ok = (m) => console.log(`  ✓ ${m}`);
@@ -241,6 +242,31 @@ function fakeVault(tables) {
   const f = rowOf("pz", "tint near me");
   assert.deepEqual([f.checkedFrom.kind, f.checkedFrom.fellBackFrom, f.askedLocation.placeFallback, f.askedLocation.locationCode], ["city-name", "zip", true, 1015116]);
   ok("the scheduler: each client's Check location reaches the request and the stored row; Maps keeps the pin; a missing ZIP falls back and says so");
+}
+
+// --- the MCP plan (run_serp_check / qualify_keywords): the same decision, and a one-run choice that saves nothing -----------------------
+{
+  const roster = [{ id: "a", projectId: "p", query: "tint near me", location: "Kissimmee, FL", status: "active" }];
+  const wanted = [
+    { keyword: "tint near me", location: "Kissimmee, FL", devices: ["desktop"] },
+    { keyword: "ceramic coating kissimmee", location: "Kissimmee, FL", devices: ["desktop"] }, // not on the roster
+    { keyword: "window tinting st cloud fl", location: "St. Cloud, FL", devices: ["desktop"] },
+  ];
+  const plan = (p, extra = {}) => planChecks({ p, tables: { serpCheck: [] }, roster, wanted, override: null, depth: 20, recheck: true, ...extra });
+  const def = plan({ id: "p", ...base });
+  assert.deepEqual(def.entries.map((e) => [e.from.kind, e.from.label]), [["city-name", "Kissimmee, FL"], ["city-name", "Kissimmee, FL"], ["city-name", "St. Cloud, FL"]]);
+  assert.ok(def.entries.every((e) => !e.coordinate && !e.zip), "default: no coordinate, no ZIP");
+  assert.equal(def.count, 3);
+  const zip = plan({ id: "p", ...base }, { checkLocation: { mode: "zip" } });
+  assert.deepEqual(zip.entries.map((e) => e.zip?.zip ?? null), ["34741", "34741", null], "a ZIP for the own-city and near-me keywords, the city for St. Cloud, a keyword not on the roster included");
+  assert.deepEqual(zip.entries.map((e) => e.from.label), ["ZIP 34741", "ZIP 34741", "St. Cloud, FL"]);
+  assert.equal(zip.groups[0].checkedFrom["tint near me"], "ZIP 34741");
+  const pin = plan({ id: "p", ...base }, { checkLocation: { mode: "pin" } });
+  assert.deepEqual(pin.entries.map((e) => e.coordinate ?? null), ["28.2881951,-81.3550295,200", "28.2881951,-81.3550295,200", null]);
+  // The client's saved setting is read when no one-run choice is given; an explicit location is never moved.
+  assert.equal(plan({ id: "p", ...withMode("zip") }).entries[0].zip.zip, "34741");
+  assert.ok(plan({ id: "p", ...withMode("pin") }, { override: { scope: "local", locationName: KISS } }).entries.every((e) => !e.coordinate && !e.zip));
+  ok("the MCP plan: the client's Check location (or a one-run choice) decides each keyword's place, on and off the roster; an explicit location is never moved");
 }
 
 console.log("rank_accuracy_check: all passed");

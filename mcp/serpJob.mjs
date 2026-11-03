@@ -26,12 +26,19 @@ export const whoOf = (p) => ({ domain: projectDomain(p) ?? null, phone: p.busine
  * `open`: [{ keyword, location, device }] checks already bought whose answer has not been read yet (a job's late tasks, free to read later): they are
  * skipped, never bought a second time.
  */
-export function planChecks({ p, tables, roster, wanted, override, depth, recheck, reuseFresh = false, open = [] }) {
+export function planChecks({ p, tables, roster, wanted, override, depth, recheck, reuseFresh = false, open = [], checkLocation = null }) {
   const who = whoOf(p);
   const since = Date.now() - SERP_FRESH_MS;
   // Where each keyword is checked from: the client's Check location (city name by default, its ZIP, or the shop pin), or the keyword's own point.
   // With an explicit location (`override`) the keyword is checked by that place, never moved.
-  const placeFor = (kw) => (override ? null : organicPlace(p, roster.find((k) => rosterKey(k.query) === rosterKey(kw))));
+  // `checkLocation` ({ mode, zip? }) is a one-run choice that stands in for the client's own setting (a comparison run): nothing is saved.
+  const pp = checkLocation ? { ...p, checkLocation } : p;
+  const placeFor = (w) => {
+    if (override) return null;
+    const row = roster.find((k) => rosterKey(k.query) === rosterKey(w.keyword));
+    // A keyword that is not on the roster is placed by what it was asked with (its saved or given location), like a tracked one.
+    return organicPlace(pp, { ...(row ?? {}), query: w.keyword, location: w.location ?? row?.location });
+  };
   const entries = [];
   const skipped = [];
   const groups = new Map();
@@ -54,7 +61,7 @@ export function planChecks({ p, tables, roster, wanted, override, depth, recheck
             // A shallower check does not answer a deeper question.
             .filter((c) => c.projectId === p.id && !c.error && c.checkedAt >= since && c.device === device && (c.depth ?? LEGACY_SERP_DEPTH) >= depth && rosterKey(c.keyword) === rosterKey(w.keyword) && (loc.locationCode != null ? c.locationCode === loc.locationCode : (c.locationName || "").toLowerCase() === loc.locationName.toLowerCase()))
             .sort((a, b) => b.checkedAt - a.checkedAt)[0] ?? null;
-      const place = placeFor(w.keyword);
+      const place = placeFor(w);
       const pt = place?.point ?? null;
       const from = place ? placeFrom(place) : { kind: "city-name", label: cityNameLabel(loc.locationName) };
       const base = { keyword: w.keyword.trim(), location: loc.locationName, scope: loc.scope, ...(loc.locationCode != null ? { locationCode: loc.locationCode } : {}), device, ...(pt ? { coordinate: organicCoordinate(pt) } : {}), ...(place?.zip ? { zip: place.zip } : {}), from };
