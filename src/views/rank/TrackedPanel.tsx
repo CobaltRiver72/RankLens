@@ -638,56 +638,46 @@ function mostCommon(xs: readonly string[]): string | null {
 /** Tags the row already says another way: "main" is the ★, "win" is nearly every keyword. */
 const QUIET_TAGS = new Set(["main", "win"]);
 
+/**
+ * The keyword cell: exactly two lines, so it always fits a `twoLine` row (74 px) and never draws over the next one.
+ *   Line 1: ★ the keyword (the whole width; truncates with the full text on hover) and ✦ when Claude added it.
+ *   Line 2: a "not found" chip when it applies, then one quiet line (tier, depth note, place, phone, tags, target page); what does not
+ *   fit is cut at the end and sits whole in the hover. Nothing sits beside the keyword to squeeze it (2026-11-03).
+ */
 function KeywordCell({ r }: { r: Row }) {
   const { k } = r;
+  const f = findOf(r);
   const tags = (k.tags ?? []).filter((t) => !QUIET_TAGS.has(t.toLowerCase()));
-  const second = [r.placeShown, k.device === "mobile" ? "phone" : undefined, ...tags].filter(Boolean).join(" · ");
+  const depthNote = k.depthAuto ? depthNoteOf(k.depthAuto) : null;
+  const target = k.pageUrl ? `→ ${pathOf(k.pageUrl)}${r.s?.targetPosition != null ? ` · ranks #${fmtPos(r.s.targetPosition)}` : ""}` : null;
+  const parts = [k.tier === "supporting" ? "supporting" : null, depthNote, r.placeShown, k.device === "mobile" ? "phone" : null, ...tags, target].filter((x): x is string => !!x);
+  const line2 = parts.length ? parts.join(" · ") : "no target page";
+  const full = [k.query, f.label, ...parts, k.priority && `${k.priority} priority`, k.evidence && `Evidence: ${k.evidence}`].filter(Boolean).join("\n");
   return (
-    <div className="min-w-0 space-y-1.5 py-1">
-      <div className="flex items-center gap-1.5">
+    <div className="min-w-0 space-y-0.5 py-1" title={full}>
+      <div className="flex min-w-0 items-center gap-1.5">
         {r.main && (
           <span className="shrink-0 text-main" title={`Main keyword for ${r.service}`} aria-label="Main keyword">
             ★
           </span>
         )}
-        <span className="max-w-[70%] shrink-0 truncate font-medium" title={[k.query, k.priority && `${k.priority} priority`, k.evidence && `Evidence: ${k.evidence}`].filter(Boolean).join("\n")}>
-          {k.query}
-        </span>
-        {/* The keyword keeps its width (up to 70%) and the badges are clipped instead: beside it they took the whole cell and the keyword
-            shrank to nothing, and on their own line they made the row taller than the table's fixed row height (2026-11-03). */}
-        <span className="flex min-w-0 items-center gap-1.5 overflow-hidden">
-        <ClaudeBadge row={k} />
-        {k.tier === "supporting" && <Chip variant="money">supporting</Chip>}
-        {(() => {
-          const f = findOf(r);
-          return f.label ? (
-            <Chip variant={f.notRanking ? "bad" : "warning"} title={f.googleDeeper ? "Google read only this deep: re-check it deeper (above the table)." : f.notRanking ? "Not in Google's top 100 or Google Maps' top 100." : undefined}>
-              {f.notRanking ? "not ranking" : f.label.replace(/^Not in /, "not in ")}
-            </Chip>
-          ) : null;
-        })()}
-        </span>
+        <span className="min-w-0 truncate font-medium">{k.query}</span>
+        <ClaudeBadge row={k} className="shrink-0" />
       </div>
-      {k.depthAuto && (
-        <div className="truncate text-[11px] text-muted-foreground" title="This keyword's Google checks read deeper (or back to the client's depth) because of where it ranked: Keyword → Settings → Depth.">
-          {depthNoteOf(k.depthAuto)}
-        </div>
-      )}
-      <div className="truncate text-xs text-muted-foreground" title={k.pageUrl}>
-        {second && <span className="text-foreground/70">{second}</span>}
-        {second && k.pageUrl ? " · " : ""}
-        {k.pageUrl ? (
-          <>
-            → {pathOf(k.pageUrl)}
-            {r.s?.targetPosition != null ? ` · ranks #${fmtPos(r.s.targetPosition)}` : ""}
-          </>
-        ) : !second ? (
-          "no target page"
-        ) : null}
+      <div className="flex min-w-0 items-center gap-1.5 overflow-hidden text-[11px] leading-5 text-muted-foreground">
+        {f.label && (
+          <Chip variant={f.notRanking ? "bad" : "warning"} className="shrink-0" title={f.googleDeeper ? "Google read only this deep: re-check it deeper (above the table)." : f.notRanking ? "Not in Google's top 100 or Google Maps' top 100." : f.label}>
+            {f.notRanking ? "not ranking" : shortFind(f.label)}
+          </Chip>
+        )}
+        <span className="min-w-0 truncate">{line2}</span>
       </div>
     </div>
   );
 }
+
+/** The finding as a chip: "not in Google's top 20", "not in Google's top 20 or Maps" (the full words are in the hover). */
+const shortFind = (label: string) => label.replace(/^Not in /, "not in ").replace(/ or Maps' top \d+$/, " or Maps");
 
 // ---- phone cards ---------------------------------------------------------------------------------------------------------------------
 
