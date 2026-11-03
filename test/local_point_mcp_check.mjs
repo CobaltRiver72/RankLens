@@ -166,7 +166,7 @@ async function main() {
   assert.equal(dryFrom.plan.after, "Estero center");
   assert.ok(!(await vaultTable("trackedKeyword")).some((k) => k.checkFrom), "a dry run writes nothing");
   const est2 = await call("set_keyword_check_from", { project: P.id, keyword: "ceramic coating estero", from: "city", lat: 26.4381, lng: -81.8068, label: "Estero center" });
-  assert.equal(est2.plan.before, "Estero (city center)");
+  assert.equal(est2.plan.before, "Estero, FL");
   assert.deepEqual((await vaultTable("trackedKeyword")).find((k) => k.query === "ceramic coating estero").checkFrom, { kind: "city", lat: 26.4381, lng: -81.8068, label: "Estero center" });
   await call("set_keyword_check_from", { project: P.id, keyword: "ceramic coating estero", from: "point" }, { expectError: true });
   await call("set_keyword_check_from", { project: P.id, keyword: "not tracked", from: "default" }, { expectError: true });
@@ -189,12 +189,23 @@ async function main() {
   assert.equal(used.homePoint.confirmed, true);
   const same = await call("set_home_point", { project: P.id, listing: "42", confirm: true });
   assert.equal(same.homePoint.confirmed, true, "the same pin stays confirmed");
+  // Since 2026-11-03 a confirmed pin does not move the ordinary Google checks by itself: the client's Check location (default: the city name) decides.
+  const reading = await call("set_check_location", { project: P.id });
+  assert.deepEqual([reading.checkLocation.mode, reading.checkLocation.isDefault, reading.checkLocation.pinConfirmed], ["city", true, true]);
+  const dryPin = await call("set_check_location", { project: P.id, mode: "pin", dryRun: true });
+  assert.equal(dryPin.wrote, false);
+  assert.ok("Shop pin" in dryPin.plan.keywordsAfter, "the dry run says where the keywords would be checked from");
+  assert.equal((await vaultTable("project"))[0].checkLocation, undefined, "a dry run writes nothing");
+  await call("set_check_location", { project: P.id, mode: "zip" }, { expectError: true }); // no postal code on this client
+  const setPin = await call("set_check_location", { project: P.id, mode: "pin" });
+  assert.equal(setPin.plan.to, "pin");
+  assert.equal((await vaultTable("project"))[0].checkLocation.mode, "pin");
   const plan = await call("set_keyword_check_from", { project: P.id, keyword: "auto detailing near me", from: "home", dryRun: true });
-  assert.equal(plan.plan.after, "Shop");
-  assert.equal(plan.plan.before, "Shop", "near me is checked from the shop already");
+  assert.equal(plan.plan.after, "Shop pin");
+  assert.equal(plan.plan.before, "Shop pin", "with the pin as the Check location, near me is checked from the shop");
   const run = await call("run_serp_check", { project: P.id, keywords: ["auto detailing near me", "ceramic coating estero"], recheck: true });
   const g = run.plan.groups.flatMap((x) => Object.entries(x.checkedFrom));
-  assert.deepEqual(Object.fromEntries(g), { "auto detailing near me": "Shop", "ceramic coating estero": "Estero (city center)" }, "the plan says where each keyword would be checked from");
+  assert.deepEqual(Object.fromEntries(g), { "auto detailing near me": "Shop pin", "ceramic coating estero": "Estero, FL" }, "the plan says where each keyword would be checked from");
   assert.equal(run.dryRun, true, "nothing is run without confirm");
   const moved = await call("set_home_point", { project: P.id, lat: 26.15, lng: -81.79, confirm: true });
   assert.equal(moved.homePoint.confirmed, false, "moving the pin needs a new confirmation");
@@ -202,7 +213,7 @@ async function main() {
 
   // serp_snapshot shows where it was run from and the link to compare.
   const snap = await call("serp_snapshot", { project: P.id, keyword: "auto detailing near me" });
-  assert.deepEqual(snap.checkedFrom, { kind: "city-center", label: "Naples (city center)" });
+  assert.deepEqual(snap.checkedFrom, { kind: "city-center", label: "Naples (city center)" }, "a check stored before 2026-11-03 keeps what it was stored with");
   assert.equal(snap.checkUrl, "https://www.google.com/search?q=auto+detailing+near+me");
   assert.equal(snap.googleReportedResults, 123000);
   log("  ok: serp_snapshot shows checkedFrom, checkUrl and Google's result count");
