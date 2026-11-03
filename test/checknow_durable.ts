@@ -128,6 +128,19 @@ g.fetch = ((input: string, init?: { method?: string; body?: string }) => {
 const starts = () => seen.filter((c) => c.method === "POST" && c.path === "/api/market/serp-jobs/start");
 
 const sj = await import("@/lib/serp/serpCheck");
+{
+  // The price shown before a check is the one the server charges (the standard queue), whatever Verify says about "live" for index checks.
+  const { setProviderCaps } = await import("@/lib/backlinks/verifyConfig");
+  const { serpCheckCost } = await import("@/lib/serp/depth");
+  localStorage.setItem("ranklens:verify", JSON.stringify({ provider: "dataforseo", dataforseoMode: "live" }));
+  setProviderCaps({ dataforseo: true });
+  assert.equal(sj.serpCheckQueryCost(100), serpCheckCost(100, "standard"), "hosted: the standard price");
+  assert.notEqual(serpCheckCost(100, "live"), serpCheckCost(100, "standard"));
+  setProviderCaps({});
+  assert.equal(sj.serpCheckQueryCost(100), serpCheckCost(100, "live"), "a local run through the companion alone keeps the chosen mode");
+  localStorage.removeItem("ranklens:verify");
+  ok("e: the price shown is the standard queue's on a hosted server");
+}
 const PLACE = { projectId: "p1", locationScope: "local" as const, locationCode: 1015254, locationName: "Kissimmee,Florida,United States", device: "desktop" as const, depth: 100, action: "Check again" };
 const until = async (what: string, f: () => boolean | Promise<boolean>) => {
   for (let i = 0; i < 400; i++) {

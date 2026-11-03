@@ -84,6 +84,9 @@ function requireDataForSeoCreds(): { login: string; password: string; mode: "sta
  *  (unlike index-check's `site:` queries): the standard/live rate per 10
  *  results read. */
 export function serpCheckQueryCost(depth: number = DEFAULT_SERP_DEPTH): number {
+  // The server buys the standard queue whatever this browser's Verify setting says (that setting is for index checks): with the server holding the
+  // login the price shown is the standard one. Only a local run through the companion alone can read "live".
+  if (isServerManaged("dataforseo")) return serpCheckCost(depth, "standard");
   return serpCheckCost(depth, getVerifyConfig().dataforseoMode === "live" ? "live" : "standard");
 }
 
