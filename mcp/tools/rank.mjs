@@ -25,7 +25,7 @@ import { mapsPositionOut, moversExtras, trackedWithPositions } from "./rankTable
 import { mapsIdentity, mapsPositionRead } from "../../src/lib/rank/mapsPosition.ts";
 import { clientKeywordLocation } from "../../src/lib/rank/keywordLocation.ts";
 import { market } from "./competitors.mjs";
-import { organicCoordinate, resolveCheckPoint, checkedFromLabel } from "../../src/lib/serp/point.ts";
+import { organicCoordinate, resolveCheckPoint, cityNameLabel } from "../../src/lib/serp/point.ts";
 import { KEYWORD_CADENCES, addedRow, rosterPatch, withStatus } from "../../src/lib/rank/rosterRow.ts";
 import { keywordState, SCHEDULED_CHECK_PREFIX } from "../../src/lib/rank/keywordState.ts";
 import { rosterSummary } from "../../src/lib/rank/rosterSummary.ts";
@@ -516,7 +516,7 @@ export function registerRankTools(server) {
         checkedAt: iso(check.checkedAt),
         location: placeOf(check),
         // Where it was really run from and how to see the same search yourself (L0): open checkUrl in a private window.
-        checkedFrom: check.checkedFrom ?? { kind: "city-center", label: checkedFromLabel(null, check.locationName) },
+        checkedFrom: check.checkedFrom ?? { kind: "city-name", label: cityNameLabel(check.locationName) },
         ...(check.checkUrl ? { checkUrl: check.checkUrl } : {}),
         ...(check.resultsCount != null ? { googleReportedResults: check.resultsCount } : {}),
         // Same shape as /api/v1/clients/:id/serp: a set-aside check is flagged, never shown as a good one.

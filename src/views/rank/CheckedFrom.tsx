@@ -7,7 +7,7 @@ import * as React from "react";
 import { Loader2, MapPin } from "lucide-react";
 import { db, type Project, type TrackedKeyword } from "@/lib/db";
 import { geocode } from "@/lib/market/client";
-import { checkedFromLabel, confirmedHome, resolveCheckPoint, validPoint, type CheckFrom } from "@/lib/serp/point";
+import { confirmedHome, organicPlace, validPoint, type CheckFrom } from "@/lib/serp/point";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { Field, Select } from "@/components/ui/field";
@@ -21,11 +21,11 @@ const modeOf = (k: TrackedKeyword): Mode => (k.checkFrom ? k.checkFrom.kind : "a
 
 /** The chip: "Shop", "Estero center", "Naples (city center)". */
 export function CheckedFromChip({ project, keyword }: { project: Project; keyword: TrackedKeyword }) {
-  const r = resolveCheckPoint(project, keyword);
+  const r = organicPlace(project, keyword);
   return (
-    <Chip title={r ? `Checked from ${r.label}: ${r.why}` : "Checked from the middle of the city. Confirm the shop's pin (Client → Location) for an exact spot."}>
+    <Chip title={`Checked from ${r.label}: ${r.why}. Change the client's Check location in Client → Location.`}>
       <MapPin className="h-3 w-3 shrink-0" aria-hidden />
-      {checkedFromLabel(r, keyword.location)}
+      {r.label}
     </Chip>
   );
 }
@@ -97,8 +97,8 @@ export function CheckedFromEditor({ project, keyword }: { project: Project; keyw
       </div>
       {mode === "auto" && (
         <p className="text-xs text-muted-foreground">
-          The shop for “near me” searches and {project.business?.addressLocality ?? "the shop's own city"}; any other city from its center.
-          {!home && " The shop's pin isn't confirmed yet, so every check uses the middle of the city."}
+          {project.checkLocation?.mode === "pin" ? "The shop pin" : project.checkLocation?.mode === "zip" ? "The shop's ZIP code" : "The city name"} for “near me” searches and {project.business?.addressLocality ?? "the shop's own city"}; the city name for any other city (the client's Check location, in Client → Location).
+          {project.checkLocation?.mode === "pin" && !home && " The shop's pin isn't confirmed yet, so every check uses the city name."}
         </p>
       )}
       {mode === "city" && (

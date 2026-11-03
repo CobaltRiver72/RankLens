@@ -33,7 +33,7 @@ import {
 } from "@/lib/serp/serpCheck";
 import { LEGACY_SERP_DEPTH } from "@/lib/serp/depth";
 import { toSerpLocation, type SerpLocation } from "@/lib/serp/location";
-import { organicCoordinate, resolveCheckPoint } from "@/lib/serp/point";
+import { organicCoordinate, organicPlace, placeFrom } from "@/lib/serp/point";
 import type { SerpCheckedFrom } from "@/lib/serp/types";
 import { US_STATES } from "@/lib/serp/usStates";
 import { fetchDfsBalance } from "@/lib/serp/balance";
@@ -461,12 +461,14 @@ export function CheckNow({ projectId, projectDomain, identity, defaults, presele
     const out: SerpRunOutcome = { checked: 0, errors: 0 };
     let failure = "";
     try {
-      // A tracked keyword with a confirmed shop pin (or a point of its own) is checked from that exact spot, not the city.
+      // A tracked keyword is checked from where the client's Check location says (the city name by default; its ZIP; or the shop pin),
+      // or from a point of its own: the same decision the schedule makes (src/lib/serp/point.ts organicPlace).
       const project = await db.project.get(projectId);
-      const pointOf = new Map<string, { coordinate: string; from: SerpCheckedFrom }>();
+      const pointOf = new Map<string, { coordinate?: string; zip?: { zip: string; locationName: string }; from: SerpCheckedFrom }>();
       for (const r of rows) {
-        const pt = resolveCheckPoint(project, r.k);
-        if (pt) pointOf.set(r.k.query, { coordinate: organicCoordinate(pt), from: { kind: pt.kind, label: pt.label, lat: pt.lat, lng: pt.lng } });
+        const place = organicPlace(project, r.k);
+        if (place.point) pointOf.set(r.k.query, { coordinate: organicCoordinate(place.point), from: placeFrom(place) });
+        else if (place.zip) pointOf.set(r.k.query, { zip: place.zip, from: placeFrom(place) });
       }
       for (let i = 0; i < runs.length; i++) {
         const b = runs[i];

@@ -101,8 +101,10 @@ export interface DiffContext {
  * Where a check was run from, as one comparable key: a placed point or the shop by its coordinates, otherwise the city
  * (which is also what every check before 2026-10-06 was, so a check with no record counts as "city").
  */
-export function originKey(from: { kind?: string; lat?: number; lng?: number } | null | undefined): string {
-  if (!from || from.kind === "city-center" || from.lat == null || from.lng == null) return "city";
+export function originKey(from: { kind?: string; lat?: number; lng?: number; zip?: string } | null | undefined): string {
+  // A ZIP is its own origin (a different request from the city name); "city-center" (checks before 2026-11-03) and "city-name" are both the city.
+  if (from?.kind === "zip" && from.zip) return `zip:${from.zip}`;
+  if (!from || from.kind === "city-center" || from.kind === "city-name" || from.lat == null || from.lng == null) return "city";
   return `${Math.round(from.lat * 1e5) / 1e5},${Math.round(from.lng * 1e5) / 1e5}`;
 }
 
@@ -113,8 +115,8 @@ const fromLabel = (f: { label?: string } | null | undefined) => f?.label || "the
  * different spot), so the change log notes the switch and reads no moves across it.
  */
 export function diffOrigin(
-  prevFrom: { kind?: string; lat?: number; lng?: number; label?: string } | null,
-  curFrom: { kind?: string; lat?: number; lng?: number; label?: string } | null,
+  prevFrom: { kind?: string; lat?: number; lng?: number; zip?: string; label?: string } | null,
+  curFrom: { kind?: string; lat?: number; lng?: number; zip?: string; label?: string } | null,
   cur: DiffCheck,
   ctx: DiffContext,
 ): ChangeEvent[] {

@@ -69,21 +69,26 @@ const SFSC = { lat: 26.1421, lng: -81.7948 };
 
 // --- which point a keyword is checked from -------------------------------------------------------------
 {
+  // Since 2026-11-03 the shop pin is used for the ordinary Google checks only when the client's Check location is "pin" (the default is the city name);
+  // the Maps surface keeps the pin whatever it says. test/rank_accuracy_check.mjs covers the choice itself.
+  const pinMode = (p) => ({ ...p, checkLocation: { mode: "pin" } });
   const unconfirmed = { homePoint: { ...SFSC, source: "gbp" }, business: { addressLocality: "Naples" } };
   const confirmed = { homePoint: { ...SFSC, source: "gbp", confirmedAt: 1 }, business: { addressLocality: "Naples" } };
   assert.equal(confirmedHome(unconfirmed), null, "a suggestion is not used");
   assert.ok(confirmedHome(confirmed));
-  assert.equal(resolveCheckPoint(unconfirmed, { query: "auto detailing near me", location: "Naples, FL" }), null, "until the user confirms it, checks keep using the city");
-  assert.equal(resolveCheckPoint(confirmed, { query: "auto detailing near me", location: "Naples, FL" }).kind, "home");
-  assert.match(resolveCheckPoint(confirmed, { query: "auto detailing near me", location: "Naples, FL" }).why, /near me/);
-  assert.equal(resolveCheckPoint(confirmed, { query: "ceramic coating naples", location: "Naples, FL" }).kind, "home", "the client's own city: from the shop");
-  assert.equal(resolveCheckPoint(confirmed, { query: "ceramic coating naples", location: "Naples,Florida,United States" }).kind, "home", "DataForSEO's spelling reads the same");
-  assert.equal(resolveCheckPoint(confirmed, { query: "ceramic coating estero", location: "Estero, FL" }), null, "another city with no point: the city's location code");
+  assert.equal(resolveCheckPoint(pinMode(unconfirmed), { query: "auto detailing near me", location: "Naples, FL" }), null, "until the user confirms it, checks keep using the city");
+  assert.equal(resolveCheckPoint(pinMode(confirmed), { query: "auto detailing near me", location: "Naples, FL" }).kind, "home");
+  assert.match(resolveCheckPoint(pinMode(confirmed), { query: "auto detailing near me", location: "Naples, FL" }).why, /near me/);
+  assert.equal(resolveCheckPoint(pinMode(confirmed), { query: "ceramic coating naples", location: "Naples, FL" }).kind, "home", "the client's own city: from the shop");
+  assert.equal(resolveCheckPoint(pinMode(confirmed), { query: "ceramic coating naples", location: "Naples,Florida,United States" }).kind, "home", "DataForSEO's spelling reads the same");
+  assert.equal(resolveCheckPoint(pinMode(confirmed), { query: "ceramic coating estero", location: "Estero, FL" }), null, "another city with no point: the city's location code");
   const estero = { kind: "city", lat: 26.4381, lng: -81.8068, label: "Estero center" };
-  assert.deepEqual(resolveCheckPoint(confirmed, { query: "ceramic coating estero", location: "Estero, FL", checkFrom: estero }), { lat: 26.4381, lng: -81.8068, kind: "city", label: "Estero center", why: "you chose this city's point" });
-  assert.equal(resolveCheckPoint(unconfirmed, { query: "x", location: "Estero, FL", checkFrom: estero }).kind, "city", "a point the user placed needs no shop pin");
-  assert.equal(resolveCheckPoint(unconfirmed, { query: "x", checkFrom: { kind: "home" } }), null, "'the shop' without a confirmed pin is not a point");
-  assert.equal(resolveCheckPoint(confirmed, { query: "x", checkFrom: { kind: "point", lat: 200, lng: 1 } }), null, "a bad point is no point, never a guess");
+  assert.deepEqual(resolveCheckPoint(pinMode(confirmed), { query: "ceramic coating estero", location: "Estero, FL", checkFrom: estero }), { lat: 26.4381, lng: -81.8068, kind: "city", label: "Estero center", why: "you chose this city's point" });
+  assert.equal(resolveCheckPoint(pinMode(unconfirmed), { query: "x", location: "Estero, FL", checkFrom: estero }).kind, "city", "a point the user placed needs no shop pin");
+  assert.equal(resolveCheckPoint(pinMode(unconfirmed), { query: "x", checkFrom: { kind: "home" } }), null, "'the shop' without a confirmed pin is not a point");
+  assert.equal(resolveCheckPoint(pinMode(confirmed), { query: "x", checkFrom: { kind: "point", lat: 200, lng: 1 } }), null, "a bad point is no point, never a guess");
+  assert.equal(resolveCheckPoint(confirmed, { query: "auto detailing near me", location: "Naples, FL" }), null, "the default: the city name, not the pin");
+  assert.equal(resolveCheckPoint(confirmed, { query: "auto detailing near me", location: "Naples, FL" }, { surface: "maps" }).kind, "home", "Maps keeps the pin");
   assert.equal(checkedFromLabel(null, "Naples,Florida,United States"), "Naples (city center)");
   assert.equal(cityOf("Naples,Florida,United States"), "naples");
   ok("the shop pin counts only once confirmed; near-me and the client's own city use it; another city needs its own point");
@@ -356,16 +361,21 @@ function fakeVault(tables) {
   assert.equal(by(askedMaps, "tint estero").searchPlaces, false);
   assert.equal(by(askedMaps, "ceramic coating estero").searchPlaces, false, "the client's switch applies to its keywords");
   const nearMe = store2.latest("p").find((c) => c.keyword === "auto detailing near me");
-  assert.deepEqual(nearMe.checkedFrom, { kind: "city-center", label: "Naples (city center)" });
+  assert.deepEqual(nearMe.checkedFrom, { kind: "city-name", label: "Naples, FL" });
   assert.equal(nearMe.checkUrl, "https://google.example/?q=auto%20detailing%20near%20me", "the proof is stored with the check");
   const vrow = vault.tables.serpCheck.find((r) => r.keyword === "auto detailing near me");
   assert.equal(vrow.checkUrl, nearMe.checkUrl, "and on the vault's latest row (small: a link and a few fields)");
-  assert.deepEqual(vrow.checkedFrom, { kind: "city-center", label: "Naples (city center)" });
+  assert.deepEqual(vrow.checkedFrom, { kind: "city-name", label: "Naples, FL" });
   assert.ok(!("proof" in vrow), "the raw proof object does not go in the vault");
 
   // 2. The user confirms the pin: near-me and own-city keywords now run from the shop; Estero still from the city / its own point.
   clock += DAY;
   vault.tables.project[0].homePoint.confirmedAt = clock;
+  // The default is the city name now: a confirmed pin changes the ordinary Google checks only when the client's Check location is the pin.
+  await sched.run();
+  assert.equal(by(askedSerp, "auto detailing near me").locationCoordinate, undefined, "a confirmed pin, default Check location: still the city name");
+  clock += DAY;
+  vault.tables.project[0].checkLocation = { mode: "pin" };
   askedSerp.length = 0;
   askedMaps.length = 0;
   await sched.run();

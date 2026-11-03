@@ -69,6 +69,8 @@ export function CheckAgain({ checks, label = "Check again", depth, onDone }: { c
         i++;
         const c0 = g[0];
         const coordinate = c0.askedLocation?.locationCoordinate;
+        // Checked from a ZIP the first time (and the list had it): checked from that same ZIP again.
+        const zipAsked = c0.askedLocation?.zip && !c0.askedLocation.placeFallback && c0.askedLocation.locationName ? { zip: c0.askedLocation.zip, locationName: c0.askedLocation.locationName } : null;
         const from: SerpCheckedFrom = c0.checkedFrom ?? c0.askedLocation?.from ?? { kind: "point", label: coordinate ?? c0.locationName };
         const res = await runSerpChecks(
           {
@@ -81,7 +83,7 @@ export function CheckAgain({ checks, label = "Check again", depth, onDone }: { c
             depth: depthOf(c0, depth),
             action: depth ? "Check deeper" : "Check again",
             // Checked from an exact point the first time: checked from that same point again.
-            ...(coordinate ? { points: Object.fromEntries(g.map((c) => [c.keyword, { coordinate, from }])) } : {}),
+            ...(coordinate ? { points: Object.fromEntries(g.map((c) => [c.keyword, { coordinate, from }])) } : zipAsked ? { points: Object.fromEntries(g.map((c) => [c.keyword, { zip: zipAsked, from }])) } : {}),
           },
           (_p, m) => setMsg(groups.size > 1 ? `${i} of ${groups.size}: ${m}` : m),
         );

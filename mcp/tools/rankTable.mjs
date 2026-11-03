@@ -12,7 +12,7 @@ import { effectiveSchedule, keywordDevices, unschedulable } from "../../src/lib/
 // The app's own checkFor (one copy: SERP Tracker and this table pick the same check), and one device's check for keywords on both.
 import { checkFor, checkOnDevice } from "../../src/lib/rank/deviceCheck.ts";
 import { buildCompetitorView, finderPositionOf } from "../../src/lib/market/competitorsView.ts";
-import { confirmedHome, resolveCheckPoint, checkedFromLabel } from "../../src/lib/serp/point.ts";
+import { confirmedHome, organicPlace } from "../../src/lib/serp/point.ts";
 import { summarizeTracked } from "../../src/lib/rank/trackedPositions.ts";
 import { mapsIdentity, mapsPositionRead } from "../../src/lib/rank/mapsPosition.ts";
 import { gsc, gscClientForProject } from "../gscSource.mjs";
@@ -109,7 +109,7 @@ export async function trackedWithPositions(p, roster, base) {
     const s = sum?.s ?? null;
     const g = checkFor(organic, k, p.rankSchedule?.device);
     const f = finder.length ? checkFor(finder, k, p.rankSchedule?.device) : null;
-    const from = resolveCheckPoint(p, k);
+    const place = organicPlace(p, k);
     const eff = effectiveSchedule(p, k);
     const hasDays = !!s && s.days > 0;
     return {
@@ -149,7 +149,8 @@ export async function trackedWithPositions(p, roster, base) {
       mapsPosition: mapsPositionOut(maps.length ? checkFor(maps, k, p.rankSchedule?.device) : null, mapsId),
       localFinder: f ? { ...moved(own || cid ? finderPositionOf(f.items, own ?? "", names, cid) : null, f.previous && (own || cid) ? finderPositionOf(f.previous.items, own ?? "", names, cid) : undefined), checkedAt: iso(f.checkedAt), depth: f.depth } : null,
       competitors: (k.competitors ?? []).map((c) => ({ domain: c.domain, chosenBy: c.chosenBy ?? null, ...(g ? moved(positionOf(g.items, c.domain), g.previous ? positionOf(g.previous.items, c.domain) : undefined) : {}) })),
-      checkFrom: checkedFromLabel(from, k.location),
+      checkFrom: place.label,
+      checkFromWhy: place.why,
       ...(k.checkFrom ? { checkFromChoice: k.checkFrom } : {}),
       schedule: { everyDays: eff?.everyDays ?? null, ownCadence: k.schedule ?? null, ...(eff && unschedulable(k) ? { cannotCheck: unschedulable(k) } : {}) },
     };

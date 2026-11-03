@@ -5,7 +5,7 @@ import { rosterKey } from "../src/lib/rank/types.ts";
 import { projectDomain } from "../src/lib/projectDomain.ts";
 import { toSerpLocation } from "../src/lib/serp/location.ts";
 import { LEGACY_SERP_DEPTH, serpCheckCost } from "../src/lib/serp/depth.ts";
-import { organicCoordinate, resolveCheckPoint, checkedFromLabel } from "../src/lib/serp/point.ts";
+import { organicCoordinate, organicPlace, placeFrom, cityNameLabel } from "../src/lib/serp/point.ts";
 import { readSerp, mapPackWord } from "../src/lib/rank/serpRead.ts";
 import { judgeAll } from "../src/lib/rank/qualify.ts";
 import { authedFetch } from "./vaultSource.mjs";
@@ -29,7 +29,9 @@ export const whoOf = (p) => ({ domain: projectDomain(p) ?? null, phone: p.busine
 export function planChecks({ p, tables, roster, wanted, override, depth, recheck, reuseFresh = false, open = [] }) {
   const who = whoOf(p);
   const since = Date.now() - SERP_FRESH_MS;
-  const pointFor = (kw) => (override ? null : resolveCheckPoint(p, roster.find((k) => rosterKey(k.query) === rosterKey(kw))));
+  // Where each keyword is checked from: the client's Check location (city name by default, its ZIP, or the shop pin), or the keyword's own point.
+  // With an explicit location (`override`) the keyword is checked by that place, never moved.
+  const placeFor = (kw) => (override ? null : organicPlace(p, roster.find((k) => rosterKey(k.query) === rosterKey(kw))));
   const entries = [];
   const skipped = [];
   const groups = new Map();
@@ -52,9 +54,10 @@ export function planChecks({ p, tables, roster, wanted, override, depth, recheck
             // A shallower check does not answer a deeper question.
             .filter((c) => c.projectId === p.id && !c.error && c.checkedAt >= since && c.device === device && (c.depth ?? LEGACY_SERP_DEPTH) >= depth && rosterKey(c.keyword) === rosterKey(w.keyword) && (loc.locationCode != null ? c.locationCode === loc.locationCode : (c.locationName || "").toLowerCase() === loc.locationName.toLowerCase()))
             .sort((a, b) => b.checkedAt - a.checkedAt)[0] ?? null;
-      const pt = pointFor(w.keyword);
-      const from = pt ? { kind: pt.kind, label: pt.label, lat: pt.lat, lng: pt.lng } : { kind: "city-center", label: checkedFromLabel(null, loc.locationName) };
-      const base = { keyword: w.keyword.trim(), location: loc.locationName, scope: loc.scope, ...(loc.locationCode != null ? { locationCode: loc.locationCode } : {}), device, ...(pt ? { coordinate: organicCoordinate(pt) } : {}), from };
+      const place = placeFor(w.keyword);
+      const pt = place?.point ?? null;
+      const from = place ? placeFrom(place) : { kind: "city-name", label: cityNameLabel(loc.locationName) };
+      const base = { keyword: w.keyword.trim(), location: loc.locationName, scope: loc.scope, ...(loc.locationCode != null ? { locationCode: loc.locationCode } : {}), device, ...(pt ? { coordinate: organicCoordinate(pt) } : {}), ...(place?.zip ? { zip: place.zip } : {}), from };
       if (fresh) {
         if (reuseFresh) {
           const r = readSerp(fresh.items, who);
@@ -67,7 +70,7 @@ export function planChecks({ p, tables, roster, wanted, override, depth, recheck
       if (!groups.has(key)) groups.set(key, { location: loc.locationName, scope: loc.scope, device, keywords: [], checkedFrom: {} });
       const g = groups.get(key);
       g.keywords.push(base.keyword);
-      g.checkedFrom[base.keyword] = checkedFromLabel(pt, loc.locationName);
+      g.checkedFrom[base.keyword] = from.label;
     }
   }
   const count = entries.filter((e) => !e.reuse).length;

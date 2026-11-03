@@ -78,10 +78,10 @@ export interface SerpCheck {
    * Absent on checks made before 2026-10-06.
    */
   checkUrl?: string;
-  /** What we sent: a coordinate, a location code or a name, and the point it came from (`from`). */
-  askedLocation?: { locationCoordinate?: string; locationCode?: number; locationName?: string; searchPlaces?: boolean; from?: SerpCheckedFrom };
+  /** What we sent: a coordinate, a location code or a name, and the place it came from (`from`). */
+  askedLocation?: { locationCoordinate?: string; locationCode?: number; locationName?: string; searchPlaces?: boolean; zip?: string; placeFallback?: boolean; from?: SerpCheckedFrom };
   /** Where DataForSEO says it ran the check. */
-  usedLocation?: { locationCode?: number; languageCode?: string; seDomain?: string };
+  usedLocation?: { locationCode?: number; languageCode?: string; seDomain?: string; /** The spot and radius (metres) Google was given, read from DataForSEO's check URL. */ point?: { lat: number; lng: number; radiusM?: number } };
   seDomain?: string;
   resultsCount?: number;
   /** DataForSEO's id for the task (kept 30 days there): a screenshot of this very results page can be asked for with it. */
@@ -93,8 +93,13 @@ export interface SerpCheck {
 }
 
 export interface SerpCheckedFrom {
-  kind: "home" | "point" | "city" | "city-center";
+  /** "city-center" is how checks before 2026-11-03 said "by the city name"; "city-name" and "zip" are the new ones (docs/RANK-ACCURACY.md). */
+  kind: "home" | "point" | "city" | "city-center" | "city-name" | "zip";
   label: string;
   lat?: number;
   lng?: number;
+  /** The ZIP a "zip" check was made from. */
+  zip?: string;
+  /** A check meant to be made from a ZIP that was made by the city name instead (DataForSEO's list had no such ZIP): what was wanted. */
+  fellBackFrom?: "zip";
 }

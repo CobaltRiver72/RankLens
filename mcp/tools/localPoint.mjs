@@ -3,13 +3,15 @@
 //                           stored map checks, a listing found with one paid map check (confirm), or typed coordinates.
 //                           A pin written here is only a SUGGESTION: it counts once the user confirms it in the app
 //                           (Client → Location), so nothing is checked from a wrong spot.
+//   set_check_location      WRITE. Where a client's own-city and "near me" Google checks are made from: the city name (the default), the
+//                           shop's ZIP, or the shop pin. Maps, the Local Finder and the grid always use the pin.
 //   set_keyword_check_from  WRITE. Where one keyword is checked from: the shop, a point, another city's center, or back to
-//                           the default (the shop for "near me" and the client's own city, else the city).
+//                           the default (the client's Check location: the city name unless set otherwise).
 import { z } from "zod";
 import { rosterKey } from "../../src/lib/rank/types.ts";
 import { projectDomain } from "../../src/lib/projectDomain.ts";
 import { toSerpLocation } from "../../src/lib/serp/location.ts";
-import { checkedFromLabel, confirmedHome, distanceKm, resolveCheckPoint, validPoint } from "../../src/lib/serp/point.ts";
+import { CHECK_LOCATION_MODES, checkLocationMode, confirmedHome, distanceKm, homeZip, organicPlace, validPoint, zip5 } from "../../src/lib/serp/point.ts";
 import { mapsCheckCost } from "../../src/lib/serp/depth.ts";
 import { CLAUDE, clock, readTables, writeTables } from "../vaultWrite.mjs";
 import { DRY_RUN, PROJECT, guarded, json, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
@@ -102,7 +104,7 @@ export function registerLocalPointTools(server) {
     {
       title: "Where one keyword is checked from",
       description:
-        "Set where a tracked keyword's Google checks are run from: `home` (the confirmed shop pin), `point` (lat and lng), `city` (another city's center: give `city`, e.g. \"Estero, FL\", looked up on OpenStreetMap, or lat and lng), or `default` (back to the rule: the shop for “near me” keywords and the client's own city, otherwise the city's location). It spends nothing, but the next check runs from the new place, so the change log notes a new starting point and reads no moves across it. dryRun first.",
+        "Set where a tracked keyword's Google checks are run from: `home` (the confirmed shop pin), `point` (lat and lng), `city` (another city's center: give `city`, e.g. \"Estero, FL\", looked up on OpenStreetMap, or lat and lng), or `default` (back to the client's Check location: the city name unless set_check_location chose the shop's ZIP or the pin). It spends nothing, but the next check runs from the new place, so the change log notes a new starting point and reads no moves across it. dryRun first.",
       inputSchema: {
         project: PROJECT,
         keyword: z.string(),
@@ -121,7 +123,7 @@ export function registerLocalPointTools(server) {
       let checkFrom = null;
       if (from === "home") {
         if (!confirmedHome(p)) throw new Error(`${p.name}'s shop pin is not confirmed yet: the user confirms it in RankLens (Client → Location) first.`);
-        checkFrom = { kind: "home", label: label || "Shop" };
+        checkFrom = { kind: "home", label: label || "Shop pin" };
       } else if (from === "point" || from === "city") {
         let pt = validPoint(lat, lng);
         let name = label;
@@ -136,9 +138,9 @@ export function registerLocalPointTools(server) {
         if (!pt) throw new Error("Give lat and lng (or, for a city, its name).");
         checkFrom = { kind: from, lat: pt.lat, lng: pt.lng, label: name || (from === "city" ? "City center" : "Custom point") };
       }
-      const after = resolveCheckPoint(p, { ...k, ...(checkFrom ? { checkFrom } : { checkFrom: undefined }) });
-      const before = resolveCheckPoint(p, k);
-      const plan = { keyword: k.query, before: checkedFromLabel(before, k.location), after: checkedFromLabel(after, k.location), checkFrom: checkFrom ?? "default" };
+      const after = organicPlace(p, { ...k, ...(checkFrom ? { checkFrom } : { checkFrom: undefined }) });
+      const before = organicPlace(p, k);
+      const plan = { keyword: k.query, before: before.label, after: after.label, checkFrom: checkFrom ?? "default" };
       if (dryRun) return json({ project: projectRef(p), dryRun: true, wrote: false, summary: `${k.query}: checked from ${plan.after} (now ${plan.before}). The change log starts a new baseline for this keyword.`, plan });
       const out = await writeTables(["trackedKeyword"], (t) => {
         const cur = (t.trackedKeyword || []).find((x) => x.projectId === p.id && rosterKey(x.query) === rosterKey(keyword));
@@ -147,6 +149,51 @@ export function registerLocalPointTools(server) {
         return { ops: [{ op: "put", table: "trackedKeyword", row: { ...rest, ...(checkFrom ? { checkFrom } : {}), updatedAt: clock().now, updatedBy: CLAUDE } }] };
       });
       return json({ project: projectRef(p), ...writeReport(`“${k.query}” is checked from ${plan.after}.`, out), plan });
+    }),
+  );
+
+  server.registerTool(
+    "set_check_location",
+    {
+      title: "Where a client's own-city and “near me” Google checks are made from",
+      description:
+        "Read or set a client's Check location: `city` (Google is asked about the city by name: the default), `zip` (the shop's ZIP code, as a DataForSEO location; give `zip` or it uses the business postal code) or `pin` (the confirmed shop pin, an exact spot). It decides the client's own-city and “near me” keywords only: every other city is asked by its name, and the Google Maps check, the Local Finder and the map grid always use the pin. A keyword's own set_keyword_check_from wins over it. Without `mode` it only reads the setting and says where the client's keywords are checked from. It spends nothing, but the next check runs from the new place, so the change log notes a new starting point and reads no moves across it; checks already stored are never changed. Change a client only when the owner says so (docs/RANK-ACCURACY.md has the evidence). dryRun first.",
+      inputSchema: {
+        project: PROJECT,
+        mode: z.enum(CHECK_LOCATION_MODES).optional().describe('"city" (default), "zip" or "pin". Leave out to read.'),
+        zip: z.string().max(12).optional().describe("For mode zip: five digits. Default: the client's business postal code."),
+        dryRun: DRY_RUN,
+      },
+    },
+    guarded(async ({ project, mode, zip, dryRun }) => {
+      const { p, tables } = await freshProject(project);
+      const roster = (tables.trackedKeyword || []).filter((x) => x.projectId === p.id && x.status === "active");
+      const sample = (pp) => {
+        const by = {};
+        for (const k of roster) {
+          const pl = organicPlace(pp, k);
+          by[pl.label] = (by[pl.label] ?? 0) + 1;
+        }
+        return by;
+      };
+      const cur = checkLocationMode(p);
+      const words = (m, z) => (m === "city" ? "the city name" : m === "zip" ? `ZIP ${z}` : "the shop pin");
+      const state = { project: projectRef(p), checkLocation: { mode: cur, isDefault: !p.checkLocation, ...(p.checkLocation?.zip ? { zip: p.checkLocation.zip } : {}), shopZip: homeZip(p)?.zip ?? null, pinConfirmed: !!confirmedHome(p) }, keywordsCheckedFrom: sample(p) };
+      if (!mode) return json({ ...state, summary: `${p.name}: Google checks of the client's own city and “near me” keywords are made from ${words(cur, homeZip(p)?.zip)}${p.checkLocation ? "" : " (the default)"}. Pass mode to change it.` });
+      if (zip && !zip5(zip)) throw new Error(`"${zip}" is not a ZIP code (five digits).`);
+      const next = { mode, ...(mode === "zip" && zip ? { zip: zip5(zip) } : p.checkLocation?.zip && mode === "zip" ? { zip: p.checkLocation.zip } : {}), setAt: clock().now, by: CLAUDE };
+      const after = { ...p, checkLocation: next };
+      if (mode === "zip" && !homeZip(after)) throw new Error(`${p.name} has no ZIP code to check from: pass zip, or fill in the postal code and state in Client → business facts.`);
+      const plan = { from: cur, to: mode, ...(mode === "zip" ? { zip: homeZip(after).zip } : {}), keywordsAfter: sample(after) };
+      const warn = mode === "pin" && !confirmedHome(p) ? " The shop pin is not confirmed yet, so these checks stay on the city name until the user confirms it (Client → Location)." : "";
+      const same = cur === mode && (mode !== "zip" || homeZip(after)?.zip === homeZip(p)?.zip);
+      if (dryRun || same) return json({ ...state, dryRun: true, wrote: false, summary: same && !dryRun ? `Already ${words(mode, plan.zip)}: nothing to change.` : `Would check the client's own-city and “near me” keywords from ${words(mode, plan.zip)} (now ${words(cur, homeZip(p)?.zip)}). The change log starts a new baseline for them.${warn}`, plan });
+      const out = await writeTables(["project"], (t) => {
+        const row = (t.project || []).find((x) => x.id === p.id);
+        if (!row) throw new Error(`${p.name} was not found.`);
+        return { ops: [{ op: "put", table: "project", row: { ...row, checkLocation: next, updatedAt: clock().now } }] };
+      });
+      return json({ project: projectRef(p), ...writeReport(`${p.name}: the client's own-city and “near me” keywords are checked from ${words(mode, plan.zip)}.${warn}`, out), plan });
     }),
   );
 }
