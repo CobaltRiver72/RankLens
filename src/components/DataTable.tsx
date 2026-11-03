@@ -707,7 +707,8 @@ export function DataTable<T>({
                       <div
                         key={cell.id}
                         className={cn(
-                          "min-w-0 truncate px-3",
+                          // max-h-full: a cell taller than its row is clipped to it, never drawn over the next row (2026-11-03).
+                          "min-w-0 max-h-full truncate px-3",
                           meta?.align === "right" && "text-right tabular-nums",
                           meta?.sticky && "sticky left-0 z-[1] flex items-center self-stretch border-r bg-card",
                         )}

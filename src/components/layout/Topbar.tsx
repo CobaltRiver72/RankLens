@@ -75,17 +75,20 @@ export function Topbar({ onOpenCommand, onOpenNav }: { onOpenCommand: () => void
         onClick={onOpenCommand}
         aria-label="Search keywords, pages, or jump to a view"
         title="Search keywords, pages, or jump to a view"
-        className="w-9 shrink-0 px-0 font-normal text-muted-foreground sm:w-auto sm:min-w-0 sm:max-w-md sm:shrink sm:grow sm:basis-[28rem] sm:justify-start sm:px-3"
+        className="w-9 shrink-0 px-0 font-normal text-muted-foreground xl:w-auto xl:min-w-[11rem] xl:max-w-md xl:shrink xl:grow xl:basis-[28rem] xl:justify-start xl:px-3"
       >
         <CommandIcon />
-        <span className="hidden truncate sm:inline">Search keywords, pages, or jump to a view…</span>
-        <kbd className="ml-auto hidden shrink-0 rounded-md border bg-muted px-1.5 py-0.5 text-[11px] font-medium sm:inline">⌘K</kbd>
+        <span className="hidden truncate xl:inline">Search or jump to…</span>
+        <kbd className="ml-auto hidden shrink-0 rounded-md border bg-muted px-1.5 py-0.5 text-[11px] font-medium xl:inline">⌘K</kbd>
       </Button>
 
       <div className="flex-1" />
 
       {/* The time zone the app shows times in (Imports → Keys and tokens → Time zone): the dial always, its words from md up. */}
-      <HeaderClock />
+      {/* Not on a phone: nine controls do not fit a 375 px bar (Import was pushed off the screen). The clock, the compare picker and the Change Log keep their places from 640 px; the Log is also under Timeline. */}
+      <div className="hidden sm:block">
+        <HeaderClock />
+      </div>
 
       {/* GSC projects: live date-range picker. File projects: snapshot dropdown. */}
       {isGsc && <DateRangePicker />}
@@ -144,9 +147,9 @@ export function Topbar({ onOpenCommand, onOpenNav }: { onOpenCommand: () => void
       {!isRangeId(activeSnapshotId) && snapshots.length > 1 && (
         <DropdownMenu.Root>
           <DropdownMenu.Trigger asChild>
-            <Button variant="outline" className="shrink-0 px-2.5 font-normal sm:px-3" aria-label={compareLabel} title={compareRefused ? compareRefusedTitle : compareLabel}>
+            <Button variant="outline" className="hidden shrink-0 px-2.5 font-normal sm:inline-flex sm:px-3" aria-label={compareLabel} title={compareRefused ? compareRefusedTitle : compareLabel}>
               <GitCompareArrows className="text-muted-foreground" />
-              <span className="hidden max-w-[12rem] truncate sm:inline">{compareLabel}</span>
+              <span className="hidden max-w-[12rem] truncate xl:inline">{compareLabel}</span>
             </Button>
           </DropdownMenu.Trigger>
           <DropdownMenu.Portal>
@@ -198,14 +201,14 @@ export function Topbar({ onOpenCommand, onOpenNav }: { onOpenCommand: () => void
         aria-label="Change Log"
         title="Change Log: what was done on this client, when and by whom"
         aria-pressed={view === "timeline" && screenTab === "log"}
-        className={cn("shrink-0", view === "timeline" && screenTab === "log" && "bg-accent text-foreground")}
+        className={cn("hidden shrink-0 sm:inline-flex", view === "timeline" && screenTab === "log" && "bg-accent text-foreground")}
       >
         <History />
       </Button>
 
       {/* Outline, not primary: a page keeps its own one primary button (docs/DESIGN-SYSTEM.md §7.1). */}
-      <Button variant="outline" className="shrink-0 px-2.5 sm:px-4" onClick={() => setView("imports")} aria-label="Import" title="Import a file">
-        <Upload /> <span className="hidden sm:inline">Import</span>
+      <Button variant="outline" className="shrink-0 px-2.5 xl:px-4" onClick={() => setView("imports")} aria-label="Import" title="Import a file">
+        <Upload /> <span className="hidden xl:inline">Import</span>
       </Button>
     </header>
   );
@@ -233,9 +236,9 @@ function LiveCompare({
   return (
     <DropdownMenu.Root>
       <DropdownMenu.Trigger asChild>
-        <Button variant="outline" className="shrink-0 px-2.5 font-normal sm:px-3" aria-label={isYear ? "Compare: vs last year" : "Compare: vs previous period"} title="Compare this period with another">
+        <Button variant="outline" className="hidden shrink-0 px-2.5 font-normal sm:inline-flex sm:px-3" aria-label={isYear ? "Compare: vs last year" : "Compare: vs previous period"} title="Compare this period with another">
           <GitCompareArrows className="text-muted-foreground" />
-          <span className="hidden max-w-[12rem] truncate sm:inline">{isYear ? "vs last year" : "vs previous period"}</span>
+          <span className="hidden max-w-[12rem] truncate xl:inline">{isYear ? "vs last year" : "vs previous period"}</span>
         </Button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>

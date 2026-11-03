@@ -82,7 +82,8 @@ export function Setup({ project }: { project: Project }) {
             {row.original.n}. {row.original.label}
             {!row.original.required && <span className="font-normal text-muted-foreground"> · recommended</span>}
           </div>
-          <div className="truncate text-xs text-muted-foreground" title={row.original.detail}>
+          {/* Two lines, not one cut at 55 characters: the detail says what is missing (the row is 74 px tall, a name and two lines fit). */}
+          <div className="line-clamp-2 whitespace-normal text-xs text-muted-foreground" title={row.original.detail}>
             {row.original.detail}
           </div>
         </div>
@@ -131,7 +132,7 @@ export function Setup({ project }: { project: Project }) {
           <div className="truncate font-medium" title={row.original.label}>
             {row.original.n}. {row.original.label}
           </div>
-          <div className="truncate text-xs text-muted-foreground" title={row.original.decision ?? ""}>
+          <div className="line-clamp-2 whitespace-normal text-xs text-muted-foreground" title={row.original.decision ?? ""}>
             {row.original.decided ? row.original.decision : "Not decided yet"}
           </div>
         </div>

@@ -161,9 +161,9 @@ export function DateRangePicker() {
           {/* On a phone the year goes ("2 Sep – 29 Sep") and the text is smaller:
               the "vs previous period" button beside it pushed Import 19px
               off a 375px screen again. The full range is in the menu. */}
-          <span className="max-w-[5.5rem] truncate text-xs sm:hidden">{busy ? msg || "Loading…" : shortLabel}</span>
-          <span className="hidden max-w-[22rem] truncate sm:inline">{busy ? msg || "Loading…" : label}</span>
-          <ChevronsUpDown className="hidden text-muted-foreground sm:block" />
+          <span className="max-w-[5.5rem] truncate text-xs xl:hidden">{busy ? msg || "Loading…" : shortLabel}</span>
+          <span className="hidden max-w-[22rem] truncate xl:inline">{busy ? msg || "Loading…" : label}</span>
+          <ChevronsUpDown className="hidden text-muted-foreground xl:block" />
         </Button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>

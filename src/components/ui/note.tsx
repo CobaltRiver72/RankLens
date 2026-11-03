@@ -28,7 +28,8 @@ export function Note({
   const urgent = tone === "bad" || tone === "warning";
   return (
     <div role={urgent ? "alert" : "status"} className={cn("flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border px-3 py-2 text-sm", TONE[tone], className)}>
-      <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">{children}</div>
+      {/* basis 18rem: when the buttons leave the text less than that, they drop under it instead of squeezing it into a narrow column. */}
+      <div className="min-w-0 flex-[1_1_18rem] [overflow-wrap:anywhere]">{children}</div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </div>
   );

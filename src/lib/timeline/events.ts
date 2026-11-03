@@ -11,6 +11,7 @@
 
 import { pageKey } from "../rank/trackedPositions.ts";
 import { changeKindLabel } from "./changeKinds.ts";
+import { fmtRange } from "../ui/format.ts";
 
 export type EventSource = "logged" | "page-watch" | "work" | "link" | "gbp" | "google-update" | "issue" | "patch";
 
@@ -246,7 +247,7 @@ export function buildEvents(s: EventSources): TimelineEvent[] {
   }
 
   for (const u of s.googleUpdates ?? []) {
-    push({ id: `gu|${u.id ?? u.name}`, day: u.date, source: "google-update", kind: "algorithm-update", title: u.name, detail: u.endDate ? `Rollout ${u.date} to ${u.endDate}` : "Still rolling out", subject: { kind: "site" }, tone: "neutral", ref: { updateName: u.name }, ...(u.sourceUrl ? { url: u.sourceUrl } : {}) });
+    push({ id: `gu|${u.id ?? u.name}`, day: u.date, source: "google-update", kind: "algorithm-update", title: u.name, detail: u.endDate ? `Rollout ${fmtRange(u.date, u.endDate)}` : "Still rolling out", subject: { kind: "site" }, tone: "neutral", ref: { updateName: u.name }, ...(u.sourceUrl ? { url: u.sourceUrl } : {}) });
   }
 
   // The same Google update can be in the fleet list and logged as an annotation: one marker, the fleet's.

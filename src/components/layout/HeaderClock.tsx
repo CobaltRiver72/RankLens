@@ -80,7 +80,7 @@ export function HeaderClock() {
           title="Open the clock"
         >
           <Dial size={28} parts={p} />
-          <span className="hidden whitespace-nowrap text-xs text-muted-foreground lg:inline">{line}</span>
+          <span className="hidden whitespace-nowrap text-xs text-muted-foreground 2xl:inline">{line}</span>
         </button>
       </Popover.Trigger>
       <Popover.Portal>
