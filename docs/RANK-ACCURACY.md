@@ -1,0 +1,177 @@
+# Rankings that match what a real local searcher sees (2026-11-03)
+
+Goal: the position a client sees in RankLens (and in the monthly report) is the position a person in that shop's city sees on Google.
+This page: what DataForSEO offers, what our stored data shows, the method I recommend for each kind of check, the test that
+settles the open question, what was built, and the other DataForSEO features worth adding (each with its price).
+
+Read from DataForSEO's documentation (links at the end), the free parts of our own stored data, and the code. **Nothing was bought.**
+
+---
+
+## 1. The short answer
+
+1. **Default every client's own-city and "near me" Google checks to the city name** (done: per-client setting *Check location*, default
+   "The city name"). Keep the shop pin for Maps, the Local Finder and the map grid, where it is right.
+2. **The pin and the city name are closer than we assumed.** DataForSEO turns both into the same thing for Google: a spot and a
+   10 km radius (§3). The 200 mm radius we send is not "an exact point"; Google is told "near here, within 10 km" either way. So a
+   pin check was never more exact than a city check, only centred on the shop instead of on the middle of the city.
+3. **The remaining question is a fact, not an opinion: which of pin / city name / ZIP gives results closest to a real searcher in that
+   city.** My stored-data read cannot settle it (§4), and the three-way test from 30 Oct never came back. §6 is a small test that
+   costs **$0.29** (or $0.14 without a repeat). Until its results are in, only the default changes; no client is moved to a ZIP.
+4. Every check now records **what was sent** and **where DataForSEO says it ran**, and every screen and the monthly report say where it
+   was made from ("Kissimmee, FL", "Shop pin", "ZIP 34741").
+
+## 2. What each DataForSEO option does
+
+All of this is for Google Organic (`/serp/google/organic/task_post`) unless it says otherwise.
+
+| Option | What it does | Our use / advice |
+|---|---|---|
+| `location_name` | A place by name ("Kissimmee,Florida,United States"). DataForSEO looks it up in its own list. | Fallback only: a name can be spelled differently from the list. |
+| `location_code` | The list's number for that place. Never ambiguous. The list is free: `GET /v3/serp/google/locations/us`. | **What the default city check sends** (the scheduler resolves the name to the code from the list, cached weekly). Brought to the browser's Check now only for ZIP checks so far; a name still goes as a name there. |
+| ZIP / postal code | DataForSEO's help centre says coverage "reaches city and ZIP level in supported markets" and to use `location_code` for ZIPs. PM's note: 30004 GA → code 9010753. | The new *ZIP* mode. We find the code by looking for a list row that starts `34741,` (so any row name that starts with the ZIP works). **Not yet read from the live list: the first free step of the test (§6).** |
+| `location_coordinate` | `"lat,lng,radius"`, up to 7 decimals, **radius in millimetres, 199 to 199,999** (0.2 m to 200 m). Example in the docs: `53.476225,-2.243572,200`. The docs do not say how the place is chosen. | What the *pin* mode sends. See §3: Google ends up with a 10 km radius anyway. |
+| Zoom | Not an organic option. **Maps**: `lat,lng,zoom` with `3z–21z` (default `17z`); **Local Finder**: `4z–18z` (default `9z`). | We send 12z for Maps (the 14z lesson of 15 Oct stands). |
+| `language_code` / `language_name` | The Google interface language. | `en`. |
+| `device`, `os` | `desktop` or `mobile`. Desktop `windows` (default) or `macos`; mobile `android` (default) or `ios`. | Default devices. `os: ios` for phone checks is free and untested; not changed. |
+| `se_domain` | Chosen automatically from location and language (`google.com` for the US). | Left automatic. The proof stores what it was. |
+| `depth` | Results read, default 10, max 700; billed per 10. | Scheduled checks 20 to 50. |
+| `priority` | `1` normal, `2` high (about 1 minute, costs double). Live endpoints answer at once ($0.002 a SERP). | Standard queue for everything scheduled. Priority only worth it for a person watching Check now. |
+| `stop_crawl_on_match` / `max_crawl_pages` | Stop reading pages when a domain is found. (There is no field called `target`; this is the nearest.) | Would cut the cost of deep checks, but we then lose the competitors below the client. Not recommended. |
+| `calculate_rectangles` | Adds pixel positions of each result (+$0.0006). | Not used. See §7. |
+| `load_async_ai_overview` | Loads an AI Overview that appears late (+$0.0006, refunded when there is none). | Already on for computer checks of keywords that show an AI box. |
+| `remove_from_url` | Strips parameters (e.g. `srsltid`) from result URLs. Free. | Worth adding (§7). |
+| `check_url` (in the answer) | DataForSEO's Google link for the same search. | Stored on every check since 6 Oct. **Now decoded** (§3). |
+| `location_code` in the answer | The docs say the `data` object "echoes" what was sent. | On coordinate tasks DataForSEO reports `2840` (the whole United States). It is the country the task belongs to, not a sign the check was national: the results are local (§3). |
+
+Not found in DataForSEO's documentation: DMA regions and neighbourhoods as separate organic locations. The free list's
+`location_type` column would say what it holds beyond countries, states and (per the help centre) ZIPs; that is the same free read as above.
+
+## 3. What DataForSEO really tells Google (the part that was missing)
+
+Every stored check carries `check_url`, DataForSEO's own Google link for that search. Its `uule` parameter is Google's encoded location, and it
+decodes. Two stored checks of 407 Sunset Customs (Kissimmee, FL):
+
+| Check | What we sent | What the check link says Google was given |
+|---|---|---|
+| "ceramic coating kissimmee", 28 Oct, from the shop pin | `28.2881951,-81.3550295,200` | latitude 28.28824, longitude -81.35436, **radius 10000** |
+| "tint near me", 30 Oct, by the city name | `Kissimmee,Florida,United States` | latitude 28.28826, longitude -81.35427, **radius 10000** |
+
+Two things follow:
+
+- **Both arrive as a point and a 10,000 (m) radius.** The "exact point, 0.2 m" in `src/lib/serp/point.ts` was our reading of the radius
+  unit; DataForSEO's own link shows Google gets 10 km. A city name is turned into the city's centre point, a pin is kept as the pin,
+  both with 10 km. The pin we sent was `28.2881951,-81.3550295`; the link's point is about 65 m east of it (the other pin check of that
+  day, 70 m away in another direction), so DataForSEO also moves a coordinate by tens of metres. The pin check's point and the
+  city-name check's point are about 10 m apart: this shop sits at its city's centre, so **this client cannot tell the methods apart**.
+  A client far from its city's centre can (the test uses such clients).
+- The `location_code 2840` in the stored proof is just the country. The real proof is the point and radius, which the app now reads out of
+  the link and stores with the check (`usedLocation.point`) and shows on the check's detail sheet.
+
+## 4. What our stored data shows (and what it cannot)
+
+Read free, through the app's own tools (no spend). Honest limits first: the read tools return one check at a time, the stored checks are not
+the same keyword checked two ways, and most pin-checked keywords were never also checked by city name. So this is **evidence that the question
+is open, not an answer.**
+
+| Observation | Where | What it says |
+|---|---|---|
+| "ceramic coating near me" **from the pin** (28 Oct): all 10 organic results are Orlando / Kissimmee businesses or local Yelp pages; the local pack is Orlando-area shops. | 407 Sunset Customs | A pin check of a "near me" keyword can look fully local. |
+| "tint near me" **by the city name** (30 Oct): Yelp pages for Dothan AL, Troy AL, Madison AL, Rayne LA, a Cleveland OH shop, a Natomas CA shop, a Tulsa OK Facebook post. The local pack is Kissimmee shops. | 407 Sunset Customs | A **city-name** check of a "near me" keyword can be full of far-away results. So "use the city name" does not by itself remove far-away results; for this keyword the organic list is noisy and **the local pack is the local answer**. (Different keyword and day from the row above: not a controlled comparison.) |
+| 24% of pin-checked "near me" results were far-away shops against 11% for city-name checks. | DaVinci Detail, stored-data comparison of 30 Oct (the PM's) | The only measured difference we have, and it points against the pin. One client, uncontrolled. |
+| The 3-way test (pin vs ZIP vs city name) of 30 Oct was posted but never compared: `job_mvum91sj_3vjl98` (Precision, ZIP 30004), `job_mvumc8wz_hz9tnj` (DaVinci, ZIP 48036), `job_mvun2pwv_j548l9` (Tint Pros, city). | PM | DataForSEO keeps a posted task's answer 30 days and reading it again is free: **those answers are readable until about 29 Nov**, worth reading before buying anything (§6, step 0). |
+
+## 5. Recommended method for each kind of check
+
+| Check | Method | Why |
+|---|---|---|
+| Organic, the client's own city (e.g. "ceramic coating kissimmee") | **City name** (code), by default. ZIP or pin only if the test says so for that client. | One request that matches how a searcher in the city is placed; no dependence on a pin someone must confirm. |
+| Organic, another city (e.g. "window tinting st cloud fl") | **That city's name**, always. | A pin in Kissimmee is the wrong place to ask about St. Cloud. Unchanged. |
+| Organic, "near me" | **City name** by default (the client's city). Read it together with the local pack: the organic list of a "near me" keyword is noisy (§4). Candidate to move to ZIP after the test. | |
+| Organic, whole state or whole country | **Unchanged**: never moved. | Chosen on purpose. |
+| Google Maps | **Pin**, zoom 12, depth 100, `search_places: false` for local-intent keywords (already a per-client switch). | Maps is a map: the point matters and zoom sets the window. |
+| Local Finder | **Pin**, zoom 12 (valid 4z–18z). | Same. |
+| Map grid | **Pin and points around it** (unchanged). | Grid points are coordinates by definition. |
+| AI Overview | **Same place as the organic check** (it comes in the same task: `load_async_ai_overview`). ChatGPT/Gemini/Perplexity prompts take the city in the words. | The box is part of the SERP. |
+| Phone | Same place as computer. | |
+| Whole-state / national reads | Unchanged. | |
+
+## 6. The test that settles it (not run; Kalraj's yes first)
+
+**Step 0, free.** Read the three jobs from 30 Oct (ids in §4) and compare. DataForSEO keeps the answers 30 days and re-reading costs nothing.
+Also read the free location list once (`GET /v3/serp/google/locations/us`) to confirm how ZIPs are named and that 30004 / 48036 / 34741 are in it.
+
+**Step 1, paid.** 4 clients, 10 keywords each, 3 ways, computer, to the top 20, standard queue:
+
+- Clients: **407 Sunset Customs** (Kissimmee FL, 34741), **Precision Auto Styling** (30004 GA), **DaVinci of Michigan** (48036 MI), **Tint Pros** (the one in the 30 Oct test). Chosen because their shops sit different distances from their city's centre and three of them were already in the 30 Oct test.
+  Before the run: each needs its shop point and ZIP on record (a confirmed pin, or the listing's point).
+- Keywords per client: 4 own-city service searches, 3 "near me", 2 other-city, 1 broad. Taken from each client's tracked list.
+- Three ways: **pin** (`checkLocation: "pin"`), **city name** (`"city"`), **ZIP** (`"zip"`). All three are one run each with
+  `run_serp_check { checkLocation, recheck: true }`; nothing is saved to the client. Run the client's own setting (city) **last**, so
+  its latest stored check is the normal one (each arm is a stored check; the change log will note the switches as "info").
+- Compare per keyword: (a) how many of the top 20 are far-away (the city named in the result is outside the client's metro), (b) how
+  many of the top 10 agree with the other two, (c) where the client stands in each, (d) whether the local pack matches the Maps check
+  from the same point, (e) repeat once to see the run-to-run noise: a difference smaller than the noise is not a difference.
+
+**Cost** (DataForSEO list prices, standard queue: $0.0006 per 10 results; 20 results = 2 pages):
+
+| | Checks | At depth 20 ($0.0012) | At depth 50 ($0.003, today's schedule default) |
+|---|---|---|---|
+| 4 clients × 10 keywords × 3 ways | 120 | **$0.144** | $0.36 |
+| the same, run twice to measure noise (recommended) | 240 | **$0.288** | $0.72 |
+| optional: Maps pin vs city name for the same 40 keywords | 80 | $0.048 ($0.0006 each) | |
+
+**Total I'm asking for: $0.29** (depth 20, with the repeat). Nothing else is spent.
+
+**How the result is used.** The method with the fewest far-away results, the best agreement with the Maps local pack, and that is stable
+between the two runs becomes the default per client with one call: `set_check_location { project, mode }` (or the Check location card in
+Client → Location). Changing it starts a new baseline in the change log; stored checks are never changed.
+
+## 7. Other DataForSEO features worth adding, with their cost
+
+| Feature | What it gives | Cost | Verdict |
+|---|---|---|---|
+| `remove_from_url: ["srsltid"]` | Result URLs without Google's tracking parameter (we see `?srsltid=…` in stored results): the same page stops looking like a different one in URL-swap and wrong-page flags. | **free** | Add. Small change in the request body. |
+| Phone checks with `os: "ios"` | Phone results as an iPhone sees them (default is Android). | free | Test once on one client; not changed. |
+| `calculate_rectangles` | How far down the page a result sits, in pixels: "position 3 but below the fold" is a different story for a client. | +$0.0006 a check; on 10 money keywords a week for 40 clients about **$1 a month** | Good for the report; worth a pilot on the money keywords only. |
+| `load_async_ai_overview` | AI Overviews that load late. | +$0.0006 (refunded when none) | Already used for keywords that showed a box. |
+| `people_also_ask_click_depth` | Answers inside "People also ask" boxes: content ideas. | $0.00015 per click | A content tool, not accuracy. Later. |
+| Priority queue / live | Answer in about a minute / at once. | $0.0012 / $0.002 a SERP (double / more than triple) | For a person waiting on Check now only. |
+| Screenshot of the stored SERP | Proof for the client. | $0.004 | Already built. |
+| Business Data, Local Finder, Business Listings, LLM Scraper | See docs/DATAFORSEO-RESEARCH-2026-10-06.md (monthly cost for one client about $4 to $5 with everything). | per that page | Unchanged. |
+| The free location list | Confirms every ZIP, city and (if any) neighbourhood / DMA row, and their parents. | free | Used by the ZIP mode; read once for the test. |
+
+## 8. What was built (no spend)
+
+- **Per-client Check location** (`project.checkLocation`): `city` (default), `zip`, `pin`. One function decides, `organicPlace()` in
+  `src/lib/serp/point.ts`, and is used by the schedule, Check now, Check again, the MCP's `run_serp_check` and `qualify_keywords`, and the
+  recover tool. Maps, the Local Finder and the grid call `resolveCheckPoint(…, { surface: "maps" })` and keep the pin.
+- **Where to flip a client:** Client → Location → *Check location*, or `set_check_location { project, mode, zip? }` (dry run first). Nothing is
+  changed for any client today except the default: **clients with a confirmed pin whose own-city and "near me" checks used the pin now use the city
+  name** (the change log notes one "now checked from Kissimmee, FL (was Shop pin)" per keyword).
+- **The check row records what was sent and where DataForSEO says it ran:** `askedLocation` (code, name, ZIP, coordinate, and whether a ZIP the
+  list lacked fell back to the city), `checkedFrom` (kind and words), `usedLocation.point` (the spot and radius Google was given, from the check link).
+- **Every screen says where a check was made from:** the keyword chip ("Kissimmee, FL" / "ZIP 34741" / "Shop pin"), the check's detail sheet (with the
+  spot and radius Google was given), the SERP Tracker row, `positions_table` (`checkFrom`, `checkFromWhy`), `serp_snapshot` (`checkedFrom`), and the monthly
+  report's rankings section ("Google was asked from Kissimmee, FL"; a search made from somewhere else says so on its row).
+- A ZIP DataForSEO's list does not have is asked by the city, the row says so (`fellBackFrom`), and nothing errors or is bought twice.
+- A rule-4 "ran from another place than asked" check is not applied to ZIP checks (the answer may carry the city's code).
+- Past stored checks are untouched: "city-center" (old) and "city-name" (new) read as the same origin, so no client gets a baseline restart just from the new default.
+- Tests: `test/rank_accuracy_check.mjs` (new), and the pin tests in `local_accuracy_check`, `st_redesign_check`, `local_point_mcp_check` updated for the new default.
+
+## 9. Not done / caveats
+
+- ZIP names are **assumed** to start with the ZIP ("34741,Florida,United States") and are looked up in the free list; until the list is read, a ZIP
+  that is not found falls back to the city (and says so). Do not move a client to ZIP before step 0 of §6.
+- The browser's Check now sends a plain city by name (no location list there); only ZIP checks use the list. The schedule and the MCP resolve the code.
+- Other client types (e.g. the sample clients) have no postal code on record: ZIP mode then says "no ZIP code saved" and uses the city.
+
+## Sources
+
+- [Google Organic task_post: parameters](https://docs.dataforseo.com/v3/serp/google/organic/task_post/)
+- [Google Maps task_post](https://docs.dataforseo.com/v3/serp/google/maps/task_post/)
+- [Google Local Finder task_post](https://docs.dataforseo.com/v3/serp/google/local_finder/task_post/)
+- [Google SERP locations list](https://docs.dataforseo.com/v3/serp/google/locations/)
+- [Track local pack, Local Finder and Google Maps rankings with the API](https://dataforseo.com/help-center/track-local-pack-local-finder-and-google-maps-rankings-with-api)
+- [Google Organic SERP API pricing](https://dataforseo.com/pricing/serp/google-organic-serp-api)
+- docs/DATAFORSEO-RESEARCH-2026-10-06.md, docs/LOCAL-AND-AI-PLAN.md (phase L0)

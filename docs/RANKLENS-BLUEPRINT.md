@@ -2783,7 +2783,7 @@ hold, and what they wrote in their intake form. Every other page reads it.
     names the days and **Compare with your Google listing** shows both side by side (the days that differ marked):
     **Keep RankLens's hours** or **Use Google's hours** (then Save). Never replaced silently.
 - Location tab ("Where rankings are checked from")
-  - A warning until the pin is confirmed: checks run from the middle of the city.
+  - A warning until the pin is confirmed: the map pack and the map grid are checked from the middle of the city.
   - Map with the pin, the listing's name and address, and the coordinates.
   - **Confirm this is the shop** (only you can do this), **Move pin** → drag → **Save this position** / **Cancel**,
     **Use another listing** (click a grey dot), **Stop using this pin**.
@@ -2796,6 +2796,7 @@ hold, and what they wrote in their intake form. Every other page reads it.
     keywords with their own location keep it. After a save: **Use Wilmington, NC for N** (the keywords with no location) and **Move N
     to …** / **Keep them** (the keywords on the old default). Free. Per-service locations are not built (see the SERP Tracker
     section).
+  - **Check location** card (2026-11-03): where the client's own-city and “near me” Google checks are made from: **The city name** (default), **The shop's ZIP code** (a ZIP field, default the business postal code, **Save**) or **The shop pin**. Other cities are always asked by name; the map pack, Local Finder and map grid always use the pin. Changing it starts a new baseline in the change log. MCP: `set_check_location`. Evidence and test plan: docs/RANK-ACCURACY.md.
 - Owner tab: **First name**, **Last name**, **Goes by**, **Role** (Owner, Founder, CEO, Other), **Job title shown**,
   **Photo URL**, **Phone**, **Email**, **Gender** (for your reference only), **Date of birth**, **Education**, **Occupation**,
   **Disambiguating description**, **Short bio**.
