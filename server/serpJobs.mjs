@@ -139,7 +139,12 @@ export function createSerpJobs({ vault, store, spend, serp, stateFile, now = Dat
 
   /** Put the queued rows in the vault, one pass at a time. A failure keeps the rows queued for the next pass: they are already in the store. */
   function flush() {
-    flushing ??= (async () => {
+    if (flushing) return flushing;
+    if (!vaultQueue.length) return Promise.resolve();
+    flushing = (async () => {
+      // A first await before anything can end the function: its `finally` would otherwise run before `flushing` is assigned, and leave a finished
+      // promise in `flushing` for good (every later flush would return it and write nothing).
+      await Promise.resolve();
       try {
         while (vaultQueue.length) {
           const batch = vaultQueue.splice(0, vaultQueue.length);
@@ -195,7 +200,9 @@ export function createSerpJobs({ vault, store, spend, serp, stateFile, now = Dat
       ...(job.source === "person" ? {} : { createdBy: actor }),
     };
     try {
-      store.addCheck(row, job.source === "person" ? "manual" : "claude");
+      // The market store reads where a check was run from out of `askedLocation.from`; a flat `askedLocation` (the proof) would hide `checkedFrom`, so
+      // a pin check was stored as "city center" and the next scheduled pass reported a false change of origin.
+      store.addCheck(entry.from ? { ...row, askedLocation: { ...(row.askedLocation ?? {}), from: entry.from } } : row, job.source === "person" ? "manual" : "claude");
     } catch (e) {
       log.warn?.(`[serp-jobs] a check could not be stored in the market store: ${e?.message || e}`);
     }
@@ -262,7 +269,7 @@ export function createSerpJobs({ vault, store, spend, serp, stateFile, now = Dat
               e.postedAt = postedAt;
               e.item = req.find((q) => q.id === String(t.id));
               // `ask`: what was asked, so the answer can still be stored if the job itself has dropped out of the state file (it keeps 40 jobs).
-              store.addListTask?.({ taskId: t.taskId, kind: "qualify", project: job.client, postedAt, request: { jobId: job.id, n: e.n, ask: askOf(job, e), ...(job.source === "person" ? { source: "person" } : {}) } });
+              store.addListTask?.({ taskId: t.taskId, kind: "qualify", project: job.client, postedAt, request: { jobId: job.id, n: e.n, ask: askOf(job, e), ...(job.source === "person" ? { source: "person" } : {}), ...(job.who?.domain ? { domain: job.who.domain } : {}) } });
             }
             save(); // every task id on disk at once
           },
@@ -333,10 +340,10 @@ export function createSerpJobs({ vault, store, spend, serp, stateFile, now = Dat
     const openNow = (j) => new Set(j.entries.filter((x) => x.status === "posted" || x.status === "queued" || x.status === "posting").map((x) => openKey(x.keyword, x.location, x.device)));
     const live = state.jobs.find((j) => j.client === client && j.status === "running" && j.kind === kind && (!person || (j.depth >= depth && wanted.some((w) => openNow(j).has(w)))));
     if (live) return { job: live, already: true };
-    const waiting = state.jobs.find((j) => j.client === client && j.status === "waiting" && j.kind === kind && wanted.some((w) => openKeys(j).has(w)));
+    const waiting = state.jobs.find((j) => j.client === client && j.status === "waiting" && j.kind === kind && j.depth >= depth && wanted.some((w) => openKeys(j).has(w)));
     if (waiting) return { job: waiting, already: true };
     const entries = (Array.isArray(spec.entries) ? spec.entries : []).slice(0, 2000).map((e, n) => {
-      const base = { n, keyword: String(e.keyword), location: String(e.location ?? ""), scope: e.scope === "state" ? "state" : "local", ...(e.locationCode != null ? { locationCode: e.locationCode } : {}), device: e.device === "mobile" ? "mobile" : "desktop", ...(e.coordinate ? { coordinate: String(e.coordinate) } : {}), ...(e.from ? { from: e.from } : {}) };
+      const base = { n, keyword: String(e.keyword), location: String(e.location ?? ""), scope: e.scope === "state" || e.scope === "national" ? e.scope : "local", ...(e.locationCode != null ? { locationCode: e.locationCode } : {}), device: e.device === "mobile" ? "mobile" : "desktop", ...(e.coordinate ? { coordinate: String(e.coordinate) } : {}), ...(e.from ? { from: e.from } : {}) };
       return e.reuse ? { ...base, status: "reused", result: e.reuse.result, checkId: e.reuse.checkId, answeredAt: e.reuse.checkedAt } : { ...base, status: "queued" };
     });
     const buying = entries.filter((e) => e.status === "queued");
@@ -476,6 +483,10 @@ export function createSerpJobs({ vault, store, spend, serp, stateFile, now = Dat
   /** Answers that were late (a task open at the deadline): asked for once, free; whatever is ready is stored. */
   async function sweepLate() {
     load();
+    // Answers stored but not yet in the vault (it was down, or four saves in a row were refused): tried again on every sweep, not only when a job
+    // or a restart happens to flush. Before, a Check again whose vault write failed left SERP Explorer on the old check until the next deploy.
+    requeueVaultRows();
+    await flush();
     if (typeof serp.poll !== "function" || serp.available?.() === false || typeof store.pendingListTasks !== "function") return 0;
     const tasks = store.pendingListTasks("qualify");
     if (!tasks.length) return 0;
@@ -534,6 +545,29 @@ export function createSerpJobs({ vault, store, spend, serp, stateFile, now = Dat
             return;
           }
           store.finishListTask(t.taskId);
+          // And the vault row SERP Explorer reads (it used to be market store only: positions_table showed the check, SERP Explorer never did).
+          const items = r.items ?? [];
+          vaultQueue.push({
+            row: {
+              id: `${t.request.jobId}|${t.request.n}`,
+              projectId: t.project,
+              keyword: a.keyword,
+              locationScope: a.locationScope,
+              ...(a.locationCode != null ? { locationCode: a.locationCode } : {}),
+              locationName: a.locationName,
+              device: a.device,
+              checkedAt: r.checkedAt || t.postedAt,
+              items: compactSerpItems(items, t.request.domain || undefined),
+              itemTypes: r.itemTypes ?? [],
+              depth: a.depth,
+              ...proofRow(r.proof),
+              ...(a.from ? { checkedFrom: a.from } : {}),
+              taskId: t.taskId,
+              ...(r.error ? { error: String(r.error) } : {}),
+              ...(t.request?.source === "person" ? {} : { createdBy: actor }),
+            },
+            entry: {},
+          });
           read++;
         });
       } catch (e) {

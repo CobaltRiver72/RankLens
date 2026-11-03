@@ -154,6 +154,7 @@ const readState = () => JSON.parse(fs.readFileSync(stateFile, "utf8")).jobs as {
   assert.equal(job.source, "person");
   assert.equal(job.entries[0].status, "posted");
   assert.equal(job.entries[0].taskId, "T-ceramic-coating-kissimmee-desktop");
+  await until("the page has written it down", () => sj.inflightSerpJobs().some((j) => j.jobId === job.id && j.server)); // after the start call returns
   assert.ok(sj.inflightSerpJobs().some((j) => j.jobId === job.id && j.server), "and the page keeps it written down while it waits");
   ok("a: the job runs on the server, its task id is on disk the moment it is posted, and the page does not touch the companion");
 
