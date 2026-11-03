@@ -47,7 +47,9 @@ export function commonSearch(items: readonly { place: string; device: string }[]
 }
 
 /** Whether a row's own place and device are the ones said above the list (so it need not say them). */
-export const isCommon = (c: CommonSearch | null, it: { place: string; device: string }): boolean => !!c && searchKey(c) === searchKey(it);
+// Only when EVERY row shares it: in a mixed list a row without a label read as a duplicate of its labelled twin ("car wrap fresno" on a phone
+// and on a computer, 2026-11-03), so then every row says its own place and device.
+export const isCommon = (c: CommonSearch | null, it: { place: string; device: string }): boolean => !!c && c.all && searchKey(c) === searchKey(it);
 
 /** The one line above a list: where most of it was checked. */
 export function CommonNote({ common }: { common: CommonSearch | null }) {
@@ -55,7 +57,7 @@ export function CommonNote({ common }: { common: CommonSearch | null }) {
   return (
     <p className="text-xs text-muted-foreground">
       {common.all ? "All" : "Most"} checked in <span className="font-medium text-foreground">{common.place}</span> on a {deviceWord(common.device)}
-      {common.all ? "." : "; a line says so when it differs."}
+      {common.all ? "." : "; each line says where and on which device it was checked."}
     </p>
   );
 }

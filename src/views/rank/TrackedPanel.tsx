@@ -650,12 +650,12 @@ function KeywordCell({ r }: { r: Row }) {
             ★
           </span>
         )}
-        <span className="min-w-0 truncate font-medium" title={[k.query, k.priority && `${k.priority} priority`, k.evidence && `Evidence: ${k.evidence}`].filter(Boolean).join("\n")}>
+        <span className="max-w-[70%] shrink-0 truncate font-medium" title={[k.query, k.priority && `${k.priority} priority`, k.evidence && `Evidence: ${k.evidence}`].filter(Boolean).join("\n")}>
           {k.query}
         </span>
-      </div>
-      {/* The badges on their own line: beside the keyword they took the whole cell and the keyword shrank to nothing (2026-11-03). */}
-      <div className="flex flex-wrap items-center gap-1.5">
+        {/* The keyword keeps its width (up to 70%) and the badges are clipped instead: beside it they took the whole cell and the keyword
+            shrank to nothing, and on their own line they made the row taller than the table's fixed row height (2026-11-03). */}
+        <span className="flex min-w-0 items-center gap-1.5 overflow-hidden">
         <ClaudeBadge row={k} />
         {k.tier === "supporting" && <Chip variant="money">supporting</Chip>}
         {(() => {
@@ -666,6 +666,7 @@ function KeywordCell({ r }: { r: Row }) {
             </Chip>
           ) : null;
         })()}
+        </span>
       </div>
       {k.depthAuto && (
         <div className="truncate text-[11px] text-muted-foreground" title="This keyword's Google checks read deeper (or back to the client's depth) because of where it ranked: Keyword → Settings → Depth.">
