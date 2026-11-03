@@ -17,7 +17,9 @@ hits.forEach((m, i) => blocks.set(m[1], src.slice(m.index, hits[i + 1]?.index ??
 const helper = src.match(/const breakdown = \(name[\s\S]*?\n  breakdown\(/)?.[0] ?? "";
 for (const m of src.matchAll(/\bbreakdown\("([a-z_]+)"/g)) blocks.set(m[1], helper);
 
-const named = [...new Set([...SERVER_INSTRUCTIONS.matchAll(/\b([a-z]+(?:_[a-z]+)+)\b/g)].map((m) => m[1]))].filter((n) => !["dry_run"].includes(n));
+const named = [...new Set([...SERVER_INSTRUCTIONS.matchAll(/\b([a-z]+(?:_[a-z]+)+)\b/g)].map((m) => m[1]))].filter((n) => !["dry_run"].includes(n))
+  // The PR / link-article editor's block types and edit operations: values Claude passes in `blocks` / `edits`, not tool names.
+  .filter((n) => !["gbp_map", "pull_quote", "author_bio", "set_link", "remove_link", "set_image"].includes(n));
 const missing = named.filter((n) => !blocks.has(n));
 assert.deepEqual(missing, [], `the instructions name tools that do not exist: ${missing.join(", ")}`);
 console.log(`  ✓ all ${named.length} tools the instructions name exist`);
