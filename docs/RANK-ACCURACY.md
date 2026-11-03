@@ -173,6 +173,55 @@ What this much shows, and what it does not:
 - **Not done yet:** Kalraj's own searches (the Fresno set is stored: city 21:24 UTC, pin 21:28, ZIP 21:34, 8 keywords, both devices), the repeat an hour later, the 407 Sunset Customs and DaVinci of Michigan arms (their pin arms and 407's city arm are stored but each job is held open by one slow DataForSEO task, which blocks that client's next job), and the third client. No recommendation changes until those are in; the defaults in §5 stand.
 - **AI Overview refund:** not tested (no `load_async_ai_overview` was added to these checks); the spend ledger can show it on the next check that asks for it.
 
+## 6c. Scored against Kalraj's own searches (Fresno, 3 Nov ~2:30 PM PST, incognito, blue organic links only)
+
+Ground truth, position of tintpros.net (desktop / phone): ppf fresno page 2 / page 2; ceramic coating fresno 7 / 7; paint protection film fresno page 2 / 13;
+tint shop fresno 1 / 2; ppf near me 7 / 5; ceramic coating near me not found / not found; car tint near me 8 / 8; tint shop near me 7 / 5; ppf clovis 1 / 1.
+Our checks ran 21:24 to 21:36 UTC (1:24 to 1:36 PM PST), about an hour earlier; one run of each arm, **no repeat, so run-to-run noise is unknown**.
+
+Per keyword, our position by arm, desktop / phone (`-` = not in the top ~19 read). "Right" = same position, or the same page when he saw page 2; "within 2" = off by one or two places.
+
+| Keyword (he saw: desktop / phone) | City name | Shop pin | ZIP 93710 |
+|---|---|---|---|
+| ppf fresno (p2 / p2) | 1 / 9 | 1 / 9 | 6 / **13** |
+| ceramic coating fresno (7 / 7) | 16 / - | - / 6 | 6 / 6 |
+| paint protection film fresno (p2 / 13) | 3 / 11 | 3 / 11 | 7 / 6 |
+| tint shop fresno (1 / 2) | - / - | - / - | - / - |
+| ppf near me (7 / 5) | - / 13 | - / - | - / - |
+| ceramic coating near me (none / none) | **right** / **right** | **right** / **right** | **right** / **right** |
+| car tint near me (8 / 8) | - / 1 | - / - | - / - |
+| tint shop near me (7 / 5) | - / **5** | - / **5** | - / **5** |
+| ppf clovis (1 / 1), city name only | - / **1** | not run | not run |
+
+(Marks: **bold** = right; ~n~ n = within 2.)
+
+Tally over the 16 cells (8 keywords × computer and phone; "ppf clovis" left out because only the city name was run):
+
+| Method | Right | Within 2 | Wrong |
+|---|---|---|---|
+| City name | 3 | 2 | 11 |
+| Shop pin | 3 | 3 | 10 |
+| ZIP 93710 | 4 | 2 | 10 |
+
+**What this says, plainly:**
+
+1. **The three methods are not meaningfully different here.** Right + within 2 is 5, 6 and 6 of 16. Two of the "right" cells are "not found" for "ceramic coating near me" (all three arms) and one is "tint shop near me" on the phone (all three arms). With no repeat run, a 1-cell difference is inside the noise. **This test cannot pick a method on position alone.**
+2. **The big miss is shared by all three: the computer.** On a computer, every arm's organic list for "near me" keywords is a pile of Yelp pages for other cities (Sonoma, Long Beach, Las Vegas, Phoenix, El Paso, Tucson) and does not contain what Kalraj saw (ustint.com, primetint.info, julianswindowtinting.com, tintpros.net, autoenvy.com): **0 of 5 of his top domains in the arms' top 10** (pin and ZIP read; the city arm's list was overwritten before I could read it). He sees Fresno shops there; DataForSEO's computer check does not.
+3. **On a phone the same keyword is local in every arm.** "tint shop near me" on a phone returned Fresno shops in the city-name, pin and ZIP arms, tintpros.net at **#5 in all three, exactly what Kalraj saw (#5)**, and the top 8 hold julianswindowtinting, tintmastersfresno, autoenvy, ustint, tintmyrideca, precisionwindowtintingco (those that Kalraj listed). So the "statewide near me" problem of 3 Nov is **a computer-check problem, not a city-versus-pin problem.**
+4. **All three miss "tint shop fresno"** (he saw #1 and #2; every arm has no organic position but the client in the 3-pack at #1 or #2). Something Kalraj counts as blue organic is not counted as organic in DataForSEO's answer; worth reading that check's raw items.
+5. **What each method sends Google (from the check links):** the city name and the pin both reach Google as a point and a 10 km radius (here the shop sits at the city's centre, so they are about 80 m apart: **at this shop, city name and pin are the same check, as at 407**); the ZIP arrives as a place name (`w+CAIQ…`), no radius, and gave different organic positions and a different 3-pack on several keywords (for example "car tint near me" pack #1 on the ZIP, #3 on the city name).
+6. The 3-pack was not scored against Kalraj (he counted only blue links); it differs between arms and is better measured against the Maps check (not run here).
+
+**Recommendation from this evidence (not applied; Kalraj's yes first):**
+
+- **Do not change any client's own-city method on this test:** it shows no difference between the city name and the pin. The city name stays the own-city default (it needs no confirmed pin).
+- **Near me: keep the pin as the default** (no arm beat it), **and read near-me results on a phone** or from the 3-pack and Maps; **do not report a computer organic position for a near-me keyword as what a person in the city sees** (0 of 5 domains matched). That is a report-wording rule worth adding.
+- **ZIP:** a candidate only if a repeat run shows its small edge is not noise (4 right vs 3). It also changes the 3-pack more than the other two; test it against Maps before using it for anything.
+- **Next, cheap and in this order:** (a) repeat the Fresno arms an hour on to measure noise ($0.06); (b) read the raw items of "tint shop fresno" computer to see why Kalraj's #1 is not in DataForSEO's organic; (c) a computer check with `os: macos` / a different `se_domain` is not needed: the gap is in what Google returns to DataForSEO's computer for near-me, so try one near-me keyword on the Live endpoint ($0.002) to see if the standard queue is the cause.
+- The 407 and DaVinci of Michigan arms are stored (407 pin and city name, DaVinci pin) but unscored: no ground truth for them.
+
+Spend: about **$0.13 of the $1.00**.
+
 ## 7. Other DataForSEO features worth adding, with their cost
 
 | Feature | What it gives | Cost | Verdict |
