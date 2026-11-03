@@ -123,7 +123,7 @@ const ID = { domain: "shop.example", cids: ["c-you"], names: ["The Shop"] };
   assert.equal(r.market[1].text, "Google's results for \"x\" changed.", "a market line that names the agency is replaced");
   const html = renderReportHtml(r);
   assert.match(html, /<h2>Where you rank on Google<\/h2>/);
-  assert.match(html, /<span class="now">Position 3<\/span> <span class="sub">was 14<\/span><\/td>[\s\S]*?<span class="now">Position 2<\/span> <span class="sub">was 5<\/span>/, "Google and the map side by side: now in red, a month ago in grey");
+  assert.match(html, /<span class="now">Position 3<\/span> <span class="sub">was 14<\/span>[\s\S]*?<\/td>[\s\S]*?<span class="now">Position 2<\/span> <span class="sub">was 5<\/span>/, "Google and the map side by side: now in red, a month ago in grey");
   assert.match(html, /<span class="now">Position 12<\/span> <span class="sub">was 9<\/span>/);
   assert.match(html, /<h4>Pages cleaned up<\/h4>/);
   assert.match(html, /<span class="tag">Confirmed<\/span>/);

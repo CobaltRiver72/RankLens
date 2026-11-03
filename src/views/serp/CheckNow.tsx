@@ -131,7 +131,7 @@ const LIST_NEED_PX = COL_W.narrow + COL_W.primary + COL_W.status * 3 + 2;
  * Your tracked keywords as a checklist: a DataTable in a TableFrame (cards below 1100 px or in a narrow box). A keyword is ticked with its
  * box or by clicking its row; one with no readable place cannot be ticked. The place and device most of them share are said once above.
  */
-function KeywordChecklist({ rows, selected, locked, onToggle, onAll, onNone }: { rows: KwRow[]; selected: ReadonlySet<string>; locked: boolean; onToggle: (id: string) => void; onAll: () => void; onNone: () => void }) {
+function KeywordChecklist({ rows, ownDevice, selected, locked, onToggle, onAll, onNone }: { rows: KwRow[]; /** Each keyword is checked on its own saved device (the rows then say which). */ ownDevice: boolean; selected: ReadonlySet<string>; locked: boolean; onToggle: (id: string) => void; onAll: () => void; onNone: () => void }) {
   const placeOf = (r: KwRow) => r.k.location ?? "";
   const common = React.useMemo(() => commonSearch(rows.filter((r) => r.loc).map((r) => ({ place: r.k.location ?? "", device: r.device }))), [rows]);
   // The line under a keyword: its place when that is not the shared one, or why it cannot be checked.
@@ -140,10 +140,10 @@ function KeywordChecklist({ rows, selected, locked, onToggle, onAll, onNone }: {
       if (!r.loc) return r.k.location ? `can't read "${r.k.location}"` : "no place saved: it can't be checked";
       // Each part only when it varies across the list; a keyword checked on both devices always says so.
       const says = rowSays(common);
-      const parts = [says.place ? placeWords(r.k.location ?? "") : null, r.devices.length > 1 ? "computer and phone" : says.device ? deviceWord(r.device) : null].filter(Boolean);
+      const parts = [says.place ? placeWords(r.k.location ?? "") : null, !ownDevice ? null : r.devices.length > 1 ? "computer and phone" : says.device ? deviceWord(r.device) : null].filter(Boolean);
       return parts.length ? parts.join(" · ") : null;
     },
-    [common],
+    [common, ownDevice],
   );
   const checkbox = (r: KwRow) => (
     <input
@@ -301,6 +301,12 @@ function KeywordChecklist({ rows, selected, locked, onToggle, onAll, onNone }: {
   );
 }
 
+/** " on computer + phone" (or on one): the devices a plan runs, said on the button that spends. */
+function planDevices(batches: readonly { device: SerpDevice; keywords: readonly string[] }[]): string {
+  const d = new Set(batches.filter((b) => b.keywords.length).map((b) => b.device));
+  return d.size > 1 ? " on computer + phone" : d.has("mobile") ? " on a phone" : d.has("desktop") ? " on a computer" : "";
+}
+
 type Phase = "idle" | "confirm" | "running" | "done" | "error";
 
 export function CheckNow({ projectId, projectDomain, identity, defaults, preselect, onRan }: { projectId: string; projectDomain?: string; identity?: ListingIdentity; defaults: PlaceDefaults; /** Tick exactly these tracked keywords (and read this deep): SERP Tracker's "Re-check Google deeper". */ preselect?: { ids: string[]; depth?: number } | null; onRan: () => void }) {
@@ -310,13 +316,17 @@ export function CheckNow({ projectId, projectDomain, identity, defaults, presele
   // The client's own device is the default of a keyword with none (it was skipped here: a phone client's keywords were checked as computer ones).
   const client = useLiveQuery(() => db.project.get(projectId), [projectId]);
   const [selected, setSelected] = React.useState<Set<string>>(new Set());
+  // What a person starts here is checked on a computer AND a phone unless they say otherwise (2026-11-03: checks ran on one device and
+  // nobody knew). "saved" = each tracked keyword's own saved device (a typed keyword has none: the client's).
+  const [device, setDevice] = React.useState<SerpDevice | "both" | "saved">("both");
+  const pickedDevices = (saved: SerpDevice[]): SerpDevice[] => (device === "both" ? ["desktop", "mobile"] : device === "saved" ? saved : [device]);
   const rows = React.useMemo(
     () =>
       (tracked ?? [])
         .map((k) => {
           const loc = toSerpLocation(k.location);
           // The keyword's own device, else the client's, else a computer; "both" is a check on each.
-          const devices: SerpDevice[] = keywordDevices(client, k);
+          const devices: SerpDevice[] = pickedDevices(keywordDevices(client, k));
           const device = devices[0];
           const mine = (checks ?? [])
             .filter((c) => !c.error && rosterKey(c.keyword) === rosterKey(k.query) && devices.includes(c.device) && (!loc || sameLocation(c, loc)))
@@ -325,7 +335,7 @@ export function CheckNow({ projectId, projectDomain, identity, defaults, presele
           return { k, loc, device, devices, last, match: last ? matchDomainInItems(last.items, projectDomain, identity) : undefined };
         })
         .sort((a, b) => (a.last ? 1 : 0) - (b.last ? 1 : 0) || a.k.query.localeCompare(b.k.query)),
-    [tracked, checks, projectDomain, identity, client],
+    [tracked, checks, projectDomain, identity, client, device],
   );
   // Start with the never-checked, checkable keywords ticked.
   const seeded = React.useRef<string | null>(null);
@@ -362,9 +372,8 @@ export function CheckNow({ projectId, projectDomain, identity, defaults, presele
     if (defaults.stateCode) setStateCode(defaults.stateCode);
   }, [defaults.local, defaults.stateCode]);
   const resolvedPlace = placeName.trim() ? toSerpLocation(placeName) : null;
-  // "both" checks each typed keyword twice, on a computer and on a phone (two checks, twice the price, shown before it runs).
-  const [device, setDevice] = React.useState<SerpDevice | "both">("desktop");
-  const devices: SerpDevice[] = device === "both" ? ["desktop", "mobile"] : [device];
+  // Both devices check each keyword twice (two checks, twice the price, shown before it runs).
+  const devices: SerpDevice[] = pickedDevices(keywordDevices(client, null));
 
   // ---- both ----
   const [depth, setDepth] = useSerpDepth();
@@ -551,9 +560,9 @@ export function CheckNow({ projectId, projectDomain, identity, defaults, presele
         <section className="space-y-3 border-t pt-4">
           <div>
             <h3 className="text-sm font-semibold">Your tracked keywords</h3>
-            <p className="text-xs text-muted-foreground">Each is checked at its own saved place and device. {rows.filter((r) => !r.last).length} never checked.</p>
+            <p className="text-xs text-muted-foreground">Each is checked at its own saved place; the device is chosen under the lists. {rows.filter((r) => !r.last).length} never checked.</p>
           </div>
-          <KeywordChecklist rows={rows} selected={selected} locked={locked} onToggle={toggle} onAll={() => setSelected(new Set(checkable.map((r) => r.k.id)))} onNone={() => setSelected(new Set())} />
+          <KeywordChecklist rows={rows} ownDevice={device === "saved"} selected={selected} locked={locked} onToggle={toggle} onAll={() => setSelected(new Set(checkable.map((r) => r.k.id)))} onNone={() => setSelected(new Set())} />
         </section>
       )}
 
@@ -610,19 +619,20 @@ export function CheckNow({ projectId, projectDomain, identity, defaults, presele
             </div>
           </div>
         )}
-        {typed.length > 0 && (
-          <Field label="Device">
+        {(typed.length > 0 || selected.size > 0) && (
+          <Field label="Check on" help={device === "both" ? "Every keyword is checked on a computer and on a phone, so the price is for two checks each. Google often ranks the two differently." : undefined}>
             <Segmented
               options={[
+                { value: "both", label: "Computer and phone" },
                 { value: "desktop", label: "Computer" },
                 { value: "mobile", label: "Phone" },
-                { value: "both", label: "Both" },
+                { value: "saved", label: "Each keyword's own" },
               ]}
               value={device}
               onChange={setDevice}
               disabled={locked}
               size="default"
-              label="Device for the keywords you typed"
+              label="Device to check on"
             />
           </Field>
         )}
@@ -703,7 +713,7 @@ export function CheckNow({ projectId, projectDomain, identity, defaults, presele
                   .join(" · ")} = ${plan.count} check${plan.count === 1 ? "" : "s"} of the top ${plan.depth}`}
           </p>
           <div className="flex flex-wrap items-center gap-2">
-            {plan.count > 0 && <ConfirmCost icon={<Search aria-hidden />} label={`Check ${plan.count} search${plan.count === 1 ? "" : "es"}`} cost={`about ${fmtMoney(plan.usd)}`} onConfirm={onRun} />}
+            {plan.count > 0 && <ConfirmCost icon={<Search aria-hidden />} label={`Check ${plan.count} search${plan.count === 1 ? "" : "es"}${planDevices(plan.batches)}`} cost={`about ${fmtMoney(plan.usd)}`} onConfirm={onRun} />}
             <Button variant="ghost" onClick={reset}>
               Cancel
             </Button>

@@ -27,10 +27,14 @@ import { checkCost } from "@/lib/serp/balance";
 import { newerCheckOf } from "@/lib/serp/groups";
 import { MAP_H } from "@/lib/ui/sizes";
 import { fmtMoney } from "@/lib/ui/format";
-import { DeviceMark, fmtWhen, placeWords } from "@/views/serp/shared";
+import { DeviceMark, deviceWord, fmtWhen, placeWords } from "@/views/serp/shared";
+import { GoogleResult, PackResult } from "@/views/serp/columns";
 import { footprintFor } from "@/lib/market/competitorMap";
 import { useCompetitorMap } from "@/lib/market/useCompetitorMap";
 import { CompetitorChips } from "@/views/market/Chips";
+
+/** The newest check of a list (a good one before a failed one), or null. */
+const newestOf = (rows: readonly SerpCheckRow[]): SerpCheckRow | null => [...rows].sort((a, b) => Number(!!a.error) - Number(!!b.error) || b.checkedAt - a.checkedAt)[0] ?? null;
 
 /** The kinds of result Google shows, in plain words (DataForSEO's own names are the fallback, spaced). */
 const ITEM_WORDS: Record<string, string> = { organic: "Google result", local_pack: "3-pack", featured_snippet: "Featured snippet", people_also_ask: "People also ask", paid: "Ad", images: "Images", video: "Video", knowledge_graph: "Knowledge panel", top_stories: "Top stories", local_services: "Local Services Ads" };
@@ -86,6 +90,40 @@ function ShotSection({ check }: { check: SerpCheckRow }) {
   );
 }
 
+/**
+ * One device's latest answer, as a card: its position, 3-pack, place and when it was checked. The two cards (computer, phone) sit side by
+ * side and are never merged into one number; the open one is outlined and the other opens with a click.
+ */
+function DeviceCard({ device, check, active, onOpen }: { device: "desktop" | "mobile"; check: SerpCheckRow | null; active: boolean; onOpen: (r: SerpCheckRow) => void }) {
+  const body = check ? (
+    <>
+      <div className="flex items-baseline gap-3 text-sm">
+        <GoogleResult row={check} />
+        <span className="text-xs">
+          <PackResult row={check} />
+        </span>
+      </div>
+      <div className="mt-1 truncate text-[11px] text-muted-foreground" title={check.locationName}>
+        {placeWords(check.locationName)} · {fmtWhen(check.checkedAt)}
+      </div>
+    </>
+  ) : (
+    <p className="text-xs text-muted-foreground">Not checked on a {deviceWord(device)} yet. “Check again” checks both.</p>
+  );
+  const cls = cn("min-w-0 rounded-lg border p-2.5 text-left", active && "border-primary bg-primary/5");
+  return check && !active ? (
+    <button type="button" onClick={() => onOpen(check)} className={cn(cls, "hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring")} aria-label={`Open the ${deviceWord(device)} check`}>
+      <DeviceMark device={device} className="mb-1.5" />
+      {body}
+    </button>
+  ) : (
+    <div className={cls} aria-current={active ? "true" : undefined}>
+      <DeviceMark device={device} className="mb-1.5" />
+      {body}
+    </div>
+  );
+}
+
 export function SerpDetailSheet({
   open,
   onOpenChange,
@@ -93,6 +131,7 @@ export function SerpDetailSheet({
   projectDomain,
   identity,
   history = [],
+  otherDevice = [],
   onPick,
 }: {
   open: boolean;
@@ -102,7 +141,9 @@ export function SerpDetailSheet({
   identity?: ListingIdentity;
   /** Every stored check of this same search (keyword, place, device), any order: the position history. */
   history?: SerpCheckRow[];
-  /** Open another check of the history in this sheet. */
+  /** Every stored check of the same keyword and place on the OTHER device (any order): the sheet shows the computer and the phone side by side. */
+  otherDevice?: SerpCheckRow[];
+  /** Open another check (of the history, or the other device's newest) in this sheet. */
   onPick?: (row: SerpCheckRow) => void;
 }) {
   const [setAside, setSetAside] = React.useState<Omit<MarketCheck, "previous">[]>([]);
@@ -138,6 +179,8 @@ export function SerpDetailSheet({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [follow, history, shownId]);
   if (!check) return null;
+  // The shown check and the other device's newest: re-checking one checks both by default, and "deeper" looks at each device's own result.
+  const bothChecks = [check, newestOf(otherDevice)].filter((c): c is SerpCheckRow => !!c);
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -146,25 +189,22 @@ export function SerpDetailSheet({
           <h3 className="truncate text-base font-semibold" title={check.keyword}>
             {check.keyword}
           </h3>
-          {/* Which search this is, in words that cannot be mistaken for its twin on the other device: device first, then the place, then the day. */}
-          <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-            <DeviceMark device={check.device} />
-            <span className="min-w-0 truncate" title={check.locationName}>
-              {placeWords(check.locationName)}
-            </span>
-            <span aria-hidden>·</span>
-            <span>{fmtWhen(check.checkedAt)}</span>
+          {/* The computer and the phone, side by side, each with its own answer: never merged into one number. */}
+          <div className="mt-2 grid grid-cols-2 gap-2">
+            {(["desktop", "mobile"] as const).map((d) => (
+              <DeviceCard key={d} device={d} check={d === check.device ? check : newestOf(otherDevice.filter((r) => r.device === d))} active={d === check.device} onOpen={(r) => onPick?.(r)} />
+            ))}
           </div>
           <p className="mt-0.5 text-xs text-muted-foreground">
             {(() => {
               const c = checkCost(check);
-              return c.exact ? `This check cost ${fmtMoney(c.usd)} (DataForSEO's price).` : `This check cost about ${fmtMoney(c.usd)} (list price; DataForSEO's own price is kept from 13 Oct 2026).`;
+              return c.exact ? `This ${deviceWord(check.device)} check cost ${fmtMoney(c.usd)} (DataForSEO's price).` : `This ${deviceWord(check.device)} check cost about ${fmtMoney(c.usd)} (list price; DataForSEO's own price is kept from 13 Oct 2026).`;
             })()}
           </p>
           <div className="mt-2">
             <div className="flex flex-wrap items-center gap-2">
-              <CheckAgain checks={[check]} onDone={() => setFollow(true)} />
-              <CheckDeeper checks={[{ ...check, domainMatch: matchDomainInItems(check.items, projectDomain, identity) }]} onDone={() => setFollow(true)} />
+              <CheckAgain checks={bothChecks} onDone={() => setFollow(true)} />
+              <CheckDeeper checks={bothChecks.map((c) => ({ ...c, domainMatch: matchDomainInItems(c.items, projectDomain, identity) }))} onDone={() => setFollow(true)} />
             </div>
           </div>
         </div>
@@ -176,7 +216,7 @@ export function SerpDetailSheet({
           )}
 
           {history.length > 1 && (
-            <Section title={`Position history (${history.length} checks)`}>
+            <Section title={`Position history · ${deviceWord(check.device)} (${history.length} checks)`}>
               <ul className="divide-y rounded-lg border">
                 {[...history]
                   .sort((a, b) => b.checkedAt - a.checkedAt)
@@ -289,7 +329,7 @@ export function SerpDetailSheet({
             </Section>
           )}
 
-          <Section title={`What Google showed (${check.items.length} element${check.items.length === 1 ? "" : "s"})`}>
+          <Section title={`What Google showed on a ${deviceWord(check.device)} (${check.items.length} element${check.items.length === 1 ? "" : "s"})`}>
             {check.items.length === 0 ? (
               <p className="text-sm text-muted-foreground">
                 {check.error ? "No snapshot — the check failed." : "Google returned no elements for this keyword+location."}

@@ -42,6 +42,18 @@ export interface SerpGroup {
 export const groupKey = (c: Pick<SerpCheck, "keyword" | "locationName" | "device">): string =>
   `${c.keyword.trim().toLowerCase()}|${c.locationName.trim().toLowerCase()}|${c.device}`;
 
+/** The search without its device: keyword and place. A computer check and a phone check of one search share it. */
+export const placeKey = (c: Pick<SerpCheck, "keyword" | "locationName">): string => `${c.keyword.trim().toLowerCase()}|${c.locationName.trim().toLowerCase()}`;
+
+/**
+ * The same search on the OTHER device: every check of the keyword and place that is not on the shown check's device, newest first. The
+ * detail sheet shows the computer and the phone side by side from these (2026-11-03: a check ran on one device and nobody knew).
+ */
+export function otherDeviceChecks<T extends Pick<SerpCheck, "keyword" | "locationName" | "device" | "checkedAt">>(rows: readonly T[], shown: Pick<SerpCheck, "keyword" | "locationName" | "device">): T[] {
+  const want = placeKey(shown);
+  return rows.filter((r) => placeKey(r) === want && r.device !== shown.device).sort((a, b) => b.checkedAt - a.checkedAt);
+}
+
 /**
  * The newest check of a search that is newer than the one a sheet shows, or null. The sheet opens ONE check (the newest at the click); a check run from
  * the sheet lands in `history` afterwards, and the sheet used to go on showing the old one (2026-11-03: the 28 Oct check under a new "Check again").

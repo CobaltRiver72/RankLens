@@ -3,6 +3,7 @@
 // Run: TSX_TSCONFIG_PATH=./tsconfig.app.json node_modules/.bin/tsx test/report_sections_check.ts
 import assert from "node:assert/strict";
 import { buildRankings, tableKeywords, withTiers, type RankCheck } from "../src/lib/report/rankings";
+import { renderRankingsHtml } from "../src/lib/report/rankingsHtml";
 import { buildGbpPart } from "../src/lib/report/gbpPart";
 import { buildAiKeywordsPart } from "../src/lib/report/aiSearch";
 import { aiReportPart } from "../src/lib/ai/report";
@@ -54,6 +55,41 @@ const ID = { domain: "shop.example", cids: ["me"], names: ["The Shop Naples"] };
   assert.equal(t.rest.page1, t.shown.length === 15 ? tiered.keywords.filter((k) => !t.shown.includes(k) && (k.google.end ?? 99) <= 10).length : -1);
   assert.equal(tableKeywords(withTiers(buildRankings(many.slice(0, 4).flatMap((k) => [org(k, "2026-10-02", 30), org(k, "2026-10-28", 8)]), [], ID, "2026-10")!, []), 15).rest.count, 0, "few searches: nothing summed");
   ok("rankings: computer and phone positions, the map, a month ago and the start; counts with their change; biggest moves; main searches first, at most 15, the rest summed");
+}
+
+// --- 1b. A computer and a phone side by side, each with the day it was checked; a search checked on one device says so --------------------------------------
+{
+  const organic = [
+    org("car wrap fresno", "2026-10-02", 60), org("car wrap fresno", "2026-10-28", null), org("car wrap fresno", "2026-10-05", 9, "mobile"), org("car wrap fresno", "2026-10-26", 4, "mobile"),
+    org("tint near me", "2026-10-02", 8), org("tint near me", "2026-10-28", 6),
+    org("phone only search", "2026-10-02", 12, "mobile"), org("phone only search", "2026-10-26", 10, "mobile"),
+  ];
+  const r = buildRankings(organic, [], ID, "2026-10")!;
+  const by = (k: string) => r.keywords.find((x) => x.keyword === k)!;
+  const car = by("car wrap fresno");
+  assert.deepEqual([car.google.end, car.phone?.end], [null, 4], "the two devices differ: not in the results on a computer, #4 on a phone");
+  assert.deepEqual(car.checkedOn, { computer: "2026-10-28", phone: "2026-10-26" }, "each device carries the day of its own check");
+  assert.equal(car.computerRead, true);
+  assert.deepEqual(by("tint near me").checkedOn, { computer: "2026-10-28", phone: null }, "a computer-only search: no phone day");
+  assert.equal(by("phone only search").computerRead, false, "a phone-only search was never checked on a computer");
+  assert.equal(by("phone only search").google.end, null);
+  const html = renderRankingsHtml(r, "October 2026");
+  const text = visible(html);
+  assert.match(text, /Position 4[^<]*?checked 26 Oct/, "the phone position with its day");
+  assert.match(text, /Not showing[^<]*?checked 28 Oct/, "the computer's 'not showing' with its day");
+  assert.match(text, /Computer check only/, "a computer-only search says so instead of a blank");
+  assert.match(text, /Phone check only/, "a phone-only search says so instead of 'not showing'");
+  assert.match(text, /A computer and a phone often show different places/, "the table says why there are two columns");
+  // a part stored before these fields: renders as it did (no day, no 'phone check only')
+  const old = JSON.parse(JSON.stringify(r)) as typeof r;
+  for (const k of old.keywords) {
+    delete (k as { checkedOn?: unknown }).checkedOn;
+    delete (k as { computerRead?: unknown }).computerRead;
+  }
+  const oldText = visible(renderRankingsHtml(old, "October 2026"));
+  assert.doesNotMatch(oldText, /checked \d+ Oct|Not checked on a computer/, "an old part has no days to show and reads as before");
+  assert.match(oldText, /On Google, phone/);
+  ok("rankings: computer and phone side by side with each one's check day; a search checked on one device says so; an older stored part still renders");
 }
 
 // --- 2. Your Google Business Profile: from the stored reads -----------------------------------------------------------------------------------------------

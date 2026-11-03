@@ -39,6 +39,10 @@ export interface KeywordRank {
   mapRead?: boolean;
   /** Position on Google on a PHONE (the same keyword checked on a phone): absent when no phone check of it is stored. */
   phone?: { start: number | null; end: number | null };
+  /** False when no computer check of this keyword is stored for the period (only a phone's): its computer position is then "not checked", never "not showing". Absent in a part stored before this was kept (read as true). */
+  computerRead?: boolean;
+  /** The day (yyyy-mm-dd) of the check each device's "now" comes from: a computer and a phone are checked on different days and rank differently, so each says when. null: no check on that device. */
+  checkedOn?: { computer: string | null; phone: string | null };
   /** Where it stood when the SEO work began (the check nearest the start date, 14 days either way), on a computer, a phone and the map. Absent: no start date. `checked` false: no check that early. */
   since?: { checked: boolean; google: number | null; phone: number | null; map: number | null };
   /** 1: a money keyword (the owner's main searches), 2: the rest. Set by `withTiers`, from the client's tracked keywords. */
@@ -215,6 +219,8 @@ export function buildRankings(organic: readonly RankCheck[], maps: readonly Rank
       ...(ph ? { phone: { start: ph.start ? googlePosition(ph.start.items, id.domain) : null, end: googlePosition(ph.end.items, id.domain) } } : {}),
       ...(startMs != null ? { since: { checked: !!(s0 || sp || sm), google: s0 ? googlePosition(s0.items, id.domain) : null, phone: sp ? googlePosition(sp.items, id.domain) : null, map: sm ? mapPosition(sm.items, id) : null } } : {}),
       mapRead: !!m,
+      computerRead: !!o,
+      checkedOn: { computer: o ? dayOf(o.end.checkedAt) : null, phone: ph ? dayOf(ph.end.checkedAt) : null },
       dates: { before: o?.start ? dayOf(o.start.checkedAt) : m?.start ? dayOf(m.start.checkedAt) : null, after: dayOf((o?.end ?? m?.end ?? ph?.end)!.checkedAt) },
       comparable,
       startAt: o?.start?.checkedAt ?? m?.start?.checkedAt ?? null,

@@ -40,8 +40,37 @@ export function searchesOf(rows: readonly SerpCheck[]): SerpCheck[] {
   return [...newest.values()];
 }
 
-export function CheckAgain({ checks, label = "Check again", depth, onDone }: { checks: readonly SerpCheck[]; label?: string; /** Read at least this many results (Check deeper). */ depth?: number; onDone?: (o: SerpRunOutcome & { spentUsd?: number | null }) => void }) {
-  const searches = React.useMemo(() => searchesOf(checks), [checks]);
+/** Which devices a re-check runs on: both by default (2026-11-03: checks ran on one device and nobody knew), or one. */
+export type DeviceChoice = "both" | "desktop" | "mobile";
+const DEVICE_CHOICE_LABEL: Record<DeviceChoice, string> = { both: "Computer and phone", desktop: "Computer only", mobile: "Phone only" };
+
+/**
+ * The searches to run for a device choice: each given search on the chosen device(s). A search the other device already has keeps its own
+ * newest check (its depth and point); one it lacks is made like the one given, on the other device.
+ */
+export function searchesOnDevices(rows: readonly SerpCheck[], choice: DeviceChoice): SerpCheck[] {
+  const have = searchesOf(rows);
+  const wanted: ("desktop" | "mobile")[] = choice === "both" ? ["desktop", "mobile"] : [choice];
+  const byKey = new Map(have.map((c) => [searchKeyOf(c), c]));
+  const out = new Map<string, SerpCheck>();
+  for (const c of have) {
+    for (const device of wanted) {
+      const twin = byKey.get(searchKeyOf({ ...c, device })) ?? { ...c, device };
+      out.set(searchKeyOf(twin), twin);
+    }
+  }
+  return [...out.values()];
+}
+
+/** " on computer + phone": the devices a set of searches runs on, for the button that spends. */
+const devicesNote = (rows: readonly SerpCheck[]) => {
+  const d = new Set(rows.map((c) => c.device));
+  return d.size > 1 ? " on computer + phone" : d.has("mobile") ? " on a phone" : d.has("desktop") ? " on a computer" : "";
+};
+
+export function CheckAgain({ checks, label = "Check again", depth, expand = true, onDone }: { checks: readonly SerpCheck[]; label?: string; /** Read at least this many results (Check deeper). */ depth?: number; /** Offer the device choice and run each search on both devices by default; false runs exactly the searches given (Check deeper). */ expand?: boolean; onDone?: (o: SerpRunOutcome & { spentUsd?: number | null }) => void }) {
+  const [choice, setChoice] = React.useState<DeviceChoice>("both");
+  const searches = React.useMemo(() => (expand ? searchesOnDevices(checks, choice) : searchesOf(checks)), [checks, choice, expand]);
   const [phase, setPhase] = React.useState<"idle" | "running" | "done">("idle");
   const [msg, setMsg] = React.useState("");
   const [error, setError] = React.useState("");
@@ -142,15 +171,28 @@ export function CheckAgain({ checks, label = "Check again", depth, onDone }: { c
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-2">
       {phase === "idle" && (
+        <>
+          {expand && (
+            <Select size="sm" value={choice} onChange={(e) => setChoice(e.target.value as DeviceChoice)} aria-label="Which devices to check">
+              {(Object.keys(DEVICE_CHOICE_LABEL) as DeviceChoice[]).map((c) => (
+                <option key={c} value={c}>
+                  {DEVICE_CHOICE_LABEL[c]}
+                </option>
+              ))}
+            </Select>
+          )}
         <ConfirmCost
           size="sm"
           variant="outline"
           icon={<RefreshCw aria-hidden />}
-          label={`${label}${n > 1 ? ` (${n})` : ""}`}
+          // The label can be long ("Check again on computer + phone (2) · about $0.0024"): it wraps inside the button on a phone rather than widen the page.
+          className="h-auto min-h-8 max-w-full !whitespace-normal py-1 text-left"
+          label={`${label}${devicesNote(searches)}${n > 1 ? ` (${n})` : ""}`}
           cost={`about ${fmtMoney(cost)}`}
           title={depth ? `Run ${what} again on Google reading the top ${depth}, and keep the new result next to the old ones` : `Run ${what} again on Google, the same way as before, and keep the new result next to the old ones`}
           onConfirm={run}
         />
+        </>
       )}
       {phase === "running" && (
         <span className="flex items-center gap-1 text-xs text-muted-foreground">
@@ -208,7 +250,7 @@ export function CheckDeeper({ checks, onDone }: { checks: readonly (SerpCheck & 
           </option>
         ))}
       </Select>
-      <CheckAgain checks={notFound} depth={pick} label={notFound.length === 1 ? "Check deeper" : "Check the not found deeper"} onDone={onDone} />
+      <CheckAgain checks={notFound} depth={pick} expand={false} label={notFound.length === 1 ? "Check deeper" : "Check the not found deeper"} onDone={onDone} />
     </div>
   );
 }

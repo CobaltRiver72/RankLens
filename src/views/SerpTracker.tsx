@@ -39,7 +39,7 @@ import { EveryCheck } from "@/views/serp/EveryCheck";
 import { HistoryGroups } from "@/views/serp/HistoryGroups";
 import { LinkmapChecks } from "@/views/serp/LinkmapChecks";
 import { useDfsBalance } from "@/lib/serp/balance";
-import { groupKey, monthSpend } from "@/lib/serp/groups";
+import { groupKey, monthSpend, otherDeviceChecks } from "@/lib/serp/groups";
 import { toSerpLocation } from "@/lib/serp/location";
 import { latestChecks } from "@/lib/market/client";
 import { lmSerpRequests } from "@/lib/linkmap/client";
@@ -134,6 +134,9 @@ export function SerpTracker() {
     const want = groupKey(selectedLive);
     return rows.filter((r) => groupKey(r) === want);
   }, [rows, selectedLive]);
+
+  // The same keyword and place on the other device: the sheet shows the computer and the phone side by side.
+  const otherDevice = React.useMemo(() => (selectedLive ? otherDeviceChecks(rows, selectedLive) : []), [rows, selectedLive]);
 
   // The client's own place, for the form's defaults.
   const firstTrackedLocation = useLiveQuery(
@@ -269,7 +272,7 @@ export function SerpTracker() {
 
       {tab === "linkmap" && <LinkmapChecks projectId={projectId} defaultPlace={defaults.local} />}
 
-      <SerpDetailSheet open={sheetOpen} onOpenChange={setSheetOpen} check={selectedLive} projectDomain={projectDomain} identity={identity} history={history} onPick={(r) => setSelected(r)} />
+      <SerpDetailSheet open={sheetOpen} onOpenChange={setSheetOpen} check={selectedLive} projectDomain={projectDomain} identity={identity} history={history} otherDevice={otherDevice} onPick={(r) => setSelected(r)} />
     </ScrollView>
   );
 }

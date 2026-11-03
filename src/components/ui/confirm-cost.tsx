@@ -66,6 +66,7 @@ export function ConfirmCost({
         variant={variant}
         size={size}
         disabled={disabled || busy}
+        className={className}
         autoFocus
         onClick={async () => {
           setAsked(false);

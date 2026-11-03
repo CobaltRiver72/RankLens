@@ -39,7 +39,7 @@ import { SerpDetailSheet } from "@/views/serp/SerpDetailSheet";
 import type { SerpCheckRow } from "@/views/serp/columns";
 import { addDays, keywordHistory, useLiveGsc } from "@/lib/gsc/live";
 import { matchDomainInItems } from "@/lib/serp/serpCheck";
-import { groupKey } from "@/lib/serp/groups";
+import { groupKey, otherDeviceChecks } from "@/lib/serp/groups";
 import { rosterKey } from "@/lib/rank/types";
 import { KeywordDepth } from "@/views/rank/KeywordDepth";
 import { ItemNoteField } from "@/components/ItemNoteField";
@@ -116,6 +116,7 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, 
   );
   const [snap, setSnap] = React.useState<SerpCheckRow | null>(null);
   const snapLive = snap ? kwRows.find((r) => r.id === snap.id) ?? null : null;
+  const snapOther = React.useMemo(() => (snapLive ? otherDeviceChecks(kwRows, snapLive) : []), [kwRows, snapLive]);
   const snapHistory = React.useMemo(() => (snapLive ? kwRows.filter((r) => groupKey(r) === groupKey(snapLive)) : []), [kwRows, snapLive]);
 
   if (!keyword) return null;
@@ -283,7 +284,7 @@ export function CompetitorsSheet({ open, onOpenChange, project, keyword, check, 
             </>
           )}
         </div>
-        <SerpDetailSheet open={!!snapLive} onOpenChange={(v) => !v && setSnap(null)} check={snapLive} projectDomain={own} identity={identity} history={snapHistory} onPick={setSnap} />
+        <SerpDetailSheet open={!!snapLive} onOpenChange={(v) => !v && setSnap(null)} check={snapLive} projectDomain={own} identity={identity} history={snapHistory} otherDevice={snapOther} onPick={setSnap} />
       </SheetContent>
     </Sheet>
   );

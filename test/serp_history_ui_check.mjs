@@ -279,13 +279,13 @@ async function main() {
   // Check again: the price first, then a second click; Cancel puts it back; the second click is never made here
   const again = await ev(`return [...document.querySelectorAll('main button')].filter(b=>/^Check again/.test(b.textContent.trim())).map(b=>b.textContent.trim())`);
   assert.equal(again.length, 1, "one Check again for this keyword");
-  assert.match(again[0], /^Check again \(2\) · about \$0\.\d+$/, `two searches (computer and phone), the price on the button before any click: ${again[0]}`);
+  assert.match(again[0], /^Check again on computer \+ phone \(2\) · about \$0\.\d+$/, `two searches (computer and phone: both devices by default, said on the button), the price on the button before any click: ${again[0]}`);
   await ev(clickText("Check again"));
   await until(() => ev(`return [...document.querySelectorAll('main button')].some(b=>/^Yes, check again/.test(b.textContent.trim()))`), "the second click is asked for");
   const asked = await ev(`return [...document.querySelectorAll('main button')].map(b=>b.textContent.trim()).filter(t=>/^Yes, check again|^Cancel$/.test(t))`);
-  assert.match(asked[0], /^Yes, check again \(2\) · about \$0\.\d+$/, `the price again on the confirm: ${asked[0]}`);
+  assert.match(asked[0], /^Yes, check again on computer \+ phone \(2\) · about \$0\.\d+$/, `the price again on the confirm: ${asked[0]}`);
   await ev(clickText("Cancel"));
-  await until(() => ev(`return [...document.querySelectorAll('main button')].some(b=>/^Check again \\(2\\)/.test(b.textContent.trim()))`), "Cancel puts it back");
+  await until(() => ev(`return [...document.querySelectorAll('main button')].some(b=>/^Check again on computer \\+ phone \\(2\\)/.test(b.textContent.trim()))`), "Cancel puts it back");
   ok(`Check again shows its price on the button (${again[0]}), asks a second click (${asked[0]}), and Cancel puts it back; the second click is never made here`);
 
   // layout at the three widths

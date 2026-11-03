@@ -241,14 +241,34 @@ async function main() {
   assert.equal((await ev(ROWS)).bad.length, 0, "no Explorer row content leaves its row");
   ok(`SERP Explorer: all ${ex.length} rows name their device (a Computer chip or a Phone chip, never cut off); the place is said once above ("${note.trim()}")`);
 
-  // the drawer opens on the device, the place and the day
+  // the drawer: the computer and the phone side by side, each with its own answer, place and check time; Check again checks both by default
   await ev(`[...document.querySelectorAll('main [role=button]')].find(r=>r.style.height).click(); return 1`);
   await until(() => ev(`return !!document.querySelector('[role=dialog]')`), "the drawer opens");
-  const head = await ev(`const d=document.querySelector('[role=dialog]'); return d.querySelector('h3')?.textContent + ' | ' + d.querySelector('h3').parentElement.innerText`);
-  assert.match(head, /(Computer|Phone)[\s\S]*Fresno, California[\s\S]*\d{4}|(Computer|Phone)[\s\S]*Fresno, California/, `the drawer header says device, place and day: ${head}`);
+  const cards = await ev(`const d=document.querySelector('[role=dialog]'); const grid=d.querySelector('.grid-cols-2'); return [...grid.children].map(c=>c.innerText.replace(/\\s+/g,' ').trim())`);
+  assert.equal(cards.length, 2, "two device cards");
+  assert.match(cards[0], /^Computer .*Fresno, California · \w{3} \d+ \w{3}/, `the computer card has its own answer, place and time: ${cards[0]}`);
+  assert.match(cards[1], /^Phone .*Fresno, California · \w{3} \d+ \w{3}/, `the phone card has its own answer, place and time: ${cards[1]}`);
+  const again = await ev(`const d=document.querySelector('[role=dialog]'); return {btns:[...d.querySelectorAll('button')].map(b=>b.textContent.trim()).filter(t=>/^Check again/.test(t)), sel:[...d.querySelectorAll('select')].map(x=>x.value+'|'+x.getAttribute('aria-label'))}`);
+  assert.equal(again.btns.length, 1, "one Check again");
+  assert.match(again.btns[0], /^Check again on computer \+ phone \(2\) · about \$0\.\d+$/, `Check again is for both devices and says so with the price: ${again.btns[0]}`);
+  assert.ok(again.sel.some((x) => x === "both|Which devices to check"), `the device choice is there, on both: ${again.sel.join(", ")}`);
   await shotNow("explorer-drawer-1280");
+  // the other card opens the other device's check
+  await ev(`const d=document.querySelector('[role=dialog]'); const grid=d.querySelector('.grid-cols-2'); const b=[...grid.querySelectorAll('button')][0]; if(!b) throw new Error('the other device is not a button'); b.click(); return 1`);
+  await sleep(500);
+  const now = await ev(`const d=document.querySelector('[role=dialog]'); return [...d.querySelectorAll('h3, h2')].map(h=>h.textContent).join(' | ') + ' || ' + [...d.querySelectorAll('[aria-current=true]')].map(x=>x.innerText.slice(0,10)).join(',')`);
+  assert.match(now, /What Google showed on a (computer|phone)/, `the sections say their device: ${now}`);
   await key("Escape");
-  ok("the drawer header says the device, the place and the day");
+  ok("the drawer shows Computer and Phone side by side (each with its own position, 3-pack, place and time); Check again is 'on computer + phone' with its price and a device choice");
+
+  // Check now: both devices by default
+  await go("screen=serp&tab=check");
+  await until(() => ev(`return !!document.querySelector('main textarea')`), "the Check now form", 90000);
+  await ev(`const t=document.querySelector('main textarea'); const set=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set; set.call(t,'window tint fresno'); t.dispatchEvent(new Event('input',{bubbles:true})); return 1`);
+  await until(() => ev(`return !!document.querySelector('main [role=radiogroup][aria-label="Device to check on"]')`), "the device choice appears");
+  const dev = await ev(`return [...document.querySelectorAll('main [role=radiogroup][aria-label="Device to check on"] [role=radio]')].map(r=>r.textContent.trim()+':'+r.getAttribute('aria-checked'))`);
+  assert.deepEqual(dev, ["Computer and phone:true", "Computer:false", "Phone:false", "Each keyword's own:false"], `Check now starts on both devices: ${dev.join(", ")}`);
+  ok("Check now starts on Computer and phone, with the single-device choices still there");
   for (const w of [1280, 800, 375]) {
     await width(w, w === 375 ? 812 : 900);
     await sleep(600);
