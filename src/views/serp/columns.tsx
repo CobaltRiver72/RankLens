@@ -12,7 +12,7 @@ import { Chip } from "@/components/ui/chip";
 import { checkCost } from "@/lib/serp/balance";
 import { COL_W } from "@/lib/ui/sizes";
 import { fmtDate, fmtMoney } from "@/lib/ui/format";
-import { deviceWord, fmtTime, isCommon, type CommonSearch } from "@/views/serp/shared";
+import { fmtTime, WhereLine, type CommonSearch } from "@/views/serp/shared";
 
 /** A SerpCheck row with the project-domain match pre-computed (see SerpTracker.tsx) — kept out of the stored row itself since it's derived, not raw data. */
 export type SerpCheckRow = SerpCheck & { domainMatch: DomainMatch };
@@ -101,17 +101,12 @@ export function serpCheckColumnsFor(common: CommonSearch | null): ColumnDef<Serp
       meta: { label: "Keyword", filterType: "text" } satisfies ColumnMetaRL,
       cell: ({ row }) => {
         const r = row.original;
-        const where = `${r.locationName} · ${deviceWord(r.device)}`;
         return (
-          <div className="min-w-0">
+          <div className="min-w-0 space-y-0.5">
             <div className="truncate font-medium" title={r.keyword}>
               {r.keyword}
             </div>
-            {!isCommon(common, searchOf(r)) && (
-              <div className="truncate text-[11px] text-muted-foreground" title={where}>
-                {where}
-              </div>
-            )}
+            <WhereLine search={searchOf(r)} common={common} />
           </div>
         );
       },

@@ -27,7 +27,7 @@ import { checkCost } from "@/lib/serp/balance";
 import { newerCheckOf } from "@/lib/serp/groups";
 import { MAP_H } from "@/lib/ui/sizes";
 import { fmtMoney } from "@/lib/ui/format";
-import { fmtWhen } from "@/views/serp/shared";
+import { DeviceMark, fmtWhen, placeWords } from "@/views/serp/shared";
 import { footprintFor } from "@/lib/market/competitorMap";
 import { useCompetitorMap } from "@/lib/market/useCompetitorMap";
 import { CompetitorChips } from "@/views/market/Chips";
@@ -146,9 +146,15 @@ export function SerpDetailSheet({
           <h3 className="truncate text-base font-semibold" title={check.keyword}>
             {check.keyword}
           </h3>
-          <p className="mt-0.5 truncate text-xs text-muted-foreground">
-            {check.locationName} · {check.device === "mobile" ? "phone" : "computer"} · {fmtWhen(check.checkedAt)}
-          </p>
+          {/* Which search this is, in words that cannot be mistaken for its twin on the other device: device first, then the place, then the day. */}
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+            <DeviceMark device={check.device} />
+            <span className="min-w-0 truncate" title={check.locationName}>
+              {placeWords(check.locationName)}
+            </span>
+            <span aria-hidden>·</span>
+            <span>{fmtWhen(check.checkedAt)}</span>
+          </div>
           <p className="mt-0.5 text-xs text-muted-foreground">
             {(() => {
               const c = checkCost(check);

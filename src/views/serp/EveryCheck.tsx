@@ -14,7 +14,7 @@ import { COL_W, TABLE_MEDIA } from "@/lib/ui/sizes";
 import { fmtInt } from "@/lib/utils";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { CheckCostText, CheckStatus, GoogleResult, PackResult, searchOf, serpCheckColumnsFor, type SerpCheckRow } from "@/views/serp/columns";
-import { CommonNote, commonSearch, deviceWord, fmtWhen, isCommon, useFits } from "@/views/serp/shared";
+import { CommonNote, commonSearch, fmtWhen, useFits, WhereLine } from "@/views/serp/shared";
 
 /** The visible columns' widths, plus the table's border: below this a table would scroll sideways in its box. */
 const NEED_PX = COL_W.primary + COL_W.status * 2 + COL_W.number * 3 + 2;
@@ -87,11 +87,7 @@ export function EveryCheck({
                   <div className="truncate font-medium" title={r.keyword}>
                     {r.keyword}
                   </div>
-                  {!isCommon(common, searchOf(r)) && (
-                    <div className="truncate text-[11px] text-muted-foreground" title={`${r.locationName} · ${deviceWord(r.device)}`}>
-                      {r.locationName} · {deviceWord(r.device)}
-                    </div>
-                  )}
+                  <WhereLine search={searchOf(r)} common={common} />
                 </>
               )}
               stats={(r) => [

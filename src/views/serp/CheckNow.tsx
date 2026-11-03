@@ -58,7 +58,7 @@ import { fmtDate, fmtDateTime, fmtMoney } from "@/lib/ui/format";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { VerifySettings } from "@/views/backlinks/VerifySettings";
 import { Chip } from "@/components/ui/chip";
-import { CommonNote, commonSearch, deviceWord, isCommon, useFits } from "@/views/serp/shared";
+import { CommonNote, commonSearch, deviceWord, placeWords, rowSays, useFits } from "@/views/serp/shared";
 import { cn } from "@/lib/utils";
 
 /** Where this client is, for the form's defaults: its business address, else a tracked keyword's saved place. */
@@ -138,8 +138,10 @@ function KeywordChecklist({ rows, selected, locked, onToggle, onAll, onNone }: {
   const lineOf = React.useCallback(
     (r: KwRow): string | null => {
       if (!r.loc) return r.k.location ? `can't read "${r.k.location}"` : "no place saved: it can't be checked";
-      if (r.devices.length > 1) return `${r.k.location} · computer and phone`;
-      return isCommon(common, { place: r.k.location ?? "", device: r.device }) ? null : `${r.k.location} · ${deviceWord(r.device)}`;
+      // Each part only when it varies across the list; a keyword checked on both devices always says so.
+      const says = rowSays(common);
+      const parts = [says.place ? placeWords(r.k.location ?? "") : null, r.devices.length > 1 ? "computer and phone" : says.device ? deviceWord(r.device) : null].filter(Boolean);
+      return parts.length ? parts.join(" · ") : null;
     },
     [common],
   );

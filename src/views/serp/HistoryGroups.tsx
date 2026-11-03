@@ -21,7 +21,7 @@ import { localPackLabel, organicLabel, type SerpRunOutcome } from "@/lib/serp/se
 import { COL_W, TABLE_MEDIA } from "@/lib/ui/sizes";
 import { fmtDate, fmtMoney } from "@/lib/ui/format";
 import { useMediaQuery } from "@/lib/useMediaQuery";
-import { CommonNote, commonSearch, deviceWord, fmtTime, fmtWhen, isCommon, useFits, type CommonSearch } from "@/views/serp/shared";
+import { CommonNote, commonSearch, deviceWord, fmtTime, fmtWhen, placeWords, useFits, WhereLine, type CommonSearch } from "@/views/serp/shared";
 
 /** The visible columns' widths, plus the table's border: below this a table would scroll sideways in its box. */
 const NEED_PX = COL_W.text + COL_W.status * 2 + COL_W.number * 3 + COL_W.narrow + 2;
@@ -52,19 +52,14 @@ const trendOf = (g: SerpGroup) => <MiniSpark values={g.trend} labels={g.trendAt.
 const costTitle = (g: SerpGroup) => (g.estimated ? "Includes list prices (~) for checks made before DataForSEO's own price was kept" : "What DataForSEO charged");
 const costText = (g: SerpGroup) => `${g.estimated ? "~" : ""}${fmtMoney(g.usd)}`;
 
-/** A search's keyword, and under it its place and device when they are not the ones said above the table. */
+/** A search's keyword, and under it its device and place when they are not the same for the whole list. */
 function SearchCell({ g, common }: { g: SerpGroup; common: CommonSearch | null }) {
-  const where = `${g.locationName} · ${deviceWord(g.device)}`;
   return (
-    <div className="min-w-0">
+    <div className="min-w-0 space-y-0.5">
       <div className="truncate font-medium" title={g.keyword}>
         {g.keyword}
       </div>
-      {!isCommon(common, searchOf(g)) && (
-        <div className="truncate text-[11px] text-muted-foreground" title={where}>
-          {where}
-        </div>
-      )}
+      <WhereLine search={searchOf(g)} common={common} />
     </div>
   );
 }
@@ -76,7 +71,7 @@ function groupColumns(common: CommonSearch | null): ColumnDef<SerpGroup, unknown
       accessorFn: (g) => g.keyword,
       header: "Search",
       size: COL_W.text,
-      meta: { label: "Search (keyword, place, device)", exportValue: (g: SerpGroup) => `${g.keyword} · ${g.locationName} · ${deviceWord(g.device)}` } satisfies ColumnMetaRL,
+      meta: { label: "Search (keyword, place, device)", exportValue: (g: SerpGroup) => `${g.keyword} · ${placeWords(g.locationName)} · ${deviceWord(g.device)}` } satisfies ColumnMetaRL,
       cell: ({ row }) => <SearchCell g={row.original} common={common} />,
     },
     {

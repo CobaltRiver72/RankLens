@@ -4,6 +4,9 @@
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
+import { Monitor, Smartphone } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { ICON } from "@/lib/ui/sizes";
 import { fmtDateTime, fmtTime as zoneTime } from "@/lib/ui/format";
 
 /** The device in plain words, lower case ("computer", "phone"). */
@@ -15,49 +18,48 @@ export const fmtTime = (ms: number): string => zoneTime(ms);
 /** "Thu 15 Oct, 3:42 PM PDT". */
 export const fmtWhen = (ms: number): string => fmtDateTime(ms);
 
-/** The place and device the most searches of a list were checked in. `all` is true when every one was. */
-export interface CommonSearch {
-  place: string;
-  device: string;
-  all: boolean;
-}
+export { commonSearch, placeWords, rowSays, type CommonSearch } from "@/lib/serp/where";
+import { placeWords, rowSays, type CommonSearch } from "@/lib/serp/where";
 
-const searchKey = (a: { place: string; device: string }) => `${a.place.trim().toLowerCase()}|${a.device}`;
+/** "Computer" / "Phone", with its icon: the part of a row's second line that tells a search from its twin on the other device. */
+export function DeviceMark({ device, className }: { device: string; className?: string }) {
+  const Icon = device === "mobile" ? Smartphone : Monitor;
+  return (
+    <span className={cn("inline-flex shrink-0 items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium leading-tight text-foreground/80", className)}>
+      <Icon className={ICON.chip} aria-hidden />
+      {device === "mobile" ? "Phone" : "Computer"}
+    </span>
+  );
+}
 
 /**
- * The place and device most of a list was checked in, to say once above it so a row speaks only when it differs. Nothing for a list of
- * one (there is nothing to share) or when no place and device covers at least half of it.
+ * The second line of a search's cell: its device (always first, never cut off) and its place, each only when it varies across the list.
+ * Nothing at all when the list shares both (the note above the list says them once).
  */
-export function commonSearch(items: readonly { place: string; device: string }[]): CommonSearch | null {
-  if (items.length < 2) return null;
-  const count = new Map<string, number>();
-  let best: { place: string; device: string } | null = null;
-  let bestN = 0;
-  for (const it of items) {
-    const k = searchKey(it);
-    const n = (count.get(k) ?? 0) + 1;
-    count.set(k, n);
-    if (n > bestN) {
-      best = it;
-      bestN = n;
-    }
-  }
-  if (!best || bestN * 2 < items.length) return null;
-  return { place: best.place, device: best.device, all: bestN === items.length };
+export function WhereLine({ search, common, className }: { search: { place: string; device: string }; common: CommonSearch | null; className?: string }) {
+  const says = rowSays(common);
+  if (!says.place && !says.device) return null;
+  return (
+    <div className={cn("flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground", className)} title={`${placeWords(search.place)} · ${deviceWord(search.device)}`}>
+      {says.device && <DeviceMark device={search.device} />}
+      {says.place && <span className="min-w-0 truncate">{placeWords(search.place)}</span>}
+    </div>
+  );
 }
 
-/** Whether a row's own place and device are the ones said above the list (so it need not say them). */
-// Only when EVERY row shares it: in a mixed list a row without a label read as a duplicate of its labelled twin ("car wrap fresno" on a phone
-// and on a computer, 2026-11-03), so then every row says its own place and device.
-export const isCommon = (c: CommonSearch | null, it: { place: string; device: string }): boolean => !!c && c.all && searchKey(c) === searchKey(it);
-
-/** The one line above a list: where most of it was checked. */
+/** The one line above a list: the place and device every search shares; the rest say it themselves. */
 export function CommonNote({ common }: { common: CommonSearch | null }) {
-  if (!common) return null;
+  if (!common || (!common.samePlace && !common.sameDevice)) return null;
+  const place = <span className="font-medium text-foreground">{placeWords(common.place)}</span>;
   return (
     <p className="text-xs text-muted-foreground">
-      {common.all ? "All" : "Most"} checked in <span className="font-medium text-foreground">{common.place}</span> on a {deviceWord(common.device)}
-      {common.all ? "." : "; each line says where and on which device it was checked."}
+      {common.samePlace && common.sameDevice ? (
+        <>All checked in {place} on a {deviceWord(common.device)}.</>
+      ) : common.samePlace ? (
+        <>All checked in {place}; each line says its device.</>
+      ) : (
+        <>All checked on a {deviceWord(common.device)}; each line says its place.</>
+      )}
     </p>
   );
 }
