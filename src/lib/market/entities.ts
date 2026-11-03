@@ -20,6 +20,8 @@ export interface CheckIn {
   id: string;
   keyword: string;
   location: string;
+  /** "desktop" | "mobile": a keyword tracked on both is checked on both, and the two are not the same ranking. */
+  device?: string;
   checkedAt: number;
   depth: number;
   /** Where it was asked to run from, when the check says ("Naples (city center)"). */

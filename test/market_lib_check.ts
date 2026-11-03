@@ -343,6 +343,19 @@ const run = (id: string, promptId: string, platform: any, mentioned: boolean, na
   assert.equal(ppf.cells.organic.label, "#4");
   assert.equal(ppf.cells.organic.place, "Naples, Florida", "the cell says where the check was made from");
   assert.equal(ppf.cells.mapPack.state, "off", "map pack off: 'off', never 0");
+  // A keyword tracked on both devices is checked on both, the phone's pass last: the Market cell reads the computer's position (as SERP Tracker does).
+  {
+    const both = buildOverview({
+      ...base,
+      organic: [
+        { ...check("d1", "ppf naples", [item("organic", 2, "sfsc.example")]), device: "desktop" },
+        { ...check("m1", "ppf naples", [item("organic", 7, "sfsc.example")]), device: "mobile", checkedAt: NOW - 3_600_000 },
+        { ...check("m2", "ceramic coating naples", [item("organic", 9, "sfsc.example")]), device: "mobile" },
+      ],
+    });
+    assert.equal(both.markets.find((m) => m.id === "ppf|naples")!.cells.organic.label, "#2", "the computer's #2, not the phone's newer #7");
+    assert.equal(both.markets.find((m) => m.id === "ceramic coating|naples")!.cells.organic.label, "#9", "a keyword with only a phone check reads the phone's");
+  }
   assert.equal(ppf.cells.grid.state, "off");
   assert.equal(ppf.cells.mapPack.value, null);
   assert.equal(ppf.cells.ai.state, "losing");

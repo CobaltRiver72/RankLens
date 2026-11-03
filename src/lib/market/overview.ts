@@ -102,11 +102,20 @@ export interface OverviewInputs {
 }
 
 const iso = (ms: number) => new Date(ms).toISOString();
+/**
+ * The check that stands for each keyword: the newest COMPUTER check, or, when it has none, the newest phone check. A keyword tracked on both devices
+ * is checked on both, the phone's pass runs last, and "the newest" read the phone's position as the keyword's (SERP Tracker shows the computer's).
+ */
 const newestPerKeyword = (checks: readonly CheckIn[]): CheckIn[] => {
   const by = new Map<string, CheckIn>();
+  const better = (c: CheckIn, cur: CheckIn) => {
+    const cd = c.device === "mobile" ? 1 : 0;
+    const ud = cur.device === "mobile" ? 1 : 0;
+    return cd !== ud ? cd < ud : c.checkedAt > cur.checkedAt;
+  };
   for (const c of checks) {
     const cur = by.get(rosterKey(c.keyword));
-    if (!cur || c.checkedAt > cur.checkedAt) by.set(rosterKey(c.keyword), c);
+    if (!cur || better(c, cur)) by.set(rosterKey(c.keyword), c);
   }
   return [...by.values()];
 };

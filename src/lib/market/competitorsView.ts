@@ -21,6 +21,7 @@ import { normalizeDomain } from "../projectDomain.ts";
 
 export interface ViewCheck {
   keyword: string;
+  device?: string;
   checkedAt: number;
   items: readonly RankedItem[];
 }
@@ -137,12 +138,17 @@ interface Entity {
 const top = (items: readonly RankedItem[], type: string, n: number) =>
   items.filter((i) => i.type === type && i.rankGroup != null && i.rankGroup <= n).sort((a, b) => (a.rankGroup as number) - (b.rankGroup as number));
 
-/** The newest check per keyword. */
+/** The check that stands for each keyword: the newest computer check, else the newest phone one (a keyword on both devices has two, and the phone's runs last). */
 function newestPerKeyword(checks: readonly ViewCheck[]): ViewCheck[] {
   const by = new Map<string, ViewCheck>();
+  const better = (c: ViewCheck, cur: ViewCheck) => {
+    const cd = c.device === "mobile" ? 1 : 0;
+    const ud = cur.device === "mobile" ? 1 : 0;
+    return cd !== ud ? cd < ud : c.checkedAt > cur.checkedAt;
+  };
   for (const c of checks) {
     const cur = by.get(c.keyword);
-    if (!cur || c.checkedAt > cur.checkedAt) by.set(c.keyword, c);
+    if (!cur || better(c, cur)) by.set(c.keyword, c);
   }
   return [...by.values()];
 }

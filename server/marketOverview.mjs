@@ -64,7 +64,7 @@ export function createMarketOverview({ store, ai = () => null, readTables, learn
   const fromOf = (f) => (f && typeof f === "object" ? { label: typeof f.label === "string" ? f.label : null, kind: typeof f.kind === "string" ? f.kind : null } : { label: typeof f === "string" && f ? f : null, kind: null });
   const toCheck = (r) => {
     const f = fromOf(r.checkedFrom);
-    return { id: r.id, keyword: r.keyword, location: r.location, checkedAt: r.checkedAt, depth: r.depth, from: f.label, fromKind: f.kind, items: r.items ?? [] };
+    return { id: r.id, keyword: r.keyword, location: r.location, device: r.device, checkedAt: r.checkedAt, depth: r.depth, from: f.label, fromKind: f.kind, items: r.items ?? [] };
   };
 
   /** The newest good check of each tracked keyword as of `at` (null: now). */
