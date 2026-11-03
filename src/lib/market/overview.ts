@@ -277,8 +277,9 @@ export function buildOverview(i: OverviewInputs): MarketOverview {
     project: p,
     keywords,
     aiPrompts: i.aiPrompts,
-    organic: { read: organic.length, lastAt: organic.length ? Math.max(...organic.map((c) => c.checkedAt)) : null },
-    maps: { read: maps.length, lastAt: maps.length ? Math.max(...maps.map((c) => c.checkedAt)) : null },
+    organic: { read: organic.length, lastAt: organic.length ? Math.max(...organic.map((c) => c.checkedAt)) : null, checks: organic.map((c) => ({ keyword: c.keyword, at: c.checkedAt })) },
+    maps: { read: maps.length, lastAt: maps.length ? Math.max(...maps.map((c) => c.checkedAt)) : null, checks: maps.map((c) => ({ keyword: c.keyword, at: c.checkedAt })) },
+    now: i.now,
     grid: { read: i.grid.length, lastAt: i.gridAt },
     ai: { answers: aiNonAo.length, cycles: countCycles, lastAt: lastOf(aiNonAo), aoAnswers: aiAo.length, aoLastAt: lastOf(aiAo) },
     aiKeyword: {
@@ -288,7 +289,8 @@ export function buildOverview(i: OverviewInputs): MarketOverview {
       cycles: new Set((i.aiKeywordRuns ?? []).filter((r) => r.platform !== OVERVIEW_PLATFORM && r.kind === "cycle").map((r) => r.cycleAt)).size,
       lastAt: kwNewest.size ? Math.max(...[...kwNewest.values()].map((r) => r.at)) : null,
     },
-    volumes: { read: new Set(i.volumes.filter((v) => v.volume != null).map((v) => v.keyword)).size, lastAt: i.volumesAt },
+    // Of the keywords tracked now: `read` has a number, `asked` was asked at all ("no data at Google" is a final answer).
+    volumes: { read: new Set(i.volumes.filter((v) => v.volume != null && marketOfKeyword[rosterKey(v.keyword)] !== undefined).map((v) => rosterKey(v.keyword))).size, asked: new Set(i.volumes.filter((v) => marketOfKeyword[rosterKey(v.keyword)] !== undefined).map((v) => rosterKey(v.keyword))).size, lastAt: i.volumesAt },
     measuredPrices: i.measuredPrices,
   });
 

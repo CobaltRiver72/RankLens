@@ -85,7 +85,7 @@ export interface GapResponse {
   cities: string[];
   reads: StoredRead[];
   rows: GapSourceRow[];
-  ownChecks: { keyword: string; position: number | null; checkedAt: number | null }[];
+  ownChecks: { keyword: string; position: number | null; checkedAt: number | null; device?: string | null; location?: string | null }[];
 }
 export interface TopPage {
   domain: string;

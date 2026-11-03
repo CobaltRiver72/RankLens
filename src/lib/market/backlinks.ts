@@ -294,9 +294,25 @@ export interface PullEstimate {
   mangoolsRows?: number;
   rowsLeft?: number | null;
   enough?: boolean;
+  /** Set when this competitor was already pulled from this API in the last 24 hours (one paid pull a day): the button must not be offered. */
+  pulledToday?: PulledToday;
+  /** A pull of this competitor from this API is running on the server right now. */
+  pullRunning?: boolean;
+}
+/** The server's once-a-day lock (server/marketApi.mjs): when the last pull was, and when the next one opens. */
+export interface PulledToday {
+  lastPulledAt: string;
+  rows: number;
+  nextPullAt: string;
+  message: string;
 }
 export interface PullResult {
   ok: boolean;
+  /** "pulled-today" (the once-a-day rule) or "pull-running" (the same pull is still running): refused before anything was bought. */
+  code?: string;
+  nextPullAt?: string;
+  /** The pull was paid for and stored, but not made current because a bigger import already is (stopped at the ceiling, a sample, one link per site). */
+  keptAsPartial?: boolean;
   rows?: number;
   /** How many the provider says exist (DataForSEO), when it says. */
   total?: number | null;
@@ -314,14 +330,26 @@ export const pullSources = () => get<{ sources: Record<PullSource, boolean> }>("
 async function pull(projectId: string, competitor: string, source: PullSource, perDomain: boolean, limit: number, confirm: boolean) {
   const qs = new URLSearchParams({ client: projectId, competitor, source, limit: String(limit), ...(perDomain ? { perDomain: "1" } : {}), ...(confirm ? { confirm: "1" } : {}) });
   const res = await fetch(`/api/market/backlinks/pull?${qs}`, { method: "POST" });
-  const body = (await res.json().catch(() => null)) as (PullResult & { estimate?: PullEstimate }) | null;
+  const body = (await res.json().catch(() => null)) as (PullResult & { estimate?: PullEstimate; pulledToday?: PulledToday; pullRunning?: boolean }) | null;
   if (!body) throw new Error(`Pull: HTTP ${res.status}`);
-  if (!res.ok && !body.stopped) throw new Error(body.message || `Pull: HTTP ${res.status}`);
+  // The two refusals made before anything is bought are answers, not failures: the dialog says what they mean.
+  if (!res.ok && !body.stopped && body.code !== "pulled-today" && body.code !== "pull-running") throw new Error(body.message || `Pull: HTTP ${res.status}`);
   return body;
 }
 
-/** What a pull would cost. Calls nothing at the provider and spends nothing. */
-export const pullEstimate = (projectId: string, competitor: string, source: PullSource, perDomain: boolean, limit: number) => pull(projectId, competitor, source, perDomain, limit, false).then((b) => b.estimate as PullEstimate);
+/** What a pull would cost, and whether one is already allowed today (`pulledToday`). Calls nothing at the provider and spends nothing. */
+export const pullEstimate = (projectId: string, competitor: string, source: PullSource, perDomain: boolean, limit: number) =>
+  pull(projectId, competitor, source, perDomain, limit, false).then((b) => ({ ...(b.estimate as PullEstimate), ...(b.pulledToday ? { pulledToday: b.pulledToday } : {}), ...(b.pullRunning ? { pullRunning: true } : {}) }) as PullEstimate);
+/**
+ * What a pull that bought nothing means, in words for the person at the dialog; null when it did buy links. The server's own refusals
+ * (already pulled today, still running) say so, and a stop at the daily ceiling says that: none of them is an API key problem.
+ */
+export function pullRefusal(r: PullResult): { text: string; detail?: string } | null {
+  if (r.ok) return null;
+  if ((r.code === "pulled-today" || r.code === "pull-running") && r.message) return { text: r.message };
+  if (r.stopped && /ceiling/i.test(r.stopped)) return { text: "Nothing was pulled: today's spending limit for this tool is used up. Try again tomorrow.", detail: r.stopped };
+  return { text: "Nothing was pulled. Check the API key in Imports, then try again.", detail: String(r.stopped ?? r.message ?? "refused") };
+}
 /** Progress of a background pull (Mangools): pages read of the most expected, and the links so far. */
 export interface PullProgress {
   pages: number;

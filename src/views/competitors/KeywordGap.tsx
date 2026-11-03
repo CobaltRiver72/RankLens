@@ -112,7 +112,7 @@ export function KeywordGap({ project, focus, onClearFocus }: { project: Project;
   }, [lastSource]);
 
   const own = React.useMemo(
-    () => ownPositions({ gsc: (queries ?? []).map((q) => ({ query: q.query, position: q.position, impressions: q.impressions })), checks: (data?.ownChecks ?? []).map((c) => ({ keyword: c.keyword, position: c.position })) }),
+    () => ownPositions({ gsc: (queries ?? []).map((q) => ({ query: q.query, position: q.position, impressions: q.impressions })), checks: (data?.ownChecks ?? []).map((c) => ({ keyword: c.keyword, position: c.position, device: c.device, location: c.location })) }),
     [queries, data?.ownChecks],
   );
   const base = React.useMemo(() => {

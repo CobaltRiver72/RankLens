@@ -12,7 +12,7 @@ const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : nu
 /** `ctx`: { p, shareAt(month) → snapshot|null, gscSummary(start, end) → totals|null, } */
 export function kpiReader(ctx) {
   let gridScans;
-  const scans = async () => (gridScans ??= (await market(`grid/scans?client=${encodeURIComponent(ctx.p.id)}`).catch(() => ({ scans: [] }))).scans ?? []);
+  const scans = async () => (gridScans ??= (await market(`grid/scans?client=${encodeURIComponent(ctx.p.id)}&limit=1000`).catch(() => ({ scans: [] }))).scans ?? []);
   return async (metric, month) => {
     if (metric.startsWith("share.")) {
       const snap = await ctx.shareAt?.(month);

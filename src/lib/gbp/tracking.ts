@@ -93,9 +93,31 @@ export function trackingCost(businesses: number, t: Partial<GbpTracking> | null 
 
 export type ReadKind = "profile" | "reviews" | "posts";
 
+/**
+ * When the Business Profile tracking last read something: the newest ok read of any business's profile, reviews or posts. The shops-nearby pull
+ * writes its own row into the same table ("-|area"): that is not a profile read, and it made "Last read" show the area pull's day.
+ */
+export function lastProfileRead(runs: Record<string, { okAt?: number | null }> | null | undefined): number {
+  let best = 0;
+  for (const [key, r] of Object.entries(runs ?? {})) {
+    const kind = key.slice(key.lastIndexOf("|") + 1);
+    if (kind === "profile" || kind === "reviews" || kind === "posts") best = Math.max(best, r?.okAt ?? 0);
+  }
+  return best;
+}
+
 /** Is this read due: never done, or older than its cadence. */
 export function isDue(lastAt: number | null | undefined, kind: ReadKind, now: number): boolean {
   return lastAt == null || now - lastAt >= EVERY_DAYS[kind] * DAY_MS - 60 * 60_000; // an hour of slack so a daily read doesn't drift a day
+}
+
+/**
+ * Did a profile read bring back anything about the business? DataForSEO answers "nothing found" with an empty result, which the parser reads as
+ * null (or a bare { cid }). Stored and diffed against the snapshot before, that looked like a profile that lost every category (a false
+ * "categories removed" event) and the next real read like one that gained them all. An empty answer is a failed read, not a profile.
+ */
+export function hasProfileData(data: unknown): boolean {
+  return !!data && typeof data === "object" && Object.entries(data as Record<string, unknown>).some(([k, v]) => k !== "cid" && v !== undefined && v !== null);
 }
 
 // --- reviews --------------------------------------------------------------------------------------------------

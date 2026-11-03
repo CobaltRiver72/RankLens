@@ -44,7 +44,11 @@ export interface Widening {
   zooms: number[];
   usd: number;
   reason?: string;
+  /** A round of re-checks filled none of its points (Google lists the same few businesses at every zoom there), so the next, wider round was not paid for. */
+  futile?: boolean;
 }
+/** The widening gives up after a round that filled none of at least this many points: that many answers still thin is the area, not a too-close zoom. */
+export const FUTILE_ROUND_MIN_POINTS = 5;
 
 const pts = (n: number) => `${n} point${n === 1 ? "" : "s"}`;
 /** One plain sentence on the widening, for the scan's progress, its notes and the MCP. */
@@ -54,7 +58,8 @@ export function wideningText(w: Widening, scanZoom: number): string {
   if (!w.zooms.length) return `${pts(w.still)} had fewer than ${THIN_ANSWER_MIN} businesses at zoom ${scanZoom}: not asked again wider (${w.reason || "the daily spend limit"}), left out.`;
   const head = `${pts(w.filled + w.still)} had fewer than ${THIN_ANSWER_MIN} businesses at zoom ${scanZoom} and ${w.filled + w.still === 1 ? "was" : "were"} asked again wider (zoom ${w.zooms.join(", then ")}) for $${w.usd.toFixed(4)}: ${w.filled} filled up and count`;
   if (w.state === "stopped") return `${head}; ${w.still} not asked again (${w.reason || "the daily spend limit"}), left out.`;
-  return `${head}${w.still ? `; ${w.still} still thin, left out` : ""}.`;
+  const tail = w.futile ? " The wider re-check found no more businesses at any of them (Google lists the same few everywhere there), so a still wider one was not paid for." : "";
+  return `${head}${w.still ? `; ${w.still} still thin, left out` : ""}.${tail}`;
 }
 
 /** How many businesses a point's answer listed (`top` keeps one key per rank, "" for an empty rank). */

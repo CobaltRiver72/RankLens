@@ -53,12 +53,15 @@ export function Discovery({ project, goSettings }: { project: Project; goSetting
     setNote(null);
     try {
       const r = await aiMentionsRun(project.id);
+      const failed = r.run?.failed ?? r.run?.error;
       setNote(
         r.run?.stopped
           ? { tone: "warning", text: `Stopped: ${r.run.stopped}` }
           : r.run?.skipped
             ? { tone: "warning", text: `Skipped: ${r.run.skipped}` }
-            : { tone: "good", text: `Checked ${r.run?.pulled ?? 0} lookups (${fmtMoney(r.run?.costUsd ?? 0)}).` },
+            : failed
+              ? { tone: r.run?.pulled ? "warning" : "bad", text: `${r.run?.pulled ?? 0} lookups worked, then one failed: ${failed}${r.run?.pulled ? ". What it got is kept; the rest is asked again later." : ""}` }
+              : { tone: "good", text: `Checked ${r.run?.pulled ?? 0} lookups (${fmtMoney(r.run?.costUsd ?? 0)}).` },
       );
       await load();
       setPriceTick((n) => n + 1);
@@ -84,6 +87,7 @@ export function Discovery({ project, goSettings }: { project: Project; goSetting
           {data.pulledAt ? (
             <>
               <p className="text-sm text-muted-foreground">Checked {fmtDateTime(data.pulledAt)}. US / English only; these are counts of answers in the database, not rankings.</p>
+              {data.partial && <Note tone="warning">This check stopped part way: only some of the lookups worked, so some counts are missing{data.lastFailure?.error ? ` (${data.lastFailure.error})` : ""}. The rest is asked again{data.lastFailure?.failsInRow && data.lastFailure.failsInRow >= 2 ? " when you check now (it stopped after two failures)" : " tomorrow"}.</Note>}
               <ul className="flex flex-wrap gap-1.5">
                 {Object.entries(data.domain ?? {}).map(([id, d]) => (
                   <li key={id}>
@@ -118,6 +122,7 @@ export function Discovery({ project, goSettings }: { project: Project; goSetting
           ) : (
             <p className="text-sm text-muted-foreground">Nothing checked yet. The first check runs by itself, or check now.</p>
           )}
+          {data.lastFailure && !data.partial && <Note tone="warning">The last check failed{data.lastFailure.error ? `: ${data.lastFailure.error}` : ""}. {data.lastFailure.failsInRow >= 2 ? "It stopped after two failures; check now to try again." : "It is tried again tomorrow."}</Note>}
           {plan && !plan.domain ? (
             <Note tone="warning">This client has no web address to look up.</Note>
           ) : (

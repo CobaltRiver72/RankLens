@@ -108,6 +108,12 @@ export async function openAiStore(file) {
         /* already there */
       }
     }
+    // A monthly pull is COMPLETE only when every one of its calls worked (0: it stopped part way). Rows made before this column count as complete.
+    try {
+      db.exec("ALTER TABLE ai_mention ADD COLUMN complete INTEGER");
+    } catch {
+      /* already there */
+    }
     return { ok: true, store: create(db, file) };
   } catch (e) {
     return { ok: false, reason: String(e?.message || e) };
@@ -212,8 +218,37 @@ function create(db, file) {
     queued(limit = 500) {
       return prep("SELECT * FROM ai_run WHERE status = 'queued' ORDER BY created_at, id LIMIT ?").all(limit).map(runOut);
     },
-    posted(limit = 500) {
-      return prep("SELECT * FROM ai_run WHERE status = 'posted' ORDER BY posted_at, id LIMIT ?").all(limit).map(runOut);
+    /**
+     * Runs waiting for their answer, oldest first. `fair`: one platform at a time in turn (each platform's oldest first), so a slow platform
+     * (the LLM ones can take up to 72 h) cannot fill the whole read and starve the quick ones behind it.
+     */
+    posted(limit = 500, { fair = false } = {}) {
+      if (!fair) return prep("SELECT * FROM ai_run WHERE status = 'posted' ORDER BY posted_at, id LIMIT ?").all(limit).map(runOut);
+      return prep("SELECT * FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY platform ORDER BY posted_at, id) AS turn FROM ai_run WHERE status = 'posted') ORDER BY turn, posted_at, id LIMIT ?").all(limit).map(runOut);
+    },
+
+    /**
+     * Posting that failed as a whole (the request itself: a network error, HTTP 5xx, no funds): the runs stay queued and this says when that
+     * platform is tried again. One record per platform, kept in the store so a restart does not forget it.
+     */
+    postFailure(platform) {
+      return p(this.meta(`postFail:${platform}`), null);
+    },
+    setPostFailure(platform, rec) {
+      this.setMeta(`postFail:${platform}`, JSON.stringify(rec));
+    },
+    clearPostFailure(platform) {
+      prep("DELETE FROM ai_meta WHERE key = ?").run(`postFail:${platform}`);
+    },
+    /** Every platform whose posting is failing now: { platform, tries, error, since, at, retryAt }. */
+    postFailures() {
+      return prep("SELECT key, value FROM ai_meta WHERE key LIKE 'postFail:%'")
+        .all()
+        .map((r) => ({ platform: r.key.slice("postFail:".length), ...p(r.value, {}) }));
+    },
+    /** How many queued runs each client has on each platform (what a failing platform is holding back). */
+    queuedCounts() {
+      return prep("SELECT client, platform, COUNT(*) AS n FROM ai_run WHERE status = 'queued' GROUP BY client, platform").all().map((r) => ({ client: r.client, platform: r.platform, n: r.n }));
     },
 
     markPosted(id, { taskId, endpoint, locationMode, askedLocation, costUsd, model = null }, now = Date.now()) {
@@ -294,14 +329,18 @@ function create(db, file) {
     },
 
     /** Answers that name the client, have the sentence that does, and have not been read for sentiment yet (newest first). */
-    needSentiment(limit = 40, since = 0, retryBefore = Number.MAX_SAFE_INTEGER) {
+    needSentiment(limit = 40, since = 0, retryBefore = Number.MAX_SAFE_INTEGER, clients = null) {
       // An answer whose reading failed is not asked for again until `retryBefore` (a day after the failure), and never after two failures.
+      // `clients`: only these clients' answers, chosen BEFORE the limit: clients with the sentiment switch off used to fill the newest 120
+      // and the switched-on ones behind them were never reached.
+      if (Array.isArray(clients) && !clients.length) return [];
+      const only = Array.isArray(clients) ? ` AND r.client IN (${clients.map(() => "?").join(",")})` : "";
       return prep(
         `SELECT r.id AS run_id, r.client, a.snippet FROM ai_answer a JOIN ai_run r ON r.id = a.run_id
          WHERE r.status = 'done' AND COALESCE(r.prompt_kind, '') <> 'keyword' AND a.mentioned = 1 AND a.sentiment IS NULL AND a.snippet IS NOT NULL AND a.snippet <> '' AND r.done_at >= ?
-           AND COALESCE(a.sentiment_tries, 0) < 2 AND (a.sentiment_try_at IS NULL OR a.sentiment_try_at <= ?) ORDER BY r.done_at DESC LIMIT ?`,
+           AND COALESCE(a.sentiment_tries, 0) < 2 AND (a.sentiment_try_at IS NULL OR a.sentiment_try_at <= ?)${only} ORDER BY r.done_at DESC LIMIT ?`,
       )
-        .all(since, retryBefore, limit)
+        .all(since, retryBefore, ...(Array.isArray(clients) ? clients.map(String) : []), limit)
         .map((r) => ({ runId: r.run_id, client: r.client, snippet: r.snippet }));
     },
     setSentiment(runId, value) {
@@ -323,34 +362,54 @@ function create(db, file) {
     attemptState(client, kind) {
       let fails = 0;
       let lastAt = null;
-      for (const r of prep("SELECT at, ok FROM ai_attempt WHERE client = ? AND kind = ? ORDER BY at DESC, id DESC LIMIT 20").all(String(client), kind)) {
+      let lastError = null;
+      for (const r of prep("SELECT at, ok, error FROM ai_attempt WHERE client = ? AND kind = ? ORDER BY at DESC, id DESC LIMIT 20").all(String(client), kind)) {
         if (lastAt == null) lastAt = r.at;
         if (r.ok) break;
+        if (fails === 0) lastError = r.error ?? null;
         fails++;
       }
-      return { lastAt, failsInRow: fails };
+      return { lastAt, failsInRow: fails, lastError };
     },
 
-    /** One LLM Mentions pull: its rows, kept as they were read. */
-    addMention({ client, pulledAt, platform, kind, target, total = null, items = [], costUsd = null }) {
-      prep("INSERT INTO ai_mention (client, pulled_at, platform, kind, target, total, items, cost_usd) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(String(client), pulledAt, platform, kind, String(target), total, j(items), costUsd);
+    /**
+     * One LLM Mentions pull: its rows, kept as they were read. The scheduler stores a row the moment its call works with `complete: false`,
+     * and the pull is not complete until `completeMentionPull` says every call worked: the 30-day wait counts complete pulls only (a pull whose second call failed used to set it
+     * on the first call's rows, and the missing counts stayed missing for a month).
+     */
+    addMention({ client, pulledAt, platform, kind, target, total = null, items = [], costUsd = null, complete = true }) {
+      prep("INSERT INTO ai_mention (client, pulled_at, platform, kind, target, total, items, cost_usd, complete) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(String(client), pulledAt, platform, kind, String(target), total, j(items), costUsd, complete ? 1 : 0);
     },
-    /** When the client's discovery last ran (ms), or null. */
+    completeMentionPull(client, pulledAt) {
+      prep("UPDATE ai_mention SET complete = 1 WHERE client = ? AND pulled_at = ?").run(String(client), pulledAt);
+    },
+    /** When the client's discovery last COMPLETED (ms), or null. A pull that stopped part way is not it. */
     lastMentionPull(client) {
-      return prep("SELECT MAX(pulled_at) AS at FROM ai_mention WHERE client = ?").get(String(client))?.at ?? null;
+      return prep("SELECT MAX(pulled_at) AS at FROM ai_mention WHERE client = ? AND (complete IS NULL OR complete = 1)").get(String(client))?.at ?? null;
     },
-    /** The newest pull's rows. */
+    /** A pull that stopped part way and is newer than the last complete one: when it started and which calls it already has ("platform|kind|target"). */
+    partialMentionPull(client) {
+      const last = this.lastMentionPull(client) ?? -1;
+      const at = prep("SELECT MAX(pulled_at) AS at FROM ai_mention WHERE client = ? AND complete = 0 AND pulled_at > ?").get(String(client), last)?.at ?? null;
+      if (at == null) return null;
+      const done = new Set(prep("SELECT platform, kind, target FROM ai_mention WHERE client = ? AND pulled_at = ?").all(String(client), at).map((r) => `${r.platform}|${r.kind}|${r.target}`));
+      return { pulledAt: at, done };
+    },
+    /** The newest complete pull's rows (or, before any pull completed, what the newest partial one got: `partial` says so). */
     mentions(client) {
-      const at = this.lastMentionPull(client);
-      if (at == null) return { pulledAt: null, rows: [] };
+      const full = this.lastMentionPull(client);
+      const part = full == null ? this.partialMentionPull(client) : null;
+      const at = full ?? part?.pulledAt ?? null;
+      if (at == null) return { pulledAt: null, rows: [], partial: false };
       const rows = prep("SELECT * FROM ai_mention WHERE client = ? AND pulled_at = ? ORDER BY id").all(String(client), at).map((r) => ({ platform: r.platform, kind: r.kind, target: r.target, total: r.total, items: p(r.items, []), costUsd: r.cost_usd }));
-      return { pulledAt: at, rows };
+      return { pulledAt: at, rows, partial: full == null };
     },
 
     /** Runs of a client that are not finished, and the last error, for the status line. */
     status(client) {
-      const c = { queued: 0, posted: 0, done: 0, error: 0 };
-      for (const r of prep("SELECT status, COUNT(*) AS n FROM ai_run WHERE client = ? GROUP BY status").all(String(client))) c[r.status] = r.n;
+      const c = { queued: 0, posted: 0, done: 0, error: 0, noAnswer: 0 };
+      // 'no-answer' runs (paid; the provider answered but the reply could not be read) are their own count, not a key with a dash in it.
+      for (const r of prep("SELECT status, COUNT(*) AS n FROM ai_run WHERE client = ? GROUP BY status").all(String(client))) c[r.status === "no-answer" ? "noAnswer" : r.status] = r.n;
       const last = prep("SELECT error, done_at FROM ai_run WHERE client = ? AND status = 'error' ORDER BY done_at DESC LIMIT 1").get(String(client));
       const newest = prep("SELECT MAX(done_at) AS at FROM ai_run WHERE client = ? AND status = 'done'").get(String(client));
       return { counts: c, lastError: last ? { error: last.error, at: last.done_at } : null, lastDoneAt: newest?.at ?? null };
@@ -358,8 +417,8 @@ function create(db, file) {
 
     /** Keyword runs of a client that are not finished, and the last error, for the Keywords tab's status line. */
     keywordStatus(client) {
-      const c = { queued: 0, posted: 0, done: 0, error: 0 };
-      for (const r of prep("SELECT status, COUNT(*) AS n FROM ai_run WHERE client = ? AND prompt_kind = 'keyword' GROUP BY status").all(String(client))) c[r.status] = r.n;
+      const c = { queued: 0, posted: 0, done: 0, error: 0, noAnswer: 0 };
+      for (const r of prep("SELECT status, COUNT(*) AS n FROM ai_run WHERE client = ? AND prompt_kind = 'keyword' GROUP BY status").all(String(client))) c[r.status === "no-answer" ? "noAnswer" : r.status] = r.n;
       const last = prep("SELECT error, done_at FROM ai_run WHERE client = ? AND prompt_kind = 'keyword' AND status = 'error' ORDER BY done_at DESC LIMIT 1").get(String(client));
       const newest = prep("SELECT MAX(done_at) AS at FROM ai_run WHERE client = ? AND prompt_kind = 'keyword' AND status = 'done'").get(String(client));
       return { counts: c, lastError: last ? { error: last.error, at: last.done_at } : null, lastDoneAt: newest?.at ?? null };

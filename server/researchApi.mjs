@@ -71,7 +71,7 @@ export function createResearchApi({ research, store, scheduler = null, sendJson,
         const v = await research.gapView(client, { source: q("source") });
         let ownChecks = [];
         if (latestChecks && v.domain) {
-          ownChecks = (await latestChecks(client)).map((c) => ({ keyword: c.keyword, position: positionOf(c.items ?? [], v.domain), checkedAt: c.checkedAt ?? null }));
+          ownChecks = (await latestChecks(client)).map((c) => ({ keyword: c.keyword, position: positionOf(c.items ?? [], v.domain), checkedAt: c.checkedAt ?? null, ...(c.device ? { device: c.device } : {}), ...(c.location ? { location: c.location } : {}) }));
         }
         return sendJson(res, 200, { ok: true, ...v, ownChecks }), true;
       }

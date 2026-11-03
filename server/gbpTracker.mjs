@@ -17,7 +17,7 @@ import { buildGap, gapFingerprint, gapJobPayload } from "../src/lib/gbp/gap.ts";
 import { chosenForMoney, moneyKeywords } from "../src/lib/rank/mapCompetitors.ts";
 import { rosterKey } from "../src/lib/rank/types.ts";
 import { BUSINESS_DATA, postsCost, reviewsCost, usd } from "../src/lib/dataforseo/prices.ts";
-import { DAY_MS, MAX_BUSINESSES, POSTS_PER_RUN, readCap, REVIEWS_BACKFILL, REVIEWS_PER_RUN, diffProfiles, isDue, normalizeTracking, postChange, postSummary, reviewStats, trackingCost } from "../src/lib/gbp/tracking.ts";
+import { DAY_MS, MAX_BUSINESSES, POSTS_PER_RUN, readCap, REVIEWS_BACKFILL, REVIEWS_PER_RUN, diffProfiles, hasProfileData, isDue, normalizeTracking, postChange, postSummary, reviewStats, trackingCost } from "../src/lib/gbp/tracking.ts";
 import { projectDomain } from "../src/lib/projectDomain.ts";
 import { runScope } from "./dfsClient.mjs";
 import { clientCid } from "../src/lib/client/listingId.ts";
@@ -42,9 +42,18 @@ export const identityOf = (project) => ({
   ...(project.homePoint?.confirmedAt && Number.isFinite(project.homePoint?.lat) ? { lat: project.homePoint.lat, lng: project.homePoint.lng } : {}),
 });
 
-function viewOf(store, project) {
+/**
+ * The stored checks the client's Business Profile views read. `keywords` is the client's tracked keywords, or null / empty when the caller
+ * has none to give (a client with no tracked keyword at all can't be told from a caller that never read them, so nothing is filtered):
+ * with them only the ACTIVE tracked keywords' map checks count. Without that, a retired keyword's old
+ * check, or the one-off brand search that find-listing stores as an ordinary map check (id "maps|find|..."), changed which businesses were
+ * picked and paid for ($0.0x a profile each, every day).
+ */
+function viewOf(store, project, keywords = null) {
+  const active = Array.isArray(keywords) && keywords.length ? new Set(keywords.filter((k) => k && k.status !== "retired" && (!k.projectId || k.projectId === project.id)).map((k) => rosterKey(k.query))) : null;
+  const keep = (c) => !String(c.id ?? "").startsWith("maps|find|") && (!active || active.has(rosterKey(c.keyword)));
   const organic = store.latest(project.id, { items: 100 }).map((c) => ({ keyword: c.keyword, checkedAt: c.checkedAt, items: c.items }));
-  const maps = store.latest(project.id, { items: 100, kind: "maps" }).map((c) => ({ keyword: c.keyword, checkedAt: c.checkedAt, items: c.items }));
+  const maps = store.latest(project.id, { items: 100, kind: "maps" }).filter(keep).map((c) => ({ keyword: c.keyword, checkedAt: c.checkedAt, items: c.items }));
   const id = identityOf(project);
   const view = maps.length ? buildCompetitorView({ organic, maps, ownDomain: id.domain, ownNames: id.names }) : null;
   return { organic, maps, id, bothKeys: new Set((view?.both ?? []).flatMap((r) => [r.cid, r.domain].filter(Boolean))) };
@@ -78,10 +87,10 @@ export const keywordsOf = (project, all) => (all || []).filter((k) => k && k.pro
  * laid over when GBP tracking has read them: the table, the "what to fix" list, and the tracking switch's state and cost.
  * `keywords` (the client's tracked keywords) bring in the map competitors the owner chose for the main keywords.
  */
-export function gbpCompare(store, project, at = Date.now(), keywords = []) {
-  const { maps, id, bothKeys } = viewOf(store, project);
+export function gbpCompare(store, project, at = Date.now(), keywords = null) {
+  const { maps, id, bothKeys } = viewOf(store, project, keywords);
   const paid = paidMap(store, project, at);
-  const chosen = chosenForMoney(keywords);
+  const chosen = chosenForMoney(keywords ?? []);
   const table = buildGbpTable({ checks: maps, identity: id, bothKeys, paid, chosen });
   const cfg = normalizeTracking(project.gbpTracking);
   const { businesses } = businessesFor(store, project, keywords);
@@ -95,10 +104,10 @@ export function gbpCompare(store, project, at = Date.now(), keywords = []) {
  * (each business once, however many keywords chose it); the main competitors (in BOTH the organic and the map top 10); the map
  * pack's top few. At most MAX_BUSINESSES (25), each with a cid (a listing without one cannot be read).
  */
-export function businessesFor(store, project, keywords = [], { max = readCap(project.gbpTracking), list = project.gbpTracking?.list } = {}) {
-  const { maps, id, bothKeys } = viewOf(store, project);
+export function businessesFor(store, project, keywords = null, { max = readCap(project.gbpTracking), list = project.gbpTracking?.list } = {}) {
+  const { maps, id, bothKeys } = viewOf(store, project, keywords);
   if (!maps.length) return { businesses: [], hasMaps: false, chosen: 0, chosenTotal: 0, list: list === "chosen" ? "chosen" : "auto" };
-  const chosen = chosenForMoney(keywords);
+  const chosen = chosenForMoney(keywords ?? []);
   // While the switch is ON the read stops at what the owner agreed at its second click (readCap): choosing more map competitors does
   // not spend more until the owner agrees the new cost. Asking what a switch would cost (preview) uses the full MAX_BUSINESSES.
   const chosenOnly = list === "chosen";
@@ -123,7 +132,7 @@ export function businessesFor(store, project, keywords = [], { max = readCap(pro
 export function gapParts(store, project, keywords, keyword, at = Date.now()) {
   const k = (keywords || []).find((x) => x && x.projectId === project.id && x.status !== "retired" && rosterKey(x.query) === rosterKey(keyword));
   if (!k) return null;
-  const { maps, id } = viewOf(store, project);
+  const { maps, id } = viewOf(store, project, keywords);
   const all = collectBusinesses(maps, id);
   const paid = paidMap(store, project, at);
   const row = (b) => withPaid(b, b.cid ? paid[b.cid] : undefined);
@@ -220,10 +229,13 @@ export function createGbpTracker({ store, spend, provider, now = Date.now, log =
       for (const r of results) {
         const b = chunk.find((x) => x.cid === r.cid);
         if (!b) continue;
-        if (!r.ok) {
-          store.markGbpRun(project.id, b.cid, kind, false, at, r.error);
+        // A profile answer with nothing in it is a failed read: stored and diffed it made a false "categories removed" event, then a false "added" one.
+        const empty = r.ok && kind === "profile" && !hasProfileData(r.data);
+        if (!r.ok || empty) {
+          const why = empty ? "DataForSEO had no profile data for this business" : r.error;
+          store.markGbpRun(project.id, b.cid, kind, false, at, why);
           out.failed++;
-          out.error = r.error;
+          out.error = why;
           continue;
         }
         store.markGbpRun(project.id, b.cid, kind, true, at);
@@ -252,7 +264,7 @@ export function createGbpTracker({ store, spend, provider, now = Date.now, log =
   const reading = new Set();
 
   /** What is due now for one client, and the cost of the next month. Spends nothing. `keywords`: the client's tracked keywords (the chosen map competitors are read first). */
-  function plan(project, { force = false, keywords = [] } = {}) {
+  function plan(project, { force = false, keywords = null } = {}) {
     const cfg = normalizeTracking(project.gbpTracking);
     const { businesses, hasMaps } = businessesFor(store, project, keywords);
     const runs = store.gbpRuns(project.id);
@@ -273,7 +285,7 @@ export function createGbpTracker({ store, spend, provider, now = Date.now, log =
   return {
     plan,
     /** The businesses and the monthly cost for a client, as the switch shows them (whether or not it is on). */
-    preview(project, tracking = project.gbpTracking, keywords = []) {
+    preview(project, tracking = project.gbpTracking, keywords = null) {
       // The proposed switch decides the list and the cap (an explicit list reads at most `businesses`); asking what a switch costs otherwise uses the full 25.
       const cfg = normalizeTracking(tracking);
       const { businesses, hasMaps, chosen, chosenTotal, list } = businessesFor(store, project, keywords, { max: cfg.list === "chosen" && cfg.businesses ? cfg.businesses : MAX_BUSINESSES, list: cfg.list });

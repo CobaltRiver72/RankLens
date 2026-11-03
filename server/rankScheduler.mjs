@@ -37,6 +37,7 @@ import { effectiveMapsSchedule } from "../src/lib/rank/mapsSchedule.ts";
 import { effectiveFinderSchedule } from "../src/lib/rank/finderSchedule.ts";
 import { localFinderCost } from "../src/lib/dataforseo/prices.ts";
 import { syncEvents } from "./serpChanges.mjs";
+import { lastApiPull } from "./backlinkPull.mjs";
 import { runScope, withDfsContext } from "./dfsClient.mjs";
 import { normalizeDomain } from "../src/lib/projectDomain.ts";
 import { resolveCheckPoint, organicCoordinate, mapsCoordinate, checkedFromLabel, DEFAULT_MAPS_ZOOM } from "../src/lib/serp/point.ts";
@@ -61,6 +62,19 @@ const EVENTS_VERSION = 2; // 2: the target page is TrackedKeyword.pageUrl (v1 lo
 const DAY_MS = 86_400_000;
 /** After this many failed checks in a row a map or Local Finder keyword waits a week, not a day. */
 const LIST_FAILS_BEFORE_WEEK = 3;
+/**
+ * How long ONE pass waits for its Google (organic) answers, all groups together. The wait used to be 45 minutes PER group (a place x device x depth),
+ * one group after another, so a slow DataForSEO queue held every client's checks behind it (~444 groups a cycle). Each group still posts (the spend is
+ * reserved and every task id written down first), but waits only what is left of this; the rest stay pending and a later pass reads them, free.
+ */
+const ORGANIC_WAIT_MS = 10 * 60_000;
+/** A posted, unread organic task keeps its keyword from being bought again for this long; after it DataForSEO has plainly lost it. */
+const ORGANIC_HOLD_MS = DAY_MS;
+/**
+ * Does a failure still hold a keyword back? A keyword that was stopped and then started again (stoppedAt is kept when it is started again) starts
+ * clean: the failures from before the stop are not its failures (a retired keyword's old failures held its re-tracked self for up to 7 days).
+ */
+const failureStands = (bad, tracked) => !tracked?.stoppedAt || bad.at > tracked.stoppedAt;
 /** How long a timed-out organic task is asked for again before it is given up on (DataForSEO keeps it 30 days). */
 const COLLECT_FOR_MS = 3 * DAY_MS;
 /** Scheduled checks closer together than this belong to one run. */
@@ -207,6 +221,17 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
       if (!p.rankSchedule || p.rankSchedule.cadence === "off") continue;
       const last = store.lastChecked(p.id);
       const failed = store.failedChecks(p.id);
+      // Posted and paid for, answer not read yet (a pass that ran out of wait leaves its tasks pending; a restart leaves them too): not due
+      // again, or it would be bought twice. Kept even for "check now": the answer is on its way, free.
+      const waiting = new Set();
+      try {
+        for (const t of store.pendingListTasks?.("organic") ?? []) {
+          if (t.project !== p.id || !t.request?.keyword || at - t.postedAt > ORGANIC_HOLD_MS) continue;
+          waiting.add(`${rosterKey(t.request.keyword)}|${String(t.request.loc?.locationName ?? "").toLowerCase()}|${t.request.device}`);
+        }
+      } catch {
+        /* no task ledger */
+      }
       for (const k of (tables.trackedKeyword || []).filter((x) => x.projectId === p.id && x.status === "active")) {
         const e = effectiveSchedule(p, k);
         if (!e) continue;
@@ -220,13 +245,14 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
         // check never hides a stale phone one.
         for (const device of e.devices) {
           const prev = last.get(`${rosterKey(k.query)}|${loc.locationName.toLowerCase()}|${device}`);
+          if (waiting.has(`${rosterKey(k.query)}|${loc.locationName.toLowerCase()}|${device}`)) continue;
           if (!force && prev && prev.depth >= e.depth && !isDue(prev.at, e.everyDays, at)) continue;
           // A check that ERRORED (a refusal, a standard task that timed out after it was already paid for) is kept but is not a check, and
           // `last` only sees good ones — so without this the keyword was due again on EVERY pass and bought again each time, until the
           // daily ceiling stopped everything else too. The same wait the map and Local Finder checks have: a day after a failure, a week
           // after three in a row (until one works, or the owner presses "check now").
           const bad = failed.get(`${rosterKey(k.query)}|${loc.locationName.toLowerCase()}|${device}`);
-          if (!force && bad && (!prev || bad.at > prev.at) && at - bad.at < (bad.n >= LIST_FAILS_BEFORE_WEEK ? 7 * DAY_MS : DAY_MS)) continue;
+          if (!force && bad && failureStands(bad, k) && (!prev || bad.at > prev.at) && at - bad.at < (bad.n >= LIST_FAILS_BEFORE_WEEK ? 7 * DAY_MS : DAY_MS)) continue;
           // A check since the last good one looked wrong and was set aside: wait an hour, re-try once; if the re-try was
           // set aside too, wait for the next normal slot (the third is accepted whatever it shows).
           if (!force && prev?.suspectAt && prev.suspectAt > prev.at) {
@@ -285,7 +311,7 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
           // A check that ERRORED (a refusal, a timed-out standard task that was already paid for) is kept but isn't a check: without this it was posted
           // again every pass. Wait a day after a failure, a week after three in a row (until a check works, or the owner presses "check now").
           const bad = failed.get(`${rosterKey(k.query)}|${loc.locationName.toLowerCase()}|${device}`);
-          if (!force && bad && (!prev || bad.at > prev.at) && at - bad.at < (bad.n >= LIST_FAILS_BEFORE_WEEK ? 7 * DAY_MS : DAY_MS)) continue;
+          if (!force && bad && failureStands(bad, k) && (!prev || bad.at > prev.at) && at - bad.at < (bad.n >= LIST_FAILS_BEFORE_WEEK ? 7 * DAY_MS : DAY_MS)) continue;
           if (!force && prev?.suspectAt && prev.suspectAt > prev.at) {
             if (at - prev.suspectAt < RETRY_AFTER_MS) continue;
             if (prev.suspectCount >= ACCEPT_AFTER_SUSPECTS && !isDue(prev.suspectAt, e.everyDays, at)) continue;
@@ -343,9 +369,10 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
 
   const LIST_DEADLINE_MS = 45 * 60_000;
   /**
-   * A pass waits this long for its map / Local Finder answers, then goes on: the rest stay pending and are read by the next passes (free).
-   * Waiting the full 45 minutes held the WHOLE schedule (every client's Google checks, Business Profile reads) while DataForSEO's queue was slow
-   * (2026-11-02: no pass finished for over an hour, and 407's new keywords read as "queued").
+   * A pass waits this long IN ALL, per kind, for its map / Local Finder answers (all groups together, not each group), then goes on: the rest stay
+   * pending and are read by the next passes (free). Waiting the full 45 minutes held the WHOLE schedule (every client's Google checks, Business
+   * Profile reads) while DataForSEO's queue was slow (2026-11-02: no pass finished for over an hour, and 407's new keywords read as "queued"); and
+   * 3 minutes per group, group after group, was the same hold in smaller pieces.
    */
   const LIST_WAIT_MS = 3 * 60_000;
   /** A pending map / Local Finder task is given up on (stored as an errored check) only this long after it was posted. */
@@ -354,8 +381,8 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
   const providerOf = (kind) => (kind === "finder" ? finder : maps);
 
   /**
-   * Tasks posted by an earlier run that never had their answers stored (a restart in between): polled again, nothing is bought twice. Free. A task still open
-   * at its 45-minute deadline is stored as an errored check (its answer stays retrievable at DataForSEO for 30 days).
+   * Tasks posted by an earlier run that never had their answers stored (a restart in between): polled again, nothing is bought twice. Free. A task still
+   * open LIST_GIVE_UP_MS after it was posted is stored as an errored check (its answer stays retrievable at DataForSEO for 30 days).
    */
   async function resumeLists() {
     const out = { resumed: 0 };
@@ -401,6 +428,9 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
     run[`${prefix}Failed`] = 0;
     run[`${prefix}CostUsd`] = 0;
     let budget = maxPerRun;
+    // One wait for the whole pass, shared by its groups: each group posts (paid, written down) and waits only what is left; with none left it asks
+    // each task once and moves on. What is still open stays pending for a later pass.
+    const waitUntil = now() + LIST_WAIT_MS;
     outer: for (const g of groups) {
       for (let i = 0; i < g.items.length; i += BATCH) {
         const chunk = g.items.slice(i, Math.min(i + BATCH, i + budget));
@@ -453,10 +483,14 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
           }
           for (const r of results) keep(chunk[Number(r.id)], r);
           try {
-            await provider.poll(tasks, { deadline: postedAt + LIST_WAIT_MS }, (r) => {
+            const left = waitUntil - now();
+            await provider.poll(tasks, { deadline: Math.max(now(), waitUntil), ...(left <= 0 ? { initialDelayMs: 0 } : {}) }, (r) => {
               const c = chunk[Number(r.id)];
               // Not answered within the wait: left pending (written down above); resumeLists reads it on a later pass.
-              if (stillOpen(r)) return;
+              if (stillOpen(r)) {
+                run[`${prefix}Pending`] = (run[`${prefix}Pending`] ?? 0) + 1;
+                return;
+              }
               if (c) keep(c, r);
             });
           } catch (e) {
@@ -543,19 +577,31 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
       const s = p.competitorPulls;
       if (!s || s.cadence !== "monthly") continue;
       for (const competitor of competitorsOf(p, tables.trackedKeyword || [])) {
-        if (!isPullDue(store.lastImportAt(p.id, competitor, s.source), at)) continue;
+        // A pull kept apart as partial (smaller than the import already current) is stored uncommitted, so lastImportAt does not see it: it was paid for,
+        // and without counting it here every pass would buy the same competitor again.
+        if (!isPullDue(Math.max(store.lastImportAt(p.id, competitor, s.source) ?? 0, lastApiPull(store, p.id, competitor, s.source)?.at ?? 0) || null, at)) continue;
         // A pull that failed waits a day: a provider error must not re-spend every 15 minutes.
         const failedAt = state.pullFailedAt?.[`${p.id}|${competitor}|${s.source}`];
         if (failedAt && at - failedAt < 86_400_000) continue;
         out.due++;
-        if (out.done + out.failed >= PULLS_PER_PASS || out.stopped) continue;
+        if (out.done + out.failed + (out.refused ?? 0) + (out.partial ?? 0) >= PULLS_PER_PASS || out.stopped) continue;
         try {
           const r = await pullCompetitor({ project: p.id, competitor, source: s.source, perDomain: !!s.perDomain, limit: s.limit });
-          if (r.ok) {
+          if (r.ok && !r.stopped) {
             out.done++;
             out.rows += r.rows ?? 0;
           } else {
-            out.stopped = r.stopped || "refused";
+            // Refused (no rows), or stopped part-way (some rows kept, the pull is NOT complete): not done. It waits a day like a failed pull, so
+            // a refusal is not asked again every 15 minutes, and one competitor's refusal does not end the pass for the others. Only the spend
+            // ceiling ends the pass: every later pull would be refused for the same reason.
+            const why = r.stopped || "refused";
+            state.pullFailedAt = { ...(state.pullFailedAt ?? {}), [`${p.id}|${competitor}|${s.source}`]: at };
+            if (r.ok) {
+              out.partial = (out.partial ?? 0) + 1;
+              out.rows += r.rows ?? 0;
+            } else out.refused = (out.refused ?? 0) + 1;
+            out.note = `${competitor}: ${why}`;
+            if (/ceiling|spend count|paused/i.test(String(why))) out.stopped = why;
           }
         } catch (e) {
           out.failed++;
@@ -838,6 +884,28 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
   }
 
   /**
+   * The passes after the Google checks, each on its own: a throw in the Maps pass or the Local Finder pass is written on the run and the rest still
+   * run (Business Profile, volumes, area, map grid and screenshots are separate purchases and used to be skipped whenever an earlier pass threw).
+   * runGbpPass and runShotsPass isolate their own parts.
+   */
+  async function laterPasses(tables, run, { projectId, force }) {
+    try {
+      await runMapsPass(tables, run, { projectId, force });
+    } catch (e) {
+      run.mapsError = String(e?.message || e);
+      log.warn?.(`[rank] maps: ${run.mapsError}`);
+    }
+    try {
+      await runFinderPass(tables, run, { projectId, force });
+    } catch (e) {
+      run.finderError = String(e?.message || e);
+      log.warn?.(`[rank] finder: ${run.finderError}`);
+    }
+    await runGbpPass(tables, run, projectId);
+    await runShotsPass(tables, run, projectId);
+  }
+
+  /**
    * One pass: copy hand-made checks, then check what is due.
    * `projectId` limits it to one client; `force` checks that client's scheduled keywords now, due or not.
    */
@@ -876,10 +944,7 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
       run.skipped = skipped.length;
       state.skipped = skipped.slice(0, 200);
       if (!due) {
-        await runMapsPass(snap.tables, run, { projectId, force });
-        await runFinderPass(snap.tables, run, { projectId, force });
-        await runGbpPass(snap.tables, run, projectId);
-        await runShotsPass(snap.tables, run, projectId);
+        await laterPasses(snap.tables, run, { projectId, force });
         return run;
       }
       if (!serp || serp.available?.() === false) {
@@ -888,96 +953,112 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
       }
       const fresh = [];
       let budget = maxPerRun;
-      outer: for (const g of groups) {
-        for (let i = 0; i < g.items.length; i += BATCH) {
-          const chunk = g.items.slice(i, Math.min(i + BATCH, i + budget));
-          if (!chunk.length) {
-            run.stopped = `the most checks one run makes (${maxPerRun}); the rest go next time`;
-            break outer;
-          }
-          const cost = +(chunk.length * serpCheckCost(g.depth)).toFixed(6);
-          const verdict = await spend.reserve({ dataforseoUsd: cost });
-          if (!verdict.ok) {
-            run.stopped = verdict.reason || "the daily DataForSEO spend ceiling";
-            break outer;
-          }
-          run.costUsd = +(run.costUsd + cost).toFixed(6);
-          budget -= chunk.length;
-          const req = requestItems(chunk, g, false);
-          // Each answer is stored the moment it arrives (the table fills in while the run goes on), once.
-          const taken = new Set();
-          const take = (r) => {
-            const c = chunk[Number(r?.id)];
-            if (!c || taken.has(Number(r.id))) return;
-            taken.add(Number(r.id));
-            const checkedAt = r.checkedAt || now();
-            const row = {
-              id: `${scheduledRowId(c.project.id, c.keyword, g.loc.locationName, g.device)}|${checkedAt}`,
-              projectId: c.project.id,
-              keyword: c.keyword,
-              locationScope: g.loc.scope,
-              ...(g.loc.locationCode != null ? { locationCode: g.loc.locationCode } : {}),
-              locationName: g.loc.locationName,
-              device: g.device,
-              checkedAt,
-              items: r.items ?? [],
-              itemTypes: r.itemTypes ?? [],
-              depth: g.depth,
-              ...(r.proof ? { proof: r.proof } : {}),
-              ...(r.taskId ? { taskId: r.taskId } : {}),
-              checkedFrom: c.from,
-              ...(r.error ? { error: String(r.error) } : {}),
-            };
-            store.addCheck(row, "schedule");
-            progressOf(c.project.id, (pr) => (pr.answered++, r.error && pr.failed++));
-            if (r.error) {
-              run.failed++;
-              // Timed out AFTER it was posted, so already paid for: its task id stays written down (onPosted) and a later pass reads
-              // the answer, free (collectOrganic), instead of it being bought again. Any other error is final.
-              if (r.taskId && !/timed out/i.test(String(r.error))) store.finishListTask(r.taskId);
-              return;
+      // One wait for the whole Google pass, shared by every group (see ORGANIC_WAIT_MS).
+      const organicUntil = now() + ORGANIC_WAIT_MS;
+      // A throw here (storing a check, judging, writing the vault) must not skip the later passes (Maps, Local Finder, Business Profile, volumes,
+      // map grid, screenshots, area): they are separate purchases, and a pass that dies in the middle of the Google checks held them all back.
+      try {
+        outer: for (const g of groups) {
+          for (let i = 0; i < g.items.length; i += BATCH) {
+            const chunk = g.items.slice(i, Math.min(i + BATCH, i + budget));
+            if (!chunk.length) {
+              run.stopped = `the most checks one run makes (${maxPerRun}); the rest go next time`;
+              break outer;
             }
-            if (r.taskId) store.finishListTask(r.taskId);
-            run.checked++;
-            fresh.push({ row, project: c.project, tracked: c.tracked, g, c });
-          };
-          let results;
-          try {
-            // Each task says whose keyword it is (a batch holds several clients): the spend ledger writes one row per task.
-            results = await withDfsContext({ tasks: chunk.map((c) => ({ client: c.project.id, what: c.keyword })) }, () =>
-              serp(req, {
-                // Paid when posted: every task id written down at once, so nothing paid for is lost to a timeout or a restart.
-                onPosted: (posted) => {
-                  const postedAt = now();
-                  for (const t of posted) {
-                    const c = chunk[Number(t.id)];
-                    if (!c) continue;
-                    store.addListTask({ taskId: t.taskId, kind: "organic", project: c.project.id, postedAt, request: { projectId: c.project.id, keyword: c.keyword, trackedId: c.tracked?.id ?? null, loc: g.loc, device: g.device, depth: g.depth, from: c.from, item: req[Number(t.id)] } });
-                    progressOf(c.project.id, (pr) => pr.posted++);
-                  }
-                },
-                onItem: take,
-              }),
-            );
-          } catch (e) {
-            run.failed += chunk.length;
-            run.error = String(e?.message || e);
-            continue;
+            const cost = +(chunk.length * serpCheckCost(g.depth)).toFixed(6);
+            const verdict = await spend.reserve({ dataforseoUsd: cost });
+            if (!verdict.ok) {
+              run.stopped = verdict.reason || "the daily DataForSEO spend ceiling";
+              break outer;
+            }
+            run.costUsd = +(run.costUsd + cost).toFixed(6);
+            budget -= chunk.length;
+            const req = requestItems(chunk, g, false);
+            // Each answer is stored the moment it arrives (the table fills in while the run goes on), once.
+            const taken = new Set();
+            const take = (r) => {
+              const c = chunk[Number(r?.id)];
+              if (!c || taken.has(Number(r.id))) return;
+              taken.add(Number(r.id));
+              // Still open when this pass's wait ran out, but posted (paid for, its task id written down by onPosted): NOT a failed check. Nothing is
+              // stored (an errored row would hold the keyword back a day and count as a failure); collectOrganic reads the answer on a later pass,
+              // free, and dueOf will not buy the keyword again while the task is pending.
+              if (r.error && r.taskId && /^Timed out waiting for DataForSEO/.test(String(r.error))) {
+                run.pending = (run.pending ?? 0) + 1;
+                progressOf(c.project.id, (pr) => (pr.answered++, (pr.pending = (pr.pending ?? 0) + 1)));
+                return;
+              }
+              const checkedAt = r.checkedAt || now();
+              const row = {
+                id: `${scheduledRowId(c.project.id, c.keyword, g.loc.locationName, g.device)}|${checkedAt}`,
+                projectId: c.project.id,
+                keyword: c.keyword,
+                locationScope: g.loc.scope,
+                ...(g.loc.locationCode != null ? { locationCode: g.loc.locationCode } : {}),
+                locationName: g.loc.locationName,
+                device: g.device,
+                checkedAt,
+                items: r.items ?? [],
+                itemTypes: r.itemTypes ?? [],
+                depth: g.depth,
+                ...(r.proof ? { proof: r.proof } : {}),
+                ...(r.taskId ? { taskId: r.taskId } : {}),
+                checkedFrom: c.from,
+                ...(r.error ? { error: String(r.error) } : {}),
+              };
+              store.addCheck(row, "schedule");
+              progressOf(c.project.id, (pr) => (pr.answered++, r.error && pr.failed++));
+              if (r.error) {
+                run.failed++;
+                // A timed-out task is handled above (left pending). Any other error is final.
+                if (r.taskId) store.finishListTask(r.taskId);
+                return;
+              }
+              if (r.taskId) store.finishListTask(r.taskId);
+              run.checked++;
+              fresh.push({ row, project: c.project, tracked: c.tracked, g, c });
+            };
+            let results;
+            try {
+              // Each task says whose keyword it is (a batch holds several clients): the spend ledger writes one row per task.
+              results = await withDfsContext({ tasks: chunk.map((c) => ({ client: c.project.id, what: c.keyword })) }, () =>
+                serp(req, {
+                  // What is left of this pass's wait (ORGANIC_WAIT_MS in all, not per group); 0 = ask each task once and move on.
+                  deadlineMs: Math.max(0, organicUntil - now()),
+                  // Paid when posted: every task id written down at once, so nothing paid for is lost to a timeout or a restart.
+                  onPosted: (posted) => {
+                    const postedAt = now();
+                    for (const t of posted) {
+                      const c = chunk[Number(t.id)];
+                      if (!c) continue;
+                      store.addListTask({ taskId: t.taskId, kind: "organic", project: c.project.id, postedAt, request: { projectId: c.project.id, keyword: c.keyword, trackedId: c.tracked?.id ?? null, loc: g.loc, device: g.device, depth: g.depth, from: c.from, item: req[Number(t.id)] } });
+                      progressOf(c.project.id, (pr) => pr.posted++);
+                    }
+                  },
+                  onItem: take,
+                }),
+              );
+            } catch (e) {
+              run.failed += chunk.length;
+              run.error = String(e?.message || e);
+              continue;
+            }
+            for (const r of results || []) take(r);
           }
-          for (const r of results || []) take(r);
         }
+        // Read each new check against the good one before it. A broken one is kept, flagged, and does NOT become the
+        // latest: the vault row and everything that reads "latest" stay on the previous good check.
+        const aside = judge(fresh);
+        run.suspect = aside.size;
+        if (aside.size) run.suspectWhy = [...new Set(aside.values())].slice(0, 3);
+        const w = await writeLatest(latestOf(fresh, aside));
+        if (w.failed) run.vault = `the latest checks were stored, but not put in the vault: ${w.failed}`;
+      } catch (e) {
+        run.googleError = String(e?.message || e);
+        run.error = run.googleError;
+        log.warn?.(`[rank] google checks: ${run.googleError}`);
       }
-      // Read each new check against the good one before it. A broken one is kept, flagged, and does NOT become the
-      // latest: the vault row and everything that reads "latest" stay on the previous good check.
-      const aside = judge(fresh);
-      run.suspect = aside.size;
-      if (aside.size) run.suspectWhy = [...new Set(aside.values())].slice(0, 3);
-      const w = await writeLatest(latestOf(fresh, aside));
-      if (w.failed) run.vault = `the latest checks were stored, but not put in the vault: ${w.failed}`;
-      await runMapsPass(snap.tables, run, { projectId, force });
-      await runFinderPass(snap.tables, run, { projectId, force });
-      await runGbpPass(snap.tables, run, projectId);
-      await runShotsPass(snap.tables, run, projectId);
+      await laterPasses(snap.tables, run, { projectId, force });
       return run;
     } catch (e) {
       run.error = String(e?.message || e);
@@ -1057,6 +1138,14 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
       // with no Maps result says why instead of looking "queued" (407, 2026-11-02: 9 keywords had no Maps check for 3 days and nothing said so).
       const failing = [];
       for (const p of (snap.tables.project || []).filter((x) => x && !x.trashedAt && !x.deletedAt && (!projectId || x.id === projectId))) {
+        // Only keywords tracked now, at the place they are checked at now: a RETIRED keyword's old failures (all 42 listed on 2026-11-02 were
+        // retired keywords) or a failure at a place the keyword has since left say nothing about today's checks and are not held against them.
+        const live = new Map();
+        for (const k of (snap.tables.trackedKeyword || []).filter((x) => x.projectId === p.id && x.status === "active")) {
+          const loc = toSerpLocation(k.location);
+          if (!loc) continue;
+          for (const device of keywordDevices(p, k)) live.set(`${rosterKey(k.query)}|${loc.locationName.toLowerCase()}|${device}`, k);
+        }
         for (const kind of ["organic", "maps", "finder"]) {
           let bad;
           try {
@@ -1064,7 +1153,9 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
           } catch {
             continue;
           }
-          for (const b of bad.values()) {
+          for (const [key, b] of bad) {
+            const k = live.get(key);
+            if (!k || !failureStands(b, k)) continue;
             const wait = b.n >= LIST_FAILS_BEFORE_WEEK ? 7 * DAY_MS : DAY_MS;
             failing.push({ projectId: p.id, kind, keyword: b.keyword, location: b.location, device: b.device, failedTimes: b.n, lastFailedAt: b.at, error: b.error ? String(b.error).slice(0, 300) : null, retryAt: b.at + wait });
           }
@@ -1175,11 +1266,11 @@ export function dataforseoMapsLive(env = process.env) {
 
 /** DataForSEO's SERP call as the scheduler uses it (the standard queue: the cheaper one). The login is read at call time, so a key saved in the app works without a restart. */
 export function dataforseoSerp(env = process.env) {
-  /** hooks: onPosted(tasks) when the batch is posted (write the task ids down), onItem(result) as each answer arrives. */
+  /** hooks: onPosted(tasks) when the batch is posted (write the task ids down), onItem(result) as each answer arrives, deadlineMs how long to wait for the batch (default: 45 minutes). */
   const fn = async (items, hooks = {}) => {
     if (!env.DATAFORSEO_LOGIN || !env.DATAFORSEO_PASSWORD) throw new Error("no DataForSEO key on this server");
     const { serpCheck } = await import("../companion/providers/dataforseo.mjs");
-    return serpCheck(items, { login: env.DATAFORSEO_LOGIN, password: env.DATAFORSEO_PASSWORD, mode: "standard", locationBook: await locationBookFor(env), onPosted: hooks.onPosted, onItem: hooks.onItem });
+    return serpCheck(items, { login: env.DATAFORSEO_LOGIN, password: env.DATAFORSEO_PASSWORD, mode: "standard", locationBook: await locationBookFor(env), onPosted: hooks.onPosted, onItem: hooks.onItem, deadlineMs: hooks.deadlineMs });
   };
   fn.available = () => !!(env.DATAFORSEO_LOGIN && env.DATAFORSEO_PASSWORD);
   /** Free: read posted tasks again by id (a check that timed out after it was paid for). */

@@ -28,6 +28,7 @@ import {
   monthOf,
   monthSummary,
   planCheck,
+  plannedAgainst,
   round6,
   unexplainedByDay,
   unexplainedByHour,
@@ -128,7 +129,7 @@ export function createSpendApi({ ledger, vault, balance, measurer = null, sendJs
       .groups(m, "client")
       .map((g) => {
         const p = plan[g.client] ?? null;
-        const planned = agg[g.client]?.planned ?? 0;
+        const planned = agg[g.client] ? plannedAgainst(agg[g.client], p) : 0;
         const check = p ? planCheck(planned, p.usd) : null;
         return {
           client: g.client,

@@ -21,7 +21,7 @@ import { moneySpent, parseAiResult } from "../src/lib/ai/parse.ts";
 import { PLATFORMS, platformOf } from "../src/lib/ai/platforms.ts";
 import { aiCost, platformsFor, samplesOf } from "../src/lib/ai/cost.ts";
 import { planRuns } from "../src/lib/ai/schedule.ts";
-import { KEYWORD_KIND, keywordCost, keywordPlan, keywordPlatformsOf, keywordPrompts, keywordsOn } from "../src/lib/ai/keywords.ts";
+import { KEYWORD_KIND, isKeywordId, keywordCost, keywordPlan, keywordPlatformsOf, keywordPrompts, keywordsOn } from "../src/lib/ai/keywords.ts";
 import { DEFAULT_TRACKING } from "../src/lib/ai/types.ts";
 import { MENTIONS_PLAN, MENTIONS_REQUEST_USD, MENTIONS_ROW_USD, SENTIMENT_USD } from "../src/lib/ai/cost.ts";
 import { classifySentiment, postTasks, readTask, searchMentions, topMentionedDomains } from "./aiProviders.mjs";
@@ -35,6 +35,13 @@ const BATCH = 100;
 const GIVE_UP_MS = 6 * 3_600_000;
 const GIVE_UP_LLM_MS = 74 * 3_600_000;
 const POLL_PER_TICK = 300;
+/**
+ * A whole batch that could not be posted (the request failed: the network, a 5xx, no funds) leaves its runs QUEUED and that platform waits
+ * before the next try: 5 min, 15 min, 1 h, 3 h, then every 6 h. A run's own age limit (`unwanted`: 8 days a weekly cycle) is what ends it for good.
+ * Before this the runs were marked "error" and the planner tried each slot only twice, 5 minutes apart: a 10-minute outage cost the whole week.
+ */
+const POST_BACKOFF_MS = [5 * MINUTE, 15 * MINUTE, HOUR, 3 * HOUR, 6 * HOUR];
+const backoffAfter = (tries) => POST_BACKOFF_MS[Math.min(Math.max(1, tries), POST_BACKOFF_MS.length) - 1];
 const PILOT_PLATFORMS = ["claude", "perplexity"];
 const PILOT_CALLS = 5;
 
@@ -88,7 +95,8 @@ export function createAiScheduler({ vault, store, spend, competitorNames = () =>
   }
 
   async function readPosted(contexts, run) {
-    const posted = store.posted(POLL_PER_TICK);
+    // One platform at a time in turn: the slow LLM tasks (up to 72 h) used to fill every tick's 300 and starve the quick ones behind them.
+    const posted = store.posted(POLL_PER_TICK, { fair: true });
     for (const r of posted) {
       const t = now();
       const limit = platformOf(r.platform)?.source === "api" ? GIVE_UP_LLM_MS : GIVE_UP_MS;
@@ -117,26 +125,33 @@ export function createAiScheduler({ vault, store, spend, competitorNames = () =>
         store.markError(r.id, "the client is no longer tracked");
         continue;
       }
-      const parsed = parseAiResult(r.platform, out.result);
-      const spent = moneySpent(out.result);
-      // The ceiling counted the estimate reserved at posting; a provider's real charge above it is added to the day's count, so the
-      // ceiling sees what was really spent.
-      const real = spent ?? out.costUsd ?? null;
-      const reserved = measuredUsd()[r.platform] ?? platformOf(r.platform)?.usd ?? 0;
-      if (real != null && real > reserved) {
-        const extra = +(real - reserved).toFixed(6);
-        await spend.record?.({ dataforseoUsd: extra, aiUsd: extra });
+      // One answer that cannot be read must not stop the others: it used to throw out of this loop, and being the oldest posted run it was read
+      // FIRST on every tick after, so reading, planning and posting stopped for every client until someone found it.
+      try {
+        const parsed = parseAiResult(r.platform, out.result);
+        const spent = moneySpent(out.result);
+        // The ceiling counted the estimate reserved at posting; a provider's real charge above it is added to the day's count, so the
+        // ceiling sees what was really spent.
+        const real = spent ?? out.costUsd ?? null;
+        const reserved = measuredUsd()[r.platform] ?? platformOf(r.platform)?.usd ?? 0;
+        if (real != null && real > reserved) {
+          const extra = +(real - reserved).toFixed(6);
+          await spend.record?.({ dataforseoUsd: extra, aiUsd: extra });
+        }
+        // An empty or unreadable reply is not an answer that leaves the client out: analysed, it counted as "not mentioned" and added to
+        // the "of N", so a provider changing its format would have read as visibility falling to zero. Kept as "no answer" instead.
+        if (!out.result || (!String(parsed.text ?? "").trim() && !(parsed.sources?.length) && !(parsed.entities?.length))) {
+          store.markNoAnswer(r.id, out.result ? "no answer: the reply had nothing the parser could read" : "no answer: the platform returned no result", { costUsd: spent ?? out.costUsd ?? null });
+          run.noAnswer = (run.noAnswer ?? 0) + 1;
+          continue;
+        }
+        const analysis = analyzeAnswer(parsed, ctx.client, ctx.competitors);
+        store.complete(r.id, { analysis, parsed, costUsd: spent ?? out.costUsd ?? r.costUsd, costMeasured: spent != null, checkUrl: parsed.checkUrl ?? null, model: parsed.model ?? null }, now());
+        run.ingested++;
+      } catch (e) {
+        store.markError(r.id, `the answer could not be read: ${String(e?.message || e)}`);
+        run.errors++;
       }
-      // An empty or unreadable reply is not an answer that leaves the client out: analysed, it counted as "not mentioned" and added to
-      // the "of N", so a provider changing its format would have read as visibility falling to zero. Kept as "no answer" instead.
-      if (!out.result || (!String(parsed.text ?? "").trim() && !(parsed.sources?.length) && !(parsed.entities?.length))) {
-        store.markNoAnswer(r.id, out.result ? "no answer: the reply had nothing the parser could read" : "no answer: the platform returned no result", { costUsd: spent ?? out.costUsd ?? null });
-        run.noAnswer = (run.noAnswer ?? 0) + 1;
-        continue;
-      }
-      const analysis = analyzeAnswer(parsed, ctx.client, ctx.competitors);
-      store.complete(r.id, { analysis, parsed, costUsd: spent ?? out.costUsd ?? r.costUsd, costMeasured: spent != null, checkUrl: parsed.checkUrl ?? null, model: parsed.model ?? null }, now());
-      run.ingested++;
     }
   }
 
@@ -190,7 +205,9 @@ export function createAiScheduler({ vault, store, spend, competitorNames = () =>
       if (keywordsOnly || !t0?.on) continue;
       const tracking = usable({ ...DEFAULT_TRACKING, ...t0 });
       const prompts = (p.aiPrompts ?? []).filter((x) => !promptIds || promptIds.includes(x.id));
-      const existing = store.existing(p.id, at - 45 * DAY);
+      // The prompts' own runs only: a keyword run (prompt id "kw:...") is a "cycle" run too, and switching keyword AI on (or "run keywords now") in the
+      // middle of the week made the prompts' plan read its cycle as the current one and queue a whole extra prompt cycle nobody confirmed.
+      const existing = store.existing(p.id, at - 45 * DAY).filter((e) => !isKeywordId(e.promptId));
       const pl = planRuns({ tracking, prompts, existing, now: at, force });
       const specs = pl.specs.filter((s) => !platforms || platforms.includes(s.platform));
       const byId = new Map(prompts.map((x) => [x.id, x]));
@@ -231,8 +248,14 @@ export function createAiScheduler({ vault, store, spend, competitorNames = () =>
     return null;
   }
 
-  /** POST queued runs: per platform, batches of 100, each reserved through the spend guard first. */
-  async function post(run, snap) {
+  /** Runs whose spend is already counted by the ceiling (reserved, then the post failed as a whole): a retry does not reserve them a second time. */
+  const reserved = new Set();
+
+  /**
+   * POST queued runs: per platform, batches of 100, each reserved through the spend guard first.
+   * `ignoreBackoff`: a person asked for this pass (a run now, ai_tick), so a platform that is waiting after a failure is tried anyway.
+   */
+  async function post(run, snap, { ignoreBackoff = false } = {}) {
     // Re-check every queued run against the client NOW: a run left queued (the ceiling stopped a tick, there was no key) is bought later,
     // so it must still be wanted: the client not trashed, its switch still on, and the run of the cycle in progress, not an old one.
     const projects = new Map((snap?.tables.project ?? []).map((p) => [p.id, p]));
@@ -242,22 +265,38 @@ export function createAiScheduler({ vault, store, spend, competitorNames = () =>
       if (why) store.markError(r.id, why, at);
       return !why;
     });
+    // A platform with nothing left to send has nothing failing: the note ends with the runs it was about (sent, or past their age limit).
+    for (const f of store.postFailures()) if (!queued.some((r) => r.platform === f.platform)) store.clearPostFailure(f.platform);
+    const still = new Set(queued.map((r) => r.id));
+    for (const id of reserved) if (!still.has(id)) reserved.delete(id);
     if (!queued.length) return;
     const prices = measuredUsd();
     for (const pl of PLATFORMS) {
       const mine = queued.filter((r) => r.platform === pl.id);
+      if (!mine.length) continue;
+      let fail = store.postFailure(pl.id);
+      if (fail && !ignoreBackoff && fail.retryAt > at) {
+        run.waiting = (run.waiting ?? 0) + mine.length;
+        continue;
+      }
+      const price = prices[pl.id] ?? pl.usd;
       for (let i = 0; i < mine.length; i += BATCH) {
         const batch = mine.slice(i, i + BATCH);
-        const usd = +(batch.length * (prices[pl.id] ?? pl.usd)).toFixed(6);
-        const verdict = await spend.reserve({ dataforseoUsd: usd, aiUsd: usd });
-        if (!verdict.ok) {
-          run.stopped = verdict.reason;
-          return;
+        // Reserved already (an earlier post of these runs failed as a whole and nothing was sent): not counted against the ceiling twice.
+        const fresh = batch.filter((r) => !reserved.has(r.id));
+        const usd = +(fresh.length * price).toFixed(6);
+        if (fresh.length) {
+          const verdict = await spend.reserve({ dataforseoUsd: usd, aiUsd: usd });
+          if (!verdict.ok) {
+            run.stopped = verdict.reason;
+            return;
+          }
+          for (const r of fresh) reserved.add(r.id);
         }
-        run.costUsd = +(run.costUsd + usd).toFixed(6);
         const contexts = new Map();
         for (const r of batch) if (!contexts.has(r.client)) contexts.set(r.client, await context(r.client));
         let res;
+        let batchError = null;
         try {
           // Each task says whose it is (a batch can hold several clients) and which AI feature it is.
           const tasks = batch.map((r) => ({ client: r.client, what: r.promptText, feature: r.promptKind === KEYWORD_KIND ? "ai-keyword" : pl.id === "ai_overview" ? "ai-overview" : "ai-questions" }));
@@ -267,58 +306,92 @@ export function createAiScheduler({ vault, store, spend, competitorNames = () =>
             run.stopped = "no DataForSEO key on this server";
             return;
           }
-          run.error = String(e?.message || e);
-          for (const r of batch) store.markError(r.id, run.error);
-          continue;
+          batchError = String(e?.message || e);
         }
+        if (batchError) {
+          // Nothing was sent: the runs stay queued and this platform waits (5 min, 15 min, 1 h, 3 h, then 6 h) before the next try.
+          const tries = (fail?.tries ?? 0) + 1;
+          fail = { tries, error: batchError.slice(0, 300), since: fail?.since ?? at, at, retryAt: at + backoffAfter(tries) };
+          store.setPostFailure(pl.id, fail);
+          run.error = batchError;
+          run.postFailed = (run.postFailed ?? 0) + mine.length - i;
+          break;
+        }
+        if (fail) {
+          store.clearPostFailure(pl.id);
+          fail = null;
+        }
+        let sent = 0;
         res.forEach((x, n) => {
           const r = batch[n];
+          reserved.delete(r.id);
           if (x.error) {
             store.markError(r.id, x.error);
             run.errors++;
           } else {
             store.markPosted(r.id, x, now());
             run.posted++;
+            sent++;
           }
         });
+        // The cost of what was SENT: a batch that failed, or a task that was refused, spent nothing (its reservation only holds room under the ceiling).
+        run.costUsd = +(run.costUsd + sent * price).toFixed(6);
       }
     }
   }
 
   // --- LLM Mentions: once a month, what the AI databases already say about the client ---------------------------------------------
 
-  /** The pull's plan for a client: its domain on each platform, then the domains cited for up to three of its topics. */
+  /** What a list of mention calls costs at most: a request each, and a row price for the rows it may return. */
+  const callsUsd = (calls) => +(calls.length * MENTIONS_REQUEST_USD + calls.reduce((n, c) => n + c.rows, 0) * MENTIONS_ROW_USD).toFixed(4);
+
+  /** The pull's plan for a client: its domain on each platform, then the domains cited for up to three of its topics. `calls` lists each request. */
   function mentionsPlan(project, tables) {
     const domain = projectDomain(project);
     const kws = (tables.trackedKeyword || []).filter((k) => k.projectId === project.id && k.status === "active");
     const rank = (k) => (k.tier === "money" ? 0 : 1);
     const topics = [...new Map([...kws].sort((a, b) => rank(a) - rank(b)).map((k) => [String(k.query).trim().toLowerCase(), k.query])).values()].slice(0, MENTIONS_PLAN.topics);
-    const requests = domain ? MENTIONS_PLAN.platforms.length + topics.length : 0;
-    const rows = domain ? MENTIONS_PLAN.platforms.length * MENTIONS_PLAN.domainRows + topics.length * MENTIONS_PLAN.topicRows : 0;
-    return { domain, topics, requests, maxUsd: +(requests * MENTIONS_REQUEST_USD + rows * MENTIONS_ROW_USD).toFixed(4) };
+    const calls = domain
+      ? [...MENTIONS_PLAN.platforms.map((platform) => ({ platform, kind: "domain", target: domain, rows: MENTIONS_PLAN.domainRows })), ...topics.map((topic) => ({ platform: "google", kind: "topic", target: topic, rows: MENTIONS_PLAN.topicRows }))]
+      : [];
+    return { domain, topics, calls, requests: calls.length, maxUsd: callsUsd(calls) };
   }
 
+  /**
+   * A pull is COMPLETE only when every request worked. Each request's rows are stored as it works (so a failure keeps what it got), but the
+   * 30-day wait counts complete pulls only, and a pull that stopped part way is finished by the next try, which asks only for the requests it
+   * does not have yet (not bought twice). Before, the first request's rows set the 30-day wait even when the second failed.
+   */
   async function pullMentions(project, tables, run) {
     const plan = mentionsPlan(project, tables);
     if (!plan.domain) return { skipped: "this client has no web address to look up" };
-    const verdict = await spend.reserve({ dataforseoUsd: plan.maxUsd, aiUsd: plan.maxUsd });
-    if (!verdict.ok) return { stopped: verdict.reason };
     const at = now();
+    // A pull that stopped part way within the last week is finished, not started again.
+    const part = store.partialMentionPull(project.id);
+    const resume = part && at - part.pulledAt < 7 * DAY ? part : null;
+    const todo = plan.calls.filter((c) => !resume?.done.has(`${c.platform}|${c.kind}|${c.target}`));
+    const pulledAt = resume?.pulledAt ?? at;
+    if (!todo.length) {
+      store.completeMentionPull(project.id, pulledAt);
+      return { pulled: 0, costUsd: 0 };
+    }
+    const maxUsd = callsUsd(todo);
+    const verdict = await spend.reserve({ dataforseoUsd: maxUsd, aiUsd: maxUsd });
+    if (!verdict.ok) return { stopped: verdict.reason };
     let usd = 0;
     let n = 0;
     let failed = null;
-    const done = (r) => (usd += r.costUsd ?? 0);
     try {
-      for (const platform of MENTIONS_PLAN.platforms) {
-        const r = await withDfsContext({ client: project.id, feature: "ai-mentions" }, () => searchMentions({ domain: plan.domain, platform, limit: MENTIONS_PLAN.domainRows }, { env, fetchImpl }));
-        done(r);
-        store.addMention({ client: project.id, pulledAt: at, platform, kind: "domain", target: plan.domain, total: r.total, items: r.rows, costUsd: r.costUsd });
-        n++;
-      }
-      for (const topic of plan.topics) {
-        const r = await withDfsContext({ client: project.id, feature: "ai-mentions" }, () => topMentionedDomains({ keyword: topic, platform: "google", limit: MENTIONS_PLAN.topicRows }, { env, fetchImpl }));
-        done(r);
-        store.addMention({ client: project.id, pulledAt: at, platform: "google", kind: "topic", target: topic, total: r.rows.length, items: r.rows, costUsd: r.costUsd });
+      for (const c of todo) {
+        if (c.kind === "domain") {
+          const r = await withDfsContext({ client: project.id, feature: "ai-mentions" }, () => searchMentions({ domain: c.target, platform: c.platform, limit: c.rows }, { env, fetchImpl }));
+          usd += r.costUsd ?? 0;
+          store.addMention({ client: project.id, pulledAt, platform: c.platform, kind: "domain", target: c.target, total: r.total, items: r.rows, costUsd: r.costUsd, complete: false });
+        } else {
+          const r = await withDfsContext({ client: project.id, feature: "ai-mentions" }, () => topMentionedDomains({ keyword: c.target, platform: c.platform, limit: c.rows }, { env, fetchImpl }));
+          usd += r.costUsd ?? 0;
+          store.addMention({ client: project.id, pulledAt, platform: c.platform, kind: "topic", target: c.target, total: r.rows.length, items: r.rows, costUsd: r.costUsd, complete: false });
+        }
         n++;
       }
     } catch (e) {
@@ -326,11 +399,12 @@ export function createAiScheduler({ vault, store, spend, competitorNames = () =>
       failed = String(e?.message || e);
       run.error = failed;
     }
+    if (!failed) store.completeMentionPull(project.id, pulledAt);
     // A request was sent: remember how it went. A pull that failed is not re-sent on the next tick: the automatic pass waits a day, and stops
     // after two in a row (until a pull works; "run now" is the person's call and always goes ahead).
     store.addAttempt({ client: project.id, kind: "mentions", at, ok: !failed, error: failed });
-    run.costUsd = +(run.costUsd + (usd || plan.maxUsd)).toFixed(6);
-    return { pulled: n, costUsd: +usd.toFixed(4), ...(failed ? { failed } : {}) };
+    run.costUsd = +(run.costUsd + (usd || maxUsd)).toFixed(6);
+    return { pulled: n, costUsd: +usd.toFixed(4), ...(failed ? { failed, partial: n > 0 || !!resume } : {}) };
   }
 
   /** The monthly discovery for every client whose switch is on and whose last pull is over 30 days old (or never). */
@@ -357,7 +431,7 @@ export function createAiScheduler({ vault, store, spend, competitorNames = () =>
     const on = new Map((snap.tables.project || []).filter((x) => x && !x.trashedAt && !x.deletedAt && x.aiTracking?.on && x.aiTracking?.sentiment).map((p) => [p.id, p]));
     if (!on.size) return;
     if (sentimentPausedUntil > now()) return; // a reading just failed: leave the classifier alone for an hour
-    const todo = store.needSentiment(120, now() - 45 * DAY, now() - DAY).filter((r) => on.has(r.client)).slice(0, 40);
+    const todo = store.needSentiment(40, now() - 45 * DAY, now() - DAY, [...on.keys()]);
     if (!todo.length) return;
     const verdict = await spend.reserve({ dataforseoUsd: +(todo.length * SENTIMENT_USD * 2).toFixed(6), aiUsd: +(todo.length * SENTIMENT_USD * 2).toFixed(6) });
     if (!verdict.ok) {
@@ -385,6 +459,23 @@ export function createAiScheduler({ vault, store, spend, competitorNames = () =>
       }
     };
     await Promise.all([worker(), worker(), worker()]);
+  }
+
+  /**
+   * What is stuck because posting failed as a whole, like the rank schedule's `failing` list: per platform, how many runs are waiting
+   * (`clients`: how many of them are each client's), the error, how often it was tried, and when it is tried again. For one client, only what
+   * that client has waiting.
+   */
+  function failing(clientId = null) {
+    const by = store.queuedCounts();
+    const out = [];
+    for (const f of store.postFailures()) {
+      const mine = by.filter((x) => x.platform === f.platform && (!clientId || x.client === clientId));
+      const runs = mine.reduce((n, x) => n + x.n, 0);
+      if (!runs) continue;
+      out.push({ platform: f.platform, label: platformOf(f.platform)?.label ?? f.platform, runs, ...(clientId ? {} : { clients: mine.length }), error: f.error ?? null, tries: f.tries ?? 1, since: f.since ?? null, at: f.at ?? null, retryAt: f.retryAt ?? null });
+    }
+    return out;
   }
 
   // "Run now" requests that are waiting for (or running behind) the tick in progress, by what they ask for. A second identical click joins the
@@ -419,7 +510,7 @@ export function createAiScheduler({ vault, store, spend, competitorNames = () =>
           rereadStored(contexts, run);
           await readPosted(contexts, run);
           if (!opts.noPlan) await plan(snap, run, opts);
-          await post(run, snap);
+          await post(run, snap, { ignoreBackoff: !!opts.clientId });
           await sentimentPass(snap, run);
           if (!opts.noPlan) await discover(snap, run, opts);
           store.trimMarkdown(); // 13 months; a client's first round for good
@@ -442,14 +533,29 @@ export function createAiScheduler({ vault, store, spend, competitorNames = () =>
     tick,
     /** What a client's tracking costs as set, per cycle and a month, and what the next tick would queue (spends nothing). */
     async preview(clientId) {
-      const snap = await vault.read(["project"]);
+      const snap = await vault.read(["project", "trackedKeyword"]);
       const p = snap?.tables.project?.find((x) => x?.id === clientId);
       if (!p) return null;
       const t = { ...DEFAULT_TRACKING, ...(p.aiTracking ?? {}) };
       const prompts = p.aiPrompts ?? [];
       const cost = aiCost(usable(t), prompts, measuredUsd());
-      const due = planRuns({ tracking: usable({ ...t, on: true }), prompts, existing: store.existing(p.id, now() - 45 * DAY), now: now() });
-      return { cost, due: due.specs.length, newCycle: due.newCycle, spentThisMonth: store.spent(p.id, now() - 30 * DAY) };
+      const due = planRuns({ tracking: usable({ ...t, on: true }), prompts, existing: store.existing(p.id, now() - 45 * DAY).filter((e) => !isKeywordId(e.promptId)), now: now() });
+      // What a pass would ALSO buy beyond the prompts' cycle, for the quote an MCP caller confirms: the keyword runs due, and the runs already
+      // queued (the pass posts every client's queue, not only this client's).
+      const priceOf = (platform) => measuredUsd()[platform] ?? platformOf(platform)?.usd ?? 0;
+      const kws = keywordsOf(snap.tables, p.id);
+      const kdue = keywordsOn(p.aiTracking) ? keywordPlan({ tracking: usableKeywords(t), keywords: kws, existing: store.existing(p.id, now() - 45 * DAY), now: now() }) : { specs: [] };
+      const queuedRuns = store.queued(1000);
+      return {
+        cost,
+        due: due.specs.length,
+        newCycle: due.newCycle,
+        spentThisMonth: store.spent(p.id, now() - 30 * DAY),
+        keywordDue: kdue.specs.length,
+        keywordDueUsd: +kdue.specs.reduce((n, sp) => n + priceOf(sp.platform), 0).toFixed(4),
+        queuedRuns: queuedRuns.length,
+        queuedUsd: +queuedRuns.reduce((n, r) => n + priceOf(r.platform), 0).toFixed(4),
+      };
     },
     /**
      * What a client's KEYWORD runs cost as set (per cycle and a month, by platform) and what the next tick would queue. `kwOn` says the
@@ -529,8 +635,10 @@ export function createAiScheduler({ vault, store, spend, competitorNames = () =>
       return { ...r, ...(run.error ? { error: run.error } : {}) };
     },
     status() {
-      return { on: !!timer, ...state };
+      return { on: !!timer, ...state, failing: failing() };
     },
+    /** What is stuck because posting failed as a whole (see `failing`), for one client or all of them. */
+    failing,
     start({ firstAfterMs = 2 * MINUTE, everyMs = 5 * MINUTE } = {}) {
       const go = () => void tick().catch((e) => log.warn?.(`[ai] ${e?.message || e}`));
       setTimeout(go, firstAfterMs).unref?.();

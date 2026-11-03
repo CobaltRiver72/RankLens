@@ -402,6 +402,8 @@ export interface ClientAgg {
   over: number;
   /** charged on the features a client's plan covers */
   planned: number;
+  /** of `planned`, what the Keyword volumes feature charged (a read-once switch has no monthly line: see plannedAgainst) */
+  volumes?: number;
 }
 export type MonthAgg = Record<string, ClientAgg>;
 
@@ -417,8 +419,19 @@ export function aggregateRows(rows: readonly SpendRow[]): MonthAgg {
       a.over = round6(a.over + (r.charged - (r.expected ?? 0)));
     }
     if (PLAN_FEATURES.includes(r.feature)) a.planned = round6(a.planned + r.charged);
+    if (r.feature === "volumes") a.volumes = round6((a.volumes ?? 0) + r.charged);
   }
   return out;
+}
+
+/**
+ * What a client was charged on the lines its plan covers, to set against the plan. A Keyword volumes switch that reads ONCE has no monthly
+ * line (plan 0: its one-time cost is volumesOneTimeCost), so its reads are not counted against the plan: they read as "over plan" otherwise
+ * (2026-11: 20 clients, Eco Wash Hawaii $1.03 against $0.50 of which $0.60 was the one-time volume read).
+ */
+export function plannedAgainst(a: ClientAgg, p: { usd: number; lines: Record<string, number> } | null | undefined): number {
+  if (p && !(p.lines?.volumes > 0)) return round6(Math.max(0, a.planned - (a.volumes ?? 0)));
+  return a.planned;
 }
 
 /** What a client's month looks like against its plan: only the lines the plan covers are compared. */
@@ -463,9 +476,10 @@ export function monthSummary(
   for (const d of unexplainedDays(iv)) flags.push({ kind: "unexplained", amount: d.unexplained, text: `${usdText(d.unexplained)} unexplained on ${d.key}` });
   for (const [client, a] of Object.entries(agg)) {
     const p = plan[client];
-    if (!p || !a.planned) continue;
-    const c = planCheck(a.planned, p.usd);
-    if (c.over) flags.push({ kind: "over-plan", client, amount: round6(c.extra), text: `${clientName(client)}: ${usdText(a.planned)} charged on tracking against ${usdText(p.usd)} a month from its switches` });
+    const planned = plannedAgainst(a, p);
+    if (!p || !planned) continue;
+    const c = planCheck(planned, p.usd);
+    if (c.over) flags.push({ kind: "over-plan", client, amount: round6(c.extra), text: `${clientName(client)}: ${usdText(planned)} charged on tracking against ${usdText(p.usd)} a month from its switches` });
   }
   return {
     month,

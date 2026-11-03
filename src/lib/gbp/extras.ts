@@ -197,9 +197,19 @@ export function planOtherSites(states: readonly ReadState[]): ReadPlan {
 export const usdWords = (n: number): string => `$${n < 0.01 ? n.toFixed(4) : n < 0.1 ? n.toFixed(3) : n.toFixed(2)}`;
 export const monthlyWords = (p: Pick<ReadPlan, "monthlyUsd">): string => `about ${usdWords(p.monthlyUsd)} a month`;
 
-/** A monthly switch is due when it is on and its last successful read is a month old (or none was made). A failed read waits a day. */
-export function monthlyDue(o: { on: boolean; lastOkAt: number | null; lastFailAt?: number | null }, now: number): boolean {
+/** A failed pass is tried again a day later, at most this many times in a row (a business that never answers is not bought every day for ever). */
+export const MAX_FAILED_PASSES = 3;
+
+/**
+ * A monthly switch is due when it is on and its last whole pass is a month old (or none was made). A pass that FAILED (a batch failed or stopped at the
+ * ceiling, or only some businesses answered: server/gbpExtras.mjs writes it as one pass row) waits a day and is then tried again, whatever the age of
+ * the last good pass: it left businesses unread, and only those are bought. After MAX_FAILED_PASSES failed passes in a row it waits for the month.
+ */
+export function monthlyDue(o: { on: boolean; lastOkAt: number | null; lastFailAt?: number | null; failedInARow?: number }, now: number): boolean {
   if (!o.on) return false;
-  if (o.lastFailAt != null && now - o.lastFailAt < DAY_MS && (o.lastOkAt == null || o.lastFailAt > o.lastOkAt)) return false;
+  if (o.lastFailAt != null && (o.lastOkAt == null || o.lastFailAt > o.lastOkAt)) {
+    if (now - o.lastFailAt < DAY_MS) return false;
+    if ((o.failedInARow ?? 1) < MAX_FAILED_PASSES) return true;
+  }
   return o.lastOkAt == null || now - o.lastOkAt >= (MONTH_EVERY_DAYS - 1) * DAY_MS;
 }

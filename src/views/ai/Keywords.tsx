@@ -9,7 +9,7 @@ import * as React from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { KeyRound, Link2 } from "lucide-react";
 import type { Project } from "@/lib/db";
-import { aiKeywords, aiKeywordsRunNow, aiKeywordsRunPreview, type AiKeywords } from "@/lib/ai/client";
+import { aiKeywords, aiKeywordsRunNow, aiKeywordsRunPreview, runTrouble, type AiKeywords } from "@/lib/ai/client";
 import { keywordLine, KEYWORD_COLUMNS, type KeywordBoardRow, type KeywordRead } from "@/lib/ai/keywords";
 import { share } from "@/lib/ai/metrics";
 import { platformOf, type PlatformId } from "@/lib/ai/platforms";
@@ -194,7 +194,8 @@ export function Keywords({ project, goSettings }: { project: Project; goSettings
     setNote(null);
     try {
       const r = await aiKeywordsRunNow(project.id);
-      setNote(r.run.stopped ? { tone: "warning", text: `Asked: ${r.run.posted} sent, stopped: ${r.run.stopped}.` } : { tone: "good", text: `Asked: ${r.run.posted} sent. Answers arrive within the hour.` });
+      const trouble = runTrouble(r.run);
+      setNote(trouble ? { tone: trouble.tone, text: `Asked: ${trouble.text}` } : { tone: "good", text: `Asked: ${r.run.posted} sent. Answers arrive within the hour.` });
       load();
       setPriceTick((n) => n + 1);
     } catch {

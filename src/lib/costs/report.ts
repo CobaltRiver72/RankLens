@@ -163,6 +163,7 @@ export function buildCostReport(input: CostReportInput): CostReport {
   const dayRows = input.daily.filter((d) => monthOfDay(d.day) === month);
   const logged = round4(dayRows.reduce((n, d) => n + d.dataforseoUsd, 0));
   const itemised = round4(items.filter((i) => i.vendor === "DataForSEO" && i.source === "measured" && i.feature !== "other-dataforseo" && i.currency === "USD").reduce((n, i) => n + i.amount, 0));
+  const ledgered = input.measured.some((m) => m.month === month && m.charged);
   const rest = round4(items.filter((i) => i.feature === "other-dataforseo").reduce((n, i) => n + i.amount, 0));
   const firstDay = input.daily.length ? input.daily.reduce((a, d) => (d.day < a ? d.day : a), input.daily[0].day) : null;
 
@@ -215,7 +216,9 @@ export function buildCostReport(input: CostReportInput): CostReport {
     byCategory,
     byVendor,
     byFeature,
-    dataforseo: { total: dayRows.length ? Math.max(logged, itemised) : itemised, itemised, notItemised: rest, logDays: dayRows.length },
+    // In a month the spend ledger covers, the total is what DataForSEO charged call by call: the daily log (what was RESERVED, never given back when a
+    // call failed) would make the headline exceed the sum of the lines under it.
+    dataforseo: { total: dayRows.length && !ledgered ? Math.max(logged, itemised) : itemised, itemised, notItemised: rest, logDays: dayRows.length },
     daily: {
       days: dayRows.length,
       firstDay,

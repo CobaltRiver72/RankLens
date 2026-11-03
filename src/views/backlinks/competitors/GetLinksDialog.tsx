@@ -7,7 +7,7 @@
 
 import * as React from "react";
 import { Loader2 } from "lucide-react";
-import { pullEstimate, pullNow, pullSources, type PullEstimate, type PullSource } from "@/lib/market/backlinks";
+import { pullEstimate, pullNow, pullRefusal, pullSources, type PullEstimate, type PullSource } from "@/lib/market/backlinks";
 import { Button } from "@/components/ui/button";
 import { ConfirmCost } from "@/components/ui/confirm-cost";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -86,6 +86,9 @@ export function GetLinksDialog({ open, onOpenChange, projectId, competitors, ini
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, key, unavailable, projectId]);
   const price = estimate?.key === key ? estimate.value : null;
+  // One paid pull per competitor and API a day: said before the button, which is then off (the server would answer 429).
+  const locked = price?.pulledToday ?? null;
+  const running = !!price?.pullRunning;
 
   async function pull() {
     setNote(null);
@@ -93,11 +96,16 @@ export function GetLinksDialog({ open, onOpenChange, projectId, competitors, ini
     try {
       const r = await pullNow(projectId, competitor, source, perDomain, limit, (pr) => alive.current && setProgress(`Getting links in the background: page ${fmtInt(Math.min(pr.pages + 1, pr.expectedPages))} of up to ${fmtInt(pr.expectedPages)}, ${fmtInt(pr.rows)} links so far. It can take a few minutes (Mangools allows one request every 11 seconds).`));
       if (!alive.current) return;
-      if (!r.ok) setNote({ ok: false, text: "Nothing was pulled. Check the API key in Imports, then try again.", detail: String(r.stopped ?? r.message ?? "refused") });
-      else {
+      const refused = pullRefusal(r);
+      if (refused) {
+        setNote({ ok: false, text: refused.text, detail: refused.detail });
+        // The lock the server just answered with: the button goes off without waiting for the next price lookup.
+        if (r.code === "pulled-today" && price) setEstimate({ key, value: { ...price, pulledToday: { lastPulledAt: "", rows: 0, nextPullAt: r.nextPullAt ?? "", message: refused.text } } });
+        if (r.code === "pull-running" && price) setEstimate({ key, value: { ...price, pullRunning: true } });
+      } else {
         const spent = r.spent?.dataforseoUsd != null ? fmtMoney(r.spent.dataforseoUsd) : r.spent?.ahrefsUnits != null ? `${r.spent.ahrefsUnits} Ahrefs units` : r.spent?.semrushUnits != null ? `${r.spent.semrushUnits} Semrush units` : r.spent?.mangoolsRows != null ? `${fmtInt(r.spent.mangoolsRows)} Mangools backlink rows` : "cost not reported";
         const of = r.total != null ? ` of ${fmtInt(r.total)} it knows about` : r.pageCap ? `, ${fmtInt(r.pageCap)} a request on this plan, fetched page by page` : "";
-        setNote({ ok: true, text: `${fmtInt(r.rows ?? 0)} ${r.report === "refdomains" ? "linking sites" : "links"} from ${SOURCE_LABEL[source]} for ${competitor} (${spent}${of}).${r.stopped ? ` Stopped early: ${r.stopped}.` : ""}` });
+        setNote({ ok: true, text: `${fmtInt(r.rows ?? 0)} ${r.report === "refdomains" ? "linking sites" : "links"} from ${SOURCE_LABEL[source]} for ${competitor} (${spent}${of}).${r.stopped ? ` Stopped early: ${r.stopped}.` : ""}${r.keptAsPartial && r.message ? ` Not made current: ${r.message}` : ""}` });
         onPulled();
       }
     } catch (e) {
@@ -160,7 +168,7 @@ export function GetLinksDialog({ open, onOpenChange, projectId, competitors, ini
               {unavailable ? <span className="text-muted-foreground">no key for {SOURCE_LABEL[source]} yet</span> : price ? <span className="font-medium">{price.label}</span> : <span className="text-muted-foreground">{pricing ? "working it out…" : "—"}</span>}
             </p>
             <div className="flex flex-wrap items-center gap-2">
-              <ConfirmCost label="Get links" cost={price ? shortCost(price) : undefined} busy={busy} disabled={!competitor || unavailable || !price || pricing} onConfirm={() => pull()} />
+              <ConfirmCost label="Get links" cost={price ? shortCost(price) : undefined} busy={busy} disabled={!competitor || unavailable || !price || pricing || !!locked || running} onConfirm={() => pull()} />
               {pricing && !unavailable && (
                 <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
                   <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> working out the price
@@ -170,6 +178,8 @@ export function GetLinksDialog({ open, onOpenChange, projectId, competitors, ini
                 Close
               </Button>
             </div>
+            {locked && !busy && <Note tone="info">{locked.message}</Note>}
+            {running && !locked && !busy && <Note tone="info">A pull of {competitor} from {SOURCE_LABEL[source]} is already running on the server. Its links appear in Compare when it finishes.</Note>}
             {busy && progress && <p className="text-xs text-muted-foreground">{progress}</p>}
             {note && (
               <Note tone={note.ok ? "good" : "bad"}>

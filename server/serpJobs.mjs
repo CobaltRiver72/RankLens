@@ -21,6 +21,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { compactSerpItems, serpCheckCost } from "../src/lib/serp/depth.ts";
 import { readSerp, mapPackWord } from "../src/lib/rank/serpRead.ts";
+import { rosterKey } from "../src/lib/rank/types.ts";
 import { runScope, withDfsContext } from "./dfsClient.mjs";
 import { canonical } from "./paidConfirm.mjs";
 
@@ -50,6 +51,14 @@ function proofRow(proof) {
 }
 
 const tooLate = (e) => /timed out/i.test(String(e ?? ""));
+/**
+ * "Task Not Found" that went on past the provider's grace window. DataForSEO answers that for a while after a post when its queue is busy
+ * (2026-11-02: 42 paid checks written off that way), and the answer is still there, free, for 30 days: so it is kept open like a late task,
+ * not finished, until LATE_FOR_MS.
+ */
+const notFoundYet = (e) => /not found/i.test(String(e ?? ""));
+/** One check as the jobs compare them: keyword (the roster's spelling), place and device. */
+const openKey = (keyword, location, device) => `${rosterKey(String(keyword ?? ""))}|${String(location ?? "").toLowerCase()}|${device}`;
 
 /**
  * @param {{
@@ -157,8 +166,8 @@ export function createSerpJobs({ vault, store, spend, serp, stateFile, now = Dat
   function take(job, entry, r) {
     if (entry.status === "answered" || entry.status === "reused") return;
     const taskId = r.taskId ?? entry.taskId;
-    if (r.error && tooLate(r.error)) {
-      // Posted (paid for) and still open at the deadline: kept as it is, read later by the sweep. Not a result, and not "not found".
+    if (r.error && (tooLate(r.error) || (notFoundYet(r.error) && taskId))) {
+      // Posted (paid for) and still open at the deadline (or "not found" for now): kept as it is, read later by the sweep. Not a result, and not "not found".
       entry.status = "posted";
       entry.late = true;
       return;
@@ -213,6 +222,9 @@ export function createSerpJobs({ vault, store, spend, serp, stateFile, now = Dat
     depth: entry.depth ?? undefined,
   });
 
+  /** What an entry asked, as the ledger keeps it. */
+  const askOf = (job, e) => ({ keyword: e.keyword, locationName: e.location, locationScope: e.scope, ...(e.locationCode != null ? { locationCode: e.locationCode } : {}), device: e.device, depth: job.depth, ...(e.from ? { from: e.from } : {}), item: requestOf(e) });
+
   async function runJob(job) {
     // Batches of up to BATCH keywords per device (each item carries its own place), all posted at once: Google's standard queue answers every
     // task in minutes, and a slow batch must not hold the next one back.
@@ -246,7 +258,8 @@ export function createSerpJobs({ vault, store, spend, serp, stateFile, now = Dat
               e.taskId = t.taskId;
               e.postedAt = postedAt;
               e.item = req.find((q) => q.id === String(t.id));
-              store.addListTask?.({ taskId: t.taskId, kind: "qualify", project: job.client, postedAt, request: { jobId: job.id, n: e.n } });
+              // `ask`: what was asked, so the answer can still be stored if the job itself has dropped out of the state file (it keeps 40 jobs).
+              store.addListTask?.({ taskId: t.taskId, kind: "qualify", project: job.client, postedAt, request: { jobId: job.id, n: e.n, ask: askOf(job, e) } });
             }
             save(); // every task id on disk at once
           },
@@ -307,6 +320,13 @@ export function createSerpJobs({ vault, store, spend, serp, stateFile, now = Dat
     const kind = spec.kind === "qualify" ? "qualify" : "check";
     const live = state.jobs.find((j) => j.client === client && j.status === "running" && j.kind === kind);
     if (live) return { job: live, already: true };
+    // A job with late answers is "waiting", not "running": a second call for the same checks used to buy every one of them again while the
+    // first job's answers were still on their way (free to read). A waiting job counts as live when the new list asks for one of the checks it
+    // still has open; a different list is not held up behind it.
+    const openKeys = (j) => new Set(j.entries.filter((x) => x.status === "posted").map((x) => openKey(x.keyword, x.location, x.device)));
+    const wanted = (Array.isArray(spec.entries) ? spec.entries : []).filter((e) => !e.reuse).map((e) => openKey(e.keyword, e.location, e.device === "mobile" ? "mobile" : "desktop"));
+    const waiting = state.jobs.find((j) => j.client === client && j.status === "waiting" && j.kind === kind && wanted.some((w) => openKeys(j).has(w)));
+    if (waiting) return { job: waiting, already: true };
     const depth = Math.max(10, Math.min(100, Math.round(Number(spec.depth) / 10) * 10 || 20));
     const entries = (Array.isArray(spec.entries) ? spec.entries : []).slice(0, 2000).map((e, n) => {
       const base = { n, keyword: String(e.keyword), location: String(e.location ?? ""), scope: e.scope === "state" ? "state" : "local", ...(e.locationCode != null ? { locationCode: e.locationCode } : {}), device: e.device === "mobile" ? "mobile" : "desktop", ...(e.coordinate ? { coordinate: String(e.coordinate) } : {}), ...(e.from ? { from: e.from } : {}) };
@@ -361,6 +381,50 @@ export function createSerpJobs({ vault, store, spend, serp, stateFile, now = Dat
     return p;
   }
 
+  /**
+   * Answers that are in the market store but never reached the vault (the vault was down, four saves in a row were refused, or the server stopped
+   * before the queue was written): the entry says `vaultPending` in the state file, but the queue itself lives in memory and is gone after a restart,
+   * so SERP Explorer never showed a check that was paid for. The row is made again from the stored check and queued.
+   */
+  function requeueVaultRows() {
+    const queued = new Set(vaultQueue.map((b) => b.entry));
+    let n = 0;
+    for (const job of state.jobs) {
+      for (const e of job.entries) {
+        if (!e.vaultPending || e.inVault || !e.checkId || queued.has(e)) continue;
+        const c = store.checkRow?.(e.checkId, 100);
+        if (!c) continue;
+        const items = c.items ?? [];
+        const { from, ...asked } = c.askedLocation ?? {};
+        const row = {
+          id: e.checkId,
+          projectId: job.client,
+          keyword: e.keyword,
+          locationScope: e.scope,
+          ...(e.locationCode != null ? { locationCode: e.locationCode } : {}),
+          locationName: e.location,
+          device: e.device,
+          checkedAt: c.checkedAt,
+          items: compactSerpItems(items, job.who?.domain || undefined),
+          itemTypes: [...new Set(items.map((i) => i.type))],
+          depth: job.depth,
+          ...(c.checkUrl ? { checkUrl: c.checkUrl } : {}),
+          ...(Object.keys(asked).length ? { askedLocation: asked } : {}),
+          ...(c.usedLocation ? { usedLocation: c.usedLocation } : {}),
+          ...(c.seDomain ? { seDomain: c.seDomain } : {}),
+          ...(c.resultsCount != null ? { resultsCount: c.resultsCount } : {}),
+          ...(e.from ? { checkedFrom: e.from } : {}),
+          ...(c.taskId ? { taskId: c.taskId } : {}),
+          ...(c.error ? { error: c.error } : {}),
+          createdBy: actor,
+        };
+        vaultQueue.push({ row, entry: e });
+        n++;
+      }
+    }
+    return n;
+  }
+
   // ---- after a restart, and the late sweep ----------------------------------------------------------------------
   /**
    * Called when the server starts. A job that was running is picked up where it stopped: tasks already posted are read again by id (free;
@@ -370,6 +434,7 @@ export function createSerpJobs({ vault, store, spend, serp, stateFile, now = Dat
   async function resume() {
     load();
     let picked = 0;
+    const requeued = requeueVaultRows();
     for (const job of state.jobs) {
       if (job.status !== "running" && job.status !== "waiting") continue;
       if (running.has(job.id)) continue;
@@ -396,7 +461,9 @@ export function createSerpJobs({ vault, store, spend, serp, stateFile, now = Dat
       running.set(job.id, tracked);
     }
     save();
-    return { resumed: picked };
+    // Not awaited: a vault that is down must not hold the server's start. flush() keeps what it cannot write queued for the next one.
+    if (requeued) void flush();
+    return { resumed: picked, ...(requeued ? { vaultRequeued: requeued } : {}) };
   }
 
   /** Answers that were late (a task open at the deadline): asked for once, free; whatever is ready is stored. */
@@ -407,16 +474,23 @@ export function createSerpJobs({ vault, store, spend, serp, stateFile, now = Dat
     if (!tasks.length) return 0;
     const at = now();
     const wanted = [];
+    const orphans = [];
     for (const t of tasks) {
       const job = jobOf(t.request?.jobId);
       const entry = job?.entries.find((e) => e.n === t.request?.n);
-      if (!entry || entry.status === "answered") {
+      if (entry?.status === "answered") {
         store.finishListTask(t.taskId);
         continue;
       }
+      // The job has dropped out of the state file (it keeps the last 40): the task is NOT finished, its answer is still there, free, for 30
+      // days. It stays pending until the same limit as any late task, and is read from what the ledger kept of the ask.
       if (at - t.postedAt > LATE_FOR_MS) {
         store.finishListTask(t.taskId);
-        Object.assign(entry, { status: "failed", error: "no answer within 3 days" });
+        if (entry) Object.assign(entry, { status: "failed", error: "no answer within 3 days" });
+        continue;
+      }
+      if (!entry) {
+        if (t.request?.ask?.item) orphans.push(t);
         continue;
       }
       wanted.push({ t, job, entry });
@@ -434,6 +508,29 @@ export function createSerpJobs({ vault, store, spend, serp, stateFile, now = Dat
         });
       } catch (e) {
         log.warn?.(`[serp-jobs] late sweep: ${e?.message || e}`);
+      }
+    }
+    if (orphans.length) {
+      const by = new Map(orphans.map((t) => [t.taskId, t]));
+      try {
+        await serp.poll(orphans.map((t) => ({ id: String(t.request.n), taskId: t.taskId, item: t.request.ask.item })), { deadline: 0, initialDelayMs: 0 }, (r) => {
+          const t = by.get(r.taskId);
+          if (!t) return;
+          if (r.error && (tooLate(r.error) || notFoundYet(r.error))) return; // not ready yet: asked again next time
+          const a = t.request.ask;
+          // Stored in the market store under the id the job would have used (once: the same answer twice is a no-op). No vault row: the job's own
+          // state, which says which client's SERP Explorer row it was, is gone.
+          try {
+            store.addCheck({ id: `${t.request.jobId}|${t.request.n}`, projectId: t.project, keyword: a.keyword, locationScope: a.locationScope, ...(a.locationCode != null ? { locationCode: a.locationCode } : {}), locationName: a.locationName, device: a.device, checkedAt: r.checkedAt || t.postedAt, items: r.items ?? [], itemTypes: r.itemTypes ?? [], depth: a.depth, ...(r.proof ? { proof: r.proof } : {}), ...(a.from ? { checkedFrom: a.from } : {}), taskId: t.taskId, ...(r.error ? { error: String(r.error) } : {}) }, "claude");
+          } catch (e) {
+            log.warn?.(`[serp-jobs] an answer for a job no longer kept could not be stored: ${e?.message || e}`);
+            return;
+          }
+          store.finishListTask(t.taskId);
+          read++;
+        });
+      } catch (e) {
+        log.warn?.(`[serp-jobs] late sweep (jobs no longer kept): ${e?.message || e}`);
       }
     }
     for (const j of state.jobs) if (j.status === "waiting") finish(j);

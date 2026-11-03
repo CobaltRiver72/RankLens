@@ -28,6 +28,12 @@ const USE_FEATURE = { gap: "keyword-gap", pages: "top-pages", authority: "author
 
 export const sourcesOf = (env = process.env) => ({ dataforseo: !!(env.DATAFORSEO_LOGIN && env.DATAFORSEO_PASSWORD), ahrefs: !!env.AHREFS_API_KEY });
 
+/**
+ * A failure that will repeat for every competitor (a refused login or key, no funds, a spent limit): the rest of the run stops. Any other failure
+ * (a network error, a bad answer for one site) is that competitor's alone: the others are still read.
+ */
+const ACCOUNT_LEVEL = /invalid token|unauthori[sz]ed|authenticat|forbidden|api key|invalid (login|credentials)|payment|insufficient|funds|balance|credit|limit reached|\(40[0-3]\d\d\)|HTTP 40[123]\b/i;
+
 const noKey = (source) => `No ${source === "ahrefs" ? "Ahrefs API key" : "DataForSEO login"} is saved on the server (Imports → API connections), so it can't read from ${source === "ahrefs" ? "Ahrefs" : "DataForSEO"}.`;
 
 /**
@@ -126,6 +132,8 @@ export function createResearch(deps) {
     const env = envOf();
     const trigger = o.trigger === "schedule" ? "schedule" : "person";
     const reads = [];
+    /** Failures that did not stop the run: a competitor whose read failed while the others were still read. */
+    const errors = [];
     let stopped = null;
     let spentUsd = 0;
     let spentUnits = 0;
@@ -163,8 +171,13 @@ export function createResearch(deps) {
             const why = String(e?.message || e);
             store.addRead({ feature: o.feature, client: project.id, domain: t.domain, source: o.source, status: "failed", note: why.slice(0, 300), trigger, period: o.feature === "authority" ? thisMonth() : null, at: now() });
             reads.push({ domain: t.domain, ok: false, error: why });
-            stopped = why;
-            break;
+            errors.push({ domain: t.domain, error: why });
+            // A refused login or key would fail every competitor the same way: stop. A network error or a bad answer for one site is that site's alone.
+            if (ACCOUNT_LEVEL.test(why)) {
+              stopped = why;
+              break;
+            }
+            continue;
           }
           let units = null;
           if (o.source === "ahrefs") {
@@ -186,6 +199,8 @@ export function createResearch(deps) {
           const usd = o.source === "dataforseo" ? got.spent?.dataforseoUsd ?? 0 : null;
           if (usd) spentUsd += usd;
           const stoppedHere = got.stopped ?? null;
+          // `error`: the read failed part way (a later request failed after earlier ones were paid for); `stopped` alone is the spend ceiling.
+          const failedHere = got.error ?? null;
           const empty = got.requests === 0;
           if (!empty) {
             const read = store.addRead({ feature: o.feature, client: project.id, domain: t.domain, source: o.source, usd, units, request: { method: p.method, rows: rows ?? null, from: t.from ?? null }, status: "ok", note: stoppedHere, trigger, period: o.feature === "authority" ? thisMonth() : null, at: now() });
@@ -193,7 +208,14 @@ export function createResearch(deps) {
             const stored = storeRows(o.feature, full, got);
             reads.push({ domain: t.domain, ok: true, rows: stored, readId: read.id, costUsd: usd, units, ...(stoppedHere ? { stopped: stoppedHere } : {}) });
           } else reads.push({ domain: t.domain, ok: false, rows: 0, stopped: stoppedHere });
-          if (stoppedHere) {
+          if (failedHere) {
+            // What was fetched is kept and says so; the other competitors are still read (unless the failure is the account's).
+            errors.push({ domain: t.domain, error: failedHere });
+            if (ACCOUNT_LEVEL.test(failedHere)) {
+              stopped = failedHere;
+              break;
+            }
+          } else if (stoppedHere) {
             stopped = stoppedHere;
             break;
           }
@@ -202,7 +224,7 @@ export function createResearch(deps) {
         }
       }
     });
-    return { ok: reads.some((r) => r.ok) || !stopped, dryRun: false, wrote: reads.some((r) => r.ok), ...p, reads, spent: { ...(o.source === "dataforseo" ? { dataforseoUsd: +spentUsd.toFixed(4) } : {}), ...(o.source === "ahrefs" ? { ahrefsUnits: anyUnits ? spentUnits : null } : {}) }, ...(stopped ? { stopped } : {}) };
+    return { ok: reads.some((r) => r.ok) || (!stopped && !errors.length), dryRun: false, wrote: reads.some((r) => r.ok), ...p, reads, ...(errors.length ? { errors } : {}), spent: { ...(o.source === "dataforseo" ? { dataforseoUsd: +spentUsd.toFixed(4) } : {}), ...(o.source === "ahrefs" ? { ahrefsUnits: anyUnits ? spentUnits : null } : {}) }, ...(stopped ? { stopped } : {}) };
   }
 
   async function readOne(ctx, o, t, p) {

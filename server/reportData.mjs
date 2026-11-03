@@ -6,6 +6,7 @@ import { projectDomain } from "../src/lib/projectDomain.ts";
 import { buildRankings, googlePosition, mapPosition } from "../src/lib/report/rankings.ts";
 import { safeLine } from "../src/lib/report/evidence.ts";
 import { startedDay } from "../src/lib/report/startDate.ts";
+import { clientCid } from "../src/lib/client/listingId.ts";
 
 const DAY = 86_400_000;
 const MARKET_KINDS = new Set(["page-type-change", "feature-appear", "feature-gone"]);
@@ -17,6 +18,26 @@ function chosenDays(sel) {
   add(sel?.compare);
   for (const c of Object.values(sel?.items ?? {})) add(c);
   return out;
+}
+
+/**
+ * Who the client is in a stored map result: its website, its own listing id and its name. The listing id is the pin's, else the saved listing
+ * link's (clientCid): with it, another branch on the same website is never "you" (Eclipse: Sturgis and Elkhart were reported at the better of the
+ * two). Without one, every listing found on the client's website or by its name stands in, as before.
+ */
+export function clientIdentity(store, project) {
+  const domain = projectDomain(project) ?? null;
+  const cid = clientCid(project);
+  let cids = [];
+  if (cid) cids = [cid];
+  else {
+    try {
+      cids = store.mapsListings(project.id, { domains: domain ? [domain] : [], names: [project.name], limit: 5 }).map((l) => l.cid).filter(Boolean);
+    } catch {
+      /* no map data */
+    }
+  }
+  return { domain, cids, cid, names: [project.name] };
 }
 
 /** `selection` is the rankings section's choices (src/lib/report/selection.ts), or null. */
@@ -40,14 +61,8 @@ export function reportData(store, project, month, selection = null) {
   };
   const organic = merge(read("organic"), readStart("organic"));
   const maps = merge(read("maps"), readStart("maps"));
-  const domain = projectDomain(project) ?? null;
-  let cids = [];
-  try {
-    cids = store.mapsListings(project.id, { domains: domain ? [domain] : [], names: [project.name], limit: 5 }).map((l) => l.cid).filter(Boolean);
-  } catch {
-    /* no map data */
-  }
-  const rankings = buildRankings(organic, maps, { domain, cids, names: [project.name] }, month, { startedOn, selection });
+  const id = clientIdentity(store, project);
+  const rankings = buildRankings(organic, maps, id, month, { startedOn, selection });
   // Notable changes in Google's results for this client's keywords, in words a client reads (RankLens's own wording of what changed; guarded).
   const market = store
     .events(project.id, { from: start, to: end, limit: 500 })
@@ -67,14 +82,8 @@ export function reportOptions(store, project, month, { perKeyword = 90, days = 4
   const end = Date.UTC(y, m, 1) - 1 + 40 * DAY;
   const from = end - days * DAY;
   const read = (kind) => store.checksBetween(project.id, { from, to: end, kind, items: 100, limit: 20000 });
-  const domain = projectDomain(project) ?? null;
-  let cids = [];
-  try {
-    cids = store.mapsListings(project.id, { domains: domain ? [domain] : [], names: [project.name], limit: 5 }).map((l) => l.cid).filter(Boolean);
-  } catch {
-    /* no map data */
-  }
-  const id = { domain, cids, names: [project.name] };
+  const id = clientIdentity(store, project);
+  const domain = id.domain;
   const byKey = new Map();
   const put = (c, field, val) => {
     const key = `${String(c.keyword).trim().toLowerCase().replace(/\s+/g, " ")}|${String(c.location ?? "").toLowerCase()}`;

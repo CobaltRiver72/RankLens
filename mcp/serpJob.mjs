@@ -23,14 +23,17 @@ export const whoOf = (p) => ({ domain: projectDomain(p) ?? null, phone: p.busine
  * The checks a list of keywords needs, from the stored ones. `wanted`: [{ keyword, location?, devices }]. `roster` is the rows used for a
  * keyword's own place and point (a filed keyword has both). A fresh stored check (12 hours, same place and device, at least this deep) is
  * not bought again: it is skipped, or with `reuseFresh` it becomes an entry that carries that check's result.
+ * `open`: [{ keyword, location, device }] checks already bought whose answer has not been read yet (a job's late tasks, free to read later): they are
+ * skipped, never bought a second time.
  */
-export function planChecks({ p, tables, roster, wanted, override, depth, recheck, reuseFresh = false }) {
+export function planChecks({ p, tables, roster, wanted, override, depth, recheck, reuseFresh = false, open = [] }) {
   const who = whoOf(p);
   const since = Date.now() - SERP_FRESH_MS;
   const pointFor = (kw) => (override ? null : resolveCheckPoint(p, roster.find((k) => rosterKey(k.query) === rosterKey(kw))));
   const entries = [];
   const skipped = [];
   const groups = new Map();
+  const openKeys = new Set(open.map((o) => `${rosterKey(o.keyword)}|${String(o.location ?? "").toLowerCase()}|${o.device}`));
   for (const w of wanted) {
     const loc = override ?? toSerpLocation(w.location);
     if (!loc) {
@@ -38,6 +41,11 @@ export function planChecks({ p, tables, roster, wanted, override, depth, recheck
       continue;
     }
     for (const device of w.devices) {
+      // Bought already and still on its way (a job that has late answers): asking again would pay for the same check twice, even with `recheck`.
+      if (openKeys.has(`${rosterKey(w.keyword)}|${loc.locationName.toLowerCase()}|${device}`)) {
+        skipped.push({ keyword: w.keyword, device, reason: `already bought: its answer is still on its way (an earlier job has it open); it is read free when it arrives` });
+        continue;
+      }
       const fresh = recheck
         ? null
         : (tables.serpCheck || [])
@@ -91,6 +99,16 @@ export async function quoteSerpJob(spec) {
 }
 export async function readSerpJob(id) {
   return (await call("GET", `/api/market/serp-jobs?job=${encodeURIComponent(id)}`)).job;
+}
+/** The checks a client's waiting jobs have bought and not had answered yet, for planChecks (`open`). Never throws: no list is no skip. */
+export async function openChecksOf(client) {
+  try {
+    return (await listSerpJobs(client))
+      .filter((j) => j.status === "waiting" || j.status === "running")
+      .flatMap((j) => (j.entries ?? []).filter((e) => e.status === "posted").map((e) => ({ keyword: e.keyword, location: e.location, device: e.device })));
+  } catch {
+    return [];
+  }
 }
 export async function listSerpJobs(client) {
   return (await call("GET", `/api/market/serp-jobs?client=${encodeURIComponent(client)}`)).jobs;

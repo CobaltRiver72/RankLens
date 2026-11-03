@@ -21,12 +21,12 @@ import crypto from "node:crypto";
 import { GRID_DEPTH, gridPoints, normalizeGrid, pointCoordinate, savedGrid, scanCost } from "../src/lib/grid/geometry.ts";
 import { gridScanCost } from "../src/lib/dataforseo/prices.ts";
 import { mapsCoordinate } from "../src/lib/serp/point.ts";
-import { THIN_ANSWER_MIN, allMetrics, businessesAt, clientMetrics, deltaOf, stillThinReason, thinReason, widenZooms } from "../src/lib/grid/metrics.ts";
+import { FUTILE_ROUND_MIN_POINTS, THIN_ANSWER_MIN, allMetrics, businessesAt, clientMetrics, deltaOf, stillThinReason, thinReason, widenZooms } from "../src/lib/grid/metrics.ts";
 import { isOwnListing } from "../src/lib/gbp/compare.ts";
 import { confirmedHome } from "../src/lib/serp/point.ts";
 import { projectDomain } from "../src/lib/projectDomain.ts";
 import { rosterKey } from "../src/lib/rank/types.ts";
-import { GRID_CADENCE_DAYS, gridScanDue, gridSchedule, keywordGridOf } from "../src/lib/grid/schedule.ts";
+import { GRID_CADENCE_DAYS, gridCadenceOf, gridScanDue, gridSchedule, keywordGridOf } from "../src/lib/grid/schedule.ts";
 import { runScope } from "./dfsClient.mjs";
 import { clientCid } from "../src/lib/client/listingId.ts";
 
@@ -47,6 +47,19 @@ const POLL_RETRY_MS = 15_000;
  * a row (it would be buying the same broken scan again).
  */
 export const weeklyDue = (scans, now) => gridScanDue(scans, now, 7);
+
+/**
+ * A scheduled keyword whose scans gave up for good: two failed scans in a row and the schedule stops buying them (gridScanDue). It used to
+ * say so only in the scheduler run's log, so two clients' keywords sat there with nothing on screen. { at, error } of the last failed scan,
+ * or null when the keyword is not on a schedule or has not given up. A scan by hand that works clears it (gridScanDue finds a good scan).
+ */
+export function gaveUpOf(store, client, project, keyword, nowMs = Date.now()) {
+  if (!gridCadenceOf(project?.mapGrid, keyword)) return null;
+  const scans = store.recentScans(client, keyword);
+  if (!gridScanDue(scans, nowMs).stopped) return null;
+  const last = scans.find((s) => s.status === "failed");
+  return { at: last?.startedAt ?? null, error: (last && store.scanById(client, last.id)?.error) || null };
+}
 const letters = (s) => String(s ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
 
 /** The key a business is known by in a scan: its Google cid, else its place id, else its name. */
@@ -171,6 +184,7 @@ export function createGridScanner({ store, spend, maps, now = Date.now, log = co
    * Thin points (Google listed fewer than 5 businesses: the zoom is too close for the area) are asked again a step wider, at most twice
    * and never wider than zoom 10, each round reserved through the spend guard first. The first answer with enough businesses replaces
    * the thin one, marked with the zoom it used; a point still thin at the widest keeps its first answer, left out ("few businesses here").
+   * A round that fills none of 5 or more points ends the widening there (the next round would buy the same nothing).
    * A failure here never fails the scan: the thin points just stay as they were.
    */
   async function widenThin(ctx, cfg, keyword, device) {
@@ -219,8 +233,15 @@ export function createGridScanner({ store, spend, maps, now = Date.now, log = co
         if (read && !read.point.suspect) store.addGridPoints(scan.id, [{ ...read.point, widenedZoom: zoom }], [...read.businesses.values()]);
         else still.push(p);
       }
+      const roundSize = left.length;
       note({ filled: w.filled + left.length - still.length, still: still.length });
       left = still;
+      // A round that filled none of 5 or more points means Google lists the same few businesses there at any zoom (Tint Pros Fresno,
+      // 'ppf fresno': 1 business at all 49 points, asked twice for $0.0588 of a $0.0882 scan): a still wider round would buy the same nothing.
+      if (still.length === roundSize && roundSize >= FUTILE_ROUND_MIN_POINTS) {
+        note({ futile: true });
+        break;
+      }
     }
     // Still thin at the widest asked: the first answer stays, saying so.
     if (widest != null && left.length) store.addGridPoints(scan.id, left.map((p) => ({ ...p, suspect: stillThinReason(firstN.get(`${p.row}:${p.col}`) ?? businessesAt(p), widest) })), []);

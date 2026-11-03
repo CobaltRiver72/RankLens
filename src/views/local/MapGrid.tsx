@@ -29,7 +29,7 @@ import { TableFrame } from "@/components/ui/table-frame";
 import { Toolbar } from "@/components/ui/toolbar";
 import { PinMap, type PinMarker } from "@/components/PinMap";
 import { gridAside, gridBusinesses, gridDelete, gridKeywords, gridOverview, type GridBusiness, type GridOverviewRow, gridPlan, gridScan, gridScans, gridStart, type GridKeywordState, type GridLeader, type GridPlan, type GridScanDetail, type GridScanRow } from "@/lib/grid/client";
-import { keywordOptions } from "@/lib/grid/keywordStatus";
+import { gaveUpText, keywordOptions } from "@/lib/grid/keywordStatus";
 import { GRID_SIZES, ZOOM_CHOICES, gridSpanMiles, savedGrid, scanCost, spacingLabel, spacingOptions, zoomLabel, type GridConfig } from "@/lib/grid/geometry";
 import { importLabel, scanLabel } from "@/lib/grid/import";
 import { comparePicker } from "@/lib/grid/compare";
@@ -651,6 +651,9 @@ export function MapGrid() {
           </>
         }
       />
+
+      {/* A scheduled keyword whose scans gave up after two failed ones: nothing else on screen said so, and the schedule never retries it. */}
+      {keyword && gaveUpText(kwStates.find((s) => rosterKey(s.keyword) === rosterKey(keyword))) && <Note tone="warning">{gaveUpText(kwStates.find((s) => rosterKey(s.keyword) === rosterKey(keyword)))}</Note>}
 
       {asking && shownRow && !shownRow.setAside && <SetAsidePrompt scan={shownRow} busy={asideBusy} onSetAside={(reason) => (void setAside(shownRow.id, true, reason), setAsking(false))} onCancel={() => setAsking(false)} />}
 

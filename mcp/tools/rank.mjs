@@ -12,14 +12,14 @@
 // source here; Search Console is the same data, straight from the store.
 import { z } from "zod";
 import { rosterKey, trackedKeywordId } from "../../src/lib/rank/types.ts";
-import { normalizeDomain, projectDomain } from "../../src/lib/projectDomain.ts";
+import { projectDomain } from "../../src/lib/projectDomain.ts";
 import { gsc, gscClientForProject } from "../gscSource.mjs";
 import { CLAUDE, clock, readTables, writeTables } from "../vaultWrite.mjs";
 import { CURSOR, DAY, DRY_RUN, EVIDENCE, PAGE_SIZE, PROJECT, guarded, json, paginate, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
 import { annotationsInRange } from "./annotations.mjs";
 import { toSerpLocation } from "../../src/lib/serp/location.ts";
 import { authedFetch } from "../vaultSource.mjs";
-import { assertCanSpend, planChecks, quoteSerpJob, readSerpJob, serpJobReport, startSerpJob, waitForJob, whoOf } from "../serpJob.mjs";
+import { assertCanSpend, openChecksOf, planChecks, quoteSerpJob, readSerpJob, serpJobReport, startSerpJob, waitForJob, whoOf } from "../serpJob.mjs";
 import { CONFIRM_TOKEN, NEEDS_TOKEN } from "../paidConfirm.mjs";
 import { mapsPositionOut, moversExtras, trackedWithPositions } from "./rankTable.mjs";
 import { mapsIdentity, mapsPositionRead } from "../../src/lib/rank/mapsPosition.ts";
@@ -32,6 +32,7 @@ import { rosterSummary } from "../../src/lib/rank/rosterSummary.ts";
 import { isManualDepth } from "../../src/lib/rank/adaptiveDepth.ts";
 
 import { lsaOf } from "../../src/lib/serp/lsa.ts";
+import { readSerp } from "../../src/lib/rank/serpRead.ts";
 import { devicesOf, effectiveSchedule, keywordDevices, monthlyCost } from "../../src/lib/rank/schedule.ts";
 import { DEFAULT_SERP_DEPTH, LEGACY_SERP_DEPTH, compactSerpItems, normalizeSerpDepth, serpCheckCost } from "../../src/lib/serp/depth.ts";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -155,22 +156,25 @@ export const showTracked = (k, hasSerp, hadScheduled = false) => ({
   createdBy: k.createdBy ?? "operator",
 });
 
-/** The client's position in one SERP check: its best organic result and whether it is in the local pack. */
-function positionInSerp(check, domain) {
-  const own = (it) => domain && normalizeDomain(it.domain || it.url) === domain;
-  const organic = (check.items || []).filter((it) => it.type === "organic").sort((a, b) => (a.rankGroup ?? 999) - (b.rankGroup ?? 999));
-  const hit = organic.find(own);
-  const pack = (check.items || []).filter((it) => it.type === "local_pack");
-  const packHit = pack.findIndex(own);
-  const depth = Math.max(organic.length, ...organic.map((it) => it.rankGroup ?? 0), 0);
+/**
+ * The client's position in one SERP check: its best organic result and whether it is in the local pack. Read with the SERP Tracker's own rule
+ * (src/lib/rank/serpRead.ts): the client's host or a subdomain of it; a pack listing also by phone number or exact Business Profile name. It used to
+ * match the exact host only, so a client on a subdomain read "not in top 20" here while the app showed its place, and a pack listing with no website
+ * (a Business Profile) never matched. `who` is { domain, phone, name } (whoOf).
+ */
+export function positionInSerp(check, who) {
+  const r = readSerp(check.items, who);
   return {
-    position: hit?.rankGroup ?? null,
-    url: hit?.url ?? null,
+    position: r.position,
+    url: r.page,
     // Words, not a null, when looked for and not found — "not ranking" is a result, not missing data.
-    ...(hit ? {} : { organic: depth ? `not in top ${depth}` : "no organic results" }),
-    localPack: pack.length ? (packHit >= 0 ? packHit + 1 : "not in pack") : "no pack shown",
+    ...(r.position != null ? {} : { organic: r.depth ? `not in top ${r.depth}` : "no organic results" }),
+    localPack: r.mapPack.shown ? (r.mapPack.position != null ? r.mapPack.position : "not in pack") : "no pack shown",
   };
 }
+/** Is this one organic result / pack listing the client's own, by the same rule (see positionInSerp). */
+export const isOwnOrganic = (it, who) => readSerp([{ ...it, type: "organic", rankGroup: 1 }], who).position != null;
+export const isOwnPack = (it, who) => readSerp([{ ...it, type: "local_pack" }], who).mapPack.position != null;
 
 const serpMatches = (c, keyword, o = {}) =>
   rosterKey(c.keyword) === rosterKey(keyword) &&
@@ -311,11 +315,11 @@ export function registerRankTools(server) {
       }
 
       if (keyword) {
-        const domain = projectDomain(p);
+        const who = whoOf(p);
         for (const c of (await storedChecks(p, keyword, range.start, tables.serpCheck)).filter((c) => serpMatches(c, keyword, { device, location }))) {
           const day = new Date(c.checkedAt).toISOString().slice(0, 10);
           if (day < range.start || day > range.end) continue;
-          const pos = positionInSerp(c, domain);
+          const pos = positionInSerp(c, who);
           points.push({
             date: day,
             source: "dataforseo",
@@ -495,14 +499,14 @@ export function registerRankTools(server) {
       if (!check) {
         return json({ project: projectRef(p), keyword, found: false, note: "No SERP check for this keyword (and location/device) yet. Run one in RankLens → SERP Explorer." });
       }
-      const domain = projectDomain(p);
+      const who = whoOf(p);
       // A newer check of this keyword that looked wrong was set aside (kept, never deleted): say so beside the one shown.
       const aside = await authedFetch(`/api/market/latest?client=${encodeURIComponent(p.id)}&items=1`)
         .then((r) => (r.ok ? r.json() : null))
         .then((b) => (b?.checks ?? []).find((c) => c.keyword === String(check.keyword).trim().replace(/\s+/g, " ").toLowerCase() && c.setAside)?.setAside)
         .catch(() => null);
       const organic = (check.items || []).filter((it) => it.type === "organic").sort((a, b) => (a.rankGroup ?? 999) - (b.rankGroup ?? 999));
-      const own = (it) => domain && normalizeDomain(it.domain || it.url) === domain;
+      const own = (it) => isOwnOrganic(it, who);
       return json({
         project: projectRef(p),
         keyword: check.keyword,
@@ -517,17 +521,17 @@ export function registerRankTools(server) {
         ...(aside ? { newerCheckSetAside: { checkedAt: iso(aside.checkedAt), why: aside.suspect } } : {}),
         device: check.device,
         source: "dataforseo",
-        client: positionInSerp(check, domain),
+        client: positionInSerp(check, who),
         organic: organic.slice(0, top ?? 20).map((it) => ({ position: it.rankGroup, url: it.url, domain: it.domain, title: it.title, isClient: !!own(it) })),
-        localPack: (check.items || []).filter((it) => it.type === "local_pack").map((it, i) => ({ position: i + 1, title: it.title, domain: it.domain ?? null, rating: it.ratingValue ?? null, votes: it.ratingVotes ?? null, isClient: !!own(it) })),
+        localPack: (check.items || []).filter((it) => it.type === "local_pack").map((it, i) => ({ position: i + 1, title: it.title, domain: it.domain ?? null, rating: it.ratingValue ?? null, votes: it.ratingVotes ?? null, isClient: isOwnPack(it, who) })),
         // Free with every check: who runs Local Services Ads (the "Google guaranteed" box) for this keyword.
         localServicesAds: (() => {
-          const f = lsaOf(check.items, domain, { phone: p.business?.telephone, name: p.business?.gmbName }, check.itemTypes);
+          const f = lsaOf(check.items, who.domain ?? undefined, { phone: p.business?.telephone, name: p.business?.gmbName }, check.itemTypes);
           return f.shown ? { text: f.text, advertisers: f.advertisers } : null;
         })(),
         competitors: [...new Set(organic.slice(0, 10).filter((it) => !own(it)).map((it) => it.domain))],
         serpFeatures: check.itemTypes ?? [],
-        otherChecks: checks.slice(1, 6).map((c) => ({ checkedAt: iso(c.checkedAt), position: positionInSerp(c, domain).position })),
+        otherChecks: checks.slice(1, 6).map((c) => ({ checkedAt: iso(c.checkedAt), position: positionInSerp(c, who).position })),
       });
     }),
   );
@@ -747,7 +751,7 @@ export function registerRankTools(server) {
 
       // A keyword with a confirmed shop pin, or a point of its own, is checked from that exact spot, not the city's middle.
       // A location the caller names overrides this: they asked for that place.
-      const planned = planChecks({ p: client, tables, roster, wanted, override, depth, recheck });
+      const planned = planChecks({ p: client, tables, roster, wanted, override, depth, recheck, open: await openChecksOf(p.id) });
       const count = planned.count;
       const plan = {
         checks: count,

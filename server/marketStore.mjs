@@ -622,8 +622,16 @@ function createMarketStore(db, file) {
   // Local Services Ads advertisers, People Also Ask questions, the featured snippet and the AI Overview are read apart from the limit: they are few, and must never push organic results out.
   const itemsOf = (checkId, limit = 100) => {
     const asked = prep("SELECT pos, title FROM serp_item WHERE check_id = ? AND type = 'people_also_ask' ORDER BY pos LIMIT 12").all(String(checkId));
+    // The local pack (3 businesses) is read apart from the limit, like the other few-row types below: its rows used to be cut in type order, and "local_pack"
+    // sorts before "organic", so they used up places and a deep check read at 30 or 100 lost its last organic ranks (a client at #99 read "not in the top
+    // 100"). Organic results are taken first when the limit bites. The rows come back in the same order as before (by type, then position).
+    const cols = "type, pos, domain, url, title, cid, place_id, rating, votes, category, address, phone, lat, lng, extra";
+    const main = [
+      ...prep(`SELECT ${cols} FROM serp_item WHERE check_id = ? AND type NOT IN ('local_pack', 'local_services', 'people_also_ask', 'featured_snippet', 'ai_overview') ORDER BY CASE WHEN type = 'organic' THEN 0 ELSE 1 END, type, pos LIMIT ?`).all(String(checkId), limit),
+      ...prep(`SELECT ${cols} FROM serp_item WHERE check_id = ? AND type = 'local_pack' ORDER BY pos LIMIT 12`).all(String(checkId)),
+    ].sort((a, b) => (a.type < b.type ? -1 : a.type > b.type ? 1 : (a.pos ?? 0) - (b.pos ?? 0)));
     return [
-      ...prep("SELECT type, pos, domain, url, title, cid, place_id, rating, votes, category, address, phone, lat, lng, extra FROM serp_item WHERE check_id = ? AND type NOT IN ('local_services', 'people_also_ask', 'featured_snippet', 'ai_overview') ORDER BY type, pos LIMIT ?").all(String(checkId), limit),
+      ...main,
       ...prep("SELECT type, pos, domain, url, title, cid, place_id, rating, votes, category, address, phone, lat, lng, extra FROM serp_item WHERE check_id = ? AND type = 'local_services' ORDER BY pos LIMIT 12").all(String(checkId)),
       ...prep("SELECT type, pos, domain, url, title, cid, place_id, rating, votes, category, address, phone, lat, lng, extra FROM serp_item WHERE check_id = ? AND type = 'featured_snippet' ORDER BY pos LIMIT 1").all(String(checkId)),
       // Google's AI Overview, read apart from the limit too: one row, never pushed out by organic results.
@@ -1350,9 +1358,14 @@ function createMarketStore(db, file) {
   /** Store the answers of a task (a keyword answered again is replaced). */
   function putVolumes(client, rows, { locationName, level, at, place = "" }) {
     const up = prep("INSERT OR REPLACE INTO kw_volume2 (client, keyword, place, location_name, level, volume, cpc, competition, monthly, fetched_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+    const hasNumber = prep("SELECT 1 AS x FROM kw_volume2 WHERE client = ? AND keyword = ? AND place = ? AND volume IS NOT NULL");
     db.exec("BEGIN");
     try {
-      for (const r of rows) up.run(String(client), kwKey(r.keyword), String(place), String(locationName), level, r.volume ?? null, r.cpc ?? null, r.competition ?? null, r.monthly?.length ? JSON.stringify(r.monthly) : null, Math.floor(at));
+      for (const r of rows) {
+        // "No data" never replaces a real number stored before (a month's task that found nothing, or was never asked the wider area, is not a reason to forget last month's).
+        if (r.volume == null && hasNumber.get(String(client), kwKey(r.keyword), String(place))) continue;
+        up.run(String(client), kwKey(r.keyword), String(place), String(locationName), level, r.volume ?? null, r.cpc ?? null, r.competition ?? null, r.monthly?.length ? JSON.stringify(r.monthly) : null, Math.floor(at));
+      }
       db.exec("COMMIT");
     } catch (e) {
       db.exec("ROLLBACK");
@@ -1364,10 +1377,10 @@ function createMarketStore(db, file) {
   // --- screenshots (phase R) ---------------------------------------------------------------------
 
   const shotOut = (r) => ({ checkId: r.check_id, client: r.client, keyword: r.keyword, location: r.location, device: r.device, checkedAt: r.checked_at, shotAt: r.shot_at, sha256: r.sha256, bytes: r.bytes, contentType: r.content_type, source: r.source, cost: r.cost });
-  /** One check row as stored (no items), or null. */
-  const checkRow = (id) => {
+  /** One check row as stored (no items unless `items` says how many to read), or null. */
+  const checkRow = (id, items = 0) => {
     const r = prep("SELECT * FROM serp_check WHERE id = ?").get(String(id));
-    return r ? { ...rowOut(r, 0), project: r.project } : null;
+    return r ? { ...rowOut(r, items), project: r.project } : null;
   };
   /** Keep a screenshot's row; a check already shot is left as it was (returns false). */
   function addShot(r) {

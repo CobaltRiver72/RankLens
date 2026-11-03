@@ -84,6 +84,10 @@ export interface GridKeywordState {
   running: boolean;
   /** How many of its scans are set aside. */
   setAside?: number;
+  /** A scheduled keyword whose scans gave up (two failed in a row): the last error. Scan by hand to start again. */
+  gaveUp?: boolean;
+  gaveUpError?: string | null;
+  gaveUpAt?: number | null;
 }
 export const gridKeywords = (projectId: string) => call<{ ok: true; keywords: GridKeywordState[] }>("GET", `keywords?client=${c(projectId)}`);
 export const gridScans = (projectId: string, keyword?: string, includeSetAside = false) =>

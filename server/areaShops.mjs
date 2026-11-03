@@ -11,7 +11,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { AREA_LIMIT, DEFAULT_PHRASES, EVERY_DAYS, areaCostFor, areaCostMax, areaCostPerMonth, isNewShop, kmFrom, newShopSummary, normalizeArea, resolveCategories } from "../src/lib/area/area.ts";
+import { AREA_LIMIT, DEFAULT_PHRASES, EVERY_DAYS, areaCostFor, areaCostMax, areaCostPerMonth, baselinePullAt, isNewShop, kmFrom, newShopSummary, newlyInRange, normalizeArea, resolveCategories } from "../src/lib/area/area.ts";
 import { confirmedHome } from "../src/lib/serp/point.ts";
 import { runScope } from "./dfsClient.mjs";
 import { clientCid } from "../src/lib/client/listingId.ts";
@@ -96,7 +96,9 @@ export function createAreaTracker({ store, spend, provider, now = Date.now }) {
     const verdict = await spend.reserve({ dataforseoUsd: pl.costMaxUsd });
     if (!verdict.ok) return { ok: false, code: "spend-ceiling", reason: verdict.reason || "the daily DataForSEO spend ceiling" };
     const at = now();
-    const hadBefore = store.firstAreaPull(project.id) != null;
+    // The baseline is the first pull that found shops (an empty first pull made every later shop "new"); the pulls before this one say how far out they looked.
+    const prior = store.areaPulls(project.id, 500);
+    const hadBefore = baselinePullAt(prior) != null;
     let r;
     try {
       r = await runScope({ client: project.id, feature: "shops-nearby", action: "Shops nearby pull", label: `Shops nearby: ${project.name ?? project.id}`.slice(0, 120), source: "schedule" }, () => provider.search({ categories: pl.categories.ids, lat: pl.home.lat, lng: pl.home.lng, radiusKm: pl.cfg.radiusKm, limit: AREA_LIMIT }));
@@ -108,14 +110,16 @@ export function createAreaTracker({ store, spend, provider, now = Date.now }) {
     const costUsd = areaCostFor(r.shops.length);
     const fresh = store.putArea(project.id, at, r.shops, { total: r.total, cost: costUsd, radiusKm: pl.cfg.radiusKm, categories: pl.categories.names });
     // New since the first pull: one dated change-log event each (the first pull is the baseline, so it makes none).
+    // A shop beyond everything the earlier pulls reached came into range when the radius was widened (25 → 50 km): it is not a shop that opened.
+    const opened = hadBefore ? fresh.filter((s) => !newlyInRange({ firstSeen: at, km: kmFrom(pl.home, s) }, prior)) : [];
     let events = 0;
-    if (hadBefore && fresh.length) {
+    if (opened.length) {
       const day = new Date(at).toISOString().slice(0, 10);
       events = store.addEvents(
-        fresh.slice(0, MAX_EVENTS).map((s) => ({ id: `area|${project.id}|${s.cid}|${hash(s.title)}`, project: project.id, keyword: EVENT_KEYWORD, kind: "area_new", severity: "info", at, day, who: s.title, summary: newShopSummary(s, kmFrom(pl.home, s)), detail: { cid: s.cid, category: s.category ?? null, km: kmFrom(pl.home, s) } })),
+        opened.slice(0, MAX_EVENTS).map((s) => ({ id: `area|${project.id}|${s.cid}|${hash(s.title)}`, project: project.id, keyword: EVENT_KEYWORD, kind: "area_new", severity: "info", at, day, who: s.title, summary: newShopSummary(s, kmFrom(pl.home, s)), detail: { cid: s.cid, category: s.category ?? null, km: kmFrom(pl.home, s) } })),
       );
     }
-    return { ok: true, found: r.shops.length, total: r.total, new: hadBefore ? fresh.length : 0, baseline: !hadBefore, events, costUsd };
+    return { ok: true, found: r.shops.length, total: r.total, new: opened.length, baseline: !hadBefore, events, costUsd };
   }
 
   return {
@@ -151,7 +155,9 @@ export function createAreaTracker({ store, spend, provider, now = Date.now }) {
 /** The shops of a client's newest pull with how far they are, whether they rank in the map pack, whether they are new, and whether they are watched. */
 export function areaView(store, project, at = Date.now()) {
   const home = project.homePoint && Number.isFinite(project.homePoint.lat) ? { lat: project.homePoint.lat, lng: project.homePoint.lng } : null;
-  const firstPullAt = store.firstAreaPull(project.id);
+  // Every pull (not only the newest 12 the screen lists): which shops were new, and which only came into range, reads all of them.
+  const allPulls = store.areaPulls(project.id, 500);
+  const firstPullAt = baselinePullAt(allPulls) ?? store.firstAreaPull(project.id);
   const inPack = new Map(); // cid → { n, best }
   for (const c of store.latest(project.id, { items: 100, kind: "maps" })) {
     for (const it of c.items) {
@@ -167,7 +173,9 @@ export function areaView(store, project, at = Date.now()) {
   const rows = store
     .areaShops(project.id)
     .filter((s) => s.cid !== own)
-    .map((s) => ({ ...s, km: kmFrom(home, s), mapKeywords: inPack.get(s.cid)?.n ?? 0, bestMaps: inPack.get(s.cid)?.best ?? null, isNew: isNewShop(s, firstPullAt, at), watched: !!s.domain && watched.has(s.domain) }))
+    .map((s) => ({ ...s, km: kmFrom(home, s), mapKeywords: inPack.get(s.cid)?.n ?? 0, bestMaps: inPack.get(s.cid)?.best ?? null, watched: !!s.domain && watched.has(s.domain) }))
+    // New: first seen after the baseline pull, and not only because the radius was widened (the screen's rule, now also the log's, the count's and Claude's).
+    .map((s) => ({ ...s, isNew: isNewShop(s, firstPullAt, at) && !newlyInRange(s, allPulls) }))
     .sort((a, b) => Number(b.isNew) - Number(a.isNew) || b.mapKeywords - a.mapKeywords || (b.reviews ?? 0) - (a.reviews ?? 0));
   return { rows, firstPullAt, pulls: store.areaPulls(project.id, 12), home };
 }
