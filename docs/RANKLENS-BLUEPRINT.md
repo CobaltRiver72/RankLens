@@ -861,6 +861,10 @@ each check cost. It is also where you run a one-off check of any keyword.
 - The history: every stored check for the client (scheduled and by hand), kept forever, never overwritten.
 - DataForSEO balance: read from DataForSEO's account. Free to read.
 - LinkMap's requests: searches LinkMap asks the owner to check. Running them is **paid**.
+- Every check started here (Check now, Check again, Check deeper, LinkMap's) **runs on the server**, not in the page: the server writes
+  the task's id down the moment DataForSEO takes it, reads the answer even if the page is closed or reloaded, and stores it once in the
+  market store and in this page's history. A reload while one waits shows it as waiting, then the result; **Stop** only stops watching.
+  The check detail moves to the new check as soon as it is stored.
 
 **On the page.**
 
