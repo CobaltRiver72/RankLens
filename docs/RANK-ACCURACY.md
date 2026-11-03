@@ -177,7 +177,7 @@ What this much shows, and what it does not:
 
 Ground truth, position of tintpros.net (desktop / phone): ppf fresno page 2 / page 2; ceramic coating fresno 7 / 7; paint protection film fresno page 2 / 13;
 tint shop fresno 1 / 2; ppf near me 7 / 5; ceramic coating near me not found / not found; car tint near me 8 / 8; tint shop near me 7 / 5; ppf clovis 1 / 1.
-Our checks ran 21:24 to 21:36 UTC (1:24 to 1:36 PM PST), about an hour earlier; one run of each arm, **no repeat, so run-to-run noise is unknown**.
+Our checks ran 21:24 to 21:36 UTC (1:24 to 1:36 PM PST), within about an hour of his searches (his exact time was given loosely); one run of each arm in this section (the repeat is in §6d).
 
 Per keyword, our position by arm, desktop / phone (`-` = not in the top ~19 read). "Right" = same position, or the same page when he saw page 2; "within 2" = off by one or two places.
 
@@ -221,6 +221,55 @@ Tally over the 16 cells (8 keywords × computer and phone; "ppf clovis" left out
 - The 407 and DaVinci of Michigan arms are stored (407 pin and city name, DaVinci pin) but unscored: no ground truth for them.
 
 Spend: about **$0.13 of the $1.00**.
+
+## 6d. Computer or phone: are computer rankings accurate enough to report? (3 Nov, runs 1 to 2 hours apart)
+
+Tests run (all stored as normal checks, city-name arm unless said, depth 20, standard queue):
+**(A)** "service + city" keywords that have Search Console impressions: 8 for Tint Pros Fresno, 6 for 407 Sunset Customs, 8 for Alta Mere Plano (AO Detail has no city keywords with volume, so it was dropped); each on computer and phone, twice, about an hour apart (22:00 and 23:00 UTC).
+**(C)** the repeat of the earlier Fresno arms (city name, pin, ZIP; 8 keywords; computer and phone) 45 to 70 minutes after the first run.
+**(B)** the Live endpoint check was **not run**: no tool here can start a Live check (the server's job route uses the standard queue only); it needs a small change on the server.
+Spend: about **$0.29 of the $1.00** in all (this section $0.16).
+
+**The ground truth problem.** Search Console's average position **by device for each query is not stored** (the store keeps device totals, and query totals, but not the two together), so a per-device comparison with Search Console is not possible from the stored data. It was scored against the all-device 28-day average, as a rough yardstick only (it is an average over days, countries and people; a position past 20 cannot be matched by a top-20 check, and a check that does not find the client was counted as 20). **To score each device properly, the Search Console sync must also keep query × device (a free Google API field).** This is the one build item this test points at.
+
+Device mix in Search Console (6 Oct to 3 Nov): Tint Pros Fresno 57% phone / 43% computer (average position phone **18.6**, computer **31.2**); 407 Sunset 65% phone (phone **10.9**, computer **13.5**); Alta Mere Plano 40% phone (phone **25.8**, computer **21.6**).
+
+**1. Run-to-run stability: the same check, about an hour apart, moves a lot on both devices.**
+A cell is "stable" if the position moved 2 places or less, or both runs did not find the client; otherwise it moved (or came in or out of the top 20).
+
+| | Computer | Phone |
+|---|---|---|
+| Fresno city keywords, run 1 to run 2 | 5 of 8 stable | 2 of 8 |
+| 407 Sunset city keywords | 2 of 6 | 3 of 6 |
+| Alta Mere Plano city keywords (one Plano computer cell was still out) | 4 of 7 | 4 of 8 |
+| Fresno repeat of the 8 original keywords, city name | 5 of 8 | 6 of 8 |
+| **City name, all of the above** | **16 of 29 (55%)** | **15 of 30 (50%)** |
+| Fresno repeat, shop pin | 4 of 8 | 5 of 8 |
+| Fresno repeat, ZIP 93710 (one computer cell was still out) | 3 of 7 | 1 of 8 |
+
+So **about half the cells moved by more than 2 places or in or out of the top 20 within an hour, on a computer and on a phone alike.** Examples: "ceramic coating fresno" on a computer was 16, then not found, then 3, 6; "ppf fresno" 1, 4, 2 on a computer. The earlier 3-method comparison (§6b, §6c) was therefore mostly noise: **the same method repeated moved about as much as one method differed from another.** The ZIP was the least stable of the three (4 of 15 cells), the city name the most stable (31 of 59), the pin in between (9 of 16).
+
+**2. Accuracy against Search Console's average (rough yardstick), two runs averaged per keyword.**
+
+| | Computer | Phone |
+|---|---|---|
+| Within 3 places of the Search Console average | 8 of 22 (36%) | 8 of 22 (36%) |
+| Median distance from it | **7.1 places** | **4.7 places** |
+| Fresno / 407 / Plano median distance | 13.3 / 3.3 / 9.0 | 4.7 / 1.8 / 7.5 |
+| Computer worse than phone, as Search Console's device totals say? | Fresno yes, 407 yes, Plano **no** | |
+| One run only, median distance | 8.0 | 7.3 |
+
+The phone is **closer, but not by much**, and the two devices are equally often within 3 places. Neither is accurate enough to report as one exact number.
+
+**3. Near-me, computer vs phone** (from §6c, plus the repeat): on a phone every method returned Fresno shops for "tint shop near me" with the client at #5, the same as Kalraj saw; on a computer the first run was a pile of Yelp pages for other cities (0 of 5 of his domains), and the repeat run's computer check found tintpros.net at #5 (within 2 of his #7). **The phone is steady and local on near-me; the computer is erratic.**
+
+**Recommendation for client reports (not applied; Kalraj's yes first):**
+
+1. **Report the phone first**: it is where most of these clients' searches are (57 to 65% of impressions at two of the three), its near-me results are local, and it is no worse on stability or accuracy. Show the computer as the second line, not the headline.
+2. **Never report one check as "the position".** Report the **middle (median) of the month's checks** and, beside it, Search Console's average position for that query. Half the cells move within an hour, so a single day's number can differ by 10 places from the truth.
+3. **Near-me keywords: phone and the 3-pack only**; no computer organic position for them.
+4. **Build:** keep Search Console **query × device** in the store (free), so each device can be scored against its own average and a report can show "Search Console says phone average 8.1" next to our check.
+5. Do not change a client's own-city method on any of this: the city name was the most stable of the three methods tried.
 
 ## 7. Other DataForSEO features worth adding, with their cost
 
