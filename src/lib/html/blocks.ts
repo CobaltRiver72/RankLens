@@ -138,6 +138,13 @@ export function contactBlock(c: BlockClient): string | null {
   return sanitizeHtml(`<div class="rl-block rl-contact" data-block="contact"><h3>Media contact</h3>${parts.join("")}</div>`);
 }
 
+/** "About the author": the saved person's name and bio, the same wording on every placement. Null without a bio. */
+export function authorBioBlock(name: string, bio: string): string | null {
+  if (!name.trim() || !bio.trim()) return null;
+  const paras = bio.trim().split(/\n{2,}/).map((p) => `<p>${esc(p.trim()).replace(/\n/g, "<br>")}</p>`);
+  return sanitizeHtml(`<div class="rl-block rl-about" data-block="about"><h3>About ${esc(name.trim())}</h3>${paras.join("")}</div>`);
+}
+
 /** A button-style link: Book now, Call us, Get a quote. */
 export function ctaBlock(label: string, url: string, rel?: "nofollow" | "sponsored" | "ugc"): string | null {
   const href = safeLinkUrl(url);

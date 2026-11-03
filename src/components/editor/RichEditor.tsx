@@ -4,9 +4,9 @@
 // What it hands back is always sanitized (src/lib/html/sanitize.ts), so a host can store it as it is.
 import * as React from "react";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
-import { Bold, Building2, CircleHelp, Heading2, Heading3, ImagePlus, Info, Italic, Link2, List, ListOrdered, MapPin, Minus, MousePointerClick, Navigation, Phone, Quote, MessageSquareQuote, Redo2, Table2, Undo2, Youtube } from "lucide-react";
+import { Bold, Building2, CircleHelp, Heading2, Heading3, ImagePlus, Info, Italic, Link2, List, ListOrdered, MapPin, Minus, MousePointerClick, Navigation, Phone, Quote, MessageSquareQuote, Redo2, Table2, Undo2, UserRound, Youtube } from "lucide-react";
 import { Note } from "@/components/ui/note";
-import { aboutBlock, contactBlock, ctaBlock, embedBlock, faqBlock, napBlock, pullQuoteBlock } from "@/lib/html/blocks";
+import { aboutBlock, authorBioBlock, contactBlock, ctaBlock, embedBlock, faqBlock, napBlock, pullQuoteBlock } from "@/lib/html/blocks";
 import { safeLinkUrl, sanitizeHtml } from "@/lib/html/sanitize";
 import type { FileRef } from "@/lib/placement/types";
 import { cn } from "@/lib/utils";
@@ -262,6 +262,11 @@ export default function RichEditor({ html, onChange, editable = true, context, k
             <Tb label="About the business" onClick={() => insertHtml(aboutBlock(client), "The client record has no business description yet: add it in Client → Business.")}>
               <Info /> <span className="hidden md:inline">About</span>
             </Tb>
+            {context.author && (
+              <Tb label="About the author" onClick={() => insertHtml(authorBioBlock(context.author!.name, context.author!.bio), "This author has no bio saved yet.")}>
+                <UserRound /> <span className="hidden md:inline">Author</span>
+              </Tb>
+            )}
             <Tb label="Media contact" onClick={() => insertHtml(contactBlock(client), "The client record has no owner, phone or email to name as the contact.")}>
               <Phone /> <span className="hidden md:inline">Contact</span>
             </Tb>

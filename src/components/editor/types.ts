@@ -10,6 +10,8 @@ export interface EditorContext {
   pages: { url: string; label: string }[];
   /** The client's saved people, for the pull quote. */
   authors: { id: string; name: string }[];
+  /** The article's author (a link article): adds an "About the author" button. */
+  author?: { name: string; bio: string };
   /** Pictures already stored for this client (its releases and articles), to pick again. */
   library: { file: FileRef; alt: string }[];
   /** The client's Google listing id (the pin's, else the saved listing link's), for the Business Profile map. */

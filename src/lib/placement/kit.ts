@@ -47,6 +47,8 @@ export interface LinkPosition {
   sentence?: string;
   /** The anchor as it reads in the copy. */
   anchorText?: string;
+  /** The link's rel in the copy (absent = followed). */
+  rel?: "nofollow" | "sponsored" | "ugc";
 }
 
 /** Find the link to `targetUrl` in the article HTML: its paragraph number and the sentence around it. */
@@ -73,7 +75,10 @@ export function locateLink(copyHtml: string, targetUrl: string): LinkPosition {
         }
         at += s.length + 1;
       }
-      return { found: true, paragraph: i + 1, sentence: sentence.replace(marker, anchorText).trim(), anchorText };
+      const relAttr = /\brel\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(m[1]);
+      const rels = decodeEntities((relAttr?.[2] ?? relAttr?.[3] ?? relAttr?.[4] ?? "").toLowerCase());
+      const rel = /\bsponsored\b/.test(rels) ? "sponsored" : /\bugc\b/.test(rels) ? "ugc" : /\bnofollow\b/.test(rels) ? "nofollow" : undefined;
+      return { found: true, paragraph: i + 1, sentence: sentence.replace(marker, anchorText).trim(), anchorText, ...(rel ? { rel } : {}) };
     }
   }
   return { found: false };
@@ -95,6 +100,11 @@ export interface KitInput {
   byline?: string;
   images?: KitImage[];
   extraLinks?: { url: string; anchor: string; rel?: string }[];
+  /** For a guest post that asks for them. */
+  metaTitle?: string;
+  metaDescription?: string;
+  /** The length the vendor asked for, in words. */
+  wordCountTarget?: number;
   evidence?: string;
   dedupeKey?: string;
 }
@@ -117,7 +127,7 @@ function derived(k: Pick<PlacementKit, "copyHtml" | "copyText" | "link">): Pick<
   const pos = k.copyHtml ? locateLink(k.copyHtml, k.link.targetUrl) : { found: false as const };
   return {
     wordCount: countWords(k.copyText),
-    link: { ...k.link, ...(pos.found ? { paragraph: pos.paragraph, sentence: pos.sentence } : { paragraph: undefined, sentence: undefined }) },
+    link: { ...k.link, ...(pos.found ? { paragraph: pos.paragraph, sentence: pos.sentence, rel: pos.rel } : { paragraph: undefined, sentence: undefined, rel: undefined }) },
   };
 }
 
@@ -137,6 +147,9 @@ export function buildKit(input: KitInput, now: number, actor: Actor): PlacementK
     copyHtml,
     ...derived(base),
     ...(input.extraLinks?.length ? { extraLinks: input.extraLinks } : {}),
+    ...(input.metaTitle?.trim() ? { metaTitle: input.metaTitle.trim() } : {}),
+    ...(input.metaDescription?.trim() ? { metaDescription: input.metaDescription.trim() } : {}),
+    ...(input.wordCountTarget && input.wordCountTarget > 0 ? { wordCountTarget: Math.round(input.wordCountTarget) } : {}),
     images: input.images ?? [],
     ...(input.authorProfileId ? { authorProfileId: input.authorProfileId } : {}),
     ...(input.byline ? { byline: input.byline.trim() } : {}),
@@ -161,6 +174,10 @@ export interface KitPatch {
   byline?: string | null;
   images?: KitImage[];
   extraLinks?: { url: string; anchor: string; rel?: string }[];
+  /** "" or null clears. */
+  metaTitle?: string | null;
+  metaDescription?: string | null;
+  wordCountTarget?: number | null;
   status?: PlacementKit["status"];
   evidence?: string;
 }
@@ -172,7 +189,7 @@ export interface KitPatch {
  * because the sent version is a record; the change belongs in a new kit.
  */
 export function patchKit(cur: PlacementKit, patch: KitPatch, now: number, actor: Actor): PlacementKit {
-  const content = ["title", "copyHtml", "copyText", "anchorText", "anchorType", "targetUrl", "authorProfileId", "byline", "images", "extraLinks"] as const;
+  const content = ["title", "copyHtml", "copyText", "anchorText", "anchorType", "targetUrl", "authorProfileId", "byline", "images", "extraLinks", "metaTitle", "metaDescription", "wordCountTarget"] as const;
   const touches = content.some((f) => patch[f] !== undefined);
   if (cur.status === "sent" && touches) throw new Error("This kit has been sent. What was sent is a record and can't be edited; make a new kit for a changed version.");
   let copyHtml = cur.copyHtml;
@@ -207,6 +224,16 @@ export function patchKit(cur: PlacementKit, patch: KitPatch, now: number, actor:
   if (patch.byline !== undefined) {
     if (patch.byline === null || !patch.byline.trim()) delete next.byline;
     else next.byline = patch.byline.trim();
+  }
+  for (const f of ["metaTitle", "metaDescription"] as const) {
+    if (patch[f] === undefined) continue;
+    const v = patch[f];
+    if (v === null || !v.trim()) delete next[f];
+    else next[f] = v.trim();
+  }
+  if (patch.wordCountTarget !== undefined) {
+    if (!patch.wordCountTarget || patch.wordCountTarget <= 0) delete next.wordCountTarget;
+    else next.wordCountTarget = Math.round(patch.wordCountTarget);
   }
   if (touches) {
     delete next.findings;
@@ -368,6 +395,8 @@ export function authorBlock(p: Pick<AuthorProfile, "name" | "bio">): string {
 export function copyFields(kit: PlacementKit, profile?: Pick<AuthorProfile, "name" | "bio" | "socials"> | null): CopyField[] {
   const out: CopyField[] = [
     { key: "title", label: "Title", value: kit.title },
+    { key: "metaTitle", label: "Meta title", value: kit.metaTitle ?? "" },
+    { key: "metaDescription", label: "Meta description", value: kit.metaDescription ?? "" },
     { key: "copyText", label: "Article (text)", value: kit.copyText },
     { key: "copyHtml", label: "Article (HTML)", value: kit.copyHtml },
     { key: "anchor", label: "Anchor text", value: kit.link.anchorText },
