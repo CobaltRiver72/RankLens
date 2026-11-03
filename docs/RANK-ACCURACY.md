@@ -257,6 +257,26 @@ Spend: about **$0.13 of the $1.00**.
 
 ## 9. Not done / caveats
 
+### To test later: ZIP (Kalraj, 3 Nov: "ZIP may be the better option")
+
+Nothing is changed for any client. ZIP stays a mode a client can be set to (`set_check_location`, Client → Location), unused until this is run.
+
+- **What to run** (all on Tint Pros Fresno first, the one with ground truth; then one more client with a shop away from its city's centre):
+  1. **Repeat the three Fresno arms** (city name, pin, ZIP 93710), computer and phone, the same 8 keywords, depth 20, in the same order, at least an hour after the first run. Cost: 48 checks × $0.0012 = **$0.058**.
+  2. **Maps from the pin for the same 8 keywords**, computer and phone: 16 × $0.0006 = **$0.010**. Used to judge each arm's 3-pack.
+  3. **One Live near-me computer check** ("tint shop near me", Fresno, computer, ZIP and city name) to see whether the standard queue is why the computer's near-me organic list is Yelp pages: 2 × $0.002 = **$0.004**.
+  4. Optional: the same ZIP check on the phone is already in step 1.
+  Total about **$0.07** (held until Kalraj's yes; the $1.00 cap he set is far from reached: about $0.13 spent).
+- **What would make ZIP win** (all three, not one):
+  1. **Stability:** across the two runs, ZIP's top-10 domains and the client's position change no more than the city name's and the pin's do (same or fewer positions moved; the 3-pack's three shops the same in both runs).
+  2. **3-pack match:** ZIP's 3-pack agrees with the Maps check from the pin at least as often as the others (the same shops in the same places, matched by Google listing id).
+  3. **Ground truth:** it matches Kalraj's real searches at least as often as the others on the same keywords (on 3 Nov: 4 right and 2 within two places of 16, against 3 and 2 for the city name and 3 and 3 for the pin: a one-cell lead, not yet evidence).
+  A keyword type (own-city or near me) is moved to ZIP only for the type where it wins; a client far from its city's centre is the best place to see a gap, since at a shop in the city's centre the city name and the pin are the same check.
+- **Already seen for ZIP:** DataForSEO accepts the ZIP name (`93710,California,United States`); the ZIP goes to Google as a place name, not a point and radius, and it changed organic positions and the 3-pack on several Fresno keywords, so it is a different place from the city name, not a rounding of it.
+
+### Other
+
+
 - ZIP names are **assumed** to start with the ZIP ("34741,Florida,United States") and are looked up in the free list; until the list is read, a ZIP
   that is not found falls back to the city (and says so). Do not move a client to ZIP before step 0 of §6.
 - The browser's Check now sends a plain city by name (no location list there); only ZIP checks use the list. The schedule and the MCP resolve the code.
