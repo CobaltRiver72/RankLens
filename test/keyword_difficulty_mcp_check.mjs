@@ -80,7 +80,10 @@ async function main() {
   assert.equal(await stored(), 3, "a dry run writes nothing");
   log("  ok: pull without confirm is a dry run: what is due, the price, what is reused; nothing written");
 
-  const spent = await call("keyword_difficulty", { pull: true, confirm: true }, { expectError: true });
+  const quote = await call("keyword_difficulty", { pull: true });
+  assert.ok(quote.confirmToken, "the dry run carries the server's signed quote");
+  assert.equal((await call("keyword_difficulty", { pull: true, confirm: true })).dryRun, true, "confirm: true without the token only answers with the quote");
+  const spent = await call("keyword_difficulty", { pull: true, confirm: true, confirmToken: quote.confirmToken }, { expectError: true });
   assert.match(JSON.stringify(spent), /No DataForSEO login|No Ahrefs API key/);
   assert.equal(await stored(), 3, "no key saved: nothing called, nothing written");
   const dryConfirm = await call("keyword_difficulty", { pull: true, confirm: true, dryRun: true });

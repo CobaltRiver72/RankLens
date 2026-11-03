@@ -17,13 +17,25 @@ import { KEYWORD_PLATFORMS, isKeywordId, keywordCost, keywordPlatformsOf, keywor
 import { CLAUDE, clock, readTables, writeTables } from "../vaultWrite.mjs";
 import { DRY_RUN, PROJECT, guarded, json, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
 import { authedFetch } from "../vaultSource.mjs";
+import { CONFIRM_TOKEN, QUOTE_FIRST_NOTE, confirmHeaders, quoteOf, tokenFields } from "../paidConfirm.mjs";
 
 const q = encodeURIComponent;
-async function ai(method, pathAndQuery, body) {
-  const res = await authedFetch(`/api/ai/${pathAndQuery}`, { method, headers: body ? { "content-type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
+async function ai(method, pathAndQuery, body, headers = {}) {
+  const res = await authedFetch(`/api/ai/${pathAndQuery}`, { method, headers: { ...(body ? { "content-type": "application/json" } : {}), ...headers }, body: body ? JSON.stringify(body) : undefined });
   const out = await res.json().catch(() => null);
   if (!res.ok || !out?.ok) throw new Error(out?.message || `AI visibility: HTTP ${res.status}${out?.code ? ` (${out.code})` : ""}`);
   return out;
+}
+/**
+ * A paid AI call, preview first. The server prices it itself and, to the MCP, signs the price into a confirmToken (the dry run carries it); the paid
+ * call must send it back. `confirm: true` without the token gets the quote and runs nothing (quoteFirst); with nothing quoted (a price of nothing) it goes on.
+ */
+async function aiPaid(pathAndQuery, body, { confirm, confirmToken }) {
+  if (confirm === true && confirmToken) return { out: await ai("POST", pathAndQuery, { ...body, confirm: true }, confirmHeaders(confirmToken)), quoteFirst: false };
+  const dry = await ai("POST", pathAndQuery, { ...body, confirm: false });
+  if (confirm !== true) return { out: dry, quoteFirst: false };
+  if (quoteOf(dry)) return { out: dry, quoteFirst: true };
+  return { out: await ai("POST", pathAndQuery, { ...body, confirm: true }), quoteFirst: false };
 }
 /** The client's prompts as saved NOW (the project list a tool resolves by name can be 3 s old). */
 async function savedPrompts(id) {
@@ -210,21 +222,22 @@ export function registerAiTools(server) {
     {
       title: "Run a client's AI prompts now",
       description:
-        "Costs money (DataForSEO, a few cents per client at Core): a dry run until confirm: true, so always call it first without confirm, show the user the number of runs and the cost, and run it only on their yes. Needs AI tracking switched ON for the client (the user's switch, in the app) and a DataForSEO key on the server. Runs every prompt on every enabled platform (a new cycle), or just the promptIds / platforms given (manual runs). Answers arrive within minutes to an hour; read them with ai_visibility. The server's daily AI spend limit still applies.",
+        "Costs money (DataForSEO, a few cents per client at Core): a dry run until confirm: true, so always call it first without confirm, show the user the number of runs and the cost, and run it only on their yes. The dry run carries a confirmToken (the server signs the price into it); confirm: true must pass it back, or nothing is sent. Needs AI tracking switched ON for the client (the user's switch, in the app) and a DataForSEO key on the server. Runs every prompt on every enabled platform (a new cycle), or just the promptIds / platforms given (manual runs). Answers arrive within minutes to an hour; read them with ai_visibility. The server's daily AI spend limit still applies.",
       inputSchema: {
         project: PROJECT,
         promptIds: z.array(z.string()).optional().describe("Only these prompts (ids from ai_prompts). Default: all."),
         platforms: z.array(z.string()).optional().describe("Only these platforms (chatgpt, gemini, ai_overview, ai_mode, copilot, claude, perplexity). Default: all enabled."),
         confirm: z.boolean().optional().describe("true: send the runs. Omit: only say what it would cost."),
+        confirmToken: CONFIRM_TOKEN,
       },
     },
-    guarded(async ({ project, promptIds, platforms, confirm }) => {
+    guarded(async ({ project, promptIds, platforms, confirm, confirmToken }) => {
       const p = await resolveProject(project);
       const bad = (platforms ?? []).filter((x) => !isPlatformId(x));
       if (bad.length) throw new Error(`Unknown platform ${bad.join(", ")}.`);
-      const out = await ai("POST", `run?client=${q(p.id)}`, { promptIds, platforms, confirm: confirm === true });
+      const { out, quoteFirst } = await aiPaid(`run?client=${q(p.id)}`, { promptIds, platforms }, { confirm, confirmToken });
       if (out.dryRun) {
-        return json({ project: projectRef(p), dryRun: true, wouldSend: out.runs, costUsd: out.costUsd, estimate: out.estimate, needsPilot: out.needsPilot, summary: `Would send ${out.runs} runs for about $${out.costUsd}${out.estimate ? " (an estimate)" : ""}. Nothing was sent: pass confirm: true after the user's yes.` });
+        return json({ project: projectRef(p), dryRun: true, wouldSend: out.runs, costUsd: out.costUsd, estimate: out.estimate, needsPilot: out.needsPilot, ...tokenFields(out), summary: `Would send ${out.runs} runs for about $${out.costUsd}${out.estimate ? " (an estimate)" : ""}. Nothing was sent: pass confirm: true and the confirmToken after the user's yes.${quoteFirst ? ` ${QUOTE_FIRST_NOTE}` : ""}` });
       }
       return json({ project: projectRef(p), sent: out.run.posted, queued: out.run.queued, costUsd: out.run.costUsd, stopped: out.run.stopped ?? null, error: out.run.error ?? null, refused: out.run.errors ?? 0, stillQueued: out.run.postFailed ?? 0, note: "The answers arrive within minutes to an hour. Read them with ai_visibility. A request that failed as a whole leaves its runs queued; the server tries them again by itself (ai_prompts → status.failing says when)." });
     }),
@@ -235,15 +248,15 @@ export function registerAiTools(server) {
     {
       title: "Price Claude and Perplexity with ten real calls",
       description:
-        "Costs money (about $0.20): a dry run until confirm: true. Claude and Perplexity answers are priced by tokens, so their price is measured, not guessed: ten real calls (five each, on the client's own prompts); the real cost of each then replaces the estimate and the two platforms can be switched on in Settings. Always call it first without confirm, show the user the number of calls and the estimate, and run it only on their explicit yes. Needs at least one saved prompt (not the tracking switch). Their answers are labelled 'API answer'.",
-      inputSchema: { project: PROJECT, confirm: z.boolean().optional() },
+        "Costs money (about $0.20): a dry run until confirm: true. Claude and Perplexity answers are priced by tokens, so their price is measured, not guessed: ten real calls (five each, on the client's own prompts); the real cost of each then replaces the estimate and the two platforms can be switched on in Settings. Always call it first without confirm, show the user the number of calls and the estimate, and run it only on their explicit yes. The dry run carries a confirmToken (the server signs the price into it); confirm: true must pass it back, or nothing is sent. Needs at least one saved prompt (not the tracking switch). Their answers are labelled 'API answer'.",
+      inputSchema: { project: PROJECT, confirm: z.boolean().optional(), confirmToken: CONFIRM_TOKEN },
     },
-    guarded(async ({ project, confirm }) => {
+    guarded(async ({ project, confirm, confirmToken }) => {
       const p = await resolveProject(project);
-      const out = await ai("POST", `pilot?client=${q(p.id)}`, { confirm: confirm === true });
+      const { out, quoteFirst } = await aiPaid(`pilot?client=${q(p.id)}`, {}, { confirm, confirmToken });
       if (out.done) return json({ project: projectRef(p), done: true, summary: "Both prices are already measured." });
       if (out.blocked) return json({ project: projectRef(p), blocked: out.blocked });
-      if (out.dryRun) return json({ project: projectRef(p), dryRun: true, platforms: out.platforms, calls: out.calls, estimateUsd: out.estimateUsd, summary: `Would send ${out.calls} real calls (${out.platforms.join(" and ")}), about $${out.estimateUsd} by the estimate. Nothing was sent: pass confirm: true after the user's yes.` });
+      if (out.dryRun) return json({ project: projectRef(p), dryRun: true, platforms: out.platforms, calls: out.calls, estimateUsd: out.estimateUsd, ...tokenFields(out), summary: `Would send ${out.calls} real calls (${out.platforms.join(" and ")}), about $${out.estimateUsd} by the estimate. Nothing was sent: pass confirm: true and the confirmToken after the user's yes.${quoteFirst ? ` ${QUOTE_FIRST_NOTE}` : ""}` });
       return json({ project: projectRef(p), sent: out.run?.posted ?? 0, calls: out.calls, stopped: out.run?.stopped ?? null, error: out.run?.error ?? null, refused: out.run?.errors ?? 0, note: "The answers arrive within minutes to a few hours; then ai_prompts shows the measured prices." });
     }),
   );
@@ -352,13 +365,13 @@ export function registerAiTools(server) {
     {
       title: "Ask every tracked keyword of AI Mode and the chat assistants now",
       description:
-        "Costs money (DataForSEO, and the model providers for Claude and Perplexity): a dry run until confirm: true, so always call it first without confirm, show the user the number of runs and the cost, and run it only on their yes. Needs the client's keyword switch ON (set_ai_tracking with keywords: true, after the user's yes). A new cycle: every tracked keyword exactly as typed on every keyword platform. Answers arrive within minutes to an hour; read them with ai_keyword_visibility. The server's daily AI spend limit still applies. Google's AI Overview is not run here: it comes free with each Google check.",
-      inputSchema: { project: PROJECT, confirm: z.boolean().optional().describe("true: send the runs. Omit: only say what it would cost.") },
+        "Costs money (DataForSEO, and the model providers for Claude and Perplexity): a dry run until confirm: true, so always call it first without confirm, show the user the number of runs and the cost, and run it only on their yes. The dry run carries a confirmToken (the server signs the price into it); confirm: true must pass it back, or nothing is sent. Needs the client's keyword switch ON (set_ai_tracking with keywords: true, after the user's yes). A new cycle: every tracked keyword exactly as typed on every keyword platform. Answers arrive within minutes to an hour; read them with ai_keyword_visibility. The server's daily AI spend limit still applies. Google's AI Overview is not run here: it comes free with each Google check.",
+      inputSchema: { project: PROJECT, confirm: z.boolean().optional().describe("true: send the runs. Omit: only say what it would cost."), confirmToken: CONFIRM_TOKEN },
     },
-    guarded(async ({ project, confirm }) => {
+    guarded(async ({ project, confirm, confirmToken }) => {
       const p = await resolveProject(project);
-      const out = await ai("POST", `keywords/run?client=${q(p.id)}`, { confirm: confirm === true });
-      if (out.dryRun) return json({ project: projectRef(p), dryRun: true, wouldSend: out.runs, keywords: out.keywords, platforms: out.platforms, costUsd: out.costUsd, estimate: out.estimate, needsPilot: out.needsPilot, summary: `Would send ${out.runs} runs (${out.keywords} keywords on ${out.platforms.length} platforms) for about $${out.costUsd}${out.estimate ? " (an estimate)" : ""}. Nothing was sent: pass confirm: true after the user's yes.` });
+      const { out, quoteFirst } = await aiPaid(`keywords/run?client=${q(p.id)}`, {}, { confirm, confirmToken });
+      if (out.dryRun) return json({ project: projectRef(p), dryRun: true, wouldSend: out.runs, keywords: out.keywords, platforms: out.platforms, costUsd: out.costUsd, estimate: out.estimate, needsPilot: out.needsPilot, ...tokenFields(out), summary: `Would send ${out.runs} runs (${out.keywords} keywords on ${out.platforms.length} platforms) for about $${out.costUsd}${out.estimate ? " (an estimate)" : ""}. Nothing was sent: pass confirm: true and the confirmToken after the user's yes.${quoteFirst ? ` ${QUOTE_FIRST_NOTE}` : ""}` });
       return json({ project: projectRef(p), sent: out.run.posted, queued: out.run.queued, costUsd: out.run.costUsd, stopped: out.run.stopped ?? null, error: out.run.error ?? null, refused: out.run.errors ?? 0, stillQueued: out.run.postFailed ?? 0, note: "The answers arrive within minutes to an hour. Read them with ai_keyword_visibility." });
     }),
   );
@@ -383,13 +396,13 @@ export function registerAiTools(server) {
     {
       title: "Run the LLM Mentions discovery for a client now",
       description:
-        "Costs money (DataForSEO, at most about $0.62): a dry run until confirm: true, so always call it first without confirm, show the user the number of requests and the ceiling, and run it only on their yes. Needs the client's monthly discovery switch ON (set_ai_tracking with mentions: true, after the user's yes). The server also runs it by itself once a month while the switch is on.",
-      inputSchema: { project: PROJECT, confirm: z.boolean().optional() },
+        "Costs money (DataForSEO, at most about $0.62): a dry run until confirm: true, so always call it first without confirm, show the user the number of requests and the ceiling, and run it only on their yes. The dry run carries a confirmToken (the server signs the price into it); confirm: true must pass it back, or nothing is asked. Needs the client's monthly discovery switch ON (set_ai_tracking with mentions: true, after the user's yes). The server also runs it by itself once a month while the switch is on.",
+      inputSchema: { project: PROJECT, confirm: z.boolean().optional(), confirmToken: CONFIRM_TOKEN },
     },
-    guarded(async ({ project, confirm }) => {
+    guarded(async ({ project, confirm, confirmToken }) => {
       const p = await resolveProject(project);
-      const out = await ai("POST", `mentions?client=${q(p.id)}`, { confirm: confirm === true });
-      if (out.dryRun) return json({ project: projectRef(p), dryRun: true, requests: out.requests, maxCostUsd: out.maxUsd, domain: out.domain, topics: out.topics, summary: out.domain ? `Would ask DataForSEO ${out.requests} times (${out.domain} on Google and ChatGPT, then the sites cited for ${out.topics.length} topic${out.topics.length === 1 ? "" : "s"}), at most $${out.maxUsd}. Nothing was asked: pass confirm: true after the user's yes.` : "This client has no web address to look up." });
+      const { out, quoteFirst } = await aiPaid(`mentions?client=${q(p.id)}`, {}, { confirm, confirmToken });
+      if (out.dryRun) return json({ project: projectRef(p), dryRun: true, requests: out.requests, maxCostUsd: out.maxUsd, domain: out.domain, topics: out.topics, ...tokenFields(out), summary: out.domain ? `Would ask DataForSEO ${out.requests} times (${out.domain} on Google and ChatGPT, then the sites cited for ${out.topics.length} topic${out.topics.length === 1 ? "" : "s"}), at most $${out.maxUsd}. Nothing was asked: pass confirm: true and the confirmToken after the user's yes.${quoteFirst ? ` ${QUOTE_FIRST_NOTE}` : ""}` : "This client has no web address to look up." });
       return json({ project: projectRef(p), pulled: out.run?.pulled ?? 0, costUsd: out.run?.costUsd ?? null, stopped: out.run?.stopped ?? null, skipped: out.run?.skipped ?? null, error: out.run?.error ?? null, ...(out.run?.partial ? { partial: true } : {}) });
     }),
   );

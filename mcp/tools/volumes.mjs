@@ -8,6 +8,7 @@ import { monthlyVolumesCost, normalizeVolumes, volumesCost } from "../../src/lib
 import { CLAUDE, clock, readTables, writeTables } from "../vaultWrite.mjs";
 import { DRY_RUN, PROJECT, guarded, json, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
 import { market } from "./competitors.mjs";
+import { CONFIRM_TOKEN, QUOTE_FIRST_NOTE, confirmHeaders, quoteFirst, tokenFields } from "../paidConfirm.mjs";
 
 const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
 const q = (p) => encodeURIComponent(p.id);
@@ -18,16 +19,16 @@ export function registerVolumeTools(server) {
     {
       title: "Searches a month and what ranking is worth",
       description:
-        "Each tracked keyword's Google Ads searches a month in ITS OWN city (not the whole country), the CPC, and what ranking #1 is worth a month: searches × 28% (the typical share of clicks at #1) × CPC. That last number is an ESTIMATE for ordering keywords by value, not a revenue forecast. A small city with no number falls back to its county and then its state, and each number says which area it is for (`area`, `areaLevel`). Sorted by worth. Numbers exist only once the client's switch (set_keyword_volumes) has run a task (the answer takes 1-3 hours). With `refresh: true` AND `confirm: true` it posts a new month's tasks now ($0.06 a place, plus up to two more for a place that falls back); without confirm it only shows the cost.",
-      inputSchema: { project: PROJECT, refresh: z.boolean().optional().describe("Post a new set of tasks now (the switch must be on)."), confirm: z.boolean().optional().describe("Must be true, with refresh, to spend.") },
+        "Each tracked keyword's Google Ads searches a month in ITS OWN city (not the whole country), the CPC, and what ranking #1 is worth a month: searches × 28% (the typical share of clicks at #1) × CPC. That last number is an ESTIMATE for ordering keywords by value, not a revenue forecast. A small city with no number falls back to its county and then its state, and each number says which area it is for (`area`, `areaLevel`). Sorted by worth. Numbers exist only once the client's switch (set_keyword_volumes) has run a task (the answer takes 1-3 hours). With `refresh: true` AND `confirm: true` it posts a new month's tasks now ($0.06 a place, plus up to two more for a place that falls back); without confirm it only shows the cost and a confirmToken (the server signs the price into it), which confirm: true must pass back or nothing is posted.",
+      inputSchema: { project: PROJECT, refresh: z.boolean().optional().describe("Post a new set of tasks now (the switch must be on)."), confirm: z.boolean().optional().describe("Must be true, with refresh, to spend."), confirmToken: CONFIRM_TOKEN },
     },
-    guarded(async ({ project, refresh, confirm }) => {
+    guarded(async ({ project, refresh, confirm, confirmToken }) => {
       const p = await resolveProject(project);
       let posted = null;
       if (refresh) {
         const dry = await market(`volumes/pull?client=${q(p)}`, { method: "POST" });
-        if (!confirm) return json({ project: projectRef(p), dryRun: true, wrote: false, summary: `A refresh posts ${dry.cost.tasks} task(s) for ${dry.places.length} place(s): $${dry.cost.usd} (up to $${dry.cost.worstUsd} if a small city has no number and falls back to its county and state). Pass confirm: true to post them.`, places: dry.places, cost: dry.cost, pending: dry.pending });
-        posted = await market(`volumes/pull?client=${q(p)}&confirm=1`, { method: "POST" });
+        if (!confirm || quoteFirst({ confirm, confirmToken }, dry)) return json({ project: projectRef(p), dryRun: true, wrote: false, summary: `A refresh posts ${dry.cost.tasks} task(s) for ${dry.places.length} place(s): $${dry.cost.usd} (up to $${dry.cost.worstUsd} if a small city has no number and falls back to its county and state). Pass confirm: true and the confirmToken to post them.${confirm ? ` ${QUOTE_FIRST_NOTE}` : ""}`, places: dry.places, cost: dry.cost, pending: dry.pending, ...tokenFields(dry) });
+        posted = await market(`volumes/pull?client=${q(p)}&confirm=1`, { method: "POST", headers: confirmHeaders(confirmToken) });
       }
       const r = await market(`volumes?client=${q(p)}`);
       const rows = [...r.volumes].sort((a, b) => (b.worth ?? -1) - (a.worth ?? -1) || (b.volume ?? -1) - (a.volume ?? -1));

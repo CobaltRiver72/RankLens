@@ -17,6 +17,7 @@ import { confirmedHome } from "../../src/lib/serp/point.ts";
 import { CLAUDE, clock, readTables, writeTables } from "../vaultWrite.mjs";
 import { DRY_RUN, PROJECT, guarded, json, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
 import { LIST_CADENCE, listCadenceText, market } from "./competitors.mjs";
+import { CONFIRM_TOKEN, QUOTE_FIRST_NOTE, confirmHeaders, quoteFirst, tokenFields } from "../paidConfirm.mjs";
 
 const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
 const q = (p) => encodeURIComponent(p.id);
@@ -129,10 +130,10 @@ export function registerReportExtraTools(server) {
     {
       title: "Take a picture of a keyword's Google results",
       description:
-        "SPENDS $0.004. A picture of the latest stored Google check for a tracked keyword, copied to RankLens's file storage so the client report can show how the page looked. DataForSEO keeps a search for 30 days, so the check must be newer than 29 days and have a task id (checks made before 8 Oct 2026 do not). Without confirm: true it is a dry run that shows the cost and whether the picture can be taken. A check already photographed is returned and costs nothing.",
-      inputSchema: { project: PROJECT, keyword: z.string(), confirm: z.boolean().optional().describe("Must be true to spend $0.004."), dryRun: DRY_RUN },
+        "SPENDS $0.004. A picture of the latest stored Google check for a tracked keyword, copied to RankLens's file storage so the client report can show how the page looked. DataForSEO keeps a search for 30 days, so the check must be newer than 29 days and have a task id (checks made before 8 Oct 2026 do not). Without confirm: true it is a dry run that shows the cost, whether the picture can be taken and a confirmToken (the server signs the price into it); confirm: true must pass that token back, or no picture is taken. A check already photographed is returned and costs nothing.",
+      inputSchema: { project: PROJECT, keyword: z.string(), confirm: z.boolean().optional().describe("Must be true to spend $0.004."), confirmToken: CONFIRM_TOKEN, dryRun: DRY_RUN },
     },
-    guarded(async ({ project, keyword, confirm, dryRun }) => {
+    guarded(async ({ project, keyword, confirm, confirmToken, dryRun }) => {
       const p = await resolveProject(project);
       const latest = await market(`latest?client=${q(p)}&items=0`);
       const check = (latest.checks || []).filter((c) => c.keyword === rosterKey(keyword)).sort((a, b) => b.checkedAt - a.checkedAt)[0];
@@ -140,8 +141,8 @@ export function registerReportExtraTools(server) {
       const dry = await market(`shots/take?client=${q(p)}&check=${encodeURIComponent(check.id)}`, { method: "POST" }).catch((e) => ({ refused: String(e?.message || e) }));
       if (dry.refused) return json({ project: projectRef(p), keyword, dryRun: true, wrote: false, summary: dry.refused });
       if (dry.shot) return json({ project: projectRef(p), keyword, wrote: false, summary: "That search already has a picture (nothing spent).", picture: { open: dry.shot.url, searchedAt: iso(dry.shot.checkedAt) } });
-      if (!confirm || dryRun) return json({ project: projectRef(p), keyword, dryRun: true, wrote: false, summary: `A picture of the ${new Date(check.checkedAt).toISOString().slice(0, 10)} search for "${keyword}" costs $${dry.costUsd}. Pass confirm: true to take it.`, costUsd: dry.costUsd });
-      const done = await market(`shots/take?client=${q(p)}&check=${encodeURIComponent(check.id)}&confirm=1`, { method: "POST" });
+      if (!confirm || dryRun || quoteFirst({ confirm, confirmToken }, dry)) return json({ project: projectRef(p), keyword, dryRun: true, wrote: false, summary: `A picture of the ${new Date(check.checkedAt).toISOString().slice(0, 10)} search for "${keyword}" costs $${dry.costUsd}. Pass confirm: true and the confirmToken to take it.${confirm && !dryRun ? ` ${QUOTE_FIRST_NOTE}` : ""}`, costUsd: dry.costUsd, ...tokenFields(dry) });
+      const done = await market(`shots/take?client=${q(p)}&check=${encodeURIComponent(check.id)}&confirm=1`, { method: "POST", headers: confirmHeaders(confirmToken) });
       return json({ project: projectRef(p), keyword, wrote: true, summary: `Picture saved ($${done.costUsd}).`, picture: { open: done.shot.url, searchedAt: iso(done.shot.checkedAt) } });
     }),
   );

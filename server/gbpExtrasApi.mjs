@@ -17,6 +17,8 @@
 // POST /api/gbpx/draft?client=&cid=&review=&state=wanted|drafted   a reply draft (JSON body {"text": "..."} for drafted). Nothing is posted.
 // ---------------------------------------------------------------------------
 
+import { fromMcp } from "./paidConfirm.mjs";
+
 const WAIT_MS = 25_000;
 const MAX_BODY = 16 * 1024;
 
@@ -35,11 +37,23 @@ async function readBody(req) {
   }
 }
 
-export function createGbpExtrasApi({ extras, xstore, sendJson, readProject, now = Date.now, waitMs = WAIT_MS }) {
+export function createGbpExtrasApi({ extras, xstore, sendJson, readProject, paid = null, now = Date.now, waitMs = WAIT_MS }) {
   /** @type {Map<string, { startedAt: number, done: boolean, result?: object, error?: string, status?: number }>} */
   const jobs = new Map();
   const jobView = (j) => ({ startedAt: j.startedAt, done: j.done, ...(j.result ? { result: j.result } : {}), ...(j.error ? { error: j.error } : {}) });
   const list = (v) => (v ? String(v).split(",").map((x) => x.trim()).filter(Boolean) : null);
+  // From Claude's MCP, a paid route's dry run carries a quote and the confirmed call needs the token it gave (server/paidConfirm.mjs). A person in the app is not gated.
+  const quoted = (req, body, spec) => (paid && spec ? paid.withQuote(req, body, spec) : body);
+  const held = (req, res, spec) => {
+    const h = spec ? paid?.gate(req, spec) : null;
+    return h ? (sendJson(res, h.status, h.body), true) : false;
+  };
+  /** The price spec of a paid read or switch, worked out only for a call from the MCP (the app never needs it). */
+  const specFor = async (req, project, feature, route, params, field) => {
+    if (!paid || !fromMcp(req)) return null;
+    const pl = await extras.plan(project, feature, { cids: params.cids ?? null });
+    return { route, params: { ...params, client: project.id, feature }, priceUsd: pl.blocked || !pl.keyOnServer ? 0 : pl[field], summary: `${feature} for ${pl.businesses ?? 0} business(es)${field === "monthlyUsd" ? ", every month" : ""}` };
+  };
 
   return async function handle(req, res, url) {
     const p = url.pathname;
@@ -73,7 +87,10 @@ export function createGbpExtrasApi({ extras, xstore, sendJson, readProject, now 
       if (req.method === "POST" && p === "/api/gbpx/pull") {
         const feature = q("feature");
         const o = { confirm: q("confirm") === "1", cids: list(q("cids")), trigger: "person" };
-        if (!o.confirm) return sendJson(res, 200, await extras.pull(project, feature, o)), true;
+        // The price is the plan's: nothing is quoted for a read that cannot run (no key, nothing to compare with).
+        const gate = await specFor(req, project, feature, "POST /api/gbpx/pull", { cids: o.cids ? [...o.cids].sort() : null }, "usd");
+        if (!o.confirm) return sendJson(res, 200, quoted(req, await extras.pull(project, feature, o), gate)), true;
+        if (held(req, res, gate)) return true;
         const key = `${client}|${feature}`;
         if (jobs.get(key) && !jobs.get(key).done) return sendJson(res, 409, { ok: false, code: "already-running", message: "A read for this client is still running: wait for it (GET /api/gbpx/job).", job: jobView(jobs.get(key)) }), true;
         const job = { startedAt: now(), done: false };
@@ -94,8 +111,13 @@ export function createGbpExtrasApi({ extras, xstore, sendJson, readProject, now 
       }
       if (req.method === "GET" && p === "/api/gbpx/switches") return sendJson(res, 200, { ok: true, ...(await extras.switches(project)) }), true;
       if (req.method === "POST" && p === "/api/gbpx/switch") {
-        const r = await extras.setSwitch(project, q("feature"), { on: q("on") === "1", confirm: q("confirm") === "1" });
-        return sendJson(res, r.ok === false ? (r.code === "no-key" || r.code === "blocked" ? 400 : 429) : 200, r), true;
+        const on = q("on") === "1";
+        const confirm = q("confirm") === "1";
+        // Switching ON lets the monthly pass spend every month: from the MCP it is priced at the month and needs the quote's token. Off is free.
+        const gate = on ? await specFor(req, project, q("feature"), "POST /api/gbpx/switch", {}, "monthlyUsd") : null;
+        if (confirm && held(req, res, gate)) return true;
+        const r = await extras.setSwitch(project, q("feature"), { on, confirm });
+        return sendJson(res, r.ok === false ? (r.code === "no-key" || r.code === "blocked" ? 400 : 429) : 200, confirm ? r : quoted(req, r, gate)), true;
       }
       if (req.method === "POST" && p === "/api/gbpx/draft") {
         const cid = q("cid");

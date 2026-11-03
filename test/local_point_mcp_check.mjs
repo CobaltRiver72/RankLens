@@ -154,7 +154,9 @@ async function main() {
   const est = await call("set_home_point", { project: P.id, find: true });
   assert.equal(est.wrote, false);
   assert.equal(est.costUsd, 0.002);
-  await call("set_home_point", { project: P.id, find: true, confirm: true }, { expectError: true });
+  assert.ok(est.confirmToken, "the preview carries the server's signed quote");
+  assert.equal((await call("set_home_point", { project: P.id, find: true, confirm: true })).dryRun, true, "confirm: true without the token only answers with the quote");
+  await call("set_home_point", { project: P.id, find: true, confirm: true, confirmToken: est.confirmToken }, { expectError: true });
   log("  ok: find shows its cost ($0.002) first; with confirm it needs a DataForSEO key and a spend guard");
 
   // Where a keyword is checked from.

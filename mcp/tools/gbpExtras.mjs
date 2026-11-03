@@ -16,6 +16,7 @@
 import { z } from "zod";
 import { authedFetch } from "../vaultSource.mjs";
 import { DRY_RUN, PROJECT, guarded, json, projectRef, resolveProject } from "../toolkit.mjs";
+import { CONFIRM_TOKEN, QUOTE_FIRST_NOTE, confirmHeaders, quoteOf, tokenFields } from "../paidConfirm.mjs";
 
 const enc = encodeURIComponent;
 const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
@@ -273,18 +274,19 @@ export function registerGbpExtrasTools(server) {
     {
       title: "Buy a Business Profile read (price first)",
       description:
-        'SPENDS DataForSEO money, only on the owner\'s yes. Without confirm: true it is only the PRICE: nothing is called, stored or reserved; say the cost to the owner first. feature "reviews": the reviews of the client and the top 3 (the 12-month history once per business, about $0.02 each, then 60 a month); "posts": each one\'s profile (photo count, services, attributes, description) and posts; "other-sites": the reviews Google shows from other sites. A business read in the last 25 days (by GBP tracking or anything) is skipped, so nothing is bought twice. Every read goes through the daily spend ceiling and the spend ledger; at the ceiling it stops and keeps what it has. Standard queue: it can take several minutes; a read still going is followed for a while, then say so (do not start it twice).',
-      inputSchema: { project: PROJECT, feature: FEATURE, confirm: z.boolean().optional().describe("Must be true, on the owner's yes, to spend. Without it this is only the price."), cids: z.array(z.string()).max(10).optional().describe("Read these businesses instead of the automatic top 3.") },
+        'SPENDS DataForSEO money, only on the owner\'s yes. Without confirm: true it is only the PRICE: nothing is called, stored or reserved; say the cost to the owner first. feature "reviews": the reviews of the client and the top 3 (the 12-month history once per business, about $0.02 each, then 60 a month); "posts": each one\'s profile (photo count, services, attributes, description) and posts; "other-sites": the reviews Google shows from other sites. A business read in the last 25 days (by GBP tracking or anything) is skipped, so nothing is bought twice. Every read goes through the daily spend ceiling and the spend ledger; at the ceiling it stops and keeps what it has. Standard queue: it can take several minutes; a read still going is followed for a while, then say so (do not start it twice). The price comes with a confirmToken (the server signs it into the quote); confirm: true must pass it back, or nothing is bought.',
+      inputSchema: { project: PROJECT, feature: FEATURE, confirm: z.boolean().optional().describe("Must be true, on the owner's yes, to spend. Without it this is only the price."), confirmToken: CONFIRM_TOKEN, cids: z.array(z.string()).max(10).optional().describe("Read these businesses instead of the automatic top 3.") },
     },
-    guarded(async ({ project, feature, confirm, cids }) => {
+    guarded(async ({ project, feature, confirm, confirmToken, cids }) => {
       const p = await resolveProject(project);
       const qs = `client=${enc(p.id)}&feature=${feature}${cids?.length ? `&cids=${enc(cids.join(","))}` : ""}`;
-      if (!confirm) {
+      // The price (and, from the MCP, the server's quote) comes from the dry run: also fetched when confirm: true came without the token.
+      if (!confirm || !confirmToken) {
         const { res, body } = await gbpxCall(`pull?${qs}`, { method: "POST" });
         if (!res.ok || !body?.ok) throw new Error(`Business Profile extras: HTTP ${res.status}${body?.message ? ` — ${body.message}` : ""}`);
-        return json({ project: projectRef(p), dryRun: true, wrote: false, summary: body.blocked ? `Can't read yet: ${body.blocked}` : `Would read ${body.reading} of ${body.businesses} business(es): ${usd(body.usd)}${body.monthlyUsd ? ` (${usd(body.monthlyUsd)} a month once started)` : ""}. Say the cost to the owner and pass confirm: true on their yes.`, plan: planOut(body) });
+        if (!confirm || quoteOf(body)) return json({ project: projectRef(p), dryRun: true, wrote: false, summary: body.blocked ? `Can't read yet: ${body.blocked}` : `Would read ${body.reading} of ${body.businesses} business(es): ${usd(body.usd)}${body.monthlyUsd ? ` (${usd(body.monthlyUsd)} a month once started)` : ""}. Say the cost to the owner and pass confirm: true and the confirmToken on their yes.${confirm ? ` ${QUOTE_FIRST_NOTE}` : ""}`, plan: planOut(body), ...tokenFields(body) });
       }
-      const first = await gbpxCall(`pull?${qs}&confirm=1`, { method: "POST" });
+      const first = await gbpxCall(`pull?${qs}&confirm=1`, { method: "POST", headers: confirmHeaders(confirmToken) });
       let { res, body } = first;
       if (res.status === 202 && body?.started) {
         const until = Date.now() + POLL_FOR_MS();
@@ -311,16 +313,21 @@ export function registerGbpExtrasTools(server) {
     {
       title: "Switch the review race or the posts and photos monthly read on or off",
       description:
-        'The per-client monthly switch (OFF for every client until the owner turns it on) of the review race ("reviews") or of the posts and photos ("posts"): once a month the server reads the client and the 3 businesses holding the top of its Maps results (reviews: the 12-month history once per business, then 60 a month, about $0.004 a business; posts and photos: the profile and 30 posts, about $0.005 a business). A business read lately by GBP tracking is skipped. SPENDS: without confirm: true (or with dryRun) it only shows the monthly price and writes nothing; say it to the owner and switch on only on their yes. Off is immediate. Each pass goes through the daily spend ceiling.',
-      inputSchema: { project: PROJECT, feature: MONTHLY, on: z.boolean(), confirm: z.boolean().optional().describe("Must be true, on the owner's yes, to switch on."), dryRun: DRY_RUN },
+        'The per-client monthly switch (OFF for every client until the owner turns it on) of the review race ("reviews") or of the posts and photos ("posts"): once a month the server reads the client and the 3 businesses holding the top of its Maps results (reviews: the 12-month history once per business, then 60 a month, about $0.004 a business; posts and photos: the profile and 30 posts, about $0.005 a business). A business read lately by GBP tracking is skipped. SPENDS: without confirm: true (or with dryRun) it only shows the monthly price and writes nothing; say it to the owner and switch on only on their yes. Off is immediate. Each pass goes through the daily spend ceiling. The monthly price comes with a confirmToken (the server signs it into the quote); switching on needs confirm: true and that token.',
+      inputSchema: { project: PROJECT, feature: MONTHLY, on: z.boolean(), confirm: z.boolean().optional().describe("Must be true, on the owner's yes, to switch on."), confirmToken: CONFIRM_TOKEN, dryRun: DRY_RUN },
     },
-    guarded(async ({ project, feature, on, confirm, dryRun }) => {
+    guarded(async ({ project, feature, on, confirm, confirmToken, dryRun }) => {
       const p = await resolveProject(project);
-      const go = on && confirm && !dryRun ? "&confirm=1" : "";
-      const { res, body } = await gbpxCall(`switch?client=${enc(p.id)}&feature=${feature}&on=${on ? 1 : 0}${go}`, { method: "POST" });
+      const wantGo = on && confirm && !dryRun;
+      // confirm: true without the token: the server's quote first (a dry run); nothing is switched on.
+      const go = wantGo && confirmToken ? "&confirm=1" : "";
+      let { res, body } = await gbpxCall(`switch?client=${enc(p.id)}&feature=${feature}&on=${on ? 1 : 0}${go}`, { method: "POST", ...(go ? { headers: confirmHeaders(confirmToken) } : {}) });
+      // Nothing was quoted (a price of nothing): there is no token to wait for, and the confirmed call goes on.
+      if (wantGo && !confirmToken && body?.dryRun && !quoteOf(body)) ({ res, body } = await gbpxCall(`switch?client=${enc(p.id)}&feature=${feature}&on=1&confirm=1`, { method: "POST" }));
+      if (wantGo && !confirmToken && body?.dryRun && quoteOf(body)) return json({ project: projectRef(p), dryRun: true, wrote: false, summary: `The ${body.label} read would cover ${body.businesses} businesses ${body.costWords}. ${QUOTE_FIRST_NOTE}`, monthlyUsd: body.monthlyUsd, firstExtraUsd: body.firstExtraUsd, nextReadUsd: body.nextReadUsd, ...tokenFields(body) });
       if (!body || (res.status >= 500 && !body.ok)) throw new Error(`Switch: HTTP ${res.status}${body?.message ? ` — ${body.message}` : ""}`);
       if (body.ok === false) return json({ project: projectRef(p), wrote: false, code: body.code, summary: body.message ?? "Not switched on." });
-      if (body.dryRun) return json({ project: projectRef(p), dryRun: true, wrote: false, summary: body.blocked ? `Can't switch on yet: ${body.blocked}` : `The ${body.label} read would cover ${body.businesses} businesses ${body.costWords}${body.firstExtraUsd ? `, plus ${usd(body.firstExtraUsd)} once for the first read's 12-month history` : ""}. Say it to the owner; switch on only with confirm: true on their yes.`, monthlyUsd: body.monthlyUsd, firstExtraUsd: body.firstExtraUsd, nextReadUsd: body.nextReadUsd });
+      if (body.dryRun) return json({ project: projectRef(p), dryRun: true, wrote: false, summary: body.blocked ? `Can't switch on yet: ${body.blocked}` : `The ${body.label} read would cover ${body.businesses} businesses ${body.costWords}${body.firstExtraUsd ? `, plus ${usd(body.firstExtraUsd)} once for the first read's 12-month history` : ""}. Say it to the owner; switch on only with confirm: true and the confirmToken on their yes.`, monthlyUsd: body.monthlyUsd, firstExtraUsd: body.firstExtraUsd, nextReadUsd: body.nextReadUsd, ...tokenFields(body) });
       return json({ project: projectRef(p), dryRun: false, wrote: true, summary: on ? `${body.label ?? feature} monthly read on: ${body.costWords}.` : `${feature === "reviews" ? "Review race" : "Posts and photos"} monthly read off.`, switch: body.switch });
     }),
   );

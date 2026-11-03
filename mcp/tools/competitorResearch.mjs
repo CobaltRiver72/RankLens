@@ -12,6 +12,7 @@ import { reclaimNote } from "../../src/lib/research/broken.ts";
 import { CLAUDE, clock, writeTables } from "../vaultWrite.mjs";
 import { authedFetch } from "../vaultSource.mjs";
 import { DRY_RUN, PROJECT, guarded, json, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
+import { CONFIRM_TOKEN, QUOTE_FIRST_NOTE, confirmHeaders, quoteOf, tokenFields } from "../paidConfirm.mjs";
 
 const enc = encodeURIComponent;
 const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
@@ -39,28 +40,32 @@ export const PULL = z
     rows: z.number().int().min(1).max(1000).optional().describe("Rows to ask for per site (the default is small and cheap)."),
     competitors: z.array(z.string().min(3).max(120)).max(30).optional().describe("Domains to read (default: the competitors chosen for the client)."),
   })
-  .describe("Read this from the API now. Without confirm: true it only returns the price and what would be read.");
+  .describe("Read this from the API now. Without confirm: true it only returns the price, what would be read and a confirmToken (the server signs the price into it); confirm: true must pass the token back.");
 export const CONFIRM = z.boolean().optional().describe("Must be true, together with pull, to spend. Without it a pull is only the price.");
 
 /**
  * The pull of one feature. Without `confirm` this is the server's plan (the price, the sites): nothing is called and nothing is written.
- * With it the server reads (the ceiling decides), and a read still going after 25 s is followed until it is done.
+ * With it the server reads (the ceiling decides), and a read still going after 25 s is followed until it is done. From the MCP the dry run carries the
+ * server's quote (`tokens`: the confirmToken), the paid call must send it back, and `confirm` without it answers with the quote and reads nothing.
  * @returns {Promise<{ dryRun: boolean, summary: string, plan?: object, result?: object, still?: object }>}
  */
-export async function runPull(p, feature, pull, confirm) {
+export async function runPull(p, feature, pull, confirm, confirmToken) {
   const qs = new URLSearchParams({ client: p.id, feature, source: pull.source, ...(pull.method ? { method: pull.method } : {}), ...(pull.rows ? { rows: String(pull.rows) } : {}), ...(pull.competitors?.length ? { competitors: pull.competitors.join(",") } : {}) });
-  if (!confirm) {
+  if (!confirm || !confirmToken) {
     const { res, body } = await researchCall(`pull?${qs}`, { method: "POST" });
     if (!res.ok || !body?.ok) throw new Error(`Research: HTTP ${res.status}${body?.message ? ` — ${body.message}` : ""}`);
+    // confirm: true without the token, and nothing quoted (a price of nothing): there is no token to wait for, and the read goes on.
+    if (confirm && !quoteOf(body)) return runPull(p, feature, pull, confirm, "none");
     const reading = (body.targets ?? []).filter((t) => t.action === "read").map((t) => t.domain);
     const skipped = (body.targets ?? []).filter((t) => t.action === "skip");
     return {
       dryRun: true,
-      summary: `${reading.length ? `Would read ${reading.length} site${reading.length === 1 ? "" : "s"} (${reading.join(", ")}) from ${pull.source}: ${body.estimate?.label}.` : `Nothing to read: ${body.note ?? "no sites."}`}${skipped.length ? ` Skipped: ${skipped.map((s) => `${s.domain} (${s.reason})`).join("; ")}.` : ""} Nothing was called and nothing was spent. Say the price to the owner; pass confirm: true after his yes.${body.keyOnServer ? "" : ` Note: this server has no ${pull.source} key yet (Imports → API connections).`}`,
+      summary: `${reading.length ? `Would read ${reading.length} site${reading.length === 1 ? "" : "s"} (${reading.join(", ")}) from ${pull.source}: ${body.estimate?.label}.` : `Nothing to read: ${body.note ?? "no sites."}`}${skipped.length ? ` Skipped: ${skipped.map((s) => `${s.domain} (${s.reason})`).join("; ")}.` : ""} Nothing was called and nothing was spent. Say the price to the owner; pass confirm: true and the confirmToken after his yes.${confirm ? ` ${QUOTE_FIRST_NOTE}` : ""}${body.keyOnServer ? "" : ` Note: this server has no ${pull.source} key yet (Imports → API connections).`}`,
       plan: body,
+      tokens: tokenFields(body),
     };
   }
-  const first = await researchCall(`pull?${qs}&confirm=1`, { method: "POST" });
+  const first = await researchCall(`pull?${qs}&confirm=1`, { method: "POST", headers: confirmToken === "none" ? {} : confirmHeaders(confirmToken) });
   let { res, body } = first;
   if (res.status === 202 && body?.started) {
     const until = Date.now() + POLL_FOR_MS();
@@ -93,20 +98,21 @@ export function registerCompetitorResearchTools(server) {
     {
       title: "Competitors' top pages",
       description:
-        "Each chosen competitor's pages that bring it organic traffic, from the newest stored read (Ahrefs top-pages or DataForSEO Labs relevant_pages): the page, its estimated traffic a month, how many keywords it ranks for, its top keyword and that keyword's position and volume, and `keywordsInGap`: the stored keyword_gap keywords that rank on that very page (read keyword_gap with that competitor for the numbers). Read-only over what is stored: it says when each competitor was read and from which API, and that nothing is stored yet when it has not been. `pull: { source }` reads them now: it SPENDS (DataForSEO about $0.012 + $0.00012 a page; Ahrefs about 21 units a page, at least 50 a site) and without `confirm: true` it only returns the price, writing and calling nothing; say the price to the owner first. Traffic is an estimate, US-wide, not what the competitor's analytics would show.",
+        "Each chosen competitor's pages that bring it organic traffic, from the newest stored read (Ahrefs top-pages or DataForSEO Labs relevant_pages): the page, its estimated traffic a month, how many keywords it ranks for, its top keyword and that keyword's position and volume, and `keywordsInGap`: the stored keyword_gap keywords that rank on that very page (read keyword_gap with that competitor for the numbers). Read-only over what is stored: it says when each competitor was read and from which API, and that nothing is stored yet when it has not been. `pull: { source }` reads them now: it SPENDS (DataForSEO about $0.012 + $0.00012 a page; Ahrefs about 21 units a page, at least 50 a site) and without `confirm: true` it only returns the price, writing and calling nothing; say the price to the owner first. The price comes with a confirmToken (the server signs it into the quote); confirm: true must pass it back, or nothing is bought. Traffic is an estimate, US-wide, not what the competitor's analytics would show.",
       inputSchema: {
         project: PROJECT,
         competitor: z.string().optional().describe("Only this competitor (a domain)."),
         limitPerCompetitor: z.number().int().min(1).max(200).optional().describe("Pages per competitor (default 20, most traffic first)."),
         pull: PULL.optional(),
         confirm: CONFIRM,
+        confirmToken: CONFIRM_TOKEN,
       },
     },
-    guarded(async ({ project, competitor, limitPerCompetitor = 20, pull, confirm }) => {
+    guarded(async ({ project, competitor, limitPerCompetitor = 20, pull, confirm, confirmToken }) => {
       const p = await resolveProject(project);
       let pulled = null;
-      if (pull) pulled = await runPull(p, "pages", pull, confirm);
-      if (pulled?.dryRun) return json({ project: projectRef(p), dryRun: true, wrote: false, spends: false, summary: pulled.summary, plan: pulled.plan });
+      if (pull) pulled = await runPull(p, "pages", pull, confirm, confirmToken);
+      if (pulled?.dryRun) return json({ project: projectRef(p), dryRun: true, wrote: false, spends: false, summary: pulled.summary, plan: pulled.plan, ...pulled.tokens });
       const r = await researchRead(`pages?client=${enc(p.id)}`);
       const want = competitor ? competitor.toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/.*$/, "") : null;
       const byDomain = new Map();
@@ -146,28 +152,31 @@ export function registerCompetitorResearchTools(server) {
     {
       title: "Domain Rating and traffic over time",
       description:
-        "The client against its chosen competitors, month by month, from what is stored: Domain Rating (Ahrefs) or DataForSEO's own rank (0-100, a different scale: the two are never mixed in one series), estimated organic traffic a month, referring domains and keywords in Google, with the change over the last 12 months for each site and the date and source of its last read. Every read is stored dated and kept, so the history grows; a site's month is read ONCE and never bought again (a second read in the same month is refused by the server and says so). Read-only over what is stored. `pull: { source }` reads this month now: it SPENDS (Ahrefs about 150 units a site: three requests of at least 50; DataForSEO about $0.15 a site for a 24-month first read, less after) and without `confirm: true` it only returns the price and which sites would be read or skipped. `switchMonthly: { on, source }` is the client's standing monthly read (OFF for every client until the owner switches it on): it reads each site once a month; turning it on SPENDS every month, so without `confirm: true` it only returns the monthly cost. Turning it off needs no confirm. Agree both with the owner first.",
+        "The client against its chosen competitors, month by month, from what is stored: Domain Rating (Ahrefs) or DataForSEO's own rank (0-100, a different scale: the two are never mixed in one series), estimated organic traffic a month, referring domains and keywords in Google, with the change over the last 12 months for each site and the date and source of its last read. Every read is stored dated and kept, so the history grows; a site's month is read ONCE and never bought again (a second read in the same month is refused by the server and says so). Read-only over what is stored. `pull: { source }` reads this month now: it SPENDS (Ahrefs about 150 units a site: three requests of at least 50; DataForSEO about $0.15 a site for a 24-month first read, less after) and without `confirm: true` it only returns the price and which sites would be read or skipped. `switchMonthly: { on, source }` is the client's standing monthly read (OFF for every client until the owner switches it on): it reads each site once a month; turning it on SPENDS every month, so without `confirm: true` it only returns the monthly cost. Turning it off needs no confirm. Agree both with the owner first. The price comes with a confirmToken (the server signs it into the quote); confirm: true must pass it back, or nothing is bought.",
       inputSchema: {
         project: PROJECT,
         months: z.number().int().min(1).max(120).optional().describe("Months of history to list per site (default 24, newest last)."),
         pull: z.object({ source: z.enum(["dataforseo", "ahrefs"]) }).optional().describe("Read this month now from this API (the owner's pick). Without confirm: true: only the price."),
         switchMonthly: z.object({ on: z.boolean(), source: z.enum(["dataforseo", "ahrefs"]).optional() }).optional().describe("Switch the monthly read on or off. On needs confirm: true (it spends every month)."),
         confirm: CONFIRM,
+        confirmToken: CONFIRM_TOKEN,
       },
     },
-    guarded(async ({ project, months = 24, pull, switchMonthly, confirm }) => {
+    guarded(async ({ project, months = 24, pull, switchMonthly, confirm, confirmToken }) => {
       const p = await resolveProject(project);
       let sw = null;
       if (switchMonthly) {
-        const qs = new URLSearchParams({ client: p.id, on: switchMonthly.on ? "1" : "0", ...(switchMonthly.source ? { source: switchMonthly.source } : {}), ...(confirm && switchMonthly.on ? { confirm: "1" } : {}) });
-        const { res, body } = await researchCall(`authority/switch?${qs}`, { method: "POST" });
+        const qs = new URLSearchParams({ client: p.id, on: switchMonthly.on ? "1" : "0", ...(switchMonthly.source ? { source: switchMonthly.source } : {}), ...(confirm && confirmToken && switchMonthly.on ? { confirm: "1" } : {}) });
+        let { res, body } = await researchCall(`authority/switch?${qs}`, { method: "POST", ...(confirm && confirmToken && switchMonthly.on ? { headers: confirmHeaders(confirmToken) } : {}) });
+        // confirm: true without the token: the dry run above is the quote; with nothing quoted (a price of nothing) the switch goes on.
+        if (confirm && !confirmToken && switchMonthly.on && body?.dryRun && !quoteOf(body)) ({ res, body } = await researchCall(`authority/switch?${new URLSearchParams({ client: p.id, on: "1", ...(switchMonthly.source ? { source: switchMonthly.source } : {}), confirm: "1" })}`, { method: "POST" }));
         if (!res.ok || !body?.ok) throw new Error(`Research switch: HTTP ${res.status}${body?.message ? ` — ${body.message}` : ""}`);
         sw = { dryRun: !!body.dryRun, wrote: !!body.wrote, on: body.switch?.on ?? false, source: body.source ?? body.switch?.source ?? null, sites: body.domains ?? null, monthlyCost: body.monthly ?? null, note: body.note ?? (body.wrote ? (switchMonthly.on ? "The monthly read is on." : "The monthly read is off.") : "Nothing changed.") };
-        if (body.dryRun) return json({ project: projectRef(p), dryRun: true, wrote: false, spends: false, summary: `Switching the monthly read on would read ${body.domains} site${body.domains === 1 ? "" : "s"} once a month from ${body.source}: ${body.monthly?.label}. Nothing was changed. Say the monthly cost to the owner; pass confirm: true after his yes.`, switch: sw });
+        if (body.dryRun) return json({ project: projectRef(p), dryRun: true, wrote: false, spends: false, summary: `Switching the monthly read on would read ${body.domains} site${body.domains === 1 ? "" : "s"} once a month from ${body.source}: ${body.monthly?.label}. Nothing was changed. Say the monthly cost to the owner; pass confirm: true and the confirmToken after his yes.${confirm ? ` ${QUOTE_FIRST_NOTE}` : ""}`, switch: sw, ...tokenFields(body) });
       }
       let pulled = null;
-      if (pull) pulled = await runPull(p, "authority", pull, confirm);
-      if (pulled?.dryRun) return json({ project: projectRef(p), dryRun: true, wrote: false, spends: false, summary: pulled.summary, plan: pulled.plan, ...(sw ? { switch: sw } : {}) });
+      if (pull) pulled = await runPull(p, "authority", pull, confirm, confirmToken);
+      if (pulled?.dryRun) return json({ project: projectRef(p), dryRun: true, wrote: false, spends: false, summary: pulled.summary, plan: pulled.plan, ...pulled.tokens, ...(sw ? { switch: sw } : {}) });
       const r = await researchRead(`authority?client=${enc(p.id)}`);
       const series = buildSeries({ client: r.domain ?? "", competitors: r.competitors ?? [], rows: r.rows, prefer: r.switch?.source });
       const sites = series.map((s) => {
@@ -208,22 +217,23 @@ export function registerCompetitorResearchTools(server) {
     {
       title: "Links to dead pages (reclaim)",
       description:
-        "Links from other sites to the client's pages that now answer 404 or 410, from the newest stored read (Ahrefs broken-backlinks or DataForSEO Backlinks, filtered to broken targets): the linking page, the dead URL, its anchor, the linking site's strength (Ahrefs DR; none on DataForSEO), when it was first seen, and `suggestion`: the live page to redirect it to, chosen from the site inventory (list_site_pages) by the words in the dead URL's slug (`weak: true` means no page shares a word and the home page is offered). Read-only over what is stored. `pull: { source }` reads now: it SPENDS (DataForSEO about $0.024 + $0.000036 a row; Ahrefs about 6 units a row, at least 50) and without `confirm: true` it only returns the price. `queue: true` files the rows in Backlinks → Action queue as 'reclaim' items (to do), with the redirect page and a note; a link already queued is left alone; dryRun first. Nothing is redirected, changed or deleted: a person makes the redirect.",
+        "Links from other sites to the client's pages that now answer 404 or 410, from the newest stored read (Ahrefs broken-backlinks or DataForSEO Backlinks, filtered to broken targets): the linking page, the dead URL, its anchor, the linking site's strength (Ahrefs DR; none on DataForSEO), when it was first seen, and `suggestion`: the live page to redirect it to, chosen from the site inventory (list_site_pages) by the words in the dead URL's slug (`weak: true` means no page shares a word and the home page is offered). Read-only over what is stored. `pull: { source }` reads now: it SPENDS (DataForSEO about $0.024 + $0.000036 a row; Ahrefs about 6 units a row, at least 50) and without `confirm: true` it only returns the price. The price comes with a confirmToken (the server signs it into the quote); confirm: true must pass it back, or nothing is bought. `queue: true` files the rows in Backlinks → Action queue as 'reclaim' items (to do), with the redirect page and a note; a link already queued is left alone; dryRun first. Nothing is redirected, changed or deleted: a person makes the redirect.",
       inputSchema: {
         project: PROJECT,
         minDr: z.number().min(0).max(100).optional().describe("Only links from sites at least this strong (Ahrefs DR)."),
         limit: z.number().int().min(1).max(500).optional().describe("Rows to list or queue (default 100, strongest first)."),
         pull: PULL.optional(),
         confirm: CONFIRM,
+        confirmToken: CONFIRM_TOKEN,
         queue: z.boolean().optional().describe("File the listed rows in the Action queue as reclaim items. Use dryRun: true first."),
         dryRun: DRY_RUN,
       },
     },
-    guarded(async ({ project, minDr, limit = 100, pull, confirm, queue, dryRun }) => {
+    guarded(async ({ project, minDr, limit = 100, pull, confirm, confirmToken, queue, dryRun }) => {
       const p = await resolveProject(project);
       let pulled = null;
-      if (pull) pulled = await runPull(p, "broken", pull, confirm);
-      if (pulled?.dryRun) return json({ project: projectRef(p), dryRun: true, wrote: false, spends: false, summary: pulled.summary, plan: pulled.plan });
+      if (pull) pulled = await runPull(p, "broken", pull, confirm, confirmToken);
+      if (pulled?.dryRun) return json({ project: projectRef(p), dryRun: true, wrote: false, spends: false, summary: pulled.summary, plan: pulled.plan, ...pulled.tokens });
       const r = await researchRead(`broken?client=${enc(p.id)}`);
       const rows = r.rows.filter((x) => minDr == null || (x.dr ?? 0) >= minDr).slice(0, limit);
       const shown = rows.map((x) => ({

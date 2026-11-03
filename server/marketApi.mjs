@@ -99,7 +99,7 @@ import { reportData, reportOptions } from "./reportData.mjs";
 import { marketSnapshot, specFromQuery } from "./snapshotData.mjs";
 import { reviewStats } from "../src/lib/gbp/tracking.ts";
 import { gaveUpOf, scanSummary } from "./gridScanner.mjs";
-import { fromMcp } from "./paidConfirm.mjs";
+import { fromMcp, priceOfEstimate } from "./paidConfirm.mjs";
 import { areaView } from "./areaShops.mjs";
 import { areaLabel, worthPerMonth } from "../src/lib/volumes/volumes.ts";
 import { monthlyShotsCost, normalizeReportShots, pickForSet, shotsCost } from "../src/lib/shots/shots.ts";
@@ -140,6 +140,12 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
     return Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), 3650) : dflt;
   };
   const opt = (url, k) => url.searchParams.get(k) || null;
+  // From Claude's MCP, a paid route's dry run carries a quote and the confirmed call needs the token it gave (server/paidConfirm.mjs). A person in the app is not gated.
+  const quoted = (req, body, spec) => (paid ? paid.withQuote(req, body, spec) : body);
+  const held = (req, res, spec) => {
+    const h = paid?.gate(req, spec);
+    return h ? (sendJson(res, h.status, h.body), true) : false;
+  };
   /** ?kind=maps reads the map pack checks (Google Maps' businesses), ?kind=finder the Local Finder lists; the default is the Google results page. */
   const kindOf = (url) => (["maps", "finder"].includes(url.searchParams.get("kind")) ? url.searchParams.get("kind") : "organic");
   /** Which competitor-linking sites are spam, and which sites the client already has links from (server/competitorSpam.mjs). Tests may replace it. */
@@ -345,7 +351,9 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
           if (!gbp) return sendJson(res, 503, { ok: false, code: "gbp-off", message: "Business profile reads aren't set up on this server." }), true;
           if (!project.gbpTracking?.on) return sendJson(res, 409, { ok: false, code: "tracking-off", message: "GBP tracking is off for this client: switch it on first (it shows its cost)." }), true;
           const pl = gbp.plan(project, { force: true, keywords });
-          if (q("confirm") !== "1") return sendJson(res, 200, { ok: true, dryRun: true, costUsd: pl.runUsd, businesses: pl.businesses.length, due: { profile: pl.due.profile.length, reviews: pl.due.reviews.length, posts: pl.due.posts.length } }), true;
+          const gate = { route: "POST /api/market/gbp/run", params: { client }, priceUsd: pl.runUsd, summary: `${pl.businesses.length} business profile(s)` };
+          if (q("confirm") !== "1") return sendJson(res, 200, quoted(req, { ok: true, dryRun: true, costUsd: pl.runUsd, businesses: pl.businesses.length, due: { profile: pl.due.profile.length, reviews: pl.due.reviews.length, posts: pl.due.posts.length } }, gate)), true;
+          if (held(req, res, gate)) return true;
           const run = {};
           await gbp.run({ project: [project], trackedKeyword: keywords }, run, { projectId: client, force: true });
           if (run.gbp?.busy && !run.gbp.clients) return sendJson(res, 409, { ok: false, code: "busy", message: "A read for this client is already running." }), true;
@@ -378,7 +386,9 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
           const pl = shots.plan(client, check);
           if (pl.existing) return sendJson(res, 200, { ok: true, shot: pl.existing, deduped: true, costUsd: 0 }), true;
           if (pl.reason) return sendJson(res, 409, { ok: false, code: "cannot", message: `No picture can be taken: ${pl.reason}.` }), true;
-          if (url.searchParams.get("confirm") !== "1") return sendJson(res, 200, { ok: true, dryRun: true, costUsd: pl.costUsd }), true;
+          const gate = { route: "POST /api/market/shots/take", params: { client, check }, priceUsd: pl.costUsd, summary: "1 results-page picture" };
+          if (url.searchParams.get("confirm") !== "1") return sendJson(res, 200, quoted(req, { ok: true, dryRun: true, costUsd: pl.costUsd }, gate)), true;
+          if (held(req, res, gate)) return true;
           const r = await shots.shoot({ client, checkId: check, source: "manual" });
           return sendJson(res, r.ok ? 200 : r.code === "ceiling" ? 429 : 502, r), true;
         }
@@ -387,7 +397,9 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
           if (!project.reportShots?.on) return sendJson(res, 409, { ok: false, code: "off", message: "Report screenshots is off for this client: switch it on first (it shows its cost)." }), true;
           const tables = await readTables(["trackedKeyword", "project"]);
           const picks = pickForSet(shots.candidates(project, tables), cfg.max);
-          if (url.searchParams.get("confirm") !== "1") return sendJson(res, 200, { ok: true, dryRun: true, pictures: picks.length, costUsd: shotsCost(picks.length) }), true;
+          const gate = { route: "POST /api/market/shots/set", params: { client }, priceUsd: shotsCost(picks.length), summary: `${picks.length} results-page picture(s)` };
+          if (url.searchParams.get("confirm") !== "1") return sendJson(res, 200, quoted(req, { ok: true, dryRun: true, pictures: picks.length, costUsd: shotsCost(picks.length) }, gate)), true;
+          if (held(req, res, gate)) return true;
           const out = { costUsd: 0 };
           await shots.run({ ...tables, project: [project] }, out, { projectId: client, force: true });
           return sendJson(res, out.stopped ? 429 : 200, { ok: !out.stopped, taken: out.shotsTaken ?? 0, costUsd: out.shotsCostUsd ?? 0, message: out.stopped ?? out.shotsNote }), true;
@@ -407,6 +419,11 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
         if (req.method === "POST" && p === "/api/market/difficulty/pull") {
           const body = await readBody(req);
           const o = { client, keywords: Array.isArray(body.keywords) ? body.keywords.map(String) : [], source: url.searchParams.get("source") || undefined, force: url.searchParams.get("force") === "1", confirm: url.searchParams.get("confirm") === "1", projectName: (readProject ? await readProject(client).catch(() => null) : null)?.name };
+          // The price is the plan's estimate for what is due (a number read in the last 30 days is reused and costs nothing).
+          const pv = planDifficulty({ difficulty, now }, o);
+          const gate = { route: "POST /api/market/difficulty/pull", params: { client, source: pv.source, keywords: [...o.keywords].sort(), force: o.force }, ...priceOfEstimate(pv.estimate), summary: `${pv.due.length} keyword(s) from ${pv.source}` };
+          if (!o.confirm) return sendJson(res, 200, quoted(req, await pullDifficulty({ difficulty, spend, now }, o), gate)), true;
+          if (held(req, res, gate)) return true;
           const r = await pullDifficulty({ difficulty, spend, now }, o);
           return sendJson(res, r.ok ? 200 : 429, r), true;
         }
@@ -427,7 +444,10 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
           const pl = await volumes.plan(project, tracked);
           if (!pl.cfg.on) return sendJson(res, 409, { ok: false, code: "off", message: "Keyword volumes is off for this client: switch it on first (it shows its cost)." }), true;
           if (!pl.places.length) return sendJson(res, 400, { ok: false, code: "no-places", message: "None of the tracked keywords has a place to look up (add a location to them)." }), true;
-          if (url.searchParams.get("confirm") !== "1") return sendJson(res, 200, { ok: true, dryRun: true, places: pl.places.map((x) => ({ place: x.place, keywords: x.keywords.length })), cost: pl.cost, pending: pl.pending }), true;
+          // Priced at the most it can cost: a small city with no number falls back to its county and state (up to two more tasks a place).
+          const gate = { route: "POST /api/market/volumes/pull", params: { client }, priceUsd: pl.cost.worstUsd, summary: `${pl.cost.tasks} task(s) for ${pl.places.length} place(s)` };
+          if (url.searchParams.get("confirm") !== "1") return sendJson(res, 200, quoted(req, { ok: true, dryRun: true, places: pl.places.map((x) => ({ place: x.place, keywords: x.keywords.length })), cost: pl.cost, pending: pl.pending }, gate)), true;
+          if (held(req, res, gate)) return true;
           const r = await volumes.post(project, tracked);
           return sendJson(res, r.ok ? 200 : r.code === "spend-ceiling" ? 429 : 400, { ...r, ok: !!r.ok, ...(r.ok ? {} : { message: r.reason }) }), true;
         }
@@ -448,7 +468,9 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
           const pl = await area.plan(project);
           if (!pl.cfg.on) return sendJson(res, 409, { ok: false, code: "off", message: "All shops nearby is off for this client: switch it on first (it shows its cost)." }), true;
           if (pl.blocked) return sendJson(res, pl.blocked.code === "no-pin" ? 409 : 400, { ok: false, code: pl.blocked.code, message: pl.blocked.reason }), true;
-          if (q("confirm") !== "1") return sendJson(res, 200, { ok: true, dryRun: true, costMaxUsd: pl.costMaxUsd, categories: pl.categories.names, radiusKm: pl.cfg.radiusKm, lastPullAt: pl.lastPullAt }), true;
+          const gate = { route: "POST /api/market/area/pull", params: { client }, priceUsd: pl.costMaxUsd, summary: `nearby shops within ${pl.cfg.radiusKm} km` };
+          if (q("confirm") !== "1") return sendJson(res, 200, quoted(req, { ok: true, dryRun: true, costMaxUsd: pl.costMaxUsd, categories: pl.categories.names, radiusKm: pl.cfg.radiusKm, lastPullAt: pl.lastPullAt }, gate)), true;
+          if (held(req, res, gate)) return true;
           const r = await area.pull(project, { force: true });
           return sendJson(res, r.ok ? 200 : r.code === "spend-ceiling" ? 429 : 400, { ...r, ok: !!r.ok, ...(r.ok ? {} : { message: r.reason }) }), true;
         }
@@ -502,8 +524,11 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
           const pl = planAll();
           if (!pl.ok) return sendJson(res, pl.code === "no-pin" ? 409 : 400, { ok: false, code: pl.code, message: pl.reason, cost: pl.cost }), true;
           // Without confirm=1: the cost only. Nothing is posted and nothing is spent.
-          if (q("confirm") !== "1") return sendJson(res, 200, { ok: true, dryRun: true, ...pl }), true;
-          const device = q("device") === "mobile" ? "mobile" : "desktop";
+          // The price is the whole plan's (every keyword, every grid group); the size, spacing and zoom asked for are part of what the token is for.
+          const gate = { route: "POST /api/market/grid/scan", params: { client, keywords: [...keywords].sort(), size: overrides.size ?? null, spacing: overrides.spacingMiles ?? null, zoom: overrides.zoom ?? null }, priceUsd: pl.cost.usd, summary: `${keywords.length} keyword(s), ${pl.cost.checks} map check(s)` };
+          if (q("confirm") !== "1") return sendJson(res, 200, quoted(req, { ok: true, dryRun: true, ...pl }, gate)), true;
+          if (held(req, res, gate)) return true;
+          const device =q("device") === "mobile" ? "mobile" : "desktop";
           const r = { ok: true, started: [], costUsd: 0 };
           for (const g of gridGroups()) {
             const one = await grid.start(project, g.kws, g.o, { source: q("source") === "claude" ? "claude" : "manual", device });
@@ -662,7 +687,9 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
         if (!query || !location) return sendJson(res, 400, { ok: false, code: "query-and-location-required", message: "?query= (the business name and city) and ?location= (a DataForSEO location name) are required" }), true;
         const costUsd = mapsCheckCost(20, "live");
         // Without confirm=1: the cost only. Nothing is called and nothing is spent.
-        if (q("confirm") !== "1") return sendJson(res, 200, { ok: true, dryRun: true, costUsd, query, location, note: "One Google Maps check on the live queue, to find the business's own listing and its pin." }), true;
+        const gate = { route: "POST /api/market/find-listing", params: { client, query, location }, priceUsd: costUsd, summary: "1 live Google Maps check" };
+        if (q("confirm") !== "1") return sendJson(res, 200, quoted(req, { ok: true, dryRun: true, costUsd, query, location, note: "One Google Maps check on the live queue, to find the business's own listing and its pin." }, gate)), true;
+        if (held(req, res, gate)) return true;
         if (!spend || !mapsLive) return sendJson(res, 503, { ok: false, code: "no-spend-guard", message: "Paid checks aren't available on this server (no spend guard or no DataForSEO key)." }), true;
         if (mapsLive.available?.() === false) return sendJson(res, 503, { ok: false, code: "no-dataforseo-key", message: "No DataForSEO key on this server." }), true;
         const verdict = await spend.reserve({ dataforseoUsd: costUsd });
@@ -786,9 +813,12 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
           const inFlight = pullsInFlight.has(pullKey(o));
           const lock = last ? { lastPulledAt: new Date(last.at).toISOString(), rows: last.rows, nextPullAt: new Date(last.at + PULL_EVERY_MS).toISOString(), message: `${hostOf(o.competitor)} was pulled from ${o.source} ${agoWords(now() - last.at)} ago (${last.rows} links). Once a day: the next pull opens ${agoWords(last.at + PULL_EVERY_MS - now())} from now.` } : null;
           // Without confirm=1: the estimate only. Nothing is spent (Mangools' rows left are read, which is free).
-          if (q("confirm") !== "1") return sendJson(res, 200, { ok: true, dryRun: true, estimate: await estimatePullWithQuota(o, pullDeps), sources: pullSources(pullDeps.env), ...(lock ? { pulledToday: lock } : {}), ...(inFlight ? { pullRunning: true } : {}) }), true;
+          // The price is the estimate in the API's own unit (dollars, or Ahrefs / Semrush units, or Mangools rows).
+          const gate = { route: "POST /api/market/backlinks/pull", params: { client, competitor: hostOf(o.competitor), source: o.source, perDomain: o.perDomain, limit: o.limit }, ...priceOfEstimate(estimatePull(o)), summary: `${hostOf(o.competitor)}'s backlinks from ${o.source}` };
+          if (q("confirm") !== "1") return sendJson(res, 200, quoted(req, { ok: true, dryRun: true, estimate: await estimatePullWithQuota(o, pullDeps), sources: pullSources(pullDeps.env), ...(lock ? { pulledToday: lock } : {}), ...(inFlight ? { pullRunning: true } : {}) }, gate)), true;
           if (lock && !running) return sendJson(res, 429, { ok: false, code: "pulled-today", ...lock }), true;
           if (!spend) return sendJson(res, 503, { ok: false, code: "no-spend-guard" }), true;
+          if (held(req, res, gate)) return true;
           if (o.source === "mangools") {
             // One request every 11 seconds: too long to hold a request open, so it runs in the background and the caller reads its progress.
             if (!pullSources(pullDeps.env)[o.source]) return sendJson(res, 400, { ok: false, code: "no-key", message: "No Mangools API key is saved on the server (Imports → API connections), so it can't fetch from mangools." }), true;
@@ -822,8 +852,10 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
           const o = { target: q("target"), source: q("source"), perDomain: q("perDomain") === "1", limit: Number(q("limit")) || 1000, project: q("client") || undefined };
           // Mangools runs in the background (one request every 11 seconds) and is a competitor pull: the client's own links come from a LinkMiner export.
           if (o.source === "mangools") return sendJson(res, 400, { ok: false, code: "mangools-competitors-only", message: "Mangools pulls are for competitors (Backlinks → Compare). For this client's own links, import a LinkMiner export." }), true;
-          if (q("confirm") !== "1") return sendJson(res, 200, { ok: true, dryRun: true, estimate: estimatePull(o), sources: pullSources(pullDeps.env) }), true;
+          const gate = { route: "POST /api/market/backlinks/fetch", params: { target: o.target, source: o.source, perDomain: o.perDomain, limit: o.limit, client: o.project ?? null }, ...priceOfEstimate(estimatePull(o)), summary: `${o.target}'s backlinks from ${o.source}` };
+          if (q("confirm") !== "1") return sendJson(res, 200, quoted(req, { ok: true, dryRun: true, estimate: estimatePull(o), sources: pullSources(pullDeps.env) }, gate)), true;
           if (!spend) return sendJson(res, 503, { ok: false, code: "no-spend-guard" }), true;
+          if (held(req, res, gate)) return true;
           const got = await fetchBacklinks({ spend }, o);
           return sendJson(res, got.rows.length || !got.stopped ? 200 : 429, { ok: got.rows.length > 0 || !got.stopped, ...got }), true;
         }

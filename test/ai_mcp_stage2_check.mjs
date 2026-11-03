@@ -64,7 +64,11 @@ try {
   assert.equal(rdry.wouldSend, 18);
   assert.equal(fake.log.posts.length, 0, "nothing sent without confirm");
   assert.equal(await spent(), 0);
-  const real = await call("run_ai_check", { project: P.id, confirm: true });
+  assert.ok(rdry.confirmToken, "the dry run carries the server's signed quote");
+  const bare = await call("run_ai_check", { project: P.id, confirm: true });
+  assert.equal(bare.dryRun, true, "confirm: true without the token only answers with the quote");
+  assert.equal(fake.log.posts.length, 0, "and sends nothing");
+  const real = await call("run_ai_check", { project: P.id, confirm: true, confirmToken: rdry.confirmToken });
   assert.equal(real.sent, 18, "exactly what the dry run said");
   assert.equal(+real.costUsd.toFixed(4), +rdry.costUsd.toFixed(4), "and what it cost");
   assert.equal(+(await spent()).toFixed(4), +rdry.costUsd.toFixed(4));
@@ -76,7 +80,9 @@ try {
   assert.equal(pdry.dryRun, true);
   assert.equal(pdry.calls, 10);
   assert.equal(fake.log.posts.filter((p) => p.platform === "claude" || p.platform === "perplexity").length, 0);
-  const pgo = await call("run_ai_pilot", { project: P.id, confirm: true });
+  assert.equal((await call("run_ai_pilot", { project: P.id, confirm: true })).dryRun, true, "no token, no calls");
+  assert.equal(fake.log.posts.filter((p) => p.platform === "claude" || p.platform === "perplexity").length, 0);
+  const pgo = await call("run_ai_pilot", { project: P.id, confirm: true, confirmToken: pdry.confirmToken });
   assert.equal(pgo.sent, 10);
   await srv.app("POST", `/api/ai/tick?client=${P.id}`);
   const after = await call("ai_prompts", { project: P.id });
@@ -126,7 +132,9 @@ try {
   assert.ok(rd.requests >= 3, "the site on two platforms and the topics");
   assert.ok(rd.maxCostUsd <= 0.62);
   assert.equal(fake.log.mentions.length, 0, "no confirm: nothing asked");
-  const rg = await call("run_ai_discovery", { project: P.id, confirm: true });
+  assert.equal((await call("run_ai_discovery", { project: P.id, confirm: true })).dryRun, true, "no token, nothing asked");
+  assert.equal(fake.log.mentions.length, 0);
+  const rg = await call("run_ai_discovery", { project: P.id, confirm: true, confirmToken: rd.confirmToken });
   assert.ok(rg.pulled >= 3);
   assert.equal(fake.log.mentions.length, rg.pulled);
   const dOn = await call("ai_discovery", { project: P.id });

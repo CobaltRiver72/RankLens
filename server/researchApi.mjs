@@ -17,13 +17,20 @@
 // ---------------------------------------------------------------------------
 
 import { positionOf } from "../src/lib/rank/competitors.ts";
+import { fromMcp, priceOfEstimate } from "./paidConfirm.mjs";
 
 const WAIT_MS = 25_000;
 
-export function createResearchApi({ research, store, scheduler = null, sendJson, latestChecks = null, now = Date.now, waitMs = WAIT_MS }) {
+export function createResearchApi({ research, store, scheduler = null, sendJson, latestChecks = null, paid = null, now = Date.now, waitMs = WAIT_MS }) {
   /** @type {Map<string, { startedAt: number, done: boolean, result?: object, error?: string }>} */
   const jobs = new Map();
   const list = (v) => (v ? String(v).split(",").map((x) => x.trim()).filter(Boolean) : undefined);
+  // From Claude's MCP, a paid route's dry run carries a quote and the confirmed call needs the token it gave (server/paidConfirm.mjs). A person in the app is not gated.
+  const quoted = (req, body, spec) => (paid && spec ? paid.withQuote(req, body, spec) : body);
+  const held = (req, res, spec) => {
+    const h = spec ? paid?.gate(req, spec) : null;
+    return h ? (sendJson(res, h.status, h.body), true) : false;
+  };
 
   return async function handle(req, res, url) {
     const p = url.pathname;
@@ -47,7 +54,15 @@ export function createResearchApi({ research, store, scheduler = null, sendJson,
       if (req.method === "POST" && p === "/api/research/pull") {
         if (!needClient()) return true;
         const o = opts();
-        if (!o.confirm) return sendJson(res, 200, await research.pull(o)), true;
+        // The price is the plan's estimate in the source's own unit (dollars, or Ahrefs units); nothing is quoted when there is nothing to read or no key.
+        let gate = null;
+        if (paid && fromMcp(req)) {
+          const pl = await research.plan(o);
+          const reads = pl.targets.filter((t) => t.action === "read").length;
+          gate = { route: "POST /api/research/pull", params: { client, feature: o.feature, source: o.source, method: o.method ?? null, rows: o.rows ?? null, competitors: o.competitors ? [...o.competitors].sort() : null }, ...(reads && pl.keyOnServer ? priceOfEstimate(pl.estimate) : { priceUsd: 0 }), summary: `${o.feature} for ${reads} site(s) from ${o.source}` };
+        }
+        if (!o.confirm) return sendJson(res, 200, quoted(req, await research.pull(o), gate)), true;
+        if (held(req, res, gate)) return true;
         const key = `${client}|${o.feature}`;
         if (jobs.get(key) && !jobs.get(key).done) return sendJson(res, 409, { ok: false, code: "already-running", message: "A read for this client is still running: wait for it (GET /api/research/job).", job: jobView(jobs.get(key)) }), true;
         const job = { startedAt: now(), done: false };
@@ -86,7 +101,16 @@ export function createResearchApi({ research, store, scheduler = null, sendJson,
       if (req.method === "POST" && p === "/api/research/authority/switch") {
         if (!needClient()) return true;
         const on = q("on") === "1";
-        return sendJson(res, 200, await research.setAuthoritySwitch({ client, on, source: q("source") || undefined, confirm: q("confirm") === "1" })), true;
+        const confirm = q("confirm") === "1";
+        // Switching ON lets the monthly pass spend every month: from the MCP it is priced at the month (the dry run's own `monthly` estimate) and needs the quote's token.
+        let gate = null;
+        if (on && paid && fromMcp(req)) {
+          const dry = await research.setAuthoritySwitch({ client, on, source: q("source") || undefined, confirm: false });
+          gate = { route: "POST /api/research/authority/switch", params: { client, source: dry.source }, ...(dry.keyOnServer ? priceOfEstimate(dry.monthly) : { priceUsd: 0 }), summary: `${dry.domains} site(s) a month from ${dry.source}` };
+          if (!confirm) return sendJson(res, 200, quoted(req, dry, gate)), true;
+          if (held(req, res, gate)) return true;
+        }
+        return sendJson(res, 200, await research.setAuthoritySwitch({ client, on, source: q("source") || undefined, confirm })), true;
       }
       if (req.method === "GET" && p === "/api/research/broken") {
         if (!needClient()) return true;

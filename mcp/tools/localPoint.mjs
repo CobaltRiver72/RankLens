@@ -14,6 +14,7 @@ import { mapsCheckCost } from "../../src/lib/serp/depth.ts";
 import { CLAUDE, clock, readTables, writeTables } from "../vaultWrite.mjs";
 import { DRY_RUN, PROJECT, guarded, json, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
 import { market } from "./competitors.mjs";
+import { CONFIRM_TOKEN, QUOTE_FIRST_NOTE, confirmHeaders, quoteFirst, tokenFields } from "../paidConfirm.mjs";
 
 async function freshProject(project) {
   const p = await resolveProject(project);
@@ -30,7 +31,7 @@ export function registerLocalPointTools(server) {
     {
       title: "Suggest the shop's pin (where rankings are checked from)",
       description:
-        "Suggest a client's shop pin: the exact point Google rankings are checked from, instead of the middle of the city. Without arguments it shows the pin (and whether the user confirmed it) and the client's own Google listing if a stored map check already holds it (free). Give `listing` (a cid from that list) or `lat` and `lng` to write a suggestion. If no stored map check holds the listing, `find: true` looks for it with ONE map check on the live queue (about $0.002; without confirm: true it only shows the cost). A pin written here is only a suggestion: checks keep using the city until the USER confirms it in RankLens (Client → Location). Never confirm it for them.",
+        "Suggest a client's shop pin: the exact point Google rankings are checked from, instead of the middle of the city. Without arguments it shows the pin (and whether the user confirmed it) and the client's own Google listing if a stored map check already holds it (free). Give `listing` (a cid from that list) or `lat` and `lng` to write a suggestion. If no stored map check holds the listing, `find: true` looks for it with ONE map check on the live queue (about $0.002; without confirm: true it only shows the cost and a confirmToken, which confirm: true must pass back or the check is not made). A pin written here is only a suggestion: checks keep using the city until the USER confirms it in RankLens (Client → Location). Never confirm it for them.",
       inputSchema: {
         project: PROJECT,
         listing: z.string().optional().describe("The cid of the client's own listing, from the candidates this tool shows."),
@@ -38,10 +39,11 @@ export function registerLocalPointTools(server) {
         lng: z.number().min(-180).max(180).optional(),
         find: z.boolean().optional().describe("Look for the listing with one paid map check (live queue)."),
         confirm: z.boolean().optional().describe("Must be true to write the suggestion or to spend on `find`."),
+        confirmToken: CONFIRM_TOKEN,
         dryRun: DRY_RUN,
       },
     },
-    guarded(async ({ project, listing, lat, lng, find, confirm, dryRun }) => {
+    guarded(async ({ project, listing, lat, lng, find, confirm, confirmToken, dryRun }) => {
       const { p } = await freshProject(project);
       const cur = p.homePoint ?? null;
       let candidates = (await market(`listings?${qs(p)}`).catch(() => ({ listings: [] }))).listings ?? [];
@@ -52,11 +54,12 @@ export function registerLocalPointTools(server) {
         if (!loc) throw new Error(`${p.name} has no address city and state yet (Client → business facts): the search needs them.`);
         const query = `${names(p)[0]} ${p.business?.addressLocality}`;
         const base = `find-listing?${qs(p)}&query=${encodeURIComponent(query)}&location=${encodeURIComponent(loc.locationName)}`;
-        if (!confirm || dryRun) {
-          const est = await market(base, { method: "POST" });
-          return json({ project: projectRef(p), dryRun: true, wrote: false, summary: `One Google Maps check for “${query}” in ${loc.locationName} would cost about $${est.costUsd}. Pass find: true and confirm: true to run it.`, costUsd: est.costUsd });
+        // The server prices the check itself and signs the price into a confirmToken (the dry run carries it); the paid call must send it back.
+        const est = !confirm || dryRun || !confirmToken ? await market(base, { method: "POST" }) : null;
+        if (est && (!confirm || dryRun || quoteFirst({ confirm, confirmToken }, est))) {
+          return json({ project: projectRef(p), dryRun: true, wrote: false, summary: `One Google Maps check for “${query}” in ${loc.locationName} would cost about $${est.costUsd}. Pass find: true, confirm: true and the confirmToken to run it.${confirm && !dryRun ? ` ${QUOTE_FIRST_NOTE}` : ""}`, costUsd: est.costUsd, ...tokenFields(est) });
         }
-        found = await market(`${base}&confirm=1`, { method: "POST" });
+        found = await market(`${base}&confirm=1`, { method: "POST", headers: confirmHeaders(confirmToken) });
         candidates = found.listings ?? [];
       }
       const state = {

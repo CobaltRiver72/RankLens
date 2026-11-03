@@ -14,6 +14,11 @@
 //
 // Protocol: `x-ranklens-quote: 1` asks for the quote only (nothing runs). `x-ranklens-confirm: <token>` carries the token on the paid call.
 // A call with neither, from the MCP, is answered with 428 and the quote, so a caller that forgot the dry run still learns the price.
+//
+// Every route an MCP tool can reach that buys something is gated this way (2026-11-03): run, serp-jobs, companion jobs, ai/tick, and now the map grid scan, GBP reads
+// and extras (pull, monthly switch), nearby shops, find-listing, volumes, screenshots, difficulty, backlink pulls and fetches (all four APIs), the AI runs (prompts, keywords,
+// pilot, discovery) and the research pulls and monthly switch. A route that has a dry run (no confirm=1) answers it as before and, to the MCP only, adds `quote` to it
+// (`withQuote`); the confirmed call goes through `gate`. The price is whatever the route already works out for its own dry run, in dollars or in the API's units (`priceOfEstimate`).
 // ---------------------------------------------------------------------------
 
 import crypto from "node:crypto";
@@ -34,6 +39,19 @@ export const fromMcp = (req) => String(req?.headers?.["x-ranklens-source"] ?? ""
 
 /** A quote request: from the MCP, asking for a price and nothing else (the gate answers it without running anything, so it is not a spend). */
 export const isQuoteRequest = (req) => fromMcp(req) && String(req?.headers?.[QUOTE_HEADER] ?? "").trim() === "1";
+
+/**
+ * The price a provider estimate stands for, in the one number the token binds: dollars, or the units of the API that counts in units
+ * (Ahrefs, Semrush, Mangools rows). Estimates are the objects the routes already show: { dataforseoUsd } | { ahrefsUnits } | { semrushUnits } | { mangoolsRows }.
+ * @returns {{ priceUsd: number, unit: string }}
+ */
+export function priceOfEstimate(e) {
+  if (Number(e?.dataforseoUsd) > 0) return { priceUsd: Number(e.dataforseoUsd), unit: "usd" };
+  if (Number(e?.ahrefsUnits) > 0) return { priceUsd: Number(e.ahrefsUnits), unit: "Ahrefs units" };
+  if (Number(e?.semrushUnits) > 0) return { priceUsd: Number(e.semrushUnits), unit: "Semrush units" };
+  if (Number(e?.mangoolsRows) > 0) return { priceUsd: Number(e.mangoolsRows), unit: "Mangools rows" };
+  return { priceUsd: 0, unit: "usd" };
+}
 
 const cents = (usd) => Math.max(0, Math.ceil((Number(usd) || 0) * 1_000_000 - 1e-6)); // millionths of a dollar, rounded up
 
@@ -64,6 +82,12 @@ export function createPaidConfirm({ secret, now = Date.now, ttlMs = TTL_MS }) {
     return { ok: true };
   }
 
+  /** The quote a caller is shown: the price (dollars, or `units` of something that is not dollars), the token and when it runs out. */
+  function quoteOf({ route, params, priceUsd, unit = "usd", summary }) {
+    const q = issue({ route, params, priceUsd });
+    return { route, ...(unit === "usd" ? { priceUsd: +Number(priceUsd).toFixed(6) } : { units: Number(priceUsd), unit }), ...(summary ? { summary } : {}), confirmToken: q.confirmToken, expiresAt: q.expiresAt };
+  }
+
   /**
    * The gate for one paid route. Call it BEFORE anything is spent, with the price the route has just worked out.
    * @returns {null | { status: number, body: object }} null: go ahead. Otherwise answer with `body` and run nothing.
@@ -79,17 +103,25 @@ export function createPaidConfirm({ secret, now = Date.now, ttlMs = TTL_MS }) {
       if (v.ok) return null;
       return { status: 409, body: { ok: false, code: v.code, message: v.reason } };
     }
-    const q = issue({ route, params, priceUsd });
     return {
       status: quoteOnly ? 200 : 428,
       body: {
         ok: quoteOnly,
         ...(quoteOnly ? { dryRun: true } : { code: "confirm-token-required" }),
-        quote: { route, ...(unit === "usd" ? { priceUsd: +Number(priceUsd).toFixed(6) } : { units: Number(priceUsd), unit }), ...(summary ? { summary } : {}), confirmToken: q.confirmToken, expiresAt: q.expiresAt },
+        quote: quoteOf({ route, params, priceUsd, unit, summary }),
         message: `Nothing was run. This would cost up to ${unit === "usd" ? `$${Number(priceUsd).toFixed(4)}` : `${Number(priceUsd)} ${unit}`}. Say the price to the owner; after their yes, run it again with the confirmToken from this quote.`,
       },
     };
   }
 
-  return { issue, check, gate };
+  /**
+   * A route's own dry-run answer (what the app shows: the plan and the price), plus the quote when the request comes from the MCP, so the
+   * tool's preview carries the token the confirmed call must send. Nothing else about the answer changes; a person in the app gets it as it was.
+   */
+  function withQuote(req, body, { route, params, priceUsd, unit = "usd", summary }) {
+    if (!fromMcp(req) || !(Number(priceUsd) > 0)) return body;
+    return { ...body, quote: quoteOf({ route, params, priceUsd, unit, summary }) };
+  }
+
+  return { issue, check, gate, withQuote };
 }

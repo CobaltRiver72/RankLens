@@ -17,6 +17,7 @@ import { CLAUDE, clock, readTables, writeTables } from "../vaultWrite.mjs";
 import { authedFetch } from "../vaultSource.mjs";
 import { DRY_RUN, PROJECT, forgetProjects, guarded, json, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
 import { market } from "./competitors.mjs";
+import { CONFIRM_TOKEN, QUOTE_FIRST_NOTE, confirmHeaders, quoteOf } from "../paidConfirm.mjs";
 
 const q = encodeURIComponent;
 const usd = (n) => `$${+Number(n).toFixed(4)}`;
@@ -38,18 +39,19 @@ export function registerGridSizingTools(server) {
     {
       title: "Size the map grid from results, per Core service (price first, step by step)",
       description:
-        "Read-only and free by default: for each Core service (or the one named) it says where the sizing stands and what to do next. The rule (Kalraj's): scan the service's top 3 keywords at 7×7 (its main keyword, then money keywords, city keywords left out); STRONG = the client is in the Maps top 3 on at least `strongPct` percent of the grid's points (default 80, a setting of the onboarding profile; the average of the probe keywords); strong → the next step, one at a time (9×9, then miles further apart, then zoomed out one step), each priced first; not strong → stop. The service settles on the first step where it is NOT strong (a service weak at 7×7 stays 7×7: the work is to capture more of that grid), or on the widest step when strong all the way; that size is then used for ALL its keywords on the grid schedule. A scan already stored for a step is reused, never bought twice. With `confirm: true` it STARTS the next step's scans for the services that need them (PAID: each service's price is in the dry run, say the total to Kalraj first; needs the shop's pin confirmed; the scans take a few minutes: call again to read them and go on). With `apply: true` it writes the settled sizes to those services' scheduled keywords (free; no scan) and records every service's result and size on the client (project.onboarding.gridSizing: the size and why), which the Setup tab shows. The grid's KEYWORDS and their cadence stay Kalraj's gate 8: this never schedules a keyword.",
+        "Read-only and free by default: for each Core service (or the one named) it says where the sizing stands and what to do next. The rule (Kalraj's): scan the service's top 3 keywords at 7×7 (its main keyword, then money keywords, city keywords left out); STRONG = the client is in the Maps top 3 on at least `strongPct` percent of the grid's points (default 80, a setting of the onboarding profile; the average of the probe keywords); strong → the next step, one at a time (9×9, then miles further apart, then zoomed out one step), each priced first; not strong → stop. The service settles on the first step where it is NOT strong (a service weak at 7×7 stays 7×7: the work is to capture more of that grid), or on the widest step when strong all the way; that size is then used for ALL its keywords on the grid schedule. A scan already stored for a step is reused, never bought twice. With `confirm: true` it STARTS the next step's scans for the services that need them (PAID: each service's price is in the dry run, say the total to Kalraj first; the dry run carries a confirmToken (one signed price per scan) that confirm: true must pass back, or nothing starts; needs the shop's pin confirmed; the scans take a few minutes: call again to read them and go on). With `apply: true` it writes the settled sizes to those services' scheduled keywords (free; no scan) and records every service's result and size on the client (project.onboarding.gridSizing: the size and why), which the Setup tab shows. The grid's KEYWORDS and their cadence stay Kalraj's gate 8: this never schedules a keyword.",
       inputSchema: {
         project: PROJECT,
         service: z.string().optional().describe("Only this service (by name). Default: every Core service."),
         keywords: z.array(z.string()).max(10).optional().describe("With `service`: the keywords to scan instead of its top 3."),
         strongPct: z.number().min(50).max(100).optional().describe("Strong = at least this percent of points in the top 3. Default: the onboarding profile's (80)."),
         confirm: z.boolean().optional().describe("true: start the next step's scans (they spend; price shown in the dry run). Omit: only the plan."),
+        confirmToken: CONFIRM_TOKEN,
         apply: z.boolean().optional().describe("true: write the settled sizes to the services' scheduled keywords and record the results on the client. Free."),
         dryRun: DRY_RUN,
       },
     },
-    guarded(async ({ project, service, keywords: only, strongPct, confirm, apply, dryRun }) => {
+    guarded(async ({ project, service, keywords: only, strongPct, confirm, confirmToken, apply, dryRun }) => {
       const p0 = await resolveProject(project);
       const { tables } = await readTables(["project", "servicePage", "trackedKeyword", "sitePage"]);
       const p = (tables.project || []).find((x) => x.id === p0.id) ?? p0;
@@ -100,12 +102,19 @@ export function registerGridSizingTools(server) {
         ...(toScan.length ? { nextStepCostUsd: totalNext, nextStepNote: `Scanning the next step for ${toScan.length} service(s) costs about ${usd(totalNext)} in all (each scan is $0.0006 a point).` } : {}),
       };
 
-      if ((!confirm && !apply) || dryRun) {
+      // Each scan is its own paid call with its own grid: the server quotes each one (a free dry run) and the tokens travel as ONE confirmToken, comma-separated, in the plan's order.
+      const scanUrl = (n) => `grid/scan?client=${q(p.id)}&keywords=${q(n.keywords.join("|"))}&size=${n.step.size}&spacing=${n.step.spacingMiles}&zoom=${n.step.zoom}`;
+      const dryAnswer = (!confirm && !apply) || dryRun;
+      const quotes = toScan.length && (confirm || dryAnswer) ? await Promise.all(toScan.map(({ sizing }) => market(scanUrl(sizing.next), { method: "POST" }).catch(() => null))) : [];
+      const tokens = quotes.map((x) => quoteOf(x)?.confirmToken ?? "");
+      const quoteFirst = !!confirm && !dryRun && !confirmToken && tokens.some(Boolean);
+      if (dryAnswer || quoteFirst) {
         return json({
           ...view,
           dryRun: true,
           wrote: false,
-          summary: `${settled.length} of ${results.length} service(s) settled${toScan.length ? `; ${toScan.length} need their next step scanned for about ${usd(totalNext)}` : ""}. Nothing was scanned or written: say the price to Kalraj, then pass confirm: true to scan${settled.length ? " and apply: true to write the settled sizes" : ""}.`,
+          ...(tokens.some(Boolean) ? { confirmToken: tokens.join(","), confirmTokenExpiresAt: Math.min(...quotes.map((x) => quoteOf(x)?.expiresAt).filter(Boolean)) } : {}),
+          summary: `${settled.length} of ${results.length} service(s) settled${toScan.length ? `; ${toScan.length} need their next step scanned for about ${usd(totalNext)}` : ""}. Nothing was scanned or written: say the price to Kalraj, then pass confirm: true and the confirmToken to scan${settled.length ? " and apply: true to write the settled sizes" : ""}.${quoteFirst ? ` ${QUOTE_FIRST_NOTE}` : ""}`,
         });
       }
 
@@ -114,9 +123,10 @@ export function registerGridSizingTools(server) {
       let spent = 0;
       let stopped = null;
       if (confirm) {
-        for (const { s, sizing } of toScan) {
+        const given = String(confirmToken ?? "").split(",");
+        for (const [i, { s, sizing }] of toScan.entries()) {
           const n = sizing.next;
-          const r = await market(`grid/scan?client=${q(p.id)}&keywords=${q(n.keywords.join("|"))}&size=${n.step.size}&spacing=${n.step.spacingMiles}&zoom=${n.step.zoom}&confirm=1&source=claude`, { method: "POST" }).catch((e) => ({ ok: false, reason: String(e?.message || e) }));
+          const r = await market(`${scanUrl(n)}&confirm=1&source=claude`, { method: "POST", headers: confirmHeaders(given[i]) }).catch((e) => ({ ok: false, reason: String(e?.message || e) }));
           if (r.started?.length) {
             started.push({ service: s.name, grid: stepLabel(n.step), keywords: r.started.map((x) => x.keyword) });
             spent += r.costUsd ?? 0;

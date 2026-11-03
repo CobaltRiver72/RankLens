@@ -8,6 +8,7 @@
 import { z } from "zod";
 import { json } from "../toolkit.mjs";
 import { authedFetch } from "../vaultSource.mjs";
+import { CONFIRM_TOKEN, QUOTE_FIRST_NOTE, confirmHeaders, quoteOf, tokenFields } from "../paidConfirm.mjs";
 import { readTables } from "../vaultWrite.mjs";
 import { SPAM_REASON_LABEL, competitorSpamReasons } from "../../src/lib/spam/engine.ts";
 import { rankingPageOf, whatItTakes } from "../../src/lib/market/whatItTakes.ts";
@@ -273,7 +274,7 @@ export function registerCompetitorBacklinkTools(server, h) {
     {
       title: "Pull a competitor's backlinks from an API",
       description:
-        "Fetch one competitor's backlinks into RankLens from DataForSEO, Ahrefs, Semrush or Mangools (up to 20,000 rows, paged), stored apart from the client's own links and used by competitor_backlinks, link_gap and anchor_compare. SPENDS: without confirm: true it returns only the estimate (DataForSEO about $0.024 + $0.000036 a row; Ahrefs units per row, at least 50; Semrush 40 units a line; Mangools no dollars: rows from the plan's monthly Backlink rows, 500 a request, with how many are left this month) and which APIs this server has keys for. perDomain: one link per referring domain (DataForSEO/Ahrefs/Mangools) or Semrush's referring-domains report — a wider, cheaper view. Every pull goes through the server's daily spend ceiling. Agree the pull with the user first. Mangools is slow by design (one request every 11 seconds, about 15 seconds for 1,000 rows) so it runs in the background on the server: this call waits up to about 50 seconds and returns the finished result, or `running: true` with a `jobId` — call again with `jobId` (no confirm needed) to read its progress and result.",
+        "Fetch one competitor's backlinks into RankLens from DataForSEO, Ahrefs, Semrush or Mangools (up to 20,000 rows, paged), stored apart from the client's own links and used by competitor_backlinks, link_gap and anchor_compare. SPENDS: without confirm: true it returns only the estimate (DataForSEO about $0.024 + $0.000036 a row; Ahrefs units per row, at least 50; Semrush 40 units a line; Mangools no dollars: rows from the plan's monthly Backlink rows, 500 a request, with how many are left this month) and which APIs this server has keys for. perDomain: one link per referring domain (DataForSEO/Ahrefs/Mangools) or Semrush's referring-domains report — a wider, cheaper view. Every pull goes through the server's daily spend ceiling. Agree the pull with the user first. The estimate carries a confirmToken (the server signs the price into it); confirm: true must pass it back, or nothing is pulled. Mangools is slow by design (one request every 11 seconds, about 15 seconds for 1,000 rows) so it runs in the background on the server: this call waits up to about 50 seconds and returns the finished result, or `running: true` with a `jobId` — call again with `jobId` (no confirm needed) to read its progress and result.",
       inputSchema: {
         project: z.string(),
         competitor: z.string().describe("The competitor's domain, e.g. naplesautoarmour.com"),
@@ -281,17 +282,26 @@ export function registerCompetitorBacklinkTools(server, h) {
         perDomain: z.boolean().optional(),
         limit: z.number().int().min(1).max(20000).optional().describe("Rows to fetch (default 1000, up to 20,000: DataForSEO pages 1,000 a request, Ahrefs pages past its per-request plan cap by date; Semrush is 40 units a row, so fewer is cheaper; Mangools pages 500 a request and draws those rows from the plan's monthly Backlink rows)."),
         confirm: z.boolean().optional().describe("Must be true to actually pull (it spends)."),
+        confirmToken: CONFIRM_TOKEN,
         jobId: z.string().optional().describe("A Mangools pull's jobId from an earlier call that said `running`: reads its progress and, when finished, its result. Spends nothing."),
       },
     },
-    async ({ project, competitor, source, perDomain = false, limit = 1000, confirm, jobId }) => {
+    async ({ project, competitor, source, perDomain = false, limit = 1000, confirm, confirmToken, jobId }) => {
       const p = await h.resolveExp(project);
       if (jobId) return json({ project: p.project.name, ...(await mangoolsJobState(jobId)) });
-      const qs = new URLSearchParams({ client: p.project.id, competitor, source, limit: String(limit), ...(perDomain ? { perDomain: "1" } : {}), ...(confirm ? { confirm: "1" } : {}) });
-      const res = await authedFetch(`/api/market/backlinks/pull?${qs}`, { method: "POST" });
-      const body = await res.json().catch(() => null);
+      const pullWith = async (go) => {
+        const qs = new URLSearchParams({ client: p.project.id, competitor, source, limit: String(limit), ...(perDomain ? { perDomain: "1" } : {}), ...(go ? { confirm: "1" } : {}) });
+        const r = await authedFetch(`/api/market/backlinks/pull?${qs}`, { method: "POST", ...(go && confirmToken ? { headers: confirmHeaders(confirmToken) } : {}) });
+        return { res: r, body: await r.json().catch(() => null) };
+      };
+      // The estimate (and, from the MCP, the server's quote) is the dry run; confirm: true without the token gets it first and spends nothing.
+      let { res, body } = await pullWith(!!confirm && !!confirmToken);
       if (!body) throw new Error(`Pull: HTTP ${res.status}`);
-      if (!confirm) return json({ project: p.project.name, dryRun: true, summary: `Would pull up to ${body.estimate?.rows} rows of ${competitor}'s backlinks from ${source}: ${body.estimate?.label}. Nothing was called — pass confirm: true to pull.`, estimate: body.estimate, keysOnServer: body.sources, ...(body.pulledToday ? { pulledToday: body.pulledToday, blocked: `${body.pulledToday.message} A pull with confirm: true is refused until then.` } : {}), ...(body.pullRunning ? { pullRunning: true } : {}) });
+      const quoteFirst = !!confirm && !confirmToken && !!quoteOf(body);
+      // Nothing was quoted (a price of nothing): there is no token to wait for, and the confirmed call goes on.
+      if (confirm && !confirmToken && !quoteOf(body)) ({ res, body } = await pullWith(true));
+      if (!body) throw new Error(`Pull: HTTP ${res.status}`);
+      if (!confirm || quoteFirst) return json({ project: p.project.name, dryRun: true, ...tokenFields(body), summary: `Would pull up to ${body.estimate?.rows} rows of ${competitor}'s backlinks from ${source}: ${body.estimate?.label}. Nothing was called — pass confirm: true and the confirmToken to pull.${quoteFirst ? ` ${QUOTE_FIRST_NOTE}` : ""}`, estimate: body.estimate, keysOnServer: body.sources, ...(body.pulledToday ? { pulledToday: body.pulledToday, blocked: `${body.pulledToday.message} A pull with confirm: true is refused until then.` } : {}), ...(body.pullRunning ? { pullRunning: true } : {}) });
       if (body.jobId) {
         // Mangools: a background job. Wait for it a while, so a normal 1,000-row pull answers in one call.
         const state = await mangoolsJobState(body.jobId, MANGOOLS_WAIT_MS);

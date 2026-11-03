@@ -145,7 +145,11 @@ async function main() {
   assert.equal(ask.wrote, false);
   assert.deepEqual(ask.cost, { points: 25, checks: 50, usd: 0.03, perKeywordUsd: 0.015 });
   assert.match(ask.summary, /2 keyword\(s\) × 25 points = 50 map checks, about \$0\.03/);
-  await call("grid_scan", { keywords: ["auto detailing"], confirm: true }, { expectError: true }); // no DataForSEO key on this server
+  const askOne = await call("grid_scan", { keywords: ["auto detailing"] });
+  assert.ok(askOne.confirmToken, "the preview carries the server's signed quote");
+  const bareGo = await call("grid_scan", { keywords: ["auto detailing"], confirm: true });
+  assert.equal(bareGo.dryRun, true, "confirm: true without the token only answers with the quote");
+  await call("grid_scan", { keywords: ["auto detailing"], confirm: true, confirmToken: askOne.confirmToken }, { expectError: true }); // no DataForSEO key on this server
   assert.equal((await srv.app("GET", `/api/market/grid/scans?client=${P.id}`)).body.scans.filter((x) => !x.imported).length, 3, "no scan record for one that never started (the three are the two finished scans and the running one seeded above)");
   log("  ok: grid_scan — the cost first; with no key on the server it refuses and nothing is recorded");
 

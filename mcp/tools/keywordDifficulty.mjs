@@ -8,6 +8,7 @@ import { DIFFICULTY_SOURCES, REUSE_DAYS, difficultyWord, keyOf } from "../../src
 import { readTables } from "../vaultWrite.mjs";
 import { DRY_RUN, PROJECT, guarded, json, projectRef, resolveProject } from "../toolkit.mjs";
 import { market } from "./competitors.mjs";
+import { CONFIRM_TOKEN, QUOTE_FIRST_NOTE, confirmHeaders, quoteFirst, tokenFields } from "../paidConfirm.mjs";
 
 const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
 const q = (p) => encodeURIComponent(p.id);
@@ -18,7 +19,7 @@ export function registerKeywordDifficultyTools(server) {
     {
       title: "Keyword difficulty (0–100)",
       description:
-        "Keyword difficulty, 0–100 (0–29 easy, 30–59 medium, 60–100 hard): how hard it is to reach Google's top 10 for the keyword. READS what RankLens has stored per keyword: the newest number, its word, the source (DataForSEO Labs or Ahrefs) and the day it was read, and bySource with each source's own number when both have read it (they are kept side by side, never one replacing the other). A stored number is reused for 30 days. Pass `keywords` to read some; by default it reads the client's Game Plan keywords and tracked keywords. With `pull: true` it is a DRY RUN: it says how many keywords are due (none stored, older than 30 days, another source, or all with `force`), the price (DataForSEO: $0.012 a request of up to 1,000 keywords + $0.00012 a keyword; Ahrefs: about 11 API units a keyword, at least 50 a request) and what would be reused, and writes nothing. It reads and SPENDS only with `pull: true` AND `confirm: true`, through the server's daily spend ceiling and the spend ledger; say the price to the user first. The owner picks the source (`source`, default dataforseo). Nothing runs on a schedule. The same numbers are the Difficulty column on Search Console keywords and the Game Plan.",
+        "Keyword difficulty, 0–100 (0–29 easy, 30–59 medium, 60–100 hard): how hard it is to reach Google's top 10 for the keyword. READS what RankLens has stored per keyword: the newest number, its word, the source (DataForSEO Labs or Ahrefs) and the day it was read, and bySource with each source's own number when both have read it (they are kept side by side, never one replacing the other). A stored number is reused for 30 days. Pass `keywords` to read some; by default it reads the client's Game Plan keywords and tracked keywords. With `pull: true` it is a DRY RUN: it says how many keywords are due (none stored, older than 30 days, another source, or all with `force`), the price (DataForSEO: $0.012 a request of up to 1,000 keywords + $0.00012 a keyword; Ahrefs: about 11 API units a keyword, at least 50 a request) and what would be reused, and writes nothing. It reads and SPENDS only with `pull: true` AND `confirm: true`, through the server's daily spend ceiling and the spend ledger; say the price to the user first. The dry run carries a confirmToken (the server signs the price into it); confirm: true must pass it back, or nothing is read. The owner picks the source (`source`, default dataforseo). Nothing runs on a schedule. The same numbers are the Difficulty column on Search Console keywords and the Game Plan.",
       inputSchema: {
         project: PROJECT,
         keywords: z.array(z.string()).max(5000).optional().describe("The keywords to read or price. Default: the client's Game Plan keywords and active tracked keywords."),
@@ -26,10 +27,11 @@ export function registerKeywordDifficultyTools(server) {
         pull: z.boolean().optional().describe("Read new numbers. A dry run (the plan and the price) unless confirm is true."),
         force: z.boolean().optional().describe("With pull: read again even the numbers read in the last 30 days."),
         confirm: z.boolean().optional().describe("Must be true, with pull, to spend."),
+        confirmToken: CONFIRM_TOKEN,
         dryRun: DRY_RUN,
       },
     },
-    guarded(async ({ project, keywords, source, pull, force, confirm, dryRun }) => {
+    guarded(async ({ project, keywords, source, pull, force, confirm, confirmToken, dryRun }) => {
       const p = await resolveProject(project);
       let asked = keywords?.map((k) => String(k)) ?? null;
       if (!asked) {
@@ -46,17 +48,19 @@ export function registerKeywordDifficultyTools(server) {
         const base = `difficulty/pull?client=${q(p)}${source ? `&source=${source}` : ""}${force ? "&force=1" : ""}`;
         const body = JSON.stringify({ keywords: wanted });
         const init = { method: "POST", headers: { "content-type": "application/json" }, body };
-        if (!confirm || dryRun) {
-          const plan = await market(base, init);
+        // The server prices the pull itself and signs the price into a confirmToken (the dry run carries it); the paid call must send it back.
+        const plan = !confirm || dryRun || !confirmToken ? await market(base, init) : null;
+        if (plan && (!confirm || dryRun || quoteFirst({ confirm, confirmToken }, plan))) {
           return json({
             project: projectRef(p),
             dryRun: true,
             wrote: false,
-            summary: `${plan.due} of ${plan.asked} keyword(s) to read from ${plan.source}: ${plan.estimate.label}. ${plan.reused} already read in the last ${REUSE_DAYS} days. This spends money: pass confirm: true to read them (say the price to the user first).`,
+            summary: `${plan.due} of ${plan.asked} keyword(s) to read from ${plan.source}: ${plan.estimate.label}. ${plan.reused} already read in the last ${REUSE_DAYS} days. This spends money: pass confirm: true and the confirmToken to read them (say the price to the user first).${confirm && !dryRun ? ` ${QUOTE_FIRST_NOTE}` : ""}`,
             plan: { source: plan.source, asked: plan.asked, due: plan.due, reused: plan.reused, estimate: plan.estimate, sourcesWithKeys: plan.available },
+            ...tokenFields(plan),
           });
         }
-        pulled = await market(`${base}&confirm=1`, init);
+        pulled = await market(`${base}&confirm=1`, { ...init, headers: { ...init.headers, ...confirmHeaders(confirmToken) } });
       }
       const r = await market(`difficulty?client=${q(p)}`);
       // A keyword read by both sources has two rows: the newest is the headline number, and bySource keeps each (they measure differently).

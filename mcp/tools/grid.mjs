@@ -17,6 +17,7 @@ import { rosterKey } from "../../src/lib/rank/types.ts";
 import { clock, readTables, writeTables } from "../vaultWrite.mjs";
 import { DRY_RUN, PROJECT, guarded, json, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
 import { market } from "./competitors.mjs";
+import { CONFIRM_TOKEN, QUOTE_FIRST_NOTE, confirmHeaders, quoteFirst, tokenFields } from "../paidConfirm.mjs";
 
 /** Does a scan belong to the `source` asked for (any | ranklens | an import tool)? */
 const fromSource = (s, want) => !want || want === "any" || (want === "ranklens" ? !isImportedSource(s.source) : s.source === want);
@@ -58,7 +59,7 @@ export function registerGridTools(server) {
     {
       title: "Scan the local map grid",
       description:
-        "Scan keywords over a grid of points around the shop (3×3 up to 15×15, default 7×7, 0.1 to 10 miles apart): one Google Maps check from each point, on DataForSEO's standard queue ($0.0006 each, so about $0.029 a keyword for 7×7). It needs the shop's pin CONFIRMED by the user (Client → Location). SPENDS: without confirm: true it returns only the plan and the cost. With it, the scans start at once and finish in a few minutes: read them with grid_results. Agree it with the user first. Never loops: one scan per keyword, and a keyword already being scanned is skipped. A point where Google lists fewer than 5 businesses (a thin answer: too zoomed in for the area) is asked again a step wider, at most twice and never wider than zoom 10, $0.0006 a point each time (through the spend guard, added to the scan's cost); grid_results lists those points. The client's saved zoom (set_grid_schedule, or Map grid → Scan settings) is used unless zoom is passed.",
+        "Scan keywords over a grid of points around the shop (3×3 up to 15×15, default 7×7, 0.1 to 10 miles apart): one Google Maps check from each point, on DataForSEO's standard queue ($0.0006 each, so about $0.029 a keyword for 7×7). It needs the shop's pin CONFIRMED by the user (Client → Location). SPENDS: without confirm: true it returns only the plan and the cost. With it, the scans start at once and finish in a few minutes: read them with grid_results. Agree it with the user first. The preview carries a confirmToken (the server signs this price into it); confirm: true must pass it back, and without it nothing is started. Never loops: one scan per keyword, and a keyword already being scanned is skipped. A point where Google lists fewer than 5 businesses (a thin answer: too zoomed in for the area) is asked again a step wider, at most twice and never wider than zoom 10, $0.0006 a point each time (through the spend guard, added to the scan's cost); grid_results lists those points. The client's saved zoom (set_grid_schedule, or Map grid → Scan settings) is used unless zoom is passed.",
       inputSchema: {
         project: PROJECT,
         keywords: z.array(z.string().min(1)).min(1).max(20),
@@ -66,28 +67,30 @@ export function registerGridTools(server) {
         spacing: z.number().min(MIN_SPACING).max(MAX_SPACING).optional().describe("Miles between neighbouring points: 0.1, 0.25, 0.5, then 1 to 10. Default: the client's grid, else 1."),
         zoom: z.number().int().min(3).max(21).optional().describe("Maps zoom per point. Default 12 (at 14 Google lists only the few businesses in a small window, so ranks read wrong)."),
         confirm: z.boolean().optional().describe("Must be true to start the scans: they cost money."),
+        confirmToken: CONFIRM_TOKEN,
         dryRun: DRY_RUN,
       },
     },
-    guarded(async ({ project, keywords, size, spacing, zoom, confirm, dryRun }) => {
+    guarded(async ({ project, keywords, size, spacing, zoom, confirm, confirmToken, dryRun }) => {
       const p = await resolveProject(project);
       const base = `grid/scan?client=${q(p)}&keywords=${encodeURIComponent(keywords.join("|"))}${opts({ size, spacing, zoom })}`;
       const plan = await market(base, { method: "POST" });
       const asked = new Set(keywords.map((k) => rosterKey(k)));
       const gaveUp = (await gaveUpList(p)).filter((g) => asked.has(rosterKey(g.keyword)));
       const gaveUpOut = gaveUp.length ? { gaveUp, gaveUpNote: "These keywords' scheduled scans gave up after two failed scans in a row; the scan below is the by-hand scan that starts them again." } : {};
-      if (!confirm || dryRun) {
+      if (!confirm || dryRun || quoteFirst({ confirm, confirmToken }, plan)) {
         return json({
           project: projectRef(p),
           dryRun: true,
           wrote: false,
-          summary: `${plan.keywords.length} keyword(s) × ${plan.cost.points} points = ${plan.cost.checks} map checks, about $${plan.cost.usd} (${plan.cfg.size}×${plan.cfg.spacingMiles}-mile grid around the confirmed shop pin). This spends money: pass confirm: true to start them.`,
+          summary: `${plan.keywords.length} keyword(s) × ${plan.cost.points} points = ${plan.cost.checks} map checks, about $${plan.cost.usd} (${plan.cfg.size}×${plan.cfg.spacingMiles}-mile grid around the confirmed shop pin). This spends money: pass confirm: true and the confirmToken to start them.${confirm && !dryRun ? ` ${QUOTE_FIRST_NOTE}` : ""}`,
           grid: plan.cfg,
           cost: plan.cost,
+          ...tokenFields(plan),
           ...gaveUpOut,
         });
       }
-      const r = await market(`${base}&confirm=1&source=claude`, { method: "POST" });
+      const r = await market(`${base}&confirm=1&source=claude`, { method: "POST", headers: confirmHeaders(confirmToken) });
       return json({ project: projectRef(p), dryRun: false, started: r.started, costUsd: r.costUsd, ...gaveUpOut, note: "The scans run in the background and take a few minutes. Read them with grid_results.", ...(r.code === "spend-ceiling" ? { stopped: r.reason } : {}) });
     }),
   );

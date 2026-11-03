@@ -1634,7 +1634,7 @@ async function startMarket() {
       const rstore = createResearchStore(opened.store.db);
       const research = createResearch({ store: rstore, spend: companion.spend, readProject, readTables });
       researchScheduler = createResearchScheduler({ research, store: rstore, readProject });
-      researchApi = createResearchApi({ research, store: rstore, scheduler: researchScheduler, sendJson: json, latestChecks: async (client) => opened.store.latest(client, { items: 100 }) });
+      researchApi = createResearchApi({ research, store: rstore, scheduler: researchScheduler, sendJson: json, paid, latestChecks: async (client) => opened.store.latest(client, { items: 100 }) });
       // The monthly authority read: only for clients whose switch is on (none until the owner turns one on).
       if (!/^(0|false|off|no)$/i.test((process.env.RANKLENS_RESEARCH ?? "").trim())) researchScheduler.start();
     });
@@ -1651,7 +1651,7 @@ async function startMarket() {
       const xstore = createGbpExtrasStore(opened.store.db);
       const extras = createGbpExtras({ store: opened.store, xstore, spend: companion.spend, provider: dataforseoExtras(), readProject, readTables });
       gbpExtrasScheduler = createGbpExtrasScheduler({ extras, readProject });
-      gbpExtrasApi = createGbpExtrasApi({ extras, xstore, sendJson: json, readProject });
+      gbpExtrasApi = createGbpExtrasApi({ extras, xstore, sendJson: json, readProject, paid });
       // The two monthly switches: only for clients whose switch is on (none until the owner turns one on).
       if (!/^(0|false|off|no)$/i.test((process.env.RANKLENS_GBP_EXTRAS ?? "").trim())) gbpExtrasScheduler.start();
     });

@@ -125,7 +125,9 @@ try {
   assert.equal(pv.costUsd, 0.004);
   assert.equal(pv.spendToday.ceilingUsd, 0.001);
   assert.match(pv.summary, /Pass confirm: true/);
-  assert.match(await call("screenshot_of_check", { project: "p-a", checkId: "c-recent", confirm: true }, true), /only \$0\.00\d* is left|is left of today's ceiling/);
+  assert.ok(pv.confirmToken, "the preview carries the server's signed quote");
+  assert.equal((await call("screenshot_of_check", { project: "p-a", checkId: "c-recent", confirm: true })).needsConfirm, true, "confirm: true without the token only answers with the quote");
+  assert.match(await call("screenshot_of_check", { project: "p-a", checkId: "c-recent", confirm: true, confirmToken: pv.confirmToken }, true), /only \$0\.00\d* is left|is left of today's ceiling/);
   assert.equal((await call("spend_status")).dataforseo.usedUsd, 0, "nothing was spent");
   ok("screenshot_of_check: a chosen older check; no task id or too old is explained; a preview with the cost; confirm is refused past the ceiling; nothing spent");
 

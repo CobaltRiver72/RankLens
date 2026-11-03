@@ -18,3 +18,18 @@ export const quoteOf = (body) => (body && typeof body === "object" && body.quote
 
 /** What a tool says when `confirm: true` came without the token. */
 export const NEEDS_TOKEN = "confirm: true needs the confirmToken from the preview of this exact action (the server signs the price in it). Nothing was run: take it from the preview, say the price to the owner, and pass it back after their yes.";
+
+/** The token a preview carries, out of a server answer that quoted the price (a dry run from the MCP): what the confirmed call must pass back as `confirmToken`. {} when nothing was quoted. */
+export const tokenFields = (body) => {
+  const q = quoteOf(body);
+  return q ? { confirmToken: q.confirmToken, confirmTokenExpiresAt: q.expiresAt, quotedPrice: q.priceUsd != null ? `$${q.priceUsd}` : `${q.units} ${q.unit}` } : {};
+};
+
+/**
+ * `confirm: true` came without the token while the server quoted a price for this action: the tool answers with the quote (see tokenFields) and runs
+ * nothing. When the server quoted nothing (a price of nothing) there is no token to wait for, and the confirmed call goes on: the server decides.
+ */
+export const quoteFirst = ({ confirm, confirmToken }, body) => !!confirm && !confirmToken && !!quoteOf(body);
+
+/** The sentence that goes with a quote-first answer. */
+export const QUOTE_FIRST_NOTE = "Nothing was run: confirm: true needs the confirmToken (the server signed this price into it). Say the price to the owner and, after their yes, call again with confirm: true and this confirmToken.";

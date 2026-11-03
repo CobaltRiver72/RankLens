@@ -58,6 +58,12 @@ export function createAiApi({ store, scheduler, vault, sendJson, marketStore = n
     if (!p) throw bad(404, "not-found", "No such client.");
     return { p, tables: snap.tables };
   }
+  // From Claude's MCP, a paid route's dry run carries a quote and the confirmed call needs the token it gave (server/paidConfirm.mjs). A person in the app is not gated.
+  const quoted = (req, body, spec) => (paid ? paid.withQuote(req, body, spec) : body);
+  const held = (req, res, spec) => {
+    const h = paid?.gate(req, spec);
+    return h ? (sendJson(res, h.status, h.body), true) : false;
+  };
   const trackedOf = (tables, projectId) => (tables.trackedKeyword || []).filter((k) => k && k.projectId === projectId && k.status === "active");
   const trackingOf = (p) => ({ ...DEFAULT_TRACKING, ...(p.aiTracking ?? {}) });
   const measured = () => Object.fromEntries(Object.entries(store.measuredPrices()).map(([k, v]) => [k, v.usd]));
@@ -220,7 +226,9 @@ export function createAiApi({ store, scheduler, vault, sendJson, marketStore = n
         if (!keywordsOn(p.aiTracking)) throw bad(409, "switch-off", "Keyword AI tracking is off for this client. Turn it on in AI Visibility → Settings first; nothing runs while it's off.");
         const b = await readJsonBody(req, 10_000);
         const plan = await scheduler.keywordsPreview(p.id);
-        if (b.confirm !== true) return sendJson(res, 200, { ok: true, dryRun: true, runs: plan.cost.cycleRuns, costUsd: plan.cost.cycleUsd, estimate: plan.cost.estimate, needsPilot: plan.needsPilot, platforms: plan.platforms, keywords: plan.keywords }), true;
+        const gate = { route: "POST /api/ai/keywords/run", params: { client: p.id }, priceUsd: plan.cost.cycleUsd, summary: `${plan.cost.cycleRuns} keyword AI run(s)` };
+        if (b.confirm !== true) return sendJson(res, 200, quoted(req, { ok: true, dryRun: true, runs: plan.cost.cycleRuns, costUsd: plan.cost.cycleUsd, estimate: plan.cost.estimate, needsPilot: plan.needsPilot, platforms: plan.platforms, keywords: plan.keywords }, gate)), true;
+        if (held(req, res, gate)) return true;
         const run = await scheduler.keywordsNow({ clientId: p.id });
         return sendJson(res, 200, { ok: true, run }), true;
       }
@@ -306,7 +314,9 @@ export function createAiApi({ store, scheduler, vault, sendJson, marketStore = n
         if (!p.aiTracking?.mentions) throw bad(409, "switch-off", "Monthly discovery is off for this client. Turn it on in Settings first; nothing is asked while it's off.");
         const b = await readJsonBody(req, 10_000);
         const plan = await scheduler.mentionsPreview(p.id);
-        if (b.confirm !== true) return sendJson(res, 200, { ok: true, dryRun: true, ...plan }), true;
+        const gate = { route: "POST /api/ai/mentions", params: { client: p.id }, priceUsd: plan.maxUsd, summary: `${plan.requests} discovery request(s)` };
+        if (b.confirm !== true) return sendJson(res, 200, quoted(req, { ok: true, dryRun: true, ...plan }, gate)), true;
+        if (held(req, res, gate)) return true;
         const out = await scheduler.mentionsNow(p.id);
         return sendJson(res, 200, { ok: true, ...plan, run: out }), true;
       }
@@ -349,7 +359,12 @@ export function createAiApi({ store, scheduler, vault, sendJson, marketStore = n
       if (req.method === "POST" && path === "/api/ai/pilot") {
         const { p } = await load(client);
         const b = await readJsonBody(req, 10_000);
-        const out = await scheduler.pilot({ clientId: p.id, confirm: b.confirm === true });
+        // The price is the dry run's estimate (nothing to buy when the prices are already measured or there is no prompt to ask).
+        const pv = await scheduler.pilot({ clientId: p.id, confirm: false });
+        const gate = { route: "POST /api/ai/pilot", params: { client: p.id }, priceUsd: pv?.done || pv?.blocked ? 0 : pv?.estimateUsd ?? 0, summary: `${pv?.calls ?? 0} price-check call(s)` };
+        if (b.confirm !== true) return sendJson(res, 200, quoted(req, { ok: true, ...pv }, gate)), true;
+        if (held(req, res, gate)) return true;
+        const out = await scheduler.pilot({ clientId: p.id, confirm: true });
         return sendJson(res, 200, { ok: true, ...out }), true;
       }
       if (req.method === "POST" && path === "/api/ai/suggest") {
@@ -382,7 +397,9 @@ export function createAiApi({ store, scheduler, vault, sendJson, marketStore = n
         const platforms = Array.isArray(b.platforms) && b.platforms.length ? b.platforms.filter((x) => platformOf(x)) : null;
         const prompts = (p.aiPrompts ?? []).filter((x) => !promptIds || promptIds.includes(x.id));
         const cost = aiCost({ ...t, platforms: t.platforms.filter((x) => !platforms || platforms.includes(x)), starredDaily: false }, prompts, measured());
-        if (b.confirm !== true) return sendJson(res, 200, { ok: true, dryRun: true, runs: cost.cycleRuns, costUsd: cost.cycleUsd, estimate: cost.estimate, needsPilot: cost.needsPilot }), true;
+        const gate = { route: "POST /api/ai/run", params: { client: p.id, promptIds: promptIds ? [...promptIds].sort() : null, platforms: platforms ? [...platforms].sort() : null }, priceUsd: cost.cycleUsd, summary: `${cost.cycleRuns} AI run(s)` };
+        if (b.confirm !== true) return sendJson(res, 200, quoted(req, { ok: true, dryRun: true, runs: cost.cycleRuns, costUsd: cost.cycleUsd, estimate: cost.estimate, needsPilot: cost.needsPilot }, gate)), true;
+        if (held(req, res, gate)) return true;
         const run = await scheduler.runNow({ clientId: p.id, promptIds, platforms });
         return sendJson(res, 200, { ok: true, run }), true;
       }

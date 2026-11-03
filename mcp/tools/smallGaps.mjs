@@ -23,6 +23,7 @@ import { ANNOTATION_KINDS, showAnnotation } from "./annotations.mjs";
 import { parseKeywords } from "../../src/lib/timeline/changeKinds.ts";
 import { market } from "./competitors.mjs";
 import { spendSnapshot } from "./health.mjs";
+import { CONFIRM_TOKEN, confirmHeaders, quoteFirst, tokenFields } from "../paidConfirm.mjs";
 
 const q = encodeURIComponent;
 const iso = (ms) => (ms ? new Date(ms).toISOString() : null);
@@ -161,21 +162,21 @@ export function registerSmallGapTools(server) {
     {
       title: "Take a picture of a chosen stored Google check",
       description:
-        "SPENDS $0.004, so without confirm: true it only previews (the cost, today's DataForSEO spend left, or why no picture can be taken). A picture of one stored check you pick by id (list_serp_checks), not only the latest: copied to file storage for the client report. DataForSEO keeps a search for 30 days, so the check must be newer than 29 days and have a task id. A check already photographed is returned and costs nothing. For the latest check of a keyword, save_serp_screenshot does the same.",
-      inputSchema: { project: PROJECT, checkId: z.string().min(3).max(400), dryRun: DRY_RUN, confirm: z.boolean().optional().describe("true: spend $0.004, after the user's yes.") },
+        "SPENDS $0.004, so without confirm: true it only previews (the cost, today's DataForSEO spend left, or why no picture can be taken). A picture of one stored check you pick by id (list_serp_checks), not only the latest: copied to file storage for the client report. DataForSEO keeps a search for 30 days, so the check must be newer than 29 days and have a task id. A check already photographed is returned and costs nothing. The preview carries a confirmToken (the server signs the price into it); confirm: true must pass it back, or no picture is taken. For the latest check of a keyword, save_serp_screenshot does the same.",
+      inputSchema: { project: PROJECT, checkId: z.string().min(3).max(400), dryRun: DRY_RUN, confirm: z.boolean().optional().describe("true: spend $0.004, after the user's yes."), confirmToken: CONFIRM_TOKEN },
     },
-    guarded(async ({ project, checkId, dryRun, confirm }) => {
+    guarded(async ({ project, checkId, dryRun, confirm, confirmToken }) => {
       const p = await resolveProject(project);
       const pre = await market(`shots/take?client=${q(p.id)}&check=${q(checkId)}`, { method: "POST" }).catch((e) => ({ refused: String(e?.message || e) }));
       if (pre.refused) return json({ project: projectRef(p), checkId, ...writeReport(`No picture can be taken: ${pre.refused}`, { dryRun: true, wrote: false, changes: [] }) });
       if (pre.shot) return json({ project: projectRef(p), checkId, ...writeReport("That search already has a picture (nothing spent).", { dryRun: !!dryRun, wrote: false, changes: [] }), picture: { open: pre.shot.url, searchedAt: iso(pre.shot.checkedAt) } });
       const spend = await spendSnapshot();
       const left = spend.dataforseo.leftUsd;
-      if (!confirm || dryRun) {
-        return json({ project: projectRef(p), checkId, costUsd: pre.costUsd, spendToday: { usedUsd: spend.dataforseo.usedUsd, ceilingUsd: spend.dataforseo.ceilingUsd, leftUsd: left }, needsConfirm: !dryRun, ...writeReport(`${dryRun ? "Would take" : "Nothing spent. This would take"} a picture of that search for $${pre.costUsd}. $${left.toFixed(2)} of today's DataForSEO ceiling is left.${dryRun ? "" : " Pass confirm: true after the user's yes."}`, { dryRun: true, wrote: false, changes: [] }) });
+      if (!confirm || dryRun || quoteFirst({ confirm, confirmToken }, pre)) {
+        return json({ project: projectRef(p), checkId, costUsd: pre.costUsd, ...tokenFields(pre), spendToday: { usedUsd: spend.dataforseo.usedUsd, ceilingUsd: spend.dataforseo.ceilingUsd, leftUsd: left }, needsConfirm: !dryRun, ...writeReport(`${dryRun ? "Would take" : "Nothing spent. This would take"} a picture of that search for $${pre.costUsd}. $${left.toFixed(2)} of today's DataForSEO ceiling is left.${dryRun ? "" : " Pass confirm: true after the user's yes."}`, { dryRun: true, wrote: false, changes: [] }) });
       }
       if (pre.costUsd > left) throw new Error(`A picture costs $${pre.costUsd} and only $${left.toFixed(4)} is left of today's ceiling. Nothing was spent.`);
-      const done = await market(`shots/take?client=${q(p.id)}&check=${q(checkId)}&confirm=1`, { method: "POST" });
+      const done = await market(`shots/take?client=${q(p.id)}&check=${q(checkId)}&confirm=1`, { method: "POST", headers: confirmHeaders(confirmToken) });
       return json({ project: projectRef(p), checkId, ...writeReport(`Picture saved ($${done.costUsd}).`, { dryRun: false, wrote: true, changes: [{ checkId, costUsd: done.costUsd }] }), picture: { open: done.shot.url, searchedAt: iso(done.shot.checkedAt) } });
     }),
   );

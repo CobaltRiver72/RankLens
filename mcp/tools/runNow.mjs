@@ -15,7 +15,7 @@ import { projectDomain } from "../../src/lib/projectDomain.ts";
 import { readTables } from "../vaultWrite.mjs";
 import { DRY_RUN, PROJECT, guarded, json, projectRef, resolveProject, writeReport } from "../toolkit.mjs";
 import { authedFetch } from "../vaultSource.mjs";
-import { CONFIRM_TOKEN, NEEDS_TOKEN, QUOTE_HEADERS, confirmHeaders, quoteOf } from "../paidConfirm.mjs";
+import { CONFIRM_TOKEN, NEEDS_TOKEN, QUOTE_FIRST_NOTE, QUOTE_HEADERS, confirmHeaders, quoteOf } from "../paidConfirm.mjs";
 import { spendSnapshot } from "./health.mjs";
 
 const q = encodeURIComponent;
@@ -41,20 +41,25 @@ const CONFIRM = z.boolean().optional().describe("true: really run it, after the 
  * The shared shape of a paid run: preview first, then (with confirm) the run. `preview()` must cost nothing.
  * @returns the JSON the tool answers with
  */
-async function paidRun({ p, what, preview, costOf, run, confirm, dryRun, extra = {}, needsToken = false }) {
-  const pv = await preview();
+async function paidRun({ p, what, preview, costOf, run, confirm, dryRun, extra = {}, needsToken = false, confirmToken }) {
+  const raw = await preview();
+  // A route that quotes in its own dry run (the server's answer carries `quote`): the token moves up into the preview, and confirm: true without it answers with the quote and runs nothing.
+  const qt = quoteOf(raw);
+  const { quote: _quote, ...rawRest } = raw ?? {};
+  const pv = qt ? { ...rawRest, confirmToken: qt.confirmToken, confirmTokenExpiresAt: qt.expiresAt } : raw;
+  const quoteFirst = !!confirm && !dryRun && !!qt && !confirmToken;
   const cost = +costOf(pv) || 0;
   const spend = await spendSnapshot();
   const left = spend.dataforseo.leftUsd;
   const over = cost > left;
   const today = `Today: ${usd(spend.dataforseo.usedUsd)} of ${usd(spend.dataforseo.ceilingUsd)} DataForSEO used, ${usd(left)} left.`;
   const view = { project: projectRef(p), preview: pv, estimatedCostUsd: cost, spendToday: { usedUsd: spend.dataforseo.usedUsd, ceilingUsd: spend.dataforseo.ceilingUsd, leftUsd: left, keySet: spend.dataforseo.keySet }, ...extra };
-  if (!confirm || dryRun) {
+  if (!confirm || dryRun || quoteFirst) {
     return {
       ...view,
       needsConfirm: !dryRun,
       ...writeReport(
-        `${dryRun ? "Would" : "Nothing sent or spent. This would"} ${what} for up to ${usd(cost)}. ${today}${over ? " That is more than is left: the server's spend guard would refuse it." : ""}${dryRun ? "" : " Pass confirm: true after the user's yes."}`,
+        `${dryRun ? "Would" : "Nothing sent or spent. This would"} ${what} for up to ${usd(cost)}. ${today}${over ? " That is more than is left: the server's spend guard would refuse it." : ""}${dryRun ? "" : ` Pass confirm: true${qt ? " and the confirmToken" : ""} after the user's yes.`}${quoteFirst ? ` ${QUOTE_FIRST_NOTE}` : ""}`,
         { dryRun: true, wrote: false, changes: [] },
       ),
     };
@@ -76,7 +81,7 @@ export function registerRunNowTools(server) {
     {
       title: "Run a client's scheduled Google checks now",
       description:
-        "SPENDS DataForSEO money, so without confirm: true it only previews: how many keywords are due (organic, map pack, Local Finder), the cost, today's spend and what is left. Then confirm: true runs them through the server's spend guard. Only what the client's schedule covers: a rank schedule, map pack or Local Finder switch that is OFF stays off (this never switches anything on; the user does that in the app, which shows the monthly cost). force: true checks every scheduled keyword now, due or not. The run may also read Google Business Profile and report screenshots if they are due and switched on (not in this estimate). For checking specific keywords outside the schedule use run_serp_check.",
+        "SPENDS DataForSEO money, so without confirm: true it only previews: how many keywords are due (organic, map pack, Local Finder), the cost, today's spend and what is left. Then confirm: true runs them through the server's spend guard; the preview carries a confirmToken (the server signs this price into it) that confirm: true must pass back. Only what the client's schedule covers: a rank schedule, map pack or Local Finder switch that is OFF stays off (this never switches anything on; the user does that in the app, which shows the monthly cost). force: true checks every scheduled keyword now, due or not. The run may also read Google Business Profile and report screenshots if they are due and switched on (not in this estimate). For checking specific keywords outside the schedule use run_serp_check.",
       inputSchema: { project: PROJECT, force: z.boolean().optional().describe("true: every scheduled keyword now, not only the due ones."), dryRun: DRY_RUN, confirm: CONFIRM, confirmToken: CONFIRM_TOKEN },
     },
     guarded(async ({ project, force, dryRun, confirm, confirmToken }) => {
@@ -132,10 +137,10 @@ export function registerRunNowTools(server) {
     {
       title: "Read Google Business Profiles now",
       description:
-        "SPENDS DataForSEO money, so without confirm: true it only previews (businesses, what is due, the cost, today's spend left). Reads the client's profile and its main competitors' (reviews and posts as the client's GBP tracking is set). Refused when GBP tracking is OFF for the client: this never switches it on (the user does, in the app, which shows the monthly cost). Goes through the server's spend guard.",
-      inputSchema: { project: PROJECT, dryRun: DRY_RUN, confirm: CONFIRM },
+        "SPENDS DataForSEO money, so without confirm: true it only previews (businesses, what is due, the cost, today's spend left). Reads the client's profile and its main competitors' (reviews and posts as the client's GBP tracking is set). Refused when GBP tracking is OFF for the client: this never switches it on (the user does, in the app, which shows the monthly cost). Goes through the server's spend guard. The preview carries a confirmToken (the server signs this price into it); confirm: true must pass it back, or nothing runs.",
+      inputSchema: { project: PROJECT, dryRun: DRY_RUN, confirm: CONFIRM, confirmToken: CONFIRM_TOKEN },
     },
-    guarded(async ({ project, dryRun, confirm }) => {
+    guarded(async ({ project, dryRun, confirm, confirmToken }) => {
       const p = await resolveProject(project);
       return json(
         await paidRun({
@@ -147,11 +152,12 @@ export function registerRunNowTools(server) {
           },
           costOf: (pv) => pv.costUsd,
           run: async () => {
-            const b = await call("POST", `/api/market/gbp/run?client=${q(p.id)}&confirm=1`);
+            const b = await call("POST", `/api/market/gbp/run?client=${q(p.id)}&confirm=1`, confirmHeaders(confirmToken));
             return { summary: b.run ?? null, run: b.run ?? null };
           },
           confirm,
           dryRun,
+          confirmToken,
         }),
       );
     }),
@@ -163,10 +169,10 @@ export function registerRunNowTools(server) {
     {
       title: "Pull 'all shops nearby' now",
       description:
-        "SPENDS DataForSEO money, so without confirm: true it only previews (the categories searched, the radius, the most it can cost, when it last ran, today's spend left). Searches every business in the client's categories around the shop. Refused when the 'All shops nearby' switch is OFF for the client or the shop has no confirmed pin: this never switches anything on. Goes through the server's spend guard.",
-      inputSchema: { project: PROJECT, dryRun: DRY_RUN, confirm: CONFIRM },
+        "SPENDS DataForSEO money, so without confirm: true it only previews (the categories searched, the radius, the most it can cost, when it last ran, today's spend left). Searches every business in the client's categories around the shop. Refused when the 'All shops nearby' switch is OFF for the client or the shop has no confirmed pin: this never switches anything on. Goes through the server's spend guard. The preview carries a confirmToken (the server signs this price into it); confirm: true must pass it back, or nothing runs.",
+      inputSchema: { project: PROJECT, dryRun: DRY_RUN, confirm: CONFIRM, confirmToken: CONFIRM_TOKEN },
     },
-    guarded(async ({ project, dryRun, confirm }) => {
+    guarded(async ({ project, dryRun, confirm, confirmToken }) => {
       const p = await resolveProject(project);
       return json(
         await paidRun({
@@ -178,12 +184,13 @@ export function registerRunNowTools(server) {
           },
           costOf: (pv) => pv.costMaxUsd,
           run: async () => {
-            const b = await call("POST", `/api/market/area/pull?client=${q(p.id)}&confirm=1`);
+            const b = await call("POST", `/api/market/area/pull?client=${q(p.id)}&confirm=1`, confirmHeaders(confirmToken));
             const { ok, ...rest } = b;
             return { summary: rest, ...rest };
           },
           confirm,
           dryRun,
+          confirmToken,
         }),
       );
     }),
@@ -195,10 +202,10 @@ export function registerRunNowTools(server) {
     {
       title: "Take the monthly Google results screenshots now",
       description:
-        "SPENDS DataForSEO money, so without confirm: true it only previews (how many pictures, the cost, today's spend left). Takes the client's monthly set of Google results screenshots for the report and keeps them in file storage. Refused when 'Report screenshots' is OFF for the client: this never switches it on. One picture of one stored check is save_serp_screenshot. Goes through the server's spend guard.",
-      inputSchema: { project: PROJECT, dryRun: DRY_RUN, confirm: CONFIRM },
+        "SPENDS DataForSEO money, so without confirm: true it only previews (how many pictures, the cost, today's spend left). Takes the client's monthly set of Google results screenshots for the report and keeps them in file storage. Refused when 'Report screenshots' is OFF for the client: this never switches it on. One picture of one stored check is save_serp_screenshot. Goes through the server's spend guard. The preview carries a confirmToken (the server signs this price into it); confirm: true must pass it back, or nothing runs.",
+      inputSchema: { project: PROJECT, dryRun: DRY_RUN, confirm: CONFIRM, confirmToken: CONFIRM_TOKEN },
     },
-    guarded(async ({ project, dryRun, confirm }) => {
+    guarded(async ({ project, dryRun, confirm, confirmToken }) => {
       const p = await resolveProject(project);
       return json(
         await paidRun({
@@ -210,12 +217,13 @@ export function registerRunNowTools(server) {
           },
           costOf: (pv) => pv.costUsd,
           run: async () => {
-            const b = await call("POST", `/api/market/shots/set?client=${q(p.id)}&confirm=1`);
+            const b = await call("POST", `/api/market/shots/set?client=${q(p.id)}&confirm=1`, confirmHeaders(confirmToken));
             const { ok, ...rest } = b;
             return { summary: rest, ...rest };
           },
           confirm,
           dryRun,
+          confirmToken,
         }),
       );
     }),

@@ -127,7 +127,12 @@ try {
   assert.equal(sw.dryRun, true);
   assert.ok(sw.monthlyUsd > 0);
   assert.equal((await srv.app("GET", `/api/gbpx/switches?client=${P.id}`)).body.switches.posts.on, false);
-  const swOn = await call("set_gbp_extras_switch", { project: P.id, feature: "reviews", on: true, confirm: true });
+  const swQuote = await call("set_gbp_extras_switch", { project: P.id, feature: "reviews", on: true });
+  assert.ok(swQuote.confirmToken, "the preview carries the server's signed quote of the month");
+  const swBare = await call("set_gbp_extras_switch", { project: P.id, feature: "reviews", on: true, confirm: true });
+  assert.equal(swBare.wrote, false, "confirm: true without the token only answers with the quote");
+  assert.equal((await srv.app("GET", `/api/gbpx/switches?client=${P.id}`)).body.switches.reviews.on, false);
+  const swOn = await call("set_gbp_extras_switch", { project: P.id, feature: "reviews", on: true, confirm: true, confirmToken: swQuote.confirmToken });
   assert.equal(swOn.wrote, true);
   assert.equal((await srv.app("GET", `/api/gbpx/switches?client=${P.id}`)).body.switches.reviews.on, true);
   const swOff = await call("set_gbp_extras_switch", { project: P.id, feature: "reviews", on: false });
@@ -135,7 +140,11 @@ try {
   assert.equal(outbound().length, 0, "switching asked DataForSEO nothing");
 
   log("5. gbp_extras_read other-sites: confirmed, asked by cid, stored, read back");
-  const read = await call("gbp_extras_read", { project: P.id, feature: "other-sites", confirm: true });
+  const readQuote = await call("gbp_extras_read", { project: P.id, feature: "other-sites" });
+  assert.ok(readQuote.confirmToken);
+  assert.equal((await call("gbp_extras_read", { project: P.id, feature: "other-sites", confirm: true })).dryRun, true, "no token, nothing bought");
+  assert.equal(outbound().filter((r) => r.method === "POST").length, 0);
+  const read = await call("gbp_extras_read", { project: P.id, feature: "other-sites", confirm: true, confirmToken: readQuote.confirmToken });
   assert.equal(read.wrote, true, JSON.stringify(read).slice(0, 500));
   assert.match(read.summary, /spent \$0\.012/, "four businesses at $0.003 each: the responses' own cost");
   const asked = outbound().filter((r) => r.method === "POST");

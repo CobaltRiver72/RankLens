@@ -185,7 +185,11 @@ try {
   // `confirm` without `pull` does nothing.
   await call("keyword_gap", { project: P.id, confirm: true });
   assert.equal(outbound().length, 0);
-  const done = await call("keyword_gap", { project: P.id, pull: { source: "dataforseo", rows: 2, competitors: ["rival-one.invalid"] }, confirm: true });
+  assert.ok(dry.confirmToken, "the dry run carries the server's signed quote");
+  const bare = await call("keyword_gap", { project: P.id, pull: { source: "dataforseo", rows: 2, competitors: ["rival-one.invalid"] }, confirm: true });
+  assert.equal(bare.dryRun, true, "confirm: true without the token only answers with the quote");
+  assert.equal(outbound().length, 0, "and asks DataForSEO nothing");
+  const done = await call("keyword_gap", { project: P.id, pull: { source: "dataforseo", rows: 2, competitors: ["rival-one.invalid"] }, confirm: true, confirmToken: dry.confirmToken });
   assert.ok(!done.dryRun);
   assert.match(done.pulled.summary, /Read 1 site from dataforseo, spent \$0\.0132 on DataForSEO/);
   const sent = outbound();
@@ -218,7 +222,7 @@ try {
   assert.equal(pdry.spends, false);
   assert.equal(pdry.plan.estimate.ahrefsUnits, 50, "Ahrefs: at least 50 units a request");
   assert.equal(outbound().length, mark);
-  const pdone = await call("competitor_top_pages", { project: P.id, competitor: "rival-one.invalid", pull: { source: "ahrefs", rows: 2, competitors: ["rival-one.invalid"] }, confirm: true });
+  const pdone = await call("competitor_top_pages", { project: P.id, competitor: "rival-one.invalid", pull: { source: "ahrefs", rows: 2, competitors: ["rival-one.invalid"] }, confirm: true, confirmToken: pdry.confirmToken });
   const pa = outbound().slice(mark);
   assert.equal(pa.length, 1);
   assert.match(pa[0].url, /\/v3\/site-explorer\/top-pages\?/);
@@ -252,7 +256,7 @@ try {
   assert.equal(adry.spends, false);
   assert.equal(adry.plan.estimate.ahrefsUnits, 450, "three sites, three requests each, 50 units minimum");
   assert.equal(outbound().length, amark);
-  const adone = await call("authority_history", { project: P.id, pull: { source: "ahrefs" }, confirm: true });
+  const adone = await call("authority_history", { project: P.id, pull: { source: "ahrefs" }, confirm: true, confirmToken: adry.confirmToken });
   const ar = outbound().slice(amark);
   assert.equal(ar.length, 9, "nine requests: Domain Rating, traffic and referring domains for three sites");
   assert.deepEqual([...new Set(ar.map((r) => new URL(r.url).pathname.split("/").pop()))].sort(), ["domain-rating-history", "metrics-history", "refdomains-history"]);
@@ -272,7 +276,9 @@ try {
   assert.match(swDry.summary, /once a month from ahrefs/);
   assert.ok(swDry.switch.monthlyCost.ahrefsUnits > 0, "the monthly cost is shown");
   assert.equal((await call("authority_history", { project: P.id })).monthlySwitch.on, false, "the dry run switched nothing on");
-  const swOn = await call("authority_history", { project: P.id, switchMonthly: { on: true, source: "ahrefs" }, confirm: true });
+  assert.ok(swDry.confirmToken, "the monthly price carries the server's signed quote");
+  assert.equal((await call("authority_history", { project: P.id, switchMonthly: { on: true, source: "ahrefs" }, confirm: true })).monthlySwitch?.on ?? false, false, "confirm: true without the token switches nothing on");
+  const swOn = await call("authority_history", { project: P.id, switchMonthly: { on: true, source: "ahrefs" }, confirm: true, confirmToken: swDry.confirmToken });
   assert.equal(swOn.monthlySwitch.on, true);
   assert.equal(swOn.switchChange.wrote, true);
   const swOff = await call("authority_history", { project: P.id, switchMonthly: { on: false } });
@@ -290,7 +296,7 @@ try {
   assert.equal(bdry.spends, false);
   assert.ok(Math.abs(bdry.plan.estimate.dataforseoUsd - (0.024 + 4 * 0.000036)) < 1e-4);
   assert.equal(outbound().length, bmark);
-  const bdone = await call("broken_backlinks", { project: P.id, pull: { source: "dataforseo", rows: 4 }, confirm: true });
+  const bdone = await call("broken_backlinks", { project: P.id, pull: { source: "dataforseo", rows: 4 }, confirm: true, confirmToken: bdry.confirmToken });
   const bs = outbound().slice(bmark);
   assert.equal(bs.length, 1);
   assert.match(bs[0].url, /\/v3\/backlinks\/backlinks\/live$/);

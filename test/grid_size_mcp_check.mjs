@@ -130,7 +130,10 @@ async function main() {
   log(`  ok: PPF → 9×9, Window Tinting stays 7×7, Ceramic → the widest step, Paint Correction needs its first scan ($${pc.next.costUsd})`);
 
   log("\n2. confirm: the scans start only on a confirm, and with no key nothing is bought");
-  const go = await call("grid_size_plan", { service: "Paint Correction", confirm: true });
+  const pcPlan = await call("grid_size_plan", { service: "Paint Correction" });
+  assert.ok(pcPlan.confirmToken, "the dry run carries the server's signed quote (one token per scan)");
+  assert.equal((await call("grid_size_plan", { service: "Paint Correction", confirm: true })).dryRun, true, "confirm: true without the token only answers with the quote");
+  const go = await call("grid_size_plan", { service: "Paint Correction", confirm: true, confirmToken: pcPlan.confirmToken });
   assert.equal(go.started, undefined, "no DataForSEO key on this server: nothing started");
   assert.ok(go.stopped, "it says why");
   assert.equal(go.costUsd, undefined);
