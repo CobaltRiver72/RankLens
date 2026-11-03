@@ -200,9 +200,23 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
 
   /** Copy hand-made and Claude's checks from the vault into the store (the scheduled ones are already there). */
   async function mirror() {
-    const snap = await vault.read(["serpCheck"]);
+    const snap = await vault.read(["serpCheck", "project"]);
     if (!snap) return 0;
     let added = 0;
+    // The vault's one row per keyword for its latest scheduled check is written once, after the pass. A failed write (the vault down, four refused saves) or a
+    // restart in the middle left the store NEWER than the vault, and nothing wrote it again until the keyword's next due date (a week, a month): SERP Explorer
+    // and every vault read showed the old check. Put right here, on the hourly read of the same table.
+    const projectOf = new Map((snap.tables.project || []).filter((p) => p && !p.trashedAt && !p.deletedAt).map((p) => [p.id, p]));
+    const stale = [];
+    for (const c of snap.tables.serpCheck || []) {
+      if (!c?.id || !String(c.id).startsWith("sched|") || c.error || !projectOf.has(c.projectId)) continue;
+      const g = store.lastGood(c.projectId, c.keyword, c.locationName, c.device);
+      if (g && g.checkedAt > (Number(c.checkedAt) || 0) + 1) stale.push({ project: projectOf.get(c.projectId), keyword: c.keyword, loc: { scope: c.locationScope, ...(c.locationCode != null ? { locationCode: c.locationCode } : {}), locationName: c.locationName }, device: c.device });
+    }
+    if (stale.length) {
+      const w = await repairVaultRows(stale);
+      if (w.failed) log.warn?.(`[rank] ${stale.length} vault rows are older than the store and could not be put right: ${w.failed}`);
+    }
     for (const c of snap.tables.serpCheck || []) {
       if (!c?.id || String(c.id).startsWith("sched|") || c.error) continue;
       // The five checks removed once for being saved under the wrong client: an older vault copy never brings them back.
