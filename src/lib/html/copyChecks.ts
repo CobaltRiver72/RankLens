@@ -132,7 +132,7 @@ export function copyChecks(i: CopyCheckInput): CopyFinding[] {
         id: "targets",
         level: bad.length ? "bad" : moved.length ? "warn" : "ok",
         label: bad.length ? `${plural(bad.length, "link target")} did not answer` : moved.length ? `${plural(moved.length, "link")} redirect${moved.length === 1 ? "s" : ""}` : (asked.length === 1 ? "The link target answers" : `All ${asked.length} link targets answer`),
-        detail: [...bad.map((l) => `${l.url}: ${i.answers![l.url].status ?? i.answers![l.url].error ?? "no answer"}`), ...moved.map((l) => `${l.url} → ${i.answers![l.url].finalUrl}: link to the final address`)].join("; ") || undefined,
+        detail: [...bad.map((l) => `${l.url}: ${i.answers![l.url].status != null ? `HTTP ${i.answers![l.url].status}` : i.answers![l.url].error ?? "no answer"}`), ...moved.map((l) => `${l.url} → ${i.answers![l.url].finalUrl}: link to the final address`), ...asked.filter((l) => i.answers![l.url].ok && !i.answers![l.url].redirected).map((l) => `${l.url}: HTTP ${i.answers![l.url].status}`)].join("; ") || undefined,
       });
     }
   }

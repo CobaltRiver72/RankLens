@@ -13,8 +13,8 @@ import { safeFetch } from "../companion/net.mjs";
 import { readJsonBody } from "./v1Api.mjs";
 
 export const MAX_URLS = 12;
-const TIMEOUT_MS = 8_000;
-const UA = "Mozilla/5.0 (compatible; RankLens-link-check)";
+const TIMEOUT_MS = 25_000;
+const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
 
 /** One URL: HEAD, then GET if the site refuses HEAD. Never throws. */
 export async function checkOne(url, fetchImpl = safeFetch) {
