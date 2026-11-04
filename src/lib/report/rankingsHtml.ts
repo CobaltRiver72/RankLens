@@ -29,13 +29,14 @@ const pos = (n: number | null) => (n == null ? "Not showing" : `Position ${n}`);
 export function rankingsHeadline(k: RankingsPart): { s: number; t: string }[] {
   const out: { s: number; t: string }[] = [];
   const r = k.summary;
+  const device = k.primaryDevice === "mobile" ? "phone" : "computer";
   const list = (xs: string[]) => `${xs.slice(0, 3).join(", ")}${xs.length > 3 ? ` and ${xs.length - 3} more` : ""}`;
   if (r.reachedTop3.length) out.push({ s: 90, t: `${r.reachedTop3.length} search${r.reachedTop3.length === 1 ? "" : "es"} reached the top 3 on Google: ${list(r.reachedTop3)}.` });
   if (r.mapReachedTop3.length) out.push({ s: 88, t: `${r.mapReachedTop3.length} search${r.mapReachedTop3.length === 1 ? "" : "es"} reached the top 3 on the Google map: ${list(r.mapReachedTop3)}.` });
   if (r.reachedPage1.length) out.push({ s: 85, t: `${r.reachedPage1.length} search${r.reachedPage1.length === 1 ? "" : "es"} reached page 1 of Google: ${list(r.reachedPage1)}.` });
   if (r.googlePage1Now) out.push({ s: r.reachedPage1.length ? 45 : 60, t: `${r.googlePage1Now} of the ${r.tracked} searches we track are on page 1 of Google${r.comparable ? `, against ${r.googlePage1Start} of ${r.comparable} at the start of the month` : ""}.` });
   if (r.phone && r.phone.tracked) out.push({ s: 44, t: `On a phone, ${r.phone.page1Now} of the ${r.phone.tracked} searches checked on a phone are on page 1 of Google.` });
-  return out;
+  return out.map((h) => ({ ...h, t: h.t.replace(/on Google/g, `on Google (${device})`).replace(/of Google/g, `of Google (${device})`) }));
 }
 
 export function renderRankingsHtml(k: RankingsPart, monthLabel: string, o: { max?: number } = {}): string {
@@ -45,6 +46,7 @@ export function renderRankingsHtml(k: RankingsPart, monthLabel: string, o: { max
   const places = new Map<string, number>();
   for (const x of k.keywords) if (x.location) places.set(x.location, (places.get(x.location) ?? 0) + 1);
   const home = [...places.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+  const primary = k.primaryDevice === "mobile" ? "phone" : "computer";
   const hasPhone = k.keywords.some((x) => x.phone);
   const hasSince = k.keywords.some((x) => x.since);
   const table = (head: string, rows: string) => `<div class="table-wrap"><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
@@ -61,10 +63,10 @@ export function renderRankingsHtml(k: RankingsPart, monthLabel: string, o: { max
   // A position is red; "not showing" is grey, never a wall of red. The month-ago figure is only there when there was a check a month ago (the intro says so once).
   const cellOf = (now: number | null, was: number | null, comparable: boolean, on?: string | null) => `<td class="n">${now == null ? '<span class="was">Not showing</span>' : `<span class="now">${esc(pos(now))}</span>`}${comparable && !(now == null && was == null) ? ` <span class="sub">was ${esc(short(was))}</span>` : ""}${on ? `<div class="sub">checked ${esc(dayWords(on))}</div>` : ""}</td>`;
   const row = (w: KeywordRank) =>
-    `<tr><td>${esc(w.keyword)}${w.location && w.location !== home ? ` <span class="sub">${esc(prettyLocation(w.location))}</span>` : ""}${w.tier === 1 ? ' <span class="tag">main search</span>' : ""}${k.datesShown && w.dates ? `<div class="sub">${esc(datesWords(w.dates))}</div>` : ""}</td>${w.computerRead === false ? `<td class="n was">Phone check only</td>` : cellOf(w.google.end, w.google.start, w.comparable, w.checkedOn?.computer)}${hasPhone ? (w.phone ? cellOf(w.phone.end, w.phone.start, w.phone.start != null || w.comparable, w.checkedOn?.phone) : `<td class="n was">Computer check only</td>`) : ""}${w.mapRead === false ? `<td class="n was">No check</td>` : cellOf(w.map.end, w.map.start, w.comparable)}${hasSince ? (w.since?.checked ? `<td class="n was">${esc(w.since.google == null ? "Not showing" : pos(w.since.google))}</td>` : `<td class="n was">No check</td>`) : ""}</tr>`;
-  const head = `<th>Search</th><th class="n">On Google, computer</th>${hasPhone ? '<th class="n">On Google, phone</th>' : ""}<th class="n">On the Google map</th>${hasSince ? '<th class="n">At the start</th>' : ""}`;
+    `<tr><td>${esc(w.keyword)}${w.location && w.location !== home ? ` <span class="sub">${esc(prettyLocation(w.location))}</span>` : ""}${w.tier === 1 ? ' <span class="tag">main search</span>' : ""}${k.datesShown && w.dates ? `<div class="sub">${esc(datesWords(w.dates))}</div>` : ""}</td>${w.computerRead === false ? `<td class="n was">No ${primary} check</td>` : cellOf(w.google.end, w.google.start, w.comparable, w.checkedOn?.computer)}${hasPhone ? (w.phone ? cellOf(w.phone.end, w.phone.start, w.phone.start != null || w.comparable, w.checkedOn?.phone) : `<td class="n was">Computer check only</td>`) : ""}${w.mapRead === false ? `<td class="n was">No check</td>` : cellOf(w.map.end, w.map.start, w.comparable)}${hasSince ? (w.since?.checked ? `<td class="n was">${esc(w.since.google == null ? "Not showing" : pos(w.since.google))}</td>` : `<td class="n was">No check</td>`) : ""}</tr>`;
+  const head = `<th>Search</th><th class="n">On Google, ${primary}</th>${hasPhone ? '<th class="n">On Google, phone</th>' : ""}<th class="n">On the Google map</th>${hasSince ? '<th class="n">At the start</th>' : ""}`;
   const anyNoEarlier = shown.some((w) => !w.comparable);
-  const intro = `${k.datesShown ? "Where each search stood on the two days shown under its name" : `Where the searches we track stood a month ago and now, in ${esc(monthLabel)}`}${hasPhone ? ", on a computer, on a phone" : ", on a computer"} and on the Google map${home ? `, for searches made around ${esc(prettyLocation(home))}` : ""}. Position 1 is the top.${anyNoEarlier ? ' A search with no "was" had no check a month ago.' : ""}${hasPhone ? " A computer and a phone often show different places, so each has the day it was checked; \"Computer check only\" means that search has no phone check on file, and \"Phone check only\" the other way round." : ""}${hasSince ? ' "No check" means we have no check of that kind on file.' : ""}`;
+  const intro = `${k.datesShown ? "Where each search stood on the two days shown under its name" : `Where the searches we track stood a month ago and now, in ${esc(monthLabel)}`}${hasPhone ? ", on a computer, on a phone" : `, on a ${primary}`} and on the Google map${home ? `, for searches made around ${esc(prettyLocation(home))}` : ""}. Position 1 is the top.${anyNoEarlier ? ' A search with no "was" had no check a month ago.' : ""}${hasPhone ? " A computer and a phone often show different places, so each has the day it was checked; \"Computer check only\" means that search has no phone check on file, and \"Phone check only\" the other way round." : ""}${hasSince ? ' "No check" means we have no check of that kind on file.' : ""}`;
   const tail = [
     moreListed.count ? `+${moreListed.count} more search${moreListed.count === 1 ? "" : "es"} tracked; ${moreListed.page1} on page 1.` : "",
     nowhere ? `${nowhere} more search${nowhere === 1 ? "" : "es"} we track ${nowhere === 1 ? "isn't" : "aren't"} on Google's first pages or the map yet; we're working on ${nowhere === 1 ? "it" : "them"}.` : "",

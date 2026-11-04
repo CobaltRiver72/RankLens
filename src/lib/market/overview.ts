@@ -8,6 +8,7 @@
 // Pure: no I/O, no clock (the caller passes `now`).
 // ---------------------------------------------------------------------------
 
+import { primaryDevice } from "../report/settings.ts";
 import { aiCell, gridCell, hardToWin, isFarFromShop, mapPackCell, marketStatus, offCell, organicCell } from "./visibility.ts";
 import { DEFAULT_SERVICE_RULES, groupMarkets, marketForText, marketIdOf, type MarketKeyword, type ServiceRules, type StoredVolumeIn } from "./markets.ts";
 import { aheadMap, aheadOrganic, buildEntities, type CheckIn, type GridIn } from "./entities.ts";
@@ -42,6 +43,7 @@ export interface OverviewInputs {
   now: number;
   project: {
     id: string;
+    reportSettings?: { device?: "mobile" | "desktop" | "both" };
     name: string;
     domain: string | null;
     /** The business's names (project name, Google Business name): how its map listing is recognised. */
@@ -138,7 +140,7 @@ export function buildOverview(i: OverviewInputs): MarketOverview {
   const marketOfKeyword: Record<string, string> = Object.fromEntries(keywords.map((k) => [rosterKey(k.query), marketIdOf(k.query, p.cities, k.location, i.serviceRules)]));
   const kwOfMarket = (id: string) => Object.entries(marketOfKeyword).filter(([, m]) => m === id).map(([k]) => k);
 
-  const organic = newestPerKeyword(i.organic);
+  const organic = newestPerKeyword(i.organic.filter((c) => (c.device ?? "desktop") === primaryDevice(p.reportSettings)));
   const maps = newestPerKeyword(i.maps);
   const own = p.domain;
   const ownCid = clientCid(p);

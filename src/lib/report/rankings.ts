@@ -58,6 +58,7 @@ export interface KeywordRank {
 export interface RankingsPart {
   /** True when the report's choices set the comparison (a section default or a row's own days): every row then prints its own dates. */
   datesShown?: boolean;
+  primaryDevice?: "mobile" | "desktop";
   period: { start: string; end: string };
   keywords: KeywordRank[];
   summary: {
@@ -136,13 +137,13 @@ const monthBounds = (month: string) => {
 /** The first and last good check of each keyword for the month, by position. `organic` and `maps` are the stored checks (a few weeks either side of the month is enough). */
 export function buildRankings(organic: readonly RankCheck[], maps: readonly RankCheck[], id: RankIdentity, month: string, opts: { max?: number; startedOn?: string | null; selection?: SectionSelection | null } = {}): RankingsPart | null {
   const b = monthBounds(month);
-  const sel = opts.selection ?? null;
+  const sel = { ...opts.selection, devices: opts.selection?.devices ?? ["mobile"] };
   const onlyPhone = !!sel?.devices && sel.devices.length === 1 && sel.devices[0] === "mobile";
   const noPhone = !!sel?.devices && !sel.devices.includes("mobile");
   const desk = (cs: readonly RankCheck[]) => {
     // The main column is the computer, or the phone when the report's choices ask for the phone only.
     const d = cs.filter((c) => (onlyPhone ? (c.device ?? "desktop") === "mobile" : (c.device ?? "desktop") !== "mobile"));
-    return d.length || onlyPhone ? d : [...cs];
+    return d;
   };
   const keyOf = (c: RankCheck) => `${String(c.keyword).toLowerCase()}|${String(c.location ?? "").toLowerCase()}`;
   const group = (cs: readonly RankCheck[]) => {
@@ -163,7 +164,7 @@ export function buildRankings(organic: readonly RankCheck[], maps: readonly Rank
     return cs.find((c) => c.checkedAt >= startMs && c.checkedAt <= startMs + 14 * DAY) ?? [...cs].reverse().find((c) => c.checkedAt < startMs && c.checkedAt >= startMs - 14 * DAY) ?? null;
   };
   const allOrganic = new Map<string, RankCheck[]>();
-  for (const c of organic) if ((c.device ?? "desktop") !== "mobile") allOrganic.set(keyOf(c), [...(allOrganic.get(keyOf(c)) ?? []), c].sort((x, y) => x.checkedAt - y.checkedAt));
+  for (const c of organic) if ((c.device === "mobile") === onlyPhone) allOrganic.set(keyOf(c), [...(allOrganic.get(keyOf(c)) ?? []), c].sort((x, y) => x.checkedAt - y.checkedAt));
   /** The check that stands for the start (the last one up to two days into the month, if within ten days before it; else the first in the month) and the end (the last in the month). */
   const ends = (cs: RankCheck[] | undefined) => {
     if (!cs?.length) return null;
@@ -247,6 +248,7 @@ export function buildRankings(organic: readonly RankCheck[], maps: readonly Rank
   const checkedSince = rows.filter((r) => r.since?.checked);
   const phoneRows = rows.filter((r) => r.phone);
   return {
+    primaryDevice: onlyPhone ? "mobile" : "desktop",
     ...(custom ? { datesShown: true } : {}),
     period: { start: b.startDay, end: b.endDay },
     keywords: rows.slice(0, sel?.limit ?? opts.max ?? 60),

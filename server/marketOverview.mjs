@@ -180,7 +180,7 @@ export function createMarketOverview({ store, ai = () => null, readTables, learn
 
     const inputs = {
       now: asOf,
-      project: { id: p.id, name: p.name, domain, names: [p.business?.gmbName, p.business?.legalName, p.name].filter(Boolean), cities: p.cities ?? [], homePoint: p.homePoint ?? null, competitorDomains: p.competitorDomains ?? [], rankSchedule: p.rankSchedule ?? null, mapsSchedule: p.mapsSchedule ?? null, mapGrid: p.mapGrid ?? null, aiTracking: p.aiTracking ?? null, keywordVolumes: p.keywordVolumes ?? null },
+      project: { id: p.id, reportSettings: p.reportSettings, name: p.name, domain, names: [p.business?.gmbName, p.business?.legalName, p.name].filter(Boolean), cities: p.cities ?? [], homePoint: p.homePoint ?? null, competitorDomains: p.competitorDomains ?? [], rankSchedule: p.rankSchedule ?? null, mapsSchedule: p.mapsSchedule ?? null, mapGrid: p.mapGrid ?? null, aiTracking: p.aiTracking ?? null, keywordVolumes: p.keywordVolumes ?? null },
       keywords: tracked,
       aiPrompts: p.aiPrompts ?? [],
       organic,
