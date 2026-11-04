@@ -42,7 +42,7 @@ export function registerReportTemplateTools(server) {
     {
       title: "Create, update or archive a report template",
       description:
-        "Write (dryRun: true first, show the owner). Saves a named template: `order` (section ids to lead with), `hidden` (section ids left out), `charts` ({ donut, bars }), `selection` (the sections' default choices: include, exclude, pin, limit, devices, compare.vs, size, text; no dates of one month), `blocks` ([{ title, text, after }] text blocks) and `kpis` (chart blocks: [{ metric, after, period?, compare?, title?, caption? }]). A field you leave out is not part of the template (applying it leaves that alone). Without `id` it creates; with `id` it updates (the version replaced is kept) or, with archived: true, archives it. Names are unique. Client text passes the plain-words check. Nothing is deleted; no client or report is changed by saving a template.",
+        "Write (dryRun: true first, show the owner). Saves a named template: `order` (section ids to lead with), `hidden` (section ids left out), `charts` ({ donut, bars }), `selection` (the sections' default choices: include, exclude, pin, limit, devices, compare.vs, size, text; no dates of one month), `content` (per-item copy defaults), `numberStrip` (up to four measured numbers), `blocks` ([{ title, text, after }] up to 40 blocks, 6000 characters each, **bold** and numbered lines) and `kpis` (chart blocks: [{ metric, after, period?, compare?, title?, caption? }]). A field you leave out is not part of the template (applying it leaves that alone). Without `id` it creates; with `id` it updates (the version replaced is kept) or, with archived: true, archives it. Names are unique. Client text passes the plain-words check. Nothing is deleted; no client or report is changed by saving a template.",
       inputSchema: {
         id: z.string().max(40).optional().describe("Omit to create; give it to update or archive."),
         name: z.string().min(1).max(60),
@@ -50,16 +50,18 @@ export function registerReportTemplateTools(server) {
         order: z.array(z.string().max(40)).max(30).optional(),
         hidden: z.array(z.string().max(40)).max(30).optional(),
         settings: z.record(z.string(), z.unknown()).optional().describe("Client report settings: device mobile|desktop|both, sources, markets core|all|pick, marketIds, profiles."),
+        content: z.record(z.string(),z.unknown()).optional().describe("Reusable per-item copy edits from report_layout.editable."),
+        numberStrip: z.array(z.string()).max(4).optional(),
         charts: z.object({ donut: z.boolean().optional(), bars: z.boolean().optional() }).optional(),
         selection: SEL.optional(),
-        blocks: z.array(z.object({ title: z.string().min(1).max(80), text: z.string().min(1).max(600), after: z.string().max(40) })).max(6).optional(),
+        blocks: z.array(z.object({ title: z.string().min(1).max(80), text: z.string().min(1).max(6000), after: z.string().max(40) })).max(40).optional(),
         kpis: z.array(z.object({ metric: z.string(), after: z.string().max(40), period: z.string().optional(), compare: z.unknown().optional(), title: z.string().max(80).optional(), caption: z.string().max(300).optional() })).max(4).optional(),
         archived: z.boolean().optional().describe("true archives (hides) the template; false brings it back."),
         dryRun: DRY_RUN,
       },
     },
-    guarded(async ({ id, name, about, order, hidden, charts, selection, settings, blocks, kpis, archived, dryRun }) => {
-      const template = Object.fromEntries(Object.entries({ name, about, order, hidden, charts, selection, settings, blocks, kpis }).filter(([, v]) => v !== undefined));
+    guarded(async ({ id, name, about, order, hidden, charts, selection, settings, content, numberStrip, blocks, kpis, archived, dryRun }) => {
+      const template = Object.fromEntries(Object.entries({ name, about, order, hidden, charts, selection, settings, content, numberStrip, blocks, kpis }).filter(([, v]) => v !== undefined));
       const r = await api("POST", "/templates", { id, template, archived, by: "claude", dryRun: !!dryRun });
       if (dryRun) return json(writeReport(`Would ${id ? "update" : "create"} the template "${name}".`, { dryRun: true, wrote: false, changes: [{ field: "template", before: r.before ?? null, after: r.after }] }));
       return json({ ...writeReport(`Template "${r.template.name}" ${id ? "saved" : "created"}${r.template.archived ? " (archived)" : ""}. No client or report was changed.`, { dryRun: false, wrote: true, changes: [{ field: "template", before: null, after: { id: r.template.id, name: r.template.name, versions: r.template.versions } }] }), template: r.template });

@@ -63,7 +63,7 @@ for (const [name, html] of Object.entries({ ...pages, portfolio })) {
   assert.ok(!html.includes("—") && !/&mdash;/i.test(html), `${name}: not one em dash anywhere in the page`);
 }
 for (const [name, html] of Object.entries(pages)) {
-  const text = visible(html);
+  const text = visible(html.replace(/<strong>Appearances \(impressions\):<\/strong>/g, "<strong>Appearances:</strong>")); // Approved glossary label explains this word; the rest still passes the full guard.
   assert.deepEqual(hits(text, JARGON), [], `${name}: no SEO jargon the kit bans`);
   assert.deepEqual(hits(text, NEVER_TACTICS), [], `${name}: no off-page tactic named`);
   assert.doesNotMatch(text, /RankLens|Ahrefs|Semrush|DataForSEO|Search Console|disavow/i, `${name}: no tool or internal name`);

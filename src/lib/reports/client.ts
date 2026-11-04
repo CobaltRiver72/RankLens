@@ -75,6 +75,8 @@ export interface LayoutSelection {
   available?: { keywords?: RankOption[] | string[]; scans?: GridOption[]; platforms?: string[]; items?: ({ id: string; line: string } | string)[] };
 }
 export interface ReportLayout {
+  note?: import("@/lib/report/editorial").ReportEditorial["note"] & {id:string; client:import("@/lib/report/custom").ReportNote | null; draft:{text:string} | null; agency:{text:string} | null; builtInText:string};
+  glossary?: {id:string; heading:string; terms:import("@/lib/report/editorial").GlossaryTerm[]; overrides:Record<string,string|false>; shown:ReturnType<typeof import("@/lib/report/editorial").glossaryEntries>};
   marketOptions?: { id: string; label: string }[];
   month: string;
   status: ReportStatus;
@@ -101,7 +103,7 @@ export interface ReportLayout {
 }
 export const reportLayout = (client: string, month: string) => call<ReportLayout>("GET", `/layout?client=${q(client)}&month=${q(month)}`);
 /** The client's preferences (they apply every month); its drafts are redrawn. */
-export const reportPrefsSave = (client: string, month: string, prefs: Partial<ReportPrefs>) => call<{ layout: ReportLayout }>("POST", `/prefs?client=${q(client)}&month=${q(month)}`, { prefs });
+export const reportPrefsSave = (client: string, month: string, prefs: Omit<Partial<ReportPrefs>, "note"> & {note?:import("@/lib/report/custom").ReportNote | null}) => call<{ layout: ReportLayout }>("POST", `/prefs?client=${q(client)}&month=${q(month)}`, { prefs });
 /** One draft's order, hidden sections, notes and custom blocks. */
 export const reportEditsSave = (client: string, month: string, patch: DraftPatch) => call<{ layout: ReportLayout }>("POST", `/edits?client=${q(client)}&month=${q(month)}`, { patch });
 /** The goals for the month AFTER `month`. */
@@ -201,3 +203,15 @@ export const pageBuild = (kind: PageKind, client: string, preparedBy?: string) =
 export const pageApprove = (kind: PageKind, client: string, id: number) => call<{ report: StoredPage }>("POST", `/${kind}/approve?client=${q(client)}&id=${id}`, { confirm: true });
 export const pageShare = (kind: PageKind, client: string, id: number, action: "new" | "revoke") => call<{ report: StoredPage }>("POST", `/${kind}/share?client=${q(client)}&id=${id}`, { action });
 export const portfolioOf = (preparedBy?: string) => call<{ html: string; report: { totals: { compared: number; clients: number } } }>("GET", `/portfolio${preparedBy ? `?preparedBy=${q(preparedBy)}` : ""}`);
+
+// One shared agency record, independent of each client's monthly preferences.
+import type { EditorialDefaults, GlossaryTerm } from "@/lib/report/editorial";
+export interface ReportWords {
+  settings: EditorialDefaults;
+  note: {text:string};
+  builtInNote: string;
+  glossary: GlossaryTerm[];
+  updatedAt: number | null;
+}
+export const reportWords = () => call<ReportWords>("GET", "/editorial");
+export const reportWordsSave = (patch: {note?: {text:string} | null; entries?: (Partial<GlossaryTerm> & {term:string; revert?:boolean})[]}) => call<{defaults:ReportWords; failed:{client:string;month:string;message:string}[]}>("POST", "/editorial", {patch});

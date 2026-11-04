@@ -1,0 +1,368 @@
+{
+  "scope": "Only monthly report CEO note and final-text glossary",
+  "branch": "codex/report-note-glossary",
+  "baseCommit": "7812b0e",
+  "deployed": false,
+  "paidCalls": 0,
+  "approvedOrSent": false,
+  "A9": "outside RankLens, not done",
+  "changedFiles": [
+    "/private/tmp/ranklens-report-note-glossary/docs/MCP-TOOLS.md",
+    "/private/tmp/ranklens-report-note-glossary/docs/RANKLENS-BLUEPRINT.md",
+    "/private/tmp/ranklens-report-note-glossary/docs/REPORT-NOTE-GLOSSARY-CHECKS-2026-11-04.json",
+    "/private/tmp/ranklens-report-note-glossary/mcp/instructions.mjs",
+    "/private/tmp/ranklens-report-note-glossary/mcp/list-tools.mjs",
+    "/private/tmp/ranklens-report-note-glossary/mcp/tools/clientReport.mjs",
+    "/private/tmp/ranklens-report-note-glossary/mcp/tools/reportCustom.mjs",
+    "/private/tmp/ranklens-report-note-glossary/scripts/preview-report-words.mjs",
+    "/private/tmp/ranklens-report-note-glossary/server/reportService.mjs",
+    "/private/tmp/ranklens-report-note-glossary/server/reportStore.mjs",
+    "/private/tmp/ranklens-report-note-glossary/src/lib/report/brand/skin.ts",
+    "/private/tmp/ranklens-report-note-glossary/src/lib/report/custom.ts",
+    "/private/tmp/ranklens-report-note-glossary/src/lib/report/editorial.ts",
+    "/private/tmp/ranklens-report-note-glossary/src/lib/report/monthly.ts",
+    "/private/tmp/ranklens-report-note-glossary/src/lib/reports/client.ts",
+    "/private/tmp/ranklens-report-note-glossary/src/views/reports/Choices.tsx",
+    "/private/tmp/ranklens-report-note-glossary/src/views/reports/Customise.tsx",
+    "/private/tmp/ranklens-report-note-glossary/src/views/reports/ReportWords.tsx",
+    "/private/tmp/ranklens-report-note-glossary/src/views/reports/Settings.tsx",
+    "/private/tmp/ranklens-report-note-glossary/test/fixtures/report-ceo-note.txt",
+    "/private/tmp/ranklens-report-note-glossary/test/mcp_report_custom_check.mjs",
+    "/private/tmp/ranklens-report-note-glossary/test/report_brand_check.ts",
+    "/private/tmp/ranklens-report-note-glossary/test/report_editorial_check.ts",
+    "/private/tmp/ranklens-report-note-glossary/test/report_editorial_server_check.mjs",
+    "/private/tmp/ranklens-report-note-glossary/test/report_sections_check.ts"
+  ],
+  "typecheck": "passed",
+  "productionBuild": "passed (existing Vite size/import warnings)",
+  "tests": {
+    "total": 54,
+    "passed": 45,
+    "failed": 9,
+    "failuresMatchUnchangedBaseline": true,
+    "baselineCommit": "a4f75f4",
+    "results": [
+      {
+        "test": "backlinks_report_spam_check.ts",
+        "code": 0,
+        "seconds": 0.24
+      },
+      {
+        "test": "baseline_report_check.mjs",
+        "code": 0,
+        "seconds": 1.03
+      },
+      {
+        "test": "baseline_report_mcp_check.mjs",
+        "code": 0,
+        "seconds": 1.3
+      },
+      {
+        "test": "check_locations_audit_check.ts",
+        "code": 0,
+        "seconds": 0.18
+      },
+      {
+        "test": "client_report_check.mjs",
+        "code": 0,
+        "seconds": 0.29
+      },
+      {
+        "test": "ga4_report_check.mjs",
+        "code": 0,
+        "seconds": 0.28
+      },
+      {
+        "test": "local_accuracy_check.mjs",
+        "code": 0,
+        "seconds": 20.44
+      },
+      {
+        "test": "market_lib_check.ts",
+        "code": 1,
+        "seconds": 0.13
+      },
+      {
+        "test": "market_mcp_check.mjs",
+        "code": 0,
+        "seconds": 0.18
+      },
+      {
+        "test": "market_overview_check.mjs",
+        "code": 1,
+        "seconds": 0.24
+      },
+      {
+        "test": "market_share_check.ts",
+        "code": 0,
+        "seconds": 0.29
+      },
+      {
+        "test": "market_share_server_check.mjs",
+        "code": 1,
+        "seconds": 0.18
+      },
+      {
+        "test": "marketplace_fixes_check.ts",
+        "code": 0,
+        "seconds": 19.96
+      },
+      {
+        "test": "mcp_report_admin_check.mjs",
+        "code": 0,
+        "seconds": 1.13
+      },
+      {
+        "test": "mcp_report_custom_check.mjs",
+        "code": 0,
+        "seconds": 2.09
+      },
+      {
+        "test": "rank_accuracy_check.mjs",
+        "code": 0,
+        "seconds": 20.43
+      },
+      {
+        "test": "report_brand_check.ts",
+        "code": 1,
+        "seconds": 0.29
+      },
+      {
+        "test": "report_brand_server_check.mjs",
+        "code": 1,
+        "seconds": 1.62
+      },
+      {
+        "test": "report_brand_ui_check.mjs",
+        "code": 0,
+        "seconds": 14.48
+      },
+      {
+        "test": "report_copy_check.ts",
+        "code": 0,
+        "seconds": 0.95
+      },
+      {
+        "test": "report_copy_server_check.mjs",
+        "code": 0,
+        "seconds": 0.67
+      },
+      {
+        "test": "report_custom_check.ts",
+        "code": 0,
+        "seconds": 0.29
+      },
+      {
+        "test": "report_custom_server_check.mjs",
+        "code": 0,
+        "seconds": 1.27
+      },
+      {
+        "test": "report_data_server_check.mjs",
+        "code": 1,
+        "seconds": 0.67
+      },
+      {
+        "test": "report_editorial_check.ts",
+        "code": 0,
+        "seconds": 0.24
+      },
+      {
+        "test": "report_editorial_server_check.mjs",
+        "code": 0,
+        "seconds": 1.45
+      },
+      {
+        "test": "report_extras_check.mjs",
+        "code": 0,
+        "seconds": 10.54
+      },
+      {
+        "test": "report_extras_mcp_check.mjs",
+        "code": 0,
+        "seconds": 1.95
+      },
+      {
+        "test": "report_filename_check.ts",
+        "code": 0,
+        "seconds": 0.13
+      },
+      {
+        "test": "report_fixes_ai_check.ts",
+        "code": 0,
+        "seconds": 0.18
+      },
+      {
+        "test": "report_fixes_competitors_check.ts",
+        "code": 0,
+        "seconds": 0.13
+      },
+      {
+        "test": "report_fixes_device_check.ts",
+        "code": 0,
+        "seconds": 0.19
+      },
+      {
+        "test": "report_fixes_empty_month_check.ts",
+        "code": 0,
+        "seconds": 0.3
+      },
+      {
+        "test": "report_fixes_integration_check.ts",
+        "code": 0,
+        "seconds": 0.29
+      },
+      {
+        "test": "report_fixes_link_check.ts",
+        "code": 0,
+        "seconds": 0.13
+      },
+      {
+        "test": "report_fixes_location_check.ts",
+        "code": 0,
+        "seconds": 0.13
+      },
+      {
+        "test": "report_fixes_outcomes_check.ts",
+        "code": 0,
+        "seconds": 0.12
+      },
+      {
+        "test": "report_fixes_profiles_check.ts",
+        "code": 0,
+        "seconds": 0.13
+      },
+      {
+        "test": "report_fixes_settings_check.ts",
+        "code": 0,
+        "seconds": 0.18
+      },
+      {
+        "test": "report_fixes_tracker_check.ts",
+        "code": 0,
+        "seconds": 0.13
+      },
+      {
+        "test": "report_grid_pictures_check.ts",
+        "code": 0,
+        "seconds": 0.29
+      },
+      {
+        "test": "report_layout_november_check.ts",
+        "code": 0,
+        "seconds": 0.24
+      },
+      {
+        "test": "report_local_check.mjs",
+        "code": 0,
+        "seconds": 0.18
+      },
+      {
+        "test": "report_r2_check.ts",
+        "code": 1,
+        "seconds": 0.18
+      },
+      {
+        "test": "report_r5_check.ts",
+        "code": 0,
+        "seconds": 0.18
+      },
+      {
+        "test": "report_round4_check.ts",
+        "code": 1,
+        "seconds": 0.23
+      },
+      {
+        "test": "report_sections_check.ts",
+        "code": 0,
+        "seconds": 0.23
+      },
+      {
+        "test": "report_sections_server_check.mjs",
+        "code": 1,
+        "seconds": 1.05
+      },
+      {
+        "test": "report_selection_check.ts",
+        "code": 0,
+        "seconds": 0.29
+      },
+      {
+        "test": "reports_check.mjs",
+        "code": 0,
+        "seconds": 0.82
+      },
+      {
+        "test": "reports_review_check.mjs",
+        "code": 0,
+        "seconds": 0.24
+      },
+      {
+        "test": "research_report_check.ts",
+        "code": 0,
+        "seconds": 0.18
+      },
+      {
+        "test": "serp_jobs_check.mjs",
+        "code": 0,
+        "seconds": 0.24
+      },
+      {
+        "test": "server_deps_check.mjs",
+        "code": 0,
+        "seconds": 0.24
+      }
+    ]
+  },
+  "export": {
+    "readOnlyRemote": true,
+    "remoteReads": 37,
+    "results": [
+      {
+        "noteSource": "agency",
+        "noteFirst": true,
+        "glossaryLast": true,
+        "glossaryTerms": [
+          "AI search",
+          "Ranking",
+          "Clicks",
+          "Appearances (impressions)",
+          "Page 1",
+          "Leads",
+          "Google map top 3",
+          "Press release",
+          "Search visibility",
+          "Map grid",
+          "Google's AI box",
+          "Algorithm",
+          "Links",
+          "Listings",
+          "Google Business Profile"
+        ],
+        "draftEditAndRevert": true,
+        "month": "2026-10",
+        "localPreview": true,
+        "notDeployed": true,
+        "primaryDevice": "mobile",
+        "page1": 5,
+        "tracked": 25,
+        "mapTop3": 7,
+        "headline": [
+          "59 people clicked through to your site from Google in October 2026, up 14.2% compared with September. You appeared in Google 3,015 times.",
+          "\"window tinting kissimmee\" reached page 1 of Google, and 5 of the 25 searches we track are now on page 1 (5 at the start).",
+          "When we asked the AI tools, they named 407 Sunset Customs in 20 of 101 answers this month.",
+          "Two numbers went down: leads from Google visits (14, down 38%) and spots in the map's top 3 (7 searches, 12 at the start). The honest part below says what we are doing about it."
+        ],
+        "editableIds": 2207,
+        "warnings": [],
+        "files": [
+          "/Users/kalrajvirk/Claude/Projects/SEO-Main/Clients/407 Sunset Customs/audits/407-sunset-customs-2026-10-draft.html"
+        ]
+      }
+    ]
+  },
+  "screenshots": [
+    "/Users/kalrajvirk/Claude/Projects/SEO-Main/Clients/407 Sunset Customs/audits/407-sunset-customs-2026-10-note-top.jpg",
+    "/Users/kalrajvirk/Claude/Projects/SEO-Main/Clients/407 Sunset Customs/audits/407-sunset-customs-2026-10-glossary-bottom.jpg"
+  ]
+}

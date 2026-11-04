@@ -203,10 +203,11 @@ export function createSerpJobs({ vault, store, spend, serp, stateFile, now = Dat
     try {
       // The market store reads where a check was run from out of `askedLocation.from`; a flat `askedLocation` (the proof) would hide `checkedFrom`, so
       // a pin check was stored as "city center" and the next scheduled pass reported a false change of origin.
-      store.addCheck(entry.from ? { ...row, askedLocation: { ...(row.askedLocation ?? {}), from: row.checkedFrom } } : row, job.source === "person" ? "manual" : "claude");
+      store.addCheck(entry.from ? { ...row, askedLocation: { ...(row.askedLocation ?? {}), from: row.checkedFrom } } : row, job.source === "person" ? "manual" : "claude", job.stoppedReason ? { suspect: job.stoppedReason } : {});
     } catch (e) {
       log.warn?.(`[serp-jobs] a check could not be stored in the market store: ${e?.message || e}`);
     }
+    if (job.stoppedReason) row.suspect = job.stoppedReason;
     if (taskId) store.finishListTask?.(taskId);
     entry.checkId = row.id;
     entry.answeredAt = checkedAt;
@@ -248,6 +249,7 @@ export function createSerpJobs({ vault, store, spend, serp, stateFile, now = Dat
   const askOf = (job, e) => ({ keyword: e.keyword, locationName: e.location, locationScope: e.scope, ...(e.locationCode != null ? { locationCode: e.locationCode } : {}), device: e.device, depth: job.depth, ...(e.from ? { from: e.from } : {}), item: requestOf(e) });
 
   async function runJob(job) {
+    if (job.stoppedReason) return;
     // Batches of up to BATCH keywords per device (each item carries its own place), all posted at once: Google's standard queue answers every
     // task in minutes, and a slow batch must not hold the next one back.
     const byDevice = new Map();
@@ -265,6 +267,7 @@ export function createSerpJobs({ vault, store, spend, serp, stateFile, now = Dat
   }
 
   async function runChunk(job, chunk) {
+    if (job.stoppedReason) return;
     const req = chunk.map((e) => ({ ...requestOf(e), depth: job.depth }));
     const byId = new Map(chunk.map((e) => [String(e.n), e]));
     const postedAt = now();
@@ -313,6 +316,7 @@ export function createSerpJobs({ vault, store, spend, serp, stateFile, now = Dat
   }
 
   function finish(job) {
+    if (job.stoppedReason) { save(); return; }
     const open = job.entries.filter((e) => e.status === "posted" || e.status === "queued" || e.status === "posting");
     job.status = open.length ? "waiting" : "done";
     if (!open.length) job.finishedAt = now();
@@ -608,6 +612,17 @@ export function createSerpJobs({ vault, store, spend, serp, stateFile, now = Dat
     list(client) {
       load();
       return state.jobs.filter((j) => !client || j.client === client);
+    },
+    setAside(id, reason) {
+      load();
+      const j = jobOf(id);
+      if (!j) return null;
+      j.stoppedReason = String(reason).slice(0, 500);
+      j.status = "stopped";
+      j.stoppedAt = now();
+      for (const e of j.entries) if (e.status === "queued") e.status = "cancelled";
+      save();
+      return j;
     },
     /** The job that is running or waiting for this client and kind, if any. */
     active(client, kind) {

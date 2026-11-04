@@ -186,7 +186,7 @@ function GoalsEditor({ layout, month, busy, onSave }: { layout: ReportLayout; mo
 export function PrefsEditor({ layout, busy, onSave }: { layout: ReportLayout; busy: string | null; onSave: (p: { order: string[]; hidden: string[]; requirements: string[]; charts: { donut: boolean; bars: boolean }; settings: ReportSettings }) => void }) {
   const prefs = layout.preferences;
   const [settings, setSettings] = React.useState(() => settingsOf(prefs));
-  const here = layout.catalog.map((id) => layout.sections.find((s) => s.id === id) ?? { id, heading: id, pinned: layout.pinned.includes(id), position: null }); // the sections this report has, in the order it shows them (hidden ones last)
+  const here = layout.catalog.filter(id => id !== "note" && id !== "glossary").map((id) => layout.sections.find((s) => s.id === id) ?? { id, heading: id, pinned: layout.pinned.includes(id), position: null }); // the sections this report has, in the order it shows them (hidden ones last)
   const [order, setOrder] = React.useState<string[]>([]);
   const [hidden, setHidden] = React.useState<string[]>(prefs.hidden);
   const [reqs, setReqs] = React.useState(prefs.requirements.join("\n"));
@@ -270,7 +270,7 @@ function DraftEditor({ layout, busy, onSave }: { layout: ReportLayout; busy: str
   const noteBad = (t: string) => (t.trim() ? clientTextProblem(t.trim(), { label: "The note", max: MAX_NOTE }) : null);
   const blockBad = block.title.trim() || block.text.trim() ? clientTextProblem(block.title, { label: "The title", max: MAX_TITLE }) ?? clientTextProblem(block.text, { label: "The text", max: MAX_BLOCK_TEXT }) : null;
   const canAdd = !!block.title.trim() && !!block.text.trim() && !blockBad;
-  const afterChoices = [{ id: "short", label: "The short version (first)" }, ...layout.sections.map((s) => ({ id: s.id, label: s.heading || s.id }))];
+  const afterChoices = [{ id: "short", label: "The short version (first)" }, ...layout.sections.filter(s => s.id !== "note" && s.id !== "glossary").map((s) => ({ id: s.id, label: s.heading || s.id }))];
   const known = new Set(afterChoices.map((a) => a.id));
   return (
     <div className="space-y-3 border-t pt-4">
@@ -280,7 +280,7 @@ function DraftEditor({ layout, busy, onSave }: { layout: ReportLayout; busy: str
       </div>
       {layout.sections.length > 0 && (
         <div className="space-y-2">
-          {layout.sections.map((s) => (
+          {layout.sections.filter(s => s.id !== "note" && s.id !== "glossary").map((s) => (
             <div key={s.id} className="space-y-1">
               <CheckRow
                 checked={s.shown}

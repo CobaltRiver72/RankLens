@@ -1777,6 +1777,9 @@ async function startMarket() {
       const M2 = await import("./placementMonitor.mjs");
       const SJ = await import("./serpJobs.mjs");
       serpJobs = SJ.createSerpJobs({ adaptDepths: depthAdapter, vault: M2.createInProcessVault(vault.handle, "serp-jobs"), store: opened.store, spend: companion.spend, serp: R2.dataforseoSerp(), stateFile: path.join(STATE_DIR, "market", "serp-jobs.json") });
+      const { reviewCheckLocations } = await import("./checkLocations.mjs");
+      const audit = await reviewCheckLocations({ store: opened.store, serpJobs, readTables: async names => (await M2.createInProcessVault(vault.handle, "check-locations").read(names))?.tables ?? {}, dryRun: false });
+      console.log(`[ranklens] location audit: ${audit.setAside} checks set aside, ${audit.stopped} jobs stopped; history kept`);
       void serpJobs.resume().then((r) => r.resumed && console.log(`[ranklens] serp jobs  picked up ${r.resumed} job(s) after the restart`)).catch((e) => console.warn("[ranklens] serp jobs  resume failed:", e?.message || e));
       serpJobs.startSweep();
       serpJobsRef = serpJobs;

@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 322 tools: 303 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 328 tools: 309 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -304,6 +304,8 @@ Check real Google results (DataForSEO) for a client's keywords — by default it
 | `device` | `desktop` \| `mobile` \| `both` |  | Override every keyword's device: "desktop", "mobile", or "both" (each keyword checked on a computer AND a phone: twice the checks and the cost). Default: the keyword's saved device, else the client's (set_rank_schedule), else desktop; a keyword saved as both is checked on both. |
 | `depth` | integer |  | How many Google results to read, 10–100 in steps of 10. Default 100. DataForSEO bills per 10 results: 100 costs $0.006 a keyword, 10 costs $0.0006. |
 | `recheck` | boolean |  | Also re-buy keywords checked in the last 12 hours. |
+| `checkLocation` | `city` \| `zip` \| `pin` |  | For THIS run only (both own-city and “near me” keywords), where they are checked from: the city name, the shop's ZIP, or the shop pin. Default: the client's Check location (set_check_location). Nothing is saved. Use it for a comparison (docs/RANK-ACCURACY.md), with recheck: true, and run the client's own setting LAST so its latest check stays the normal one. |
+| `zip` | string |  | With checkLocation zip: the ZIP (default: the client's business postal code). |
 | `dryRun` | boolean |  | true: return the plan and estimated cost only. Same as leaving confirm off. |
 | `confirm` | boolean |  | Must be true to actually run: real checks cost money. |
 | `confirmToken` | string |  | The confirmToken from this tool's preview (a quote the server signed for exactly this action and price, good for 15 minutes). Required with confirm: true on a paid action: run the preview first, say the price to the owner, then pass it back after their yes. |
@@ -535,7 +537,7 @@ Sets a client's report brand: "Shop Positioner" (the default) or one of the cust
 
 ### `set_home_point`
 
-Suggest a client's shop pin: the exact point Google rankings are checked from, instead of the middle of the city. Without arguments it shows the pin (and whether the user confirmed it) and the client's own Google listing if a stored map check already holds it (free). Give `listing` (a cid from that list) or `lat` and `lng` to write a suggestion. If no stored map check holds the listing, `find: true` looks for it with ONE map check on the live queue (about $0.002; without confirm: true it only shows the cost). A pin written here is only a suggestion: checks keep using the city until the USER confirms it in RankLens (Client → Location). Never confirm it for them.
+Suggest a client's shop pin: the exact point Google rankings are checked from, instead of the middle of the city. Without arguments it shows the pin (and whether the user confirmed it) and the client's own Google listing if a stored map check already holds it (free). Give `listing` (a cid from that list) or `lat` and `lng` to write a suggestion. If no stored map check holds the listing, `find: true` looks for it with ONE map check on the live queue (about $0.002; without confirm: true it only shows the cost and a confirmToken, which confirm: true must pass back or the check is not made). A pin written here is only a suggestion: checks keep using the city until the USER confirms it in RankLens (Client → Location). Never confirm it for them.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -545,11 +547,12 @@ Suggest a client's shop pin: the exact point Google rankings are checked from, i
 | `lng` | number |  |  |
 | `find` | boolean |  | Look for the listing with one paid map check (live queue). |
 | `confirm` | boolean |  | Must be true to write the suggestion or to spend on `find`. |
+| `confirmToken` | string |  | The confirmToken from this tool's preview (a quote the server signed for exactly this action and price, good for 15 minutes). Required with confirm: true on a paid action: run the preview first, say the price to the owner, then pass it back after their yes. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `set_keyword_check_from`
 
-Set where a tracked keyword's Google checks are run from: `home` (the confirmed shop pin), `point` (lat and lng), `city` (another city's center: give `city`, e.g. "Estero, FL", looked up on OpenStreetMap, or lat and lng), or `default` (back to the rule: the shop for “near me” keywords and the client's own city, otherwise the city's location). It spends nothing, but the next check runs from the new place, so the change log notes a new starting point and reads no moves across it. dryRun first.
+Set where a tracked keyword's Google checks are run from: `home` (the confirmed shop pin), `point` (lat and lng), `city` (another city's center: give `city`, e.g. "Estero, FL", looked up on OpenStreetMap, or lat and lng), or `default` (back to the client's Check location: the city name unless set_check_location chose the shop's ZIP or the pin). It spends nothing, but the next check runs from the new place, so the change log notes a new starting point and reads no moves across it. dryRun first.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -564,17 +567,15 @@ Set where a tracked keyword's Google checks are run from: `home` (the confirmed 
 
 ### `set_check_location`
 
-Read or set a client's Check location, per type of keyword: `mode` for its own-city keywords (default `city`) and `nearMe` for its “near me” keywords (default `pin`). Each is `city` (the city name), `zip` (the shop's ZIP as a DataForSEO location) or `pin` (the confirmed shop pin). Every other city is asked by its name; Maps, the Local Finder and the map grid always use the pin; a keyword's own `set_keyword_check_from` wins. Without `mode` it only reads. Spends nothing; the change log notes a new starting point; stored checks never change. Evidence: docs/RANK-ACCURACY.md.
+Read or set a client's Check location, per type of keyword: `mode` for its own-city keywords (default `city`) and `nearMe` for its “near me” keywords (default `pin`: a city-name check of a near-me keyword came back statewide in organic, so those stay on the pin until docs/RANK-ACCURACY.md's comparison test says otherwise). Each is `city` (Google is asked about the city by name), `zip` (the shop's ZIP code, as a DataForSEO location; give `zip` or it uses the business postal code) or `pin` (the confirmed shop pin; with none confirmed the city name is used). Every other city is asked by its name, and the Google Maps check, the Local Finder and the map grid always use the pin. A keyword's own set_keyword_check_from wins. Without `mode` or `nearMe` it only reads the setting and says where the client's keywords are checked from. It spends nothing, but the next check runs from the new place, so the change log notes a new starting point and reads no moves across it; checks already stored are never changed. Change a client only when the owner says so. dryRun first.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
-| `mode` | `city` \| `zip` \| `pin` |  | Own-city keywords. Leave out to keep it. |
-| `nearMe` | `city` \| `zip` \| `pin` |  | “Near me” keywords. Leave out to keep it. |
-| `zip` | string |  | For mode zip: five digits. Default: the client's business postal code. |
+| `mode` | `city` \| `zip` \| `pin` |  | The own-city keywords: "city" (default), "zip" or "pin". Leave out to keep it. |
+| `nearMe` | `city` \| `zip` \| `pin` |  | The “near me” keywords: "pin" (default), "city" or "zip". Leave out to keep it. |
+| `zip` | string |  | For zip: five digits. Default: the client's business postal code. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
-
-`run_serp_check` also takes `checkLocation` (`city` \| `zip` \| `pin`) and `zip`: a one-run choice for a comparison, saved nowhere.
 
 ### `set_gbp_tracking`
 
@@ -594,7 +595,7 @@ The per-client "GBP tracking" switch (OFF for every client until the user turns 
 
 ### `grid_scan`
 
-Scan keywords over a grid of points around the shop (3×3 up to 15×15, default 7×7, 0.1 to 10 miles apart): one Google Maps check from each point, on DataForSEO's standard queue ($0.0006 each, so about $0.029 a keyword for 7×7). It needs the shop's pin CONFIRMED by the user (Client → Location). SPENDS: without confirm: true it returns only the plan and the cost. With it, the scans start at once and finish in a few minutes: read them with grid_results. Agree it with the user first. Never loops: one scan per keyword, and a keyword already being scanned is skipped. A point where Google lists fewer than 5 businesses (a thin answer: too zoomed in for the area) is asked again a step wider, at most twice and never wider than zoom 10, $0.0006 a point each time (through the spend guard, added to the scan's cost); grid_results lists those points. The client's saved zoom (set_grid_schedule, or Map grid → Scan settings) is used unless zoom is passed.
+Scan keywords over a grid of points around the shop (3×3 up to 15×15, default 7×7, 0.1 to 10 miles apart): one Google Maps check from each point, on DataForSEO's standard queue ($0.0006 each, so about $0.029 a keyword for 7×7). It needs the shop's pin CONFIRMED by the user (Client → Location). SPENDS: without confirm: true it returns only the plan and the cost. With it, the scans start at once and finish in a few minutes: read them with grid_results. Agree it with the user first. The preview carries a confirmToken (the server signs this price into it); confirm: true must pass it back, and without it nothing is started. Never loops: one scan per keyword, and a keyword already being scanned is skipped. A point where Google lists fewer than 5 businesses (a thin answer: too zoomed in for the area) is asked again a step wider, at most twice and never wider than zoom 10, $0.0006 a point each time (through the spend guard, added to the scan's cost); grid_results lists those points. The client's saved zoom (set_grid_schedule, or Map grid → Scan settings) is used unless zoom is passed.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -604,15 +605,17 @@ Scan keywords over a grid of points around the shop (3×3 up to 15×15, default 
 | `spacing` | number |  | Miles between neighbouring points: 0.1, 0.25, 0.5, then 1 to 10. Default: the client's grid, else 1. |
 | `zoom` | integer |  | Maps zoom per point. Default 12 (at 14 Google lists only the few businesses in a small window, so ranks read wrong). |
 | `confirm` | boolean |  | Must be true to start the scans: they cost money. |
+| `confirmToken` | string |  | The confirmToken from this tool's preview (a quote the server signed for exactly this action and price, good for 15 minutes). Required with confirm: true on a paid action: run the preview first, say the price to the owner, then pass it back after their yes. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `import_grid_scan`
 
-Bring ONE keyword's map grid scan from another tool (source: brightlocal, from a BrightLocal Local Search Grid PDF) into RankLens, so the client's old history sits beside RankLens's own scans. FREE: it never spends and is never posted to DataForSEO. ALWAYS call it twice: first WITHOUT confirm (a dry run: it checks everything and returns what it would write, writes nothing), read the summary and the warnings, then again with confirm: true and the SAME arguments. Never confirm if the dry run refused or warned about the average: re-read the grid instead; never guess a number. Arguments: project (the client); source: "brightlocal"; scannedOn: the day the scan was made, yyyy-mm-dd; keyword: the search as the tool printed it; size: points per side (3, 5, 7, 9, 11, 13 or 15); spacingMiles (or spacingMeters): the distance between neighbouring points (BrightLocal: 0.1, 0.25, 0.5, then 1 to 10 miles; ask the owner if you do not know it); center: { lat, lng } only if the PDF states the grid's centre, else the client's confirmed pin is used; points: an array of `size` rows, NORTH row first, each an array of `size` numbers, WEST first: the client's rank at that point, 1 to 20, 21 when the tool shows it as not found ("20+" or a grey dot), null for a point you could not read (it is left out of every number). The row count and each row's length must equal size or it is refused. averageRank: the average map rank the tool printed for that keyword (BrightLocal counts a point shown as "-", not found, as 21), or null if it printed a dash; competitors: the tool's competitor table, each { name, averageRank, reviews, rating, primaryCategory, categories: [extra categories], links, authority } (every field but name may be null). Refused: a size not on the list, rows that do not match the size, a rank outside 1–21, a date that is not a real day, in the future or before 2012, no keyword or spacing, no pin and no centre. The same client + keyword + day + source is the same scan: importing it again REPLACES it (its points and competitors), nothing else is touched and nothing is ever deleted. Imported scans show on Local → Map grid labelled "BrightLocal · 9×9 · 2 mi", and in Market and the reports; they never join a RankLens average or a change since the last scan, because the grid differs. Needs the vault's confirmed pin (Client → Location) unless center is given.
+Bring ONE keyword's map grid scan from another tool (source: brightlocal, from a BrightLocal Local Search Grid PDF) into RankLens, so the client's old history sits beside RankLens's own scans. FREE: it never spends and is never posted to DataForSEO. ALWAYS call it twice: first WITHOUT confirm (a dry run: it checks everything and returns what it would write, writes nothing), read the summary and the warnings, then again with confirm: true and the SAME arguments. Never confirm if the dry run refused or warned about the average: re-read the grid instead; never guess a number. Arguments: depth: 20 (default) or 100, matching the report; project (the client); source: "brightlocal"; scannedOn: the day the scan was made, yyyy-mm-dd; keyword: the search as the tool printed it; size: points per side (3, 5, 7, 9, 11, 13 or 15); spacingMiles (or spacingMeters): the distance between neighbouring points (BrightLocal: 0.1, 0.25, 0.5, then 1 to 10 miles; ask the owner if you do not know it); center: { lat, lng } only if the PDF states the grid's centre, else the client's confirmed pin is used; points: an array of `size` rows, NORTH row first, each an array of `size` numbers, WEST first: the client's rank at that point, 1 to depth (20 or 100), depth+1 when the tool shows it as not found ("20+" or a grey dot), null for a point you could not read (it is left out of every number). The row count and each row's length must equal size or it is refused. averageRank: the average map rank the tool printed for that keyword (BrightLocal counts a point shown as "-", not found, as depth+1), or null if it printed a dash; competitors: the tool's competitor table, each { name, averageRank, reviews, rating, primaryCategory, categories: [extra categories], links, authority } (every field but name may be null). Refused: a size not on the list, rows that do not match the size, a rank outside 1–(depth+1), a date that is not a real day, in the future or before 2012, no keyword or spacing, no pin and no centre. The same client + keyword + day + source is the same scan: importing it again REPLACES it (its points and competitors), nothing else is touched and nothing is ever deleted. Imported scans show on Local → Map grid labelled "BrightLocal · 9×9 · 2 mi", and in Market and the reports; they never join a RankLens average or a change since the last scan, because the grid differs. Needs the vault's confirmed pin (Client → Location) unless center is given.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `depth` | `20` \| `100` |  | Results read per point: 20 (default, not found = 21) or 100 (not found = 101). Use the report depth. |
 | `source` | `brightlocal` | yes | The tool the scan came from: brightlocal. |
 | `scannedOn` | string | yes | The day the tool made the scan, yyyy-mm-dd (BrightLocal: the selected timeline date, also "Generated:" on page 1). |
 | `keyword` | string | yes | The search term as the tool printed it ("Results for '…'"). |
@@ -620,8 +623,8 @@ Bring ONE keyword's map grid scan from another tool (source: brightlocal, from a
 | `spacingMiles` | number |  | Miles between neighbouring points. |
 | `spacingMeters` | number |  | The same in meters, if the tool gave meters. Give miles or meters, not both. |
 | `center` | { lat: number, lng: number } |  | The grid's centre if the PDF states it; leave out to use the client's confirmed pin. |
-| `points` | integer \| null[][] | yes | size rows, north first, each size entries, west first: rank 1-20, 21 = not found, null = could not be read. |
-| `averageRank` | number \| null |  | The average map rank the tool printed for this keyword (not found counted as 21); null when it printed a dash. |
+| `points` | integer \| null[][] | yes | size rows, north first, each size entries, west first: rank 1-depth, depth+1 = not found, null = could not be read. |
+| `averageRank` | number \| null |  | The average map rank the tool printed for this keyword (not found counted as depth+1); null when it printed a dash. |
 | `competitors` | { name: string, averageRank?: number \| null, reviews?: number \| null, rating?: number \| null, primaryCategory?: string,null, categories?: string[], links?: number \| null, authority?: number \| null }[] |  | The tool's top competitors for this keyword. |
 | `confirm` | boolean |  | Must be true to write. Without it: a dry run that writes nothing. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
@@ -682,7 +685,7 @@ The per-client "Keyword volumes" switch (OFF for every client until the user tur
 
 ### `keyword_difficulty`
 
-Keyword difficulty, 0–100 (0–29 easy, 30–59 medium, 60–100 hard): how hard it is to reach Google's top 10 for the keyword. READS what RankLens has stored per keyword: the newest number, its word, the source (DataForSEO Labs or Ahrefs) and the day it was read, and bySource with each source's own number when both have read it (they are kept side by side, never one replacing the other). A stored number is reused for 30 days. Pass `keywords` to read some; by default it reads the client's Game Plan keywords and tracked keywords. With `pull: true` it is a DRY RUN: it says how many keywords are due (none stored, older than 30 days, another source, or all with `force`), the price (DataForSEO: $0.012 a request of up to 1,000 keywords + $0.00012 a keyword; Ahrefs: about 11 API units a keyword, at least 50 a request) and what would be reused, and writes nothing. It reads and SPENDS only with `pull: true` AND `confirm: true`, through the server's daily spend ceiling and the spend ledger; say the price to the user first. The owner picks the source (`source`, default dataforseo). Nothing runs on a schedule. The same numbers are the Difficulty column on Search Console keywords and the Game Plan.
+Keyword difficulty, 0–100 (0–29 easy, 30–59 medium, 60–100 hard): how hard it is to reach Google's top 10 for the keyword. READS what RankLens has stored per keyword: the newest number, its word, the source (DataForSEO Labs or Ahrefs) and the day it was read, and bySource with each source's own number when both have read it (they are kept side by side, never one replacing the other). A stored number is reused for 30 days. Pass `keywords` to read some; by default it reads the client's Game Plan keywords and tracked keywords. With `pull: true` it is a DRY RUN: it says how many keywords are due (none stored, older than 30 days, another source, or all with `force`), the price (DataForSEO: $0.012 a request of up to 1,000 keywords + $0.00012 a keyword; Ahrefs: about 11 API units a keyword, at least 50 a request) and what would be reused, and writes nothing. It reads and SPENDS only with `pull: true` AND `confirm: true`, through the server's daily spend ceiling and the spend ledger; say the price to the user first. The dry run carries a confirmToken (the server signs the price into it); confirm: true must pass it back, or nothing is read. The owner picks the source (`source`, default dataforseo). Nothing runs on a schedule. The same numbers are the Difficulty column on Search Console keywords and the Game Plan.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -692,6 +695,7 @@ Keyword difficulty, 0–100 (0–29 easy, 30–59 medium, 60–100 hard): how ha
 | `pull` | boolean |  | Read new numbers. A dry run (the plan and the price) unless confirm is true. |
 | `force` | boolean |  | With pull: read again even the numbers read in the last 30 days. |
 | `confirm` | boolean |  | Must be true, with pull, to spend. |
+| `confirmToken` | string |  | The confirmToken from this tool's preview (a quote the server signed for exactly this action and price, good for 15 minutes). Required with confirm: true on a paid action: run the preview first, say the price to the owner, then pass it back after their yes. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `set_local_finder`
@@ -709,13 +713,14 @@ The per-client "Local Finder rank" switch (OFF for every client until the user t
 
 ### `save_serp_screenshot`
 
-SPENDS $0.004. A picture of the latest stored Google check for a tracked keyword, copied to RankLens's file storage so the client report can show how the page looked. DataForSEO keeps a search for 30 days, so the check must be newer than 29 days and have a task id (checks made before 8 Oct 2026 do not). Without confirm: true it is a dry run that shows the cost and whether the picture can be taken. A check already photographed is returned and costs nothing.
+SPENDS $0.004. A picture of the latest stored Google check for a tracked keyword, copied to RankLens's file storage so the client report can show how the page looked. DataForSEO keeps a search for 30 days, so the check must be newer than 29 days and have a task id (checks made before 8 Oct 2026 do not). Without confirm: true it is a dry run that shows the cost, whether the picture can be taken and a confirmToken (the server signs the price into it); confirm: true must pass that token back, or no picture is taken. A check already photographed is returned and costs nothing.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `keyword` | string | yes |  |
 | `confirm` | boolean |  | Must be true to spend $0.004. |
+| `confirmToken` | string |  | The confirmToken from this tool's preview (a quote the server signed for exactly this action and price, good for 15 minutes). Required with confirm: true on a paid action: run the preview first, say the price to the owner, then pass it back after their yes. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `set_report_screenshots`
@@ -1021,6 +1026,15 @@ Sets many cells of one month's client × platform grid from the platforms' offic
 | `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
+### `review_check_locations`
+
+Free. dryRun first: audit ALL stored checks against each keyword's own location, including request proof. With dryRun:false, mark mismatches suspect and stop any running job containing a wrong-location entry. Every check and job stays in history. No checks, scans or AI calls are bought. Omit project to audit all clients.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string |  | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `dryRun` | boolean |  |  |
+
 ### `set_project_domain`
 
 Set the canonical domain a client is resolved by (any form accepted; stored as a bare host like acme.com).
@@ -1250,7 +1264,7 @@ Write (always call WITHOUT confirm first, say the total to Kalraj, apply only on
 
 ### `grid_size_plan`
 
-Read-only and free by default: for each Core service (or the one named) it says where the sizing stands and what to do next. The rule (Kalraj's): scan the service's top 3 keywords at 7×7 (its main keyword, then money keywords, city keywords left out); STRONG = the client is in the Maps top 3 on at least `strongPct` percent of the grid's points (default 80, a setting of the onboarding profile; the average of the probe keywords); strong → the next step, one at a time (9×9, then miles further apart, then zoomed out one step), each priced first; not strong → stop. The service settles on the first step where it is NOT strong (a service weak at 7×7 stays 7×7: the work is to capture more of that grid), or on the widest step when strong all the way; that size is then used for ALL its keywords on the grid schedule. A scan already stored for a step is reused, never bought twice. With `confirm: true` it STARTS the next step's scans for the services that need them (PAID: each service's price is in the dry run, say the total to Kalraj first; needs the shop's pin confirmed; the scans take a few minutes: call again to read them and go on). With `apply: true` it writes the settled sizes to those services' scheduled keywords (free; no scan) and records every service's result and size on the client (project.onboarding.gridSizing: the size and why), which the Setup tab shows. The grid's KEYWORDS and their cadence stay Kalraj's gate 8: this never schedules a keyword.
+Read-only and free by default: for each Core service (or the one named) it says where the sizing stands and what to do next. The rule (Kalraj's): scan the service's top 3 keywords at 7×7 (its main keyword, then money keywords, city keywords left out); STRONG = the client is in the Maps top 3 on at least `strongPct` percent of the grid's points (default 80, a setting of the onboarding profile; the average of the probe keywords); strong → the next step, one at a time (9×9, then miles further apart, then zoomed out one step), each priced first; not strong → stop. The service settles on the first step where it is NOT strong (a service weak at 7×7 stays 7×7: the work is to capture more of that grid), or on the widest step when strong all the way; that size is then used for ALL its keywords on the grid schedule. A scan already stored for a step is reused, never bought twice. With `confirm: true` it STARTS the next step's scans for the services that need them (PAID: each service's price is in the dry run, say the total to Kalraj first; the dry run carries a confirmToken (one signed price per scan) that confirm: true must pass back, or nothing starts; needs the shop's pin confirmed; the scans take a few minutes: call again to read them and go on). With `apply: true` it writes the settled sizes to those services' scheduled keywords (free; no scan) and records every service's result and size on the client (project.onboarding.gridSizing: the size and why), which the Setup tab shows. The grid's KEYWORDS and their cadence stay Kalraj's gate 8: this never schedules a keyword.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1259,6 +1273,7 @@ Read-only and free by default: for each Core service (or the one named) it says 
 | `keywords` | string[] |  | With `service`: the keywords to scan instead of its top 3. |
 | `strongPct` | number |  | Strong = at least this percent of points in the top 3. Default: the onboarding profile's (80). |
 | `confirm` | boolean |  | true: start the next step's scans (they spend; price shown in the dry run). Omit: only the plan. |
+| `confirmToken` | string |  | The confirmToken from this tool's preview (a quote the server signed for exactly this action and price, good for 15 minutes). Required with confirm: true on a paid action: run the preview first, say the price to the owner, then pass it back after their yes. |
 | `apply` | boolean |  | true: write the settled sizes to the services' scheduled keywords and record the results on the client. Free. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
@@ -1285,7 +1300,7 @@ Write (dryRun: true first). on: true keeps a connected client synced in the back
 
 ### `run_due_checks`
 
-SPENDS DataForSEO money, so without confirm: true it only previews: how many keywords are due (organic, map pack, Local Finder), the cost, today's spend and what is left. Then confirm: true runs them through the server's spend guard. Only what the client's schedule covers: a rank schedule, map pack or Local Finder switch that is OFF stays off (this never switches anything on; the user does that in the app, which shows the monthly cost). force: true checks every scheduled keyword now, due or not. The run may also read Google Business Profile and report screenshots if they are due and switched on (not in this estimate). For checking specific keywords outside the schedule use run_serp_check.
+SPENDS DataForSEO money, so without confirm: true it only previews: how many keywords are due (organic, map pack, Local Finder), the cost, today's spend and what is left. Then confirm: true runs them through the server's spend guard; the preview carries a confirmToken (the server signs this price into it) that confirm: true must pass back. Only what the client's schedule covers: a rank schedule, map pack or Local Finder switch that is OFF stays off (this never switches anything on; the user does that in the app, which shows the monthly cost). force: true checks every scheduled keyword now, due or not. The run may also read Google Business Profile and report screenshots if they are due and switched on (not in this estimate). For checking specific keywords outside the schedule use run_serp_check.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1297,33 +1312,36 @@ SPENDS DataForSEO money, so without confirm: true it only previews: how many key
 
 ### `gbp_read_now`
 
-SPENDS DataForSEO money, so without confirm: true it only previews (businesses, what is due, the cost, today's spend left). Reads the client's profile and its main competitors' (reviews and posts as the client's GBP tracking is set). Refused when GBP tracking is OFF for the client: this never switches it on (the user does, in the app, which shows the monthly cost). Goes through the server's spend guard.
+SPENDS DataForSEO money, so without confirm: true it only previews (businesses, what is due, the cost, today's spend left). Reads the client's profile and its main competitors' (reviews and posts as the client's GBP tracking is set). Refused when GBP tracking is OFF for the client: this never switches it on (the user does, in the app, which shows the monthly cost). Goes through the server's spend guard. The preview carries a confirmToken (the server signs this price into it); confirm: true must pass it back, or nothing runs.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 | `confirm` | boolean |  | true: really run it, after the user has seen the preview and said yes. Without it nothing is sent or spent. |
+| `confirmToken` | string |  | The confirmToken from this tool's preview (a quote the server signed for exactly this action and price, good for 15 minutes). Required with confirm: true on a paid action: run the preview first, say the price to the owner, then pass it back after their yes. |
 
 ### `area_pull_now`
 
-SPENDS DataForSEO money, so without confirm: true it only previews (the categories searched, the radius, the most it can cost, when it last ran, today's spend left). Searches every business in the client's categories around the shop. Refused when the 'All shops nearby' switch is OFF for the client or the shop has no confirmed pin: this never switches anything on. Goes through the server's spend guard.
+SPENDS DataForSEO money, so without confirm: true it only previews (the categories searched, the radius, the most it can cost, when it last ran, today's spend left). Searches every business in the client's categories around the shop. Refused when the 'All shops nearby' switch is OFF for the client or the shop has no confirmed pin: this never switches anything on. Goes through the server's spend guard. The preview carries a confirmToken (the server signs this price into it); confirm: true must pass it back, or nothing runs.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 | `confirm` | boolean |  | true: really run it, after the user has seen the preview and said yes. Without it nothing is sent or spent. |
+| `confirmToken` | string |  | The confirmToken from this tool's preview (a quote the server signed for exactly this action and price, good for 15 minutes). Required with confirm: true on a paid action: run the preview first, say the price to the owner, then pass it back after their yes. |
 
 ### `take_screenshot_set`
 
-SPENDS DataForSEO money, so without confirm: true it only previews (how many pictures, the cost, today's spend left). Takes the client's monthly set of Google results screenshots for the report and keeps them in file storage. Refused when 'Report screenshots' is OFF for the client: this never switches it on. One picture of one stored check is save_serp_screenshot. Goes through the server's spend guard.
+SPENDS DataForSEO money, so without confirm: true it only previews (how many pictures, the cost, today's spend left). Takes the client's monthly set of Google results screenshots for the report and keeps them in file storage. Refused when 'Report screenshots' is OFF for the client: this never switches it on. One picture of one stored check is save_serp_screenshot. Goes through the server's spend guard. The preview carries a confirmToken (the server signs this price into it); confirm: true must pass it back, or nothing runs.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 | `confirm` | boolean |  | true: really run it, after the user has seen the preview and said yes. Without it nothing is sent or spent. |
+| `confirmToken` | string |  | The confirmToken from this tool's preview (a quote the server signed for exactly this action and price, good for 15 minutes). Required with confirm: true on a paid action: run the preview first, say the price to the owner, then pass it back after their yes. |
 
 ### `placement_recheck`
 
@@ -1492,26 +1510,35 @@ SPENDS only what the client's AI tracking switch and schedule already allow (it 
 
 ### `set_report_preferences`
 
-Write (dryRun: true first, show the owner). Preferences for ONE client that apply to every monthly report built for it: `order` (section ids that go first, in this order; the rest follow in the usual order), `hidden` (section ids left out of every report: never the honest part), `requirements` (the client's requirements as short notes for whoever builds the report, for example "always lead with AI" or "no link numbers"; never printed), `charts` ({ donut, bars }: which pictures "Your share of the market" draws). A field you leave out keeps what it was; a field you give REPLACES it (give the whole list). Nothing is deleted: the version replaced is kept. Drafts of this client are redrawn with the new preferences; an approved report is never touched. Use report_layout first for the section ids. Hiding a section leaves the headline untouched: edit it with set_report_headline if it still mentions the part. Nothing is sent; approving stays the owner's.
+Write (dryRun: true first, show the owner). Preferences for ONE client that apply to every monthly report built for it: `order` (section ids that go first, in this order; the rest follow in the usual order), `hidden` (section ids left out of every report: never the honest part), `requirements` (the client's requirements as short notes for whoever builds the report, for example "always lead with AI" or "no link numbers"; never printed), `note` sets the fixed opening note ({text}, {off:true}, null to inherit the agency). `content` sets per-item copy defaults from report_layout.editable (null reverts to auto), `numberStrip` chooses up to four measured numbers in order. `charts` ({ donut, bars }: which pictures "Your share of the market" draws). A field you leave out keeps what it was; a field you give REPLACES it (give the whole list). Nothing is deleted: the version replaced is kept. Drafts of this client are redrawn with the new preferences; an approved report is never touched. Use report_layout first for the section ids. Hiding a section leaves the headline untouched: edit it with set_report_headline if it still mentions the part. Nothing is sent; approving stays the owner's.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `content` | object |  | Per-item copy: { editableId: {text?, hidden?} \| null }. Use report_layout editable ids. Text supports **bold** and numbered lines. hidden hides a line, sub-part, stat, row or whole column. auto:true reverts to auto even over a client default; null removes this draft override and uses the client default. Labels, captions, honest lines, closing and competitor names all use this. Measured numbers cannot be invented. |
+| `note` | { text: string } \| { off: `true` } \| null |  | Opening CEO note for this client; off:true hides it; null reverts to the shared agency default. Pinned before the short version. |
+| `numberStrip` | `clicks` \| `page1` \| `reviews` \| `ai` \| `leads` \| `links` \| `impressions` \| `work`[] |  | The measured numbers to show in the top strip, in order. Empty hides it. Unavailable or suppressed review numbers stay out. |
 | `order` | string[] |  | Section ids to lead with, in order. |
 | `hidden` | string[] |  | Section ids to leave out every month. |
 | `requirements` | string[] |  | The client's requirements, one short note each. |
+| `settings` | object |  | Client report settings: device mobile\|desktop\|both, sources, markets core\|all\|pick, marketIds, profiles. |
 | `charts` | { donut?: boolean, bars?: boolean } |  |  |
 | `selection` | object |  | The client's DEFAULT choices for every report (include, exclude, pin, limit, devices, compare.vs, size, text). Dates and scans for one keyword belong to a draft, not here. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `edit_report_draft`
 
-Write (dryRun: true first, show the owner). Changes ONE client's DRAFT monthly report (default month: last month): `order` (this draft's own section order, or null to go back to the client's), `hide` / `show` (section ids; hiding is not deleting, and the honest part can't be hidden), `blocks` (custom text blocks: a title and a short paragraph placed after a section id or after "short", the short version; give an `id` to edit one or switch it off with on: false; nothing is ever deleted), `notes` ({ sectionId: "one short note" } printed under that section; null switches it off). Every title and text is checked against the report's plain-words rules (no agency name, no "disavow", no long dash, none of the jargon a shop owner would not know) and refused with the reason if it fails: write it the way you would say it to the shop owner. REFUSED on a report that is approved or not built. It never approves and sends nothing. Use report_layout first for the section ids and to see the result.
+Write (dryRun: true first, show the owner). Changes ONE client's DRAFT monthly report (default month: last month): `order` (this draft's own section order, or null to go back to the client's), `hide` / `show` (section ids; hiding is not deleting, and the honest part can't be hidden), `blocks` (custom text blocks: a title and a short paragraph placed after a section id or after "short", the short version; give an `id` to edit one or switch it off with on: false; nothing is ever deleted), `note` ({text} or null to inherit) edits the opening note; `glossary` ({term: definition | null | false}) edits, reverts or hides final-text glossary entries. Both are pinned. `content` edits or hides generic copy ids in report_layout.editable (use the dedicated note/glossary fields for those fixed ids) (null inherits, auto:true reverts to auto); `numberStrip` picks up to four measured numbers in order; `resyncNumbers:true` refreshes headline counts. `notes` ({ sectionId: "one short note" } printed under that section; null switches it off). Every title and text is checked against the report's plain-words rules (no agency name, no "disavow", no long dash, none of the jargon a shop owner would not know) and refused with the reason if it fails: write it the way you would say it to the shop owner. REFUSED on a report that is approved or not built. It never approves and sends nothing. Use report_layout first for the section ids and to see the result.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `month` | string |  | The report month (default: last month). |
+| `content` | object |  | Per-item copy: { editableId: {text?, hidden?} \| null }. Use report_layout editable ids. Text supports **bold** and numbered lines. hidden hides a line, sub-part, stat, row or whole column. auto:true reverts to auto even over a client default; null removes this draft override and uses the client default. Labels, captions, honest lines, closing and competitor names all use this. Measured numbers cannot be invented. |
+| `note` | { text: string } \| null |  | This draft opening note. null reverts to the client or agency. Plain paragraphs and a **bold title**; always before the short version. |
+| `glossary` | object |  | { term: definition \| null \| false }: override a definition for this draft, revert to shared, or hide. Terms from report_layout.glossary. Final visible words choose entries automatically; glossary is always last. |
+| `numberStrip` | `clicks` \| `page1` \| `reviews` \| `ai` \| `leads` \| `links` \| `impressions` \| `work`[] \| null |  | Numbers to show, in order; null uses the client default. |
+| `resyncNumbers` | boolean |  | Refresh recognized ranking, traffic and AI counts in edited headline lines from the current sections, preserving the rest of the wording. |
 | `order` | string[] \| null |  | This draft's section order (the listed ones first), or null for the client's usual order. |
 | `hide` | string[] |  |  |
 | `show` | string[] |  | Show again a section the client's preferences or an earlier edit hid. |
@@ -1519,6 +1546,24 @@ Write (dryRun: true first, show the owner). Changes ONE client's DRAFT monthly r
 | `notes` | object |  | { sectionId: note }; null switches a note off. |
 | `selection` | object |  | This draft's choices (laid over the client's defaults): which keywords, platforms or items a section shows, per-item before and after days or scan ids, the section's comparison, picture size, and your own intro text. A date must be a day a check exists for; a map grid before and after must be the same grid. Changing what is read rebuilds the draft. |
 | `kpis` | { id?: string, metric?: string, after?: string, period?: string,null, compare?: any, title?: string \| null, caption?: string \| null, on?: boolean }[] |  | Chart / KPI blocks built from stored data (never bought): a metric, a month and a comparison, drawn as a KPI card and a small chart with a plain-words caption, placed after a section. on: false switches one off. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `set_report_defaults`
+
+Write (dryRun true first). Agency-wide default opening note, stored once for all clients. note:{text} replaces it; note:null reverts to the verbatim CEO note. Maximum 2000 characters, plain paragraphs, optional **bold title**. Same report plain-words checks. Redraws drafts; approved reports remain locked. Does not approve or send.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `note` | { text: string } \| null | yes |  |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `set_report_glossary`
+
+Write (dryRun true first). Add/edit shared agency glossary entries by term, optional forms, definition and off. Existing fields left out stay as saved. off:true switches off; off:false restores. revert:true restores a seed term's exact starter definition/forms, or switches an added term off. Previous versions remain in history. Definitions use the report plain-words check. Reports include only terms in final visible text, ordered by first occurrence; hidden sections never contribute. Redraws drafts, never approved reports. Nothing is bought, approved or sent.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `entries` | { term: string, forms?: string[], definition?: string, off?: boolean, revert?: boolean }[] | yes |  |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `set_report_goals`
@@ -1535,7 +1580,7 @@ Write (dryRun: true first, show the owner). The goals for the month AFTER the re
 
 ### `save_report_template`
 
-Write (dryRun: true first, show the owner). Saves a named template: `order` (section ids to lead with), `hidden` (section ids left out), `charts` ({ donut, bars }), `selection` (the sections' default choices: include, exclude, pin, limit, devices, compare.vs, size, text; no dates of one month), `blocks` ([{ title, text, after }] text blocks) and `kpis` (chart blocks: [{ metric, after, period?, compare?, title?, caption? }]). A field you leave out is not part of the template (applying it leaves that alone). Without `id` it creates; with `id` it updates (the version replaced is kept) or, with archived: true, archives it. Names are unique. Client text passes the plain-words check. Nothing is deleted; no client or report is changed by saving a template.
+Write (dryRun: true first, show the owner). Saves a named template: `order` (section ids to lead with), `hidden` (section ids left out), `charts` ({ donut, bars }), `selection` (the sections' default choices: include, exclude, pin, limit, devices, compare.vs, size, text; no dates of one month), `content` (per-item copy defaults), `numberStrip` (up to four measured numbers), `blocks` ([{ title, text, after }] up to 40 blocks, 6000 characters each, **bold** and numbered lines) and `kpis` (chart blocks: [{ metric, after, period?, compare?, title?, caption? }]). A field you leave out is not part of the template (applying it leaves that alone). Without `id` it creates; with `id` it updates (the version replaced is kept) or, with archived: true, archives it. Names are unique. Client text passes the plain-words check. Nothing is deleted; no client or report is changed by saving a template.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1544,6 +1589,9 @@ Write (dryRun: true first, show the owner). Saves a named template: `order` (sec
 | `about` | string |  | One line: what this template is for. |
 | `order` | string[] |  |  |
 | `hidden` | string[] |  |  |
+| `settings` | object |  | Client report settings: device mobile\|desktop\|both, sources, markets core\|all\|pick, marketIds, profiles. |
+| `content` | object |  | Reusable per-item copy edits from report_layout.editable. |
+| `numberStrip` | string[] |  |  |
 | `charts` | { donut?: boolean, bars?: boolean } |  |  |
 | `selection` | object |  |  |
 | `blocks` | { title: string, text: string, after: string }[] |  |  |
@@ -1559,7 +1607,7 @@ Write (dryRun: true first, show the owner). mode "client": the template becomes 
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `template` | string | yes | A template id or its name (report_templates). |
-| `mode` | `client` \| `draft` | yes |  |
+| `mode` | `client` \| `draft` \| `all-clients` | yes |  |
 | `month` | string |  | Draft mode: the report month (default: last month). |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
@@ -1581,7 +1629,7 @@ Write (dryRun: true first). Edit an annotation on a client's timeline: move its 
 
 ### `screenshot_of_check`
 
-SPENDS $0.004, so without confirm: true it only previews (the cost, today's DataForSEO spend left, or why no picture can be taken). A picture of one stored check you pick by id (list_serp_checks), not only the latest: copied to file storage for the client report. DataForSEO keeps a search for 30 days, so the check must be newer than 29 days and have a task id. A check already photographed is returned and costs nothing. For the latest check of a keyword, save_serp_screenshot does the same.
+SPENDS $0.004, so without confirm: true it only previews (the cost, today's DataForSEO spend left, or why no picture can be taken). A picture of one stored check you pick by id (list_serp_checks), not only the latest: copied to file storage for the client report. DataForSEO keeps a search for 30 days, so the check must be newer than 29 days and have a task id. A check already photographed is returned and costs nothing. The preview carries a confirmToken (the server signs the price into it); confirm: true must pass it back, or no picture is taken. For the latest check of a keyword, save_serp_screenshot does the same.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1589,6 +1637,7 @@ SPENDS $0.004, so without confirm: true it only previews (the cost, today's Data
 | `checkId` | string | yes |  |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 | `confirm` | boolean |  | true: spend $0.004, after the user's yes. |
+| `confirmToken` | string |  | The confirmToken from this tool's preview (a quote the server signed for exactly this action and price, good for 15 minutes). Required with confirm: true on a paid action: run the preview first, say the price to the owner, then pass it back after their yes. |
 
 ### `upload_file`
 
@@ -2079,7 +2128,7 @@ Read-only: proposes next month's Work Plan for a client, each item with the reas
 
 ### `client_report`
 
-Read-only. The monthly report RankLens built for a client and month (it builds every client's by itself on the 4th as a draft): its status (draft = waiting for the owner's review, approved = locked), the headline, the report as data (Search Console traffic, Rankings (each tracked search on a computer, a phone and the Google map, a month ago and at the start of the work, with the biggest moves), the Business Profile against the top 3 (`gbp`: reviews, replies, posts, photos, checklist, visits from the profile, fake listings, rating over time), AI answers for the main searches (`aiKeywords`) and who the AI tools name, `marketShare` ("Your share of the market": per market the five places the client's reading, the change since last month or "first month", who leads each; places not measured are left out; `hidden` lists parts the owner took out of the page; `goals`: last month's goals against where the client landed and next month's goals; `custom`: the client's preferences and this draft's edits as laid on the page, with report_layout and the edit tools to change them), work completed in plain lines, did it work at 28 / 56 / 90 days, links and press, AI visibility, changes in Google's results, next month, notes on the numbers) and, with includeHtml, the printable page. Nothing is composed here: if none has been built for that month it says so (build a draft with build_client_report). Drafts are the owner's to review: do not describe a draft as final, and never send a report anywhere. Approving is the owner's click, never yours.
+Read-only. The monthly report RankLens built for a client and month (it builds every client's by itself on the 4th as a draft): its status (draft = waiting for the owner's review, approved = locked), the headline, the report as data (`editorial.note` includes the fixed CEO opening note and its agency/client/draft source; `editorial.glossary` is the shared dictionary and draft overrides; the printable page ends with only terms present in final visible words, then Search Console traffic, Rankings (each tracked search on a computer, a phone and the Google map, a month ago and at the start of the work, with the biggest moves), the Business Profile against the top 3 (`gbp`: reviews, replies, posts, photos, checklist, visits from the profile, fake listings, rating over time), AI answers for the main searches (`aiKeywords`) and who the AI tools name, `marketShare` ("Your share of the market": per market the five places the client's reading, the change since last month or "first month", who leads each; places not measured are left out; `hidden` lists parts the owner took out of the page; `goals`: last month's goals against where the client landed and next month's goals; `custom`: the client's preferences and this draft's edits as laid on the page, with report_layout and the edit tools to change them), work completed in plain lines, did it work at 28 / 56 / 90 days, links and press, AI visibility, changes in Google's results, next month, notes on the numbers) and, with includeHtml, the printable page. Nothing is composed here: if none has been built for that month it says so (build a draft with build_client_report). Drafts are the owner's to review: do not describe a draft as final, and never send a report anywhere. Approving is the owner's click, never yours.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2089,7 +2138,7 @@ Read-only. The monthly report RankLens built for a client and month (it builds e
 
 ### `client_reports`
 
-Read-only (apart from writing files, if you ask). One line per active client for the month: whether its report is not built yet, a draft waiting for review, or approved, with the headline of the ones built. With `outDir`, the stored pages are written as self-contained HTML files (`<client>-<yyyy-mm>[-draft].html`) to that LOCAL folder (absolute path; created if needed; existing files with the same name are replaced). Nothing is composed or sent.
+Read-only (apart from writing files, if you ask). One line per active client for the month: whether its report is not built yet, a draft waiting for review, or approved, with the headline of the ones built. Monthly draft pages include the inherited CEO note first and a glossary of final visible terms last. With `outDir`, the stored pages are written as self-contained HTML files (`<client>-<yyyy-mm>[-draft].html`) to that LOCAL folder (absolute path; created if needed; existing files with the same name are replaced). Nothing is composed or sent.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2386,7 +2435,7 @@ Read-only. Dated changes found by GBP tracking in the client's and its competito
 
 ### `grid_results`
 
-Read-only. A keyword's map grid scan (the newest finished one, or the nearest on or before `date`): the client's four numbers (average rank over the points where it was found; average total rank with not-found counting as 21; the share of points in the top 3; the share of points where it is found at all), the change since the scan before, the ranks as a text map (north at the top, "." not found), and who owns the map (the businesses with the best share of top 3). Includes scans imported from another tool (`source` brightlocal: that tool's own grid, labelled, free): they are never comparable with a RankLens scan; ask for only RankLens's own with source: "ranklens". Without a scan it says how to start one (grid_scan).
+Read-only. A keyword's map grid scan (the newest finished one, or the nearest on or before `date`): the client's four numbers (average rank over the points where it was found; average total rank with not-found counting as the scan depth + 1; the share of points in the top 3; the share of points where it is found at all), the change since the scan before, the ranks as a text map (north at the top, "." not found), and who owns the map (the businesses with the best share of top 3). Includes scans imported from another tool (`source` brightlocal: that tool's own grid, labelled, free): they are never comparable with a RankLens scan; ask for only RankLens's own with source: "ranklens". Without a scan it says how to start one (grid_scan).
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2502,18 +2551,19 @@ Read-only and free (it reads what is stored). The reviews Google shows on a busi
 
 ### `gbp_extras_read`
 
-SPENDS DataForSEO money, only on the owner's yes. Without confirm: true it is only the PRICE: nothing is called, stored or reserved; say the cost to the owner first. feature "reviews": the reviews of the client and the top 3 (the 12-month history once per business, about $0.02 each, then 60 a month); "posts": each one's profile (photo count, services, attributes, description) and posts; "other-sites": the reviews Google shows from other sites. A business read in the last 25 days (by GBP tracking or anything) is skipped, so nothing is bought twice. Every read goes through the daily spend ceiling and the spend ledger; at the ceiling it stops and keeps what it has. Standard queue: it can take several minutes; a read still going is followed for a while, then say so (do not start it twice).
+SPENDS DataForSEO money, only on the owner's yes. Without confirm: true it is only the PRICE: nothing is called, stored or reserved; say the cost to the owner first. feature "reviews": the reviews of the client and the top 3 (the 12-month history once per business, about $0.02 each, then 60 a month); "posts": each one's profile (photo count, services, attributes, description) and posts; "other-sites": the reviews Google shows from other sites. A business read in the last 25 days (by GBP tracking or anything) is skipped, so nothing is bought twice. Every read goes through the daily spend ceiling and the spend ledger; at the ceiling it stops and keeps what it has. Standard queue: it can take several minutes; a read still going is followed for a while, then say so (do not start it twice). The price comes with a confirmToken (the server signs it into the quote); confirm: true must pass it back, or nothing is bought.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `feature` | `reviews` \| `posts` \| `other-sites` | yes | "reviews" = the review race (reviews of the client and the top 3), "posts" = posts and photos, "other-sites" = the reviews Google shows from other sites. |
 | `confirm` | boolean |  | Must be true, on the owner's yes, to spend. Without it this is only the price. |
+| `confirmToken` | string |  | The confirmToken from this tool's preview (a quote the server signed for exactly this action and price, good for 15 minutes). Required with confirm: true on a paid action: run the preview first, say the price to the owner, then pass it back after their yes. |
 | `cids` | string[] |  | Read these businesses instead of the automatic top 3. |
 
 ### `set_gbp_extras_switch`
 
-The per-client monthly switch (OFF for every client until the owner turns it on) of the review race ("reviews") or of the posts and photos ("posts"): once a month the server reads the client and the 3 businesses holding the top of its Maps results (reviews: the 12-month history once per business, then 60 a month, about $0.004 a business; posts and photos: the profile and 30 posts, about $0.005 a business). A business read lately by GBP tracking is skipped. SPENDS: without confirm: true (or with dryRun) it only shows the monthly price and writes nothing; say it to the owner and switch on only on their yes. Off is immediate. Each pass goes through the daily spend ceiling.
+The per-client monthly switch (OFF for every client until the owner turns it on) of the review race ("reviews") or of the posts and photos ("posts"): once a month the server reads the client and the 3 businesses holding the top of its Maps results (reviews: the 12-month history once per business, then 60 a month, about $0.004 a business; posts and photos: the profile and 30 posts, about $0.005 a business). A business read lately by GBP tracking is skipped. SPENDS: without confirm: true (or with dryRun) it only shows the monthly price and writes nothing; say it to the owner and switch on only on their yes. Off is immediate. Each pass goes through the daily spend ceiling. The monthly price comes with a confirmToken (the server signs it into the quote); switching on needs confirm: true and that token.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2521,17 +2571,19 @@ The per-client monthly switch (OFF for every client until the owner turns it on)
 | `feature` | `reviews` \| `posts` | yes | "reviews" = the review race, "posts" = posts and photos. |
 | `on` | boolean | yes |  |
 | `confirm` | boolean |  | Must be true, on the owner's yes, to switch on. |
+| `confirmToken` | string |  | The confirmToken from this tool's preview (a quote the server signed for exactly this action and price, good for 15 minutes). Required with confirm: true on a paid action: run the preview first, say the price to the owner, then pass it back after their yes. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `keyword_volumes`
 
-Each tracked keyword's Google Ads searches a month in ITS OWN city (not the whole country), the CPC, and what ranking #1 is worth a month: searches × 28% (the typical share of clicks at #1) × CPC. That last number is an ESTIMATE for ordering keywords by value, not a revenue forecast. A small city with no number falls back to its county and then its state, and each number says which area it is for (`area`, `areaLevel`). Sorted by worth. Numbers exist only once the client's switch (set_keyword_volumes) has run a task (the answer takes 1-3 hours). With `refresh: true` AND `confirm: true` it posts a new month's tasks now ($0.06 a place, plus up to two more for a place that falls back); without confirm it only shows the cost.
+Each tracked keyword's Google Ads searches a month in ITS OWN city (not the whole country), the CPC, and what ranking #1 is worth a month: searches × 28% (the typical share of clicks at #1) × CPC. That last number is an ESTIMATE for ordering keywords by value, not a revenue forecast. A small city with no number falls back to its county and then its state, and each number says which area it is for (`area`, `areaLevel`). Sorted by worth. Numbers exist only once the client's switch (set_keyword_volumes) has run a task (the answer takes 1-3 hours). With `refresh: true` AND `confirm: true` it posts a new month's tasks now ($0.06 a place, plus up to two more for a place that falls back); without confirm it only shows the cost and a confirmToken (the server signs the price into it), which confirm: true must pass back or nothing is posted.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `refresh` | boolean |  | Post a new set of tasks now (the switch must be on). |
 | `confirm` | boolean |  | Must be true, with refresh, to spend. |
+| `confirmToken` | string |  | The confirmToken from this tool's preview (a quote the server signed for exactly this action and price, good for 15 minutes). Required with confirm: true on a paid action: run the preview first, say the price to the owner, then pass it back after their yes. |
 
 ### `local_finder_ranks`
 
@@ -2682,7 +2734,7 @@ Read-only. The domains the AI answers cite most for the client's topics (last fo
 
 ### `run_ai_check`
 
-Costs money (DataForSEO, a few cents per client at Core): a dry run until confirm: true, so always call it first without confirm, show the user the number of runs and the cost, and run it only on their yes. Needs AI tracking switched ON for the client (the user's switch, in the app) and a DataForSEO key on the server. Runs every prompt on every enabled platform (a new cycle), or just the promptIds / platforms given (manual runs). Answers arrive within minutes to an hour; read them with ai_visibility. The server's daily AI spend limit still applies.
+Costs money (DataForSEO, a few cents per client at Core): a dry run until confirm: true, so always call it first without confirm, show the user the number of runs and the cost, and run it only on their yes. The dry run carries a confirmToken (the server signs the price into it); confirm: true must pass it back, or nothing is sent. Needs AI tracking switched ON for the client (the user's switch, in the app) and a DataForSEO key on the server. Runs every prompt on every enabled platform (a new cycle), or just the promptIds / platforms given (manual runs). Answers arrive within minutes to an hour; read them with ai_visibility. The server's daily AI spend limit still applies.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2690,15 +2742,17 @@ Costs money (DataForSEO, a few cents per client at Core): a dry run until confir
 | `promptIds` | string[] |  | Only these prompts (ids from ai_prompts). Default: all. |
 | `platforms` | string[] |  | Only these platforms (chatgpt, gemini, ai_overview, ai_mode, copilot, claude, perplexity). Default: all enabled. |
 | `confirm` | boolean |  | true: send the runs. Omit: only say what it would cost. |
+| `confirmToken` | string |  | The confirmToken from this tool's preview (a quote the server signed for exactly this action and price, good for 15 minutes). Required with confirm: true on a paid action: run the preview first, say the price to the owner, then pass it back after their yes. |
 
 ### `run_ai_pilot`
 
-Costs money (about $0.20): a dry run until confirm: true. Claude and Perplexity answers are priced by tokens, so their price is measured, not guessed: ten real calls (five each, on the client's own prompts); the real cost of each then replaces the estimate and the two platforms can be switched on in Settings. Always call it first without confirm, show the user the number of calls and the estimate, and run it only on their explicit yes. Needs at least one saved prompt (not the tracking switch). Their answers are labelled 'API answer'.
+Costs money (about $0.20): a dry run until confirm: true. Claude and Perplexity answers are priced by tokens, so their price is measured, not guessed: ten real calls (five each, on the client's own prompts); the real cost of each then replaces the estimate and the two platforms can be switched on in Settings. Always call it first without confirm, show the user the number of calls and the estimate, and run it only on their explicit yes. The dry run carries a confirmToken (the server signs the price into it); confirm: true must pass it back, or nothing is sent. Needs at least one saved prompt (not the tracking switch). Their answers are labelled 'API answer'.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `confirm` | boolean |  |  |
+| `confirmToken` | string |  | The confirmToken from this tool's preview (a quote the server signed for exactly this action and price, good for 15 minutes). Required with confirm: true on a paid action: run the preview first, say the price to the owner, then pass it back after their yes. |
 
 ### `set_ai_tracking`
 
@@ -2723,7 +2777,7 @@ Switching ON spends money from then on (weekly or monthly runs), so it is a dry 
 
 ### `ai_keyword_visibility`
 
-Read-only. Each tracked keyword exactly as typed ("ppf naples"), across the places that answer it: Google's AI Overview on that search (read from the Google check: free, no run), AI Mode and the chat assistants (ChatGPT, Gemini, Copilot, Claude, Perplexity: the keyword switch, off until the user turns it on). Per keyword and platform: named or not, the position among the businesses named, whether the client's site is cited, when. 'named on 3 of 5' counts the platforms read, never a bare percentage. A keyword that names the client is a brand check and is not counted. googleAiOverview says 'shown', 'none' (Google showed no AI Overview on that search) or 'unread' (shown, but it loads late and the check did not read it); checks made before the box was kept say nothing. Different from ai_visibility, which is about the saved prompts (questions).
+Read-only. Each tracked keyword exactly as typed ("ppf naples"), across the places that answer it: Google's AI Overview on that search (read with the computer rank check of a keyword that shows one, $0.0006 more per check: no run of its own), AI Mode and the chat assistants (ChatGPT, Gemini, Copilot, Claude, Perplexity: the keyword switch, off until the user turns it on). Per keyword and platform: named or not, the position among the businesses named, whether the client's site is cited, when. 'named on 3 of 5' counts the platforms read, never a bare percentage. A keyword that names the client is a brand check and is not counted. googleAiOverview says 'shown', 'none' (Google showed no AI Overview on that search) or 'unread' (shown, but it loads late and the check did not read it: the scheduled computer check of a keyword whose last check showed a box now waits for it, so this is mostly a phone-only keyword or a box that was still loading); checks made before the box was kept say nothing. Different from ai_visibility, which is about the saved prompts (questions).
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2731,12 +2785,13 @@ Read-only. Each tracked keyword exactly as typed ("ppf naples"), across the plac
 
 ### `run_ai_keyword_check`
 
-Costs money (DataForSEO, and the model providers for Claude and Perplexity): a dry run until confirm: true, so always call it first without confirm, show the user the number of runs and the cost, and run it only on their yes. Needs the client's keyword switch ON (set_ai_tracking with keywords: true, after the user's yes). A new cycle: every tracked keyword exactly as typed on every keyword platform. Answers arrive within minutes to an hour; read them with ai_keyword_visibility. The server's daily AI spend limit still applies. Google's AI Overview is not run here: it comes free with each Google check.
+Costs money (DataForSEO, and the model providers for Claude and Perplexity): a dry run until confirm: true, so always call it first without confirm, show the user the number of runs and the cost, and run it only on their yes. The dry run carries a confirmToken (the server signs the price into it); confirm: true must pass it back, or nothing is sent. Needs the client's keyword switch ON (set_ai_tracking with keywords: true, after the user's yes). A new cycle: every tracked keyword exactly as typed on every keyword platform. Answers arrive within minutes to an hour; read them with ai_keyword_visibility. The server's daily AI spend limit still applies. Google's AI Overview is not run here: it comes free with each Google check.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `confirm` | boolean |  | true: send the runs. Omit: only say what it would cost. |
+| `confirmToken` | string |  | The confirmToken from this tool's preview (a quote the server signed for exactly this action and price, good for 15 minutes). Required with confirm: true on a paid action: run the preview first, say the price to the owner, then pass it back after their yes. |
 
 ### `ai_discovery`
 
@@ -2748,12 +2803,13 @@ Read-only. The newest monthly LLM Mentions pull (DataForSEO's database of Google
 
 ### `run_ai_discovery`
 
-Costs money (DataForSEO, at most about $0.62): a dry run until confirm: true, so always call it first without confirm, show the user the number of requests and the ceiling, and run it only on their yes. Needs the client's monthly discovery switch ON (set_ai_tracking with mentions: true, after the user's yes). The server also runs it by itself once a month while the switch is on.
+Costs money (DataForSEO, at most about $0.62): a dry run until confirm: true, so always call it first without confirm, show the user the number of requests and the ceiling, and run it only on their yes. The dry run carries a confirmToken (the server signs the price into it); confirm: true must pass it back, or nothing is asked. Needs the client's monthly discovery switch ON (set_ai_tracking with mentions: true, after the user's yes). The server also runs it by itself once a month while the switch is on.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `confirm` | boolean |  |  |
+| `confirmToken` | string |  | The confirmToken from this tool's preview (a quote the server signed for exactly this action and price, good for 15 minutes). Required with confirm: true on a paid action: run the preview first, say the price to the owner, then pass it back after their yes. |
 
 ### `what_it_takes`
 
@@ -2776,7 +2832,7 @@ Read-only, nothing is pulled or spent. For one tracked keyword (`keyword`): the 
 
 ### `pull_competitor_backlinks`
 
-Fetch one competitor's backlinks into RankLens from DataForSEO, Ahrefs, Semrush or Mangools (up to 20,000 rows, paged), stored apart from the client's own links and used by competitor_backlinks, link_gap and anchor_compare. SPENDS: without confirm: true it returns only the estimate (DataForSEO about $0.024 + $0.000036 a row; Ahrefs units per row, at least 50; Semrush 40 units a line; Mangools no dollars: rows from the plan's monthly Backlink rows, 500 a request, with how many are left this month) and which APIs this server has keys for. perDomain: one link per referring domain (DataForSEO/Ahrefs/Mangools) or Semrush's referring-domains report — a wider, cheaper view. Every pull goes through the server's daily spend ceiling. Agree the pull with the user first. Mangools is slow by design (one request every 11 seconds, about 15 seconds for 1,000 rows) so it runs in the background on the server: this call waits up to about 50 seconds and returns the finished result, or `running: true` with a `jobId` — call again with `jobId` (no confirm needed) to read its progress and result.
+Fetch one competitor's backlinks into RankLens from DataForSEO, Ahrefs, Semrush or Mangools (up to 20,000 rows, paged), stored apart from the client's own links and used by competitor_backlinks, link_gap and anchor_compare. SPENDS: without confirm: true it returns only the estimate (DataForSEO about $0.024 + $0.000036 a row; Ahrefs units per row, at least 50; Semrush 40 units a line; Mangools no dollars: rows from the plan's monthly Backlink rows, 500 a request, with how many are left this month) and which APIs this server has keys for. perDomain: one link per referring domain (DataForSEO/Ahrefs/Mangools) or Semrush's referring-domains report — a wider, cheaper view. Every pull goes through the server's daily spend ceiling. Agree the pull with the user first. The estimate carries a confirmToken (the server signs the price into it); confirm: true must pass it back, or nothing is pulled. Mangools is slow by design (one request every 11 seconds, about 15 seconds for 1,000 rows) so it runs in the background on the server: this call waits up to about 50 seconds and returns the finished result, or `running: true` with a `jobId` — call again with `jobId` (no confirm needed) to read its progress and result.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2786,6 +2842,7 @@ Fetch one competitor's backlinks into RankLens from DataForSEO, Ahrefs, Semrush 
 | `perDomain` | boolean |  |  |
 | `limit` | integer |  | Rows to fetch (default 1000, up to 20,000: DataForSEO pages 1,000 a request, Ahrefs pages past its per-request plan cap by date; Semrush is 40 units a row, so fewer is cheaper; Mangools pages 500 a request and draws those rows from the plan's monthly Backlink rows). |
 | `confirm` | boolean |  | Must be true to actually pull (it spends). |
+| `confirmToken` | string |  | The confirmToken from this tool's preview (a quote the server signed for exactly this action and price, good for 15 minutes). Required with confirm: true on a paid action: run the preview first, say the price to the owner, then pass it back after their yes. |
 | `jobId` | string |  | A Mangools pull's jobId from an earlier call that said `running`: reads its progress and, when finished, its result. Spends nothing. |
 
 ### `competitor_backlinks`
@@ -2844,7 +2901,7 @@ Read-only. The client's anchor mix (share of links that are branded / naked URL 
 
 ### `keyword_gap`
 
-The keywords the client's CHOSEN competitors rank for in Google (top 20) and the client does not, or ranks 10+ places below the best of them. The competitors' keywords are the newest stored read per competitor (Ahrefs organic-keywords or DataForSEO Labs ranked_keywords / domain_intersection: US-wide, never local rank truth) and say when each was read. The client's own position is read for free: Search Console's average position over everything stored, else the latest SERP check, else what Labs said. Each keyword: volume, who ranks and where (with the page and the read's source and date), the client's position and where it came from, the service it fits, `local` ('city' naming one of the client's cities, or 'near me'), and kind (missing | far-below). Local keywords come first, then the ones most competitors share, then volume: pick keywords the way the owner does (docs/memory competitor-picking: a site that ranks for one keyword and not the others is noise). Filters: competitor, service, localOnly, minVolume, all (also the keywords the client already ranks level on). Paged. Read-only. To act: the app's Plan button or create_game_plan_item adds a keyword to the Game Plan; that never tracks it (tracking is the owner's switch). `pull: { source, method?, rows?, competitors? }` reads the competitors' keywords now: it SPENDS (DataForSEO about $0.012 + $0.00012 a row per competitor; Ahrefs about 21 units a row, at least 50 a competitor) and without `confirm: true` it only returns the price and what would be read, calling and writing nothing. Say the price to the owner; Ahrefs or DataForSEO is his pick.
+The keywords the client's CHOSEN competitors rank for in Google (top 20) and the client does not, or ranks 10+ places below the best of them. The competitors' keywords are the newest stored read per competitor (Ahrefs organic-keywords or DataForSEO Labs ranked_keywords / domain_intersection: US-wide, never local rank truth) and say when each was read. The client's own position is read for free: Search Console's average position over everything stored, else the latest SERP check, else what Labs said. Each keyword: volume, who ranks and where (with the page and the read's source and date), the client's position and where it came from, the service it fits, `local` ('city' naming one of the client's cities, or 'near me'), and kind (missing | far-below). Local keywords come first, then the ones most competitors share, then volume: pick keywords the way the owner does (docs/memory competitor-picking: a site that ranks for one keyword and not the others is noise). Filters: competitor, service, localOnly, minVolume, all (also the keywords the client already ranks level on). Paged. Read-only. To act: the app's Plan button or create_game_plan_item adds a keyword to the Game Plan; that never tracks it (tracking is the owner's switch). `pull: { source, method?, rows?, competitors? }` reads the competitors' keywords now: it SPENDS (DataForSEO about $0.012 + $0.00012 a row per competitor; Ahrefs about 21 units a row, at least 50 a competitor) and without `confirm: true` it only returns the price and what would be read, calling and writing nothing. Say the price to the owner; Ahrefs or DataForSEO is his pick. The price comes with a confirmToken (the server signs it into the quote); confirm: true must pass it back, or nothing is bought.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2856,24 +2913,26 @@ The keywords the client's CHOSEN competitors rank for in Google (top 20) and the
 | `all` | boolean |  | Include keywords the client already ranks near the competitors on. |
 | `cursor` | string |  | Opaque cursor from a previous page's nextCursor. |
 | `pageSize` | integer |  | Rows per page (default 100, max 500). |
-| `pull` | { source: `dataforseo` \| `ahrefs`, method?: `ranked` \| `intersection`, rows?: integer, competitors?: string[] } |  | Read this from the API now. Without confirm: true it only returns the price and what would be read. |
+| `pull` | { source: `dataforseo` \| `ahrefs`, method?: `ranked` \| `intersection`, rows?: integer, competitors?: string[] } |  | Read this from the API now. Without confirm: true it only returns the price, what would be read and a confirmToken (the server signs the price into it); confirm: true must pass the token back. |
 | `confirm` | boolean |  | Must be true, together with pull, to spend. Without it a pull is only the price. |
+| `confirmToken` | string |  | The confirmToken from this tool's preview (a quote the server signed for exactly this action and price, good for 15 minutes). Required with confirm: true on a paid action: run the preview first, say the price to the owner, then pass it back after their yes. |
 
 ### `competitor_top_pages`
 
-Each chosen competitor's pages that bring it organic traffic, from the newest stored read (Ahrefs top-pages or DataForSEO Labs relevant_pages): the page, its estimated traffic a month, how many keywords it ranks for, its top keyword and that keyword's position and volume, and `keywordsInGap`: the stored keyword_gap keywords that rank on that very page (read keyword_gap with that competitor for the numbers). Read-only over what is stored: it says when each competitor was read and from which API, and that nothing is stored yet when it has not been. `pull: { source }` reads them now: it SPENDS (DataForSEO about $0.012 + $0.00012 a page; Ahrefs about 21 units a page, at least 50 a site) and without `confirm: true` it only returns the price, writing and calling nothing; say the price to the owner first. Traffic is an estimate, US-wide, not what the competitor's analytics would show.
+Each chosen competitor's pages that bring it organic traffic, from the newest stored read (Ahrefs top-pages or DataForSEO Labs relevant_pages): the page, its estimated traffic a month, how many keywords it ranks for, its top keyword and that keyword's position and volume, and `keywordsInGap`: the stored keyword_gap keywords that rank on that very page (read keyword_gap with that competitor for the numbers). Read-only over what is stored: it says when each competitor was read and from which API, and that nothing is stored yet when it has not been. `pull: { source }` reads them now: it SPENDS (DataForSEO about $0.012 + $0.00012 a page; Ahrefs about 21 units a page, at least 50 a site) and without `confirm: true` it only returns the price, writing and calling nothing; say the price to the owner first. The price comes with a confirmToken (the server signs it into the quote); confirm: true must pass it back, or nothing is bought. Traffic is an estimate, US-wide, not what the competitor's analytics would show.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `competitor` | string |  | Only this competitor (a domain). |
 | `limitPerCompetitor` | integer |  | Pages per competitor (default 20, most traffic first). |
-| `pull` | { source: `dataforseo` \| `ahrefs`, method?: `ranked` \| `intersection`, rows?: integer, competitors?: string[] } |  | Read this from the API now. Without confirm: true it only returns the price and what would be read. |
+| `pull` | { source: `dataforseo` \| `ahrefs`, method?: `ranked` \| `intersection`, rows?: integer, competitors?: string[] } |  | Read this from the API now. Without confirm: true it only returns the price, what would be read and a confirmToken (the server signs the price into it); confirm: true must pass the token back. |
 | `confirm` | boolean |  | Must be true, together with pull, to spend. Without it a pull is only the price. |
+| `confirmToken` | string |  | The confirmToken from this tool's preview (a quote the server signed for exactly this action and price, good for 15 minutes). Required with confirm: true on a paid action: run the preview first, say the price to the owner, then pass it back after their yes. |
 
 ### `authority_history`
 
-The client against its chosen competitors, month by month, from what is stored: Domain Rating (Ahrefs) or DataForSEO's own rank (0-100, a different scale: the two are never mixed in one series), estimated organic traffic a month, referring domains and keywords in Google, with the change over the last 12 months for each site and the date and source of its last read. Every read is stored dated and kept, so the history grows; a site's month is read ONCE and never bought again (a second read in the same month is refused by the server and says so). Read-only over what is stored. `pull: { source }` reads this month now: it SPENDS (Ahrefs about 150 units a site: three requests of at least 50; DataForSEO about $0.15 a site for a 24-month first read, less after) and without `confirm: true` it only returns the price and which sites would be read or skipped. `switchMonthly: { on, source }` is the client's standing monthly read (OFF for every client until the owner switches it on): it reads each site once a month; turning it on SPENDS every month, so without `confirm: true` it only returns the monthly cost. Turning it off needs no confirm. Agree both with the owner first.
+The client against its chosen competitors, month by month, from what is stored: Domain Rating (Ahrefs) or DataForSEO's own rank (0-100, a different scale: the two are never mixed in one series), estimated organic traffic a month, referring domains and keywords in Google, with the change over the last 12 months for each site and the date and source of its last read. Every read is stored dated and kept, so the history grows; a site's month is read ONCE and never bought again (a second read in the same month is refused by the server and says so). Read-only over what is stored. `pull: { source }` reads this month now: it SPENDS (Ahrefs about 150 units a site: three requests of at least 50; DataForSEO about $0.15 a site for a 24-month first read, less after) and without `confirm: true` it only returns the price and which sites would be read or skipped. `switchMonthly: { on, source }` is the client's standing monthly read (OFF for every client until the owner switches it on): it reads each site once a month; turning it on SPENDS every month, so without `confirm: true` it only returns the monthly cost. Turning it off needs no confirm. Agree both with the owner first. The price comes with a confirmToken (the server signs it into the quote); confirm: true must pass it back, or nothing is bought.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2882,18 +2941,20 @@ The client against its chosen competitors, month by month, from what is stored: 
 | `pull` | { source: `dataforseo` \| `ahrefs` } |  | Read this month now from this API (the owner's pick). Without confirm: true: only the price. |
 | `switchMonthly` | { on: boolean, source?: `dataforseo` \| `ahrefs` } |  | Switch the monthly read on or off. On needs confirm: true (it spends every month). |
 | `confirm` | boolean |  | Must be true, together with pull, to spend. Without it a pull is only the price. |
+| `confirmToken` | string |  | The confirmToken from this tool's preview (a quote the server signed for exactly this action and price, good for 15 minutes). Required with confirm: true on a paid action: run the preview first, say the price to the owner, then pass it back after their yes. |
 
 ### `broken_backlinks`
 
-Links from other sites to the client's pages that now answer 404 or 410, from the newest stored read (Ahrefs broken-backlinks or DataForSEO Backlinks, filtered to broken targets): the linking page, the dead URL, its anchor, the linking site's strength (Ahrefs DR; none on DataForSEO), when it was first seen, and `suggestion`: the live page to redirect it to, chosen from the site inventory (list_site_pages) by the words in the dead URL's slug (`weak: true` means no page shares a word and the home page is offered). Read-only over what is stored. `pull: { source }` reads now: it SPENDS (DataForSEO about $0.024 + $0.000036 a row; Ahrefs about 6 units a row, at least 50) and without `confirm: true` it only returns the price. `queue: true` files the rows in Backlinks → Action queue as 'reclaim' items (to do), with the redirect page and a note; a link already queued is left alone; dryRun first. Nothing is redirected, changed or deleted: a person makes the redirect.
+Links from other sites to the client's pages that now answer 404 or 410, from the newest stored read (Ahrefs broken-backlinks or DataForSEO Backlinks, filtered to broken targets): the linking page, the dead URL, its anchor, the linking site's strength (Ahrefs DR; none on DataForSEO), when it was first seen, and `suggestion`: the live page to redirect it to, chosen from the site inventory (list_site_pages) by the words in the dead URL's slug (`weak: true` means no page shares a word and the home page is offered). Read-only over what is stored. `pull: { source }` reads now: it SPENDS (DataForSEO about $0.024 + $0.000036 a row; Ahrefs about 6 units a row, at least 50) and without `confirm: true` it only returns the price. The price comes with a confirmToken (the server signs it into the quote); confirm: true must pass it back, or nothing is bought. `queue: true` files the rows in Backlinks → Action queue as 'reclaim' items (to do), with the redirect page and a note; a link already queued is left alone; dryRun first. Nothing is redirected, changed or deleted: a person makes the redirect.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `minDr` | number |  | Only links from sites at least this strong (Ahrefs DR). |
 | `limit` | integer |  | Rows to list or queue (default 100, strongest first). |
-| `pull` | { source: `dataforseo` \| `ahrefs`, method?: `ranked` \| `intersection`, rows?: integer, competitors?: string[] } |  | Read this from the API now. Without confirm: true it only returns the price and what would be read. |
+| `pull` | { source: `dataforseo` \| `ahrefs`, method?: `ranked` \| `intersection`, rows?: integer, competitors?: string[] } |  | Read this from the API now. Without confirm: true it only returns the price, what would be read and a confirmToken (the server signs the price into it); confirm: true must pass the token back. |
 | `confirm` | boolean |  | Must be true, together with pull, to spend. Without it a pull is only the price. |
+| `confirmToken` | string |  | The confirmToken from this tool's preview (a quote the server signed for exactly this action and price, good for 15 minutes). Required with confirm: true on a paid action: run the preview first, say the price to the owner, then pass it back after their yes. |
 | `queue` | boolean |  | File the listed rows in the Action queue as reclaim items. Use dryRun: true first. |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
@@ -3653,13 +3714,19 @@ Read-only. The app's Keywords / Pages opportunity views for one client: each row
 
 ### `report_layout`
 
-Read-only. For a client's monthly report (default: last month): every SECTION with its id, heading, group, position, whether it is shown and why not (hidden by the client's preferences or by an edit on this draft), whether it is pinned (the honest part can be moved, never hidden) and any note under it; the custom BLOCKS (title, text, which section each follows, on or off); the client's PREFERENCES that apply every month (order, hidden, requirements, pictures); a text OUTLINE of the page in order; the GOALS (set for this month, set for next month, what the page shows, a SUGGESTION for next month's goals built from where the client stands now: a proposal only, nothing is set), whether the goals can still change, and warnings (a hidden part the headline still mentions). `selections` lists EVERY section's data choices: what it supports, the client's default, this draft's choices, the effective choice and what is AVAILABLE to pick from (the stored checks with their days and positions, the map grid scans with date, size and source, the AI platforms, the work items, links and pictures). includeHtml adds the rendered page. Use it before set_report_preferences, edit_report_draft or set_report_goals so you name real ids. Without a built report it still gives the client's preferences and the ids a draft can use.
+Read-only. Fixed `note` is first after the cover and `glossary` last. `note` lists effective text/off, source agency/client/draft and inherited layers. `glossary` lists shared terms/forms, draft definition overrides and final-text matched entries in first-occurrence order. These fixed ids use dedicated fields rather than generic move/hide controls. For a client's monthly report (default: last month): every SECTION with its id, heading, group, position, whether it is shown and why not (hidden by the client's preferences or by an edit on this draft), whether it is pinned (the honest part can be moved, never hidden) and any note under it; the custom BLOCKS (title, text, which section each follows, on or off); the client's PREFERENCES that apply every month (order, hidden, requirements, pictures); a text OUTLINE of the page in order; the GOALS (set for this month, set for next month, what the page shows, a SUGGESTION for next month's goals built from where the client stands now: a proposal only, nothing is set), whether the goals can still change, and warnings (a hidden part the headline still mentions). `editable` lists every copy id with automatic/current words, kind, source and hidden state, including honest lines, number-strip labels, closing, sub-parts, table columns, captions, legends, Work Log lines and competitor names. `numberStrip.available` lists selectable measured numbers. Warnings include stale edited numbers. `selections` lists EVERY section's data choices: what it supports, the client's default, this draft's choices, the effective choice and what is AVAILABLE to pick from (the stored checks with their days and positions, the map grid scans with date, size and source, the AI platforms, the work items, links and pictures). includeHtml adds the rendered page. Use it before set_report_preferences, edit_report_draft or set_report_goals so you name real ids. Without a built report it still gives the client's preferences and the ids a draft can use.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `month` | string |  | The report month (default: last month). |
 | `includeHtml` | boolean |  | Include the rendered page (default false). |
+
+### `report_defaults`
+
+Read the agency-wide opening CEO note, its built-in text and the shared glossary terms/forms/definitions. Used by every monthly client report unless overridden. Nothing is bought, approved or sent.
+
+_No input._
 
 ### `report_templates`
 

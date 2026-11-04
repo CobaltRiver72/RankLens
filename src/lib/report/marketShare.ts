@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// "Your share of the market" in the monthly client report (docs/REPORTS-PLAN.md): for each market (a service in an area) how much of it the shop holds, the
+// "Your search visibility" in the monthly client report (docs/REPORTS-PLAN.md): for each market (a service in an area) how much of it the shop holds, the
 // five places a customer finds a shop as a row each, what changed since last month, and who leads each place.
 //
 // Built from the stored snapshots (src/lib/market/share.ts) of the report's month and the month before: nothing is read or spent here. A place that was not
@@ -59,7 +59,7 @@ const WORD_MOVE: Record<"up" | "down", string> = { up: "up", down: "down" };
 
 /** "You hold about 24% of the PPF in Naples market, up from 18%." One market names it; several say "Across your 3 markets". */
 export function overallLine(o: MarketSharePart["overall"], title: string | null): string {
-  const base = o.markets > 1 || !title ? `Across your ${o.markets} markets you hold about ${o.share}% of the market` : `You hold about ${o.share}% of the ${title} market`;
+  const base = o.markets > 1 || !title ? `Across your ${o.markets} markets your search visibility is about ${o.share} out of 100` : `Your search visibility for ${title} is about ${o.share} out of 100`;
   if (o.was == null) return `${base}. This is the first month we have measured it, so there is nothing to compare with yet.`;
   if (o.move === "up" || o.move === "down") return `${base}, ${WORD_MOVE[o.move]} from ${o.was}% last month.`;
   return `${base}, about the same as last month (${o.was}%).`;
@@ -108,7 +108,7 @@ export function marketShareHeadline(p: MarketSharePart | null | undefined): { s:
 /** What went the wrong way (the honest part). */
 export function marketShareDeclines(p: MarketSharePart | null | undefined): string[] {
   if (!p) return [];
-  return p.markets.filter((m) => m.move === "down" && m.was != null).map((m) => `Your share of the ${m.title} market is about ${m.share}%, down from ${m.was}%.`);
+  return p.markets.filter((m) => m.move === "down" && m.was != null).map((m) => `Your search visibility for ${m.title} is about ${m.share} out of 100, down from ${m.was}.`);
 }
 
 const MOVE_TEXT: Record<ShareMove, string> = { up: "↑ Up", down: "↓ Down", same: "No change", first: "First month" };
@@ -119,7 +119,7 @@ const table = (head: string, rows: string) => `<div class="table-wrap"><table><t
 function leaderHtml(l: MarketShareRow["leader"]): string {
   if (!l) return '<span class="was">No one stands out</span>';
   if (l.you) return "<strong>You</strong>";
-  return `${esc(l.name)} <span class="sub">${esc(P(l.why ?? ""))}</span>`;
+  return `${esc(l.name?.replace(/^cid:\d+$/, "Shop name not recorded"))} <span class="sub">${esc(P(l.why ?? ""))}</span>`;
 }
 
 /** Which pictures a client's preferences ask for (both by default). */
@@ -151,5 +151,5 @@ export function renderMarketShareHtml(p: MarketSharePart, brand?: BrandSpec | nu
     .join("");
   const more = p.more ? `<p class="sub">And ${p.more} more market${p.more === 1 ? "" : "s"}, which RankLens tracks the same way.</p>` : "";
   const note = p.sofar ? "These are the numbers so far this month." : "";
-  return `<section><h2>Your share of the market</h2><p class="sub">${esc(P(p.line))} A market is one service in one area, like the one a customer types into Google. Your share is how well you show across the places a customer finds a shop: Google, the Google map, the map grid, the AI tools and Google's AI box. ${esc(note)}</p>${renderShareCharts(p, brand, choice)}${blocks}${more}</section>`;
+  return `<section><h2>Your search visibility</h2><p class="sub">${esc(P(p.line))} Search visibility is your average showing on Google, the Google map, the map grid and AI answers across the searches we track, out of 100. Only places with enough readings count; markets are weighted by search demand when it is known. It is not a share of market sales. ${esc(note)}</p>${renderShareCharts(p, brand, choice)}${blocks}${more}</section>`;
 }

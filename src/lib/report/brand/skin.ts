@@ -131,7 +131,7 @@ h2+.sub,h2+.src,h3+.sub,.kpis,.cmp{break-after:avoid}
 a{color:inherit;text-decoration:none}
 /* since we started */
 .gridpair{display:flex;gap:6mm;margin:2mm 0 3mm;break-inside:avoid}.gridpair>div{flex:1;min-width:0}
-.gpics{display:grid;grid-template-columns:minmax(0,1fr);gap:5mm}.gpics.gsmall{grid-template-columns:repeat(2,minmax(0,1fr))}.gcard{min-width:0;border:1px solid var(--line);border-radius:2mm;padding:3mm;break-inside:avoid}.gcard.gcompare{grid-column:1/-1}.gridchange{margin:2mm 0 0}.gcard .mini{max-width:100%}
+.gpics{display:grid;grid-template-columns:minmax(0,1fr);gap:5mm}.gpics.gsmall{grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-flow:row dense}.gcard{min-width:0;border:1px solid var(--line);border-radius:2mm;padding:3mm;break-inside:avoid}.gcard.gcompare{grid-column:1/-1}.gridchange{margin:2mm 0 0}.gcard .mini{max-width:100%}
 @media screen and (max-width:700px){.gpics.gsmall{grid-template-columns:minmax(0,1fr)}.gcard .gridpair{flex-direction:column}}
 .mini{border-collapse:separate;border-spacing:2px;margin:2px 0;font-size:calc(7*var(--u));width:auto;break-inside:avoid}.mini td{width:5mm;height:5mm;padding:0;border:0;text-align:center;vertical-align:middle;font-variant-numeric:tabular-nums}
 .gridpair .mini{font-size:calc(7.6*var(--u))}.gridpair .mini td{width:6.4mm;height:6.4mm}
@@ -200,6 +200,12 @@ export interface BrandSection {
   html: string;
 }
 export interface BrandDoc {
+  /** Monthly copy catalog only; other report kinds keep their existing markup. */
+  copyScopes?: boolean;
+  /** Fixed opening note, before the short version. */
+  opening?: string;
+  /** Monthly reports use the shared, final-text glossary. */
+  sharedGlossary?: boolean;
   title: string;
   lang?: string;
   /** Printed in the footer: "© Shop Positioner LLC <year>". */
@@ -255,26 +261,26 @@ export function renderBrandDoc(d: BrandDoc, brand: BrandSpec = SP_BRAND): string
   }
   // The agency's name, logo and website, on the cover, the logo row and the footer: the only places a brand is named.
   const named = (s: string) => s.replace(/\{brand\}/g, esc(brand.name));
-  const head = brand.kind === "sp" ? '<div class="sp-head"><div class="lockup" role="img" aria-label="Shop Positioner"></div></div>' : brand.logo ? `<div class="sp-head"><div class="lockup" role="img" aria-label="${esc(brand.name)}"></div></div>` : `<div class="sp-head"><div class="agency-name">${esc(brand.name)}</div></div>`;
+  const head = brand.kind === "sp" ? '<div data-report-scope="brand" class="sp-head"><div class="lockup" role="img" aria-label="Shop Positioner"></div></div>' : brand.logo ? `<div data-report-scope="brand" class="sp-head"><div class="lockup" role="img" aria-label="${esc(brand.name)}"></div></div>` : `<div data-report-scope="brand" class="sp-head"><div class="agency-name">${esc(brand.name)}</div></div>`;
   const footer = brand.kind === "sp" ? `&copy; Shop Positioner LLC ${d.year} &nbsp;|&nbsp; shoppositioner.com` : `&copy; ${esc(brand.name)} ${d.year}${brand.website ? ` &nbsp;|&nbsp; ${esc(brand.website)}` : ""}`;
   const sh = d.short;
   const short = sh
-    ? `<section class="keep"><div class="eyebrow">${esc(sh.eyebrow ?? "Section 1 · The short version")}</div><h2>${esc(sh.title)}</h2>${sh.bullets.length ? `<ul class="bars">${sh.bullets.join("")}</ul>` : `<p>${esc(sh.empty ?? "")}</p>`}${sh.stats ?? ""}</section>`
+    ? `<section data-report-scope="short" class="keep"><div class="eyebrow">${esc(sh.eyebrow ?? "Section 1 · The short version")}</div><h2>${esc(sh.title)}</h2>${sh.bullets.length ? `<ul class="bars">${sh.bullets.join("")}</ul>` : `<p>${esc(sh.empty ?? "")}</p>`}${sh.stats ?? ""}</section>`
     : "";
   const bodyHtml = (short + body.join("")).replace(/<table(?![^>]*\bclass=)([^>]*)>([\s\S]*?)<\/table>/g, (m, attrs: string, inner: string) => ((inner.match(/<tr\b/g) ?? []).length > 6 ? `<table class="long"${attrs}>${inner}</table>` : m));
   // One plain sentence for any concept that had to be named (the kit: never a term left bare).
   const text = bodyHtml.replace(/<[^>]*>/g, " ");
-  const gloss = glossaryFor(text);
-  const glossHtml = gloss.length ? `<div class="panel"><h4>In plain words</h4>${gloss.map((g) => `<p>${esc(g)}</p>`).join("")}</div>` : "";
+  const gloss = d.sharedGlossary ? [] : glossaryFor(text);
+  const glossHtml = gloss.length ? `<div data-report-scope="glossary" class="panel"><h4>In plain words</h4>${gloss.map((g) => `<p>${esc(g)}</p>`).join("")}</div>` : "";
   const html = `<!doctype html><html lang="${d.lang ?? "en"}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(d.title)}</title>${furniture(`<meta name="report-brand" content="${esc(brandKey(brand))}"><meta name="report-brand-name" content="${esc(brand.name)}">`)}${assetsBlock(brand)}<style>
 ${brand.kind === "agency" ? BASE_CSS + agencyCss(brand.accent) : BRAND_CSS}${d.css ?? ""}
 </style></head><body>${brand.kind === "sp" ? '<div class="sp-ghost"></div>' : ""}<table class="sp-page"><thead><tr><td>${furniture(head)}</td></tr></thead><tfoot><tr><td><div class="sp-foot-spacer"></div></td></tr></tfoot><tbody><tr><td><main>
-<div class="cover">${furniture(`<div class="eyebrow">${named(d.cover.eyebrow)}</div>`)}<h1 class="${titleSize(d.cover.lines[0])}">${esc(d.cover.lines[0])}<br>${esc(d.cover.lines[1])}<br><span class="red">${esc(d.cover.red)}</span></h1><div class="sub">${d.cover.sub}</div></div>
-${bodyHtml}${glossHtml}
-<div class="close">${furniture(`<div class="eyebrow">${named(d.closing.eyebrow)}</div>`)}<h2>${esc(d.closing.line1)}<br><span class="red">${esc(d.closing.line2)}</span></h2><p>${furniture(esc(d.closing.note ?? `Questions on anything in this report go to your ${brand.name} contact and get answered there.`))}</p></div>
-</main></td></tr></tbody></table>${furniture(`<div class="sp-foot">${footer}</div>`)}</body></html>`;
+<div data-report-scope="cover" class="cover">${furniture(`<div class="eyebrow">${named(d.cover.eyebrow)}</div>`)}<h1 class="${titleSize(d.cover.lines[0])}">${esc(d.cover.lines[0])}<br>${esc(d.cover.lines[1])}<br><span class="red">${esc(d.cover.red)}</span></h1><div class="sub">${d.cover.sub}</div></div>
+${d.opening ?? ""}${bodyHtml}${glossHtml}
+<div data-report-scope="closing" class="close">${furniture(`<div class="eyebrow">${named(d.closing.eyebrow)}</div>`)}<h2>${esc(d.closing.line1)}<br><span class="red">${esc(d.closing.line2)}</span></h2><p>${furniture(esc(d.closing.note ?? `Questions on anything in this report go to your ${brand.name} contact and get answered there.`))}</p></div>
+</main></td></tr></tbody></table>${furniture(`<div data-report-scope="footer" class="sp-foot">${footer}</div>`)}</body></html>`;
   // No em dash anywhere on the page (the kit's hard rule), whatever text a client's own data brought in.
-  return noEmDash(html);
+  return noEmDash(d.copyScopes ? html : html.replace(/\sdata-report-scope="[^"]*"/g,""));
 }
 
 /** The cover eyebrow every client report carries. */

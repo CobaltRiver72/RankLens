@@ -73,12 +73,28 @@ BEGIN SELECT RAISE(ABORT, 'market share snapshots are never deleted'); END;
 -- A report made to fit a client (src/lib/report/custom.ts, src/lib/report/goals.ts). Preferences are per client and apply every month; draft edits belong to one
 -- client and month and are refused once that report is approved; goals are keyed by the month they are FOR. Nothing is deleted: a replaced version of preferences
 -- or goals is kept in its history column, a block or a note is switched off and keeps its text.
+CREATE TABLE IF NOT EXISTS report_editorial (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  settings TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,
+  updated_by TEXT,
+  history TEXT NOT NULL DEFAULT '[]'
+);
+CREATE TRIGGER IF NOT EXISTS report_editorial_kept BEFORE DELETE ON report_editorial
+BEGIN SELECT RAISE(ABORT, 'report defaults are reverted, never deleted'); END;
+CREATE TABLE IF NOT EXISTS report_edits_history (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  client TEXT NOT NULL, month TEXT NOT NULL, edits TEXT NOT NULL,
+  at INTEGER NOT NULL, by_name TEXT
+);
+CREATE TRIGGER IF NOT EXISTS report_edits_history_kept BEFORE DELETE ON report_edits_history
+BEGIN SELECT RAISE(ABORT, 'report edit history is never deleted'); END;
 CREATE TABLE IF NOT EXISTS report_prefs (
   client TEXT PRIMARY KEY,
   prefs TEXT NOT NULL,                -- JSON ReportPrefs
   updated_at INTEGER NOT NULL,
   updated_by TEXT,
-  history TEXT                        -- JSON [{ prefs, at, by }…], the versions before this one (newest last, at most 30)
+  history TEXT                        -- JSON [{ prefs, at, by }…], the versions before this one (newest last, retained)
 );
 CREATE TABLE IF NOT EXISTS report_edits (
   client TEXT NOT NULL,
@@ -405,6 +421,20 @@ function create(db) {
     },
 
     // --- a report made to fit a client ----------------------------------------------------------------------------------------------
+    editorial: {
+      get() {
+        const r = prep("SELECT * FROM report_editorial WHERE id = 1").get();
+        return r ? {settings:parse(r.settings, {}), updatedAt:r.updated_at, updatedBy:r.updated_by, versions:parse(r.history, []).length + 1} : {settings:{}, updatedAt:null, updatedBy:null, versions:0};
+      },
+      save({settings, by = null, now = Date.now()}) {
+        const cur = prep("SELECT * FROM report_editorial WHERE id = 1").get();
+        const history = parse(cur?.history, []);
+        if (cur) history.push({settings:parse(cur.settings, {}), at:cur.updated_at, by:cur.updated_by});
+        prep("INSERT INTO report_editorial (id, settings, updated_at, updated_by, history) VALUES (1, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET settings=excluded.settings, updated_at=excluded.updated_at, updated_by=excluded.updated_by, history=excluded.history").run(JSON.stringify(settings), now, by, JSON.stringify(history));
+        return this.get();
+      },
+    },
+    drafts: () => prep("SELECT client, month FROM client_report WHERE status = 'draft'").all(),
     custom: {
       /** The client's preferences (null: none saved). */
       prefs(client) {
@@ -416,7 +446,7 @@ function create(db) {
         const cur = prep("SELECT * FROM report_prefs WHERE client = ?").get(String(client));
         const history = parse(cur?.history, []);
         if (cur) history.push({ prefs: parse(cur.prefs, null), at: cur.updated_at, by: cur.updated_by ?? null });
-        const h = JSON.stringify(history.slice(-MAX_HISTORY));
+        const h = JSON.stringify(history);
         if (cur) prep("UPDATE report_prefs SET prefs = ?, updated_at = ?, updated_by = ?, history = ? WHERE client = ?").run(JSON.stringify(prefs), now, by, h, String(client));
         else prep("INSERT INTO report_prefs (client, prefs, updated_at, updated_by, history) VALUES (?, ?, ?, ?, ?)").run(String(client), JSON.stringify(prefs), now, by, h);
         return this.prefs(client);
@@ -429,6 +459,8 @@ function create(db) {
       /** Save a draft's edits. Refused (Locked) once the report is approved. */
       saveEdits({ client, month, edits, by = null, now = Date.now() }) {
         if (get(client, month)?.status === "approved") throw new Locked();
+        const previous = this.edits(client, month);
+        if (previous) prep("INSERT INTO report_edits_history (client, month, edits, at, by_name) VALUES (?, ?, ?, ?, ?)").run(String(client), String(month), JSON.stringify(previous.edits), previous.updatedAt, previous.updatedBy);
         prep("INSERT INTO report_edits (client, month, edits, updated_at, updated_by) VALUES (?, ?, ?, ?, ?) ON CONFLICT (client, month) DO UPDATE SET edits = excluded.edits, updated_at = excluded.updated_at, updated_by = excluded.updated_by").run(String(client), String(month), JSON.stringify(edits), now, by);
         return this.edits(client, month);
       },
