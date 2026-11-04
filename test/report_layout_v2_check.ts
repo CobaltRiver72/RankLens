@@ -15,6 +15,8 @@ assert.ok(auto.indexOf('id="glossary"')<auto.indexOf('class="end"'));
 assert.match(auto,/@page\s*\{\s*size:\s*Letter;\s*margin:\s*0/);
 assert.match(auto,/@media screen and \(max-width:760px\)/);
 assert.match(auto,/thead\{display:table-header-group\}/);
+assert.match(auto,/td,th\{overflow-wrap:break-word\}/,"desktop tables keep whole words");
+assert.match(auto,/td,th\{padding:6px 3px;overflow-wrap:anywhere\}/,"phone tables can wrap long names");
 assert.match(auto,/print-color-adjust:exact/);
 assert.match(auto,/#rank-sec,#map-sec,#glossary\{break-before:page/);
 assert.doesNotMatch(auto,/—|&mdash;|Checked from|\[object Object\]|example\.com/);
