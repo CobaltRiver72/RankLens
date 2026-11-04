@@ -190,7 +190,7 @@ const vault = createVaultRoutes({
 });
 const statics = createStatic(DIST);
 // API keys saved in the app (apiKeys.mjs) go into process.env BEFORE anything reads it.
-const { createApiKeys, createApiKeysApi } = await import("./apiKeys.mjs");
+const { createApiKeys, createApiKeysApi, redactSecrets } = await import("./apiKeys.mjs");
 const apiKeys = createApiKeys({ dir: path.join(STATE_DIR, "secrets") });
 await apiKeys.load();
 const apiKeysApi = createApiKeysApi({ keys: apiKeys, sendJson: json });
@@ -988,6 +988,20 @@ async function handleRequestInner(req, res) {
         if (retryS) return rateLimited(res, retryS);
       }
       if (await gbpExtrasApi(req, res, url)) return;
+    }
+
+    // A second opinion on one Google ranking from Mangools SERPChecker (server/mangoolsSerp.mjs): uses a SERP lookup of the Mangools plan, stores nothing.
+    if (req.method === "POST" && pathname === "/api/research/mangools-serp") {
+      const retryS = overLimit(`${ip}:mangools-serp`, 20, 60 * 1000);
+      if (retryS) return rateLimited(res, retryS);
+      const q = (k) => url.searchParams.get(k) ?? "";
+      if (!q("keyword") || !q("location")) return json(res, 400, { ok: false, code: "keyword-and-location-required" });
+      try {
+        const { mangoolsSerp } = await import("./mangoolsSerp.mjs");
+        return json(res, 200, { ok: true, ...(await mangoolsSerp({ keyword: q("keyword"), location: q("location"), device: q("device") || "desktop", domain: q("domain") })) });
+      } catch (e) {
+        return json(res, 502, { ok: false, code: "mangools-failed", message: redactSecrets(String(e?.message || e)) });
+      }
     }
 
     // Competitor research: every read is paid, shown with its price first and confirmed (researchApi.mjs).
