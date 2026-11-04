@@ -80,13 +80,13 @@ export function GridPart({ project, query, reads }: { project: Project; query: s
               )}
               <StatGrid cols={4}>
                 <Metric label="Average rank" value={d.metrics.avgRank != null ? String(d.metrics.avgRank) : "—"} hint="where it was found (1 is best)" delta={delta?.avgRank} good="lower" />
-                <Metric label="Average total rank" value={d.metrics.avgTotalRank != null ? String(d.metrics.avgTotalRank) : "—"} hint="not found counts as 21" delta={delta?.avgTotalRank} good="lower" />
+                <Metric label="Average total rank" value={d.metrics.avgTotalRank != null ? String(d.metrics.avgTotalRank) : "—"} hint={`not found counts as ${(d.scan.depth ?? 20) + 1}`} delta={delta?.avgTotalRank} good="lower" />
                 <Metric label="Share of top 3" value={d.metrics.shareTop3 != null ? `${d.metrics.shareTop3}%` : "—"} hint="of the points, ranked 1–3" delta={delta?.shareTop3} good="higher" unit=" pts" />
-                <Metric label="Found at" value={d.metrics.foundAt != null ? `${d.metrics.foundAt}%` : "—"} hint="of the points, in the top 20" delta={delta?.foundAt} good="higher" unit=" pts" />
+                <Metric label="Found at" value={d.metrics.foundAt != null ? `${d.metrics.foundAt}%` : "—"} hint={`of the points, in the top ${d.scan.depth ?? 20}`} delta={delta?.foundAt} good="higher" unit=" pts" />
               </StatGrid>
               <PinMap center={d.scan.center} zoom={12} height={MAP_H.section} fitKey={d.scan.id} markers={markers} label={`Map grid for ${query}: your rank from each of ${d.points.length} points around the shop`} />
               <ul className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground" aria-label="Colour key">
-                {([[BAND_COLOR.top3, "1–3"], [BAND_COLOR.top10, "4–10"], [BAND_COLOR.top20, "11–20"], [BAND_COLOR.none, "not in the top 20"]] as const).map(([c, t]) => (
+                {([[BAND_COLOR.top3, "1–3"], [BAND_COLOR.top10, "4–10"], [BAND_COLOR.top20, `11–${d.scan.depth ?? 20}`], [BAND_COLOR.none, `not in the top ${d.scan.depth ?? 20}`]] as const).map(([c, t]) => (
                   <li key={t} className="flex items-center gap-1">
                     <span className="inline-block h-3 w-3 rounded-full" style={{ background: c }} />
                     {t}

@@ -895,9 +895,9 @@ export function MapGrid() {
             )}
             <StatGrid cols={4}>
               <Metric label="Average rank" value={showMetrics?.avgRank != null ? String(showMetrics.avgRank) : "—"} hint="where it was found (1 is best)" delta={d?.avgRank} since={sinceWords} good="lower" />
-              <Metric label="Average total rank" value={showMetrics?.avgTotalRank != null ? String(showMetrics.avgTotalRank) : "—"} hint="not found counts as 21" delta={d?.avgTotalRank} since={sinceWords} good="lower" />
+              <Metric label="Average total rank" value={showMetrics?.avgTotalRank != null ? String(showMetrics.avgTotalRank) : "—"} hint={`not found counts as ${(detail.scan.depth ?? 20) + 1}`} delta={d?.avgTotalRank} since={sinceWords} good="lower" />
               <Metric label="Share of top 3" value={showMetrics?.shareTop3 != null ? `${showMetrics.shareTop3}%` : "—"} hint="of the points, ranked 1–3" delta={d?.shareTop3} since={sinceWords} good="higher" unit=" pts" />
-              <Metric label="Found at" value={showMetrics?.foundAt != null ? `${showMetrics.foundAt}%` : "—"} hint="of the points, in the top 20" delta={d?.foundAt} since={sinceWords} good="higher" unit=" pts" />
+              <Metric label="Found at" value={showMetrics?.foundAt != null ? `${showMetrics.foundAt}%` : "—"} hint={`of the points, in the top ${detail.scan.depth ?? 20}`} delta={d?.foundAt} since={sinceWords} good="higher" unit=" pts" />
             </StatGrid>
 
             <div ref={mapRef} className="scroll-mt-4">
@@ -908,8 +908,8 @@ export function MapGrid() {
                 [
                   [BAND_COLOR.top3, "1–3"],
                   [BAND_COLOR.top10, "4–10"],
-                  [BAND_COLOR.top20, "11–20"],
-                  [BAND_COLOR.none, "not in the top 20"],
+                  [BAND_COLOR.top20, `11–${detail.scan.depth ?? 20}`],
+                  [BAND_COLOR.none, `not in the top ${detail.scan.depth ?? 20}`],
                 ] as const
               ).map(([c, t]) => (
                 <li key={t} className="flex items-center gap-1">
@@ -940,7 +940,7 @@ export function MapGrid() {
                   {pickedPoint.suspect ? (
                     <p>Left out of the numbers: {pickedPoint.suspect}.</p>
                   ) : imported ? (
-                    <p>{pickedPoint.rank == null ? "You were not found here (not in the top 20)." : `You were #${pickedPoint.rank} here.`} The tool did not give the other businesses at each point.</p>
+                    <p>{pickedPoint.rank == null ? `You were not found here (not in the top ${detail.scan.depth ?? 20}).` : `You were #${pickedPoint.rank} here.`} The tool did not give the other businesses at each point.</p>
                   ) : (
                     <>
                       <p className="text-xs font-medium">The top 10 from here</p>
@@ -955,7 +955,7 @@ export function MapGrid() {
                         )}
                       </ol>
                       <p className="mt-1 text-xs text-muted-foreground">
-                        {pickedPoint.rank != null && pickedPoint.rank > 10 ? `You are #${pickedPoint.rank} here.` : pickedPoint.rank == null ? "You are not in the top 20 here." : ""}
+                        {pickedPoint.rank != null && pickedPoint.rank > 10 ? `You are #${pickedPoint.rank} here.` : pickedPoint.rank == null ? `You are not in the top ${detail.scan.depth ?? 20} here.` : ""}
                         {showKey && rankIn(pickedPoint.top, showKey) != null ? ` ${nameOf(showKey)} is #${rankIn(pickedPoint.top, showKey)}.` : ""}
                       </p>
                     </>

@@ -66,7 +66,7 @@ export function gridMarkers(detail: GridScanDetail | null, cmpDetail: GridScanDe
     const first = p.top[0] ? detail?.businesses[p.top[0]]?.title ?? null : null;
     const label = p.suspect
       ? `Left out of the numbers: ${p.suspect} · ${where}`
-      : `${r == null ? "Not in the top 20 from here" : `#${r} from here`}${c && ch ? ` (${c.label})` : ""} · ${where}${first ? ` · #1 here: ${p.rank === 1 && !key ? "you" : first}` : ""}${p.widenedZoom != null ? ` · widened to zoom ${p.widenedZoom} (too few businesses closer in)` : ""}`;
+      : `${r == null ? `Not in the top ${detail?.scan.depth ?? 20} from here` : `#${r} from here`}${c && ch ? ` (${c.label})` : ""} · ${where}${first ? ` · #1 here: ${p.rank === 1 && !key ? "you" : first}` : ""}${p.widenedZoom != null ? ` · widened to zoom ${p.widenedZoom} (too few businesses closer in)` : ""}`;
     // Ringed: the shop's own point; or, looking at a business, the points where it beats you (its winning points).
     const beats = !!key && !p.suspect && r != null && (p.rank == null || r < p.rank);
     return { id: `${p.row}:${p.col}`, lat: p.lat, lng: p.lng, kind: "dot" as const, text, color, size: dotSize(size), ring: key ? beats : p.row === mid0 && p.col === mid0, label };
