@@ -370,8 +370,8 @@ export function createReportService({ store, vault, buildFor, available = null, 
     for (let i = 0, m = cur; i < Math.min(Math.max(1, months), 24); i++) want.push((m = monthBefore(m)));
     for (const month of want) {
       const have = store.marketShare.get(clientId, month);
-      // Kept: a final month, a month that was found unavailable, and a month still running that was read lately.
-      if (have && (have.kind === "final" || have.kind === "unavailable" || (month === cur && now() - have.takenAt < SHARE_SOFAR_EVERY))) {
+      // Kept: a final month and a month still running that was read lately.
+      if (have && (have.kind === "final" || (month === cur && now() - have.takenAt < SHARE_SOFAR_EVERY))) {
         out.kept++;
         continue;
       }

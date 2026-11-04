@@ -1,0 +1,15 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { openReportStore } from "../server/reportStore.mjs";
+import { createReportService } from "../server/reportService.mjs";
+const FIX = JSON.parse(fs.readFileSync(new URL("./fixtures/market-overview.json",import.meta.url),"utf8"));
+const {store}=await openReportStore(":memory:");
+store.marketShare.save({client:"c",month:"2026-10",kind:"unavailable",snapshot:{v:1,kind:"unavailable",markets:[],note:"no tracked searches"},now:1});
+const svc=createReportService({store,vault:{read:async()=>({tables:{project:[{id:"c",name:"Shop"}]}})},overviewAt:async()=>FIX,sendJson:()=>{},now:()=>Date.parse("2026-11-04"),log:{warn(){}}});
+await svc.shareRun({clientId:"c",months:1});
+assert.equal(store.marketShare.get("c","2026-10").kind,"final");
+const final=store.marketShare.get("c","2026-10");
+await svc.shareRun({clientId:"c",months:1});
+assert.deepEqual(store.marketShare.get("c","2026-10"),final);
+store.close();
+console.log("report fixes: unavailable months can be rebuilt; final months stay frozen");
