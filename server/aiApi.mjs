@@ -329,8 +329,8 @@ export function createAiApi({ store, scheduler, vault, sendJson, marketStore = n
         const [y, m] = month.split("-").map(Number);
         const endOf = (yy, mm) => Math.min(Date.UTC(yy, mm, 1) - 1, now());
         const base = { project: p, tracked: trackedOf(tables, p.id), aiStore: store, marketStore, names: competitorNames ? competitorNames(p.id) : null };
-        const cur = keywordBoardFor({ ...base, at: endOf(y, m) });
-        const before = keywordBoardFor({ ...base, at: Date.UTC(y, m - 1, 1) - 1 });
+        const cur = keywordBoardFor({ ...base, at: endOf(y, m), since: Date.UTC(y, m - 1, 1) });
+        const before = keywordBoardFor({ ...base, at: Date.UTC(y, m - 1, 1) - 1, since: Date.UTC(y, m - 2, 1) });
         const part = buildAiKeywordsPart(cur.board, before.board, { month, clientKey: cur.client?.key });
         return sendJson(res, 200, { ok: true, on: keywordsOn(p.aiTracking), part: part ? guardPayload(part).payload : null }), true;
       }

@@ -11,6 +11,7 @@
 // and the keyword × platform board. Pure: the app, the server and the MCP load it.
 // ---------------------------------------------------------------------------
 
+import { MIN_AI_READINGS, type OverviewCounts } from "./sample.ts";
 import { normalizeDomain } from "../projectDomain.ts";
 import { rosterKey } from "../rank/types.ts";
 import { aiCost, type Cost, type MeasuredPrices } from "./cost.ts";
@@ -210,6 +211,7 @@ export interface KeywordRead {
 export interface KeywordBoardRow {
   /** As typed (the first spelling). */
   keyword: string;
+  samples?: { named: Rate; overview: OverviewCounts; sufficient: boolean };
   id: string;
   /** The newest answer per platform; a platform not asked (or whose answer is still on its way) has none. */
   reads: Partial<Record<PlatformId, KeywordRead>>;
@@ -264,9 +266,14 @@ export function keywordBoard(o: { keywords: readonly { query: string }[]; runs: 
     const newest = ovs[0] ?? null;
     const ov = newest?.state === "unread" ? (ovs.find((v) => v.state === "shown" && newest.at - v.at <= 2 * 86_400_000) ?? newest) : newest;
     if (ov?.run) reads[OVERVIEW_PLATFORM] = readOf(ov.run, true, ov);
+    const paid = o.runs.filter((r) => rosterKey(r.keyword) === key && r.at >= since && r.platform !== OVERVIEW_PLATFORM);
+    const groups = new Map<string, number>();
+    for (const r of paid) groups.set(r.platform, (groups.get(r.platform) ?? 0) + 1);
+    const samples = { named: { hits: paid.filter((r) => r.mentioned).length, of: paid.length }, sufficient: paid.length > 0 && [...groups.values()].every((n) => n >= MIN_AI_READINGS), overview: { searches: ovs.length, shown: ovs.filter((v) => v.state !== "none").length, readable: ovs.filter((v) => v.state === "shown").length, named: ovs.filter((v) => v.run?.mentioned).length } };
     const list = Object.values(reads);
     return {
       keyword: p.text,
+      samples,
       id: p.id,
       reads,
       overview: ov ? { state: ov.state, at: ov.at, checkId: ov.checkId } : null,

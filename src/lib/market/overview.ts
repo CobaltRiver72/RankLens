@@ -8,6 +8,7 @@
 // Pure: no I/O, no clock (the caller passes `now`).
 // ---------------------------------------------------------------------------
 
+import { MIN_AI_READINGS, overviewWords } from "../ai/sample.ts";
 import { primaryDevice } from "../report/settings.ts";
 import { aiCell, gridCell, hardToWin, isFarFromShop, mapPackCell, marketStatus, offCell, organicCell } from "./visibility.ts";
 import { DEFAULT_SERVICE_RULES, groupMarkets, marketForText, marketIdOf, type MarketKeyword, type ServiceRules, type StoredVolumeIn } from "./markets.ts";
@@ -159,11 +160,12 @@ export function buildOverview(i: OverviewInputs): MarketOverview {
     if (id) promptMarket.set(pr.id, id);
   }
   // --- AI for the keyword itself: the newest answer per keyword × platform (a paid run, or Google's AI Overview from the newest SERP check) ---
-  const kwWindowStart = i.now - 45 * 86_400_000;
+  const date = new Date(i.now);
+  const kwWindowStart = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1);
   const kwNewest = new Map<string, KeywordRun>();
   for (const r of i.aiKeywordRuns ?? []) {
     if (r.at < kwWindowStart || r.at > i.now) continue;
-    const k = `${rosterKey(r.keyword)}|${r.platform}`;
+    const k = r.id;
     const cur = kwNewest.get(k);
     if (!cur || r.at > cur.at) kwNewest.set(k, r);
   }
@@ -217,7 +219,7 @@ export function buildOverview(i: OverviewInputs): MarketOverview {
     }
     // AI for the keyword as typed: Google's AI Overview on it (free, from the SERP check), AI Mode and the chat assistants given it.
     {
-      const reads = kwReadsOf(m.id);
+      const reads = kwReadsOf(m.id).filter((r) => r.platform !== OVERVIEW_PLATFORM);
       if (!reads.length) cells.aiKeyword = offCell();
       else {
         const hits = reads.filter((r) => r.mentioned).length;
@@ -238,6 +240,20 @@ export function buildOverview(i: OverviewInputs): MarketOverview {
         });
       }
     }
+    // The Google AI box comes from every eligible Google check in this calendar month.
+    const ovs = (i.aiKeywordOverviews ?? []).filter((v) => v.at >= kwWindowStart && v.at <= i.now && marketOfKeyword[rosterKey(v.keyword)] === m.id);
+    const aoReads = kwReadsOf(m.id).filter((r) => r.platform === OVERVIEW_PLATFORM);
+    if (ovs.length) {
+      const counts = { searches: ovs.length, shown: ovs.filter((v) => v.state !== "none").length, readable: ovs.filter((v) => v.state === "shown").length, named: aoReads.filter((r) => r.mentioned).length };
+      const c = aiCell({ hits: counts.named, of: counts.readable, checkedAt: Math.max(...ovs.map((v) => v.at)), place: m.area, detail: null, proof: null });
+      cells.aiOverview = { ...c, label: overviewWords(counts) };
+    } else cells.aiOverview = offCell();
+    const paidGroups = new Map<string, number>();
+    for (const r of kwReadsOf(m.id).filter((r) => r.platform !== OVERVIEW_PLATFORM)) {
+      const key = `${rosterKey(r.keyword)}|${r.platform}`;
+      paidGroups.set(key, (paidGroups.get(key) ?? 0) + 1);
+    }
+    if ([...paidGroups.values()].some((n) => n < MIN_AI_READINGS)) cells.aiKeyword = { ...cells.aiKeyword, state: "off", value: null, label: `${cells.aiKeyword.label}; too few readings yet` };
     // A map or grid cell far outside the shop's area is shown but never counted.
     if (far && miles != null) {
       cells.mapPack = hardToWin(cells.mapPack, miles);
@@ -270,7 +286,7 @@ export function buildOverview(i: OverviewInputs): MarketOverview {
     }
 
     if (cells.aiKeyword.state === "close" || cells.aiKeyword.state === "losing") {
-      const reads = kwReadsOf(m.id);
+      const reads = kwReadsOf(m.id).filter((r) => r.platform !== OVERVIEW_PLATFORM);
       const tally = new Map<string, number>();
       for (const r of reads) for (const c of r.named ?? []) if (c.who && c.who !== "client") tally.set(c.who, (tally.get(c.who) ?? 0) + 1);
       for (const [who, n] of [...tally.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3)) if (n * 2 > reads.length) ahead.push({ entityId: who, why: `AI keyword ${n} of ${reads.length}`, place: "aiKeyword", named: n, of: reads.length });

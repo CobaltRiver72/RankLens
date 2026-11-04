@@ -79,7 +79,7 @@ const blockOf = (m: MarketView): MarketShareBlock => ({
   share: m.share as number,
   was: m.shareBefore,
   move: m.move,
-  rows: m.places.filter((p) => (SHARE_PLACES as readonly string[]).includes(p.place) && p.measured).map(rowOf),
+  rows: m.places.filter((p) => (SHARE_PLACES as readonly string[]).includes(p.place) && (p.measured || p.label.includes("Too few readings") || p.label.includes("too few readings"))).map(rowOf),
 });
 
 /**

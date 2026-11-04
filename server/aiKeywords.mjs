@@ -6,6 +6,7 @@
 // NOTHING HERE SPENDS and nothing writes.
 // ---------------------------------------------------------------------------
 
+import { eligibleChecks } from "../src/lib/rank/checkEligibility.ts";
 import { projectDomain } from "../src/lib/projectDomain.ts";
 import { rosterKey } from "../src/lib/rank/types.ts";
 import { OVERVIEW_KEPT_FROM, identitiesFor, keywordBoard, overviewRead } from "../src/lib/ai/keywords.ts";
@@ -46,18 +47,14 @@ export function collectKeywordAi({ project, tracked, aiStore, marketStore = null
   if (!checks) {
     try {
       if (!marketStore) checks = [];
-      else if (at != null && marketStore.checksBetween) {
-        // As of a past day (a closed month's report): the newest good check per search up to THEN. `latest` is the newest of all, which on the
-        // first days of the next month is a check made after `at`, dropped below, so every keyword lost its Google AI box.
-        const newest = new Map();
-        for (const c of marketStore.checksBetween(project.id, { from: OVERVIEW_KEPT_FROM, to, kind: "organic", items: 100 })) newest.set(`${c.keyword}|${c.location}|${c.device}`, c);
-        checks = [...newest.values()];
+      else if (marketStore.checksBetween) {
+        checks = marketStore.checksBetween(project.id, { from: to - KEYWORD_WINDOW, to: to - 1, kind: "organic", items: 100, limit: 100000 });
       } else checks = marketStore.latest(project.id, { items: 100, kind: "organic" });
     } catch {
       checks = [];
     }
   }
-  const overviews = checks
+  const overviews = eligibleChecks(checks, project, keywords)
     .filter((c) => want.has(rosterKey(c.keyword)) && c.checkedAt >= OVERVIEW_KEPT_FROM && c.checkedAt <= to)
     .map((c) => overviewRead({ id: c.id, keyword: c.keyword, checkedAt: c.checkedAt, items: c.items ?? [] }, ids.client, ids.competitors));
   return { ...ids, runs, overviews, tracked: keywords };
@@ -66,5 +63,5 @@ export function collectKeywordAi({ project, tracked, aiStore, marketStore = null
 /** The keyword × platform board for one client (the Keywords tab and the MCP). */
 export function keywordBoardFor(args) {
   const d = collectKeywordAi(args);
-  return { ...d, board: keywordBoard({ keywords: d.tracked, runs: d.runs, overviews: d.overviews, client: d.client, since: (args.at ?? Date.now()) - KEYWORD_WINDOW }) };
+  return { ...d, board: keywordBoard({ keywords: d.tracked, runs: d.runs, overviews: d.overviews, client: d.client, since: args.since ?? (args.at ?? Date.now()) - KEYWORD_WINDOW }) };
 }

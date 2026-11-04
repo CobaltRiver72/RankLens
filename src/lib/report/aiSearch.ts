@@ -8,6 +8,7 @@
 // is not listed. Pure: the server reads the boards (server/aiApi.mjs `/api/ai/report-keywords`) and passes them in.
 // ---------------------------------------------------------------------------
 
+import { MIN_AI_READINGS, overviewWords, type OverviewCounts } from "../ai/sample.ts";
 import type { AiReportPart } from "../ai/report.ts";
 import type { KeywordBoard } from "../ai/keywords.ts";
 import { platformLabel } from "../ai/keywords.ts";
@@ -25,6 +26,8 @@ export interface AiKeywordRow {
   before: Rate | null;
   /** What Google's AI box did for this search: shown naming you, shown naming others, no AI box, a box nothing was kept of, or not checked. */
   overview: AiOverviewWord;
+  overviewCounts?: OverviewCounts;
+  sufficient?: boolean;
   /** Businesses the answers named instead of the client (most first, at most three). */
   instead: string[];
 }
@@ -43,14 +46,14 @@ export function buildAiKeywordsPart(now: KeywordBoard, before: KeywordBoard | nu
   const ck = o.clientKey ?? "client";
   const prev = new Map((before?.rows ?? []).map((r) => [r.keyword.trim().toLowerCase(), r]));
   const rows: AiKeywordRow[] = now.rows
-    .filter((r) => !r.brand && r.named.of > 0)
+    .filter((r) => !r.brand && (r.named.of > 0 || (r.samples?.overview.searches ?? 0) > 0))
     .map((r) => {
       const tally = new Map<string, { name: string; n: number }>();
       for (const read of Object.values(r.reads)) for (const x of read?.named ?? []) if (x.who !== ck && x.name.trim()) tally.set(x.name.trim().toLowerCase(), { name: x.name.trim(), n: (tally.get(x.name.trim().toLowerCase())?.n ?? 0) + 1 });
       const ov = r.overview?.state;
       const overview: AiOverviewWord = ov === "shown" ? (r.reads.ai_overview?.mentioned ? "shown-you" : "shown-other") : ov === "none" ? "none" : ov === "unread" ? "unread" : null;
       const b = prev.get(r.keyword.trim().toLowerCase());
-      return { keyword: r.keyword, named: r.named, before: b && !b.brand && b.named.of > 0 ? b.named : null, overview, instead: [...tally.values()].sort((a, c) => c.n - a.n || a.name.localeCompare(c.name)).slice(0, 3).map((x) => x.name) };
+      return { keyword: r.keyword, named: r.samples?.named ?? r.named, sufficient: r.samples?.sufficient ?? false, overviewCounts: r.samples?.overview, before: b && !b.brand && b.samples?.sufficient ? b.samples.named : null, overview, instead: [...tally.values()].sort((a, c) => c.n - a.n || a.name.localeCompare(c.name)).slice(0, 3).map((x) => x.name) };
     });
   if (!rows.length) return null;
   const hits = rows.reduce((n, r) => n + r.named.hits, 0);
@@ -70,7 +73,7 @@ export function aiHeadline(ai: AiReportPart | null | undefined, k: AiKeywordsPar
     const of = ai.platforms.reduce((n, p) => n + p.named.of, 0);
     out.push({ s: 50, t: `When we asked the AI tools, they named ${client} in ${hits} of ${of} answers this month.` });
   }
-  if (k) out.push({ s: 47, t: `On your main searches, the AI tools named you in ${x(k.named)} answers${k.before ? ` (${x(k.before)} the month before)` : ""}.` });
+  if (k && k.rows.every((r) => r.sufficient)) out.push({ s: 47, t: `On your main searches, the AI tools named you in ${x(k.named)} answers${k.before ? ` (${x(k.before)} the month before)` : ""}.` });
   return out;
 }
 
@@ -82,7 +85,7 @@ export function aiDeclines(ai: AiReportPart | null | undefined, k: AiKeywordsPar
     const b = p.namedBefore;
     if (b && b.of > 0 && p.named.of > 0 && p.named.hits / p.named.of < b.hits / b.of - 0.1) out.push(`${p.label} named you in ${x(p.named)} answers, down from ${x(b)}.`);
   }
-  if (k?.before && k.before.of > 0 && k.named.of > 0 && k.named.hits / k.named.of < k.before.hits / k.before.of - 0.1) out.push(`On your main searches the AI tools named you in ${x(k.named)} answers, down from ${x(k.before)}.`);
+  if (k?.before && k.before.of >= MIN_AI_READINGS && k.rows.every((r) => r.sufficient) && k.named.hits / k.named.of < k.before.hits / k.before.of - 0.1) out.push(`On your main searches the AI tools named you in ${x(k.named)} answers, down from ${x(k.before)}.`);
   return out;
 }
 
@@ -120,6 +123,6 @@ export function renderAiKeywordsHtml(k: AiKeywordsPart, max = 15): string {
   const restLine = rest.length ? `<p class="sub">And ${rest.length} more search${rest.length === 1 ? "" : "es"}: the AI tools named you in ${x({ hits: rest.reduce((n, r) => n + r.named.hits, 0), of: rest.reduce((n, r) => n + r.named.of, 0) })} answers.</p>` : "";
   return `<section><h2>AI answers for your main searches</h2><p class="sub">Each search typed to the AI tools (${esc(k.tools.join(", "))}) and checked on Google's own AI box. ${esc(monthName(k.month))}: the AI tools named you in <strong>${esc(x(k.named))}</strong> answers${k.before ? `, against ${esc(x(k.before))} the month before` : ""}.</p>${table(
     '<th>Search</th><th class="n">Named by</th><th class="n">The month before</th><th>Google\'s AI box</th><th>Named instead</th>',
-    shown.map((r) => `<tr><td>${esc(r.keyword)}</td><td class="now n">${esc(x(r.named))}</td><td class="was n">${r.before ? esc(x(r.before)) : "Not asked"}</td>${cellOv(r.overview)}<td>${r.instead.length ? esc(r.instead.join(", ")) : '<span class="was">Nobody named</span>'}</td></tr>`).join(""),
+    shown.map((r) => `<tr><td>${esc(r.keyword)}</td><td class="now n">${esc(x(r.named))}${r.sufficient ? "" : " (too few readings yet)"}</td><td class="was n">${r.before ? esc(x(r.before)) : "Not asked"}</td>${r.overviewCounts ? `<td>${esc(overviewWords(r.overviewCounts))}</td>` : cellOv(r.overview)}<td>${r.instead.length ? esc(r.instead.join(", ")) : '<span class="was">Nobody named</span>'}</td></tr>`).join(""),
   )}${restLine}</section>`;
 }

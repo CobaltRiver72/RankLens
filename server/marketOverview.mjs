@@ -208,7 +208,7 @@ export function createMarketOverview({ store, ai = () => null, readTables, learn
     // --- AI for the keyword as typed: the paid runs (AI Mode, the chat assistants) and Google's AI Overview read out of the Google checks ---
     // A keyword naming the client is a brand check: left out, as the prompts' brand checks are.
     try {
-      const kw = collectKeywordAi({ project: p, tracked, aiStore: ai(), marketStore: store, organic, at, names: null });
+      const kw = collectKeywordAi({ project: p, tracked, aiStore: ai(), marketStore: store, at: asOf, names: null });
       const brand = new Set(kw.tracked.filter((k) => isBrandPrompt({ text: k.query }, kw.client)).map((k) => rosterKey(k.query)));
       inputs.aiKeywordRuns = [...kw.runs, ...kw.overviews.map((v) => v.run).filter(Boolean)].filter((r) => !brand.has(rosterKey(r.keyword)));
       inputs.aiKeywordOverviews = kw.overviews.filter((v) => !brand.has(rosterKey(v.keyword))).map((v) => ({ keyword: v.keyword, state: v.state, at: v.at, checkId: v.checkId }));

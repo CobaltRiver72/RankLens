@@ -37,7 +37,7 @@ function tooltip(cell: Cell): string {
 }
 
 function CellView({ cell, place, cover, nav }: { cell: Cell; place: Place; cover: CoverageRow | undefined; nav: MarketNav }) {
-  if (cell.state === "off") {
+  if (cell.state === "off" && !/too few readings/i.test(cell.label)) {
     const sw = cover && cover.state === "off" && cover.switch && cover.switch.kind !== "none" ? cover.switch : null;
     if (!sw) return <span className="block truncate text-xs text-muted-foreground">{NO_READING[place] ?? "No reading yet"}</span>;
     return (
