@@ -16,6 +16,8 @@ async function launchOptions() {
   if (process.env.RANKLENS_CHROME_PATH) return {executablePath:process.env.RANKLENS_CHROME_PATH,headless:true,args:['--disable-dev-shm-usage']};
   if (process.platform === 'darwin') return {executablePath:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true,args:['--disable-gpu']};
   const {default:chromium}=await import('@sparticuz/chromium');
+  // Reports use text and SVG, never WebGL. Passenger has no Vulkan device.
+  chromium.setGraphicsMode=false;
   const extracted=await chromium.executablePath();
   // Shared hosting mounts /tmp without execution permission. Keep the vendor
   // binary and adjacent graphics libraries in our private, versioned cache.
@@ -23,7 +25,8 @@ async function launchOptions() {
   const {version}=JSON.parse(await fs.readFile(path.join(packageRoot,'package.json'),'utf8'));
   const cache=path.join(process.env.RANKLENS_STATE_DIR||path.join(os.homedir(),'ranklens-data'),'cache',`report-chromium-${version}`);
   const executablePath=await stageChromium(extracted,cache);
-  return {executablePath,args:chromium.args,headless:'shell',env:{...process.env,LD_LIBRARY_PATH:[cache,process.env.LD_LIBRARY_PATH].filter(Boolean).join(':')}};
+  const args=chromium.args.filter(arg=>!['--in-process-gpu','--ignore-gpu-blocklist'].includes(arg));
+  return {executablePath,args:[...args,'--disable-gpu','--disable-software-rasterizer','--use-gl=disabled'],headless:'shell',env:{...process.env,LD_LIBRARY_PATH:[cache,process.env.LD_LIBRARY_PATH].filter(Boolean).join(':')}};
 }
 export async function stageChromium(extracted,cache) {
   await fs.mkdir(cache,{recursive:true,mode:0o700});
