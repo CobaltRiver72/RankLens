@@ -95,8 +95,17 @@ ul.work li .d{color:var(--gray);margin-right:1.5mm;font-variant-numeric:tabular-
 @media screen{.table-wrap{max-width:100%;overflow-x:auto}main{min-width:0;overflow-wrap:anywhere}}
 table{width:100%;border-collapse:collapse;margin:2mm 0 4mm;font-size:calc(8.8*var(--u));break-inside:avoid}
 .table-wrap>table{margin:0}
+/* A narrow screen scrolls data tables inside their wrapper. It must not
+   allocate a keyword or heading only one or two characters of width. */
+@media screen{
+.table-wrap>table[data-columns="3"]{min-width:360px}
+.table-wrap>table[data-columns="4"]{min-width:480px}
+.table-wrap>table[data-columns="5"]{min-width:560px}
+.table-wrap>table[data-columns="6"]{min-width:660px}
+.table-wrap>table[data-columns="7"]{min-width:740px}
+}
 table.long{break-inside:auto}
-th{font-family:var(--display);font-size:calc(7.2*var(--u));font-weight:700;letter-spacing:.08em;text-transform:var(--caps);background:var(--black);color:#fff;text-align:left;padding:2mm 2.5mm;vertical-align:bottom}
+th{font-family:var(--display);font-size:calc(7.2*var(--u));font-weight:700;letter-spacing:.08em;text-transform:var(--caps);background:var(--black);color:#fff;text-align:left;padding:2mm 2.5mm;vertical-align:bottom;overflow-wrap:normal;word-break:normal}
 thead{display:table-header-group}
 tr{break-inside:avoid}
 td{padding:1.7mm 2.5mm;border-bottom:1px solid var(--line);vertical-align:top}
@@ -104,7 +113,13 @@ td.n,th.n{text-align:right}
 td.n{font-variant-numeric:tabular-nums}
 td.was{color:var(--gray);white-space:nowrap}
 /* figures in a table stay in the body type so a client can read them (a stylised display face can make an 8 look like a B) */
-td.now{font-family:var(--body);font-weight:700;font-size:calc(9*var(--u));color:var(--red);white-space:nowrap}
+/* Search visibility includes sentences as well as short numbers. Keep its
+   columns readable; on phones scroll the table instead of crushing labels. */
+.visibility-table>table{table-layout:fixed}
+.visibility-table td{white-space:normal;overflow-wrap:break-word;word-break:normal}
+.visibility-table td.reading{text-align:left;font-weight:400}
+@media screen{.table-wrap.visibility-table>table{min-width:620px}}
+td.now{font-family:var(--body);font-weight:700;font-size:calc(9*var(--u));color:var(--red);white-space:normal}
 td .sub{margin:.5mm 0 0}
 td.tc{white-space:nowrap}
 .tag{display:inline-block;border:1px solid var(--line);color:var(--dgray);padding:0 1.5mm;font-size:calc(6.8*var(--u));text-transform:var(--caps);letter-spacing:.06em;white-space:nowrap;vertical-align:middle}
@@ -267,7 +282,14 @@ export function renderBrandDoc(d: BrandDoc, brand: BrandSpec = SP_BRAND): string
   const short = sh
     ? `<section data-report-scope="short" class="keep"><div class="eyebrow">${esc(sh.eyebrow ?? "Section 1 · The short version")}</div><h2>${esc(sh.title)}</h2>${sh.bullets.length ? `<ul class="bars">${sh.bullets.join("")}</ul>` : `<p>${esc(sh.empty ?? "")}</p>`}${sh.stats ?? ""}</section>`
     : "";
-  const bodyHtml = (short + body.join("")).replace(/<table(?![^>]*\bclass=)([^>]*)>([\s\S]*?)<\/table>/g, (m, attrs: string, inner: string) => ((inner.match(/<tr\b/g) ?? []).length > 6 ? `<table class="long"${attrs}>${inner}</table>` : m));
+  const bodyHtml = (short + body.join("")).replace(/<table\b([^>]*)>([\s\S]*?)<\/table>/g, (_m, attrs: string, inner: string) => {
+    const header = /<thead\b[^>]*>([\s\S]*?)<\/thead>/.exec(inner)?.[1] ?? "";
+    const columns = (header.match(/<th\b/g) ?? []).length;
+    // Attributes keep existing copy ids intact; a new class would rename them.
+    const measured = columns ? `${attrs} data-columns="${Math.min(columns, 7)}"` : attrs;
+    const long = !/\bclass=/.test(attrs) && (inner.match(/<tr\b/g) ?? []).length > 6;
+    return `<table${long ? ' class="long"' : ""}${measured}>${inner}</table>`;
+  });
   // One plain sentence for any concept that had to be named (the kit: never a term left bare).
   const text = bodyHtml.replace(/<[^>]*>/g, " ");
   const gloss = d.sharedGlossary ? [] : glossaryFor(text);

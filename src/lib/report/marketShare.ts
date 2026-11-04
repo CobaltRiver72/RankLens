@@ -114,7 +114,7 @@ export function marketShareDeclines(p: MarketSharePart | null | undefined): stri
 const MOVE_TEXT: Record<ShareMove, string> = { up: "↑ Up", down: "↓ Down", same: "No change", first: "First month" };
 const MOVE_CLASS: Record<ShareMove, string> = { up: "good", down: "bad", same: "was", first: "was" };
 
-const table = (head: string, rows: string) => `<div class="table-wrap"><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
+const table = (head: string, rows: string) => `<div class="table-wrap visibility-table"><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
 
 function leaderHtml(l: MarketShareRow["leader"]): string {
   if (!l) return '<span class="was">No one stands out</span>';
@@ -144,9 +144,9 @@ export function renderMarketShareHtml(p: MarketSharePart, brand?: BrandSpec | nu
     .map((m) => {
       const change = m.move === "up" || m.move === "down" ? `, ${WORD_MOVE[m.move]} from ${m.was}%` : m.move === "same" ? `, no change from last month` : "";
       const rows = m.rows
-        .map((r) => `<tr><td>${esc(r.word)}</td><td class="now n">${esc(P(r.now))}</td><td class="n ${MOVE_CLASS[r.move]}">${esc(MOVE_TEXT[r.move])}${r.was && (r.move === "up" || r.move === "down") ? ` <span class="sub">(was ${esc(P(r.was))})</span>` : ""}</td><td>${leaderHtml(r.leader)}</td></tr>`)
+        .map((r) => `<tr><td>${esc(r.word)}</td><td class="${r.now.length > 60 ? "reading" : "now n"}">${esc(P(r.now))}</td><td class="n ${MOVE_CLASS[r.move]}">${esc(MOVE_TEXT[r.move])}${r.was && (r.move === "up" || r.move === "down") ? ` <span class="sub">(was ${esc(P(r.was))})</span>` : ""}</td><td>${leaderHtml(r.leader)}</td></tr>`)
         .join("");
-      return `<h3>${esc(m.title)}: about ${m.share}%${esc(change)}</h3>${table('<th>Where</th><th class="n">Where you stand</th><th class="n">Against last month</th><th>Who leads</th>', rows)}`;
+      return `<h3>${esc(m.title)}: about ${m.share}%${esc(change)}</h3>${table('<th style="width:18%">Where</th><th class="n" style="width:34%">Where you stand</th><th class="n" style="width:20%">Against last month</th><th style="width:28%">Who leads</th>', rows)}`;
     })
     .join("");
   const more = p.more ? `<p class="sub">And ${p.more} more market${p.more === 1 ? "" : "s"}, which RankLens tracks the same way.</p>` : "";

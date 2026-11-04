@@ -1,0 +1,62 @@
+{
+  "month": "2026-10",
+  "against": null,
+  "sofar": false,
+  "overall": {
+    "share": 20,
+    "was": null,
+    "move": "first",
+    "markets": 1
+  },
+  "line": "Across this market your search visibility is about 20 out of 100.",
+  "more": 0,
+  "markets": [
+    {
+      "id": "test",
+      "title": "Ceramic coating in Test City",
+      "share": 20,
+      "was": null,
+      "move": "first",
+      "rows": [
+        {
+          "place": "organic",
+          "word": "Google results",
+          "now": "#6",
+          "was": null,
+          "move": "first",
+          "leader": {
+            "you": false,
+            "name": "A shop with a long name",
+            "why": "Google #1"
+          }
+        },
+        {
+          "place": "mapPack",
+          "word": "Google map",
+          "now": "#4 (outside the top 3)",
+          "was": null,
+          "move": "first",
+          "leader": {
+            "you": true
+          }
+        },
+        {
+          "place": "grid",
+          "word": "Map grid",
+          "now": "top 3 at 2% of points",
+          "was": null,
+          "move": "first",
+          "leader": null
+        },
+        {
+          "place": "aiOverview",
+          "word": "Google's AI box",
+          "now": "Google showed an AI box on 2 of 6 searches we checked. When it did, it named you 0 times. Too few readings yet.",
+          "was": null,
+          "move": "first",
+          "leader": null
+        }
+      ]
+    }
+  ]
+}

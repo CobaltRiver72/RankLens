@@ -1,0 +1,368 @@
+{
+  "issue": "Long AI-box sentences forced data tables beyond their wrappers and collapsed other columns.",
+  "tests": {
+    "passed": 48,
+    "total": 56,
+    "knownBaselineFailures": [
+      "market_lib_check.ts",
+      "market_share_server_check.mjs",
+      "report_brand_check.ts",
+      "report_brand_server_check.mjs",
+      "report_data_server_check.mjs",
+      "report_r2_check.ts",
+      "report_round4_check.ts",
+      "report_sections_server_check.mjs"
+    ],
+    "results": [
+      {
+        "test": "backlinks_report_spam_check.ts",
+        "code": 0,
+        "seconds": 0.23
+      },
+      {
+        "test": "baseline_report_check.mjs",
+        "code": 0,
+        "seconds": 1.1
+      },
+      {
+        "test": "baseline_report_mcp_check.mjs",
+        "code": 0,
+        "seconds": 1.26
+      },
+      {
+        "test": "check_locations_audit_check.ts",
+        "code": 0,
+        "seconds": 0.18
+      },
+      {
+        "test": "client_report_check.mjs",
+        "code": 0,
+        "seconds": 0.28
+      },
+      {
+        "test": "ga4_report_check.mjs",
+        "code": 0,
+        "seconds": 0.29
+      },
+      {
+        "test": "local_accuracy_check.mjs",
+        "code": 0,
+        "seconds": 20.38
+      },
+      {
+        "test": "market_lib_check.ts",
+        "code": 1,
+        "seconds": 0.18
+      },
+      {
+        "test": "market_mcp_check.mjs",
+        "code": 0,
+        "seconds": 0.18
+      },
+      {
+        "test": "market_overview_check.mjs",
+        "code": 0,
+        "seconds": 0.61
+      },
+      {
+        "test": "market_share_check.ts",
+        "code": 0,
+        "seconds": 0.29
+      },
+      {
+        "test": "market_share_server_check.mjs",
+        "code": 1,
+        "seconds": 0.18
+      },
+      {
+        "test": "marketplace_fixes_check.ts",
+        "code": 0,
+        "seconds": 22.03
+      },
+      {
+        "test": "mcp_report_admin_check.mjs",
+        "code": 0,
+        "seconds": 1.36
+      },
+      {
+        "test": "mcp_report_custom_check.mjs",
+        "code": 0,
+        "seconds": 2.19
+      },
+      {
+        "test": "rank_accuracy_check.mjs",
+        "code": 0,
+        "seconds": 21.01
+      },
+      {
+        "test": "report_brand_check.ts",
+        "code": 1,
+        "seconds": 1.53
+      },
+      {
+        "test": "report_brand_server_check.mjs",
+        "code": 1,
+        "seconds": 2.87
+      },
+      {
+        "test": "report_brand_ui_check.mjs",
+        "code": 0,
+        "seconds": 13.88
+      },
+      {
+        "test": "report_copy_check.ts",
+        "code": 0,
+        "seconds": 0.94
+      },
+      {
+        "test": "report_copy_server_check.mjs",
+        "code": 0,
+        "seconds": 0.67
+      },
+      {
+        "test": "report_custom_check.ts",
+        "code": 0,
+        "seconds": 0.35
+      },
+      {
+        "test": "report_custom_server_check.mjs",
+        "code": 0,
+        "seconds": 1.32
+      },
+      {
+        "test": "report_data_server_check.mjs",
+        "code": 1,
+        "seconds": 0.66
+      },
+      {
+        "test": "report_editorial_check.ts",
+        "code": 0,
+        "seconds": 0.24
+      },
+      {
+        "test": "report_editorial_server_check.mjs",
+        "code": 0,
+        "seconds": 1.15
+      },
+      {
+        "test": "report_extras_check.mjs",
+        "code": 0,
+        "seconds": 10.47
+      },
+      {
+        "test": "report_extras_mcp_check.mjs",
+        "code": 0,
+        "seconds": 1.56
+      },
+      {
+        "test": "report_filename_check.ts",
+        "code": 0,
+        "seconds": 0.17
+      },
+      {
+        "test": "report_fixes_ai_check.ts",
+        "code": 0,
+        "seconds": 0.19
+      },
+      {
+        "test": "report_fixes_competitors_check.ts",
+        "code": 0,
+        "seconds": 0.13
+      },
+      {
+        "test": "report_fixes_device_check.ts",
+        "code": 0,
+        "seconds": 0.18
+      },
+      {
+        "test": "report_fixes_empty_month_check.ts",
+        "code": 0,
+        "seconds": 0.24
+      },
+      {
+        "test": "report_fixes_integration_check.ts",
+        "code": 0,
+        "seconds": 0.29
+      },
+      {
+        "test": "report_fixes_link_check.ts",
+        "code": 0,
+        "seconds": 0.18
+      },
+      {
+        "test": "report_fixes_location_check.ts",
+        "code": 0,
+        "seconds": 0.18
+      },
+      {
+        "test": "report_fixes_outcomes_check.ts",
+        "code": 0,
+        "seconds": 0.18
+      },
+      {
+        "test": "report_fixes_profiles_check.ts",
+        "code": 0,
+        "seconds": 0.41
+      },
+      {
+        "test": "report_fixes_settings_check.ts",
+        "code": 0,
+        "seconds": 0.29
+      },
+      {
+        "test": "report_fixes_tracker_check.ts",
+        "code": 0,
+        "seconds": 0.18
+      },
+      {
+        "test": "report_grid_pictures_check.ts",
+        "code": 0,
+        "seconds": 0.29
+      },
+      {
+        "test": "report_layout_november_check.ts",
+        "code": 0,
+        "seconds": 0.29
+      },
+      {
+        "test": "report_leader_identity_check.ts",
+        "code": 0,
+        "seconds": 0.13
+      },
+      {
+        "test": "report_local_check.mjs",
+        "code": 0,
+        "seconds": 0.18
+      },
+      {
+        "test": "report_r2_check.ts",
+        "code": 1,
+        "seconds": 0.19
+      },
+      {
+        "test": "report_r5_check.ts",
+        "code": 0,
+        "seconds": 0.18
+      },
+      {
+        "test": "report_round4_check.ts",
+        "code": 1,
+        "seconds": 0.23
+      },
+      {
+        "test": "report_sections_check.ts",
+        "code": 0,
+        "seconds": 0.34
+      },
+      {
+        "test": "report_sections_server_check.mjs",
+        "code": 1,
+        "seconds": 1.15
+      },
+      {
+        "test": "report_selection_check.ts",
+        "code": 0,
+        "seconds": 0.35
+      },
+      {
+        "test": "report_table_layout_check.ts",
+        "code": 0,
+        "seconds": 0.13
+      },
+      {
+        "test": "reports_check.mjs",
+        "code": 0,
+        "seconds": 0.82
+      },
+      {
+        "test": "reports_review_check.mjs",
+        "code": 0,
+        "seconds": 0.23
+      },
+      {
+        "test": "research_report_check.ts",
+        "code": 0,
+        "seconds": 0.18
+      },
+      {
+        "test": "serp_jobs_check.mjs",
+        "code": 0,
+        "seconds": 0.24
+      },
+      {
+        "test": "server_deps_check.mjs",
+        "code": 0,
+        "seconds": 0.19
+      }
+    ]
+  },
+  "browser": [
+    {
+      "month": "2026-10",
+      "view": "phone",
+      "tables": 15,
+      "pageWidth": 390,
+      "pageScroll": 390,
+      "smallestFirstColumn": 112,
+      "largestRowHeight": 137,
+      "clippedCells": 0
+    },
+    {
+      "month": "2026-10",
+      "view": "desktop",
+      "tables": 15,
+      "pageWidth": 1280,
+      "pageScroll": 1280,
+      "smallestFirstColumn": 130,
+      "largestRowHeight": 97,
+      "clippedCells": 0
+    },
+    {
+      "month": "2026-10",
+      "view": "print A4",
+      "tables": 15,
+      "pageWidth": 794,
+      "pageScroll": 794,
+      "smallestFirstColumn": 127,
+      "largestRowHeight": 66,
+      "clippedCells": 0
+    },
+    {
+      "month": "2026-11",
+      "view": "desktop",
+      "tables": 11,
+      "pageWidth": 1280,
+      "pageScroll": 1280,
+      "smallestFirstColumn": 130,
+      "largestRowHeight": 97,
+      "clippedCells": 0
+    },
+    {
+      "month": "2026-11",
+      "view": "phone",
+      "tables": 11,
+      "pageWidth": 390,
+      "pageScroll": 390,
+      "smallestFirstColumn": 96,
+      "largestRowHeight": 158,
+      "clippedCells": 0
+    },
+    {
+      "month": "2026-11",
+      "view": "print A4",
+      "tables": 11,
+      "pageWidth": 794,
+      "pageScroll": 794,
+      "smallestFirstColumn": 127,
+      "largestRowHeight": 66,
+      "clippedCells": 0
+    }
+  ],
+  "factsAndWordsUnchanged": true,
+  "copyIdsUnchanged": {
+    "2026-10": 2011,
+    "2026-11": 1832
+  },
+  "typecheck": "passed",
+  "productionBuild": "passed"
+}
