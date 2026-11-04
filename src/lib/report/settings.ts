@@ -11,17 +11,19 @@ export interface ReportSettings {
   markets: "core" | "all" | "pick";
   marketIds: string[];
   profiles: boolean;
+  fakeListings: boolean;
 }
-export const DEFAULT_REPORT_SETTINGS: ReportSettings = { device: "mobile", sources: Object.fromEntries(REPORT_SOURCES.map((s) => [s, true])) as Record<ReportSource, boolean>, markets: "core", marketIds: [], profiles: true };
+export const DEFAULT_REPORT_SETTINGS: ReportSettings = { device: "mobile", sources: Object.fromEntries(REPORT_SOURCES.map((s) => [s, true])) as Record<ReportSource, boolean>, markets: "core", marketIds: [], profiles: true, fakeListings: false };
 export function normaliseReportSettings(raw: unknown, base: ReportSettings = DEFAULT_REPORT_SETTINGS): ReportSettings {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("Report settings must be an object.");
   const r = raw as Record<string, any>;
-  for (const k of Object.keys(r)) if (!["device", "sources", "markets", "marketIds", "profiles"].includes(k)) throw new Error(`Unknown report setting: ${k}`);
+  for (const k of Object.keys(r)) if (!["device", "sources", "markets", "marketIds", "profiles", "fakeListings"].includes(k)) throw new Error(`Unknown report setting: ${k}`);
   if (r.device !== undefined && !["mobile", "desktop", "both"].includes(r.device)) throw new Error("Device must be Phone, Computer or Both.");
   if (r.markets !== undefined && !["core", "all", "pick"].includes(r.markets)) throw new Error("Markets must be core, all or pick.");
   if (r.sources !== undefined && (!r.sources || typeof r.sources !== "object" || Array.isArray(r.sources))) throw new Error("Data sources must be an object.");
   for (const [k, v] of Object.entries(r.sources ?? {})) if (!REPORT_SOURCES.includes(k as ReportSource) || typeof v !== "boolean") throw new Error(`Invalid report source: ${k}`);
   if (r.profiles !== undefined && typeof r.profiles !== "boolean") throw new Error("Profiles must be on or off.");
+  if (r.fakeListings !== undefined && typeof r.fakeListings !== "boolean") throw new Error("Fake listings must be on or off.");
   if (r.marketIds !== undefined && (!Array.isArray(r.marketIds) || r.marketIds.some((x: unknown) => typeof x !== "string"))) throw new Error("Pick markets by their ids.");
   return { ...base, ...r, sources: { ...base.sources, ...r.sources }, marketIds: [...new Set<string>(r.marketIds ?? base.marketIds)] };
 }

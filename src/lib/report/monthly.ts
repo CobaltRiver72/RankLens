@@ -38,6 +38,8 @@ import { renderAiSearchHtml, renderAiKeywordsHtml, aiHeadline, aiDeclines, type 
 import { TO_CONFIRM, figure, pageName, plainText as P, prettyLocation } from "./brand/plain.ts";
 import { buildDidItWork, buildWorkGroups, defaultLine, groupPhrase, plannedPhrase, type DidItWork, type WorkGroup } from "./workGroups.ts";
 import { safeLine } from "./evidence.ts";
+import { isReviewReplyLine, suppressNewReviews } from "./reviewQuality.ts";
+import { settingsOf } from "./settings.ts";
 import { ruleBrokenBy } from "../placement/guards.ts";
 import { marketShareDeclines, marketShareHeadline, renderMarketShareHtml, type MarketSharePart } from "./marketShare.ts";
 import { renderGoalsHtml, type GoalsPart } from "./goals.ts";
@@ -320,7 +322,7 @@ export function buildReport(i: ReportInput): ClientReport {
   const head = (s: number, t: string, g?: string) => void cand.push({ s, t, ...(g ? { g } : {}) });
   const next = nextMonthOf(i.month);
 
-  const work = i.work.filter(isReportableWork);
+  const work = i.work.filter(isReportableWork).filter((w) => !suppressNewReviews(i.month) || !isReviewReplyLine(w.clientLine || defaultLine(w)));
   const plannedNext = work.filter((w) => (w.status === "planned" || w.status === "doing") && w.plannedFor === next);
 
   // --- Search Console ---
@@ -781,7 +783,7 @@ ${s.topQueries.some((q) => !q.branded) || bl?.clicks ? `<h3>Top searches</h3>${s
   if (r.authority) add("offpage", "authority", renderAuthorityHtml(r.authority));
 
   // --- your Google Business Profile, then showing up in AI search ---
-  if (r.gbp) add("gbp", "gbp", renderGbpHtml(r.gbp));
+  if (r.gbp) add("gbp", "gbp", renderGbpHtml(r.gbp, settingsOf(r.custom).fakeListings));
   // The older profile table (the shop next to the businesses it is compared with) is kept only when the review race is not there: it would say the same twice.
   if (r.local && !r.gbp?.businesses.length) for (const x of renderLocalSections(r.local)) if (x.group === "offpage") add("gbp", x.id, x.html);
   if (r.ai) add("ai", "ai", renderAiSearchHtml(r.ai, r.client.name, r.monthLabel));
@@ -815,7 +817,7 @@ export function renderReportHtml(r: ClientReport, brand: BrandSpec = SP_BRAND): 
   if (s && !off("search")) stats.push({ value: figure(s.totals.clicks), label: "clicks from Google" });
   if (r.rankings && !off("rankings")) stats.push({ value: `${r.rankings.summary.googlePage1Now} of ${r.rankings.summary.tracked}`, label: "tracked searches on page 1 of Google" });
   const me = r.gbp?.businesses.find((b) => b.isYou);
-  if (me?.newReviews != null && !off("gbp")) stats.push({ value: String(me.newReviews), label: "new Google reviews" });
+  if (!suppressNewReviews(r.month) && me?.newReviews != null && !off("gbp")) stats.push({ value: String(me.newReviews), label: "new Google reviews" });
   if (r.ai && !off("ai")) stats.push({ value: `${r.ai.platforms.reduce((n, p) => n + p.named.hits, 0)} of ${r.ai.platforms.reduce((n, p) => n + p.named.of, 0)}`, label: "AI answers that named you" });
   if (r.analytics?.leads && !off("analytics")) stats.push({ value: figure(r.analytics.leads.now), label: "leads from Google" });
   if (r.links?.verified && !off("links")) stats.push({ value: String(r.links.verified), label: "new links confirmed live" });

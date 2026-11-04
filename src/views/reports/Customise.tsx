@@ -228,6 +228,7 @@ export function PrefsEditor({ layout, busy, onSave }: { layout: ReportLayout; bu
       </Field>
       {settings.markets === "pick" && (layout.marketOptions ?? []).map((m) => <CheckRow key={m.id} checked={settings.marketIds.includes(m.id)} label={m.label} onChange={(on) => setSettings((s) => ({ ...s, marketIds: on ? [...s.marketIds, m.id] : s.marketIds.filter((id) => id !== m.id) }))} />)}
       <CheckRow checked={settings.profiles} onChange={(on) => setSettings((s) => ({ ...s, profiles: on }))} label="Show the client's own social and directory listings in a separate small table" />
+      <CheckRow checked={settings.fakeListings} onChange={(on) => setSettings((s) => ({ ...s, fakeListings: on }))} label="Show suspected fake listings from Google Maps" />
       {here.length > 0 && (
         <div className="space-y-1">
           <p className="text-xs font-medium">Sections: order and what to leave out</p>

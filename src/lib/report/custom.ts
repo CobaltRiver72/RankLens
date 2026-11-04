@@ -282,6 +282,7 @@ export function prefsOf(raw: unknown): ReportPrefs {
 
 /** What `renderReportHtml` reads, stored in the report so a rebuilt-in-another-brand draft and an approved page keep exactly what they were made with. */
 export interface ReportCustom {
+  settings?: ReportSettings;
   order: string[];
   hidden: string[];
   /** Custom blocks that are switched on. */
@@ -303,8 +304,8 @@ export function resolveCustom(prefs: ReportPrefs, edits: DraftEdits): ReportCust
   const notes = Object.fromEntries(Object.entries(edits.notes).filter(([, n]) => n.on && n.text).map(([k, n]) => [k, n.text]));
   const selection = mergeSelection(prefs.selection, edits.selection);
   const kpis = (edits.kpis ?? []).filter((k) => k.on);
-  const plain = !hidden.length && !order.length && !blocks.length && !Object.keys(notes).length && prefs.charts.donut && prefs.charts.bars && !Object.keys(selection).length && !kpis.length;
-  return plain ? null : { order, hidden, blocks, notes, charts: { ...prefs.charts }, ...(Object.keys(selection).length ? { selection } : {}), ...(kpis.length ? { kpis } : {}) };
+  const plain = !prefs.settings && !hidden.length && !order.length && !blocks.length && !Object.keys(notes).length && prefs.charts.donut && prefs.charts.bars && !Object.keys(selection).length && !kpis.length;
+  return plain ? null : { order, hidden, blocks, notes, charts: { ...prefs.charts }, ...(prefs.settings ? { settings: settingsOf(prefs) } : {}), ...(Object.keys(selection).length ? { selection } : {}), ...(kpis.length ? { kpis } : {}) };
 }
 
 // --- the page: sections in order, minus the hidden, plus notes and blocks ------------------------------------------------------------------------------

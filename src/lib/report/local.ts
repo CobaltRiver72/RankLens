@@ -9,6 +9,7 @@
 
 import { esc as brandEsc } from "./brand/parts.ts";
 import { TO_CONFIRM } from "./brand/plain.ts";
+import { suppressNewReviews } from "./reviewQuality.ts";
 import { pictureFromDetail, renderGridPictures, scanOfDetail, type GridDetailIn, type ReportGridPicture } from "./gridPicture.ts";
 import { gridMismatch, normKey, type SectionSelection } from "./selection.ts";
 
@@ -270,7 +271,7 @@ export function buildLocalSections(i: ReportLocalInput, month: string): LocalSec
   const you = rowsIn.find((r) => r.isYou);
   if (i.gbp && you) {
     const others = rowsIn.filter((r) => !r.isYou).slice(0, 4);
-    const rows: LocalGbpRow[] = [you, ...others].map((r) => ({ ...r, ...(r.rating != null ? { rating: Math.round(r.rating * 10) / 10 } : {}), categoryCount: (r.primaryCategory ? 1 : 0) + r.categories.length }));
+    const rows: LocalGbpRow[] = [you, ...others].map((r) => ({ ...r, ...(suppressNewReviews(month) ? { reviews30: undefined } : {}), ...(r.rating != null ? { rating: Math.round(r.rating * 10) / 10 } : {}), categoryCount: (r.primaryCategory ? 1 : 0) + r.categories.length }));
     const summary: string[] = [];
     if (you.reviews != null && others.some((o) => o.reviews != null)) {
       const more = others.filter((o) => (o.reviews ?? 0) > you.reviews!).length;

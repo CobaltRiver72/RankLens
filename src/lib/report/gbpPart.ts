@@ -9,6 +9,7 @@
 
 import { esc, kpi } from "./brand/parts.ts";
 import { TO_CONFIRM, plainText as P } from "./brand/plain.ts";
+import { suppressNewReviews } from "./reviewQuality.ts";
 
 export interface GbpBusinessRow {
   name: string;
@@ -88,7 +89,7 @@ export function buildGbpPart(b: GbpBodies, month: string): GbpReportPart | null 
       return {
         name: r.name,
         isYou: !!r.isYou,
-        newReviews: covered && cell ? cell.count : null,
+        newReviews: !suppressNewReviews(month) && covered && cell ? cell.count : null,
         rating: r.rating ?? null,
         totalReviews: r.total ?? null,
         replies: all > 0 ? { answered, of: all } : null,
@@ -143,7 +144,7 @@ function cell(you: boolean, text: string | null, cls = "n"): string {
 /** The headline lines this part gives the report's opening (weight like the others in monthly.ts). */
 export function gbpHeadline(g: GbpReportPart): { s: number; t: string }[] {
   const out: { s: number; t: string }[] = [];
-  const you = g.businesses.find((x) => x.isYou);
+  const you = suppressNewReviews(g.month) ? undefined : g.businesses.find((x) => x.isYou);
   const rivals = g.businesses.filter((x) => !x.isYou && x.newReviews != null);
   if (you?.newReviews != null && rivals.length) {
     const top = [...rivals].sort((a, c) => (c.newReviews as number) - (a.newReviews as number))[0];
@@ -170,15 +171,16 @@ export function gbpDeclines(g: GbpReportPart): string[] {
 }
 
 /** The section, or "" when there is nothing in it. */
-export function renderGbpHtml(g: GbpReportPart): string {
+export function renderGbpHtml(g: GbpReportPart, showFakeListings = false): string {
   const you = g.businesses.find((x) => x.isYou);
   const parts: string[] = [];
+  const showNew = !suppressNewReviews(g.month);
   const table = (head: string, rows: string) => `<div class="table-wrap"><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
   if (g.businesses.length > 1 || you) {
     const name = (b: GbpBusinessRow) => `${esc(b.name)}${b.isYou ? ' <span class="tag">you</span>' : ""}`;
-    parts.push(`<h3>Reviews against the top ${Math.max(0, g.businesses.length - 1) || 3} shops</h3><p class="sub">The shops that hold the top of the Google map on your main searches. New reviews are those written in ${esc(monthName(g.month))}; replies are the owner's, out of every review we have stored.</p>${table(
-      `<th>Business</th><th class="n">New reviews</th><th class="n">Rating</th><th class="n">Reviews in all</th><th class="n">Replied to</th>`,
-      g.businesses.map((b) => `<tr><td>${name(b)}</td>${cell(b.isYou, b.newReviews == null ? null : String(b.newReviews))}${cell(b.isYou, b.rating == null ? null : String(Math.round(b.rating * 10) / 10))}${cell(b.isYou, b.totalReviews == null ? null : fmt(b.totalReviews))}${cell(b.isYou, b.replies ? `${b.replies.answered} of ${b.replies.of}` : null)}</tr>`).join(""),
+    parts.push(`<h3>Reviews against the top ${Math.max(0, g.businesses.length - 1) || 3} shops</h3><p class="sub">The shops that hold the top of the Google map on your main searches. ${showNew ? `New reviews are those written in ${esc(monthName(g.month))}; ` : ""}Replies are the owner's, out of every review we have stored.</p>${table(
+      `<th>Business</th>${showNew ? '<th class="n">New reviews</th>' : ""}<th class="n">Rating</th><th class="n">Reviews in all</th><th class="n">Replied to</th>`,
+      g.businesses.map((b) => `<tr><td>${name(b)}</td>${showNew ? cell(b.isYou, b.newReviews == null ? null : String(b.newReviews)) : ""}${cell(b.isYou, b.rating == null ? null : String(Math.round(b.rating * 10) / 10))}${cell(b.isYou, b.totalReviews == null ? null : fmt(b.totalReviews))}${cell(b.isYou, b.replies ? `${b.replies.answered} of ${b.replies.of}` : null)}</tr>`).join(""),
     )}`);
     if (g.businesses.some((b) => b.posts || b.photosAdded)) {
       parts.push(`<h3>Posts and photos</h3><p class="sub">Google posts are the updates a business puts on its profile. Photos added is the change between two readings of its profile.</p>${table(
@@ -196,7 +198,7 @@ export function renderGbpHtml(g: GbpReportPart): string {
     const ch = (b: number | null) => (b == null ? "" : `was ${fmt(b)} the month before`);
     parts.push(`<h3>Visits from your Business Profile</h3><p class="sub">People who clicked the website link on your Google profile and landed on your site.</p><div class="kpis">${kpi("Visits from your profile", fmt(v.visits), ch(v.before))}${v.leads != null ? kpi("Leads from those visits", fmt(v.leads), v.leadsBefore == null ? "" : `was ${fmt(v.leadsBefore)} the month before`) : ""}</div>`);
   }
-  if (g.spam) {
+  if (showFakeListings && g.spam) {
     const s = g.spam;
     parts.push(`<h3>Fake listings in your results</h3>${s.listings.length ? `<p class="sub">${s.listings.length} of the ${fmt(s.checked)} businesses in your Google map results look fake or stuffed with search words. They are shown here so they can be reported to Google.</p><ul class="work">${s.listings.map((l) => `<li><strong>${esc(l.name)}</strong>${l.signs.length ? ` <span class="sub">${esc(P(l.signs.join(" ")))}</span>` : ""}${l.places ? `<div class="sub">${esc(P(l.places))}</div>` : ""}</li>`).join("")}</ul>` : `<p class="sub">None of the ${fmt(s.checked)} businesses in your Google map results look fake.</p>`}`);
   }

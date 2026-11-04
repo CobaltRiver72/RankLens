@@ -95,10 +95,11 @@ export function renderGridPictures(pics: readonly ReportGridPicture[], size: "sm
   const sizeStyle = cell ? `<style>.gpics .mini td{width:${cell}mm!important;height:${cell}mm!important}</style>` : "";
   const body = pics
     .map((p) => {
-      if (!p.before) return `<h3>${esc(p.keyword)}</h3><div class="gridpair">${one("Only scan so far", p.now, p.keyword, false)}</div>`;
-      const alike = sameLayout(p.before, p.now);
-      return `<h3>${esc(p.keyword)}</h3><div class="gridpair">${one("Scan before", p.before, p.keyword, !alike)}${one("Newest scan", p.now, p.keyword, !alike)}</div>`;
+      const before = p.before && sameLayout(p.before, p.now) ? p.before : null;
+      if (!before) return `<div class="gcard"><h3>${esc(p.keyword)}</h3><div class="gridpair">${one("Only scan so far", p.now, p.keyword, false)}</div>${p.before ? '<p class="sub">The earlier scan used a different grid, so it is not compared here.</p>' : ""}</div>`;
+      const change = before.shareTop3 != null && p.now.shareTop3 != null ? `<p class="gridchange">Top 3 at <strong>${before.shareTop3}%</strong> of spots then, <strong>${p.now.shareTop3}%</strong> now.</p>` : "";
+      return `<div class="gcard gcompare"><h3>${esc(p.keyword)}</h3><div class="gridpair">${one("Scan before", before, p.keyword, false)}${one("Newest scan", p.now, p.keyword, false)}</div>${change}</div>`;
     })
     .join("");
-  return `<h3>Where the shop shows around the area</h3><p class="sub">${esc(GRID_LEGEND)}</p>${sizeStyle}<div class="gpics">${body}</div>`;
+  return `<h3>Where the shop shows around the area</h3><p class="sub">${esc(GRID_LEGEND)}</p>${sizeStyle}<div class="gpics ${size === "small" ? "gsmall" : ""}">${body}</div>`;
 }
