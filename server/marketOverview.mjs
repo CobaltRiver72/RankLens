@@ -1,3 +1,4 @@
+import { eligibleLatest } from "./eligibleLatest.mjs";
 // ---------------------------------------------------------------------------
 // The Market overview's collector (docs/MARKET-PLAN.md): reads the stores (the market store's checks, grid scans, volumes and backlink
 // summaries; the AI store's runs; the vault's keywords, issues and vendors; the learn data's timeline and playbook) and hands plain data to the
@@ -8,7 +9,7 @@
 // of the page "not measured", never a made-up number. Every LinkMap-visible text passes lmGuard in the /api/v1 route.
 // ---------------------------------------------------------------------------
 
-import { settingsOf } from "../src/lib/report/settings.ts";
+import { settingsOf, primaryDevice } from "../src/lib/report/settings.ts";
 import { eligibleChecks } from "../src/lib/rank/checkEligibility.ts";
 import fsp from "node:fs/promises";
 import nodePath from "node:path";
@@ -73,7 +74,7 @@ export function createMarketOverview({ store, ai = () => null, readTables, learn
   function newestChecks(clientId, kind, queries, at, project, tracked) {
     if (at == null) {
       const want = new Set(queries.map(rosterKey));
-      return eligibleChecks(store.latest(clientId, { items: 100, kind }), project, tracked).filter((r) => want.has(rosterKey(r.keyword))).map(toCheck);
+      return eligibleLatest(store, project, tracked, { items: 100, kind }).filter((r) => want.has(rosterKey(r.keyword))).map(toCheck);
     }
     const out = [];
     for (const q of queries) {
@@ -213,8 +214,8 @@ export function createMarketOverview({ store, ai = () => null, readTables, learn
     try {
       const kw = collectKeywordAi({ project: p, tracked, aiStore: ai(), marketStore: store, at: asOf, names: null });
       const brand = new Set(kw.tracked.filter((k) => isBrandPrompt({ text: k.query }, kw.client)).map((k) => rosterKey(k.query)));
-      inputs.aiKeywordRuns = [...kw.runs, ...kw.overviews.map((v) => v.run).filter(Boolean)].filter((r) => !brand.has(rosterKey(r.keyword)));
-      inputs.aiKeywordOverviews = kw.overviews.filter((v) => !brand.has(rosterKey(v.keyword))).map((v) => ({ keyword: v.keyword, state: v.state, at: v.at, checkId: v.checkId }));
+      inputs.aiKeywordRuns = [...kw.runs.filter((r) => !brand.has(rosterKey(r.keyword))), ...kw.overviews.map((v) => v.run).filter(Boolean)];
+      inputs.aiKeywordOverviews = kw.overviews.map((v) => ({ keyword: v.keyword, state: v.state, at: v.at, checkId: v.checkId }));
     } catch {
       /* the keyword answers are optional: without them the cell is "not measured" */
     }
@@ -225,6 +226,7 @@ export function createMarketOverview({ store, ai = () => null, readTables, learn
     for (const q of queries) {
       for (const c of store.history(clientId, q, { from, to: asOf, items: 30, limit: HISTORY_DAYS + 10, kind: "organic" })) {
         if (!eligibleChecks([c], p, tracked).length) continue;
+        if ((c.device ?? "desktop") !== primaryDevice(settingsOf(reportPrefs(p.id)))) continue;
         inputs.history.organic.push({ keyword: c.keyword, at: c.checkedAt, position: domain ? positionOf(c.items ?? [], domain) : null });
       }
       for (const c of store.history(clientId, q, { from, to: asOf, items: 20, limit: HISTORY_DAYS + 10, kind: "maps" })) {

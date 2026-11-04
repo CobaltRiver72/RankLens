@@ -1,4 +1,4 @@
-import { eligibleChecks } from "../src/lib/rank/checkEligibility.ts";
+import { eligibleLatest } from "./eligibleLatest.mjs";
 // ---------------------------------------------------------------------------
 // The read API (docs/LINKMAP-API-CONTRACT.md §3 and §7): everything LinkMap needs to read, scope `read`.
 //
@@ -300,8 +300,8 @@ export function createV1Read({ vault, store, sendJson, now = Date.now, gsc = () 
     const p = await projectOf(params[0]);
     const t = await tablesOf(["trackedKeyword"]);
     const own = projectDomain(p);
-    const org = store ? eligibleChecks(store.latest(p.id, { items: 100 }), p, (await tablesOf(["trackedKeyword"])).trackedKeyword.filter((k) => k.projectId === p.id)) : [];
-    const maps = store ? eligibleChecks(store.latest(p.id, { items: 100, kind: "maps" }), p, (await tablesOf(["trackedKeyword"])).trackedKeyword.filter((k) => k.projectId === p.id)) : [];
+    const org = store ? eligibleLatest(store, p, (await tablesOf(["trackedKeyword"])).trackedKeyword.filter((k) => k.projectId === p.id), { items: 100 }) : [];
+    const maps = store ? eligibleLatest(store, p, (await tablesOf(["trackedKeyword"])).trackedKeyword.filter((k) => k.projectId === p.id), { items: 100, kind: "maps" }) : [];
     const pick = (list, q) => list.filter((c) => c.keyword === rosterKey(q)).sort((a, b) => b.checkedAt - a.checkedAt)[0] ?? null;
     const rows = forClient(t.trackedKeyword, p)
       .filter((k) => k.status === "active")
@@ -649,8 +649,8 @@ export function createV1Read({ vault, store, sendJson, now = Date.now, gsc = () 
   route(/^\/api\/v1\/clients\/([^/]+)\/competitors$/, async ({ res, params }) => {
     const p = await projectOf(params[0]);
     if (!store) throw fail(503, "market-store-unavailable", "The market store isn't available on this server.");
-    const org = eligibleChecks(store.latest(p.id, { items: 100 }), p, (await tablesOf(["trackedKeyword"])).trackedKeyword.filter((k) => k.projectId === p.id));
-    const maps = eligibleChecks(store.latest(p.id, { items: 100, kind: "maps" }), p, (await tablesOf(["trackedKeyword"])).trackedKeyword.filter((k) => k.projectId === p.id));
+    const org = eligibleLatest(store, p, (await tablesOf(["trackedKeyword"])).trackedKeyword.filter((k) => k.projectId === p.id), { items: 100 });
+    const maps = eligibleLatest(store, p, (await tablesOf(["trackedKeyword"])).trackedKeyword.filter((k) => k.projectId === p.id), { items: 100, kind: "maps" });
     const view = buildCompetitorView({ organic: org, maps, ownDomain: projectDomain(p), ownNames: [p.name] });
     const linkByDomain = new Map(store.competitorSummaries(p.id).map((s) => [s.competitor, s]));
     const shape = (r) => {

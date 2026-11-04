@@ -96,7 +96,7 @@ import { mapsCheckCost } from "../src/lib/serp/depth.ts";
 import { createGeocoder } from "./geocode.mjs";
 import { gbpCompare, gbpGap, keywordsOf } from "./gbpTracker.mjs";
 import { settingsOf, reportDevices } from "../src/lib/report/settings.ts";
-import { eligibleChecks } from "../src/lib/rank/checkEligibility.ts";
+import { eligibleLatest } from "./eligibleLatest.mjs";
 import { reportRankResults } from "./reportRankResults.mjs";
 import { reportData, reportOptions } from "./reportData.mjs";
 import { marketSnapshot, specFromQuery } from "./snapshotData.mjs";
@@ -242,7 +242,7 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
         if (!needClient()) return true;
         const project = readProject ? await readProject(client) : null;
         const tracked = readTables ? (await readTables(["trackedKeyword"])).trackedKeyword.filter((k) => k.projectId === client) : [];
-        return sendJson(res, 200, { ok: true, checks: project ? eligibleChecks(store.latest(client, { items: Number(url.searchParams.get("items")) || 30, kind: kindOf(url) }), project, tracked) : [] }), true;
+        return sendJson(res, 200, { ok: true, checks: project ? eligibleLatest(store, project, tracked, { items: Number(url.searchParams.get("items")) || 30, kind: kindOf(url) }) : [] }), true;
       }
       if (req.method === "GET" && p === "/api/market/history") {
         if (!needClient()) return true;
