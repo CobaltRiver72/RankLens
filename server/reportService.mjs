@@ -979,6 +979,10 @@ export function createReportService({ store, vault, buildFor, available = null, 
         const r = store.get(client, month, { body: true });
         return sendJson(res, 200, { ok: true, report: one(await present("monthly", r)) ?? null }), true;
       }
+      if (req.method === "GET" && p === "/api/reports/pdf/status") {
+        const {reportPdfStatus}=await import("./reportPdf.mjs");
+        return sendJson(res,200,{ok:true,...reportPdfStatus()}),true;
+      }
       if (req.method === "GET" && p === "/api/reports/pdf") {
         if (!client || !MONTH_RE.test(month)) throw bad(400,"bad-request","client and month=yyyy-mm are required.");
         await project(client);

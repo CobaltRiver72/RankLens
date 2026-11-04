@@ -3,15 +3,15 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {createRequire} from 'node:module';
-import {execFile} from 'node:child_process';
-import {promisify} from 'node:util';
+import {spawn} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
-const runFile=promisify(execFile);
 // The ESM browser package also imports its CLI's node:process facade. On
 // Passenger hosts that eagerly opens an invalid stdin socket (EEXIST).
 // Its supported CommonJS entry leaves CLI stdin untouched.
 const puppeteer = createRequire(import.meta.url)('puppeteer-core');
 let busy = false;
+let phase='idle',startedAt=null,lastError=null;
+export const reportPdfStatus=()=>({busy,phase,startedAt,elapsedMs:busy?Date.now()-startedAt:0,lastError});
 async function launchOptions() {
   if (process.env.RANKLENS_CHROME_PATH) return {executablePath:process.env.RANKLENS_CHROME_PATH,headless:true,args:['--disable-dev-shm-usage']};
   if (process.platform === 'darwin') return {executablePath:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true,args:['--disable-gpu']};
@@ -26,7 +26,24 @@ async function launchOptions() {
   const cache=path.join(process.env.RANKLENS_STATE_DIR||path.join(os.homedir(),'ranklens-data'),'cache',`report-chromium-${version}`);
   const executablePath=await stageChromium(extracted,cache);
   const args=chromium.args.filter(arg=>!['--in-process-gpu','--ignore-gpu-blocklist'].includes(arg));
-  return {executablePath,args:[...args,'--disable-gpu','--disable-software-rasterizer','--use-gl=disabled'],headless:'shell',env:{...process.env,LD_LIBRARY_PATH:[cache,process.env.LD_LIBRARY_PATH].filter(Boolean).join(':')}};
+  return {executablePath,args:[...args,'--disable-gpu','--disable-software-rasterizer','--use-gl=disabled','--disable-dev-shm-usage','--disable-breakpad','--disable-crash-reporter'],headless:'shell',env:{...process.env,FONTCONFIG_PATH:path.join(os.tmpdir(),'fonts'),LD_LIBRARY_PATH:[cache,process.env.LD_LIBRARY_PATH].filter(Boolean).join(':')}};
+}
+export async function runChrome(executable,args,{env,stderrFile,timeoutMs=60_000}) {
+  const stderr=await fs.open(stderrFile,'w',0o600);
+  try {
+    await new Promise((resolve,reject)=>{
+      // Child output goes to a file. Inherited output pipes must not hold a
+      // completed or killed command open on Passenger.
+      const child=spawn(executable,args,{env,stdio:['ignore','ignore',stderr.fd]});
+      const timer=setTimeout(()=>{child.kill('SIGKILL');reject(new Error('Chrome exceeded the PDF time limit.'));},timeoutMs);
+      child.once('error',error=>{clearTimeout(timer);reject(error);});
+      child.once('exit',(code,signal)=>{clearTimeout(timer);code===0?resolve():reject(new Error(`Chrome stopped (${signal??code}).`));});
+    });
+  } catch(error) {
+    const detail=(await fs.readFile(stderrFile,'utf8').catch(()=>'' )).slice(-4000);
+    if(detail)error.message+=`\n${detail}`;
+    throw error;
+  } finally {await stderr.close();}
 }
 export async function stageChromium(extracted,cache) {
   await fs.mkdir(cache,{recursive:true,mode:0o700});
@@ -43,17 +60,19 @@ export async function reportPdf(html,{cli=process.platform==='linux'}={}) {
   if (typeof html !== 'string' || html.length > 8_000_000) throw new Error('This report is too large to export.');
   if (busy) throw Object.assign(new Error('Another PDF is being prepared. Try again shortly.'),{status:429});
   busy=true;
+  startedAt=Date.now();phase='preparing';lastError=null;
   let browser, profile;
   try {
     profile=await fs.mkdtemp(path.join(os.tmpdir(),'ranklens-pdf-'));
     const options=await launchOptions();
+    phase='printing';
     if(cli) {
       // The hosted shell prints directly to a file: no debugging socket or
       // extra debugging descriptors are needed on Passenger.
       const input=path.join(profile,'report.html'),output=path.join(profile,'report.pdf');
       const csp='<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; font-src data:; img-src data:; script-src \'none\'; base-uri \'none\'">';
       await fs.writeFile(input,html.replace(/<head\b[^>]*>/i,head=>head+csp),'utf8');
-      await runFile(options.executablePath,[...options.args.filter(arg=>!arg.startsWith('--headless')),'--headless','--disable-background-networking','--disable-component-update','--no-first-run','--no-pdf-header-footer','--timeout=45000',`--user-data-dir=${profile}`,`--print-to-pdf=${output}`,pathToFileURL(input).href],{env:options.env,timeout:60_000,killSignal:'SIGKILL',maxBuffer:1_000_000});
+      await runChrome(options.executablePath,[...options.args.filter(arg=>!arg.startsWith('--headless')),'--headless','--disable-background-networking','--disable-component-update','--no-first-run','--no-pdf-header-footer','--timeout=45000',`--user-data-dir=${profile}`,`--print-to-pdf=${output}`,pathToFileURL(input).href],{env:options.env,stderrFile:path.join(profile,'chrome.log')});
       const bytes=await fs.readFile(output);
       if(bytes.subarray(0,5).toString()!=='%PDF-')throw new Error('Chrome did not return a PDF.');
       return bytes;
@@ -68,7 +87,10 @@ export async function reportPdf(html,{cli=process.platform==='linux'}={}) {
     await page.setContent(html,{waitUntil:'load',timeout:30_000});
     await page.evaluate(()=>document.fonts.ready);
     return Buffer.from(await page.pdf({format:'Letter',preferCSSPageSize:true,printBackground:true,displayHeaderFooter:false,margin:{top:0,right:0,bottom:0,left:0},timeout:45_000,waitForFonts:true}));
+  } catch(error) {
+    lastError=String(error?.message??error);throw error;
   } finally {
-    try { await browser?.close(); } finally { try {if(profile)await fs.rm(profile,{recursive:true,force:true});} finally {busy=false;} }
+    phase='closing';
+    try { await browser?.close(); } finally { try {if(profile)await fs.rm(profile,{recursive:true,force:true});} finally {busy=false;phase=lastError?'failed':'ready';} }
   }
 }

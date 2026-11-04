@@ -24,6 +24,8 @@ for(const [key,value,words] of [['wins',[{number:'2',title:'A saved gain',senten
 }
 await assert.rejects(()=>svc.editDraft({...id,patch:{wins:[{number:'999999',title:'A made-up gain',sentence:'We saw a gain.'}]}}),/number absent/);
 const fetch=createInProcessFetch(async(req,res)=>{if(!await svc.handle(req,res,new URL(req.url,'http://test')))sendJson(res,404,{ok:false})});
+const pdfStatus=await fetch('/api/reports/pdf/status');
+assert.equal(pdfStatus.status,200);assert.equal((await pdfStatus.json()).busy,false);
 assert.equal((await fetch('/api/reports/pdf?client=one&month=not-a-month')).status,400);
 assert.equal((await fetch('/api/reports/pdf?client=one&month=2025-10')).status,404);
 store.approve({client:'one',month:id.month,by:'owner',now:Date.now()});
