@@ -1,17 +1,25 @@
 import assert from "node:assert/strict";
-import { monthlyReport, monthlyInput } from "./lib/brandFixture.ts";
+import fs from "node:fs";
+import {snapshotOf} from "../src/lib/market/share.ts";
+import {buildMarketShare} from "../src/lib/report/marketShare.ts";
+import { monthlyInput } from "./lib/brandFixture.ts";
 import { buildReport, renderReportHtml, reportStats } from "../src/lib/report/monthly.ts";
 import { reportCopy, numbersAllowed } from "../src/lib/report/content.ts";
 import { applyPatch, EMPTY_EDITS, normalisePrefs, resolveCustom } from "../src/lib/report/custom.ts";
 import { syncHeadlineNumbers, headlineNumberWarnings } from "../src/lib/report/headlineNumbers.ts";
 const report = buildReport(monthlyInput());
 report.local!.grid!.pictures = [{keyword:"ceramic coating naples",now:{day:"2026-10-28",size:2,spacingMiles:1,shareTop3:75,foundAt:100,cells:[[1,2],[3,4]]},before:null}];
+const fixture=JSON.parse(fs.readFileSync(new URL("./fixtures/market-overview.json",import.meta.url),"utf8"));
+report.marketShare=buildMarketShare(snapshotOf(fixture,{month:"2026-10",kind:"final"}),null)!;
 const original = renderReportHtml(report);
 const auto = renderReportHtml(report, undefined, true);
 const catalog = reportCopy(auto).items;
 assert.equal(new Set(catalog.map(i=>i.id)).size,catalog.length,"ids unique");
 const find = (fn:(i:typeof catalog[number])=>boolean) => { const i = catalog.find(fn); assert.ok(i,"editable item exists"); return i!; };
 const targets = [
+ find(i=>i.kind==="text" && i.auto.startsWith("Strongest:")),
+ find(i=>i.id.startsWith("marketShare/") && i.kind==="text" && i.auto==="Everyone else"),
+ find(i=>i.kind==="label" && i.auto.startsWith("Map grid for")),
  find(i=>i.id.startsWith("honest/") && i.kind==="text" && i.auto.includes("Nothing")===false),
  find(i=>i.id.startsWith("short/") && i.id.includes("/page1/") && i.auto === "tracked searches on page 1 of Google"),
  find(i=>i.id==="closing"),
@@ -67,3 +75,15 @@ console.log(`report copy: ${catalog.length} unique editable ids; all G1-G10 cate
 
 const startLine="5 of the 20 searches we track are now on page 1 (999 at the start).";
 assert.match(syncHeadlineNumbers([startLine],report)[0],new RegExp(`\\(${report.rankings!.summary.sinceStart!.page1.start} at the start\\)`));
+
+// Copy identities follow a column or labelled paragraph when adjacent content is added.
+const oneDevice='<section data-report-scope="r"><table><thead><tr><th>Search</th><th>On Google, phone</th></tr></thead><tbody><tr><td>tint</td><td>Position 5</td></tr></tbody></table><p><b>About these readings.</b> A short note.</p></section>';
+const bothDevices=oneDevice.replace('<th>On Google, phone</th>','<th>On Google, computer</th><th>On Google, phone</th>').replace('<td>Position 5</td>','<td>Position 8</td><td>Position 5</td>').replace('<p><b>About','<p>Another paragraph.</p><p><b>About');
+const tiny=reportCopy(oneDevice).items;
+const phone=tiny.find(i=>i.kind==='column' && i.auto==='On Google, phone')!;
+const phoneCell=tiny.find(i=>i.kind==='text' && i.auto==='Position 5')!;
+const note=tiny.find(i=>i.kind==='text' && i.auto==='A short note.')!;
+const changed=reportCopy(bothDevices,{}, {[phone.id]:{text:'Phone results'},[phoneCell.id]:{text:'Place 5'},[note.id]:{text:'A clearer note.'}});
+assert.match(changed.html,/<th>On Google, computer<\/th><th>Phone results<\/th>/);
+assert.match(changed.html,/<td>Position 8<\/td><td>Place 5<\/td>/);
+assert.match(changed.html,/Another paragraph.*A clearer note/s);

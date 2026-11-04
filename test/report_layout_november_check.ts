@@ -35,3 +35,6 @@ console.log("report layout: November review suppression, fake listings opt-in, c
 const waiting=renderGridPictures([{keyword:"ppf",now:{...now,day:"2026-10-29"},before:null}],"small","2026-11");
 assert.match(waiting,/gcard gcompare/);assert.match(waiting,/After: next scan not available/);
 assert.doesNotMatch(waiting,/0% now|75% now/);
+
+const {BRAND_CSS}=await import("../src/lib/report/brand/skin.ts");
+assert.match(BRAND_CSS,/gpics\.gsmall\{[^}]*grid-auto-flow:row dense/);

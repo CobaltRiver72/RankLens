@@ -121,7 +121,13 @@ export function reportCopy(html: string, client: ContentEdits = {}, draft: Conte
     const children = n.children.map(c => {
       let key = c.id || attr(c,"data-report-key") || c.tag;
       if (!c.id && !attr(c,"data-report-key")) {
-        if ((attr(c,"class") ?? "").split(/\s+/).includes("gcard")) key = `grid.${keyed(textOf(c.children.find(x=>x.tag==="h3") ?? c))}`;
+        if (c.tag === "th") key = `column.${keyed(textOf(c))}`;
+        else if (c.tag === "td" && c.columnHeader) key = `cell.${keyed(textOf(c.columnHeader))}`;
+        else if (c.tag === "p") {
+          const heading = c.children.find(x=>x.tag === "b" || x.tag === "strong");
+          key = `paragraph.${keyed(textOf(heading ?? c).replace(/\d[\d,.]*%?/g,"#"))}`;
+        }
+        else if ((attr(c,"class") ?? "").split(/\s+/).includes("gcard")) key = `grid.${keyed(textOf(c.children.find(x=>x.tag==="h3") ?? c))}`;
         else if (c.tag === "li") key = `line.${keyed(textOf(c).replace(/\d[\d,.]*%?/g,"#"))}`;
         else if (c.tag === "tr" && c.children.some(x=>x.tag==="td")) key = `row.${keyed(textOf(c.children.find(x=>x.tag==="td")!))}`;
         else { const cls = (attr(c,"class") ?? "").split(/\s+/)[0]; if (cls) key += `.${cls}`; }
