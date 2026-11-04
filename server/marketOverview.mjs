@@ -13,6 +13,7 @@ import { settingsOf, primaryDevice } from "../src/lib/report/settings.ts";
 import { eligibleChecks } from "../src/lib/rank/checkEligibility.ts";
 import fsp from "node:fs/promises";
 import nodePath from "node:path";
+import { createHash } from "node:crypto";
 import { clientIdentity, isBrandPrompt } from "../src/lib/ai/identity.ts";
 import { sourceLeaderboard } from "../src/lib/ai/metrics.ts";
 import { collectKeywordAi } from "./aiKeywords.mjs";
@@ -320,7 +321,7 @@ export function createMarketOverview({ store, ai = () => null, readTables, learn
   };
   // A copy of each overview on disk (cacheDir), so a restart (every deploy) serves the last one at once while the fresh one builds behind
   // it, instead of the first visitor waiting the whole build. Best effort: a missing or broken file is simply a cold build.
-  const fileOf = (key) => nodePath.join(cacheDir, `${Buffer.from(key).toString("base64url")}.json`);
+  const fileOf = (key) => nodePath.join(cacheDir, `${createHash("sha256").update(key).digest("hex")}.json`);
   function saveCopy(key, entry) {
     if (!cacheDir) return;
     const file = fileOf(key);
