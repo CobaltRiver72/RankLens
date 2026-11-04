@@ -11,10 +11,11 @@ import * as React from "react";
 import { ArrowDown, ArrowUp, Loader2 } from "lucide-react";
 import { SHARE_PLACES, type SharePlace } from "@/lib/market/share";
 import { SHARE_PLACE_WORD } from "@/lib/report/marketCharts";
+import { settingsOf, REPORT_SOURCES, type ReportSettings } from "@/lib/report/settings";
 import { clientTextProblem, MAX_BLOCK_TEXT, MAX_NOTE, MAX_TITLE } from "@/lib/report/custom";
 import { MAX_GOAL_NOTE, type GoalSet, type GoalTarget } from "@/lib/report/goals";
 import { monthLabel, nextMonthOf } from "@/lib/report/monthly";
-import { reportEditsSave, reportGoalsSave, reportLayout, reportOne, reportPrefsSave, type ReportLayout, type StoredReport } from "@/lib/reports/client";
+import { reportEditsSave, reportGoalsSave, reportLayout, reportOne, type ReportLayout, type StoredReport } from "@/lib/reports/client";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { CheckRow, Field, Select } from "@/components/ui/field";
@@ -22,7 +23,7 @@ import { Input } from "@/components/ui/input";
 import { Note } from "@/components/ui/note";
 import { Textarea } from "@/components/ui/textarea";
 import { ErrorNote, type Failure } from "@/views/reports/parts";
-import { ChoicesEditor, TemplatesBar } from "@/views/reports/Choices";
+import { ChoicesEditor } from "@/views/reports/Choices";
 
 /** A refusal from the server says why in plain words (a text that breaks a rule, a goal out of range): show that, not a generic line. */
 const said = (e: unknown, doing: string): Failure => {
@@ -104,8 +105,7 @@ export function Customise({ rep, onReport }: { rep: StoredReport; onReport: (r: 
               </Note>
             ))}
             <GoalsEditor layout={layout} month={month} busy={busy} onSave={(g) => void save("goals", "save the goals", () => reportGoalsSave(client, month, g))} />
-            <PrefsEditor layout={layout} busy={busy} onSave={(p) => void save("prefs", "save the client's preferences", () => reportPrefsSave(client, month, p))} />
-            <TemplatesBar client={client} month={month} layout={layout} onLayout={setLayout} onChanged={() => void reportOne(client, month).then((r) => r.report && onReport(r.report))} />
+            <p className="text-sm text-muted-foreground">Client defaults and reusable templates are in Reports → Settings.</p>
             <ChoicesEditor layout={layout} busy={!!busy} onSave={(patch) => void save("edits", "save these choices", () => reportEditsSave(client, month, patch))} />
             <DraftEditor layout={layout} busy={busy} onSave={(patch) => void save("edits", "save the changes to this draft", () => reportEditsSave(client, month, patch))} />
           </div>
@@ -183,14 +183,15 @@ function GoalsEditor({ layout, month, busy, onSave }: { layout: ReportLayout; mo
 
 // --- the client's preferences ----------------------------------------------------------------------------------------------------------------------------------
 
-function PrefsEditor({ layout, busy, onSave }: { layout: ReportLayout; busy: string | null; onSave: (p: { order: string[]; hidden: string[]; requirements: string[]; charts: { donut: boolean; bars: boolean } }) => void }) {
+export function PrefsEditor({ layout, busy, onSave }: { layout: ReportLayout; busy: string | null; onSave: (p: { order: string[]; hidden: string[]; requirements: string[]; charts: { donut: boolean; bars: boolean }; settings: ReportSettings }) => void }) {
   const prefs = layout.preferences;
-  const here = layout.sections; // the sections this report has, in the order it shows them (hidden ones last)
+  const [settings, setSettings] = React.useState(() => settingsOf(prefs));
+  const here = layout.catalog.map((id) => layout.sections.find((s) => s.id === id) ?? { id, heading: id, pinned: layout.pinned.includes(id), position: null }); // the sections this report has, in the order it shows them (hidden ones last)
   const [order, setOrder] = React.useState<string[]>([]);
   const [hidden, setHidden] = React.useState<string[]>(prefs.hidden);
   const [reqs, setReqs] = React.useState(prefs.requirements.join("\n"));
   const [charts, setCharts] = React.useState(prefs.charts);
-  const key = JSON.stringify([prefs.order, prefs.hidden, prefs.requirements, prefs.charts]);
+  const key = JSON.stringify([prefs.order, prefs.hidden, prefs.requirements, prefs.charts, prefs.settings]);
   React.useEffect(() => {
     // The editor's order: the client's order first, then the rest as the report shows them.
     const ids = here.map((s) => s.id);
@@ -198,12 +199,13 @@ function PrefsEditor({ layout, busy, onSave }: { layout: ReportLayout; busy: str
     setHidden(prefs.hidden);
     setReqs(prefs.requirements.join("\n"));
     setCharts(prefs.charts);
+    setSettings(settingsOf(prefs));
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
   const move = (i: number, d: -1 | 1) => setOrder((o) => (i + d < 0 || i + d >= o.length ? o : o.map((x, j) => (j === i + d ? o[i] : j === i ? o[i + d] : x))));
   const reqList = reqs.split("\n").map((l) => l.trim()).filter(Boolean);
   // A section the client's preferences already ask to lead stays where it is; saving writes the whole order as shown here, for the sections this report has.
   const nextOrder = order.length ? [...order, ...prefs.order.filter((id) => !order.includes(id))] : prefs.order;
-  const dirty = JSON.stringify([nextOrder, hidden, reqList, charts]) !== JSON.stringify([prefs.order, prefs.hidden, prefs.requirements, prefs.charts]);
+  const dirty = JSON.stringify([nextOrder, hidden, reqList, charts, settings]) !== JSON.stringify([prefs.order, prefs.hidden, prefs.requirements, prefs.charts, settingsOf(prefs)]);
   const heading = (id: string) => here.find((s) => s.id === id)?.heading || id;
   return (
     <div className="space-y-3 border-t pt-4">
@@ -211,6 +213,21 @@ function PrefsEditor({ layout, busy, onSave }: { layout: ReportLayout; busy: str
         <p className="text-sm font-medium">This client, every month</p>
         <p className="text-xs text-muted-foreground">Applies to every report built for this client from now on. Approved reports stay as they are. {prefs.saved ? "" : "Nothing is saved for this client yet."}</p>
       </div>
+      <Field label="Device" help="Drives rankings, Google market share and the headline. Both uses Computer for the headline and shows Phone alongside it.">
+        <Select value={settings.device} onChange={(e) => setSettings((s) => ({ ...s, device: e.target.value as ReportSettings["device"] }))}>
+          <option value="mobile">Phone</option><option value="desktop">Computer</option><option value="both">Both</option>
+        </Select>
+      </Field>
+      <div className="grid gap-2 sm:grid-cols-2">
+        {REPORT_SOURCES.map((source) => <CheckRow key={source} checked={settings.sources[source]} onChange={(on) => setSettings((s) => ({ ...s, sources: { ...s.sources, [source]: on } }))} label={({ ranks: "DataForSEO rank checks", searchConsole: "Search Console", mapGrid: "Map grid", businessProfile: "Google Business Profile", aiAnswers: "AI answers", aiOverview: "Google AI box (Overview)", analytics: "Google Analytics" })[source]} />)}
+      </div>
+      <Field label="Markets in the share">
+        <Select value={settings.markets} onChange={(e) => setSettings((s) => ({ ...s, markets: e.target.value as ReportSettings["markets"] }))}>
+          <option value="core">Core services only</option><option value="all">All tracked</option><option value="pick">Pick markets</option>
+        </Select>
+      </Field>
+      {settings.markets === "pick" && (layout.marketOptions ?? []).map((m) => <CheckRow key={m.id} checked={settings.marketIds.includes(m.id)} label={m.label} onChange={(on) => setSettings((s) => ({ ...s, marketIds: on ? [...s.marketIds, m.id] : s.marketIds.filter((id) => id !== m.id) }))} />)}
+      <CheckRow checked={settings.profiles} onChange={(on) => setSettings((s) => ({ ...s, profiles: on }))} label="Show the client's own social and directory listings in a separate small table" />
       {here.length > 0 && (
         <div className="space-y-1">
           <p className="text-xs font-medium">Sections: order and what to leave out</p>
@@ -235,7 +252,7 @@ function PrefsEditor({ layout, busy, onSave }: { layout: ReportLayout; busy: str
         <CheckRow checked={charts.donut} onChange={(on) => setCharts((c) => ({ ...c, donut: on }))} label="Draw the share of the market as a donut" />
         <CheckRow checked={charts.bars} onChange={(on) => setCharts((c) => ({ ...c, bars: on }))} label="Draw “Where you show up” as bars" />
       </div>
-      <Button disabled={!!busy || !dirty} onClick={() => onSave({ order: nextOrder, hidden, requirements: reqList, charts })}>
+      <Button disabled={!!busy || !dirty} onClick={() => onSave({ order: nextOrder, hidden, requirements: reqList, charts, settings })}>
         {busy === "prefs" && <Loader2 className="animate-spin" aria-hidden />}Save for this client
       </Button>
     </div>

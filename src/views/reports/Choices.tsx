@@ -54,7 +54,7 @@ function Pair({ label, before, after, options, onChange, note }: { label: string
 function SectionChoices({ s, heading, busy, onSave }: { s: LayoutSelection; heading: string; busy: boolean; onSave: (patch: Record<string, unknown>) => void }) {
   const [f, setF] = React.useState<SectionForm>(() => formOf(s.draft));
   React.useEffect(() => setF(formOf(s.draft)), [JSON.stringify(s.draft)]); // eslint-disable-line react-hooks/exhaustive-deps
-  const can = (k: string) => s.supports.includes(k);
+  const can = (k: string) => k !== "devices" && s.supports.includes(k);
   const patch = patchFromForm(s.draft, f);
   const introBad = f.intro.trim() ? clientTextProblem(f.intro.trim(), { label: "The intro", max: MAX_INTRO }) : null;
   const avail = s.available ?? {};
@@ -253,7 +253,7 @@ export function TemplatesBar({ client, month, layout, onLayout, onChanged }: { c
       setBusy(false);
     }
   };
-  const apply = (mode: "client" | "draft") =>
+  const apply = (mode: "client" | "draft" | "all-clients") =>
     run(async () => {
       onLayout((await reportTemplateApply(client, month, pick, mode)).layout);
       onChanged();
@@ -265,6 +265,7 @@ export function TemplatesBar({ client, month, layout, onLayout, onChanged }: { c
     hidden: p.hidden,
     charts: p.charts,
     selection: p.selection,
+    settings: p.settings,
     blocks: layout.blocks.filter((b) => b.on).map((b) => ({ title: b.title, text: b.text, after: b.after })),
     kpis: layout.kpis.filter((x) => x.on).map(({ metric, after, period, compare, title, caption }) => ({ metric, after, period, compare, title, caption })),
   };
@@ -289,6 +290,7 @@ export function TemplatesBar({ client, month, layout, onLayout, onChanged }: { c
         <Button variant="outline" disabled={busy || !pick} onClick={() => void apply("client")}>
           Use for every month of this client
         </Button>
+        <Button variant="outline" disabled={busy || !pick} onClick={() => void apply("all-clients")}>Apply to all clients</Button>
       </div>
       <div className="flex flex-wrap items-end gap-2">
         <Field label="Save what is set now as a template">

@@ -95,6 +95,7 @@ import { groupByDay } from "../src/lib/serp/changes.ts";
 import { mapsCheckCost } from "../src/lib/serp/depth.ts";
 import { createGeocoder } from "./geocode.mjs";
 import { gbpCompare, gbpGap, keywordsOf } from "./gbpTracker.mjs";
+import { settingsOf, reportDevices } from "../src/lib/report/settings.ts";
 import { eligibleChecks } from "../src/lib/rank/checkEligibility.ts";
 import { reportData, reportOptions } from "./reportData.mjs";
 import { marketSnapshot, specFromQuery } from "./snapshotData.mjs";
@@ -135,7 +136,7 @@ async function readBody(req) {
   }
 }
 
-export function createMarketApi({ store, scheduler, sendJson, spend = null, paid = null, now = Date.now, mapsLive = null, geocoder = createGeocoder(), gbp = null, grid = null, area = null, volumes = null, shots = null, readTables = null, readProject = null, overview = null, pullDeps = {}, competitorSpam = null, serpJobs = null, adaptDepths = null }) {
+export function createMarketApi({ store, scheduler, sendJson, spend = null, paid = null, now = Date.now, mapsLive = null, geocoder = createGeocoder(), gbp = null, grid = null, area = null, volumes = null, shots = null, readTables = null, readProject = null, overview = null, pullDeps = {}, competitorSpam = null, serpJobs = null, adaptDepths = null, reportPrefs = () => null }) {
   const days = (url, dflt) => {
     const n = Number(url.searchParams.get("days"));
     return Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), 3650) : dflt;
@@ -296,7 +297,7 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
         } catch {
           return sendJson(res, 400, { ok: false, code: "bad-request", message: "sel is not JSON" }), true;
         }
-        return sendJson(res, 200, { ok: true, ...reportData(store, project, month, selection, readTables ? (await readTables(["trackedKeyword"])).trackedKeyword.filter((k) => k.projectId === client) : []) }), true;
+        return sendJson(res, 200, { ok: true, ...reportData(store, { ...project, reportSettings: settingsOf(reportPrefs(client)) }, month, { ...selection, devices: reportDevices(settingsOf(reportPrefs(client))) }, readTables ? (await readTables(["trackedKeyword"])).trackedKeyword.filter((k) => k.projectId === client) : []) }), true;
       }
       // What a report can choose from for the rankings section: the days each tracked search was checked, with where the client stood (server/reportData.mjs).
       if (req.method === "GET" && p === "/api/market/report-options") {

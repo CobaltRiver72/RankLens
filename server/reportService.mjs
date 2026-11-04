@@ -7,6 +7,8 @@
 
 import { lineProblem } from "../src/lib/report/evidence.ts";
 import { renderReportHtml, prevMonth, nextMonthOf, htmlRuleProblem, reportSections } from "../src/lib/report/monthly.ts";
+import { groupMarkets } from "../src/lib/market/markets.ts";
+import { settingsOf, reportDevices } from "../src/lib/report/settings.ts";
 import { PINNED, SECTION_IDS, applyPatch, editsOf, headingOf, layOut, normalisePrefs, prefsOf, resolveCustom } from "../src/lib/report/custom.ts";
 import { buildGoalsPart, normaliseGoals, suggestGoals } from "../src/lib/report/goals.ts";
 import { draftPatchOf, normaliseTemplate } from "../src/lib/report/template.ts";
@@ -143,7 +145,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
   /** The choices that change what is READ when a report is built (dates, scans, chart blocks): a change in them takes a rebuild; the rest is only redrawn. */
   const builtWithOf = (clientId, month) => {
     const r = resolveCustom(prefsFor(clientId), editsFor(clientId, month));
-    return { rankings: r?.selection?.rankings ?? null, mapGrid: r?.selection?.mapGrid ?? null, kpis: r?.kpis ?? [] };
+    return { settings: settingsOf(prefsFor(clientId)), rankings: r?.selection?.rankings ?? null, mapGrid: r?.selection?.mapGrid ?? null, kpis: r?.kpis ?? [] };
   };
   /** The report with this client's preferences, this draft's edits and its goals laid on (stored in the report, so the page and an approved report keep what they were made with). */
   function decorate(report, clientId, month) {
@@ -179,7 +181,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
     // A report is built from the vault as it is now, not from a table read a moment ago (the Work Log was just written by the evidence run).
     clearTableCache();
     const { tables } = await readTables(TABLES);
-    return reportFor({ ...p, domain: projectDomain(p) ?? undefined }, { month, today: new Date(now()).toISOString().slice(0, 10), preparedBy, tables, withResults: true, share, hidden, selection, kpis, shareAt });
+    return reportFor({ ...p, reportSettings: settingsOf(prefsFor(p.id)), domain: projectDomain(p) ?? undefined }, { month, today: new Date(now()).toISOString().slice(0, 10), preparedBy, tables, withResults: true, share, hidden, selection, kpis, shareAt });
   }
   const make = buildFor ?? defaultBuild;
   // The owner's own headline replaces the built one on the page; the built one is kept (`builtHeadline`) so it can come back.
@@ -334,11 +336,17 @@ export function createReportService({ store, vault, buildFor, available = null, 
     return row ?? null;
   }
 
+  async function shareWithSettings(clientId, month, fallback = null) {
+    if (!overviewAt) return fallback;
+    const running = month >= ym(now());
+    const o = await overviewAt(clientId, running ? null : monthEndMs(month));
+    return snapshotOf(o, { month, kind: running ? "sofar" : "final", backfilled: !running });
+  }
   /** The snapshots a report for `month` reads: the month's, and the month before's. The month before is taken only when it is missing. */
   async function shareFor(clientId, month) {
     const nowRow = await ensureShare(clientId, month, { maxAgeMs: HOUR });
     const beforeRow = await ensureShare(clientId, monthBefore(month));
-    return { now: nowRow?.snapshot ?? null, before: beforeRow?.snapshot ?? null };
+    return { now: await shareWithSettings(clientId, month, nowRow?.snapshot), before: await shareWithSettings(clientId, monthBefore(month), beforeRow?.snapshot) };
   }
 
   /** The Market page's and the MCP's read: a month's snapshot with its changes against the month before, and which months are stored. */
@@ -351,13 +359,15 @@ export function createReportService({ store, vault, buildFor, available = null, 
     // The month running is taken on first read; an older month is only read (a rebuild is the owner's button: POST /api/reports/market-share/run).
     const row = await ensureShare(clientId, m, { maxAgeMs: DAY, allowTake: m === cur });
     const beforeRow = store.marketShare.get(clientId, monthBefore(m));
+    const snapshot = row ? await shareWithSettings(clientId, m, row.snapshot) : null;
+    const before = beforeRow ? await shareWithSettings(clientId, monthBefore(m), beforeRow.snapshot) : null;
     return {
       month: m,
       stored: !!row,
       kind: row?.kind ?? null,
       takenAt: row?.takenAt ?? null,
-      snapshot: row?.snapshot ?? null,
-      view: row?.snapshot ? viewOf(row.snapshot, beforeRow?.snapshot ?? null) : null,
+      snapshot,
+      view: snapshot ? viewOf(snapshot, before) : null,
       months: store.marketShare.months(clientId),
     };
   }
@@ -539,7 +549,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
       const resolved = resolveCustom(prefsFor(clientId), editsFor(clientId, month));
       // The stored Share of market snapshot of any month (a chart block reads two); only what is stored, never taken here.
       const shareAt = async (m) => store.marketShare.get(clientId, m)?.snapshot ?? null;
-      const built = await make(p, month, { preparedBy: prepared ?? undefined, share, hidden, selection: resolved?.selection ?? {}, kpis: resolved?.kpis ?? [], shareAt });
+      const built = await make(p, month, { preparedBy: prepared ?? undefined, share, hidden, selection: { ...resolved?.selection, rankings: { ...resolved?.selection?.rankings, devices: reportDevices(settingsOf(prefsFor(clientId))) } }, kpis: resolved?.kpis ?? [], shareAt });
       // The owner's headline as it is NOW, not as it was before the build: one saved while this build ran would otherwise be written over.
       const edit = store.get(clientId, month, { body: true })?.headlineEdit ?? null;
       const { hiddenByOwner: _o, ...plain } = { ...withEdit(built, edit), builtWith: builtWithOf(clientId, month) };
@@ -634,6 +644,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
       month,
       status: row?.status ?? "none",
       locked: row?.status === "approved",
+      marketOptions: groupMarkets(((await vault.read(["trackedKeyword"]))?.tables.trackedKeyword ?? []).filter((k) => k.projectId === clientId && k.status !== "retired"), { cities: (await project(clientId)).cities ?? [] }).map((m) => ({ id: m.id, label: `${m.service} in ${m.area}` })),
       preferences: { ...prefs, updatedAt: prefsRow?.updatedAt ?? null, updatedBy: prefsRow?.updatedBy ?? null, saved: !!prefsRow },
       draftEdits: row ? { ...edits, updatedAt: editsRow?.updatedAt ?? null, updatedBy: editsRow?.updatedBy ?? null } : null,
       sections,
@@ -668,6 +679,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
     const before = prefsFor(clientId);
     if (dryRun) return { dryRun: true, before, after: next, drafts: store.draftMonths(clientId) };
     store.custom.savePrefs({ client: clientId, prefs: next, by, now: now() });
+    if (JSON.stringify(settingsOf(before)) !== JSON.stringify(settingsOf(next))) await takeShare({ clientId, month: ym(now()) });
     const redrawn = [];
     for (const month of store.draftMonths(clientId)) {
       try {
@@ -760,6 +772,12 @@ export function createReportService({ store, vault, buildFor, available = null, 
     const t = store.templates.get(id);
     if (!t) throw bad(404, "not-found", "No such template.");
     if (t.archived) throw bad(409, "template-archived", "That template is archived: un-archive it first.");
+    if (mode === "all-clients") {
+      const projects = ((await vault.read(["project"]))?.tables.project ?? []).filter((p) => p && !p.trashedAt && !p.deletedAt);
+      const results = [];
+      for (const p of projects) results.push({ clientId: p.id, ...(await savePrefs({ clientId: p.id, prefs: t.spec.prefs, by, dryRun })) });
+      return { dryRun, template: { id: t.id, name: t.name }, mode, results };
+    }
     if (mode === "client") {
       const r = await savePrefs({ clientId, prefs: t.spec.prefs, by, dryRun });
       return { ...r, template: { id: t.id, name: t.name }, mode };
@@ -884,6 +902,10 @@ export function createReportService({ store, vault, buildFor, available = null, 
         if (p === "/api/reports/prefs") return sendJson(res, 200, { ok: true, ...(await savePrefs({ ...common, prefs: b.prefs })), layout: await layoutRead({ clientId: client, month: month || ym(now()) }) }), true;
         if (p === "/api/reports/edits") return sendJson(res, 200, { ok: true, ...(await editDraft({ ...common, month, patch: b.patch })), layout: await layoutRead({ clientId: client, month }) }), true;
         return sendJson(res, 200, { ok: true, ...(await setGoals({ ...common, month, goals: b.goals })), layout: await layoutRead({ clientId: client, month }) }), true;
+      }
+      if (req.method === "GET" && p === "/api/reports/settings") {
+        await project(client);
+        return sendJson(res, 200, { ok: true, settings: settingsOf(prefsFor(client)) }), true;
       }
       // --- templates ---
       if (req.method === "GET" && p === "/api/reports/templates") return sendJson(res, 200, { ok: true, templates: store.templates.list({ archived: url.searchParams.get("archived") === "1" }) }), true;

@@ -14,6 +14,7 @@
 // Pure: the report service, the Market page, the report and the MCP all load it. Nothing here reads a store or spends.
 // ---------------------------------------------------------------------------
 
+import type { ReportSettings } from "../report/settings.ts";
 import type { CellState, Market, MarketOverview, Place } from "./types.ts";
 import { PLACES } from "./types.ts";
 
@@ -68,6 +69,7 @@ export type ShareKind = "final" | "sofar" | "unavailable";
 
 export interface ShareSnapshot {
   v: 1;
+  settings?: ReportSettings;
   client: { id: string; name: string };
   month: string;
   /** final: the month's end, frozen. sofar: the month still running, replaced as it goes. unavailable: nothing stored to rebuild it from (`note` says why). */
@@ -147,6 +149,7 @@ export function snapshotOf(o: MarketOverview, x: { month: string; kind: Exclude<
   const everywhereOff = SHARE_PLACES.filter((p) => markets.length > 0 && markets.every((m) => m.notMeasured.includes(p)));
   return {
     v: 1,
+    settings: o.reportSettings,
     client: { id: o.client.id, name: o.client.name },
     month: x.month,
     kind: x.kind,

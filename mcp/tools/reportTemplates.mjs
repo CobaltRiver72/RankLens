@@ -49,6 +49,7 @@ export function registerReportTemplateTools(server) {
         about: z.string().max(160).optional().describe("One line: what this template is for."),
         order: z.array(z.string().max(40)).max(30).optional(),
         hidden: z.array(z.string().max(40)).max(30).optional(),
+        settings: z.record(z.string(), z.unknown()).optional().describe("Client report settings: device mobile|desktop|both, sources, markets core|all|pick, marketIds, profiles."),
         charts: z.object({ donut: z.boolean().optional(), bars: z.boolean().optional() }).optional(),
         selection: SEL.optional(),
         blocks: z.array(z.object({ title: z.string().min(1).max(80), text: z.string().min(1).max(600), after: z.string().max(40) })).max(6).optional(),
@@ -57,8 +58,8 @@ export function registerReportTemplateTools(server) {
         dryRun: DRY_RUN,
       },
     },
-    guarded(async ({ id, name, about, order, hidden, charts, selection, blocks, kpis, archived, dryRun }) => {
-      const template = Object.fromEntries(Object.entries({ name, about, order, hidden, charts, selection, blocks, kpis }).filter(([, v]) => v !== undefined));
+    guarded(async ({ id, name, about, order, hidden, charts, selection, settings, blocks, kpis, archived, dryRun }) => {
+      const template = Object.fromEntries(Object.entries({ name, about, order, hidden, charts, selection, settings, blocks, kpis }).filter(([, v]) => v !== undefined));
       const r = await api("POST", "/templates", { id, template, archived, by: "claude", dryRun: !!dryRun });
       if (dryRun) return json(writeReport(`Would ${id ? "update" : "create"} the template "${name}".`, { dryRun: true, wrote: false, changes: [{ field: "template", before: r.before ?? null, after: r.after }] }));
       return json({ ...writeReport(`Template "${r.template.name}" ${id ? "saved" : "created"}${r.template.archived ? " (archived)" : ""}. No client or report was changed.`, { dryRun: false, wrote: true, changes: [{ field: "template", before: null, after: { id: r.template.id, name: r.template.name, versions: r.template.versions } }] }), template: r.template });
@@ -71,7 +72,7 @@ export function registerReportTemplateTools(server) {
       title: "Apply a report template to a client or a draft",
       description:
         "Write (dryRun: true first, show the owner). mode \"client\": the template becomes the client's DEFAULT for every report (its order, hidden sections, pictures and section choices replace the fields it sets; the client's drafts are redrawn; approved reports are not touched). mode \"draft\": applies it to ONE DRAFT (default month: last month): the same, plus the text and chart blocks it has that the draft does not already have. REFUSED on an approved report (draft mode). Nothing is sent; approving stays the owner's.",
-      inputSchema: { project: PROJECT, template: z.string().describe("A template id or its name (report_templates)."), mode: z.enum(["client", "draft"]), month: MONTH.optional().describe("Draft mode: the report month (default: last month)."), dryRun: DRY_RUN },
+      inputSchema: { project: PROJECT, template: z.string().describe("A template id or its name (report_templates)."), mode: z.enum(["client", "draft", "all-clients"]), month: MONTH.optional().describe("Draft mode: the report month (default: last month)."), dryRun: DRY_RUN },
     },
     guarded(async ({ project, template, mode, month, dryRun }) => {
       const p = await resolveProject(project);
@@ -80,6 +81,7 @@ export function registerReportTemplateTools(server) {
       const t = templates.find((x) => x.id === template || x.name.toLowerCase() === String(template).toLowerCase());
       if (!t) throw new Error(`No template "${template}". report_templates lists them.`);
       const r = await api("POST", `/templates/apply?client=${q(p.id)}&month=${q(m)}`, { id: t.id, mode, by: "claude", dryRun: !!dryRun });
+      if (mode === "all-clients") return json({ template: r.template, results: r.results, dryRun: !!dryRun, wrote: !dryRun });
       const changes = Object.keys(r.after ?? {}).filter((k) => JSON.stringify(r.before?.[k]) !== JSON.stringify(r.after[k])).map((k) => ({ field: k, before: r.before?.[k], after: r.after[k] }));
       const where = mode === "client" ? `${p.name}'s defaults (every month)` : `the ${m} draft`;
       if (!changes.length) return json({ project: projectRef(p), template: r.template, ...writeReport(`Nothing to change: ${where} already has this template's choices.`, { dryRun: !!dryRun, wrote: false, changes: [] }) });

@@ -1,3 +1,5 @@
+import { reportSources } from "../../src/lib/report/sources.ts";
+import { settingsOf, reportDevices } from "../../src/lib/report/settings.ts";
 // The monthly client report (roadmap §3.6; src/lib/report/monthly.ts, docs/REPORTS-PLAN.md).
 // The SERVER builds every client's report by itself on the 4th of each month, as a DRAFT the owner reviews and approves
 // (server/reportService.mjs). These tools read what is stored; they no longer compose anything, and they never approve:
@@ -107,7 +109,16 @@ async function gbpFor(p, month, enc = encodeURIComponent) {
 
 /** One client's report from the tables already read. */
 export async function reportFor(p, { month, today, preparedBy, tables, withResults, share = null, hidden = [], selection = {}, kpis = [], shareAt = null }) {
-  const gscClient = await gscClientForProject(p.id);
+  let reportSettings = p.reportSettings;
+  if (!reportSettings) {
+    const body = await soft(async () => (await authedFetch(`/api/reports/settings?client=${encodeURIComponent(p.id)}`)).json());
+    reportSettings = body?.settings;
+  }
+  const settings = settingsOf({ settings: reportSettings });
+  const sources = settings.sources;
+  selection = { ...selection, rankings: { ...selection.rankings, devices: reportDevices(settings) } };
+  hidden = [...new Set([...hidden, "authority", ...(!sources.ranks ? ["rankings", "marketChanges", "googleShots"] : []), ...(!sources.searchConsole ? ["search"] : []), ...(!sources.mapGrid ? ["mapGrid"] : []), ...(!sources.businessProfile ? ["gbp", "gbpTable"] : []), ...(!sources.aiAnswers ? ["ai"] : []), ...(!sources.analytics ? ["analytics"] : [])])];
+  const gscClient = sources.searchConsole ? await gscClientForProject(p.id) : null;
   let readers = null;
   let gscNote;
   // Numbers only inside the stored, synced, settled history (lib/gsc/coverage.ts).
@@ -223,7 +234,7 @@ export async function reportFor(p, { month, today, preparedBy, tables, withResul
   }
   // Your share of the market: the stored snapshots of the month and the month before, handed in by the server (nothing is read or spent here).
   const marketShare = share ? buildMarketShare(share.now, share.before) : null;
-  const input = await gatherReport({ client: { id: p.id, name: p.name, domain: p.domain || undefined }, month, today, preparedBy, marketShare, hidden, readers, gscNote, tables: { ...tables, issueEvents }, workNotes, range, ai, local, rankings, authority, market: marketChanges, issueAfter, analytics, analyticsNote, gbp, aiKeywords });
+  const input = await gatherReport(reportSources({ client: { id: p.id, name: p.name, domain: p.domain || undefined }, month, today, preparedBy, marketShare, hidden, readers, gscNote, tables: { ...tables, issueEvents }, workNotes, range, ai, local, rankings, authority, market: marketChanges, issueAfter, analytics, analyticsNote, gbp, aiKeywords }, settings));
   // For the person reviewing the report: why a part is not in it (never printed in the page).
   const tracked = (tables.trackedKeyword || []).filter((k) => k.projectId === p.id && k.status !== "retired").length;
   const gaps = [];

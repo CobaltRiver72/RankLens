@@ -75,6 +75,7 @@ export interface LayoutSelection {
   available?: { keywords?: RankOption[] | string[]; scans?: GridOption[]; platforms?: string[]; items?: ({ id: string; line: string } | string)[] };
 }
 export interface ReportLayout {
+  marketOptions?: { id: string; label: string }[];
   month: string;
   status: ReportStatus;
   locked: boolean;
@@ -119,7 +120,7 @@ export interface TemplateRow {
 export const reportTemplates = () => call<{ templates: TemplateRow[] }>("GET", "/templates");
 export const reportTemplateSave = (template: Record<string, unknown>, id?: string) => call<{ template: TemplateRow }>("POST", "/templates", { template, ...(id ? { id } : {}) });
 /** "client": the template becomes the client's default; "draft": applied to this draft. */
-export const reportTemplateApply = (client: string, month: string, id: string, mode: "client" | "draft") => call<{ layout: ReportLayout }>("POST", `/templates/apply?client=${q(client)}&month=${q(month)}`, { id, mode });
+export const reportTemplateApply = (client: string, month: string, id: string, mode: "client" | "draft" | "all-clients") => call<{ layout: ReportLayout }>("POST", `/templates/apply?client=${q(client)}&month=${q(month)}`, { id, mode });
 
 // --- share of market: the stored monthly snapshots (src/lib/market/share.ts) ---
 import type { ShareKind, ShareSnapshot, ShareView } from "@/lib/market/share";

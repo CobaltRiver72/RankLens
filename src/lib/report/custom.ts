@@ -12,6 +12,7 @@
 // An approved report is never changed: that is the server's rule (reportStore.mjs); this file is the pure part and knows nothing about status.
 // ---------------------------------------------------------------------------
 
+import { settingsOf, normaliseReportSettings, type ReportSettings } from "./settings.ts";
 import { ruleBrokenBy } from "../placement/guards.ts";
 import { JARGON, NEVER_TACTICS, plainText } from "./brand/plain.ts";
 import { KIT_GROUPS, type BrandSection } from "./brand/skin.ts";
@@ -85,6 +86,7 @@ export function clientTextProblem(text: unknown, o: { label: string; max: number
 // --- preferences (per client) ---------------------------------------------------------------------------------------------------------------------------
 
 export interface ReportPrefs {
+  settings?: ReportSettings;
   /** Section ids that go first, in this order; every other section follows in the usual order. Empty: the usual order. */
   order: string[];
   /** Section ids left out of every report (never "honest"). */
@@ -113,8 +115,8 @@ function sectionList(raw: unknown, label: string, { allowShort = false, notPinne
 export function normalisePrefs(raw: unknown, base: ReportPrefs = DEFAULT_PREFS): ReportPrefs {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("Preferences are an object: { order?, hidden?, requirements?, charts? }.");
   const r = raw as Record<string, unknown>;
-  for (const k of Object.keys(r)) if (!["order", "hidden", "requirements", "charts", "selection"].includes(k)) throw new Error(`Unknown preference "${k}": use order, hidden, requirements, charts, selection.`);
-  const out: ReportPrefs = { ...base, charts: { ...base.charts }, selection: { ...(base.selection ?? {}) } };
+  for (const k of Object.keys(r)) if (!["order", "hidden", "requirements", "charts", "selection", "settings"].includes(k)) throw new Error(`Unknown preference "${k}": use order, hidden, requirements, charts, selection.`);
+  const out: ReportPrefs = { ...base, settings: normaliseReportSettings(r.settings ?? {}, settingsOf(base)), charts: { ...base.charts }, selection: { ...(base.selection ?? {}) } };
   if (r.selection !== undefined) {
     const patch = normaliseSelection(r.selection);
     const bad = defaultsProblem(patch);

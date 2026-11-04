@@ -187,6 +187,7 @@ export interface TimelineChange {
 }
 
 export interface MarketOverview {
+  reportSettings?: import("../report/settings.ts").ReportSettings;
   client: { id: string; name: string; domain: string | null };
   /** ISO time the overview was built. */
   asOf: string;

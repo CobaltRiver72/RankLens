@@ -9,7 +9,7 @@
 // ---------------------------------------------------------------------------
 
 import { MIN_AI_READINGS, overviewWords } from "../ai/sample.ts";
-import { primaryDevice } from "../report/settings.ts";
+import { primaryDevice, settingsOf, type ReportSettings } from "../report/settings.ts";
 import { aiCell, gridCell, hardToWin, isFarFromShop, mapPackCell, marketStatus, offCell, organicCell } from "./visibility.ts";
 import { DEFAULT_SERVICE_RULES, groupMarkets, marketForText, marketIdOf, type MarketKeyword, type ServiceRules, type StoredVolumeIn } from "./markets.ts";
 import { aheadMap, aheadOrganic, buildEntities, type CheckIn, type GridIn } from "./entities.ts";
@@ -42,9 +42,11 @@ export interface TrackedIn extends MarketKeyword {
 
 export interface OverviewInputs {
   now: number;
+  coreServices?: string[];
+  gscImpressions?: readonly { query: string; impressions: number }[];
   project: {
     id: string;
-    reportSettings?: { device?: "mobile" | "desktop" | "both" };
+    reportSettings?: ReportSettings;
     name: string;
     domain: string | null;
     /** The business's names (project name, Google Business name): how its map listing is recognised. */
@@ -136,7 +138,15 @@ const fromPin = (c: CheckIn): boolean | null => (c.fromKind ? c.fromKind === "ho
 export function buildOverview(i: OverviewInputs): MarketOverview {
   const p = i.project;
   const keywords = i.keywords.filter((k) => k.status !== "retired");
-  const intents = groupMarkets(keywords, { cities: p.cities, volumes: i.volumes, rules: i.serviceRules });
+  const settings = settingsOf({ settings: p.reportSettings });
+  const core = new Set((i.coreServices ?? []).map((s) => marketIdOf(s, [], undefined, i.serviceRules).split("|")[0]));
+  const intents = groupMarkets(keywords, { cities: p.cities, volumes: i.volumes, rules: i.serviceRules })
+    .filter((m) => settings.markets === "all" || (settings.markets === "pick" ? settings.marketIds.includes(m.id) : core.size ? core.has(m.service.toLowerCase()) : m.tier === "money"))
+    .map((m) => {
+      if (m.demand) return m;
+      const impressions = (i.gscImpressions ?? []).filter((r) => m.keywords.some((k) => rosterKey(k) === rosterKey(r.query))).reduce((n, r) => n + r.impressions, 0);
+      return impressions ? { ...m, demand: { searches: impressions, worthUsd: null, source: "Search Console impressions" } } : m;
+    });
   const haveDemand = intents.some((m) => m.demand);
   const marketOfKeyword: Record<string, string> = Object.fromEntries(keywords.map((k) => [rosterKey(k.query), marketIdOf(k.query, p.cities, k.location, i.serviceRules)]));
   const kwOfMarket = (id: string) => Object.entries(marketOfKeyword).filter(([, m]) => m === id).map(([k]) => k);
@@ -260,6 +270,11 @@ export function buildOverview(i: OverviewInputs): MarketOverview {
       cells.grid = hardToWin(cells.grid, miles);
     }
 
+    const sources = settings.sources;
+    if (!sources.ranks) { cells.organic = offCell(); cells.mapPack = offCell(); }
+    if (!sources.mapGrid) cells.grid = offCell();
+    if (!sources.aiAnswers) { cells.ai = offCell(); cells.aiKeyword = offCell(); }
+    if (!sources.aiOverview || !sources.ranks) cells.aiOverview = offCell();
     // Who is ahead, per place.
     const ahead: Market["ahead"] = [];
     if (cells.organic.state !== "off" && cells.organic.state !== "win") {
@@ -333,11 +348,12 @@ export function buildOverview(i: OverviewInputs): MarketOverview {
   }
   // The keyword runs (the keyword as typed, in the assistants and Google's AI Overview): AI-KW's input, kept as it comes.
   const aiKeywordRuns = i.aiKeywordRuns ?? [];
+  const allowedKeywords = new Set(intents.flatMap((m) => m.keywords.map(rosterKey)));
   const entities = buildEntities({
     marketOfKeyword,
-    organic,
-    maps,
-    grid: i.grid,
+    organic: organic.filter((c) => allowedKeywords.has(rosterKey(c.keyword))),
+    maps: maps.filter((c) => allowedKeywords.has(rosterKey(c.keyword))),
+    grid: i.grid.filter((g) => allowedKeywords.has(rosterKey(g.keyword))),
     aiRuns: aiRows,
     marketOfPrompt: promptMarket,
     aiKeywordRuns,
@@ -438,7 +454,7 @@ export function buildOverview(i: OverviewInputs): MarketOverview {
   if (countCycles === 1) notes.push("AI has one reading: a single cycle can swing; the cell shows how many answers it is made of.");
   if (kwNewest.size) notes.push("AI · keyword counts each tracked keyword as typed, brand keywords left out; Google's AI Overview comes from the SERP check, the other platforms from the keyword switch.");
 
-  return { client: { id: p.id, name: p.name, domain: p.domain }, asOf: iso(i.now), checkedFrom, coverage, markets, competitors, chosenCheck, causes, moves, competitorMap, timeline, notes };
+  return { reportSettings: settings, client: { id: p.id, name: p.name, domain: p.domain }, asOf: iso(i.now), checkedFrom, coverage, markets, competitors, chosenCheck, causes, moves, competitorMap, timeline, notes };
 }
 
 const ctr = (pos: number) => Math.round((expectedCtr(pos) / expectedCtr(1)) * 1000) / 1000;

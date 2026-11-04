@@ -90,14 +90,15 @@ export function registerReportCustomTools(server) {
         order: z.array(SECTION).max(30).optional().describe("Section ids to lead with, in order."),
         hidden: z.array(SECTION).max(30).optional().describe("Section ids to leave out every month."),
         requirements: z.array(z.string().min(1).max(200)).max(12).optional().describe("The client's requirements, one short note each."),
+        settings: z.record(z.string(), z.unknown()).optional().describe("Client report settings: device mobile|desktop|both, sources, markets core|all|pick, marketIds, profiles."),
         charts: z.object({ donut: z.boolean().optional(), bars: z.boolean().optional() }).optional(),
         selection: SELECTION.optional().describe("The client's DEFAULT choices for every report (include, exclude, pin, limit, devices, compare.vs, size, text). Dates and scans for one keyword belong to a draft, not here."),
         dryRun: DRY_RUN,
       },
     },
-    guarded(async ({ project, order, hidden, requirements, charts, selection, dryRun }) => {
+    guarded(async ({ project, order, hidden, requirements, charts, selection, settings, dryRun }) => {
       const p = await resolveProject(project);
-      const prefs = Object.fromEntries(Object.entries({ order, hidden, requirements, charts, selection }).filter(([, v]) => v !== undefined));
+      const prefs = Object.fromEntries(Object.entries({ order, hidden, requirements, charts, selection, settings }).filter(([, v]) => v !== undefined));
       if (!Object.keys(prefs).length) throw new Error("Nothing to set: give order, hidden, requirements, charts or selection.");
       const r = await api("POST", `/prefs?client=${q(p.id)}`, { prefs, by: "claude", dryRun: !!dryRun });
       const same = JSON.stringify(r.before) === JSON.stringify(r.after);

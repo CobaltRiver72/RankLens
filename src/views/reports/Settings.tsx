@@ -1,3 +1,6 @@
+import { PrefsEditor } from "./Customise";
+import { TemplatesBar } from "./Choices";
+import { reportLayout, reportPrefsSave, type ReportLayout } from "@/lib/reports/client";
 // Reports → Settings: everything about branding and the defaults of a report, in one place. The agencies (add, edit, hide or show; never delete), the default
 // "Prepared by", and which brand each client's reports use (many at once). Shop Positioner is built in and can't be edited.
 import * as React from "react";
@@ -17,6 +20,7 @@ import { PreparedByField, usePreparedBy } from "@/views/reports/parts";
 export function ReportSettings() {
   return (
     <div className="space-y-6">
+      <ClientReportDefaults />
       <AgenciesSection />
       <PreparedBySection />
       <ClientBrandsSection />
@@ -148,4 +152,25 @@ function ClientBrandsSection() {
       )}
     </Section>
   );
+}
+
+function ClientReportDefaults() {
+  const projects = useLiveQuery(() => db.project.toArray(), []);
+  const [client, setClient] = React.useState("");
+  const [layout, setLayout] = React.useState<ReportLayout | null>(null);
+  const [busy, setBusy] = React.useState<string | null>(null);
+  const [error, setError] = React.useState("");
+  const month = new Date().toLocaleDateString("en-CA").slice(0, 7);
+  React.useEffect(() => {
+    let active = true;
+    setLayout(null); setError("");
+    if (client) void reportLayout(client, month).then((l) => { if (active) setLayout(l); }, (e) => { if (active) setError(String(e.message)); });
+    return () => { active = false; };
+  }, [client, month]);
+  return <Section title="Client report settings" description="One place for each client's report and market share. Defaults apply to every SEO client; Phone and Core services are selected until changed.">
+    <Select value={client} onChange={(e) => setClient(e.target.value)}><option value="">Choose a client…</option>{(projects ?? []).filter((p) => !p.trashedAt).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</Select>
+    {error && <p role="alert" className="text-sm text-bad">{error}</p>}
+    {layout && <><PrefsEditor layout={layout} busy={busy} onSave={(prefs) => { setBusy("prefs"); setError(""); void reportPrefsSave(client, month, prefs).then((r) => setLayout(r.layout), (e) => setError(String(e.message))).finally(() => setBusy(null)); }} />
+      <TemplatesBar client={client} month={month} layout={layout} onLayout={setLayout} onChanged={() => {}} /></>}
+  </Section>;
 }

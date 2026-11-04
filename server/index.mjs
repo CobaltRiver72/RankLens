@@ -1590,7 +1590,16 @@ async function getMarketOverview() {
     costs: () => costStore,
     gapTools,
     // The last overview of each client on disk: a restart serves it at once while the fresh one builds.
-    cacheDir: path.join(STATE_DIR, "cache", "market-overview"),
+    cacheDir: path.join(STATE_DIR, "cache", "market-overview-report-v2"),
+    reportPrefs: (id) => reportStore?.custom.prefs(id)?.prefs,
+    searchImpressions: async (p, at) => {
+      if (!gscAccess) return [];
+      const c = (await import("../companion/registry.mjs")).getClients().find((c) => c.projectId === p.id);
+      if (!c?.gscProperty) return [];
+      const end = new Date(at).toISOString().slice(0, 10);
+      const start = end.slice(0, 7) + "-01";
+      return (await gscAccess.read("queries", c.gscProperty, start, end, { limit: 100000 })).rows ?? [];
+    },
   });
   return marketOverviewRef;
 }
@@ -1772,7 +1781,7 @@ async function startMarket() {
       serpJobs.startSweep();
       serpJobsRef = serpJobs;
     });
-    marketApi = createMarketApi({ store: opened.store, scheduler, adaptDepths: depthAdapter, sendJson: json, paid, serpJobs, overview: getMarketOverview, spend: companion.spend, gbp: gbpTracker, grid: gridScanner, area: areaTracker, volumes: volumeTracker, shots: shotTracker, readTables: async (names) => (await M0.createInProcessVault(vault.handle, "market-api").read(names))?.tables ?? {}, readProject: async (id) => (((await M0.createInProcessVault(vault.handle, "market-api").read(["project"]))?.tables.project) || []).find((p) => p.id === id && !p.trashedAt) ?? null, mapsLive: (await import("./rankScheduler.mjs")).dataforseoMapsLive() });
+    marketApi = createMarketApi({ store: opened.store, reportPrefs: (id) => reportStore?.custom.prefs(id)?.prefs, scheduler, adaptDepths: depthAdapter, sendJson: json, paid, serpJobs, overview: getMarketOverview, spend: companion.spend, gbp: gbpTracker, grid: gridScanner, area: areaTracker, volumes: volumeTracker, shots: shotTracker, readTables: async (names) => (await M0.createInProcessVault(vault.handle, "market-api").read(names))?.tables ?? {}, readProject: async (id) => (((await M0.createInProcessVault(vault.handle, "market-api").read(["project"]))?.tables.project) || []).find((p) => p.id === id && !p.trashedAt) ?? null, mapsLive: (await import("./rankScheduler.mjs")).dataforseoMapsLive() });
     marketState = "on";
   } catch (e) {
     marketState = "unavailable";

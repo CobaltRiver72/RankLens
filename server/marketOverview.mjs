@@ -8,6 +8,7 @@
 // of the page "not measured", never a made-up number. Every LinkMap-visible text passes lmGuard in the /api/v1 route.
 // ---------------------------------------------------------------------------
 
+import { settingsOf } from "../src/lib/report/settings.ts";
 import { eligibleChecks } from "../src/lib/rank/checkEligibility.ts";
 import fsp from "node:fs/promises";
 import nodePath from "node:path";
@@ -57,7 +58,7 @@ const miles = (a, b) => {
  *   now?: () => number,
  * }} o
  */
-export function createMarketOverview({ store, ai = () => null, readTables, learn = async () => null, base = () => null, gapTools = null, history = () => null, costs = () => null, now = Date.now, cacheDir = null }) {
+export function createMarketOverview({ store, ai = () => null, readTables, learn = async () => null, base = () => null, gapTools = null, history = () => null, costs = () => null, now = Date.now, cacheDir = null, reportPrefs = () => null, searchImpressions = async () => [] }) {
   const cache = new Map();
   const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
 
@@ -154,7 +155,7 @@ export function createMarketOverview({ store, ai = () => null, readTables, learn
   /** Everything the pure builder needs, as of `at` (null: now). `slim` skips what a status-only read does not use. */
   async function collect(clientId, { at = null, slim = false } = {}) {
     if (!store) throw fail(503, "market-store-unavailable", "The market store isn't available on this server.");
-    const t = await readTables(["project", "trackedKeyword", ...(slim ? [] : ["issue", "workItem", "linkVendor"])]);
+    const t = await readTables(["project", "trackedKeyword", "servicePage", ...(slim ? [] : ["issue", "workItem", "linkVendor"])]);
     const p = (t.project ?? []).find((x) => x && x.id === clientId && live(x));
     if (!p) throw fail(404, "not-found", "No such client.");
     const tracked = (t.trackedKeyword ?? []).filter((k) => k && k.projectId === clientId && k.status !== "retired");
@@ -180,7 +181,9 @@ export function createMarketOverview({ store, ai = () => null, readTables, learn
 
     const inputs = {
       now: asOf,
-      project: { id: p.id, reportSettings: p.reportSettings, name: p.name, domain, names: [p.business?.gmbName, p.business?.legalName, p.name].filter(Boolean), cities: p.cities ?? [], homePoint: p.homePoint ?? null, competitorDomains: p.competitorDomains ?? [], rankSchedule: p.rankSchedule ?? null, mapsSchedule: p.mapsSchedule ?? null, mapGrid: p.mapGrid ?? null, aiTracking: p.aiTracking ?? null, keywordVolumes: p.keywordVolumes ?? null },
+      project: { id: p.id, reportSettings: settingsOf(reportPrefs(p.id)), name: p.name, domain, names: [p.business?.gmbName, p.business?.legalName, p.name].filter(Boolean), cities: p.cities ?? [], homePoint: p.homePoint ?? null, competitorDomains: p.competitorDomains ?? [], rankSchedule: p.rankSchedule ?? null, mapsSchedule: p.mapsSchedule ?? null, mapGrid: p.mapGrid ?? null, aiTracking: p.aiTracking ?? null, keywordVolumes: p.keywordVolumes ?? null },
+      coreServices: (t.servicePage ?? []).filter((s) => s.projectId === p.id && s.core).map((s) => s.name),
+      gscImpressions: await searchImpressions(p, asOf).catch(() => []),
       keywords: tracked,
       aiPrompts: p.aiPrompts ?? [],
       organic,
@@ -346,7 +349,7 @@ export function createMarketOverview({ store, ai = () => null, readTables, learn
   };
 
   /** One client's overview. */
-  const overview = (clientId) => cached(`o|${clientId}`, async () => buildOverview(await collect(clientId)));
+  const overview = (clientId) => cached(`o|${clientId}|${JSON.stringify(settingsOf(reportPrefs(clientId)))}`, async () => buildOverview(await collect(clientId)));
 
   /** One row per client: markets won or lost, per service, with this week's changes. */
   const fleet = () =>
