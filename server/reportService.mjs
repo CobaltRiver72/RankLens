@@ -995,7 +995,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
         } catch(error) {
           if(error?.status===429)throw error;
           console.error("[ranklens] report PDF:",error);
-          return sendJson(res,503,{ok:false,code:"pdf-unavailable",message:"This server could not prepare the PDF. Try again shortly.",diagnostic:{code:error?.code??error?.name,message:String(error?.message??error),stack:String(error?.stack??"").split("\n").slice(0,8).join("\n")}}),true;
+          return sendJson(res,424,{ok:false,code:"pdf-unavailable",message:"This server could not prepare the PDF. Try again shortly.",diagnostic:{code:error?.code??error?.name,message:String(error?.message??error),stack:String(error?.stack??"").split("\n").slice(0,8).join("\n")}}),true;
         }
         const filename = `${String(stored.report?.client?.name??"report").replace(/[^a-zA-Z0-9-]+/g,"-")}-${month}${stored.status==="draft"?"-draft":""}.pdf`;
         res.writeHead(200,{"content-type":"application/pdf","content-length":bytes.length,"content-disposition":`attachment; filename="${filename}"`,"cache-control":"no-store"});

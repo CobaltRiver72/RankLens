@@ -56,17 +56,17 @@ export async function stageChromium(extracted,cache) {
   await fs.chmod(executablePath,0o700);
   return executablePath;
 }
-export async function reportPdf(html,{cli=process.platform==='linux'}={}) {
+export async function reportPdf(html,{cli=false}={}) {
   if (typeof html !== 'string' || html.length > 8_000_000) throw new Error('This report is too large to export.');
   if (busy) throw Object.assign(new Error('Another PDF is being prepared. Try again shortly.'),{status:429});
   busy=true;
-  startedAt=Date.now();phase='preparing';lastError=null;
+  startedAt=Date.now();phase='preparing';
   let browser, profile;
   try {
     profile=await fs.mkdtemp(path.join(os.tmpdir(),'ranklens-pdf-'));
     const options=await launchOptions();
-    phase='printing';
     if(cli) {
+      phase='printing';
       // The hosted shell prints directly to a file: no debugging socket or
       // extra debugging descriptors are needed on Passenger.
       const input=path.join(profile,'report.html'),output=path.join(profile,'report.pdf');
@@ -75,10 +75,13 @@ export async function reportPdf(html,{cli=process.platform==='linux'}={}) {
       await runChrome(options.executablePath,[...options.args.filter(arg=>!arg.startsWith('--headless')),'--headless','--disable-background-networking','--disable-component-update','--no-first-run','--no-pdf-header-footer','--timeout=45000',`--user-data-dir=${profile}`,`--print-to-pdf=${output}`,pathToFileURL(input).href],{env:options.env,stderrFile:path.join(profile,'chrome.log')});
       const bytes=await fs.readFile(output);
       if(bytes.subarray(0,5).toString()!=='%PDF-')throw new Error('Chrome did not return a PDF.');
+      lastError=null;
       return bytes;
     }
     // Passenger does not allow the app to connect to its own loopback ports.
+    phase='launching';
     browser=await puppeteer.launch({...options,pipe:true,userDataDir:profile,timeout:30_000,protocolTimeout:30_000});
+    phase='loading';
     const page=await browser.newPage();
     await page.setJavaScriptEnabled(false);
     await page.setRequestInterception(true);
@@ -86,11 +89,16 @@ export async function reportPdf(html,{cli=process.platform==='linux'}={}) {
     await page.emulateMediaType('print');
     await page.setContent(html,{waitUntil:'load',timeout:30_000});
     await page.evaluate(()=>document.fonts.ready);
-    return Buffer.from(await page.pdf({format:'Letter',preferCSSPageSize:true,printBackground:true,displayHeaderFooter:false,margin:{top:0,right:0,bottom:0,left:0},timeout:45_000,waitForFonts:true}));
+    phase='printing';
+    const bytes=Buffer.from(await page.pdf({format:'Letter',preferCSSPageSize:true,printBackground:true,displayHeaderFooter:false,margin:{top:0,right:0,bottom:0,left:0},timeout:45_000,waitForFonts:true}));
+    lastError=null;return bytes;
   } catch(error) {
     lastError=String(error?.message??error);throw error;
   } finally {
     phase='closing';
-    try { await browser?.close(); } finally { try {if(profile)await fs.rm(profile,{recursive:true,force:true});} finally {busy=false;phase=lastError?'failed':'ready';} }
+    let closeTimer;
+    try {
+      if(browser)await Promise.race([browser.close(),new Promise(resolve=>{closeTimer=setTimeout(()=>{browser.process()?.kill('SIGKILL');resolve();},10_000);})]);
+    } finally {clearTimeout(closeTimer);try {if(profile)await fs.rm(profile,{recursive:true,force:true});} finally {busy=false;phase=lastError?'failed':'ready';} }
   }
 }
