@@ -11,6 +11,7 @@ export interface RankCheck {
   keyword: string;
   location?: string | null;
   device?: string | null;
+  checkedFrom?: string | { label?: string } | null;
   /** ms */
   checkedAt: number;
   items: readonly { type: string; rankGroup?: number | null; domain?: string; url?: string; title?: string; cid?: string; ratingValue?: number; ratingVotes?: number }[];
@@ -43,6 +44,7 @@ export interface KeywordRank {
   computerRead?: boolean;
   /** The day (yyyy-mm-dd) of the check each device's "now" comes from: a computer and a phone are checked on different days and rank differently, so each says when. null: no check on that device. */
   checkedOn?: { computer: string | null; phone: string | null };
+  checkedFrom?: string;
   /** Where it stood when the SEO work began (the check nearest the start date, 14 days either way), on a computer, a phone and the map. Absent: no start date. `checked` false: no check that early. */
   since?: { checked: boolean; google: number | null; phone: number | null; map: number | null };
   /** 1: a money keyword (the owner's main searches), 2: the rest. Set by `withTiers`, from the client's tracked keywords. */
@@ -214,6 +216,7 @@ export function buildRankings(organic: readonly RankCheck[], maps: readonly Rank
     const comparable = !!(o?.start || m?.start);
     rows.push({
       keyword: any.keyword,
+      checkedFrom: typeof any.checkedFrom === "string" ? any.checkedFrom : any.checkedFrom?.label ?? any.location ?? "Location not recorded",
       location: any.location ?? null,
       google: { start: o?.start ? googlePosition(o.start.items, id.domain) : null, end: o ? googlePosition(o.end.items, id.domain) : null },
       map: { start: m?.start ? mapPosition(m.start.items, id) : null, end: m ? mapPosition(m.end.items, id) : null },

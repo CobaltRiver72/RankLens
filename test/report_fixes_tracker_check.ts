@@ -1,0 +1,13 @@
+import assert from "node:assert/strict";
+import { buildRankings } from "../src/lib/report/rankings.ts";
+import { renderRankingsHtml } from "../src/lib/report/rankingsHtml.ts";
+const c={keyword:"ppf kissimmee",device:"mobile",location:"Kissimmee,Florida,United States",checkedFrom:{label:"Shop pin"},checkedAt:Date.parse("2026-11-03"),items:[{type:"organic",domain:"shop.test",rankGroup:3}]};
+const r=buildRankings([c],[],{domain:"shop.test"},"2026-11")!;
+const html=renderRankingsHtml(r,"November 2026");
+assert.match(html,/DataForSEO rank tracker/);
+assert.match(html,/Device: Phone/);
+assert.match(html,/Checked from Shop pin/);
+assert.match(html,/checked 3 Nov/);
+assert.ok(html.indexOf("DataForSEO rank tracker") < html.indexOf("<thead>"));
+assert.match(renderRankingsHtml(buildRankings([{...c,checkedFrom:undefined}],[],{domain:"shop.test"},"2026-11")!,"November"),/Checked from Kissimmee/);
+console.log("report fixes: tracker, location and date statement passed");
