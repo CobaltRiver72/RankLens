@@ -25,7 +25,7 @@ import { mapsPositionOut, moversExtras, trackedWithPositions } from "./rankTable
 import { mapsIdentity, mapsPositionRead } from "../../src/lib/rank/mapsPosition.ts";
 import { clientKeywordLocation } from "../../src/lib/rank/keywordLocation.ts";
 import { market } from "./competitors.mjs";
-import { organicCoordinate, resolveCheckPoint, checkedFromLabel } from "../../src/lib/serp/point.ts";
+import { organicCoordinate, resolveCheckPoint, cityNameLabel, homeZip, zip5 } from "../../src/lib/serp/point.ts";
 import { KEYWORD_CADENCES, addedRow, rosterPatch, withStatus } from "../../src/lib/rank/rosterRow.ts";
 import { keywordState, SCHEDULED_CHECK_PREFIX } from "../../src/lib/rank/keywordState.ts";
 import { rosterSummary } from "../../src/lib/rank/rosterSummary.ts";
@@ -516,7 +516,7 @@ export function registerRankTools(server) {
         checkedAt: iso(check.checkedAt),
         location: placeOf(check),
         // Where it was really run from and how to see the same search yourself (L0): open checkUrl in a private window.
-        checkedFrom: check.checkedFrom ?? { kind: "city-center", label: checkedFromLabel(null, check.locationName) },
+        checkedFrom: check.checkedFrom ?? { kind: "city-name", label: cityNameLabel(check.locationName) },
         ...(check.checkUrl ? { checkUrl: check.checkUrl } : {}),
         ...(check.resultsCount != null ? { googleReportedResults: check.resultsCount } : {}),
         // Same shape as /api/v1/clients/:id/serp: a set-aside check is flagged, never shown as a good one.
@@ -724,6 +724,8 @@ export function registerRankTools(server) {
         device: DEVICE_OR_BOTH.optional().describe('Override every keyword\'s device: "desktop", "mobile", or "both" (each keyword checked on a computer AND a phone: twice the checks and the cost). Default: the keyword\'s saved device, else the client\'s (set_rank_schedule), else desktop; a keyword saved as both is checked on both.'),
         depth: z.number().int().min(10).max(100).optional().describe("How many Google results to read, 10–100 in steps of 10. Default 100. DataForSEO bills per 10 results: 100 costs $0.006 a keyword, 10 costs $0.0006."),
         recheck: z.boolean().optional().describe("Also re-buy keywords checked in the last 12 hours."),
+        checkLocation: z.enum(["city", "zip", "pin"]).optional().describe("For THIS run only (both own-city and “near me” keywords), where they are checked from: the city name, the shop's ZIP, or the shop pin. Default: the client's Check location (set_check_location). Nothing is saved. Use it for a comparison (docs/RANK-ACCURACY.md), with recheck: true, and run the client's own setting LAST so its latest check stays the normal one."),
+        zip: z.string().max(12).optional().describe("With checkLocation zip: the ZIP (default: the client's business postal code)."),
         dryRun: DRY_RUN.describe("true: return the plan and estimated cost only. Same as leaving confirm off."),
         confirm: z.boolean().optional().describe("Must be true to actually run: real checks cost money."),
         confirmToken: CONFIRM_TOKEN,
@@ -731,7 +733,7 @@ export function registerRankTools(server) {
         waitSeconds: z.number().int().min(0).max(240).optional().describe("How long to wait for the answers before replying with the job's progress (default 60). The job goes on either way."),
       },
     },
-    guarded(async ({ project, keywords, location, device, depth: depthIn, recheck, dryRun, confirm, confirmToken, jobId, waitSeconds }) => {
+    guarded(async ({ project, keywords, location, device, depth: depthIn, recheck, checkLocation, zip, dryRun, confirm, confirmToken, jobId, waitSeconds }) => {
       const p = await resolveProject(project);
       if (jobId) return json({ project: projectRef(p), ...serpJobReport(await readSerpJob(jobId), p) });
       const depth = normalizeSerpDepth(depthIn ?? DEFAULT_SERP_DEPTH);
@@ -752,9 +754,12 @@ export function registerRankTools(server) {
       const override = location ? toSerpLocation(location) : null;
       if (location && !override) throw new Error(`Cannot read the location "${location}". Use "City, ST", a state name, or "City,State,United States".`);
 
-      // A keyword with a confirmed shop pin, or a point of its own, is checked from that exact spot, not the city's middle.
+      // Each keyword is checked from where the client's Check location says (the city name by default; set_check_location), or from a point of its own.
       // A location the caller names overrides this: they asked for that place.
-      const planned = planChecks({ p: client, tables, roster, wanted, override, depth, recheck, open: await openChecksOf(p.id) });
+      if (zip && !zip5(zip)) throw new Error(`"${zip}" is not a ZIP code (five digits).`);
+      const oneRun = checkLocation ? { mode: checkLocation, nearMe: checkLocation, ...(checkLocation === "zip" && zip ? { zip: zip5(zip) } : {}) } : null;
+      if (oneRun?.mode === "zip" && !homeZip({ ...client, checkLocation: oneRun })) throw new Error(`${p.name} has no ZIP code to check from: pass zip, or fill in the postal code and state in Client → business facts.`);
+      const planned = planChecks({ p: client, tables, roster, wanted, override, depth, recheck, open: await openChecksOf(p.id), checkLocation: oneRun });
       const count = planned.count;
       const plan = {
         checks: count,

@@ -246,6 +246,8 @@ export function createV1Read({ vault, store, sendJson, now = Date.now, gsc = () 
         domain: projectDomain(p) ?? null,
         ...(p.gscProperty ? { gscProperty: p.gscProperty } : {}),
         ...(p.homePoint ? { homePoint: homePointOut(p.homePoint) } : {}),
+        // Where the client's own-city and "near me" Google checks are made from (a field added 2026-11-03; absent = the city name).
+        checkLocation: { mode: p.checkLocation?.mode ?? "city", nearMe: p.checkLocation?.nearMe ?? "pin", ...(p.checkLocation?.zip ? { zip: p.checkLocation.zip } : {}) },
         schedules: {
           rank: p.rankSchedule?.cadence ?? "off",
           maps: !!p.mapsSchedule?.on,

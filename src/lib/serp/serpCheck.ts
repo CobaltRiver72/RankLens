@@ -35,6 +35,7 @@ import { adaptDepths } from "@/lib/market/client";
 import { DEFAULT_SERP_DEPTH, LEGACY_SERP_DEPTH, compactSerpItems, normalizeSerpDepth, serpCheckCost } from "@/lib/serp/depth";
 import { projectDomain } from "@/lib/projectDomain";
 import { pullVaultNow } from "@/lib/vault";
+import { cityNameLabel } from "@/lib/serp/point";
 
 export type ProgressFn = (pct: number, msg: string) => void;
 
@@ -109,8 +110,11 @@ export interface RunSerpChecksInput {
   device: SerpDevice;
   /** Results to read, 10–100 (see serp/depth.ts). Default 100. */
   depth?: number;
-  /** Keywords checked from a point (exact coordinate) instead of the city: keyword → the coordinate string and where it is. */
-  points?: Record<string, { coordinate: string; from: SerpCheckedFrom }>;
+  /**
+   * Keywords checked from somewhere other than the city name: keyword → an exact coordinate (a point), or a ZIP location, and where it is.
+   * A ZIP is asked by its DataForSEO location name; the location list turns it into its code, or back into the city when it has none.
+   */
+  points?: Record<string, { coordinate?: string; zip?: { zip: string; locationName: string }; from: SerpCheckedFrom }>;
   /** What the button was, for the spend ledger (Costs → DataForSEO spend): "Check now" (the default), "Check again", … */
   action?: string;
 }
@@ -498,7 +502,8 @@ async function startServerJob(input: RunSerpChecksInput, keywords: string[], dep
       ...(input.locationCode != null ? { locationCode: input.locationCode } : {}),
       device: input.device,
       // A point asks for an exact spot; DataForSEO takes one location field, so the name and code stay home.
-      ...(pt ? { coordinate: pt.coordinate } : {}),
+      ...(pt?.coordinate ? { coordinate: pt.coordinate } : {}),
+      ...(pt?.zip ? { zip: pt.zip } : {}),
       from: pt?.from ?? cityFrom,
     };
   });
@@ -693,7 +698,7 @@ export async function runSerpChecks(input: RunSerpChecksInput, onProgress?: Prog
   const depth = normalizeSerpDepth(input.depth ?? DEFAULT_SERP_DEPTH);
 
   onProgress?.(1, `Checking ${keywords.length} keyword(s)…`);
-  const cityFrom: SerpCheckedFrom = { kind: "city-center", label: `${input.locationName.split(",")[0]} (city center)` };
+  const cityFrom: SerpCheckedFrom = { kind: "city-name", label: cityNameLabel(input.locationName) };
 
   // The server runs it, writes its task ids down and stores its answers; this page only follows. null: this server has no such route.
   const onServer = await startServerJob(input, keywords, depth, cityFrom);
@@ -717,7 +722,13 @@ export async function runSerpChecks(input: RunSerpChecksInput, onProgress?: Prog
       id: String(i),
       keyword,
       // A point asks for an exact spot; DataForSEO takes one location field, so the name and code stay home.
-      ...(pt ? { locationCoordinate: pt.coordinate } : input.locationCode != null ? { locationCode: input.locationCode } : { locationName: input.locationName }),
+      ...(pt?.coordinate
+        ? { locationCoordinate: pt.coordinate }
+        : pt?.zip
+          ? { locationName: pt.zip.locationName, zip: pt.zip.zip, zipFallback: input.locationCode != null ? { locationCode: input.locationCode, locationName: input.locationName } : { locationName: input.locationName } }
+          : input.locationCode != null
+            ? { locationCode: input.locationCode }
+            : { locationName: input.locationName }),
       device: input.device,
       depth,
     };

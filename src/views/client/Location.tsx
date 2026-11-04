@@ -125,11 +125,11 @@ export function Location({ project }: { project: Project }) {
           <MapPin className={ICON.card} aria-hidden /> Where rankings are checked from
         </h3>
         <p className="mt-0.5 text-xs text-muted-foreground">
-          Google shows different results a mile apart. The shop's pin makes every check run from the shop itself instead of the middle of {city ?? "the city"}.
+          Google shows different results a mile apart. The shop's pin makes the map pack and the map grid run from the shop itself instead of the middle of {city ?? "the city"}. Where the ordinary Google checks run from is the Check location below.
         </p>
       </div>
 
-      {!confirmed && <Note tone="warning">Rankings are checked from the middle of {city ?? "the city"}. Confirm your shop's pin for exact results.</Note>}
+      {!confirmed && <Note tone="warning">The map pack and the map grid are checked from the middle of {city ?? "the city"}. Confirm your shop's pin for exact results.</Note>}
 
       {center ? (
         <>

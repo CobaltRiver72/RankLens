@@ -562,6 +562,20 @@ Set where a tracked keyword's Google checks are run from: `home` (the confirmed 
 | `label` | string |  | What the app shows: "Estero center". |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
+### `set_check_location`
+
+Read or set a client's Check location, per type of keyword: `mode` for its own-city keywords (default `city`) and `nearMe` for its “near me” keywords (default `pin`). Each is `city` (the city name), `zip` (the shop's ZIP as a DataForSEO location) or `pin` (the confirmed shop pin). Every other city is asked by its name; Maps, the Local Finder and the map grid always use the pin; a keyword's own `set_keyword_check_from` wins. Without `mode` it only reads. Spends nothing; the change log notes a new starting point; stored checks never change. Evidence: docs/RANK-ACCURACY.md.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
+| `mode` | `city` \| `zip` \| `pin` |  | Own-city keywords. Leave out to keep it. |
+| `nearMe` | `city` \| `zip` \| `pin` |  | “Near me” keywords. Leave out to keep it. |
+| `zip` | string |  | For mode zip: five digits. Default: the client's business postal code. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+`run_serp_check` also takes `checkLocation` (`city` \| `zip` \| `pin`) and `zip`: a one-run choice for a comparison, saved nowhere.
+
 ### `set_gbp_tracking`
 
 The per-client "GBP tracking" switch (OFF for every client until the user turns it on). On: every day the server reads a profile snapshot of the client and the businesses it compares with (DataForSEO Business Data, about $0.0015 each), weekly their newest reviews with the owner's replies (about $0.0015) and posts (about $0.002), inside the daily spend ceiling; changes become dated events. WHO is read: `list: "chosen"` reads ONLY the client and the map competitors the owner chose for the main keywords (set_keyword_map_competitors), nothing filled in, at most `cap` businesses in all (the default whenever any are chosen); `list: "auto"` also fills up with the main competitors and the map pack's busiest few (unrelated listings can come in). Switching on SPENDS: without confirm: true it returns only who would be read, who the cap left out, and the monthly cost (about $0.40 for six businesses). `backfill` also reads the last 200 reviews of each business once (about $0.09 for six). Off needs no confirm. Agree it with the user first.

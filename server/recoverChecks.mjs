@@ -29,8 +29,10 @@ function pointOf(row) {
     /* an unreadable note: asked by the place */
   }
   const from = asked?.from && typeof asked.from === "object" ? asked.from : null;
-  const point = from && from.kind !== "city-center" && Number.isFinite(Number(from.lat)) && Number.isFinite(Number(from.lng)) ? { lat: Number(from.lat), lng: Number(from.lng) } : null;
-  return { from, point };
+  const point = from && from.kind !== "city-center" && from.kind !== "city-name" && from.kind !== "zip" && Number.isFinite(Number(from.lat)) && Number.isFinite(Number(from.lng)) ? { lat: Number(from.lat), lng: Number(from.lng) } : null;
+  // A ZIP check (2026-11-03): what it really sent was the ZIP's location; `asked` holds it as it was sent (code, name and the ZIP).
+  const zip = from?.kind === "zip" && asked?.zip ? { zip: String(asked.zip), ...(asked.locationCode != null ? { locationCode: asked.locationCode } : {}), ...(asked.locationName ? { locationName: asked.locationName } : {}) } : null;
+  return { from, point, zip };
 }
 
 /**
@@ -38,8 +40,8 @@ function pointOf(row) {
  * Rebuilt the way rankScheduler.requestItems builds it: a point asks by coordinate, otherwise by the place's code (or name). It is never sent anywhere.
  */
 export function itemOf(row) {
-  const { point } = pointOf(row);
-  const where = point ? { locationCoordinate: organicCoordinate(point) } : row.location_code != null ? { locationCode: row.location_code } : { locationName: row.location };
+  const { point, zip } = pointOf(row);
+  const where = point ? { locationCoordinate: organicCoordinate(point) } : zip ? { ...(zip.locationCode != null ? { locationCode: zip.locationCode } : { locationName: zip.locationName ?? row.location }), zip: zip.zip } : row.location_code != null ? { locationCode: row.location_code } : { locationName: row.location };
   return { id: String(row.task_id), keyword: row.keyword, ...where, device: row.device, depth: row.depth };
 }
 

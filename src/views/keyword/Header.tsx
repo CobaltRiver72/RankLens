@@ -4,7 +4,7 @@
 import { ArrowLeft, Check } from "lucide-react";
 import type { Project, TrackedKeyword } from "@/lib/db";
 import { setKeywordTier, trackKeyword, untrackKeyword } from "@/lib/rank/roster";
-import { resolveCheckPoint } from "@/lib/serp/point";
+import { organicPlace } from "@/lib/serp/point";
 import { locationLabel } from "@/lib/serp/location";
 import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
@@ -23,7 +23,9 @@ export function Header({ project, query, tracked, service, summary, volume }: { 
   const scheduled = useScheduledKeys(project.id);
   const isTracked = tracked?.status === "active";
   const isMoney = tracked?.tier === "money";
-  const from = tracked ? resolveCheckPoint(project, tracked) : null;
+  const place = tracked ? organicPlace(project, tracked) : null;
+  // Said only when it is not just the keyword's own city: "Shop pin", "ZIP 34741", a point.
+  const from = place && place.kind !== "city-name" ? place : null;
   const where = tracked?.location ? locationLabel(tracked.location) ?? tracked.location : null;
   const page = tracked?.pageUrl ?? null;
   return (
@@ -33,7 +35,7 @@ export function Header({ project, query, tracked, service, summary, volume }: { 
       </Button>
       <PageHeader
         title={query}
-        subtitle={[service ? `${service.service}${service.main ? " · main keyword" : ""}` : null, where ? `${where}${from ? ` · from ${from.label.toLowerCase()}` : ""}` : isTracked ? "No location set" : null, volume].filter(Boolean).join(" · ") || "Everything stored about this keyword, on one page"}
+        subtitle={[service ? `${service.service}${service.main ? " · main keyword" : ""}` : null, where ? `${where}${from ? ` · from ${from.label}` : ""}` : isTracked ? "No location set" : null, volume].filter(Boolean).join(" · ") || "Everything stored about this keyword, on one page"}
         actions={
           <>
             <Button

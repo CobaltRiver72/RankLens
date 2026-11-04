@@ -289,7 +289,7 @@ const KW = (query, extra = {}) => ({ query, status: "active", location: "Naples,
   assert.equal(samePlace("Wilmington, NC", "Leland, NC"), false);
   assert.deepEqual(["Wilmington, NC", "NC", "USA", ""].map(keywordScopeOf), ["local", "state", "nationwide", null]);
   // A state or nationwide keyword is never moved to the shop's pin, even "near me".
-  const pinned = { homePoint: { lat: 34.2, lng: -77.9, confirmedAt: 1 }, business: { addressLocality: "Wilmington" } };
+  const pinned = { homePoint: { lat: 34.2, lng: -77.9, confirmedAt: 1 }, checkLocation: { mode: "pin" }, business: { addressLocality: "Wilmington" } };
   assert.equal(resolveCheckPoint(pinned, { query: "tint near me", location: "Wilmington, NC" })?.kind, "home");
   assert.equal(resolveCheckPoint(pinned, { query: "tint near me", location: "North Carolina" }), null);
   assert.equal(resolveCheckPoint(pinned, { query: "ppf wilmington", location: "United States" }), null);

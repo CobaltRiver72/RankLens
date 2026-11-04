@@ -70,6 +70,7 @@ import { importClientRecords, parseClientImport } from "@/lib/client/import";
 import { Services } from "@/views/client/Services";
 import { StartDate } from "@/views/client/StartDate";
 import { Location } from "@/views/client/Location";
+import { CheckLocation } from "@/views/client/CheckLocation";
 import { KeywordLocationSetting } from "@/views/client/KeywordLocation";
 import { Intake } from "@/views/client/Intake";
 import { PinnedLinks } from "@/views/client/PinnedLinks";
@@ -410,6 +411,7 @@ export function Client() {
       {tab === "location" && (
         <div className="space-y-6">
           <Location project={project} />
+          <CheckLocation project={project} />
           <KeywordLocationSetting project={project} />
         </div>
       )}

@@ -41,7 +41,7 @@ import { syncEvents } from "./serpChanges.mjs";
 import { lastApiPull } from "./backlinkPull.mjs";
 import { runScope, withDfsContext } from "./dfsClient.mjs";
 import { normalizeDomain } from "../src/lib/projectDomain.ts";
-import { resolveCheckPoint, organicCoordinate, mapsCoordinate, checkedFromLabel, DEFAULT_MAPS_ZOOM } from "../src/lib/serp/point.ts";
+import { resolveCheckPoint, organicPlace, placeFrom, cityNameLabel, organicCoordinate, mapsCoordinate, checkedFromLabel, DEFAULT_MAPS_ZOOM } from "../src/lib/serp/point.ts";
 import os from "node:os";
 
 /**
@@ -119,13 +119,25 @@ function proofRow(proof) {
   };
 }
 
-/** The point a keyword is checked from (or null), and the "checked from" note stored with the check. */
-function originOf(project, tracked, loc) {
-  const pt = resolveCheckPoint(project, tracked);
-  const from = pt
-    ? { kind: pt.kind, label: pt.label, lat: pt.lat, lng: pt.lng }
-    : { kind: "city-center", label: checkedFromLabel(null, loc?.locationName) };
-  return { pt, from };
+/**
+ * Where a keyword is checked from, and the "checked from" note stored with the check.
+ *   organic: the client's Check location decides (src/lib/serp/point.ts organicPlace): the city name (default), the shop's ZIP, or the shop pin.
+ *   maps / Local Finder: the shop pin, whatever that setting says.
+ * `pt` is the exact point (or null), `zip` the ZIP place (or null): with neither, the city's code or name is sent.
+ */
+function originOf(project, tracked, loc, surface = "organic") {
+  if (surface === "maps") {
+    const pt = resolveCheckPoint(project, tracked, { surface: "maps" });
+    const from = pt ? { kind: pt.kind, label: pt.label, lat: pt.lat, lng: pt.lng } : { kind: "city-center", label: checkedFromLabel(null, loc?.locationName) };
+    return { pt, zip: null, from };
+  }
+  const place = organicPlace(project, tracked);
+  return { pt: place.point, zip: place.zip, from: placeFrom(place) };
+}
+
+/** The "checked from" note a check is stored with: a ZIP check whose ZIP the location list lacked was asked by the city, and says so. */
+function fromOf(c, item, g) {
+  return c.from?.kind === "zip" && item?.placeFallback ? { kind: "city-name", label: cityNameLabel(g?.loc?.locationName), fellBackFrom: "zip" } : c.from;
 }
 
 /** The request items one chunk sends: a point asks by coordinate, otherwise by the city's location code (or name). `maps` is false (organic), true (Google Maps) or "finder" (Local Finder: zoom 4z-18z). */
@@ -133,9 +145,12 @@ function requestItems(chunk, g, maps) {
   return chunk.map((c, n) => {
     // Local Finder takes 4z-18z, Maps 3z-21z.
     const zoom = Math.max(maps === "finder" ? 4 : 3, Math.min(maps === "finder" ? 18 : 21, (c.project.mapsSchedule?.zoom && c.project.mapsSchedule.zoom !== 14 ? c.project.mapsSchedule.zoom : DEFAULT_MAPS_ZOOM)));
+    // A ZIP check (organic only): asked by the ZIP's location; the location list turns it into its code, or, when it has no such ZIP, back into the city.
     const where = c.pt
       ? { locationCoordinate: maps ? mapsCoordinate(c.pt, zoom) : organicCoordinate(c.pt) }
-      : g.loc.locationCode != null
+      : !maps && c.zip
+        ? { locationName: c.zip.locationName, zip: c.zip.zip, zipFallback: g.loc.locationCode != null ? { locationCode: g.loc.locationCode, locationName: g.loc.locationName } : { locationName: g.loc.locationName } }
+        : g.loc.locationCode != null
         ? { locationCode: g.loc.locationCode }
         : { locationName: g.loc.locationName };
     return {
@@ -342,7 +357,7 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
           }
           const key = `${loc.locationName}|${loc.locationCode ?? ""}|${device}|${e.depth}`;
           if (!groups.has(key)) groups.set(key, { loc, device, depth: e.depth, items: [] });
-          groups.get(key).items.push({ project: p, keyword: k.query, tracked: k, ...originOf(p, k, loc) });
+          groups.get(key).items.push({ project: p, keyword: k.query, tracked: k, ...originOf(p, k, loc, "maps") });
           due++;
         }
       }
@@ -1027,7 +1042,7 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
                 depth: g.depth,
                 ...(r.proof ? { proof: r.proof } : {}),
                 ...(r.taskId ? { taskId: r.taskId } : {}),
-                checkedFrom: c.from,
+                checkedFrom: fromOf(c, req[Number(r.id)], g),
                 ...(r.error ? { error: String(r.error) } : {}),
               };
               store.addCheck(row, "schedule");
@@ -1055,7 +1070,7 @@ export function createRankScheduler({ vault, store, spend, serp, maps = null, fi
                     for (const t of posted) {
                       const c = chunk[Number(t.id)];
                       if (!c) continue;
-                      store.addListTask({ taskId: t.taskId, kind: "organic", project: c.project.id, postedAt, request: { projectId: c.project.id, keyword: c.keyword, trackedId: c.tracked?.id ?? null, loc: g.loc, device: g.device, depth: g.depth, from: c.from, item: req[Number(t.id)] } });
+                      store.addListTask({ taskId: t.taskId, kind: "organic", project: c.project.id, postedAt, request: { projectId: c.project.id, keyword: c.keyword, trackedId: c.tracked?.id ?? null, loc: g.loc, device: g.device, depth: g.depth, from: fromOf(c, req[Number(t.id)], g), item: req[Number(t.id)] } });
                       progressOf(c.project.id, (pr) => pr.posted++);
                     }
                   },

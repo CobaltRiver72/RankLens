@@ -15,6 +15,7 @@ export interface RankCheck {
   checkedFrom?: string | { label?: string } | null;
   /** ms */
   checkedAt: number;
+  /** Where the check was made from, as it was stored ("Kissimmee, FL", "Shop pin", "ZIP 34741"); absent on checks stored before it was kept. */
   items: readonly { type: string; rankGroup?: number | null; domain?: string; url?: string; title?: string; cid?: string; ratingValue?: number; ratingVotes?: number }[];
 }
 export interface RankIdentity {
@@ -33,6 +34,8 @@ export interface RankIdentity {
 export interface KeywordRank {
   keyword: string;
   location: string | null;
+  /** Where the Google (computer) check this row ends on was made from: "Kissimmee, FL", "Shop pin", "ZIP 34741". Absent when the check did not say (stored before 2026-10-06). */
+  from?: string;
   /** Position on Google's results (null: not in the results read). */
   google: { start: number | null; end: number | null };
   /** Position among the map listings (null: not listed). */
@@ -220,6 +223,7 @@ export function buildRankings(organic: readonly RankCheck[], maps: readonly Rank
       keyword: any.keyword,
       checkedFrom: typeof any.checkedFrom === "string" ? any.checkedFrom : any.checkedFrom?.label ?? any.location ?? "Location not recorded",
       location: any.location ?? null,
+      ...(o?.end.checkedFrom ? { from: typeof o.end.checkedFrom === "string" ? o.end.checkedFrom : o.end.checkedFrom.label } : {}),
       google: { start: o?.start ? googlePosition(o.start.items, id.domain) : null, end: o ? googlePosition(o.end.items, id.domain) : null },
       map: { start: m?.start ? mapPosition(m.start.items, id) : null, end: m ? mapPosition(m.end.items, id) : null },
       ...(ph ? { phone: { start: ph.start ? googlePosition(ph.start.items, id.domain) : null, end: googlePosition(ph.end.items, id.domain) } } : {}),

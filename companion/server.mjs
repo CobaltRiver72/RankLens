@@ -560,6 +560,8 @@ async function processJobInner(job) {
       if (!p || !p.name) throw new Error("serp-check requires a provider {name,...}");
       if (p.name !== "dataforseo") throw new Error(`serp-check only supports the dataforseo provider, got: ${p.name}`);
       const opts = { ...p, language: settings.language, signal };
+      // A ZIP check (2026-11-03) is asked by the code DataForSEO's free location list gives that ZIP; with no such ZIP it is asked by the city. City-only jobs are untouched.
+      if (job.items.some((it) => it?.zip) && p.login && p.password) opts.locationBook = dataforseo.makeLocationBook({ login: p.login, password: p.password });
       await dataforseo.serpCheck(job.items, opts, onResult);
     } else if (job.kind === "domain-dr-free" || job.kind === "domain-traffic") {
       const apiKey = job.provider?.apiKey;

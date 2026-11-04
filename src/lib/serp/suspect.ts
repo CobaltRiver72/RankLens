@@ -32,7 +32,7 @@ export const RETRY_AFTER_MS = 60 * 60_000;
 /** What a check says about where it was run (companion/providers/dataforseo.mjs `taskProof`). */
 export interface CheckProof {
   /** What we sent: exactly one of a coordinate, a code or a name. */
-  sent?: { locationCoordinate?: string; locationCode?: number; locationName?: string };
+  sent?: { locationCoordinate?: string; locationCode?: number; locationName?: string; zip?: string; placeFallback?: boolean };
   /** Where DataForSEO says it ran the check. */
   used?: { locationCode?: number };
 }
@@ -43,6 +43,8 @@ export interface CheckProof {
  * (a coordinate's echo is read against the real answer in the one-cent test, docs/LOCAL-AND-AI-PLAN.md L0).
  */
 export function locationMismatch(p: CheckProof | null | undefined): string | null {
+  // A ZIP check may be answered with the code of the city around it: that is the same place, not a contradiction.
+  if (p?.sent?.zip) return null;
   const asked = p?.sent?.locationCode;
   const used = p?.used?.locationCode;
   if (typeof asked !== "number" || typeof used !== "number" || asked === used) return null;

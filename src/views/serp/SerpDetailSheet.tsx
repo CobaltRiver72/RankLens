@@ -291,8 +291,9 @@ export function SerpDetailSheet({
           <Section title="Checked from">
             <p className="text-sm">
               {check.checkedFrom ? check.checkedFrom.label : `${check.locationName.split(",")[0]} (city center)`}
-              {check.checkedFrom?.kind === "city-center" || !check.checkedFrom ? <span className="text-muted-foreground"> · the middle of the city, not an exact spot</span> : null}
+              <span className="text-muted-foreground">{checkedFromNote(check)}</span>
             </p>
+            {usedPointNote(check) && <p className="text-xs text-muted-foreground">{usedPointNote(check)}</p>}
             {check.checkedFrom?.lat != null && check.checkedFrom?.lng != null && (
               <PinMap center={{ lat: check.checkedFrom.lat, lng: check.checkedFrom.lng }} zoom={15} height={MAP_H.panel} label={`Where this check was run from: ${check.checkedFrom.label}`} markers={[{ id: "from", lat: check.checkedFrom.lat, lng: check.checkedFrom.lng, label: check.checkedFrom.label }]} />
             )}
@@ -381,4 +382,21 @@ export function SerpDetailSheet({
       </SheetContent>
     </Sheet>
   );
+}
+
+/** What the "Checked from" line says after the label: how Google was asked, in plain words. */
+function checkedFromNote(check: { checkedFrom?: { kind?: string; fellBackFrom?: string } | null }): string {
+  const k = check.checkedFrom?.kind;
+  if (check.checkedFrom?.fellBackFrom === "zip") return " · the ZIP code was not in DataForSEO's list, so Google was asked about the city by name";
+  if (k === "zip") return " · Google was asked about the shop's ZIP code";
+  if (k === "city-name") return " · Google was asked about the city by name";
+  if (k === "home" || k === "point" || k === "city") return " · an exact spot";
+  return " · the middle of the city, not an exact spot";
+}
+
+/** The spot and radius DataForSEO says Google was given for this check (read from its check link): the proof of where it really ran. */
+function usedPointNote(check: { usedLocation?: { point?: { lat: number; lng: number; radiusM?: number } } | null }): string | null {
+  const p = check.usedLocation?.point;
+  if (!p) return null;
+  return `DataForSEO told Google ${p.lat.toFixed(4)}, ${p.lng.toFixed(4)}${p.radiusM ? `, within about ${p.radiusM >= 1000 ? `${Math.round(p.radiusM / 100) / 10} km` : `${p.radiusM} m`}` : ""}.`;
 }
