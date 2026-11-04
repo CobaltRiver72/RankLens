@@ -2,6 +2,8 @@
 // stood on Google and in the map pack at the start of the month against the end (src/lib/report/rankings.ts), and the changes in Google's results
 // that were notable (the page types it shows, a new AI answer box). Read-only; nothing here spends or writes.
 
+import { profileRanks } from "../src/lib/report/profiles.ts";
+import { settingsOf, reportDevices } from "../src/lib/report/settings.ts";
 import { eligibleChecks } from "../src/lib/rank/checkEligibility.ts";
 import { projectDomain } from "../src/lib/projectDomain.ts";
 import { buildRankings, googlePosition, mapPosition } from "../src/lib/report/rankings.ts";
@@ -42,7 +44,7 @@ export function clientIdentity(store, project) {
 }
 
 /** `selection` is the rankings section's choices (src/lib/report/selection.ts), or null. */
-export function reportData(store, project, month, selection = null, tracked = []) {
+export function reportData(store, project, month, selection = null, tracked = [], profiles = []) {
   const [y, m] = month.split("-").map(Number);
   const start = Date.UTC(y, m - 1, 1);
   const end = Date.UTC(y, m, 1) - 1;
@@ -63,7 +65,9 @@ export function reportData(store, project, month, selection = null, tracked = []
   const organic = eligibleChecks(merge(read("organic"), readStart("organic")), project, tracked);
   const maps = eligibleChecks(merge(read("maps"), readStart("maps")), project, tracked);
   const id = clientIdentity(store, project);
+  const settings = settingsOf({ settings: project.reportSettings });
   const rankings = buildRankings(organic, maps, id, month, { startedOn, selection });
+  if (rankings && settings.profiles) rankings.profiles = profileRanks(organic, profiles, month, selection?.devices ?? reportDevices(settings));
   // Notable changes in Google's results for this client's keywords, in words a client reads (RankLens's own wording of what changed; guarded).
   const market = store
     .events(project.id, { from: start, to: end, limit: 500 })

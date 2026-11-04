@@ -1,0 +1,16 @@
+import assert from "node:assert/strict";
+import { reportData } from "../server/reportData.mjs";
+import { renderRankingsHtml } from "../src/lib/report/rankingsHtml.ts";
+import { normaliseReportSettings } from "../src/lib/report/settings.ts";
+const p={id:"plano",name:"Alta Mere Plano",domain:"altamereplano.com",cities:["Plano, TX"]};
+const tracked=[{query:"car tint plano",location:"Plano, TX",status:"active"}];
+const profiles=[{belongsTo:"business",profileUrl:"https://www.facebook.com/altamereplano/",status:"live"},{belongsTo:"owner",profileUrl:"https://facebook.com/owner"}];
+const c={keyword:"car tint plano",location:"Plano,Texas,United States",device:"mobile",checkedAt:Date.parse("2026-11-03"),items:[{type:"organic",url:"https://m.facebook.com/altamereplano/?ref=search",domain:"facebook.com",rankGroup:4},{type:"organic",url:"https://facebook.com/another-shop",domain:"facebook.com",rankGroup:2},{type:"organic",url:"https://facebook.com/owner",domain:"facebook.com",rankGroup:1}]};
+const store={checksBetween:(_id:any,o:any)=>o.kind==="organic"?[c]:[],mapsListings:()=>[],events:()=>[]};
+const r=reportData(store,p,"2026-11",null,tracked,profiles).rankings;
+assert.equal(r.keywords[0].google.end,null,"profile is never the website rank");
+assert.equal(r.profiles.length,1);assert.equal(r.profiles[0].position,4);
+assert.match(renderRankingsHtml(r,"November"),/Your social and directory listings/);
+assert.equal(reportData(store,{...p,reportSettings:normaliseReportSettings({profiles:false})},"2026-11",null,tracked,profiles).rankings.profiles,undefined);
+assert.equal(reportData(store,p,"2026-11",null,tracked,[]).rankings.profiles.length,0);
+console.log("report fixes: own profile ranks separate from website; off switch and ownership passed");

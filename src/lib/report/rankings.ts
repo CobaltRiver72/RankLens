@@ -4,6 +4,7 @@
 //
 // Pure: the server reads the stored checks (server/reportData.mjs) and passes them in; the report builder turns the result into words.
 
+import type { ProfileRank } from "./profiles.ts";
 import { normalizeDomain } from "../projectDomain.ts";
 import { normKey, type SectionSelection } from "./selection.ts";
 
@@ -60,6 +61,7 @@ export interface KeywordRank {
 export interface RankingsPart {
   /** True when the report's choices set the comparison (a section default or a row's own days): every row then prints its own dates. */
   datesShown?: boolean;
+  profiles?: ProfileRank[];
   primaryDevice?: "mobile" | "desktop";
   period: { start: string; end: string };
   keywords: KeywordRank[];

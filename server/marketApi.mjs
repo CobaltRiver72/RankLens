@@ -297,7 +297,7 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
         } catch {
           return sendJson(res, 400, { ok: false, code: "bad-request", message: "sel is not JSON" }), true;
         }
-        return sendJson(res, 200, { ok: true, ...reportData(store, { ...project, reportSettings: settingsOf(reportPrefs(client)) }, month, { ...selection, devices: reportDevices(settingsOf(reportPrefs(client))) }, readTables ? (await readTables(["trackedKeyword"])).trackedKeyword.filter((k) => k.projectId === client) : []) }), true;
+        return sendJson(res, 200, { ok: true, ...reportData(store, { ...project, reportSettings: settingsOf(reportPrefs(client)) }, month, { ...selection, devices: reportDevices(settingsOf(reportPrefs(client))) }, readTables ? (await readTables(["trackedKeyword"])).trackedKeyword.filter((k) => k.projectId === client) : [], readTables ? ((await readTables(["profileEntry"])).profileEntry ?? []).filter((e) => e.projectId === client) : []) }), true;
       }
       // What a report can choose from for the rankings section: the days each tracked search was checked, with where the client stood (server/reportData.mjs).
       if (req.method === "GET" && p === "/api/market/report-options") {

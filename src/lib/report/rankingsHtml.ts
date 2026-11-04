@@ -67,11 +67,12 @@ export function renderRankingsHtml(k: RankingsPart, monthLabel: string, o: { max
   const head = `<th>Search</th><th class="n">On Google, ${primary}</th>${hasPhone ? '<th class="n">On Google, phone</th>' : ""}<th class="n">On the Google map</th>${hasSince ? '<th class="n">At the start</th>' : ""}`;
   const anyNoEarlier = shown.some((w) => !w.comparable);
   const intro = `${k.datesShown ? "Where each search stood on the two days shown under its name" : `Where the searches we track stood a month ago and now, in ${esc(monthLabel)}`}${hasPhone ? ", on a computer, on a phone" : `, on a ${primary}`} and on the Google map${home ? `, for searches made around ${esc(prettyLocation(home))}` : ""}. Position 1 is the top.${anyNoEarlier ? ' A search with no "was" had no check a month ago.' : ""}${hasPhone ? " A computer and a phone often show different places, so each has the day it was checked; \"Computer check only\" means that search has no phone check on file, and \"Phone check only\" the other way round." : ""}${hasSince ? ' "No check" means we have no check of that kind on file.' : ""}`;
+  const profiles = k.profiles?.length ? `<h3>Your social and directory listings</h3><p class="sub">Your own pages, shown separately from your website.</p>${table('<th>Search</th><th>Your page</th><th>Device</th><th class="n">Position</th><th>Checked</th>', k.profiles.map((p) => `<tr><td>${esc(p.keyword)}</td><td><a href="${esc(p.url)}">${esc(p.platform)}</a></td><td>${esc(p.device)}</td><td class="n">${p.position}</td><td>${esc(p.checkedOn)}</td></tr>`).join(""))}` : "";
   const tail = [
     moreListed.count ? `+${moreListed.count} more search${moreListed.count === 1 ? "" : "es"} tracked; ${moreListed.page1} on page 1.` : "",
     nowhere ? `${nowhere} more search${nowhere === 1 ? "" : "es"} we track ${nowhere === 1 ? "isn't" : "aren't"} on Google's first pages or the map yet; we're working on ${nowhere === 1 ? "it" : "them"}.` : "",
   ].filter(Boolean);
   return `<section><h2>Where you rank on Google</h2><div class="keep"><p class="sub">DataForSEO rank tracker. Device: ${hasPhone ? "Computer and phone" : primary === "phone" ? "Phone" : "Computer"}. Each search shows the city or point checked from and the date of each check.</p><p class="sub">${intro}</p>
 <div class="kpis">${kp.join("")}</div></div>${moves}
-${table(head, shown.map(row).join(""))}${tail.map((t) => `<p class="sub">${t}</p>`).join("")}</section>`;
+${table(head, shown.map(row).join(""))}${tail.map((t) => `<p class="sub">${t}</p>`).join("")}${profiles}</section>`;
 }
