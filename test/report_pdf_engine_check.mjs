@@ -1,7 +1,23 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 // Reproduce Passenger's unavailable stdin without changing the parent's stream.
 Object.defineProperty(process, 'stdin', {get() {throw Object.assign(new Error('open EEXIST'), {code:'EEXIST'});}});
-const {reportPdf} = await import('../server/reportPdf.mjs');
+const {reportPdf,stageChromium} = await import('../server/reportPdf.mjs');
+const fixture=await fs.mkdtemp(path.join(os.tmpdir(),'report-engine-test-'));
+try {
+  const source=path.join(fixture,'source');await fs.mkdir(source);
+  await fs.writeFile(path.join(source,'chromium'),'vendor binary');
+  await fs.writeFile(path.join(source,'libEGL.so'),'vendor library');
+  const cache=path.join(fixture,'cache');
+  const executable=await stageChromium(path.join(source,'chromium'),cache);
+  assert.equal(await fs.readFile(executable,'utf8'),'vendor binary');
+  assert.equal((await fs.stat(executable)).mode&0o777,0o700);
+  assert.equal(await fs.readFile(path.join(cache,'libEGL.so'),'utf8'),'vendor library');
+  await stageChromium(path.join(source,'chromium'),cache);
+  assert.equal(await fs.readFile(executable,'utf8'),'vendor binary','cache reuse preserves vendor binary');
+} finally {await fs.rm(fixture,{recursive:true,force:true});}
 const bytes = await reportPdf('<!doctype html><html><head><style>@page{size:Letter;margin:0}</style></head><body><h1>A saved report</h1></body></html>');
 assert.equal(bytes.subarray(0,5).toString(), '%PDF-');
 assert.ok(bytes.length > 1000);

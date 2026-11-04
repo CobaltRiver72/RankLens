@@ -12,7 +12,25 @@ async function launchOptions() {
   if (process.env.RANKLENS_CHROME_PATH) return {executablePath:process.env.RANKLENS_CHROME_PATH,headless:true,args:['--disable-dev-shm-usage']};
   if (process.platform === 'darwin') return {executablePath:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true,args:['--disable-gpu']};
   const {default:chromium}=await import('@sparticuz/chromium');
-  return {executablePath:await chromium.executablePath(),args:chromium.args,headless:'shell'};
+  const extracted=await chromium.executablePath();
+  // Shared hosting mounts /tmp without execution permission. Keep the vendor
+  // binary and adjacent graphics libraries in our private, versioned cache.
+  const packageRoot=path.resolve(path.dirname(createRequire(import.meta.url).resolve('@sparticuz/chromium')),'../..');
+  const {version}=JSON.parse(await fs.readFile(path.join(packageRoot,'package.json'),'utf8'));
+  const cache=path.join(process.env.RANKLENS_STATE_DIR||path.join(os.homedir(),'ranklens-data'),'cache',`report-chromium-${version}`);
+  const executablePath=await stageChromium(extracted,cache);
+  return {executablePath,args:chromium.args,headless:'shell',env:{...process.env,LD_LIBRARY_PATH:[cache,process.env.LD_LIBRARY_PATH].filter(Boolean).join(':')}};
+}
+export async function stageChromium(extracted,cache) {
+  await fs.mkdir(cache,{recursive:true,mode:0o700});
+  const executablePath=path.join(cache,'chromium');
+  for(const name of ['chromium','libEGL.so','libGLESv2.so','libvk_swiftshader.so','vk_swiftshader_icd.json']) {
+    const source=name==='chromium'?extracted:path.join(path.dirname(extracted),name);
+    const target=path.join(cache,name);
+    try {await fs.copyFile(source,target,fs.constants.COPYFILE_EXCL);} catch(error) {if(error.code!=='EEXIST' && !(name!=='chromium'&&error.code==='ENOENT'))throw error;}
+  }
+  await fs.chmod(executablePath,0o700);
+  return executablePath;
 }
 export async function reportPdf(html) {
   if (typeof html !== 'string' || html.length > 8_000_000) throw new Error('This report is too large to export.');
