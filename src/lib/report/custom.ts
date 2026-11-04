@@ -94,7 +94,38 @@ function stripIds(raw: unknown): string[] {
 
 // --- preferences (per client) ---------------------------------------------------------------------------------------------------------------------------
 
+export type ReportNote = { text: string } | { off: true };
+export type GlossaryEdits = Record<string, string | false>;
+export function normaliseNote(raw: unknown, client = false): ReportNote | undefined {
+  if (raw === null) return undefined;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("note is { text }, { off: true } for a client, or null to revert.");
+  const r = raw as Record<string, unknown>;
+  if (client && r.off === true && Object.keys(r).length === 1) return { off: true };
+  if (typeof r.text !== "string" || Object.keys(r).some(k => k !== "text")) throw new Error("note needs text, or null to revert.");
+  const text = r.text.trim();
+  const bad = clientTextProblem(text, {label: "The opening note", max: 2000});
+  if (bad) throw new Error(bad);
+  if (text.length > 2000) throw new Error("The opening note is at most 2000 characters.");
+  return {text};
+}
+export function patchGlossary(base: GlossaryEdits = {}, raw: unknown): GlossaryEdits {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("glossary is { term: definition | null | false }.");
+  const out = {...base};
+  for (const [term, value] of Object.entries(raw)) {
+    const key = term.trim().toLocaleLowerCase();
+    if (!key || key.length > 100 || ["__proto__", "constructor", "prototype"].includes(key)) throw new Error("Use a glossary term from report_layout.");
+    if (value === null) { delete out[key]; continue; }
+    if (value === false) { out[key] = false; continue; }
+    if (typeof value !== "string") throw new Error("A glossary definition is text, null to revert, or false to hide.");
+    const bad = clientTextProblem(value, {label: "The glossary definition", max: 600});
+    if (bad) throw new Error(bad);
+    out[key] = value.trim();
+  }
+  return out;
+}
+
 export interface ReportPrefs {
+  note?: ReportNote;
   content?: ContentEdits;
   numberStrip?: string[];
   settings?: ReportSettings;
@@ -126,8 +157,9 @@ function sectionList(raw: unknown, label: string, { allowShort = false, notPinne
 export function normalisePrefs(raw: unknown, base: ReportPrefs = DEFAULT_PREFS): ReportPrefs {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("Preferences are an object: { order?, hidden?, requirements?, charts? }.");
   const r = raw as Record<string, unknown>;
-  for (const k of Object.keys(r)) if (!["order", "hidden", "requirements", "charts", "selection", "settings", "content", "numberStrip"].includes(k)) throw new Error(`Unknown preference "${k}": use order, hidden, requirements, charts, selection.`);
+  for (const k of Object.keys(r)) if (!["order", "hidden", "requirements", "charts", "selection", "settings", "content", "numberStrip", "note"].includes(k)) throw new Error(`Unknown preference "${k}": use order, hidden, requirements, charts, selection.`);
   const out: ReportPrefs = { ...base, ...(r.settings !== undefined || base.settings ? {settings: normaliseReportSettings(r.settings ?? {}, settingsOf(base))} : {}), charts: { ...base.charts }, selection: { ...(base.selection ?? {}) } };
+  if (r.note !== undefined) out.note = normaliseNote(r.note, true);
   if (r.numberStrip !== undefined) out.numberStrip = stripIds(r.numberStrip);
   if (r.content !== undefined) out.content = patchContent(base.content, r.content, clientTextProblem);
   if (r.selection !== undefined) {
@@ -173,6 +205,8 @@ export interface SectionNote {
   on: boolean;
 }
 export interface DraftEdits {
+  note?: { text: string };
+  glossary?: GlossaryEdits;
   content?: ContentEdits;
   numberStrip?: string[];
   /** This draft's own order (replaces the client's preferred order); null: use the client's. */
@@ -193,6 +227,8 @@ export const EMPTY_EDITS: DraftEdits = { order: null, hide: [], show: [], blocks
 
 /** What a call changes on a draft. Every part optional. A block without an id is new; with an id it is edited (and can be switched off). A note set to null is switched off. */
 export interface DraftPatch {
+  note?: { text: string } | null;
+  glossary?: Record<string, string | null | false>;
   content?: ContentPatch;
   numberStrip?: string[] | null;
   resyncNumbers?: boolean;
@@ -216,8 +252,10 @@ const nextBlockId = (blocks: CustomBlock[]) => `cb${blocks.reduce((n, b) => Math
 export function applyPatch(cur: DraftEdits, raw: unknown): DraftEdits {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("A draft edit is an object: { order?, hide?, show?, blocks?, notes? }.");
   const p = raw as DraftPatch;
-  for (const k of Object.keys(p)) if (!["order", "hide", "show", "blocks", "notes", "selection", "kpis", "content", "resyncNumbers", "numberStrip"].includes(k)) throw new Error(`Unknown edit "${k}": use order, hide, show, blocks, notes, selection, kpis.`);
+  for (const k of Object.keys(p)) if (!["order", "hide", "show", "blocks", "notes", "selection", "kpis", "content", "resyncNumbers", "numberStrip", "note", "glossary"].includes(k)) throw new Error(`Unknown edit "${k}": use order, hide, show, blocks, notes, selection, kpis.`);
   const out: DraftEdits = { order: cur.order ? [...cur.order] : null, hide: [...cur.hide], show: [...cur.show], blocks: cur.blocks.map((b) => ({ ...b })), notes: Object.fromEntries(Object.entries(cur.notes).map(([k, v]) => [k, { ...v }])), selection: JSON.parse(JSON.stringify(cur.selection ?? {})), kpis: (cur.kpis ?? []).map((k) => ({ ...k })) };
+  out.note = p.note !== undefined ? normaliseNote(p.note) as {text:string} | undefined : cur.note;
+  out.glossary = p.glossary !== undefined ? patchGlossary(cur.glossary, p.glossary) : cur.glossary;
   if (p.numberStrip !== undefined) out.numberStrip = p.numberStrip === null ? undefined : stripIds(p.numberStrip);
   else if (cur.numberStrip) out.numberStrip = [...cur.numberStrip];
   if (p.content !== undefined) out.content = patchContent(cur.content, p.content, clientTextProblem);
@@ -290,7 +328,7 @@ export function applyPatch(cur: DraftEdits, raw: unknown): DraftEdits {
 /** Edits as stored (a row written by an older shape, or nothing) made whole. */
 export function editsOf(raw: unknown): DraftEdits {
   const r = (raw && typeof raw === "object" ? raw : {}) as Partial<DraftEdits>;
-  return { ...(r.numberStrip ? {numberStrip:r.numberStrip} : {}), ...(r.content ? {content: r.content} : {}), selection: r.selection && typeof r.selection === "object" ? (r.selection as Selection) : {}, kpis: Array.isArray(r.kpis) ? (r.kpis as KpiSpec[]) : [], order: Array.isArray(r.order) ? r.order.map(String) : null, hide: Array.isArray(r.hide) ? r.hide.map(String) : [], show: Array.isArray(r.show) ? r.show.map(String) : [], blocks: Array.isArray(r.blocks) ? r.blocks.map((b) => ({ id: String(b.id), title: String(b.title), text: String(b.text), after: String(b.after), on: b.on !== false })) : [], notes: r.notes && typeof r.notes === "object" ? Object.fromEntries(Object.entries(r.notes).map(([k, v]) => [k, { text: String((v as SectionNote).text ?? ""), on: (v as SectionNote).on !== false }])) : {} };
+  return { ...(r.note ? {note:r.note} : {}), ...(r.glossary ? {glossary:r.glossary} : {}), ...(r.numberStrip ? {numberStrip:r.numberStrip} : {}), ...(r.content ? {content: r.content} : {}), selection: r.selection && typeof r.selection === "object" ? (r.selection as Selection) : {}, kpis: Array.isArray(r.kpis) ? (r.kpis as KpiSpec[]) : [], order: Array.isArray(r.order) ? r.order.map(String) : null, hide: Array.isArray(r.hide) ? r.hide.map(String) : [], show: Array.isArray(r.show) ? r.show.map(String) : [], blocks: Array.isArray(r.blocks) ? r.blocks.map((b) => ({ id: String(b.id), title: String(b.title), text: String(b.text), after: String(b.after), on: b.on !== false })) : [], notes: r.notes && typeof r.notes === "object" ? Object.fromEntries(Object.entries(r.notes).map(([k, v]) => [k, { text: String((v as SectionNote).text ?? ""), on: (v as SectionNote).on !== false }])) : {} };
 }
 export function prefsOf(raw: unknown): ReportPrefs {
   try {

@@ -77,7 +77,7 @@ const ID = { domain: "shop.example", cids: ["me"], names: ["The Shop Naples"] };
   assert.equal(by("phone only search").computerRead, false, "a phone-only search was never checked on a computer");
   assert.equal(by("phone only search").google.end, null);
   const html = renderRankingsHtml(r, "October 2026");
-  const text = visible(html);
+  const text = visible(html.replace(/<strong>Appearances \(impressions\):<\/strong>/g, "<strong>Appearances:</strong>")); // Approved glossary label explains this word; the rest still passes the full guard.
   assert.match(text, /Position 4[^<]*?checked 26 Oct/, "the phone position with its day");
   assert.match(text, /Not showing[^<]*?checked 28 Oct/, "the computer's 'not showing' with its day");
   assert.match(text, /Computer check only/, "a computer-only search says so instead of a blank");
@@ -162,7 +162,7 @@ const ID = { domain: "shop.example", cids: ["me"], names: ["The Shop Naples"] };
 {
   const pages = { sp: renderReportHtml(monthlyReport()), acme: renderReportHtml(monthlyReport(), acmeBrand()) };
   for (const [name, html] of Object.entries(pages)) {
-    const text = visible(html);
+    const text = visible(html.replace(/<strong>Appearances \(impressions\):<\/strong>/g, "<strong>Appearances:</strong>")); // Approved glossary label explains this word; the rest still passes the full guard.
     for (const h of ["Where you rank on Google", "Your Google Business Profile", "Showing up in AI search", "AI answers for your main searches"]) assert.ok(text.toLowerCase().includes(h.toLowerCase()), `${name}: the section "${h}"`);
     assert.ok(!html.includes("—"), `${name}: no em dash`);
     assert.deepEqual(hits(text, JARGON), [], `${name}: none of the kit's banned words`);

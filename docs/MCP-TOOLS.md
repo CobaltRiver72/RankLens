@@ -1,6 +1,6 @@
 # RankLens MCP tools
 
-Generated from the server's registry by `node mcp/list-tools.mjs`. 325 tools: 306 new (read/write, 2026-09-25) and 19 that already existed.
+Generated from the server's registry by `node mcp/list-tools.mjs`. 328 tools: 309 new (read/write, 2026-09-25) and 19 that already existed.
 
 Every **write** tool takes `dryRun` (returns the exact before/after, writes nothing), stamps `createdBy`/`updatedBy: "claude"`, accepts `evidence`, and — for creates — a `dedupeKey` that makes a repeat call return the existing record. Writes go through `POST /__vault/patch` with the vault version they read (`X-Vault-Base-Mtime`); a stale base is refused (412) and the change is recomputed from a fresh read, up to 3 retries. Nothing is ever hard-deleted. See `mcp/vaultWrite.mjs` and `docs/ROADMAP-2026-09-25-seo-suite.md` §2.
 
@@ -1509,12 +1509,13 @@ SPENDS only what the client's AI tracking switch and schedule already allow (it 
 
 ### `set_report_preferences`
 
-Write (dryRun: true first, show the owner). Preferences for ONE client that apply to every monthly report built for it: `order` (section ids that go first, in this order; the rest follow in the usual order), `hidden` (section ids left out of every report: never the honest part), `requirements` (the client's requirements as short notes for whoever builds the report, for example "always lead with AI" or "no link numbers"; never printed), `content` sets per-item copy defaults from report_layout.editable (null reverts to auto), `numberStrip` chooses up to four measured numbers in order. `charts` ({ donut, bars }: which pictures "Your share of the market" draws). A field you leave out keeps what it was; a field you give REPLACES it (give the whole list). Nothing is deleted: the version replaced is kept. Drafts of this client are redrawn with the new preferences; an approved report is never touched. Use report_layout first for the section ids. Hiding a section leaves the headline untouched: edit it with set_report_headline if it still mentions the part. Nothing is sent; approving stays the owner's.
+Write (dryRun: true first, show the owner). Preferences for ONE client that apply to every monthly report built for it: `order` (section ids that go first, in this order; the rest follow in the usual order), `hidden` (section ids left out of every report: never the honest part), `requirements` (the client's requirements as short notes for whoever builds the report, for example "always lead with AI" or "no link numbers"; never printed), `note` sets the fixed opening note ({text}, {off:true}, null to inherit the agency). `content` sets per-item copy defaults from report_layout.editable (null reverts to auto), `numberStrip` chooses up to four measured numbers in order. `charts` ({ donut, bars }: which pictures "Your share of the market" draws). A field you leave out keeps what it was; a field you give REPLACES it (give the whole list). Nothing is deleted: the version replaced is kept. Drafts of this client are redrawn with the new preferences; an approved report is never touched. Use report_layout first for the section ids. Hiding a section leaves the headline untouched: edit it with set_report_headline if it still mentions the part. Nothing is sent; approving stays the owner's.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `content` | object |  | Per-item copy: { editableId: {text?, hidden?} \| null }. Use report_layout editable ids. Text supports **bold** and numbered lines. hidden hides a line, sub-part, stat, row or whole column. auto:true reverts to auto even over a client default; null removes this draft override and uses the client default. Labels, captions, honest lines, closing and competitor names all use this. Measured numbers cannot be invented. |
+| `note` | { text: string } \| { off: `true` } \| null |  | Opening CEO note for this client; off:true hides it; null reverts to the shared agency default. Pinned before the short version. |
 | `numberStrip` | `clicks` \| `page1` \| `reviews` \| `ai` \| `leads` \| `links` \| `impressions` \| `work`[] |  | The measured numbers to show in the top strip, in order. Empty hides it. Unavailable or suppressed review numbers stay out. |
 | `order` | string[] |  | Section ids to lead with, in order. |
 | `hidden` | string[] |  | Section ids to leave out every month. |
@@ -1526,13 +1527,15 @@ Write (dryRun: true first, show the owner). Preferences for ONE client that appl
 
 ### `edit_report_draft`
 
-Write (dryRun: true first, show the owner). Changes ONE client's DRAFT monthly report (default month: last month): `order` (this draft's own section order, or null to go back to the client's), `hide` / `show` (section ids; hiding is not deleting, and the honest part can't be hidden), `blocks` (custom text blocks: a title and a short paragraph placed after a section id or after "short", the short version; give an `id` to edit one or switch it off with on: false; nothing is ever deleted), `content` edits or hides any id in report_layout.editable (null inherits, auto:true reverts to auto); `numberStrip` picks up to four measured numbers in order; `resyncNumbers:true` refreshes headline counts. `notes` ({ sectionId: "one short note" } printed under that section; null switches it off). Every title and text is checked against the report's plain-words rules (no agency name, no "disavow", no long dash, none of the jargon a shop owner would not know) and refused with the reason if it fails: write it the way you would say it to the shop owner. REFUSED on a report that is approved or not built. It never approves and sends nothing. Use report_layout first for the section ids and to see the result.
+Write (dryRun: true first, show the owner). Changes ONE client's DRAFT monthly report (default month: last month): `order` (this draft's own section order, or null to go back to the client's), `hide` / `show` (section ids; hiding is not deleting, and the honest part can't be hidden), `blocks` (custom text blocks: a title and a short paragraph placed after a section id or after "short", the short version; give an `id` to edit one or switch it off with on: false; nothing is ever deleted), `note` ({text} or null to inherit) edits the opening note; `glossary` ({term: definition | null | false}) edits, reverts or hides final-text glossary entries. Both are pinned. `content` edits or hides generic copy ids in report_layout.editable (use the dedicated note/glossary fields for those fixed ids) (null inherits, auto:true reverts to auto); `numberStrip` picks up to four measured numbers in order; `resyncNumbers:true` refreshes headline counts. `notes` ({ sectionId: "one short note" } printed under that section; null switches it off). Every title and text is checked against the report's plain-words rules (no agency name, no "disavow", no long dash, none of the jargon a shop owner would not know) and refused with the reason if it fails: write it the way you would say it to the shop owner. REFUSED on a report that is approved or not built. It never approves and sends nothing. Use report_layout first for the section ids and to see the result.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `month` | string |  | The report month (default: last month). |
 | `content` | object |  | Per-item copy: { editableId: {text?, hidden?} \| null }. Use report_layout editable ids. Text supports **bold** and numbered lines. hidden hides a line, sub-part, stat, row or whole column. auto:true reverts to auto even over a client default; null removes this draft override and uses the client default. Labels, captions, honest lines, closing and competitor names all use this. Measured numbers cannot be invented. |
+| `note` | { text: string } \| null |  | This draft opening note. null reverts to the client or agency. Plain paragraphs and a **bold title**; always before the short version. |
+| `glossary` | object |  | { term: definition \| null \| false }: override a definition for this draft, revert to shared, or hide. Terms from report_layout.glossary. Final visible words choose entries automatically; glossary is always last. |
 | `numberStrip` | `clicks` \| `page1` \| `reviews` \| `ai` \| `leads` \| `links` \| `impressions` \| `work`[] \| null |  | Numbers to show, in order; null uses the client default. |
 | `resyncNumbers` | boolean |  | Refresh recognized ranking, traffic and AI counts in edited headline lines from the current sections, preserving the rest of the wording. |
 | `order` | string[] \| null |  | This draft's section order (the listed ones first), or null for the client's usual order. |
@@ -1542,6 +1545,24 @@ Write (dryRun: true first, show the owner). Changes ONE client's DRAFT monthly r
 | `notes` | object |  | { sectionId: note }; null switches a note off. |
 | `selection` | object |  | This draft's choices (laid over the client's defaults): which keywords, platforms or items a section shows, per-item before and after days or scan ids, the section's comparison, picture size, and your own intro text. A date must be a day a check exists for; a map grid before and after must be the same grid. Changing what is read rebuilds the draft. |
 | `kpis` | { id?: string, metric?: string, after?: string, period?: string,null, compare?: any, title?: string \| null, caption?: string \| null, on?: boolean }[] |  | Chart / KPI blocks built from stored data (never bought): a metric, a month and a comparison, drawn as a KPI card and a small chart with a plain-words caption, placed after a section. on: false switches one off. |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `set_report_defaults`
+
+Write (dryRun true first). Agency-wide default opening note, stored once for all clients. note:{text} replaces it; note:null reverts to the verbatim CEO note. Maximum 2000 characters, plain paragraphs, optional **bold title**. Same report plain-words checks. Redraws drafts; approved reports remain locked. Does not approve or send.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `note` | { text: string } \| null | yes |  |
+| `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
+
+### `set_report_glossary`
+
+Write (dryRun true first). Add/edit shared agency glossary entries by term, optional forms, definition and off. Existing fields left out stay as saved. off:true switches off; off:false restores. revert:true restores a seed term's exact starter definition/forms, or switches an added term off. Previous versions remain in history. Definitions use the report plain-words check. Reports include only terms in final visible text, ordered by first occurrence; hidden sections never contribute. Redraws drafts, never approved reports. Nothing is bought, approved or sent.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `entries` | { term: string, forms?: string[], definition?: string, off?: boolean, revert?: boolean }[] | yes |  |
 | `dryRun` | boolean |  | true: return the exact before/after without writing anything. Default false. |
 
 ### `set_report_goals`
@@ -2106,7 +2127,7 @@ Read-only: proposes next month's Work Plan for a client, each item with the reas
 
 ### `client_report`
 
-Read-only. The monthly report RankLens built for a client and month (it builds every client's by itself on the 4th as a draft): its status (draft = waiting for the owner's review, approved = locked), the headline, the report as data (Search Console traffic, Rankings (each tracked search on a computer, a phone and the Google map, a month ago and at the start of the work, with the biggest moves), the Business Profile against the top 3 (`gbp`: reviews, replies, posts, photos, checklist, visits from the profile, fake listings, rating over time), AI answers for the main searches (`aiKeywords`) and who the AI tools name, `marketShare` ("Your share of the market": per market the five places the client's reading, the change since last month or "first month", who leads each; places not measured are left out; `hidden` lists parts the owner took out of the page; `goals`: last month's goals against where the client landed and next month's goals; `custom`: the client's preferences and this draft's edits as laid on the page, with report_layout and the edit tools to change them), work completed in plain lines, did it work at 28 / 56 / 90 days, links and press, AI visibility, changes in Google's results, next month, notes on the numbers) and, with includeHtml, the printable page. Nothing is composed here: if none has been built for that month it says so (build a draft with build_client_report). Drafts are the owner's to review: do not describe a draft as final, and never send a report anywhere. Approving is the owner's click, never yours.
+Read-only. The monthly report RankLens built for a client and month (it builds every client's by itself on the 4th as a draft): its status (draft = waiting for the owner's review, approved = locked), the headline, the report as data (`editorial.note` includes the fixed CEO opening note and its agency/client/draft source; `editorial.glossary` is the shared dictionary and draft overrides; the printable page ends with only terms present in final visible words, then Search Console traffic, Rankings (each tracked search on a computer, a phone and the Google map, a month ago and at the start of the work, with the biggest moves), the Business Profile against the top 3 (`gbp`: reviews, replies, posts, photos, checklist, visits from the profile, fake listings, rating over time), AI answers for the main searches (`aiKeywords`) and who the AI tools name, `marketShare` ("Your share of the market": per market the five places the client's reading, the change since last month or "first month", who leads each; places not measured are left out; `hidden` lists parts the owner took out of the page; `goals`: last month's goals against where the client landed and next month's goals; `custom`: the client's preferences and this draft's edits as laid on the page, with report_layout and the edit tools to change them), work completed in plain lines, did it work at 28 / 56 / 90 days, links and press, AI visibility, changes in Google's results, next month, notes on the numbers) and, with includeHtml, the printable page. Nothing is composed here: if none has been built for that month it says so (build a draft with build_client_report). Drafts are the owner's to review: do not describe a draft as final, and never send a report anywhere. Approving is the owner's click, never yours.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -2116,7 +2137,7 @@ Read-only. The monthly report RankLens built for a client and month (it builds e
 
 ### `client_reports`
 
-Read-only (apart from writing files, if you ask). One line per active client for the month: whether its report is not built yet, a draft waiting for review, or approved, with the headline of the ones built. With `outDir`, the stored pages are written as self-contained HTML files (`<client>-<yyyy-mm>[-draft].html`) to that LOCAL folder (absolute path; created if needed; existing files with the same name are replaced). Nothing is composed or sent.
+Read-only (apart from writing files, if you ask). One line per active client for the month: whether its report is not built yet, a draft waiting for review, or approved, with the headline of the ones built. Monthly draft pages include the inherited CEO note first and a glossary of final visible terms last. With `outDir`, the stored pages are written as self-contained HTML files (`<client>-<yyyy-mm>[-draft].html`) to that LOCAL folder (absolute path; created if needed; existing files with the same name are replaced). Nothing is composed or sent.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -3692,13 +3713,19 @@ Read-only. The app's Keywords / Pages opportunity views for one client: each row
 
 ### `report_layout`
 
-Read-only. For a client's monthly report (default: last month): every SECTION with its id, heading, group, position, whether it is shown and why not (hidden by the client's preferences or by an edit on this draft), whether it is pinned (the honest part can be moved, never hidden) and any note under it; the custom BLOCKS (title, text, which section each follows, on or off); the client's PREFERENCES that apply every month (order, hidden, requirements, pictures); a text OUTLINE of the page in order; the GOALS (set for this month, set for next month, what the page shows, a SUGGESTION for next month's goals built from where the client stands now: a proposal only, nothing is set), whether the goals can still change, and warnings (a hidden part the headline still mentions). `editable` lists every copy id with automatic/current words, kind, source and hidden state, including honest lines, number-strip labels, closing, sub-parts, table columns, captions, legends, Work Log lines and competitor names. `numberStrip.available` lists selectable measured numbers. Warnings include stale edited numbers. `selections` lists EVERY section's data choices: what it supports, the client's default, this draft's choices, the effective choice and what is AVAILABLE to pick from (the stored checks with their days and positions, the map grid scans with date, size and source, the AI platforms, the work items, links and pictures). includeHtml adds the rendered page. Use it before set_report_preferences, edit_report_draft or set_report_goals so you name real ids. Without a built report it still gives the client's preferences and the ids a draft can use.
+Read-only. Fixed `note` is first after the cover and `glossary` last. `note` lists effective text/off, source agency/client/draft and inherited layers. `glossary` lists shared terms/forms, draft definition overrides and final-text matched entries in first-occurrence order. These fixed ids use dedicated fields rather than generic move/hide controls. For a client's monthly report (default: last month): every SECTION with its id, heading, group, position, whether it is shown and why not (hidden by the client's preferences or by an edit on this draft), whether it is pinned (the honest part can be moved, never hidden) and any note under it; the custom BLOCKS (title, text, which section each follows, on or off); the client's PREFERENCES that apply every month (order, hidden, requirements, pictures); a text OUTLINE of the page in order; the GOALS (set for this month, set for next month, what the page shows, a SUGGESTION for next month's goals built from where the client stands now: a proposal only, nothing is set), whether the goals can still change, and warnings (a hidden part the headline still mentions). `editable` lists every copy id with automatic/current words, kind, source and hidden state, including honest lines, number-strip labels, closing, sub-parts, table columns, captions, legends, Work Log lines and competitor names. `numberStrip.available` lists selectable measured numbers. Warnings include stale edited numbers. `selections` lists EVERY section's data choices: what it supports, the client's default, this draft's choices, the effective choice and what is AVAILABLE to pick from (the stored checks with their days and positions, the map grid scans with date, size and source, the AI platforms, the work items, links and pictures). includeHtml adds the rendered page. Use it before set_report_preferences, edit_report_draft or set_report_goals so you name real ids. Without a built report it still gives the client's preferences and the ids a draft can use.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `project` | string | yes | Project name, domain (any form: https://www.acme.com/, acme.com) or id. |
 | `month` | string |  | The report month (default: last month). |
 | `includeHtml` | boolean |  | Include the rendered page (default false). |
+
+### `report_defaults`
+
+Read the agency-wide opening CEO note, its built-in text and the shared glossary terms/forms/definitions. Used by every monthly client report unless overridden. Nothing is bought, approved or sent.
+
+_No input._
 
 ### `report_templates`
 

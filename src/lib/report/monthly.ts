@@ -1,3 +1,4 @@
+import { resolveEditorial, noteHtml, glossaryEntries, glossaryHtml, type ReportEditorial } from "./editorial.ts";
 // ---------------------------------------------------------------------------
 // The monthly client report (roadmap §3.6): one per client, every one built from
 // the same numbers RankLens already holds — Search Console for the month against
@@ -230,6 +231,8 @@ const perDay = (t: Totals | null | undefined, from: { start: string; end: string
 export const isReportableWork = (w: { kind: string; title: string }) => w.kind !== "disavow" && !/disavow/i.test(w.title);
 
 export interface ClientReport {
+  editorial?: ReportEditorial;
+  glossary?: ReturnType<typeof glossaryEntries>;
   client: { id: string; name: string; domain?: string };
   month: string;
   monthLabel: string;
@@ -842,6 +845,8 @@ export function renderReportHtml(r: ClientReport, brand: BrandSpec = SP_BRAND, a
   const subBits = [esc(when), r.client.domain ? esc(r.client.domain) : "", r.startedOn ? `SEO work began ${esc(longDate(r.startedOn))}` : "", r.preparedBy ? `prepared by ${esc(r.preparedBy)}` : ""].filter(Boolean);
   const html = renderBrandDoc({
     copyScopes: true,
+    sharedGlossary: true,
+    opening: "<!--report:note-->",
     title: `${r.client.name}, ${r.monthLabel} SEO report`,
     year: Number((r.builtOn ?? `${r.month}-01`).slice(0, 4)),
     cover: { eyebrow: COVER_EYEBROW, lines: [r.client.name, r.monthLabel], red: "SEO Report", sub: subBits.join(" &nbsp;&middot;&nbsp; ") },
@@ -851,5 +856,11 @@ export function renderReportHtml(r: ClientReport, brand: BrandSpec = SP_BRAND, a
     ...(r.custom?.blocks.length ? { groups: [...KIT_GROUPS, CUSTOM_GROUP] } : {}),
     closing: { eyebrow: `{brand} &nbsp;&middot;&nbsp; ${esc(r.client.name)}`, line1: `${r.monthLabel} in review.`, line2: "Here is where you stand." },
   }, brand);
-  return automaticCopy ? html : reportCopy(html, r.custom?.clientContent ?? r.custom?.content, r.custom?.draftContent).html;
+  const edited = automaticCopy ? html : reportCopy(html, r.custom?.clientContent ?? r.custom?.content, r.custom?.draftContent).html;
+  const editorial = r.editorial ?? resolveEditorial();
+  // Dedicated note/glossary controls keep their source and pinned placement
+  // independent from generic section/copy ordering and hiding.
+  const withNote = edited.replace("<!--report:note-->", noteHtml(editorial.note));
+  const glossary = glossaryHtml(glossaryEntries(withNote, editorial));
+  return withNote.replace("</main>", `${glossary}</main>`);
 }

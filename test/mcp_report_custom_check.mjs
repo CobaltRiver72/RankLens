@@ -80,6 +80,37 @@ try {
   await call("edit_report_draft", { ...base, hide: ["next"] }, true);
   await call("build_client_report", base);
 
+  // Shared report words and dedicated draft fields through the real MCP
+  // registry, schema validation, authentication and HTTP routes.
+  for (const n of ["report_defaults", "set_report_defaults", "set_report_glossary"]) assert.ok(names.includes(n));
+  const shared = await call("report_defaults");
+  assert.match(shared.note.text,/A Note Before You Read This Report/);
+  await call("set_report_defaults",{note:{text:"Shared note for every shop."},dryRun:true});
+  assert.equal((await call("report_defaults")).note.text,shared.note.text);
+  await call("set_report_defaults",{note:{text:"Shared note for every shop."}});
+  assert.equal((await call("report_layout",base)).note.source,"agency");
+  await call("set_report_preferences",{project:P.id,note:{text:"This client's note."}});
+  await call("edit_report_draft",{...base,note:{text:"This draft's note."},glossary:{Clicks:"People tapped your shop link."}});
+  const wordsDraft=await call("report_layout",base);
+  assert.equal(wordsDraft.note.source,"draft");
+  assert.equal(wordsDraft.glossary.overrides.clicks,"People tapped your shop link.");
+  await call("edit_report_draft",{...base,note:null,glossary:{Clicks:null}});
+  assert.equal((await call("report_layout",base)).note.source,"client");
+  await call("set_report_preferences",{project:P.id,note:{off:true}});
+  assert.equal((await call("report_layout",base)).note.off,true);
+  await call("set_report_preferences",{project:P.id,note:null});
+  await call("set_report_defaults",{note:null});
+  assert.equal((await call("report_defaults")).note.text,shared.note.text);
+  await call("set_report_glossary",{entries:[{term:"Clicks",definition:"Taps on your shop link.",forms:["click","clicked"]}]});
+  assert.equal((await call("report_defaults")).glossary.find(t=>t.term==="Clicks").definition,"Taps on your shop link.");
+  await call("set_report_glossary",{entries:[{term:"Clicks",off:true}]});
+  assert.equal((await call("report_defaults")).glossary.find(t=>t.term==="Clicks").off,true);
+  await call("set_report_glossary",{entries:[{term:"Clicks",revert:true}]});
+  assert.equal((await call("report_defaults")).glossary.find(t=>t.term==="Clicks").definition,shared.glossary.find(t=>t.term==="Clicks").definition);
+  await call("set_report_defaults",{note:{text:"SERP results."}},true);
+  await call("set_report_glossary",{entries:[{term:"Clicks",definition:"We guarantee results."}]},true);
+  ok("shared note/glossary and client/draft edits, off, all reverts and plain-words rejection work through MCP");
+
   // the layout of the draft
   const lay = await call("report_layout", base);
   assert.equal(lay.status, "draft");
@@ -138,10 +169,11 @@ try {
 
   // preferences (every month)
   const PREFS = { order: ["goals"], hidden: ["marketShare"], requirements: ["Always lead with the goals", "No link numbers"], charts: { bars: false } };
+  const savedBeforeDryRun = (await call("report_layout", base)).preferences.saved;
   const pdry = await call("set_report_preferences", { project: P.id, ...PREFS, dryRun: true });
   assert.equal(pdry.wrote, false);
   assert.match(pdry.summary, /^Would change/);
-  assert.equal((await call("report_layout", base)).preferences.saved, false);
+  assert.equal((await call("report_layout", base)).preferences.saved, savedBeforeDryRun);
   await call("set_report_preferences", { project: P.id, hidden: ["honest"] }, true);
   await call("set_report_preferences", { project: P.id }, true);
   const pw = await call("set_report_preferences", { project: P.id, ...PREFS });
@@ -153,7 +185,8 @@ try {
   assert.ok(!/<h2>Your search visibility<\/h2>/.test(lay3.html), "hidden by the client's preference");
   assert.ok(!lay3.headline.some((l) => /hold about/.test(l)), "...and out of the headline too (the draft was rebuilt)");
   assert.ok(!/Always lead with the goals/.test(lay3.html), "requirements are notes: never printed");
-  assert.equal(lay3.outline[0].id, "goals", "the preferred order leads");
+  assert.equal(lay3.outline[0].id, "note", "the fixed note stays first");
+  assert.equal(lay3.outline[1].id, "goals", "the preferred order leads after the fixed note");
   assert.equal((await call("set_report_preferences", { project: P.id, hidden: ["marketShare"] })).wrote, false, "the same again: nothing to change");
   ok("preferences: dry run first, the honest part and an empty call refused, saved for the client, applied to the draft (order, a hidden section out of the page and the headline), requirements never printed");
 

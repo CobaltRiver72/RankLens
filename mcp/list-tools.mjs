@@ -33,7 +33,7 @@ const WRITE = new Set([
   "upsert_service", "seed_profiles", "upsert_profile", "update_intake_answer", "carry_intake_answer",
   "review_check_locations", "set_report_headline", "revert_report_headline", "build_all_reports", "ai_tick",
   "update_annotation", "screenshot_of_check", "upload_file", "recover_lost_checks",
-  "set_report_brand", "set_report_preferences", "edit_report_draft", "set_report_goals", "save_report_template", "apply_report_template",
+  "set_report_defaults", "set_report_glossary", "set_report_brand", "set_report_preferences", "edit_report_draft", "set_report_goals", "save_report_template", "apply_report_template",
 ]);
 const EXISTING = new Set([
   "list_projects", "list_snapshots", "search_keywords", "top_opportunities", "pages_for_keyword", "keywords_for_page",

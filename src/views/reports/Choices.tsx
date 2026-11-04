@@ -179,7 +179,7 @@ export function ChoicesEditor({ layout, busy, onSave }: { layout: ReportLayout; 
   const headings = new Map(layout.sections.map((x) => [x.id, x.heading]));
   const shown = layout.selections.filter((s) => s.present && s.supports.length > 0);
   const [k, setK] = React.useState({ metric: "share.overall", after: "short", period: "", vs: "previous-month" });
-  const afterChoices = [{ id: "short", label: "The short version (first)" }, ...layout.sections.map((s) => ({ id: s.id, label: s.heading || s.id }))];
+  const afterChoices = [{ id: "short", label: "The short version (first)" }, ...layout.sections.filter(s => s.id !== "note" && s.id !== "glossary").map((s) => ({ id: s.id, label: s.heading || s.id }))];
   return (
     <div className="space-y-3 border-t pt-4">
       <div>
