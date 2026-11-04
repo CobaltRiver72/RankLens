@@ -97,6 +97,7 @@ import { createGeocoder } from "./geocode.mjs";
 import { gbpCompare, gbpGap, keywordsOf } from "./gbpTracker.mjs";
 import { settingsOf, reportDevices } from "../src/lib/report/settings.ts";
 import { eligibleChecks } from "../src/lib/rank/checkEligibility.ts";
+import { reportRankResults } from "./reportRankResults.mjs";
 import { reportData, reportOptions } from "./reportData.mjs";
 import { marketSnapshot, specFromQuery } from "./snapshotData.mjs";
 import { reviewStats } from "../src/lib/gbp/tracking.ts";
@@ -297,7 +298,14 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
         } catch {
           return sendJson(res, 400, { ok: false, code: "bad-request", message: "sel is not JSON" }), true;
         }
-        return sendJson(res, 200, { ok: true, ...reportData(store, { ...project, reportSettings: settingsOf(reportPrefs(client)) }, month, { ...selection, devices: reportDevices(settingsOf(reportPrefs(client))) }, readTables ? (await readTables(["trackedKeyword"])).trackedKeyword.filter((k) => k.projectId === client) : [], readTables ? ((await readTables(["profileEntry"])).profileEntry ?? []).filter((e) => e.projectId === client) : []) }), true;
+        const tables = readTables ? await readTables(["trackedKeyword", "profileEntry", "workItem"]) : {};
+        const tracked = (tables.trackedKeyword ?? []).filter((k) => k.projectId === client);
+        const profiles = (tables.profileEntry ?? []).filter((e) => e.projectId === client);
+        const configured = { ...project, reportSettings: settingsOf(reportPrefs(client)) };
+        return sendJson(res, 200, { ok: true,
+          ...reportData(store, configured, month, { ...selection, devices: reportDevices(configured.reportSettings) }, tracked, profiles),
+          workRankNotes: reportRankResults(store, configured, tracked, tables.workItem ?? [], month),
+        }), true;
       }
       // What a report can choose from for the rankings section: the days each tracked search was checked, with where the client stood (server/reportData.mjs).
       if (req.method === "GET" && p === "/api/market/report-options") {

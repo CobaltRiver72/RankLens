@@ -31,7 +31,6 @@ import { withoutAssets } from "../../src/lib/report/brand/skin.ts";
 import { usableRange } from "../../src/lib/gsc/coverage.ts";
 import { gsc, gscClientForProject, makeEnricher, excluderFor, excludedQueriesFor, summaryWithoutExcluded } from "../gscSource.mjs";
 import { DRY_RUN, PROJECT, guarded, json, projectRef, resolveProject, resolveProjects } from "../toolkit.mjs";
-import { computeWorkResults } from "./workResults.mjs";
 import { issueAfterForMonth, readIssueEvents } from "./issues.mjs";
 import { startedDay } from "../../src/lib/report/startDate.ts";
 
@@ -139,17 +138,8 @@ export async function reportFor(p, { month, today, preparedBy, tables, withResul
   } else {
     gscNote = "This client isn't connected to Search Console (the user connects it on Imports), so the report has no traffic numbers.";
   }
-  // "Did it work?" for the month's finished items: a few, read once each.
+  // The monthly report's rank outcomes use the same device as its rankings and market share.
   let workNotes;
-  if (gscClient && withResults && range.ok) {
-    const all = (tables.workItem || []).filter((w) => w.projectId === p.id);
-    const monthEnd = `${month}-${String(new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).getUTCDate()).padStart(2, "0")}`;
-    const picked = pickForResults(all, monthEnd, month, RESULTS_CAP, (w) => measurable(w).ok && isReportableWork(w));
-    if (picked.length) {
-      const { raw } = await computeWorkResults({ client: gscClient, picked, tables, all, today });
-      workNotes = Object.fromEntries(raw.map((r) => [r.itemId, { verdict: r.verdict, note: r.note }]));
-    }
-  }
   const local = await localFor(p, month, tables.trackedKeyword || [], selection.mapGrid ?? null);
   // The tracked keywords at the start of the month against the end, and notable changes in Google's results (the market store; nothing when it isn't there).
   let rankings = null;
@@ -157,6 +147,7 @@ export async function reportFor(p, { month, today, preparedBy, tables, withResul
   try {
     const d = await market(`report-data?client=${encodeURIComponent(p.id)}&month=${encodeURIComponent(month)}${selection.rankings ? `&sel=${encodeURIComponent(JSON.stringify(selection.rankings))}` : ""}`);
     rankings = d?.rankings ?? null;
+    workNotes = sources.ranks && withResults ? d?.workRankNotes ?? undefined : undefined;
     marketChanges = d?.market ?? [];
   } catch {
     /* no market store: no rankings section */
