@@ -43,7 +43,7 @@ export const BASE_CSS = `@page{size:A4;margin:0}
 @media screen{:root{--u:1.62px}}
 *{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
 body{margin:0;background:#fff;color:var(--ink);font:calc(9.2*var(--u))/1.45 var(--body);-webkit-print-color-adjust:exact;print-color-adjust:exact}
-.sp-page{width:100%;border-collapse:collapse;break-inside:auto}
+.sp-page{width:100%;table-layout:fixed;border-collapse:collapse;break-inside:auto}
 .sp-page>thead>tr>td,.sp-page>tbody>tr>td,.sp-page>tfoot>tr>td{padding:0;border:0}
 @media screen{.sp-page{max-width:200mm;margin:0 auto}.sp-page>thead>tr>td,.sp-page>tbody>tr>td,.sp-page>tfoot>tr>td{padding:0 16px}}
 .sp-head{position:relative;height:14mm}
@@ -92,6 +92,7 @@ ul.bars li b,ul.work li strong{color:var(--ink)}ul.bars li span{color:var(--dgra
 ul.work li .d{color:var(--gray);margin-right:1.5mm;font-variant-numeric:tabular-nums}
 .side{margin-top:3mm}
 .table-wrap{margin:2mm 0 4mm}
+@media screen{.table-wrap{max-width:100%;overflow-x:auto}main{min-width:0;overflow-wrap:anywhere}}
 table{width:100%;border-collapse:collapse;margin:2mm 0 4mm;font-size:calc(8.8*var(--u));break-inside:avoid}
 .table-wrap>table{margin:0}
 table.long{break-inside:auto}
