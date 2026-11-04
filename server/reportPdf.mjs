@@ -39,7 +39,8 @@ export async function reportPdf(html) {
   let browser, profile;
   try {
     profile=await fs.mkdtemp(path.join(os.tmpdir(),'ranklens-pdf-'));
-    browser=await puppeteer.launch({...await launchOptions(),userDataDir:profile,timeout:30_000});
+    // Passenger does not allow the app to connect to its own loopback ports.
+    browser=await puppeteer.launch({...await launchOptions(),pipe:true,userDataDir:profile,timeout:30_000});
     const page=await browser.newPage();
     await page.setJavaScriptEnabled(false);
     await page.setRequestInterception(true);
