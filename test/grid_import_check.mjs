@@ -240,4 +240,36 @@ const bad = (patch, re) => {
   fs.rmSync(dir, { recursive: true, force: true });
   ok("store: an import is free, replaces itself (client + keyword + day + source), touches nothing else, never counts as a RankLens scan for the weekly rule, 'last scanned' or the baseline, and never compares with one");
 }
+// A top-100 export preserves real #21 through #100; only #101 means not found.
+{
+  const points = [[1, 21, 100], [101, 50, 99], [101, 2, 3]];
+  const input = { ...good, depth: 100, size: 3, points, averageRank: 53.1, competitors: [{ name: "Deep rival", averageRank: 86.4 }] };
+  const parsed = validateGridImport(input, { now: NOW });
+  assert.equal(parsed.ok, true, JSON.stringify(parsed));
+  assert.deepEqual(parsed.warnings, []);
+  assert.equal(parsed.value.depth, 100);
+  const placed = placeImportedPoints(parsed.value, HOME);
+  assert.equal(placed.find((p) => p.col === 1 && p.row === 0).rank, 21);
+  assert.equal(placed.find((p) => p.col === 2 && p.row === 0).rank, 100);
+  assert.equal(clientMetrics(placed).avgTotalRank, 53.1);
+  assert.equal(validateGridImport({ ...input, depth: 50 }, { now: NOW }).ok, false);
+  assert.equal(validateGridImport({ ...input, points: [[102, 21, 100], ...points.slice(1)] }, { now: NOW }).ok, false);
+  assert.equal(validateGridImport({ ...input, depth: undefined }, { now: NOW }).ok, false, "no implicit reinterpretation of older top-20 imports");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ranklens-grid100-"));
+  let store = (await openMarketStore(path.join(dir, "g.sqlite"))).store;
+  const saved = store.importGridScan({ client: "p", g: parsed.value, center: HOME, points: placed });
+  store.close();
+  store = (await openMarketStore(path.join(dir, "g.sqlite"))).store;
+  const scan = store.scanById("p", saved.id);
+  assert.equal(scan.depth, 100, "depth survives a restart");
+  const summary = scanSummary(store, scan, { leaders: 10 });
+  assert.equal(summary.metrics.avgTotalRank, 53.1, "the stored missing points count as 101");
+  assert.equal(summary.leaders[0].avgRank, 86.4);
+  assert.match(importLabel(scan), /top 100/);
+  assert.equal(sameGrid(scan, { ...scan, depth: 20 }), false);
+  assert.equal(sameScanGrid(scan, { ...scan, depth: 20 }), false);
+  store.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+  ok("top-100 import: exact deep ranks, 101 missing penalty, competitors and depth persist; different depths never compare");
+}
 console.log("grid import: all checks passed");

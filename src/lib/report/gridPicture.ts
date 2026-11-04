@@ -10,6 +10,7 @@ import { TO_CONFIRM } from "./brand/plain.ts";
 
 /** One scan as a picture reads it. `cells[row][col]` is the shop's place at that spot, null = not found. */
 export interface PicScan {
+  depth?: number;
   day: string;
   size: number;
   spacingMiles: number;
@@ -48,14 +49,14 @@ export function cellsOf(size: number, points: readonly { row: number; col: numbe
 
 /** The parts of the server's scan answer (`/api/market/grid/scan`) a picture reads. */
 export interface GridDetailIn {
-  scan: { keyword: string; size: number; spacingMiles: number; startedAt: number; finishedAt: number | null; source?: string };
+  scan: { keyword: string; size: number; spacingMiles: number; startedAt: number; finishedAt: number | null; source?: string; depth?: number };
   metrics: { points: number; shareTop3: number | null; foundAt: number | null };
   points: readonly { row: number; col: number; rank: number | null; suspect?: boolean }[];
   previous?: { scan: GridDetailIn["scan"]; metrics: GridDetailIn["metrics"]; points: GridDetailIn["points"] } | null;
 }
 
 const picScan = (s: GridDetailIn["scan"], m: GridDetailIn["metrics"], points: GridDetailIn["points"]): PicScan | null =>
-  m.points > 0 && points.length ? { day: dayOf(s.finishedAt ?? s.startedAt), size: s.size, spacingMiles: s.spacingMiles, ...(s.source && s.source !== "manual" && s.source !== "schedule" && s.source !== "claude" ? { source: s.source } : {}), shareTop3: m.shareTop3, foundAt: m.foundAt, cells: cellsOf(s.size, points) } : null;
+  m.points > 0 && points.length ? { day: dayOf(s.finishedAt ?? s.startedAt), size: s.size, spacingMiles: s.spacingMiles, ...(s.depth === 100 ? { depth: 100 } : {}), ...(s.source && s.source !== "manual" && s.source !== "schedule" && s.source !== "claude" ? { source: s.source } : {}), shareTop3: m.shareTop3, foundAt: m.foundAt, cells: cellsOf(s.size, points) } : null;
 
 /** One scan's own picture (the "before" a report's choices name): its day, layout and cells. Null when it has no usable spots. */
 export const scanOfDetail = (d: GridDetailIn | null | undefined): PicScan | null => (d?.scan ? picScan(d.scan, d.metrics, d.points) : null);
@@ -70,7 +71,7 @@ export function pictureFromDetail(d: GridDetailIn | null | undefined): ReportGri
 }
 
 const layout = (s: PicScan) => `${s.size}×${s.size}, ${s.spacingMiles} mi`;
-const sameLayout = (a: PicScan, b: PicScan) => (a.source ?? "own") === (b.source ?? "own") && a.size === b.size && a.spacingMiles === b.spacingMiles;
+const sameLayout = (a: PicScan, b: PicScan) => (a.source ?? "own") === (b.source ?? "own") && (a.depth ?? 20) === (b.depth ?? 20) && a.size === b.size && a.spacingMiles === b.spacingMiles;
 
 /** One scan's grid of coloured cells. */
 export function miniGrid(cells: readonly (readonly (number | null)[])[], label: string): string {

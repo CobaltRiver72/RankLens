@@ -100,7 +100,7 @@ export function registerGridTools(server) {
     {
       title: "Map grid results",
       description:
-        "Read-only. A keyword's map grid scan (the newest finished one, or the nearest on or before `date`): the client's four numbers (average rank over the points where it was found; average total rank with not-found counting as 21; the share of points in the top 3; the share of points where it is found at all), the change since the scan before, the ranks as a text map (north at the top, \".\" not found), and who owns the map (the businesses with the best share of top 3). Includes scans imported from another tool (`source` brightlocal: that tool's own grid, labelled, free): they are never comparable with a RankLens scan; ask for only RankLens's own with source: \"ranklens\". Without a scan it says how to start one (grid_scan).",
+        "Read-only. A keyword's map grid scan (the newest finished one, or the nearest on or before `date`): the client's four numbers (average rank over the points where it was found; average total rank with not-found counting as the scan depth + 1; the share of points in the top 3; the share of points where it is found at all), the change since the scan before, the ranks as a text map (north at the top, \".\" not found), and who owns the map (the businesses with the best share of top 3). Includes scans imported from another tool (`source` brightlocal: that tool's own grid, labelled, free): they are never comparable with a RankLens scan; ask for only RankLens's own with source: \"ranklens\". Without a scan it says how to start one (grid_scan).",
       inputSchema: {
         project: PROJECT,
         keyword: z.string(),
@@ -139,12 +139,12 @@ export function registerGridTools(server) {
         ...(sc.error ? { problem: sc.error } : {}),
         ...sourceOf(sc),
         ...(sc.imported ? { note: `Imported from ${importLabel(sc).split(" · ")[0]}: that tool's own grid (${sc.size}×${sc.size}, ${sc.spacingMiles} mi apart), read once, never paid for by RankLens. Do not compare it with a RankLens scan.`, printedAverageRank: sc.printedAverageRank ?? null } : {}),
-        grid: { size: sc.size, spacingMiles: sc.spacingMiles, ...(sc.imported ? {} : { zoom: sc.zoom }), center: sc.center },
+        grid: { size: sc.size, spacingMiles: sc.spacingMiles, depth: sc.depth ?? 20, ...(sc.imported ? {} : { zoom: sc.zoom }), center: sc.center },
         settings: scanLabel(sc),
         you: { pointsCounted: m.points, averageRank: m.avgRank, averageTotalRank: m.avgTotalRank, shareOfTop3Percent: m.shareTop3, foundAtPercent: m.foundAt },
         changeSinceLastScan: d.change ? { previousScan: iso(d.previous.scan.startedAt), shareOfTop3Points: d.change.shareTop3, averageTotalRank: d.change.avgTotalRank, foundAtPoints: d.change.foundAt } : null,
         map: textMap(d.points, sc.size),
-        mapKey: "Ranks of the client at each point, north at the top. . = not found in the top 20, x = no usable answer (a failed check, or a thin answer: fewer than 5 businesses even asked wider).",
+        mapKey: `Ranks of the client at each point, north at the top. . = not found in the top ${sc.depth ?? 20}, x = no usable answer (a failed check, or a thin answer: fewer than 5 businesses even asked wider).`,
         ...(sc.widening ? { askedAgainWider: { ...sc.widening, text: wideningText(sc.widening, sc.zoom) } } : {}),
         ...(d.points.some((x) => x.widenedZoom != null)
           ? { widenedPoints: d.points.filter((x) => x.widenedZoom != null).map((x) => ({ row: x.row + 1, col: x.col + 1, zoom: x.widenedZoom, rank: x.rank, counted: !x.suspect })), widenedNote: `Points where Google listed fewer than 5 businesses at zoom ${sc.zoom} were asked again wider (rows and columns from 1, north-west); their ranks are from that zoom.` }
@@ -209,11 +209,12 @@ export function registerGridTools(server) {
       title: "Import a map grid scan from another tool",
       description:
         "Bring ONE keyword's map grid scan from another tool (source: brightlocal, from a BrightLocal Local Search Grid PDF) into RankLens, so the client's old history sits beside RankLens's own scans. FREE: it never spends and is never posted to DataForSEO. ALWAYS call it twice: first WITHOUT confirm (a dry run: it checks everything and returns what it would write, writes nothing), read the summary and the warnings, then again with confirm: true and the SAME arguments. Never confirm if the dry run refused or warned about the average: re-read the grid instead; never guess a number. " +
-        "Arguments: project (the client); source: \"brightlocal\"; scannedOn: the day the scan was made, yyyy-mm-dd; keyword: the search as the tool printed it; size: points per side (3, 5, 7, 9, 11, 13 or 15); spacingMiles (or spacingMeters): the distance between neighbouring points (BrightLocal: 0.1, 0.25, 0.5, then 1 to 10 miles; ask the owner if you do not know it); center: { lat, lng } only if the PDF states the grid's centre, else the client's confirmed pin is used; " +
-        "points: an array of `size` rows, NORTH row first, each an array of `size` numbers, WEST first: the client's rank at that point, 1 to 20, 21 when the tool shows it as not found (\"20+\" or a grey dot), null for a point you could not read (it is left out of every number). The row count and each row's length must equal size or it is refused. averageRank: the average map rank the tool printed for that keyword (BrightLocal counts a point shown as \"-\", not found, as 21), or null if it printed a dash; competitors: the tool's competitor table, each { name, averageRank, reviews, rating, primaryCategory, categories: [extra categories], links, authority } (every field but name may be null). " +
-        "Refused: a size not on the list, rows that do not match the size, a rank outside 1–21, a date that is not a real day, in the future or before 2012, no keyword or spacing, no pin and no centre. The same client + keyword + day + source is the same scan: importing it again REPLACES it (its points and competitors), nothing else is touched and nothing is ever deleted. Imported scans show on Local → Map grid labelled \"BrightLocal · 9×9 · 2 mi\", and in Market and the reports; they never join a RankLens average or a change since the last scan, because the grid differs. Needs the vault's confirmed pin (Client → Location) unless center is given.",
+        "Arguments: depth: 20 (default) or 100, matching the report; project (the client); source: \"brightlocal\"; scannedOn: the day the scan was made, yyyy-mm-dd; keyword: the search as the tool printed it; size: points per side (3, 5, 7, 9, 11, 13 or 15); spacingMiles (or spacingMeters): the distance between neighbouring points (BrightLocal: 0.1, 0.25, 0.5, then 1 to 10 miles; ask the owner if you do not know it); center: { lat, lng } only if the PDF states the grid's centre, else the client's confirmed pin is used; " +
+        "points: an array of `size` rows, NORTH row first, each an array of `size` numbers, WEST first: the client's rank at that point, 1 to depth (20 or 100), depth+1 when the tool shows it as not found (\"20+\" or a grey dot), null for a point you could not read (it is left out of every number). The row count and each row's length must equal size or it is refused. averageRank: the average map rank the tool printed for that keyword (BrightLocal counts a point shown as \"-\", not found, as depth+1), or null if it printed a dash; competitors: the tool's competitor table, each { name, averageRank, reviews, rating, primaryCategory, categories: [extra categories], links, authority } (every field but name may be null). " +
+        "Refused: a size not on the list, rows that do not match the size, a rank outside 1–(depth+1), a date that is not a real day, in the future or before 2012, no keyword or spacing, no pin and no centre. The same client + keyword + day + source is the same scan: importing it again REPLACES it (its points and competitors), nothing else is touched and nothing is ever deleted. Imported scans show on Local → Map grid labelled \"BrightLocal · 9×9 · 2 mi\", and in Market and the reports; they never join a RankLens average or a change since the last scan, because the grid differs. Needs the vault's confirmed pin (Client → Location) unless center is given.",
       inputSchema: {
         project: PROJECT,
+        depth: z.union([z.literal(20), z.literal(100)]).optional().describe("Results read per point: 20 (default, not found = 21) or 100 (not found = 101). Use the report depth."),
         source: z.enum(GRID_IMPORT_SOURCES).describe("The tool the scan came from: brightlocal."),
         scannedOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe("The day the tool made the scan, yyyy-mm-dd (BrightLocal: the selected timeline date, also \"Generated:\" on page 1)."),
         keyword: z.string().min(1).describe("The search term as the tool printed it (\"Results for '…'\")."),
@@ -221,13 +222,13 @@ export function registerGridTools(server) {
         spacingMiles: z.number().min(MIN_SPACING).max(MAX_SPACING).optional().describe("Miles between neighbouring points."),
         spacingMeters: z.number().positive().optional().describe("The same in meters, if the tool gave meters. Give miles or meters, not both."),
         center: z.object({ lat: z.number(), lng: z.number() }).optional().describe("The grid's centre if the PDF states it; leave out to use the client's confirmed pin."),
-        points: z.array(z.array(z.number().int().min(1).max(21).nullable())).min(3).max(15).describe("size rows, north first, each size entries, west first: rank 1-20, 21 = not found, null = could not be read."),
-        averageRank: z.number().min(1).max(21).nullable().optional().describe("The average map rank the tool printed for this keyword (not found counted as 21); null when it printed a dash."),
+        points: z.array(z.array(z.number().int().min(1).max(101).nullable())).min(3).max(15).describe("size rows, north first, each size entries, west first: rank 1-depth, depth+1 = not found, null = could not be read."),
+        averageRank: z.number().min(1).max(101).nullable().optional().describe("The average map rank the tool printed for this keyword (not found counted as depth+1); null when it printed a dash."),
         competitors: z
           .array(
             z.object({
               name: z.string().min(1),
-              averageRank: z.number().min(1).max(21).nullable().optional(),
+              averageRank: z.number().min(1).max(101).nullable().optional(),
               reviews: z.number().min(0).nullable().optional(),
               rating: z.number().min(0).max(5).nullable().optional(),
               primaryCategory: z.string().nullable().optional(),

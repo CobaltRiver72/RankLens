@@ -2,7 +2,7 @@
 // Map grid scans made in another tool (BrightLocal's Local Search Grid, others later), brought in so a client's old history sits
 // beside RankLens's own scans. An imported scan:
 //   - has its own size, spacing, centre and date (the tool's grid, not RankLens's setting);
-//   - holds the rank at each point (1–20; "not found" = 21; a point the tool didn't give is left out, never guessed);
+//   - holds the rank at each point (1–depth; "not found" = depth + 1; a point the tool didn't give is left out, never guessed);
 //   - keeps the average map rank as the tool printed it, and the tool's competitor table;
 //   - costs nothing and is never posted to DataForSEO;
 //   - is never mixed into a RankLens average: it only compares with scans of the same source over the same grid (metrics.ts, sameGrid).
@@ -28,7 +28,7 @@ export const sourceName = (source: string): string => SOURCE_NAME[source as Grid
 
 const miles = (n: number) => `${Math.round(n * 10000) / 10000} mi`;
 /** "BrightLocal · 9×9 · 2 mi": how an imported scan is labelled everywhere it shows. */
-export const importLabel = (s: { source: string; size: number; spacingMiles: number }): string => `${sourceName(s.source)} · ${s.size}×${s.size} · ${miles(s.spacingMiles)}`;
+export const importLabel = (s: { source: string; size: number; spacingMiles: number; depth?: number }): string => `${sourceName(s.source)} · ${s.size}×${s.size} · ${miles(s.spacingMiles)}${s.depth === 100 ? " · top 100" : ""}`;
 
 const STARTED_BY: Record<string, string> = { manual: "by you", schedule: "on its schedule", claude: "by Claude" };
 /**
@@ -36,14 +36,14 @@ const STARTED_BY: Record<string, string> = { manual: "by you", schedule: "on its
  * (who started it: a person, the schedule or Claude), "BrightLocal · 9×9 · 2 mi" for an imported one (that tool's zoom is unknown).
  * Before 2026-10-15 the list named the grid of imported scans only, so scans made at different settings could not be told apart.
  */
-export const scanLabel = (s: { source: string; size: number; spacingMiles: number; zoom?: number | null; imported?: boolean }): string =>
+export const scanLabel = (s: { source: string; size: number; spacingMiles: number; depth?: number; zoom?: number | null; imported?: boolean }): string =>
   s.imported || SOURCE_NAME[s.source as GridImportSource]
     ? importLabel(s)
     : `${s.size}×${s.size} · ${miles(s.spacingMiles)}${s.zoom ? ` · zoom ${s.zoom}` : ""}${STARTED_BY[s.source] ? ` · ${STARTED_BY[s.source]}` : ""}`;
 
 export interface ImportedCompetitor {
   name: string;
-  /** The competitor's average map rank over the grid as the tool printed it (1–21). */
+  /** The competitor's average map rank over the grid as the tool printed it (up to depth + 1). */
   averageRank: number | null;
   reviews: number | null;
   rating: number | null;
@@ -54,6 +54,7 @@ export interface ImportedCompetitor {
 }
 
 export interface GridImportInput {
+  depth?: unknown;
   source?: unknown;
   scannedOn?: unknown;
   keyword?: unknown;
@@ -69,11 +70,13 @@ export interface GridImportInput {
 export interface ImportedPoint {
   row: number;
   col: number;
-  /** 1–20, or null: "not found" (the tool printed 21 or "not in the top 20"). */
+  /** 1–depth, or null when not found in the results read. */
   rank: number | null;
 }
 
 export interface GridImport {
+  /** Results read at each point. Older imports read the top 20. */
+  depth: 20 | 100;
   source: GridImportSource;
   /** yyyy-mm-dd, the day the tool scanned. */
   scannedOn: string;
@@ -88,7 +91,7 @@ export interface GridImport {
   points: ImportedPoint[];
   /** How many points the tool left out. */
   missing: number;
-  /** The average map rank as the tool printed it (not found counted as 21); null when it printed none ("-": the client was not found anywhere). */
+  /** The average map rank as the tool printed it (not found counted as depth + 1); null when it printed none ("-": the client was not found anywhere). */
   averageRank: number | null;
   competitors: ImportedCompetitor[];
 }
@@ -113,7 +116,7 @@ const MAX_COMPETITORS = 60;
 
 /**
  * Check an import and put it in one shape. Refuses (never fixes) a size that is not on the list, rows that don't match the size,
- * a rank outside 1–21, a date that is not a real day, in the future or before 2012, a missing keyword or spacing, and a bad centre.
+ * a rank outside 1–(depth + 1), a date that is not a real day, in the future or before 2012, a missing keyword or spacing, and a bad centre.
  * The printed average that doesn't match the points is a warning, not a refusal (tools round and count differently).
  */
 export function validateGridImport(input: GridImportInput, opts: { now?: number } = {}): GridImportResult {
@@ -131,6 +134,10 @@ export function validateGridImport(input: GridImportInput, opts: { now?: number 
 
   const keyword = text(input.keyword);
   if (!keyword) errors.push("keyword is required (the search the grid was scanned for, as the tool printed it).");
+
+  const depth = input.depth == null ? 20 : input.depth;
+  if (depth !== 20 && depth !== 100) errors.push("depth must be 20 or 100: the results read at each point.");
+  const notFoundRank = depth === 100 ? 101 : NOT_FOUND_RANK;
 
   const size = Number(input.size);
   if (!isGridSize(size)) errors.push(`size must be one of ${GRID_SIZES.join(", ")} (got ${JSON.stringify(input.size ?? null)}): the number of points on a side.`);
@@ -154,7 +161,7 @@ export function validateGridImport(input: GridImportInput, opts: { now?: number 
     else errors.push("center must be { lat, lng } with real coordinates, or left out (then the client's confirmed pin is used).");
   }
 
-  // The points: one array per row, north first, each with `size` entries: a rank 1–21, or null for a point the tool left out.
+  // The points: one array per row, north first, each with `size` entries: a rank 1–(depth + 1), or null for a point the tool left out.
   const points: ImportedPoint[] = [];
   let missing = 0;
   const rows = input.points;
@@ -167,8 +174,8 @@ export function validateGridImport(input: GridImportInput, opts: { now?: number 
         else
           row.forEach((v, c) => {
             if (v == null) return void missing++;
-            if (!isNum(v) || !Number.isInteger(v) || v < 1 || v > NOT_FOUND_RANK) errors.push(`row ${r + 1}, column ${c + 1}: ${JSON.stringify(v)} is not a rank. Use 1–20, 21 for not found, or null for a point you could not read.`);
-            else points.push({ row: r, col: c, rank: v >= NOT_FOUND_RANK ? null : v });
+            if (!isNum(v) || !Number.isInteger(v) || v < 1 || v > notFoundRank) errors.push(`row ${r + 1}, column ${c + 1}: ${JSON.stringify(v)} is not a rank. Use 1–${depth}, ${notFoundRank} for not found, or null for a point you could not read.`);
+            else points.push({ row: r, col: c, rank: v === notFoundRank ? null : v });
           });
       });
     }
@@ -176,7 +183,7 @@ export function validateGridImport(input: GridImportInput, opts: { now?: number 
   if (errors.length === 0 && points.length === 0) errors.push("every point is empty: nothing to import.");
 
   const avgRaw = numOrNull(input.averageRank);
-  if (avgRaw != null && !(Number.isFinite(avgRaw) && avgRaw >= 1 && avgRaw <= NOT_FOUND_RANK)) errors.push(`averageRank must be between 1 and ${NOT_FOUND_RANK}, or null when the tool printed "–" (got ${JSON.stringify(input.averageRank)}).`);
+  if (avgRaw != null && !(Number.isFinite(avgRaw) && avgRaw >= 1 && avgRaw <= notFoundRank)) errors.push(`averageRank must be between 1 and ${notFoundRank}, or null when the tool printed "–" (got ${JSON.stringify(input.averageRank)}).`);
 
   const competitors: ImportedCompetitor[] = [];
   if (input.competitors != null) {
@@ -192,7 +199,7 @@ export function validateGridImport(input: GridImportInput, opts: { now?: number 
         const rating = numOrNull(c.rating);
         const links = numOrNull(c.links);
         const authority = numOrNull(c.authority);
-        if (avg != null && !(avg >= 1 && avg <= NOT_FOUND_RANK)) errors.push(`competitor "${name}": averageRank must be 1–${NOT_FOUND_RANK} or null.`);
+        if (avg != null && !(avg >= 1 && avg <= notFoundRank)) errors.push(`competitor "${name}": averageRank must be 1–${notFoundRank} or null.`);
         if (reviews != null && !(reviews >= 0)) errors.push(`competitor "${name}": reviews must be 0 or more.`);
         if (rating != null && !(rating >= 0 && rating <= 5)) errors.push(`competitor "${name}": rating must be 0–5.`);
         if (links != null && !(links >= 0)) errors.push(`competitor "${name}": links must be 0 or more.`);
@@ -206,14 +213,14 @@ export function validateGridImport(input: GridImportInput, opts: { now?: number 
   if (errors.length || !day || !isGridSize(size) || !Number.isFinite(spacingMiles)) return { ok: false, errors };
 
   // The printed average against the points. BrightLocal prints the average over EVERY point with a point where the shop was not found ("-")
-  // counted as 21 (what RankLens calls the average total rank), and a dash when it was found nowhere. A small gap is rounding (it prints one
+  // counted as depth + 1 (what RankLens calls the average total rank), and a dash when it was found nowhere. A small gap is rounding (it prints one
   // decimal); a larger one means a number was misread, or points were left out.
   const found = points.filter((p) => p.rank != null).map((p) => p.rank as number);
   const avgFound = found.length ? found.reduce((a, b) => a + b, 0) / found.length : null;
-  const avgTotal = points.length ? points.reduce((a, p) => a + (p.rank ?? NOT_FOUND_RANK), 0) / points.length : null;
+  const avgTotal = points.length ? points.reduce((a, p) => a + (p.rank ?? notFoundRank), 0) / points.length : null;
   const r1 = (n: number) => Math.round(n * 10) / 10;
   if (avgRaw != null && avgTotal != null && Math.abs(avgRaw - avgTotal) > 0.3) {
-    warnings.push(`the printed average ${avgRaw} is not close to the average of the points (${r1(avgTotal)} with not found counted as ${NOT_FOUND_RANK}${avgFound != null ? `; ${r1(avgFound)} over the points where it was found` : ""}): re-read the grid before relying on it.`);
+    warnings.push(`the printed average ${avgRaw} is not close to the average of the points (${r1(avgTotal)} with not found counted as ${notFoundRank}${avgFound != null ? `; ${r1(avgFound)} over the points where it was found` : ""}): re-read the grid before relying on it.`);
   }
   if (avgRaw == null && avgFound != null) warnings.push("no printed average was given, so there is nothing to check the points against.");
   if (avgRaw != null && avgFound == null) warnings.push(`the printed average is ${avgRaw} but no point has a rank (all not found).`);
@@ -222,7 +229,7 @@ export function validateGridImport(input: GridImportInput, opts: { now?: number 
   return {
     ok: true,
     warnings,
-    value: { source: source as GridImportSource, scannedOn: day, scannedAt: Date.parse(`${day}T12:00:00Z`), keyword, size, spacingMiles, center, points, missing, averageRank: avgRaw, competitors },
+    value: { source: source as GridImportSource, depth: depth as 20 | 100, scannedOn: day, scannedAt: Date.parse(`${day}T12:00:00Z`), keyword, size, spacingMiles, center, points, missing, averageRank: avgRaw, competitors },
   };
 }
 
@@ -230,11 +237,11 @@ export function validateGridImport(input: GridImportInput, opts: { now?: number 
  * The points of an imported scan placed on the map: the centre is the PDF's, else the client's confirmed pin; the size and spacing
  * the tool's; row 0 = north and column 0 = west, exactly as RankLens's own grids (geometry.ts, gridPoints).
  */
-export function placeImportedPoints(g: Pick<GridImport, "size" | "spacingMiles" | "points">, center: LatLng): { row: number; col: number; lat: number; lng: number; rank: number | null }[] {
+export function placeImportedPoints(g: Pick<GridImport, "size" | "spacingMiles" | "points"> & { depth?: number }, center: LatLng): { row: number; col: number; lat: number; lng: number; rank: number | null; notFoundRank?: number }[] {
   const at = new Map(gridPoints(center, { size: g.size as never, spacingMiles: g.spacingMiles, zoom: 14 }).map((p) => [`${p.row}:${p.col}`, p]));
   return g.points.flatMap((p) => {
     const pos = at.get(`${p.row}:${p.col}`);
-    return pos ? [{ row: p.row, col: p.col, lat: pos.lat, lng: pos.lng, rank: p.rank }] : [];
+    return pos ? [{ row: p.row, col: p.col, lat: pos.lat, lng: pos.lng, rank: p.rank, ...(g.depth === 100 ? { notFoundRank: 101 } : {}) }] : [];
   });
 }
 

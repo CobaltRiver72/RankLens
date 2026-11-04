@@ -5,6 +5,7 @@ import type { GridScheduled } from "./schedule";
 import type { GridMetrics, ScanPoint, Widening } from "./metrics";
 
 export interface GridScanRow {
+  depth?: number;
   id: string;
   keyword: string;
   center: { lat: number; lng: number };

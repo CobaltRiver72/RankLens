@@ -568,7 +568,7 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
           const points = placeImportedPoints(g, center);
           const replaces = store.scansOf(client, { keyword: g.keyword, limit: 500 }).some((x) => x.source === g.source && x.startedAt === g.scannedAt);
           const summary = importSummary(g, { client: project.name ?? client, center, replaces });
-          const out = { ok: true, dryRun: q("confirm") !== "1", wrote: false, replaces, summary, warnings: v.warnings, scan: { source: g.source, keyword: g.keyword, scannedOn: g.scannedOn, size: g.size, spacingMiles: g.spacingMiles, center, centerFrom: g.center ? "the tool" : "the client's confirmed pin", points: points.length, missing: g.missing, printedAverageRank: g.averageRank, competitors: g.competitors.length } };
+          const out = { ok: true, dryRun: q("confirm") !== "1", wrote: false, replaces, summary, warnings: v.warnings, scan: { source: g.source, depth: g.depth, keyword: g.keyword, scannedOn: g.scannedOn, size: g.size, spacingMiles: g.spacingMiles, center, centerFrom: g.center ? "the tool" : "the client's confirmed pin", points: points.length, missing: g.missing, printedAverageRank: g.averageRank, competitors: g.competitors.length } };
           if (q("confirm") !== "1") return sendJson(res, 200, out), true;
           const r = store.importGridScan({ client, g, center, points, importedAt: now() });
           return sendJson(res, 200, { ...out, wrote: true, id: r.id, replaced: r.replaced }), true;

@@ -138,6 +138,19 @@ async function main() {
   assert.equal(cmp.imported, true);
   assert.equal(cmp.competitors[0].averageRank, 3.1);
   assert.equal((await srv.app("GET", `/api/market/grid/scans?client=${P.id}&keyword=auto%20detailing`)).body.scans.every((x) => !x.imported), true, "other keywords untouched");
+
+  const deep = { ...imp, keyword: "Deep BrightLocal", depth: 100, size: 3, points: [[1, 21, 100], [101, 50, 99], [101, 2, 3]], averageRank: 53.1, competitors: [{ name: "Deep rival", averageRank: 86.4 }] };
+  const deepDry = await call("import_grid_scan", deep);
+  assert.equal(deepDry.wrote, false);
+  assert.deepEqual(deepDry.warnings ?? [], []);
+  assert.equal(deepDry.scan.depth, 100);
+  assert.equal((await call("import_grid_scan", { ...deep, confirm: true })).wrote, true);
+  const deepRead = await call("grid_results", { keyword: deep.keyword, source: "brightlocal" });
+  assert.equal(deepRead.grid.depth, 100);
+  assert.equal(deepRead.you.averageTotalRank, 53.1);
+  assert.match(deepRead.map[0], /1 +21 +100/);
+  assert.match(deepRead.mapKey, /top 100/);
+  assert.equal(deepRead.whoOwnsTheMap[0].averageRank, 86.4);
   log("  ok: import_grid_scan — dry run writes nothing, bad rows and dates are refused, confirm writes, a re-import replaces, grid_results and grid_competitors read it labelled");
 
   // Scanning: the cost first; never spends without confirm; needs a key on the server.

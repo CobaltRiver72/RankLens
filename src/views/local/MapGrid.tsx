@@ -890,7 +890,7 @@ export function MapGrid() {
             {imported && detail && (
               <Note tone="info">
                 Imported from {importLabel(detail.scan).split(" · ")[0]}: {importLabel(detail.scan)}, scanned {fmtDateTime(detail.scan.startedAt)}. It is that tool’s grid, read once, so it never counts in a RankLens average or a change since the last scan.
-                {detail.scan.printedAverageRank != null ? ` The tool printed an average map rank of ${detail.scan.printedAverageRank} (a point where you were not found counts as 21: the same as “Average total rank” below).` : " The tool printed no average rank (you were not found on its grid)."}
+                {detail.scan.printedAverageRank != null ? ` The tool printed an average map rank of ${detail.scan.printedAverageRank} (a point where you were not found counts as ${(detail.scan.depth ?? 20) + 1}: the same as “Average total rank” below).` : " The tool printed no average rank (you were not found on its grid)."}
               </Note>
             )}
             <StatGrid cols={4}>

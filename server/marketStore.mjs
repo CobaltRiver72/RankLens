@@ -1155,7 +1155,7 @@ function createMarketStore(db, file) {
     const id = `gi_${g.source}_${crypto.createHash("sha1").update([client, kwKey(g.keyword), g.scannedOn, g.source].join("|")).digest("hex").slice(0, 16)}`;
     const before = prep("SELECT aside_at, aside_reason, aside_by FROM grid_scan WHERE id = ?").get(id);
     const replaced = !!before;
-    const meta = JSON.stringify({ importedAt, scannedOn: g.scannedOn, centerFrom: g.center ? "tool" : "pin", missingPoints: g.missing, competitors: g.competitors });
+    const meta = JSON.stringify({ importedAt, depth: g.depth ?? 20, scannedOn: g.scannedOn, centerFrom: g.center ? "tool" : "pin", missingPoints: g.missing, competitors: g.competitors });
     db.exec("BEGIN");
     try {
       if (replaced) prep("DELETE FROM grid_point WHERE scan_id = ?").run(id); // this scan's own points, written again below
@@ -1183,7 +1183,7 @@ function createMarketStore(db, file) {
     }
   }
 
-  const scanOut = (r) => ({ id: r.id, client: r.client, keyword: r.keyword, center: { lat: r.center_lat, lng: r.center_lng }, size: r.size, spacingMiles: r.spacing, zoom: r.zoom, device: r.device, startedAt: r.started_at, finishedAt: r.finished_at, costUsd: r.cost, status: r.status, source: r.source, ...(isImportedSource(r.source) ? { imported: true, ...(r.printed_avg != null ? { printedAverageRank: r.printed_avg } : {}) } : {}), ...(r.baseline ? { baseline: true } : {}), ...(r.error ? { error: r.error } : {}), ...(r.widening ? { widening: JSON.parse(r.widening) } : {}), ...(r.aside_at != null ? { setAside: { at: r.aside_at, reason: r.aside_reason ?? null, by: r.aside_by ?? "you" } } : {}) });
+  const scanOut = (r) => ({ id: r.id, client: r.client, keyword: r.keyword, center: { lat: r.center_lat, lng: r.center_lng }, size: r.size, spacingMiles: r.spacing, zoom: r.zoom, device: r.device, startedAt: r.started_at, finishedAt: r.finished_at, costUsd: r.cost, status: r.status, source: r.source, ...(isImportedSource(r.source) ? { imported: true, depth: (() => { try { return JSON.parse(r.import_meta || "{}").depth === 100 ? 100 : 20; } catch { return 20; } })(), ...(r.printed_avg != null ? { printedAverageRank: r.printed_avg } : {}) } : {}), ...(r.baseline ? { baseline: true } : {}), ...(r.error ? { error: r.error } : {}), ...(r.widening ? { widening: JSON.parse(r.widening) } : {}), ...(r.aside_at != null ? { setAside: { at: r.aside_at, reason: r.aside_reason ?? null, by: r.aside_by ?? "you" } } : {}) });
 
   /**
    * A client's scans, newest first, optionally for one keyword. A scan SET ASIDE is left out unless `includeSetAside` is true: every
@@ -1281,13 +1281,14 @@ function createMarketStore(db, file) {
   }
   /** A scan's points and the names of the businesses in them. */
   function scanPoints(id) {
+    const notFoundRank = importedMeta(id)?.depth === 100 ? 101 : null;
     // A point scanned before the thin-answer rule (gridScanner: fewer than THIN_ANSWER_MIN businesses) reads as one too, so older scans
     // count the same way. An imported scan's points carry no businesses (top is empty): never thin.
     const points = prep("SELECT row, col, lat, lng, rank, top, suspect, zoom FROM grid_point WHERE scan_id = ? ORDER BY row, col").all(String(id)).map((r) => {
       const top = r.top ? JSON.parse(r.top) : [];
       const n = top.filter(Boolean).length;
       const suspect = r.suspect || (top.length > 0 && n < THIN_ANSWER_MIN ? thinReason(n) : null);
-      return { row: r.row, col: r.col, lat: r.lat, lng: r.lng, rank: r.rank, top, ...(suspect ? { suspect } : {}), ...(r.zoom != null ? { widenedZoom: r.zoom } : {}) };
+      return { row: r.row, col: r.col, lat: r.lat, lng: r.lng, rank: r.rank, top, ...(notFoundRank ? { notFoundRank } : {}), ...(suspect ? { suspect } : {}), ...(r.zoom != null ? { widenedZoom: r.zoom } : {}) };
     });
     const businesses = Object.fromEntries(prep("SELECT key, title, domain, lat, lng FROM grid_biz WHERE scan_id = ?").all(String(id)).map((r) => [r.key, { title: r.title, domain: r.domain, ...(r.lat != null && r.lng != null ? { lat: r.lat, lng: r.lng } : {}) }]));
     return { points, businesses };
