@@ -8,6 +8,7 @@
 // The numbers come from the stored share snapshots (src/lib/market/share.ts) and are made here from the same market views the table uses.
 // ---------------------------------------------------------------------------
 
+import { businessLabel } from "../market/businessLabel.ts";
 import { SHARE_PLACES, type MarketView, type SharePlace } from "../market/share.ts";
 import { esc } from "./brand/parts.ts";
 import type { BrandSpec } from "./brand/brands.ts";
@@ -78,7 +79,7 @@ export function buildCharts(markets: readonly MarketView[], overall: { share: nu
     for (const p of m.places) {
       if (!(SHARE_PLACES as readonly string[]).includes(p.place) || !p.measured || p.value == null || p.youLead) continue;
       behind++;
-      const name = p.leader?.name?.trim();
+      const name = businessLabel(p.leader?.name);
       if (name) counts.set(name, (counts.get(name) ?? 0) + 1);
     }
   const leaders = [...counts].map(([name, leads]) => ({ name, leads })).sort((a, b) => b.leads - a.leads || a.name.localeCompare(b.name)).slice(0, 3);

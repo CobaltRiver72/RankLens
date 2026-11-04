@@ -7,6 +7,7 @@
 // no em dashes, and a figure we do not have is never a zero. The text passes the same plain-words rules as every other part of the report.
 // ---------------------------------------------------------------------------
 
+import { businessLabel } from "../market/businessLabel.ts";
 import { SHARE_PLACES, viewOf, type MarketView, type PlaceView, type ShareMove, type ShareSnapshot, type SharePlace } from "../market/share.ts";
 import { esc } from "./brand/parts.ts";
 import { plainText as P } from "./brand/plain.ts";
@@ -70,7 +71,7 @@ const rowOf = (p: PlaceView): MarketShareRow => ({
   now: p.label,
   was: p.before?.label ?? null,
   move: p.move,
-  leader: p.youLead ? { you: true } : p.leader ? { you: false, name: p.leader.name, why: p.leader.why } : null,
+  leader: p.youLead ? { you: true } : p.leader && businessLabel(p.leader.name) ? { you: false, name: p.leader.name, why: p.leader.why } : null,
 });
 
 const blockOf = (m: MarketView): MarketShareBlock => ({

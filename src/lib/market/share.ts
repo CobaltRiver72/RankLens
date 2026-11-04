@@ -14,6 +14,7 @@
 // Pure: the report service, the Market page, the report and the MCP all load it. Nothing here reads a store or spends.
 // ---------------------------------------------------------------------------
 
+import { businessLabel } from "./businessLabel.ts";
 import type { ReportSettings } from "../report/settings.ts";
 import type { CellState, Market, MarketOverview, Place } from "./types.ts";
 import { PLACES } from "./types.ts";
@@ -123,12 +124,13 @@ export function snapshotOf(o: MarketOverview, x: { month: string; kind: Exclude<
     for (const p of PLACES) {
       const c = m.cells[p];
       const ahead = m.ahead.find((a) => a.place === p);
+      const name = ahead ? businessLabel(ahead.name) ?? businessLabel(names.get(ahead.entityId)) ?? businessLabel(ahead.entityId) : null;
       cells[p] = {
         measured: !!c && isMeasured(c.state),
         state: c?.state ?? "off",
         value: c?.value ?? null,
         label: c?.label || "not measured",
-        leader: ahead ? { name: names.get(ahead.entityId) ?? ahead.entityId, why: ahead.why } : null,
+        leader: ahead && name ? { name, why: ahead.why } : null,
         youLead: !!c && c.state === "win" && !ahead,
       };
     }

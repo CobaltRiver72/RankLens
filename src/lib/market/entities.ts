@@ -9,6 +9,7 @@
 // Pure: the server, the route and the MCP load it.
 // ---------------------------------------------------------------------------
 
+import { businessLabel } from "./businessLabel.ts";
 import { normalizeDomain } from "../projectDomain.ts";
 import { isDirectory, type RankedItem } from "../rank/competitors.ts";
 import { brandMatch, buildCompetitorView, type CompetitorRow } from "./competitorsView.ts";
@@ -274,6 +275,7 @@ export function buildEntities(i: EntityInputs): { competitors: Competitor[]; cho
     return out;
   };
   const competitors: Competitor[] = [...acc.values()]
+    .filter((e) => businessLabel(e.name))
     .filter((e) => !isDirectory([...e.domains][0] ?? "") || [...e.domains].some((d) => chosenSet.has(d)))
     .map((e) => {
       const domains = [...e.domains];
