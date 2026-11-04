@@ -49,15 +49,15 @@ const section = (h: string) => {
   ok("two addresses of one page (www and not) are one line, added up");
 }
 
-// 4. the rankings table: no wall of red, the location once, 'no earlier check' once ------------------------------------------------------------------
+// 4. the rankings table: no wall of red, no check origin, 'no earlier check' once ------------------------------------------------------------------
 {
   const r = section("Where you rank on Google");
   assert.ok(!/Not checked/.test(r), "no 'Not checked'");
-  assert.ok(count(r, /Naples, FL/g) === 1, `the place is said once, in the intro (${count(r, /Naples, FL/g)})`);
+  assert.doesNotMatch(r, /Naples, FL|Checked from|searches made around|city or point/i, "Check origins are not printed in client reports.");
   assert.ok(count(r, /no earlier check/gi) <= 1, "'no earlier check' is said once");
   assert.ok(!/class="[^"]*\bbad\b[^"]*"[^>]*>\s*Not showing/.test(html), "'Not showing' is not drawn in red");
   assert.ok(/more searches tracked|more searches|no check/i.test(r), "the searches that are not shown one by one are said in a line");
-  ok("rankings: no wall of red, the place named once, 'no earlier check' once");
+  ok("rankings: no wall of red, no check origin, 'no earlier check' once");
 }
 
 // 5. brand searches -------------------------------------------------------------------------------------------------------------------------------
