@@ -17,3 +17,8 @@ export function reportSources<T extends Record<string, any>>(input: T, settings:
   }
   return i as T;
 }
+
+export function reportMetricAllowed(metric: string, settings: ReportSettings): boolean {
+  const source = metric.startsWith("gsc.") ? "searchConsole" : metric.startsWith("ga4.") ? "analytics" : metric.startsWith("grid.") || metric === "share.grid" ? "mapGrid" : metric.startsWith("ai.") || metric === "share.ai" ? "aiAnswers" : metric === "share.aiOverview" ? "aiOverview" : metric === "share.organic" || metric === "share.mapPack" ? "ranks" : null;
+  return !source || settings.sources[source];
+}

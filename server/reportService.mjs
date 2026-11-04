@@ -1,3 +1,4 @@
+import { reportMetricAllowed } from "../src/lib/report/sources.ts";
 // Automatic client reports (docs/REPORTS-PLAN.md §3). On the 4th of each month (Search Console has settled) the server builds every active
 // client's report for the month before as a DRAFT and stores it (reportStore.mjs). The owner opens it in the Reports screen, edits the headline or
 // any line, and approves it: that locks it and gives a private share link. A draft can be rebuilt any time; an approved report stays as it was.
@@ -151,6 +152,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
   function decorate(report, clientId, month) {
     const { custom: _c, goals: _g, ...base } = report;
     const custom = resolveCustom(prefsFor(clientId), editsFor(clientId, month));
+    if (custom?.kpis) custom.kpis = custom.kpis.filter((k) => reportMetricAllowed(k.metric, settingsOf(prefsFor(clientId))));
     const next = nextMonthOf(month);
     const goals = buildGoalsPart({ month, nextMonth: next, last: store.goals.get(clientId, month)?.goals, next: store.goals.get(clientId, next)?.goals, marketShare: base.marketShare });
     return { ...base, ...(custom ? { custom } : {}), ...(goals ? { goals } : {}) };
@@ -548,7 +550,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
       const share = await shareFor(clientId, month).catch(() => null);
       const resolved = resolveCustom(prefsFor(clientId), editsFor(clientId, month));
       // The stored Share of market snapshot of any month (a chart block reads two); only what is stored, never taken here.
-      const shareAt = async (m) => store.marketShare.get(clientId, m)?.snapshot ?? null;
+      const shareAt = async (m) => shareWithSettings(clientId, m, store.marketShare.get(clientId, m)?.snapshot ?? null);
       const built = await make(p, month, { preparedBy: prepared ?? undefined, share, hidden, selection: { ...resolved?.selection, rankings: { ...resolved?.selection?.rankings, devices: reportDevices(settingsOf(prefsFor(clientId))) } }, kpis: resolved?.kpis ?? [], shareAt });
       // The owner's headline as it is NOW, not as it was before the build: one saved while this build ran would otherwise be written over.
       const edit = store.get(clientId, month, { body: true })?.headlineEdit ?? null;

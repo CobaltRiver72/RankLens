@@ -1,4 +1,4 @@
-import { reportSources } from "../../src/lib/report/sources.ts";
+import { reportSources, reportMetricAllowed } from "../../src/lib/report/sources.ts";
 import { settingsOf, reportDevices } from "../../src/lib/report/settings.ts";
 // The monthly client report (roadmap §3.6; src/lib/report/monthly.ts, docs/REPORTS-PLAN.md).
 // The SERVER builds every client's report by itself on the 4th of each month, as a DRAFT the owner reviews and approves
@@ -14,10 +14,8 @@ import path from "node:path";
 import { z } from "zod";
 import { authedFetch } from "../vaultSource.mjs";
 import { isoDay } from "../../src/lib/placement/results.ts";
-import { measurable } from "../../src/lib/work/results.ts";
 import { gatherReport } from "../../src/lib/report/gather.ts";
 import { buildAuthorityPart } from "../../src/lib/report/authority.ts";
-import { pickForResults } from "../../src/lib/report/workGroups.ts";
 import { readLocalInput } from "../../src/lib/report/local.ts";
 import { withTiers } from "../../src/lib/report/rankings.ts";
 import { buildGbpPart } from "../../src/lib/report/gbpPart.ts";
@@ -26,7 +24,7 @@ import { gbpxRead } from "./gbpExtras.mjs";
 import { kpiResults } from "./reportKpi.mjs";
 import { fileLink } from "../filesSource.mjs";
 import { market } from "./competitors.mjs";
-import { buildReport, isReportableWork, prevMonth } from "../../src/lib/report/monthly.ts";
+import { buildReport, prevMonth } from "../../src/lib/report/monthly.ts";
 import { withoutAssets } from "../../src/lib/report/brand/skin.ts";
 import { usableRange } from "../../src/lib/gsc/coverage.ts";
 import { gsc, gscClientForProject, makeEnricher, excluderFor, excludedQueriesFor, summaryWithoutExcluded } from "../gscSource.mjs";
@@ -38,7 +36,6 @@ const MONTH = z.string().regex(/^\d{4}-\d{2}$/, "yyyy-mm").refine((s) => Number(
 const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "client";
 const lastMonth = () => prevMonth(isoDay(Date.now()).slice(0, 7));
 /** Most finished items given an early "did it work?" read per report (each is a series read). */
-const RESULTS_CAP = 10;
 
 const MAX_INLINE_PICTURE = 2 * 1024 * 1024;
 
@@ -241,7 +238,7 @@ export async function reportFor(p, { month, today, preparedBy, tables, withResul
   for (const n of local.notes ?? []) gaps.push(n);
   const report = buildReport({ ...input, gaps, ...(startDay ? { startedOn: startDay } : {}) });
   // The chart blocks: each metric read from what is stored for the two months (free).
-  if (kpis.length) report.kpis = await kpiResults(kpis, month, { p, shareAt, gscSummary: readers ? (s, e) => readers.summary(s, e).catch(() => null) : null });
+  if (kpis.length) report.kpis = await kpiResults(kpis.filter((k) => reportMetricAllowed(k.metric, settings)), month, { p, shareAt, gscSummary: readers ? (s, e) => readers.summary(s, e).catch(() => null) : null });
   return report;
 }
 

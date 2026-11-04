@@ -50,3 +50,5 @@ assert.equal(store.custom.prefs("trashed"),null);
 assert.ok(snapshotOf(core,{month:"2026-11",kind:"sofar"}).markets.length===1);
 store.close();
 console.log("report fixes: settings persistence, device, sources, core/all/pick, impressions, templates and fleet apply passed");
+const {reportMetricAllowed}=await import("../src/lib/report/sources.ts");
+for(const metric of ["gsc.clicks","ga4.leads","grid.top3","ai.mention","share.organic","share.mapPack","share.grid","share.ai","share.aiOverview"]) assert.equal(reportMetricAllowed(metric,off),false,metric);
