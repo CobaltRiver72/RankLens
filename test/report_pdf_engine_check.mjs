@@ -23,4 +23,6 @@ try {
 const bytes = await reportPdf('<!doctype html><html><head><style>@page{size:Letter;margin:0}</style></head><body><h1>A saved report</h1></body></html>');
 assert.equal(bytes.subarray(0,5).toString(), '%PDF-');
 assert.ok(bytes.length > 1000);
+const cliBytes=await reportPdf('<!doctype html><html><head><style>@page{size:Letter;margin:0}</style></head><body><h1>A saved report</h1></body></html>',{cli:true});
+assert.equal(cliBytes.subarray(0,5).toString(), '%PDF-');
 console.log('PDF export works with unavailable host stdin and no loopback connection.');

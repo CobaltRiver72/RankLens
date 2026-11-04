@@ -3,6 +3,10 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {createRequire} from 'node:module';
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+import {pathToFileURL} from 'node:url';
+const runFile=promisify(execFile);
 // The ESM browser package also imports its CLI's node:process facade. On
 // Passenger hosts that eagerly opens an invalid stdin socket (EEXIST).
 // Its supported CommonJS entry leaves CLI stdin untouched.
@@ -32,15 +36,27 @@ export async function stageChromium(extracted,cache) {
   await fs.chmod(executablePath,0o700);
   return executablePath;
 }
-export async function reportPdf(html) {
+export async function reportPdf(html,{cli=process.platform==='linux'}={}) {
   if (typeof html !== 'string' || html.length > 8_000_000) throw new Error('This report is too large to export.');
   if (busy) throw Object.assign(new Error('Another PDF is being prepared. Try again shortly.'),{status:429});
   busy=true;
   let browser, profile;
   try {
     profile=await fs.mkdtemp(path.join(os.tmpdir(),'ranklens-pdf-'));
+    const options=await launchOptions();
+    if(cli) {
+      // The hosted shell prints directly to a file: no debugging socket or
+      // extra debugging descriptors are needed on Passenger.
+      const input=path.join(profile,'report.html'),output=path.join(profile,'report.pdf');
+      const csp='<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; font-src data:; img-src data:; script-src \'none\'; base-uri \'none\'">';
+      await fs.writeFile(input,html.replace(/<head\b[^>]*>/i,head=>head+csp),'utf8');
+      await runFile(options.executablePath,[...options.args.filter(arg=>!arg.startsWith('--headless')),'--headless','--disable-background-networking','--disable-component-update','--no-first-run','--no-pdf-header-footer','--timeout=45000',`--user-data-dir=${profile}`,`--print-to-pdf=${output}`,pathToFileURL(input).href],{env:options.env,timeout:60_000,killSignal:'SIGKILL',maxBuffer:1_000_000});
+      const bytes=await fs.readFile(output);
+      if(bytes.subarray(0,5).toString()!=='%PDF-')throw new Error('Chrome did not return a PDF.');
+      return bytes;
+    }
     // Passenger does not allow the app to connect to its own loopback ports.
-    browser=await puppeteer.launch({...await launchOptions(),pipe:true,userDataDir:profile,timeout:30_000});
+    browser=await puppeteer.launch({...options,pipe:true,userDataDir:profile,timeout:30_000,protocolTimeout:30_000});
     const page=await browser.newPage();
     await page.setJavaScriptEnabled(false);
     await page.setRequestInterception(true);
