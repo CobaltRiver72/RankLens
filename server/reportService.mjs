@@ -146,7 +146,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
   /** The choices that change what is READ when a report is built (dates, scans, chart blocks): a change in them takes a rebuild; the rest is only redrawn. */
   const builtWithOf = (clientId, month) => {
     const r = resolveCustom(prefsFor(clientId), editsFor(clientId, month));
-    return { settings: settingsOf(prefsFor(clientId)), rankings: r?.selection?.rankings ?? null, mapGrid: r?.selection?.mapGrid ?? null, kpis: r?.kpis ?? [] };
+    return { reportVersion: "2026-11-04-report-fixes-v1", settings: settingsOf(prefsFor(clientId)), rankings: r?.selection?.rankings ?? null, mapGrid: r?.selection?.mapGrid ?? null, kpis: r?.kpis ?? [] };
   };
   /** The report with this client's preferences, this draft's edits and its goals laid on (stored in the report, so the page and an approved report keep what they were made with). */
   function decorate(report, clientId, month) {
