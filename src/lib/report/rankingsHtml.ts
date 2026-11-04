@@ -72,7 +72,7 @@ export function renderRankingsHtml(k: RankingsPart, monthLabel: string, o: { max
     moreListed.count ? `+${moreListed.count} more search${moreListed.count === 1 ? "" : "es"} tracked; ${moreListed.page1} on page 1.` : "",
     nowhere ? `${nowhere} more search${nowhere === 1 ? "" : "es"} we track ${nowhere === 1 ? "isn't" : "aren't"} on Google's first pages or the map yet; we're working on ${nowhere === 1 ? "it" : "them"}.` : "",
   ].filter(Boolean);
-  return `<section><h2>Where you rank on Google</h2><div class="keep"><p class="sub">DataForSEO rank tracker. Device: ${hasPhone ? "Computer and phone" : primary === "phone" ? "Phone" : "Computer"}. Each search shows the city or point checked from and the date of each check.</p><p class="sub">${intro}</p>
+  return `<section><h2>Where you rank on Google</h2><div class="keep"><p class="sub">${intro}</p><p class="sub">DataForSEO rank tracker. Device: ${hasPhone ? "Computer and phone" : primary === "phone" ? "Phone" : "Computer"}. Each search shows the city or point checked from and the date of each check.</p>
 <div class="kpis">${kp.join("")}</div></div>${moves}
 ${table(head, shown.map(row).join(""))}${tail.map((t) => `<p class="sub">${t}</p>`).join("")}${profiles}</section>`;
 }

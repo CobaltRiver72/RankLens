@@ -2,7 +2,7 @@
 // map, against a month ago and the start), Your Google Business Profile, Showing up in AI search, AI answers for your main searches. Pure: from the stored reads' shapes.
 // Run: TSX_TSCONFIG_PATH=./tsconfig.app.json node_modules/.bin/tsx test/report_sections_check.ts
 import assert from "node:assert/strict";
-import { buildRankings, tableKeywords, withTiers, type RankCheck } from "../src/lib/report/rankings";
+import { buildRankings as buildRankingsForDevice, tableKeywords, withTiers, type RankCheck } from "../src/lib/report/rankings";
 import { renderRankingsHtml } from "../src/lib/report/rankingsHtml";
 import { buildGbpPart } from "../src/lib/report/gbpPart";
 import { buildAiKeywordsPart } from "../src/lib/report/aiSearch";
@@ -11,6 +11,9 @@ import { buildReport, renderReportHtml } from "../src/lib/report/monthly";
 import { JARGON } from "../src/lib/report/brand/plain";
 import { withoutBrandFurniture } from "../src/lib/report/brand/skin";
 import { CLIENT, acmeBrand, monthlyInput, monthlyReport } from "./lib/brandFixture";
+
+// These fixtures compare Computer and Phone explicitly; default Phone is covered in report_fixes_device_check.
+const buildRankings = (...args: Parameters<typeof buildRankingsForDevice>) => buildRankingsForDevice(args[0], args[1], args[2], args[3], { ...args[4], selection: { devices: ["desktop", "mobile"], ...args[4]?.selection } });
 
 const ok = (m: string) => console.log(`  ✓ ${m}`);
 const visible = (html: string) => html.replace(/<(style|script)\b[\s\S]*?<\/\1>/gi, " ").replace(/<!--[\s\S]*?-->/g, " ").replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/&middot;/g, "·").replace(/&amp;/g, "&").replace(/&#39;/g, "'").replace(/\s+/g, " ");
@@ -28,7 +31,7 @@ const ID = { domain: "shop.example", cids: ["me"], names: ["The Shop Naples"] };
     org("tint near me", "2026-10-28", 6),
   ];
   const maps = [map("ceramic coating", "2026-03-04", 9), map("ceramic coating", "2026-10-02", 5), map("ceramic coating", "2026-10-28", 2), map("window tint", "2026-10-02", 1), map("window tint", "2026-10-28", 4)];
-  const r = buildRankings(organic, maps, ID, "2026-10", { startedOn: "2026-03-02" })!;
+  const r = buildRankings(organic, maps, ID, "2026-10", { startedOn: "2026-03-02", selection: { devices: ["desktop", "mobile"] } })!;
   const by = (k: string) => r.keywords.find((x) => x.keyword === k)!;
   const c = by("ceramic coating");
   assert.deepEqual([c.google.start, c.google.end], [14, 3], "a computer: a month ago and now");
@@ -109,7 +112,7 @@ const ID = { domain: "shop.example", cids: ["me"], names: ["The Shop Naples"] };
   )!;
   const me = full.businesses.find((b) => b.isYou)!;
   const get = (n: string) => full.businesses.find((b) => b.name === n)!;
-  assert.deepEqual([me.newReviews, get("Rival A").newReviews], [5, 9], "new reviews in the month, from the stored months");
+  assert.deepEqual([me.newReviews, get("Rival A").newReviews], [null, null], "October review counts are withheld while the source data is repaired");
   assert.equal(get("Rival B").newReviews, null, "stored reviews that don't reach back to the month's start can't give a month's count");
   assert.equal(get("Rival C").newReviews, null, "no cell for the month: not a made-up zero");
   assert.deepEqual(me.replies, { answered: 3, of: 4 });
@@ -183,7 +186,7 @@ const ID = { domain: "shop.example", cids: ["me"], names: ["The Shop Naples"] };
     assert.match(text, /Replied to[\s\S]*70 of 132/);
     assert.match(text, /12 of 14/);
     assert.match(text, /Visits from your profile/);
-    assert.match(text, /Fake listings in your results/);
+    assert.doesNotMatch(text, /Fake listings in your results/, "fake listings default off");
     assert.match(text, /Rating and reviews over time/);
     // AI: X of Y, never a bare percentage
     assert.match(text, /6 of 12/);
@@ -197,10 +200,10 @@ const ID = { domain: "shop.example", cids: ["me"], names: ["The Shop Naples"] };
   // the short version draws from them
   const r = monthlyReport();
   const heads = r.headline.join(" | ");
-  assert.match(heads, /You got 6 new Google reviews in October; Rival One, the busiest of the top 3, got 14/);
+  assert.doesNotMatch(heads, /new Google reviews/, "unverified review counts are absent from the headline");
   assert.match(heads, /On your main searches, the AI tools named you in 3 of 6 answers|When we asked the AI tools/);
   assert.ok(r.headline.length <= 5);
-  assert.match(pages.sp, /<div class="stat"><div class="n">6<\/div><div class="t">new Google reviews<\/div>/, "a stat box for new reviews");
+  assert.doesNotMatch(pages.sp, /new Google reviews/, "the new-review stat is withheld too");
   // declines from these sections are paired with what is being done, on the honest part
   const honest = /<section class="honest">[\s\S]*?<\/section>/.exec(pages.sp)![0];
   assert.match(visible(honest), /Your Google rating went from 4\.9 to 4\.8|Your Google rating went from 4\.8 to 4\.6/);

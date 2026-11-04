@@ -2,7 +2,7 @@
 // text overrides; chart / KPI blocks (kpi.ts). Pure: no server, nothing spent.
 // Run: TSX_TSCONFIG_PATH=./tsconfig.app.json node_modules/.bin/tsx test/report_selection_check.ts
 import assert from "node:assert/strict";
-import { buildRankings, type RankCheck } from "../src/lib/report/rankings";
+import { buildRankings as buildRankingsForDevice, type RankCheck } from "../src/lib/report/rankings";
 import { datesWords, renderRankingsHtml } from "../src/lib/report/rankingsHtml";
 import { gridMismatch, mergeSelection, normaliseSection, normaliseSelection, patchSelection, selectionProblems, defaultsProblem, type Available, type GridOption } from "../src/lib/report/selection";
 import { pickGridPairs, readLocalInput, type ReportGridScan } from "../src/lib/report/local";
@@ -14,6 +14,9 @@ import { buildKpi, kpiCaption, kpiMonths, normaliseKpi, renderKpiHtml, METRIC_ID
 import { emptyForm, formOf, patchFromForm, selectionOf } from "../src/lib/report/selectionForm";
 import { monthlyInput, acmeBrand } from "./lib/brandFixture";
 import { SP_BRAND } from "../src/lib/report/brand/brands";
+
+// These fixtures compare Computer and Phone explicitly; default Phone is covered in report_fixes_device_check.
+const buildRankings = (...args: Parameters<typeof buildRankingsForDevice>) => buildRankingsForDevice(args[0], args[1], args[2], args[3], { ...args[4], selection: { devices: ["desktop", "mobile"], ...args[4]?.selection } });
 
 const ok = (m: string) => console.log(`  ✓ ${m}`);
 const visible = (html: string) => html.replace(/<(style|script)\b[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ");
@@ -102,7 +105,7 @@ const row = (part: ReturnType<typeof buildRankings>, kw: string) => part!.keywor
   const start = buildRankings(checks, [], ID, "2026-10", { startedOn: "2026-08-01", selection: { compare: { vs: "start" } } });
   assert.deepEqual(row(start, "keyword a").dates, { before: "2026-08-03", after: "2026-10-28" }, "against where the work began");
   // picks
-  const pick = buildRankings(checks, [], ID, "2026-10", { selection: { include: ["Keyword B", "keyword c"], exclude: ["keyword c"] } });
+  const pick = buildRankings(checks, [], ID, "2026-10", { selection: { devices: ["desktop"], include: ["Keyword B", "keyword c"], exclude: ["keyword c"] } });
   assert.deepEqual(pick!.keywords.map((k) => k.keyword), ["keyword b"]);
   const pinned = buildRankings(checks, [], ID, "2026-10", { selection: { pin: ["keyword c", "keyword b"], limit: 2 } });
   assert.deepEqual(pinned!.keywords.map((k) => k.keyword), ["keyword c", "keyword b"], "pinned first, in the order given, then the limit");
@@ -185,6 +188,7 @@ const AVAIL: Available = { rankings: [{ keyword: "keyword a", location: null, da
   const ai = applySelection(withSel({ ai: { include: [base.ai!.platforms[0].label] } }));
   assert.equal(ai.ai!.platforms.length, 1);
   const html = renderReportHtml(withSel({ links: { limit: 1 }, rankings: { text: { intro: "These are the searches that matter most to your shop." } } }) as never);
+  assert.match(visible(html), /DataForSEO rank tracker/, "the tracker statement survives a custom intro");
   assert.match(visible(html), /These are the searches that matter most to your shop\./, "the intro is Claude's own");
   assert.ok(!/Where the searches we track stood a month ago/.test(visible(html)), "…and the built one is gone");
   assert.match(visible(renderReportHtml(base)), /Where the searches we track stood a month ago/, "the built intro comes back when the override is cleared");

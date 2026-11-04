@@ -44,7 +44,7 @@ export function monthlyInput(o: Partial<ReportInput> = {}): ReportInput {
     if (kw === "ceramic coating naples") (organic.push(org(kw, "2026-03-03", 31)), organic.push(org(kw, "2026-03-03", 40, "mobile")), mapsChecks.push(map(kw, "2026-03-03", 9)));
     if (kw === "window tint naples") organic.push(org(kw, "2026-03-03", 6));
   }
-  const rankings = withTiers(buildRankings(organic, mapsChecks, ID, "2026-10", { startedOn: "2026-03-02" })!, [{ query: "ceramic coating naples", tier: "money" }, { query: "window tint naples", tier: "money" }]);
+  const rankings = withTiers(buildRankings(organic, mapsChecks, ID, "2026-10", { startedOn: "2026-03-02", selection: { devices: ["desktop", "mobile"] } })!, [{ query: "ceramic coating naples", tier: "money" }, { query: "window tint naples", tier: "money" }]);
   const authority = buildAuthorityPart(
     {
       domain: CLIENT.domain,

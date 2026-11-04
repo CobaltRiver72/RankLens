@@ -1,3 +1,4 @@
+import { settingsOf } from "../src/lib/report/settings";
 // The monthly report's pictures, goals and per-client customisation (src/lib/report/marketCharts.ts, goals.ts, custom.ts): the chart maths, the goal verdicts, the
 // preferences and draft edits, the plain-words check, the section layout, and the page in both brand skins. Pure: no server, nothing spent.
 // Run: TSX_TSCONFIG_PATH=./tsconfig.app.json node_modules/.bin/tsx test/report_custom_check.ts
@@ -204,7 +205,7 @@ before5.month = "2026-09";
 // --- preferences, draft edits --------------------------------------------------------------------------------------------------------------------
 {
   const p = normalisePrefs({ order: ["ai", "aiKeywords"], hidden: ["links", "pr"], requirements: ["Always lead with AI", " no link numbers "], charts: { bars: false } });
-  assert.deepEqual(p, { order: ["ai", "aiKeywords"], hidden: ["links", "pr"], requirements: ["Always lead with AI", "no link numbers"], charts: { donut: true, bars: false }, selection: {} });
+  assert.deepEqual(p, { order: ["ai", "aiKeywords"], hidden: ["links", "pr"], requirements: ["Always lead with AI", "no link numbers"], charts: { donut: true, bars: false }, selection: {}, settings: settingsOf() });
   // a field left out keeps the base; a field given replaces
   assert.deepEqual(normalisePrefs({ hidden: [] }, p).order, ["ai", "aiKeywords"]);
   assert.deepEqual(normalisePrefs({ hidden: [] }, p).hidden, []);
