@@ -1,10 +1,11 @@
+// Historical monthly renderer coverage. Approved v2 output is covered by report_layout_v2_check and report_layout_v2_server_check.
 // Map grid pictures in the monthly report: for each grid-scanned keyword (main searches first, at most 4) the newest scan of the month beside the scan before it, with the
 // legend once and "In the top 3 at X% of spots." under each; one scan shows that one, labelled; the summary table stays; both brands; no scan, no pictures.
 // Run: TSX_TSCONFIG_PATH=./tsconfig.app.json node_modules/.bin/tsx test/report_grid_pictures_check.ts
 import assert from "node:assert/strict";
 import { buildLocalSections, pickGridKeywords, readLocalInput, renderLocalHtml, type ReportGridScan } from "../src/lib/report/local";
 import { cellsOf, pictureFromDetail, type ReportGridPicture } from "../src/lib/report/gridPicture";
-import { buildReport, renderReportHtml } from "../src/lib/report/monthly";
+import { buildReport, legacyRenderReportHtml as renderReportHtml } from "../src/lib/report/monthly";
 import { withoutBrandFurniture } from "../src/lib/report/brand/skin";
 import { acmeBrand, monthlyInput } from "./lib/brandFixture";
 

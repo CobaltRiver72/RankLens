@@ -186,7 +186,7 @@ try {
   assert.ok(!lay3.headline.some((l) => /hold about/.test(l)), "...and out of the headline too (the draft was rebuilt)");
   assert.ok(!/Always lead with the goals/.test(lay3.html), "requirements are notes: never printed");
   assert.equal(lay3.outline[0].id, "note", "the fixed note stays first");
-  assert.equal(lay3.outline[1].id, "goals", "the preferred order leads after the fixed note");
+  assert.equal(lay3.outline[1].id, "next", "the preferred order leads after the fixed note");
   assert.equal((await call("set_report_preferences", { project: P.id, hidden: ["marketShare"] })).wrote, false, "the same again: nothing to change");
   ok("preferences: dry run first, the honest part and an empty call refused, saved for the client, applied to the draft (order, a hidden section out of the page and the headline), requirements never printed");
 

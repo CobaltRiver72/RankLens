@@ -202,11 +202,11 @@ export function printReport(frame: HTMLIFrameElement | null, fileName: string) {
 }
 
 /** "Download PDF" (the main action) and "Full screen": the two buttons of a report in the order they sit in the action row. */
-export function ReportViewButtons({ onDownload, onFull, disabled }: { onDownload: () => void; onFull: () => void; disabled?: boolean }) {
+export function ReportViewButtons({ onDownload, onFull, disabled, downloading }: { onDownload: () => void; onFull: () => void; disabled?: boolean; downloading?: boolean }) {
   return (
     <>
-      <Button disabled={disabled} onClick={onDownload} title="Opens your browser's print window with the file name filled in. Choose Save as PDF there.">
-        <Download aria-hidden /> Download PDF
+      <Button disabled={disabled} onClick={onDownload} title="Download the report as a PDF.">
+        {downloading ? <Loader2 className="animate-spin" aria-hidden /> : <Download aria-hidden />} {downloading ? "Preparing PDF…" : "Download PDF"}
       </Button>
       <Button variant="outline" disabled={disabled} onClick={onFull}>
         <Maximize2 aria-hidden /> Full screen
@@ -219,7 +219,7 @@ export function ReportViewButtons({ onDownload, onFull, disabled }: { onDownload
  * The report filling the window: the same page as the frame, in a dialog with Download PDF and Close. Esc closes it, also while the report
  * itself has the keyboard (the report is its own document, so the key is listened for there too).
  */
-export function FullScreenReport({ open, onClose, title, html, fileName }: { open: boolean; onClose: () => void; title: string; html: string; fileName: string }) {
+export function FullScreenReport({ open, onClose, title, html, fileName, onDownload }: { open: boolean; onClose: () => void; title: string; html: string; fileName: string; onDownload?: () => void }) {
   const frame = React.useRef<HTMLIFrameElement>(null);
   const close = React.useRef(onClose);
   close.current = onClose;
@@ -235,7 +235,7 @@ export function FullScreenReport({ open, onClose, title, html, fileName }: { ope
             <DialogTitle className="truncate">{title}</DialogTitle>
             <DialogDescription className="text-xs">Press Esc to close.</DialogDescription>
           </div>
-          <Button onClick={() => printReport(frame.current, fileName)}>
+          <Button onClick={onDownload ?? (() => printReport(frame.current, fileName))}>
             <Download aria-hidden /> Download PDF
           </Button>
         </div>

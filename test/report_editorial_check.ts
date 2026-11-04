@@ -10,9 +10,9 @@ for(const t of REPORT_GLOSSARY) assert.equal(clientTextProblem(t.definition,{lab
 const report=buildReport(monthlyInput());
 let html=renderReportHtml(report);
 assert.ok(html.indexOf('id="note"')>html.indexOf('class="cover"'));
-assert.ok(html.indexOf('id="note"')<html.indexOf('Section 1'));
-assert.ok(html.indexOf('id="glossary"')>html.indexOf('class="close"'));
-assert.ok(/<\/section><\/main>/.test(html));
+assert.ok(html.indexOf('id="note"')<html.indexOf('class="part"'));
+assert.ok(html.indexOf('id="glossary"')<html.indexOf('class="end"'));
+assert.ok(/<\/footer><\/main>/.test(html));
 assert.equal((html.match(/id="note"/g)??[]).length,1);
 assert.equal((html.match(/id="glossary"/g)??[]).length,1);
 const prefs=normalisePrefs({note:{text:'**For this shop**\n\nWe check the numbers.'}});

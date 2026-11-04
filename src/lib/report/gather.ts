@@ -34,7 +34,7 @@ const totalsOf = (s: { clicks: number; impressions: number; ctr: number; positio
 const hasData = (t: Totals) => t.clicks > 0 || t.impressions > 0;
 
 export async function gatherReport(o: {
-  client: { id: string; name: string; domain?: string };
+  client: { id: string; name: string; domain?: string; cities?: string[]; knownQueryAreas?: string[] };
   month: string;
   today: string;
   preparedBy?: string;

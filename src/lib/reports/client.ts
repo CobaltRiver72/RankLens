@@ -215,3 +215,14 @@ export interface ReportWords {
 }
 export const reportWords = () => call<ReportWords>("GET", "/editorial");
 export const reportWordsSave = (patch: {note?: {text:string} | null; entries?: (Partial<GlossaryTerm> & {term:string; revert?:boolean})[]}) => call<{defaults:ReportWords; failed:{client:string;month:string;message:string}[]}>("POST", "/editorial", {patch});
+
+/** Real headless Chrome PDF. Downloads do not approve or send reports. */
+export async function downloadMonthlyPdf(client: string, month: string, fileName: string) {
+  const response = await fetch(`/api/reports/pdf?client=${encodeURIComponent(client)}&month=${encodeURIComponent(month)}`,{cache:"no-store"});
+  if (!response.ok) throw new Error((await response.json().catch(()=>null))?.message ?? "The PDF could not be prepared.");
+  const blob = await response.blob();
+  if (!blob.type.includes("application/pdf")) throw new Error("The server did not return a PDF.");
+  const url=URL.createObjectURL(blob), a=document.createElement("a");
+  a.href=url; a.download=fileName+".pdf"; document.body.append(a); a.click(); a.remove();
+  window.setTimeout(()=>URL.revokeObjectURL(url),30_000);
+}

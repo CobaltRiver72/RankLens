@@ -23,6 +23,9 @@ import { normaliseKpi, type KpiSpec } from "./kpi.ts";
 
 /** Every section a monthly report can carry, with its id (the ids are what a tool or a form names). Not every section is in every report: only those with data. */
 export const SECTION_IDS = [
+  "overview",
+  "wins",
+  "sources",
   "marketShare",
   "rankings",
   "mapGrid",
@@ -85,11 +88,35 @@ export function clientTextProblem(text: unknown, o: { label: string; max: number
   return null;
 }
 
-export const STRIP_IDS = ["clicks", "page1", "reviews", "ai", "leads", "links", "impressions", "work"];
+export const STRIP_IDS = ["visibility", "clicks", "page1", "reviews", "ai", "leads", "links", "impressions", "work"];
 function stripIds(raw: unknown): string[] {
   if (!Array.isArray(raw) || raw.some(id => !STRIP_IDS.includes(id))) throw new Error(`numberStrip is a list chosen from ${STRIP_IDS.join(", ")}.`);
   if (raw.length > 4) throw new Error("Pick at most four numbers for the strip.");
   return [...new Set(raw)];
+}
+
+export interface WinCard { number: string; title: string; sentence: string }
+export interface DropCard { title: string; why: string; whatWeDo: string }
+export interface PriorityCard { text: string; date: string }
+export interface ReportCards { wins?: WinCard[]; drops?: DropCard[]; priorities?: PriorityCard[] }
+/** null restores data-derived cards. Each field is independently reversible. */
+export function cardField(key: keyof ReportCards, raw: unknown): WinCard[] | DropCard[] | PriorityCard[] | undefined {
+  if (raw === null) return undefined;
+  const fields = key === "wins" ? ["number", "title", "sentence"] : key === "drops" ? ["title", "why", "whatWeDo"] : ["text", "date"];
+  const limit = key === "drops" ? 100 : 3;
+  if (!Array.isArray(raw) || raw.length > limit || (key === "priorities" && raw.length !== 3)) throw new Error(`${key} needs ${key === "priorities" ? "exactly three" : `at most ${limit}`} cards, or null to revert to auto.`);
+  return raw.map(card => {
+    if (!card || typeof card !== "object" || Object.keys(card).some(k => !fields.includes(k))) throw new Error(`${key} cards use ${fields.join(", ")}.`);
+    return Object.fromEntries(fields.map(field => {
+      if (typeof card[field] !== "string") throw new Error(`${key}.${field} is text.`);
+      const text = card[field].trim();
+      const bad = clientTextProblem(text, {label:`${key}.${field}`, max: field === "number" || field === "date" ? 80 : 400});
+      if (bad) throw new Error(bad);
+      if (/<[^>]*>/.test(text)) throw new Error(`${key}.${field} needs plain words, not HTML.`);
+      if (text.split(/[.!?](?:\s|$)/).some(line => line.trim().split(/\s+/).length >= 15)) throw new Error(`${key}.${field}: keep each sentence under 15 words.`);
+      return [field, text];
+    }));
+  }) as unknown as WinCard[] | DropCard[] | PriorityCard[];
 }
 
 // --- preferences (per client) ---------------------------------------------------------------------------------------------------------------------------
@@ -204,7 +231,7 @@ export interface SectionNote {
   text: string;
   on: boolean;
 }
-export interface DraftEdits {
+export interface DraftEdits extends ReportCards {
   note?: { text: string };
   glossary?: GlossaryEdits;
   content?: ContentEdits;
@@ -227,6 +254,9 @@ export const EMPTY_EDITS: DraftEdits = { order: null, hide: [], show: [], blocks
 
 /** What a call changes on a draft. Every part optional. A block without an id is new; with an id it is edited (and can be switched off). A note set to null is switched off. */
 export interface DraftPatch {
+  wins?: WinCard[] | null;
+  drops?: DropCard[] | null;
+  priorities?: PriorityCard[] | null;
   note?: { text: string } | null;
   glossary?: Record<string, string | null | false>;
   content?: ContentPatch;
@@ -252,8 +282,9 @@ const nextBlockId = (blocks: CustomBlock[]) => `cb${blocks.reduce((n, b) => Math
 export function applyPatch(cur: DraftEdits, raw: unknown): DraftEdits {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("A draft edit is an object: { order?, hide?, show?, blocks?, notes? }.");
   const p = raw as DraftPatch;
-  for (const k of Object.keys(p)) if (!["order", "hide", "show", "blocks", "notes", "selection", "kpis", "content", "resyncNumbers", "numberStrip", "note", "glossary"].includes(k)) throw new Error(`Unknown edit "${k}": use order, hide, show, blocks, notes, selection, kpis.`);
+  for (const k of Object.keys(p)) if (!["order", "hide", "show", "blocks", "notes", "selection", "kpis", "content", "resyncNumbers", "numberStrip", "note", "glossary", "wins", "drops", "priorities"].includes(k)) throw new Error(`Unknown edit "${k}": use order, hide, show, blocks, notes, selection, kpis.`);
   const out: DraftEdits = { order: cur.order ? [...cur.order] : null, hide: [...cur.hide], show: [...cur.show], blocks: cur.blocks.map((b) => ({ ...b })), notes: Object.fromEntries(Object.entries(cur.notes).map(([k, v]) => [k, { ...v }])), selection: JSON.parse(JSON.stringify(cur.selection ?? {})), kpis: (cur.kpis ?? []).map((k) => ({ ...k })) };
+  for (const key of ["wins", "drops", "priorities"] as const) Object.assign(out, {[key]:p[key] !== undefined ? cardField(key, p[key]) : cur[key]});
   out.note = p.note !== undefined ? normaliseNote(p.note) as {text:string} | undefined : cur.note;
   out.glossary = p.glossary !== undefined ? patchGlossary(cur.glossary, p.glossary) : cur.glossary;
   if (p.numberStrip !== undefined) out.numberStrip = p.numberStrip === null ? undefined : stripIds(p.numberStrip);
@@ -328,7 +359,7 @@ export function applyPatch(cur: DraftEdits, raw: unknown): DraftEdits {
 /** Edits as stored (a row written by an older shape, or nothing) made whole. */
 export function editsOf(raw: unknown): DraftEdits {
   const r = (raw && typeof raw === "object" ? raw : {}) as Partial<DraftEdits>;
-  return { ...(r.note ? {note:r.note} : {}), ...(r.glossary ? {glossary:r.glossary} : {}), ...(r.numberStrip ? {numberStrip:r.numberStrip} : {}), ...(r.content ? {content: r.content} : {}), selection: r.selection && typeof r.selection === "object" ? (r.selection as Selection) : {}, kpis: Array.isArray(r.kpis) ? (r.kpis as KpiSpec[]) : [], order: Array.isArray(r.order) ? r.order.map(String) : null, hide: Array.isArray(r.hide) ? r.hide.map(String) : [], show: Array.isArray(r.show) ? r.show.map(String) : [], blocks: Array.isArray(r.blocks) ? r.blocks.map((b) => ({ id: String(b.id), title: String(b.title), text: String(b.text), after: String(b.after), on: b.on !== false })) : [], notes: r.notes && typeof r.notes === "object" ? Object.fromEntries(Object.entries(r.notes).map(([k, v]) => [k, { text: String((v as SectionNote).text ?? ""), on: (v as SectionNote).on !== false }])) : {} };
+  return { ...Object.fromEntries(["wins", "drops", "priorities"].filter(k => Array.isArray(r[k as keyof DraftEdits])).map(k => [k,r[k as keyof DraftEdits]])), ...(r.note ? {note:r.note} : {}), ...(r.glossary ? {glossary:r.glossary} : {}), ...(r.numberStrip ? {numberStrip:r.numberStrip} : {}), ...(r.content ? {content: r.content} : {}), selection: r.selection && typeof r.selection === "object" ? (r.selection as Selection) : {}, kpis: Array.isArray(r.kpis) ? (r.kpis as KpiSpec[]) : [], order: Array.isArray(r.order) ? r.order.map(String) : null, hide: Array.isArray(r.hide) ? r.hide.map(String) : [], show: Array.isArray(r.show) ? r.show.map(String) : [], blocks: Array.isArray(r.blocks) ? r.blocks.map((b) => ({ id: String(b.id), title: String(b.title), text: String(b.text), after: String(b.after), on: b.on !== false })) : [], notes: r.notes && typeof r.notes === "object" ? Object.fromEntries(Object.entries(r.notes).map(([k, v]) => [k, { text: String((v as SectionNote).text ?? ""), on: (v as SectionNote).on !== false }])) : {} };
 }
 export function prefsOf(raw: unknown): ReportPrefs {
   try {
@@ -341,7 +372,7 @@ export function prefsOf(raw: unknown): ReportPrefs {
 // --- what a report carries (resolved from both layers) -------------------------------------------------------------------------------------------------
 
 /** What `renderReportHtml` reads, stored in the report so a rebuilt-in-another-brand draft and an approved page keep exactly what they were made with. */
-export interface ReportCustom {
+export interface ReportCustom extends ReportCards {
   content?: ContentEdits;
   numberStrip?: string[];
   clientContent?: ContentEdits;
@@ -370,8 +401,9 @@ export function resolveCustom(prefs: ReportPrefs, edits: DraftEdits): ReportCust
   const kpis = (edits.kpis ?? []).filter((k) => k.on);
   const content = {...prefs.content, ...edits.content};
   const numberStrip = edits.numberStrip ?? prefs.numberStrip;
-  const plain = !numberStrip && !Object.keys(content).length && !prefs.settings && !hidden.length && !order.length && !blocks.length && !Object.keys(notes).length && prefs.charts.donut && prefs.charts.bars && !Object.keys(selection).length && !kpis.length;
-  return plain ? null : { numberStrip, content, clientContent: prefs.content ?? {}, draftContent: edits.content ?? {}, order, hidden, blocks, notes, charts: { ...prefs.charts }, ...(prefs.settings ? { settings: settingsOf(prefs) } : {}), ...(Object.keys(selection).length ? { selection } : {}), ...(kpis.length ? { kpis } : {}) };
+  const cards = {wins:edits.wins, drops:edits.drops, priorities:edits.priorities};
+  const plain = !Object.values(cards).some(Boolean) && !numberStrip && !Object.keys(content).length && !prefs.settings && !hidden.length && !order.length && !blocks.length && !Object.keys(notes).length && prefs.charts.donut && prefs.charts.bars && !Object.keys(selection).length && !kpis.length;
+  return plain ? null : { ...cards, numberStrip, content, clientContent: prefs.content ?? {}, draftContent: edits.content ?? {}, order, hidden, blocks, notes, charts: { ...prefs.charts }, ...(prefs.settings ? { settings: settingsOf(prefs) } : {}), ...(Object.keys(selection).length ? { selection } : {}), ...(kpis.length ? { kpis } : {}) };
 }
 
 // --- the page: sections in order, minus the hidden, plus notes and blocks ------------------------------------------------------------------------------
@@ -417,9 +449,10 @@ export interface Laid {
  * that section is not in this report it goes after the last section of the same part, else at the end.
  */
 export function layOut(sections: IdSection[], custom: ReportCustom | null | undefined): Laid {
-  const base = kitOrder(sections);
+  const base = sections.some(s => s.group === "part1") ? sections : kitOrder(sections);
   if (!custom) return { sections: base, inOrder: false };
-  const listed = custom.order.flatMap((id) => base.filter((s) => s.id === id));
+  const parents:Record<string,string> = sections.some(s=>s.group==="part1") ? {goals:"next",links:"pr",aiKeywords:"ai",offpageWork:"onpageWork",issues:"onpageWork",didItWork:"onpageWork",marketChanges:"rankings",googleShots:"mapGrid",gbpTable:"gbp"} : {};
+  const listed = [...new Set(custom.order.flatMap((id) => base.filter((s) => s.id === (base.some(s=>s.id===id)?id:parents[id]??id))))];
   const seq = custom.order.length ? [...listed, ...base.filter((s) => !listed.includes(s))] : base;
   const present = new Set(seq.map((s) => s.id));
   const catalogGroup = (id: string) => sections.find((s) => s.id === id)?.group ?? null;

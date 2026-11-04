@@ -161,11 +161,11 @@ async function main() {
   assert.equal(pic[0].keyword, "auto detailing naples");
   assert.equal(pic[0].now.cells.length, 5, "the 5 x 5 grid itself, read from the stored scan");
   assert.ok(pic[0].before && pic[0].before.shareTop3 < pic[0].now.shareTop3, "the scan before it beside the newest");
-  assert.equal((rep.html.match(/class="mini"/g) || []).length, 2, "two grids drawn, side by side");
-  assert.match(rep.html, /In the top 3 at \d+% of spots\./);
+  assert.equal((rep.html.match(/class="g" role="img"/g) || []).length, 2, "two grids drawn, side by side");
+  assert.match(rep.html, /Top 3: \d+%/);
   assert.equal(rep.report.local.gbp.rows[0].name, "So Fresh Test Detailers", "the shop first, then the businesses compared");
   assert.deepEqual(rep.report.local.shots, [], "a picture that can't be fetched is left out of the page");
-  assert.match(rep.html, /Visibility on the map/);
+  assert.match(rep.html, /Where you show on the Google map/);
   assert.match(rep.html, /Google Business Profile/);
   assert.doesNotMatch(withoutBrandFurniture(rep.html), /shop[\s._-]*positioner/i);
   log("  ok: client_report — the map grid and the Business Profile sections from the server's data; an unfetchable picture left out");

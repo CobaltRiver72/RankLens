@@ -1,0 +1,31 @@
+import assert from 'node:assert/strict';
+import {openReportStore,Locked} from '../server/reportStore.mjs';
+import {createReportService} from '../server/reportService.mjs';
+import {createInProcessFetch} from '../server/inProcessFetch.mjs';
+import {buildReport} from '../src/lib/report/monthly.ts';
+import {monthlyInput} from './lib/brandFixture.ts';
+const {store}=await openReportStore(':memory:');
+const project={id:'one',name:'One Shop'};
+const sendJson=(res,status,body)=>{res.statusCode=status;res.setHeader('content-type','application/json');res.end(JSON.stringify(body))};
+const svc=createReportService({store,vault:{read:async()=>({tables:{project:[project]}})},available:async()=>({rankings:[],grid:[]}),sendJson,now:()=>Date.parse('2026-11-04'),buildFor:async(p,month)=>buildReport(monthlyInput({client:p,month})),log:{warn(){}}});
+const id={clientId:'one',month:'2026-10'};
+await svc.build(id);await svc.build({...id,month:'2026-11'});
+const html=()=>store.get('one',id.month,{body:true}).html;
+const before=html();
+const november=store.get("one","2026-11",{body:true}).html;
+for(const [key,value,words] of [['wins',[{number:'2',title:'A saved gain',sentence:'The checks show the change.'}],'A saved gain'],['drops',[{title:'A dip',why:'The cause is not known.',whatWeDo:'Check the next reading.'}],'The cause is not known.'],['priorities',Array.from({length:3},()=>({text:'Check the page.',date:'November 20'})),'November 20']]) {
+ const patch={[key]:value};
+ await svc.editDraft({...id,patch,dryRun:true});assert.equal(html(),before,'dry run is read-only');
+ await svc.editDraft({...id,patch});assert.ok(html().includes(words));
+ assert.equal(store.get('one','2026-11',{body:true}).html,november,'isolated draft');
+ await svc.build(id);assert.ok(html().includes(words),'rebuild preserves cards');
+ const layout=await svc.layoutRead(id);assert.deepEqual(layout.cards.draft[key],value);
+ await svc.editDraft({...id,patch:{[key]:null}});assert.equal(html(),before,`${key} revert`);
+}
+await assert.rejects(()=>svc.editDraft({...id,patch:{wins:[{number:'999999',title:'A made-up gain',sentence:'We saw a gain.'}]}}),/number absent/);
+const fetch=createInProcessFetch(async(req,res)=>{if(!await svc.handle(req,res,new URL(req.url,'http://test')))sendJson(res,404,{ok:false})});
+assert.equal((await fetch('/api/reports/pdf?client=one&month=not-a-month')).status,400);
+assert.equal((await fetch('/api/reports/pdf?client=one&month=2025-10')).status,404);
+store.approve({client:'one',month:id.month,by:'owner',now:Date.now()});
+await assert.rejects(()=>svc.editDraft({...id,patch:{wins:null}}),Locked);
+store.close();console.log('layout v2 server: card discovery, dry run, isolation, rebuild, revert, numeric guard, PDF input guards and approval lock passed');

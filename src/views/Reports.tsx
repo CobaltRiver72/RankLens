@@ -1,3 +1,4 @@
+import {downloadMonthlyPdf} from "@/lib/reports/client";
 // ---------------------------------------------------------------------------
 // Reports: one monthly report per client, built BY THE SERVER on the 4th of each month as a DRAFT (docs/REPORTS-PLAN.md §3).
 // The owner opens a draft, edits the headline or any line, and approves it: that locks it and gives a print / PDF and a private link.
@@ -35,7 +36,7 @@ import { PortfolioReport } from "@/views/reports/PortfolioReport";
 import { ReportSettings } from "@/views/reports/Settings";
 import { BrandDiffNote, BrandSelect } from "@/views/reports/BrandPicker";
 import { Customise } from "@/views/reports/Customise";
-import { ClientList, ErrorNote, FullScreenReport, PrivateLink, ReportFrame, ReportViewButtons, Reading, fail, printReport, usePreparedBy, type Failure, type StatusSpec } from "@/views/reports/parts";
+import { ClientList, ErrorNote, FullScreenReport, PrivateLink, ReportFrame, ReportViewButtons, Reading, fail, usePreparedBy, type Failure, type StatusSpec } from "@/views/reports/parts";
 
 function lastMonths(n: number): string[] {
   const out: string[] = [];
@@ -278,7 +279,7 @@ function ReportPanel({ row, month, preparedBy, brandVersion, onChanged, onDirty 
               {busy === "build" ? <Loader2 className="animate-spin" aria-hidden /> : <RefreshCw aria-hidden />}Rebuild draft
             </Button>
           )}
-          <ReportViewButtons onDownload={() => printReport(frame.current, fileName)} onFull={() => setFull(true)} />
+          <ReportViewButtons downloading={busy === "pdf"} disabled={!!busy} onDownload={() => { setBusy("pdf"); void downloadMonthlyPdf(row.client,month,fileName).catch(e=>setError(fail(e,"download the PDF"))).finally(()=>setBusy(null)); }} onFull={() => setFull(true)} />
           {!approved && <ConfirmCost label="Approve" variant="outline" icon={<Check aria-hidden />} disabled={!!busy || unsaved || running} busy={busy === "approve"} onConfirm={() => void act("approve", () => reportApprove(row.client, month), "approve the report")} />}
         </>
       }
@@ -316,7 +317,7 @@ function ReportPanel({ row, month, preparedBy, brandVersion, onChanged, onDirty 
       {!approved && rep.report && <Editor rep={rep} locked={!!busy} onUnsaved={setUnsaved} onSaved={(r) => (setRep(r), void onChanged())} onRebuild={build} />}
       <BrandDiffNote clientId={row.client} shown={rep.brand} />
       <ReportFrame ref={frame} title={`${row.name} — ${monthLabel(month)}`} html={html} />
-      <FullScreenReport open={full} onClose={() => setFull(false)} title={heading} html={html} fileName={fileName} />
+      <FullScreenReport onDownload={() => { void downloadMonthlyPdf(row.client,month,fileName).catch(e=>setError(fail(e,"download the PDF"))); }} open={full} onClose={() => setFull(false)} title={heading} html={html} fileName={fileName} />
     </Section>
   );
 }

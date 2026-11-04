@@ -1,9 +1,10 @@
+// Historical monthly renderer coverage. Approved v2 output is covered by report_layout_v2_check and report_layout_v2_server_check.
 // The client report's "Authority and traffic" section (src/lib/report/authority.ts, monthly.ts, gather.ts): built from stored research months,
 // left out when there is nothing, honest about the source and the date, never naming the agency. Pure.
 // Run: TSX_TSCONFIG_PATH=./tsconfig.app.json node_modules/.bin/tsx test/research_report_check.ts
 import assert from "node:assert/strict";
 import { buildAuthorityPart } from "../src/lib/report/authority.ts";
-import { buildReport, htmlRuleProblem, renderReportHtml } from "../src/lib/report/monthly.ts";
+import { buildReport, htmlRuleProblem, legacyRenderReportHtml as renderReportHtml } from "../src/lib/report/monthly.ts";
 import { gatherReport } from "../src/lib/report/gather.ts";
 
 const ok = (m: string) => console.log(`  ✓ ${m}`);

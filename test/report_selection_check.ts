@@ -1,3 +1,4 @@
+// Historical monthly renderer coverage. Approved v2 output is covered by report_layout_v2_check and report_layout_v2_server_check.
 // The report's ONE selection model (src/lib/report/selection.ts): per-section choices and per-item dates, applied to the rankings, the map grid and the lists a page shows;
 // text overrides; chart / KPI blocks (kpi.ts). Pure: no server, nothing spent.
 // Run: TSX_TSCONFIG_PATH=./tsconfig.app.json node_modules/.bin/tsx test/report_selection_check.ts
@@ -8,7 +9,7 @@ import { gridMismatch, mergeSelection, normaliseSection, normaliseSelection, pat
 import { pickGridPairs, readLocalInput, type ReportGridScan } from "../src/lib/report/local";
 import { renderGridPictures } from "../src/lib/report/gridPicture";
 import { applySelection } from "../src/lib/report/selectionApply";
-import { buildReport, htmlRuleProblem, renderReportHtml } from "../src/lib/report/monthly";
+import { buildReport, htmlRuleProblem, legacyRenderReportHtml as renderReportHtml } from "../src/lib/report/monthly";
 import { applyPatch, EMPTY_EDITS, resolveCustom, normalisePrefs, DEFAULT_PREFS } from "../src/lib/report/custom";
 import { buildKpi, kpiCaption, kpiMonths, normaliseKpi, renderKpiHtml, METRIC_IDS } from "../src/lib/report/kpi";
 import { emptyForm, formOf, patchFromForm, selectionOf } from "../src/lib/report/selectionForm";

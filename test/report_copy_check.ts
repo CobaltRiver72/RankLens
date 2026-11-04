@@ -18,17 +18,17 @@ assert.equal(new Set(catalog.map(i=>i.id)).size,catalog.length,"ids unique");
 const find = (fn:(i:typeof catalog[number])=>boolean) => { const i = catalog.find(fn); assert.ok(i,"editable item exists"); return i!; };
 const targets = [
  find(i=>i.kind==="text" && i.auto.startsWith("Strongest:")),
- find(i=>i.id.startsWith("marketShare/") && i.kind==="text" && i.auto==="Everyone else"),
+ find(i=>i.id.startsWith("marketShare/") && i.kind==="text" && i.auto==="out of 100"),
  find(i=>i.kind==="label" && i.auto.startsWith("Map grid for")),
  find(i=>i.id.startsWith("honest/") && i.kind==="text" && i.auto.includes("Nothing")===false),
- find(i=>i.id.startsWith("short/") && i.id.includes("/page1/") && i.auto === "tracked searches on page 1 of Google"),
+ find(i=>i.id.startsWith("overview/") && i.auto === "Search visibility"),
  find(i=>i.id==="closing"),
- find(i=>i.kind==="subpart" && i.id.includes("posts-and-photos")),
- find(i=>i.kind==="column" && i.auto === "On Google, computer"),
- find(i=>i.kind==="text" && i.auto.includes("Only scan so far")),
+ find(i=>i.id.startsWith("gbp/") && i.kind==="column" && i.auto==="Posts"),
+ find(i=>i.kind==="column" && i.auto === "Google (phone)"),
+ find(i=>i.kind==="text" && i.auto.includes("Starting point")),
  find(i=>i.id.includes("work.w4") && i.kind==="text" && i.auto.includes("Got a link")),
  find(i=>i.id.startsWith("gbp/") && i.kind==="text" && i.auto === "Rival One"),
- find(i=>i.id.startsWith("ai/") && i.kind==="subpart" && i.auto.includes("No longer named")),
+ find(i=>i.id.startsWith("ai/") && i.kind==="text" && i.auto.includes("Who AI names instead")),
 ];
 for (const item of targets) {
  for(const change of [{text:"Words chosen for this client."},{hidden:true}]) {
@@ -42,7 +42,7 @@ for (const item of targets) {
  }
 }
 // Column hide removes the entire column, across all rows, while retaining other cells.
-const column=find(i=>i.kind==="column" && i.auto==="On Google, computer");
+const column=find(i=>i.kind==="column" && i.auto==="Google (phone)");
 const colHtml=reportCopy(auto,{}, {[column.id]:{hidden:true}}).html;
 const beforeTable=/<table[^>]*><thead><tr><th>Search[\s\S]*?<\/table>/.exec(original)![0];
 const afterTable=/<table[^>]*><thead><tr><th>Search[\s\S]*?<\/table>/.exec(colHtml)![0];
@@ -52,7 +52,7 @@ const prefs=normalisePrefs({content:{[label.id]:{text:"Searches on Google's firs
 let edits=applyPatch(EMPTY_EDITS,{content:{[label.id]:{text:"Tracked searches on the first page"}}});
 assert.match(renderReportHtml({...report,custom:resolveCustom(prefs,edits)!}),/Tracked searches on the first page/);
 edits=applyPatch(edits,{content:{[label.id]:{auto:true}}});
-assert.match(renderReportHtml({...report,custom:resolveCustom(prefs,edits)!}),/tracked searches on page 1 of Google/);
+assert.match(renderReportHtml({...report,custom:resolveCustom(prefs,edits)!}),/out of 100/);
 edits=applyPatch(edits,{content:{[label.id]:null}});
 assert.match(renderReportHtml({...report,custom:resolveCustom(prefs,edits)!}),/Searches on Google&#39;s first page/);
 for(const bad of ["Shop Positioner wrote this.","A long — dash.","SERP authority.","We guarantee you will rank.","<img src=x onerror=bad>"]) assert.throws(()=>applyPatch(EMPTY_EDITS,{content:{[label.id]:{text:bad}}}));
@@ -61,7 +61,7 @@ const big=applyPatch(EMPTY_EDITS,{blocks:Array.from({length:15},(_,i)=>({title:`
 const rich=renderReportHtml({...report,custom:resolveCustom(normalisePrefs({}),big)!});
 assert.match(rich,/<strong>Progress<\/strong>/);assert.match(rich,/<ol><li>Check the page\.<\/li><li>Read the results\.<\/li><\/ol>/);
 const strip=resolveCustom(normalisePrefs({}),applyPatch(EMPTY_EDITS,{numberStrip:["impressions"]}))!;
-assert.match(renderReportHtml({...report,custom:strip}),/times you appeared in Google/);
+assert.match(renderReportHtml({...report,custom:strip}),/Times shown in Google/);
 assert.equal(reportStats(report).some(s=>s.id==="reviews"),false);
 const input=monthlyInput({startedOn:"2026-10-27"});
 const r=buildReport(input);assert.ok(r.didItWork.every(w=>w.doneOn >= input.startedOn!));

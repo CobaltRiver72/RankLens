@@ -1,7 +1,8 @@
+// Historical monthly renderer coverage. Approved v2 output is covered by report_layout_v2_check and report_layout_v2_server_check.
 // The monthly client report (src/lib/report/monthly.ts), pure.
 // Run: node test/client_report_check.mjs
 import assert from "node:assert/strict";
-import { buildReport, monthRange, nextMonthOf, prevMonth, renderReportHtml, reportPeriods, yearAgo } from "../src/lib/report/monthly.ts";
+import { buildReport, monthRange, nextMonthOf, prevMonth, legacyRenderReportHtml as renderReportHtml, reportPeriods, yearAgo } from "../src/lib/report/monthly.ts";
 import { gatherReport } from "../src/lib/report/gather.ts";
 
 const ok = (m) => console.log(`  ✓ ${m}`);

@@ -1,3 +1,4 @@
+// Historical monthly renderer coverage. Approved v2 output is covered by report_layout_v2_check and report_layout_v2_server_check.
 // Share of market (docs/MARKET-PLAN.md): the snapshot of a Market overview, the change against last month (up / down / same / first month), what is left out of the
 // client copy (places not measured, markets with no share), and the report section in both brand skins. Pure: no server, nothing spent.
 // Run: TSX_TSCONFIG_PATH=./tsconfig.app.json node_modules/.bin/tsx test/market_share_check.ts
@@ -6,7 +7,7 @@ import fs from "node:fs";
 import { snapshotOf, viewOf, unavailableSnapshot, hasReading, monthBefore, overallShare, marketShareOf } from "../src/lib/market/share";
 import type { MarketOverview } from "../src/lib/market/types";
 import { buildMarketShare, renderMarketShareHtml, overallLine } from "../src/lib/report/marketShare";
-import { buildReport, htmlRuleProblem, renderReportHtml } from "../src/lib/report/monthly";
+import { buildReport, htmlRuleProblem, legacyRenderReportHtml as renderReportHtml } from "../src/lib/report/monthly";
 import { monthlyInput, acmeBrand } from "./lib/brandFixture";
 import { SP_BRAND } from "../src/lib/report/brand/brands";
 

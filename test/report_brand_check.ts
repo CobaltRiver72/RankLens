@@ -1,10 +1,11 @@
+// Historical monthly renderer coverage. Approved v2 output is covered by report_layout_v2_check and report_layout_v2_server_check.
 // The Shop Positioner brand on every report RankLens draws (src/lib/report/brand/): the agency's skin and section order, its plain voice and its
 // hard rules, on the monthly report, "Since we started", the year in review, the portfolio and the links summary. Pure: no server.
 // Run: TSX_TSCONFIG_PATH=./tsconfig.app.json node_modules/.bin/tsx test/report_brand_check.ts
 import assert from "node:assert/strict";
 import { JARGON, NEVER_TACTICS, TO_CONFIRM, plainText, noEmDash } from "../src/lib/report/brand/plain";
 import { assetsBlock, withoutAssets, withoutBrandFurniture } from "../src/lib/report/brand/skin";
-import { htmlRuleProblem, renderReportHtml, buildReport, type ReportInput } from "../src/lib/report/monthly";
+import { htmlRuleProblem, legacyRenderReportHtml as renderReportHtml, buildReport, type ReportInput } from "../src/lib/report/monthly";
 import { renderSinceHtml } from "../src/lib/report/since";
 import { renderYearHtml } from "../src/lib/report/year";
 import { buildPortfolio, renderPortfolioHtml } from "../src/lib/report/portfolio";

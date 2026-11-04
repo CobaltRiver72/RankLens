@@ -1,3 +1,4 @@
+// Historical monthly renderer coverage. Approved v2 output is covered by report_layout_v2_check and report_layout_v2_server_check.
 // Google Analytics in the reports (docs/GA4-PLAN.md F10): the frozen snapshot carries visits and leads when the client has them, the monthly
 // report gets a plain "Visits and leads from Google" section, "Since we started" compares start with now. A client without Analytics, and a
 // snapshot written before Analytics, read exactly as before.
@@ -8,7 +9,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { assemble } from "../src/lib/report/snapshot.ts";
-import { buildReport, renderReportHtml, htmlRuleProblem } from "../src/lib/report/monthly.ts";
+import { buildReport, legacyRenderReportHtml as renderReportHtml, htmlRuleProblem } from "../src/lib/report/monthly.ts";
 import { buildSinceReport, renderSinceHtml, sinceFigures } from "../src/lib/report/since.ts";
 import { buildAnalytics } from "../src/lib/report/analytics.ts";
 

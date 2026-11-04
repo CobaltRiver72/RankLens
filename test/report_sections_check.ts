@@ -1,3 +1,4 @@
+// Historical monthly renderer coverage. Approved v2 output is covered by report_layout_v2_check and report_layout_v2_server_check.
 // The four sections Kalraj built the tool for, in every monthly client report and in both brands (docs/REPORT-BRAND.md): Where you rank on Google (computer, phone and
 // map, against a month ago and the start), Your Google Business Profile, Showing up in AI search, AI answers for your main searches. Pure: from the stored reads' shapes.
 // Run: TSX_TSCONFIG_PATH=./tsconfig.app.json node_modules/.bin/tsx test/report_sections_check.ts
@@ -7,7 +8,7 @@ import { renderRankingsHtml } from "../src/lib/report/rankingsHtml";
 import { buildGbpPart } from "../src/lib/report/gbpPart";
 import { buildAiKeywordsPart } from "../src/lib/report/aiSearch";
 import { aiReportPart } from "../src/lib/ai/report";
-import { buildReport, renderReportHtml } from "../src/lib/report/monthly";
+import { buildReport, legacyRenderReportHtml as renderReportHtml } from "../src/lib/report/monthly";
 import { JARGON } from "../src/lib/report/brand/plain";
 import { withoutBrandFurniture } from "../src/lib/report/brand/skin";
 import { CLIENT, acmeBrand, monthlyInput, monthlyReport } from "./lib/brandFixture";

@@ -136,7 +136,7 @@ try {
   const rep = await call("client_report", { project: "c1", month, includeHtml: true });
   assert.deepEqual([rep.brand.kind, rep.brand.agencyId, rep.brand.name], ["agency", "ag-acme", "Acme Marketing"]);
   assert.ok(isAcme(rep.html) || (/Acme Marketing/.test(rep.html) && !/shop\s*positioner/i.test(withoutBrandFurniture(rep.html))), "the page is Acme's");
-  assert.ok(!/Orbitron/.test(rep.html), "no Shop Positioner font in an agency report");
+  assert.ok(/Orbitron/.test(rep.html) && /Exo 2/.test(rep.html) && /Inter/.test(rep.html), "approved monthly fonts apply to every client");
   await srv.app("POST", "/api/reports/baseline?client=c1");
   const since = await call("build_since_report", { project: "c1" });
   assert.equal(since.status, "draft");

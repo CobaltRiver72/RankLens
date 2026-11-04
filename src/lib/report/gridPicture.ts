@@ -71,7 +71,7 @@ export function pictureFromDetail(d: GridDetailIn | null | undefined): ReportGri
 }
 
 const layout = (s: PicScan) => `${s.size}×${s.size}, ${s.spacingMiles} mi`;
-const sameLayout = (a: PicScan, b: PicScan) => (a.source ?? "own") === (b.source ?? "own") && (a.depth ?? 20) === (b.depth ?? 20) && a.size === b.size && a.spacingMiles === b.spacingMiles;
+export const sameLayout = (a: PicScan, b: PicScan) => (a.source ?? "own") === (b.source ?? "own") && (a.depth ?? 20) === (b.depth ?? 20) && a.size === b.size && a.spacingMiles === b.spacingMiles;
 
 /** One scan's grid of coloured cells. */
 export function miniGrid(cells: readonly (readonly (number | null)[])[], label: string): string {

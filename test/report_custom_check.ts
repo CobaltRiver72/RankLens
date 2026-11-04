@@ -1,3 +1,4 @@
+// Historical monthly renderer coverage. Approved v2 output is covered by report_layout_v2_check and report_layout_v2_server_check.
 import { settingsOf } from "../src/lib/report/settings";
 // The monthly report's pictures, goals and per-client customisation (src/lib/report/marketCharts.ts, goals.ts, custom.ts): the chart maths, the goal verdicts, the
 // preferences and draft edits, the plain-words check, the section layout, and the page in both brand skins. Pure: no server, nothing spent.
@@ -10,7 +11,7 @@ import { buildMarketShare, renderMarketShareHtml } from "../src/lib/report/marke
 import { arcPath, buildCharts, chartPalette, donutSlices, strengthWords } from "../src/lib/report/marketCharts";
 import { CLOSE_WITHIN, buildGoalsPart, goalSentence, goalVerdict, normaliseGoals, renderGoalsHtml, suggestGoals } from "../src/lib/report/goals";
 import { applyPatch, clientTextProblem, editsOf, EMPTY_EDITS, layOut, normalisePrefs, DEFAULT_PREFS, resolveCustom, withId, SECTION_IDS, type IdSection } from "../src/lib/report/custom";
-import { buildReport, htmlRuleProblem, renderReportHtml, reportSections } from "../src/lib/report/monthly";
+import { buildReport, htmlRuleProblem, legacyRenderReportHtml as renderReportHtml, legacyReportSections as reportSections } from "../src/lib/report/monthly";
 import { monthlyInput, acmeBrand } from "./lib/brandFixture";
 import { SP_BRAND } from "../src/lib/report/brand/brands";
 import { JARGON } from "../src/lib/report/brand/plain";

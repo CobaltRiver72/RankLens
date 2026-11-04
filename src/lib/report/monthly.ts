@@ -1,3 +1,5 @@
+import { phoneReport } from "./phoneView.ts";
+import { renderV2, v2Sections } from "./layoutV2.ts";
 import { resolveEditorial, noteHtml, glossaryEntries, glossaryHtml, type ReportEditorial } from "./editorial.ts";
 // ---------------------------------------------------------------------------
 // The monthly client report (roadmap §3.6): one per client, every one built from
@@ -107,7 +109,7 @@ export interface ReportIssue {
   firstSeen?: string;
 }
 export interface ReportInput {
-  client: { id: string; name: string; domain?: string };
+  client: { id: string; name: string; domain?: string; cities?: string[]; knownQueryAreas?: string[] };
   /** yyyy-mm. */
   month: string;
   today: string;
@@ -233,7 +235,7 @@ export const isReportableWork = (w: { kind: string; title: string }) => w.kind !
 export interface ClientReport {
   editorial?: ReportEditorial;
   glossary?: ReturnType<typeof glossaryEntries>;
-  client: { id: string; name: string; domain?: string };
+  client: { id: string; name: string; domain?: string; cities?: string[]; knownQueryAreas?: string[] };
   month: string;
   monthLabel: string;
   preparedBy?: string;
@@ -267,7 +269,7 @@ export interface ClientReport {
     costPerVerified: string;
     items: { vendor: string; status: string; target: string; anchor: string; liveUrl?: string; cost: string; liveAt?: string }[];
   };
-  pr: null | { releases: { headline: string; status: string; placements: number; live: number; independentSources: number; cost?: string }[]; spend: string; summary: string };
+  pr: null | { releases: { headline: string; status: string; placements: number; live: number; independentSources: number; sentAt?: string; service?: string; cost?: string }[]; spend: string; summary: string };
   issues: { open: number; openHighOrCritical: number };
   /** The month's issues: found, fixed, still open, set aside, and what Google did after earlier fixes. Absent in reports stored before issues were kept. */
   issuesMonth?: IssuesMonth | null;
@@ -455,14 +457,14 @@ export function buildReport(i: ReportInput): ClientReport {
   }
 
   // --- press releases ---
-  const rels = i.prReleases.filter((r) => r.month === i.month && r.status !== "superseded" && r.status !== "draft");
+  const rels = i.prReleases.filter((r) => r.month === i.month && ["sent", "published"].includes(r.status));
   let pr: ClientReport["pr"] = null;
   if (rels.length) {
     const rep = monthSyndicationReport(i.prReleases.filter((r) => r.month === i.month), i.syndication);
     pr = {
       releases: rels.map((r) => {
         const mine = rep.rows.filter((row) => i.syndication.find((s) => s.id === row.id)?.prReleaseId === r.id);
-        return { headline: r.headline, status: r.status, placements: mine.length, live: mine.filter((row) => row.state === "live").length, independentSources: new Set(mine.filter((row) => row.state === "live").map((row) => row.network)).size, ...(r.distribution?.cost ? { cost: formatMoney({ [(r.distribution.currency || "USD").toUpperCase()]: r.distribution.cost }) } : {}) };
+        return { headline: r.headline, status: r.status, sentAt:r.distribution?.sentAt, service:r.distribution?.service, placements: mine.length, live: mine.filter((row) => row.state === "live").length, independentSources: new Set(mine.filter((row) => row.state === "live").map((row) => row.network)).size, ...(r.distribution?.cost ? { cost: formatMoney({ [(r.distribution.currency || "USD").toUpperCase()]: r.distribution.cost }) } : {}) };
       }),
       spend: formatMoney(prSpend(rels)),
       summary: `${rep.summary.totalPlacements} places, ${rep.summary.live} live, on ${rep.summary.independentSources} different website${rep.summary.independentSources === 1 ? "" : "s"}`,
@@ -725,7 +727,7 @@ export const REPORT_CSS = BRAND_CSS;
  * Every section of the report with its id, in the order the code builds them, before a client's own order, hidden sections, notes and blocks are laid over them
  * (src/lib/report/custom.ts). The ids are what the Reports screen and the MCP tools name.
  */
-export function reportSections(r0: ClientReport, brand: BrandSpec = SP_BRAND): IdSection[] {
+export function legacyReportSections(r0: ClientReport, brand: BrandSpec = SP_BRAND): IdSection[] {
   // The report's choices (which keywords, platforms, items) are applied to a copy: the report's own data is never changed.
   const selected = applySelection(r0);
   const hidden = new Set([...(selected.hidden ?? []), ...(selected.custom?.hidden ?? [])]);
@@ -809,11 +811,13 @@ ${s.topQueries.some((q) => !q.branded) || bl?.clicks ? `<h3>Top searches</h3>${s
 }
 
 /** All available numbers; values always come from evidence, labels are editable copy. */
-export function reportStats(r: ClientReport) {
+export function reportStats(input: ClientReport) {
+  const r=phoneReport(applySelection(input));
   const s = r.search;
   const gone = [...(r.custom?.hidden ?? []), ...(r.hidden ?? [])];
   const off = (...ids: string[]) => ids.some(id => gone.includes(id));
   const stats: { value: string; label: string; id?: string }[] = [];
+  if (r.marketShare && !off("marketShare")) stats.push({value:`${r.marketShare.overall.share} of 100`,id:"visibility",label:"search visibility"});
   if (s && !off("search")) stats.push({ value: figure(s.totals.clicks), id: "clicks", label: "clicks from Google" });
   if (r.rankings && !off("rankings")) stats.push({ value: `${r.rankings.summary.googlePage1Now} of ${r.rankings.summary.tracked}`, id: "page1", label: "tracked searches on page 1 of Google" });
   const me = r.gbp?.businesses.find((b) => b.isYou);
@@ -827,7 +831,7 @@ export function reportStats(r: ClientReport) {
 }
 
 /** One self-contained page: the Shop Positioner report, inline CSS, fonts and logos embedded, no scripts, no external files. */
-export function renderReportHtml(r: ClientReport, brand: BrandSpec = SP_BRAND, automaticCopy = false): string {
+export function legacyRenderReportHtml(r: ClientReport, brand: BrandSpec = SP_BRAND, automaticCopy = false): string {
   // What the page leaves out: the owner's toggle (`hidden`) and the client's preferences and this draft's edits (`custom.hidden`).
   const gone = [...new Set([...(r.custom?.hidden ?? []), ...(r.hidden ?? [])])];
   // Chart blocks: drawn from the numbers read when the report was built, placed after their section like a text block.
@@ -835,7 +839,7 @@ export function renderReportHtml(r: ClientReport, brand: BrandSpec = SP_BRAND, a
     const res = r.kpis?.find((x) => x.id === k.id);
     return res ? [{ id: k.id, title: k.title ?? "", text: "", after: k.after, html: renderKpiHtml(k, res, brand) }] : [];
   });
-  const laid = layOut(reportSections(r, brand), r.custom || gone.length || kpiBlocks.length ? { order: [], notes: {}, charts: { donut: true, bars: true }, ...r.custom, hidden: gone, blocks: [...(r.custom?.blocks ?? []), ...kpiBlocks] } : null);
+  const laid = layOut(legacyReportSections(r, brand), r.custom || gone.length || kpiBlocks.length ? { order: [], notes: {}, charts: { donut: true, bars: true }, ...r.custom, hidden: gone, blocks: [...(r.custom?.blocks ?? []), ...kpiBlocks] } : null);
   // The short version's numbers follow what was left out ("no link numbers").
   // --- the short version ---
   const stats = reportStats(r);
@@ -864,3 +868,6 @@ export function renderReportHtml(r: ClientReport, brand: BrandSpec = SP_BRAND, a
   const glossary = glossaryHtml(glossaryEntries(withNote, editorial));
   return withNote.replace("</main>", `${glossary}</main>`);
 }
+
+export const reportSections = v2Sections;
+export const renderReportHtml = renderV2;

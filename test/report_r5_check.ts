@@ -1,8 +1,9 @@
+// Historical monthly renderer coverage. Approved v2 output is covered by report_layout_v2_check and report_layout_v2_server_check.
 // Reports R5: one style for every client (plain language, on-your-website vs away-from-it work, "The honest part", print and phone rules).
 // The Shop Positioner `seo-report-deck` skill is not on this machine, so this follows the plan's own style rules (docs/REPORTS-PLAN.md §4).
 // Run: TSX_TSCONFIG_PATH=./tsconfig.app.json node_modules/.bin/tsx test/report_r5_check.ts
 import assert from "node:assert/strict";
-import { buildReport, honestPart, plainNote, prettyLocation, renderReportHtml, type ReportInput } from "../src/lib/report/monthly";
+import { buildReport, honestPart, plainNote, prettyLocation, legacyRenderReportHtml as renderReportHtml, type ReportInput } from "../src/lib/report/monthly";
 import { withoutBrandFurniture } from "../src/lib/report/brand/skin";
 
 const ok = (m: string) => console.log(`  ✓ ${m}`);

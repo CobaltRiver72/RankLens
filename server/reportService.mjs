@@ -1,3 +1,7 @@
+import { applySelection } from "../src/lib/report/selectionApply.ts";
+import { phoneReport } from "../src/lib/report/phoneView.ts";
+import { reportPdf } from "./reportPdf.mjs";
+import { autoCards, resolvedCards } from "../src/lib/report/cards.ts";
 import { resolveEditorial, patchEditorial, glossaryOf, glossaryEntries, CEO_NOTE, termKey } from "../src/lib/report/editorial.ts";
 import { reportMetricAllowed } from "../src/lib/report/sources.ts";
 // Automatic client reports (docs/REPORTS-PLAN.md §3). On the 4th of each month (Search Console has settled) the server builds every active
@@ -7,7 +11,7 @@ import { reportMetricAllowed } from "../src/lib/report/sources.ts";
 // NOTHING is ever sent: no email, no message, no upload. A report reaches a client only when a person copies its link or prints it.
 // RANKLENS_REPORTS=0 turns the monthly timer off.
 
-import { reportCopy, numbersAllowed } from "../src/lib/report/content.ts";
+import { reportCopy, numbersAllowed, copyText } from "../src/lib/report/content.ts";
 import { syncHeadlineNumbers, headlineNumberWarnings } from "../src/lib/report/headlineNumbers.ts";
 import { lineProblem } from "../src/lib/report/evidence.ts";
 import { renderReportHtml, prevMonth, nextMonthOf, htmlRuleProblem, reportSections, reportStats } from "../src/lib/report/monthly.ts";
@@ -153,7 +157,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
   /** The choices that change what is READ when a report is built (dates, scans, chart blocks): a change in them takes a rebuild; the rest is only redrawn. */
   const builtWithOf = (clientId, month) => {
     const r = resolveCustom(prefsFor(clientId), editsFor(clientId, month));
-    return { reportVersion: "2026-11-04-report-words-v3", settings: settingsOf(prefsFor(clientId)), rankings: r?.selection?.rankings ?? null, mapGrid: r?.selection?.mapGrid ?? null, kpis: r?.kpis ?? [] };
+    return { reportVersion: "2026-11-04-report-layout-v2", settings: settingsOf(prefsFor(clientId)), rankings: r?.selection?.rankings ?? null, mapGrid: r?.selection?.mapGrid ?? null, kpis: r?.kpis ?? [] };
   };
   /** The report with this client's preferences, this draft's edits and its goals laid on (stored in the report, so the page and an approved report keep what they were made with). */
   function decorate(report, clientId, month) {
@@ -657,6 +661,11 @@ export function createReportService({ store, vault, buildFor, available = null, 
     if (report) outline.push({position:laid.length + 2, id:"glossary", heading:glossarySection.heading, kind:"section"});
     const headline = (report?.headline ?? []).join(" ");
     const copy = report ? copyFor({...report, ...(custom ? {custom} : {})}, prefs.content, edits.content) : {items:[],warnings:[]};
+    for (const [id,parent] of [["links","pr"],["goals","next"]]) {
+      if (!report || sections.some(s=>s.id===id) || !copy.items.some(i=>i.id===id)) continue;
+      const container=sections.find(s=>s.id===parent);
+      sections.splice(sections.findIndex(s=>s.id===parent)+1,0,{id,parent,heading:id==="links"?"New links":"Goals",group:container?.group??"part2",position:container?.position??null,shown:!hiddenIds.has(id)&&!!container?.shown,hiddenBy:hiddenIds.has(id)?(edits.hide.includes(id)?"draft":"preferences"):null,pinned:false,note:edits.notes[id]?.on?edits.notes[id].text:null});
+    }
     const warnings = [...copy.warnings, ...(report ? headlineNumberWarnings(report) : []), ...[...hiddenIds].filter((id) => MENTIONS[id]?.test(headline)).map((id) => `The headline or the short version still mentions "${id}", which is left out of the page. Edit the headline (set_report_headline) so it agrees.`)];
     const merged = mergeSelection(prefs.selection, edits.selection);
     const avail = report ? await availableOf(await project(clientId), month) : { rankings: [], grid: [] };
@@ -687,6 +696,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
       note: {id:"note", ...editorial.note, client:prefs.note ?? null, draft:edits.note ?? null, agency:store.editorial?.get().settings.note ?? null, builtInText:CEO_NOTE},
       glossary: {id:"glossary", heading:"Words Used in This Report", terms:editorial.glossary, overrides:editorial.overrides, shown:report ? glossaryEntries(renderReportHtml({...report, editorial}).split('<section id="glossary">')[0], editorial) : []},
       editable: [...copy.items, {id:"note", kind:"note", text:editorial.note.text, source:editorial.note.source, hidden:editorial.note.off, tool:"edit_report_draft.note", editable:true}, {id:"glossary", kind:"glossary", tool:"edit_report_draft.glossary", editable:true}],
+      cards: report ? {auto:autoCards(phoneReport(applySelection(report))),effective:resolvedCards(phoneReport(applySelection({...report,custom}))),draft:{wins:edits.wins??null,drops:edits.drops??null,priorities:edits.priorities??null}} : null,
       numberStrip: {chosen: custom?.numberStrip ?? null, available: report ? reportStats(report) : []},
       kpis: edits.kpis,
       blocks: edits.blocks,
@@ -795,6 +805,13 @@ export function createReportService({ store, vault, buildFor, available = null, 
     if (patch?.glossary) {
       const terms = new Set(glossaryOf(store.editorial?.get().settings).map(t => termKey(t.term)));
       for (const term of Object.keys(patch.glossary)) if (!terms.has(termKey(term))) throw bad(400,"bad-edit", `Unknown glossary term "${term}". Read report_layout first.`);
+    }
+    for (const key of ["wins","drops","priorities"]) if (patch?.[key] != null) {
+      const evidence = copyText(renderReportHtml({...cur.report, custom:{...cur.report.custom, wins:undefined, drops:undefined, priorities:undefined}},SP_BRAND,true).replace(/<head[\s\S]*?<\/head>/g, ""));
+      for (const card of patch[key]) for (const [field,text] of Object.entries(card)) {
+        if (key === "priorities" && field === "date") continue;
+        if (!numbersAllowed(text,evidence)) throw bad(400,"bad-card",`${key}.${field} adds a number absent from this report's evidence.`);
+      }
     }
     if (patch?.content) validateCopyPatch(patch.content, cur.report);
     if (patch?.resyncNumbers !== undefined && typeof patch.resyncNumbers !== "boolean") throw bad(400, "bad-edit", "resyncNumbers must be true or false.");
@@ -962,6 +979,16 @@ export function createReportService({ store, vault, buildFor, available = null, 
         if (!client) throw bad(400, "client-required", "?client=<project id> is required");
         const r = store.get(client, month, { body: true });
         return sendJson(res, 200, { ok: true, report: one(await present("monthly", r)) ?? null }), true;
+      }
+      if (req.method === "GET" && p === "/api/reports/pdf") {
+        if (!client || !MONTH_RE.test(month)) throw bad(400,"bad-request","client and month=yyyy-mm are required.");
+        await project(client);
+        const stored = await present("monthly", store.get(client,month,{body:true}));
+        if (!stored) throw bad(404,"not-found","Build this report draft first.");
+        const bytes = await reportPdf(stored.html);
+        const filename = `${String(stored.report?.client?.name??"report").replace(/[^a-zA-Z0-9-]+/g,"-")}-${month}${stored.status==="draft"?"-draft":""}.pdf`;
+        res.writeHead(200,{"content-type":"application/pdf","content-length":bytes.length,"content-disposition":`attachment; filename="${filename}"`,"cache-control":"no-store"});
+        res.end(bytes); return true;
       }
       if (req.method === "POST" && p === "/api/reports/build") {
         if (!client) throw bad(400, "client-required", "?client=<project id> is required");

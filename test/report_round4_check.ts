@@ -1,8 +1,9 @@
+// Historical monthly renderer coverage. Approved v2 output is covered by report_layout_v2_check and report_layout_v2_server_check.
 // Round 4 of the report skin: the fixes from two live reports Kalraj printed (Precision Tint GA, NVS Customs, September 2026). Every rule below is a rule a client
 // would otherwise see broken. Pure: the NVS-shaped and thin fixtures of test/lib/brandFixture.ts.
 // Run: TSX_TSCONFIG_PATH=./tsconfig.app.json node_modules/.bin/tsx test/report_round4_check.ts
 import assert from "node:assert/strict";
-import { buildReport, renderReportHtml } from "../src/lib/report/monthly";
+import { buildReport, legacyRenderReportHtml as renderReportHtml } from "../src/lib/report/monthly";
 import { groupPhrase, plannedPhrase } from "../src/lib/report/workGroups";
 import { withoutBrandFurniture } from "../src/lib/report/brand/skin";
 import { acmeBrand, nvsLikeInput, thinInput } from "./lib/brandFixture";

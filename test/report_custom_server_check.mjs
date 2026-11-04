@@ -136,9 +136,9 @@ try {
     let t = visible(cur.html);
     assert.deepEqual(cur.report.custom.hidden, ["links"]);
     assert.ok(!/Links to your website/.test(t), "hidden by the client's preference");
-    assert.ok(t.indexOf("Showing up in AI search") < t.indexOf("Where you rank on Google"), "AI leads");
+    assert.ok(t.indexOf("Do AI tools name your shop?") < t.indexOf("Where you rank on Google"), "AI leads");
     assert.ok(!/Always lead with AI/.test(cur.html), "the requirements are notes for whoever builds it: never printed");
-    assert.match(cur.html, /Section 2 &middot; Showing up in AI search/);
+    assert.match(cur.html, /Part 2 · The details/);
     // a rebuild keeps them
     await svc.build({ clientId: "c1", month: MONTH });
     cur = store.get("c1", MONTH, { body: true });
@@ -174,7 +174,7 @@ try {
     const t = visible(cur.html);
     assert.match(t, /About this report Everything here is in plain words\./);
     assert.match(t, /We check these every week\./);
-    assert.ok(cur.html.indexOf("About this report") < cur.html.indexOf("Showing up in AI search"), "the block follows the short version");
+    assert.ok(cur.html.indexOf("About this report") < cur.html.indexOf("Do AI tools name your shop?"), "the block follows the short version");
     assert.deepEqual(cur.report.custom.blocks.map((b) => b.id), ["cb1"]);
     // switched off, never deleted
     await svc.editDraft({ clientId: "c1", month: MONTH, patch: { blocks: [{ id: "cb1", on: false }], notes: { rankings: null } } });
