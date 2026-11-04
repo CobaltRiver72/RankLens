@@ -252,14 +252,14 @@ export function buildOverview(i: OverviewInputs): MarketOverview {
     }
     if (cells.mapPack.state === "close" || cells.mapPack.state === "losing") {
       const clientBest = mapChecks.map((c) => mapsPositionOf(c.items, own ?? "", p.names, "maps", ownCid)).filter((x): x is number => x != null).sort((a, b) => a - b)[0] ?? null;
-      for (const a of aheadMap(mapChecks, own, p.names, clientBest)) ahead.push({ entityId: a.domain ?? `cid:${a.name}`, why: `Map pack #${a.position}`, place: "mapPack", rank: a.position });
+      for (const a of aheadMap(mapChecks, own, p.names, clientBest)) ahead.push({ entityId: a.cid ? `cid:${a.cid}` : a.domain ?? `name:${a.name}`, why: `Map pack #${a.position}`, place: "mapPack", rank: a.position });
     }
     if (cells.grid.state === "close" || cells.grid.state === "losing") {
       const g = scans[0];
       const mine = clientMetrics(g.points).shareTop3 ?? 0;
       for (const b of allMetrics(g.points).filter((x) => (x.shareTop3 ?? 0) > mine).slice(0, 3)) {
         const biz = g.businesses[b.key];
-        if (biz) ahead.push({ entityId: biz.domain ?? `cid:${b.key}`, why: `Grid ${b.shareTop3}% of points`, place: "grid" });
+        if (biz) ahead.push({ entityId: `cid:${b.key}`, why: `Grid ${b.shareTop3}% of points`, place: "grid" });
       }
     }
     if (cells.ai.state === "close" || cells.ai.state === "losing") {

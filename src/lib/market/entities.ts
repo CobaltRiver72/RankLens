@@ -115,7 +115,7 @@ export function buildEntities(i: EntityInputs): { competitors: Competitor[]; cho
   const rows: CompetitorRow[] = [...view.both, ...view.organicOnly, ...view.mapsOnly];
   for (const r of rows) {
     if (r.directory) continue;
-    const id = r.domain ?? (r.cid ? `cid:${r.cid}` : r.key);
+    const id = r.cid ? `cid:${r.cid}` : r.domain ?? r.key;
     const e = mk(id, r.name);
     if (r.domain) {
       e.domains.add(r.domain);
@@ -158,10 +158,11 @@ export function buildEntities(i: EntityInputs): { competitors: Competitor[]; cho
     for (const b of allMetrics(g.points)) {
       const biz = g.businesses[b.key];
       if (!biz || b.shareTop3 == null) continue;
-      const d = nd(biz.domain);
+      const rawDomain = nd(biz.domain);
+      const d = rawDomain && !isDirectory(rawDomain) ? rawDomain : null;
       if (isOwn(d, biz.title)) continue;
-      const id = (d && byDomain.get(d)) || byCid.get(b.key) || [...byDomain.keys()].map((x) => byDomain.get(x) as string).find((eid) => [...(acc.get(eid)?.domains ?? [])].some((dd) => brandMatch(biz.title, dd)));
-      const e = id ? (acc.get(id) as Acc) : mk(d ?? `cid:${b.key}`, biz.title);
+      const id = byCid.get(b.key) || (d && byDomain.get(d)) || [...byDomain.keys()].map((x) => byDomain.get(x) as string).find((eid) => [...(acc.get(eid)?.domains ?? [])].some((dd) => brandMatch(biz.title, dd)));
+      const e = id ? (acc.get(id) as Acc) : mk(`cid:${b.key}`, biz.title);
       if (!id) {
         if (d) {
           e.domains.add(d);
@@ -180,7 +181,9 @@ export function buildEntities(i: EntityInputs): { competitors: Competitor[]; cho
   const ao = i.aiRuns.filter((r) => r.platform === "ai_overview");
   const entityForName = (name: string, who: string | null): Acc | null => {
     if (who === "client") return null;
-    const wd = nd(who);
+    const rawDomain = nd(who);
+    const wd = rawDomain && !isDirectory(rawDomain) ? rawDomain : null;
+    if (isDirectory(name)) return null;
     const hit = (wd && byDomain.get(wd)) || [...acc.values()].find((e) => [...e.domains].some((d) => brandMatch(name, d)) || letters(e.name) === letters(name))?.entityId;
     if (hit) return acc.get(hit) as Acc;
     if (wd) {
@@ -247,7 +250,7 @@ export function buildEntities(i: EntityInputs): { competitors: Competitor[]; cho
   const aikOfBy = ofBy(kwRuns, byKeyword);
 
   // 4. Chosen competitors that rank nowhere are still listed.
-  const chosenSet = new Set(i.chosenAll.map((d) => nd(d)).filter((d): d is string => !!d));
+  const chosenSet = new Set(i.chosenAll.map((d) => nd(d)).filter((d): d is string => !!d && !isDirectory(d)));
   for (const d of chosenSet) if (!byDomain.has(d)) {
     const e = mk(d, d);
     e.domains.add(d);
@@ -322,7 +325,7 @@ function chosenCheckOf(i: EntityInputs, view: ReturnType<typeof buildCompetitorV
   for (const [market, chosen] of Object.entries(i.chosenByMarket)) {
     const top = topByMarket.get(market);
     if (!top) continue; // no organic check for this market: nothing to say
-    const chosenSet = new Set(chosen.map((d) => nd(d)).filter((d): d is string => !!d));
+    const chosenSet = new Set(chosen.map((d) => nd(d)).filter((d): d is string => !!d && !isDirectory(d)));
     const notRanking = [...chosenSet].filter((d) => ![...top.keys()].some((t) => t === d || t.endsWith(`.${d}`)));
     const suggested = [...top.entries()]
       .filter(([d]) => !chosenSet.has(d) && !isDirectory(d))
@@ -351,8 +354,8 @@ export function aheadOrganic(checks: readonly CheckIn[], ownDomain: string | nul
 }
 
 /** The same for the map pack (by the listing's domain or name). */
-export function aheadMap(checks: readonly CheckIn[], ownDomain: string | null, ownNames: readonly string[], clientBest: number | null, cap = 3): { name: string; domain: string | null; position: number }[] {
-  const best = new Map<string, { name: string; domain: string | null; position: number }>();
+export function aheadMap(checks: readonly CheckIn[], ownDomain: string | null, ownNames: readonly string[], clientBest: number | null, cap = 3): { name: string; domain: string | null; cid?: string; position: number }[] {
+  const best = new Map<string, { name: string; domain: string | null; cid?: string; position: number }>();
   for (const c of checks) {
     for (const it of c.items) {
       if (it.type !== "maps" || it.rankGroup == null) continue;
@@ -362,7 +365,7 @@ export function aheadMap(checks: readonly CheckIn[], ownDomain: string | null, o
       if ((own && d && (d === own || d.endsWith(`.${own}`))) || (name && ownNames.some((n) => letters(n).length >= 6 && letters(n) === letters(name)))) continue;
       const key = it.cid ? `cid:${it.cid}` : d ?? letters(name);
       const cur = best.get(key);
-      if (!cur || it.rankGroup < cur.position) best.set(key, { name, domain: d, position: it.rankGroup });
+      if (!cur || it.rankGroup < cur.position) best.set(key, { name, domain: d && !isDirectory(d) ? d : null, cid: it.cid, position: it.rankGroup });
     }
   }
   const limit = clientBest ?? 4;

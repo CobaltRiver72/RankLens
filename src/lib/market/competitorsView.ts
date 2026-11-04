@@ -183,7 +183,7 @@ export function buildCompetitorView(o: {
   for (const c of organic) {
     for (const it of top(c.items, "organic", N)) {
       const d = domainOf(it);
-      if (!d) continue;
+      if (!d || isDirectory(d)) continue;
       if (isOwnDomain(d)) {
         if (!ownOrganic.has(c.keyword)) ownOrganic.set(c.keyword, it.rankGroup as number);
         continue;
@@ -198,7 +198,8 @@ export function buildCompetitorView(o: {
   for (const c of maps) {
     for (const it of top(c.items, "maps", N)) {
       const title = it.title ?? "";
-      const d = domainOf(it) ?? null;
+      const rawDomain = domainOf(it);
+      const d = rawDomain && !isDirectory(rawDomain) ? rawDomain : null;
       if (isOwnDomain(d) || (!d && title && isOwnName(title))) {
         if (!ownMaps.has(c.keyword)) ownMaps.set(c.keyword, it.rankGroup as number);
         continue;
@@ -218,6 +219,17 @@ export function buildCompetitorView(o: {
         } else {
           key = `cid:${(it as { cid?: string }).cid ?? letters(title) ?? it.rankGroup}`;
         }
+      }
+      // A listing owns the identity. Reuse its organic website row once, never a social host.
+      if (it.cid) {
+        const listingKey = `cid:${it.cid}`;
+        const websiteRow = entities.get(key);
+        if (!entities.has(listingKey) && websiteRow && !websiteRow.cid) {
+          entities.delete(key);
+          websiteRow.key = listingKey;
+          entities.set(listingKey, websiteRow);
+        }
+        key = listingKey;
       }
       const e = ent(key, () => ({ key, name: title || d || key, domain, organic: new Map(), maps: new Map() }));
       if (title && (e.name === e.domain || !e.name)) e.name = title;
