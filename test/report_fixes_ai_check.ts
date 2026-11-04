@@ -8,7 +8,7 @@ const now=Date.parse("2026-11-04T12:00:00Z"), start=Date.parse("2026-11-01");
 const p={id:"407",name:"407 Sunset Customs",domain:"407sunsetcustoms.com",names:["407 Sunset Customs"],cities:["Kissimmee, FL"]};
 const tracked=[{query:"paint protection kissimmee",location:"Kissimmee, FL",status:"active",tier:"money"}];
 const check=(id:string,at:number,show=true)=>({id,keyword:tracked[0].query,location:"Kissimmee,Florida,United States",device:"mobile",checkedAt:at,depth:20,items:[{type:"organic",rankGroup:3,domain:p.domain},...(show ? [{type:"ai_overview",description:"407 Sunset Customs offers paint protection."}] : [])]});
-const base:any={now,project:p,keywords:tracked,aiPrompts:[],maps:[{...check("map",now),items:[{type:"maps",rankGroup:2,domain:p.domain}]}],grid:[],aiRuns:[],volumes:[],distanceMiles:{},issues:[],cannibalisation:[],aiSources:null,backlinkGap:null,gbpGap:null,refDomains:{},playbook:[],citationUnitUsd:null,history:{organic:[],maps:[],grid:[]},changes:[],volumesAt:null,gridAt:null};
+const base:any={now,project:p,coreServices:["PPF"],keywords:tracked,aiPrompts:[],maps:[{...check("map",now),items:[{type:"maps",rankGroup:2,domain:p.domain}]}],grid:[],aiRuns:[],volumes:[],distanceMiles:{},issues:[],cannibalisation:[],aiSources:null,backlinkGap:null,gbpGap:null,refDomains:{},playbook:[],citationUnitUsd:null,history:{organic:[],maps:[],grid:[]},changes:[],volumesAt:null,gridAt:null};
 for(const n of [1,9,10]){
  const rows=Array.from({length:n},(_,i)=>check(`c${i}`,start+i*1000));
  rows.push(check("no-box",start+50000,false),check("last-month",start-1));

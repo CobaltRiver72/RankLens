@@ -32,6 +32,8 @@ export interface AiKeywordRow {
   instead: string[];
 }
 export interface AiKeywordsPart {
+  overviewOn?: boolean;
+  answersOn?: boolean;
   month: string;
   /** The AI tools asked (labels), Google's AI box among them when it was read. */
   tools: string[];
@@ -73,7 +75,7 @@ export function aiHeadline(ai: AiReportPart | null | undefined, k: AiKeywordsPar
     const of = ai.platforms.reduce((n, p) => n + p.named.of, 0);
     out.push({ s: 50, t: `When we asked the AI tools, they named ${client} in ${hits} of ${of} answers this month.` });
   }
-  if (k && k.rows.every((r) => r.sufficient)) out.push({ s: 47, t: `On your main searches, the AI tools named you in ${x(k.named)} answers${k.before ? ` (${x(k.before)} the month before)` : ""}.` });
+  if (k && k.answersOn !== false && k.rows.every((r) => r.sufficient)) out.push({ s: 47, t: `On your main searches, the AI tools named you in ${x(k.named)} answers${k.before ? ` (${x(k.before)} the month before)` : ""}.` });
   return out;
 }
 
@@ -118,11 +120,13 @@ const OVERVIEW_TEXT: Record<Exclude<AiOverviewWord, null>, string> = { "shown-yo
 /** "AI answers for your main searches". At most `max` searches; the rest are summed. */
 export function renderAiKeywordsHtml(k: AiKeywordsPart, max = 15): string {
   const shown = k.rows.slice(0, max);
+  const answers = k.answersOn !== false;
+  const overview = k.overviewOn !== false;
   const rest = k.rows.slice(max);
   const cellOv = (o: AiOverviewWord) => (o ? `<td>${OVERVIEW_TEXT[o]}</td>` : `<td class="was">Not checked</td>`);
-  const restLine = rest.length ? `<p class="sub">And ${rest.length} more search${rest.length === 1 ? "" : "es"}: the AI tools named you in ${x({ hits: rest.reduce((n, r) => n + r.named.hits, 0), of: rest.reduce((n, r) => n + r.named.of, 0) })} answers.</p>` : "";
-  return `<section><h2>AI answers for your main searches</h2><p class="sub">Each search typed to the AI tools (${esc(k.tools.join(", "))}) and checked on Google's own AI box. ${esc(monthName(k.month))}: the AI tools named you in <strong>${esc(x(k.named))}</strong> answers${k.before ? `, against ${esc(x(k.before))} the month before` : ""}.</p>${table(
-    '<th>Search</th><th class="n">Named by</th><th class="n">The month before</th><th>Google\'s AI box</th><th>Named instead</th>',
-    shown.map((r) => `<tr><td>${esc(r.keyword)}</td><td class="now n">${esc(x(r.named))}${r.sufficient ? "" : " (too few readings yet)"}</td><td class="was n">${r.before ? esc(x(r.before)) : "Not asked"}</td>${r.overviewCounts ? `<td>${esc(overviewWords(r.overviewCounts))}</td>` : cellOv(r.overview)}<td>${r.instead.length ? esc(r.instead.join(", ")) : '<span class="was">Nobody named</span>'}</td></tr>`).join(""),
+  const restLine = answers && rest.length ? `<p class="sub">And ${rest.length} more search${rest.length === 1 ? "" : "es"}: the AI tools named you in ${x({ hits: rest.reduce((n, r) => n + r.named.hits, 0), of: rest.reduce((n, r) => n + r.named.of, 0) })} answers.</p>` : "";
+  return `<section><h2>AI answers for your main searches</h2><p class="sub">${answers ? `Each search typed to the AI tools (${esc(k.tools.filter((t) => !/overview/i.test(t)).join(", "))}). ${esc(monthName(k.month))}: the AI tools named you in <strong>${esc(x(k.named))}</strong> answers${k.before ? `, against ${esc(x(k.before))} the month before` : ""}.` : ""}${overview ? " Google’s AI box is counted separately below." : ""}</p>${table(
+    `<th>Search</th>${answers ? '<th class="n">Named by</th><th class="n">The month before</th>' : ""}${overview ? "<th>Google's AI box</th>" : ""}${answers ? "<th>Named instead</th>" : ""}`,
+    shown.map((r) => `<tr><td>${esc(r.keyword)}</td>${answers ? `<td class="now n">${esc(x(r.named))}${r.sufficient ? "" : " (too few readings yet)"}</td><td class="was n">${r.before ? esc(x(r.before)) : "Not asked"}</td>` : ""}${overview ? (r.overviewCounts ? `<td>${esc(overviewWords(r.overviewCounts))}</td>` : cellOv(r.overview)) : ""}${answers ? `<td>${r.instead.length ? esc(r.instead.join(", ")) : '<span class="was">Nobody named</span>'}</td>` : ""}</tr>`).join(""),
   )}${restLine}</section>`;
 }

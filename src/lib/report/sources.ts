@@ -12,8 +12,8 @@ export function reportSources<T extends Record<string, any>>(input: T, settings:
   if (i.aiKeywords) {
     const box = s.aiOverview && s.ranks;
     if (!s.aiAnswers && !box) i.aiKeywords = null;
-    else if (!box) i.aiKeywords = { ...i.aiKeywords, rows: i.aiKeywords.rows.map((r: any) => ({ ...r, overview: null, overviewCounts: undefined })) };
-    else if (!s.aiAnswers) i.aiKeywords = { ...i.aiKeywords, tools: [], named: { hits: 0, of: 0 }, before: null, rows: i.aiKeywords.rows.map((r: any) => ({ ...r, named: { hits: 0, of: 0 }, before: null, sufficient: false, instead: [] })) };
+    else if (!box) i.aiKeywords = { ...i.aiKeywords, overviewOn: false, answersOn: true, rows: i.aiKeywords.rows.map((r: any) => ({ ...r, overview: null, overviewCounts: undefined })) };
+    else if (!s.aiAnswers) i.aiKeywords = { ...i.aiKeywords, overviewOn: true, answersOn: false, tools: [], named: { hits: 0, of: 0 }, before: null, rows: i.aiKeywords.rows.map((r: any) => ({ ...r, named: { hits: 0, of: 0 }, before: null, sufficient: false, instead: [] })) };
   }
   return i as T;
 }
