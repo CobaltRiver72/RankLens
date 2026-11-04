@@ -46,14 +46,14 @@ export function buildAiKeywordsPart(now: KeywordBoard, before: KeywordBoard | nu
   const ck = o.clientKey ?? "client";
   const prev = new Map((before?.rows ?? []).map((r) => [r.keyword.trim().toLowerCase(), r]));
   const rows: AiKeywordRow[] = now.rows
-    .filter((r) => !r.brand && (r.named.of > 0 || (r.samples?.overview.searches ?? 0) > 0))
+    .filter((r) => (!r.brand && r.named.of > 0) || (r.samples?.overview.searches ?? 0) > 0)
     .map((r) => {
       const tally = new Map<string, { name: string; n: number }>();
       for (const read of Object.values(r.reads)) for (const x of read?.named ?? []) if (x.who !== ck && x.name.trim()) tally.set(x.name.trim().toLowerCase(), { name: x.name.trim(), n: (tally.get(x.name.trim().toLowerCase())?.n ?? 0) + 1 });
       const ov = r.overview?.state;
       const overview: AiOverviewWord = ov === "shown" ? (r.reads.ai_overview?.mentioned ? "shown-you" : "shown-other") : ov === "none" ? "none" : ov === "unread" ? "unread" : null;
       const b = prev.get(r.keyword.trim().toLowerCase());
-      return { keyword: r.keyword, named: r.samples?.named ?? r.named, sufficient: r.samples?.sufficient ?? false, overviewCounts: r.samples?.overview, before: b && !b.brand && b.samples?.sufficient ? b.samples.named : null, overview, instead: [...tally.values()].sort((a, c) => c.n - a.n || a.name.localeCompare(c.name)).slice(0, 3).map((x) => x.name) };
+      return { keyword: r.keyword, named: r.brand ? { hits: 0, of: 0 } : r.samples?.named ?? r.named, sufficient: !r.brand && (r.samples?.sufficient ?? false), overviewCounts: r.samples?.overview, before: b && !b.brand && (b.samples?.named.of ?? b.named.of) > 0 ? b.samples?.named ?? b.named : null, overview, instead: [...tally.values()].sort((a, c) => c.n - a.n || a.name.localeCompare(c.name)).slice(0, 3).map((x) => x.name) };
     });
   if (!rows.length) return null;
   const hits = rows.reduce((n, r) => n + r.named.hits, 0);
