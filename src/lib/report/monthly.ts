@@ -16,6 +16,7 @@
 // and `preparedBy` is whatever the caller passes (never added here).
 // ---------------------------------------------------------------------------
 
+import { reportCopy } from "./content.ts";
 import { SP_BRAND, type BrandSpec } from "./brand/brands.ts";
 import { formatMoney, prSpend, spendSummary } from "../placement/costs.ts";
 import { addDays } from "../placement/results.ts";
@@ -234,6 +235,7 @@ export interface ClientReport {
   monthLabel: string;
   preparedBy?: string;
   headline: string[];
+  builtHeadline?: string[];
   search: null | {
     period: { start: string; end: string };
     partial: boolean;
@@ -322,7 +324,7 @@ export function buildReport(i: ReportInput): ClientReport {
   const head = (s: number, t: string, g?: string) => void cand.push({ s, t, ...(g ? { g } : {}) });
   const next = nextMonthOf(i.month);
 
-  const work = i.work.filter(isReportableWork).filter((w) => !suppressNewReviews(i.month) || !isReviewReplyLine(w.clientLine || defaultLine(w)));
+  const work = i.work.filter(w => !i.startedOn || !w.doneOn || w.doneOn >= i.startedOn).filter(isReportableWork).filter((w) => !suppressNewReviews(i.month) || !isReviewReplyLine(w.clientLine || defaultLine(w)));
   const plannedNext = work.filter((w) => (w.status === "planned" || w.status === "doing") && w.plannedFor === next);
 
   // --- Search Console ---
@@ -722,7 +724,11 @@ export const REPORT_CSS = BRAND_CSS;
  */
 export function reportSections(r0: ClientReport, brand: BrandSpec = SP_BRAND): IdSection[] {
   // The report's choices (which keywords, platforms, items) are applied to a copy: the report's own data is never changed.
-  const r = applySelection(r0);
+  const selected = applySelection(r0);
+  const hidden = new Set([...(selected.hidden ?? []), ...(selected.custom?.hidden ?? [])]);
+  const r = { ...selected, didItWork: (selected.didItWork ?? []).filter(d => !selected.startedOn || d.doneOn >= selected.startedOn) };
+  // Auto narratives can only refer to sections that the client can actually see.
+  const visible = { ...r, ...(hidden.has("search") ? {search:null} : {}), ...(hidden.has("rankings") ? {rankings:null} : {}), ...(hidden.has("analytics") ? {analytics:undefined} : {}), ...(hidden.has("gbp") ? {gbp:undefined} : {}), ...(hidden.has("ai") ? {ai:null} : {}), ...(hidden.has("aiKeywords") ? {aiKeywords:undefined} : {}), ...(hidden.has("links") ? {links:null} : {}), ...(hidden.has("issues") ? {issues:{open:0,openHighOrCritical:0}} : {}), ...(hidden.has("marketShare") ? {marketShare:undefined} : {}), ...(hidden.has("didItWork") ? {didItWork:[]} : {}), ...(hidden.has("next") ? {next:{...r.next,items:[]}} : {}) };
   const s = r.search;
   const sec: IdSection[] = [];
   const add = (group: string, id: string, html: string) => void (html && sec.push(withId(id, group, html)));
@@ -750,8 +756,8 @@ ${s.topQueries.some((q) => !q.branded) || bl?.clicks ? `<h3>Top searches</h3>${s
   if (marketShown.length) add("rank", "marketChanges", `<section><h2>Changes in Google's results</h2><p class="sub">Google changed what it shows for some of the searches that matter to this business. Worth knowing; we are watching these.</p><ul class="work">${marketShown.map((m) => `<li><span class="d">${esc(shortDay(m.day))}</span> ${esc(P(m.text))}</li>`).join("")}</ul></section>`);
 
   // --- the honest part ---
-  const honest = honestPart(r);
-  const hp = honestPairs(r);
+  const honest = honestPart(visible);
+  const hp = honestPairs(visible);
   add("honest", "honest", honestBlock({ band: hp.band, bandDoing: hp.bandDoing, bandIsDecline: hp.bandIsDecline, chart: hp.chart, pairs: hp.pairs, notes: [...honest.notes, `Figures come from Google's search data, ${r.analytics ? "your website visits data, " : ""}our ranking checks and our work records, where this site has them. A number we do not have says ${TO_CONFIRM}.`] }));
   if (r.didItWork?.length) {
     const say: Record<string, string> = { improved: "Up after the work", declined: "Down after the work", flat: "No clear change yet", mixed: "Mixed: some up, some down" };
@@ -764,7 +770,7 @@ ${s.topQueries.some((q) => !q.branded) || bl?.clicks ? `<h3>Top searches</h3>${s
   const side = (k: WorkGroup["side"]) =>
     (r.workGroups ?? [])
       .filter((g) => g.side === k)
-      .map((g) => `<h4>${esc(P(g.label))}</h4><ul class="work">${g.items.map((w) => `<li><span class="d">${esc(shortDay(w.doneOn))}</span> <strong>${esc(P(w.line))}</strong>${w.proven ? ` <span class="tag">Confirmed</span>` : ""}${w.beforeAfter ? `<div class="sub">${esc(w.beforeAfter)}</div>` : ""}</li>`).join("")}</ul>`)
+      .map((g) => `<h4>${esc(P(g.label))}</h4><ul class="work">${g.items.map((w) => `<li data-report-key="work.${esc(w.id)}"><span class="d">${esc(shortDay(w.doneOn))}</span> <strong>${esc(P(w.line))}</strong>${w.proven ? ` <span class="tag">Confirmed</span>` : ""}${w.beforeAfter ? `<div class="sub">${esc(w.beforeAfter)}</div>` : ""}</li>`).join("")}</ul>`)
       .join("");
   const siteWork = side("site");
   if (siteWork) add("onpage", "onpageWork", `<section><h2>The on-page work</h2><p class="sub">What was done on your website itself. "Confirmed" means we saw it done (a live page, a change on Google), not just that it was ticked off.</p>${siteWork}</section>`);
@@ -799,9 +805,26 @@ ${s.topQueries.some((q) => !q.branded) || bl?.clicks ? `<h3>Top searches</h3>${s
   return sec;
 }
 
-/** One self-contained page: the Shop Positioner report, inline CSS, fonts and logos embedded, no scripts, no external files. */
-export function renderReportHtml(r: ClientReport, brand: BrandSpec = SP_BRAND): string {
+/** All available numbers; values always come from evidence, labels are editable copy. */
+export function reportStats(r: ClientReport) {
   const s = r.search;
+  const gone = [...(r.custom?.hidden ?? []), ...(r.hidden ?? [])];
+  const off = (...ids: string[]) => ids.some(id => gone.includes(id));
+  const stats: { value: string; label: string; id?: string }[] = [];
+  if (s && !off("search")) stats.push({ value: figure(s.totals.clicks), id: "clicks", label: "clicks from Google" });
+  if (r.rankings && !off("rankings")) stats.push({ value: `${r.rankings.summary.googlePage1Now} of ${r.rankings.summary.tracked}`, id: "page1", label: "tracked searches on page 1 of Google" });
+  const me = r.gbp?.businesses.find((b) => b.isYou);
+  if (!suppressNewReviews(r.month) && me?.newReviews != null && !off("gbp")) stats.push({ value: String(me.newReviews), id: "reviews", label: "new Google reviews" });
+  if (r.ai && !off("ai")) stats.push({ value: `${r.ai.platforms.reduce((n, p) => n + p.named.hits, 0)} of ${r.ai.platforms.reduce((n, p) => n + p.named.of, 0)}`, id: "ai", label: "AI answers that named you" });
+  if (r.analytics?.leads && !off("analytics")) stats.push({ value: figure(r.analytics.leads.now), id: "leads", label: "leads from Google" });
+  if (r.links?.verified && !off("links")) stats.push({ value: String(r.links.verified), id: "links", label: "new links confirmed live" });
+  if (s && !off("search")) stats.push({ value: figure(s.totals.impressions), id: "impressions", label: "times you appeared in Google" });
+  if (r.work.total) stats.push({ value: String(r.work.total), id: "work", label: "pieces of work finished" });
+  return stats;
+}
+
+/** One self-contained page: the Shop Positioner report, inline CSS, fonts and logos embedded, no scripts, no external files. */
+export function renderReportHtml(r: ClientReport, brand: BrandSpec = SP_BRAND, automaticCopy = false): string {
   // What the page leaves out: the owner's toggle (`hidden`) and the client's preferences and this draft's edits (`custom.hidden`).
   const gone = [...new Set([...(r.custom?.hidden ?? []), ...(r.hidden ?? [])])];
   // Chart blocks: drawn from the numbers read when the report was built, placed after their section like a text block.
@@ -811,29 +834,22 @@ export function renderReportHtml(r: ClientReport, brand: BrandSpec = SP_BRAND): 
   });
   const laid = layOut(reportSections(r, brand), r.custom || gone.length || kpiBlocks.length ? { order: [], notes: {}, charts: { donut: true, bars: true }, ...r.custom, hidden: gone, blocks: [...(r.custom?.blocks ?? []), ...kpiBlocks] } : null);
   // The short version's numbers follow what was left out ("no link numbers").
-  const off = (...ids: string[]) => ids.some((id) => gone.includes(id));
   // --- the short version ---
-  const stats: { value: string; label: string }[] = [];
-  if (s && !off("search")) stats.push({ value: figure(s.totals.clicks), label: "clicks from Google" });
-  if (r.rankings && !off("rankings")) stats.push({ value: `${r.rankings.summary.googlePage1Now} of ${r.rankings.summary.tracked}`, label: "tracked searches on page 1 of Google" });
-  const me = r.gbp?.businesses.find((b) => b.isYou);
-  if (!suppressNewReviews(r.month) && me?.newReviews != null && !off("gbp")) stats.push({ value: String(me.newReviews), label: "new Google reviews" });
-  if (r.ai && !off("ai")) stats.push({ value: `${r.ai.platforms.reduce((n, p) => n + p.named.hits, 0)} of ${r.ai.platforms.reduce((n, p) => n + p.named.of, 0)}`, label: "AI answers that named you" });
-  if (r.analytics?.leads && !off("analytics")) stats.push({ value: figure(r.analytics.leads.now), label: "leads from Google" });
-  if (r.links?.verified && !off("links")) stats.push({ value: String(r.links.verified), label: "new links confirmed live" });
-  if (s && !off("search")) stats.push({ value: figure(s.totals.impressions), label: "times you appeared in Google" });
-  if (r.work.total) stats.push({ value: String(r.work.total), label: "pieces of work finished" });
+  const stats = reportStats(r);
+  const chosenStats = r.custom?.numberStrip ? r.custom.numberStrip.flatMap(id => stats.filter(x => x.id === id)) : stats.slice(0,4);
   const n = Math.min(r.headline.length, 5);
   const when = r.builtOn ? longDate(r.builtOn) : r.monthLabel;
   const subBits = [esc(when), r.client.domain ? esc(r.client.domain) : "", r.startedOn ? `SEO work began ${esc(longDate(r.startedOn))}` : "", r.preparedBy ? `prepared by ${esc(r.preparedBy)}` : ""].filter(Boolean);
-  return renderBrandDoc({
+  const html = renderBrandDoc({
+    copyScopes: true,
     title: `${r.client.name}, ${r.monthLabel} SEO report`,
     year: Number((r.builtOn ?? `${r.month}-01`).slice(0, 4)),
     cover: { eyebrow: COVER_EYEBROW, lines: [r.client.name, r.monthLabel], red: "SEO Report", sub: subBits.join(" &nbsp;&middot;&nbsp; ") },
-    short: { title: `${COUNT_WORD[n] ?? String(n)} ${n === 1 ? "thing" : "things"} to know this month`, bullets: r.headline.map(bullet), stats: statRow(stats.slice(0, 4)) },
+    short: { title: `${COUNT_WORD[n] ?? String(n)} ${n === 1 ? "thing" : "things"} to know this month`, bullets: r.headline.map(bullet), stats: statRow(chosenStats) },
     sections: laid.sections,
     inOrder: laid.inOrder,
     ...(r.custom?.blocks.length ? { groups: [...KIT_GROUPS, CUSTOM_GROUP] } : {}),
     closing: { eyebrow: `{brand} &nbsp;&middot;&nbsp; ${esc(r.client.name)}`, line1: `${r.monthLabel} in review.`, line2: "Here is where you stand." },
   }, brand);
+  return automaticCopy ? html : reportCopy(html, r.custom?.clientContent ?? r.custom?.content, r.custom?.draftContent).html;
 }

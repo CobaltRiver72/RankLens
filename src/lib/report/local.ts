@@ -83,7 +83,7 @@ export interface LocalGbpRow extends ReportGbpRow {
   categoryCount: number;
 }
 export interface LocalSections {
-  grid: null | { rows: LocalGridRow[]; note: string; pictures: ReportGridPicture[]; size?: "small" | "medium" | "large" };
+  grid: null | { rows: LocalGridRow[]; note: string; pictures: ReportGridPicture[]; month?: string; size?: "small" | "medium" | "large" };
   gbp: null | { asOf: string; rows: LocalGbpRow[]; hasPaid: boolean; summary: string[] };
   shots: { keyword: string; location: string | null; searchedOn: string; sha256: string; dataUri?: string }[];
 }
@@ -262,7 +262,7 @@ export function buildLocalSections(i: ReportLocalInput, month: string): LocalSec
     // The pictures the caller read (main searches first, at most 4), none of a scan made after the month.
     // (A scan the report's choices name by id is drawn even when it is later than the month's end.)
     const pictures = (i.gridPictures ?? []).filter((p) => p.chosen || p.now.day <= day(end)).slice(0, 8);
-    grid = { rows, pictures, note: "Each scan checks Google Maps from a grid of spots around the shop, so it shows how visible the shop is across the area, not from one address." };
+    grid = { rows, pictures, month, note: "Each scan checks Google Maps from a grid of spots around the shop, so it shows how visible the shop is across the area, not from one address." };
   }
 
   // --- profile ---
@@ -325,7 +325,7 @@ export function renderLocalSections(l: LocalSections): { id: string; group: stri
       group: "rank",
       html: `<section><h2>Visibility on the map</h2><p class="sub">${esc(l.grid.note)}</p><div class="table-wrap"><table><thead><tr><th>Search</th><th class="n">In the top 3</th><th class="n">Before</th><th class="n">Spots where you show</th><th class="n">Average place</th><th>Scanned</th></tr></thead><tbody>${l.grid.rows
         .map((r) => `<tr><td>${esc(r.keyword)}<div class="sub">${esc(r.gridText)}</div></td>${r.shareTop3 == null ? cellOf(null) : `<td class="now n">${r.shareTop3}% of spots</td>`}<td class="was n">${r.shareTop3Before == null ? "No earlier scan" : `${r.shareTop3Before}%`}${r.beforeOn ? `<div class="sub">${esc(r.beforeOn)}</div>` : ""}</td>${cellOf(r.foundAt == null ? null : `${r.foundAt}%`)}${cellOf(r.avgRank)}<td>${esc(r.scannedOn)}</td></tr>`)
-        .join("")}</tbody></table></div>${renderGridPictures(l.grid.pictures ?? [], l.grid.size)}</section>`,
+        .join("")}</tbody></table></div>${renderGridPictures(l.grid.pictures ?? [], l.grid.size, l.grid.month)}</section>`,
     });
   }
   if (l.gbp) {

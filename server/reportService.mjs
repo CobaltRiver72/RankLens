@@ -6,8 +6,10 @@ import { reportMetricAllowed } from "../src/lib/report/sources.ts";
 // NOTHING is ever sent: no email, no message, no upload. A report reaches a client only when a person copies its link or prints it.
 // RANKLENS_REPORTS=0 turns the monthly timer off.
 
+import { reportCopy, numbersAllowed } from "../src/lib/report/content.ts";
+import { syncHeadlineNumbers, headlineNumberWarnings } from "../src/lib/report/headlineNumbers.ts";
 import { lineProblem } from "../src/lib/report/evidence.ts";
-import { renderReportHtml, prevMonth, nextMonthOf, htmlRuleProblem, reportSections } from "../src/lib/report/monthly.ts";
+import { renderReportHtml, prevMonth, nextMonthOf, htmlRuleProblem, reportSections, reportStats } from "../src/lib/report/monthly.ts";
 import { groupMarkets } from "../src/lib/market/markets.ts";
 import { settingsOf, reportDevices } from "../src/lib/report/settings.ts";
 import { PINNED, SECTION_IDS, applyPatch, editsOf, headingOf, layOut, normalisePrefs, prefsOf, resolveCustom } from "../src/lib/report/custom.ts";
@@ -146,7 +148,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
   /** The choices that change what is READ when a report is built (dates, scans, chart blocks): a change in them takes a rebuild; the rest is only redrawn. */
   const builtWithOf = (clientId, month) => {
     const r = resolveCustom(prefsFor(clientId), editsFor(clientId, month));
-    return { reportVersion: "2026-11-04-report-fixes-v1", settings: settingsOf(prefsFor(clientId)), rankings: r?.selection?.rankings ?? null, mapGrid: r?.selection?.mapGrid ?? null, kpis: r?.kpis ?? [] };
+    return { reportVersion: "2026-11-04-report-copy-v2", settings: settingsOf(prefsFor(clientId)), rankings: r?.selection?.rankings ?? null, mapGrid: r?.selection?.mapGrid ?? null, kpis: r?.kpis ?? [] };
   };
   /** The report with this client's preferences, this draft's edits and its goals laid on (stored in the report, so the page and an approved report keep what they were made with). */
   function decorate(report, clientId, month) {
@@ -164,7 +166,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
     if (cur.status === "approved") throw new Locked();
     // Hiding "Your share of the market" also changes the headline and the honest part: that takes a rebuild.
     if (JSON.stringify(cur.report.builtWith ?? { rankings: null, mapGrid: null, kpis: [] }) !== JSON.stringify(builtWithOf(clientId, month))) return build({ clientId, month });
-    const want = new Set([...ownerHiddenOf(cur.report), ...(resolveCustom(prefsFor(clientId), editsFor(clientId, month))?.hidden ?? []).filter((x) => HIDEABLE.has(x))]);
+    const want = new Set([...ownerHiddenOf(cur.report), ...(resolveCustom(prefsFor(clientId), editsFor(clientId, month))?.hidden ?? [])]);
     if (cur.report.marketShare && want.has("marketShare") !== !!cur.report.hidden?.includes("marketShare")) return build({ clientId, month });
     const report = decorate(cur.report, clientId, month);
     return store.rerender({ client: clientId, month, report, html: guardedHtml(report, cur.preparedBy, await brandOf(clientId)) });
@@ -600,7 +602,23 @@ export function createReportService({ store, vault, buildFor, available = null, 
 
   // --- customising a report: layout read, client preferences, draft edits, goals ---
   /** Words in the headline that point at a part left out of the page: the headline is built from the data, so it may still mention it. */
-  const MENTIONS = { links: /\blinks?\b/i, pr: /\bpress\b/i, ai: /\bAI\b/, aiKeywords: /\bAI\b/, gbp: /\b(profile|reviews?)\b/i, search: /\bclicks?\b|\bappear/i, rankings: /\b(page 1|top 3|ranking)/i, marketShare: /\bmarket\b/i, analytics: /\b(visits|leads)\b/i, authority: /\bstrength\b/i, didItWork: /\bworked\b/i };
+  const MENTIONS = { links: /\blinks?\b/i, pr: /\bpress\b/i, ai: /\bAI\b/, aiKeywords: /\bAI (?:answers|tools) (?:for|on) (?:your|the|our) (?:main|tracked) searches\b/i, gbp: /\b(profile|reviews?)\b/i, search: /\bclicks?\b|\bappear/i, rankings: /\b(page 1|top 3|ranking)/i, marketShare: /\bmarket\b|search visibility/i, analytics: /\b(visits|leads)\b/i, authority: /\bstrength\b/i, didItWork: /\bworked\b/i };
+
+  function copyFor(report, client = {}, draft = {}) {
+    const drawn = reportCopy(renderReportHtml(report, SP_BRAND, true), client, draft);
+    const byId = new Map(drawn.items.map(item=>[item.id,item]));
+    const warnings = drawn.warnings.filter(w=>!w.includes("not present in the current automatic report"));
+    // Hidden sections stay discoverable and editable, so their own copy can be restored before showing them.
+    for (const section of reportSections(report)) {
+      if (byId.has(section.id)) continue;
+      const own = obj => Object.fromEntries(Object.entries(obj).filter(([id])=>id===section.id || id.startsWith(section.id+"/")));
+      const extra = reportCopy(section.html, own(client), own(draft));
+      for (const item of extra.items) if (!byId.has(item.id)) byId.set(item.id,item);
+      warnings.push(...extra.warnings.filter(w=>!w.includes("not present in the current automatic report")));
+    }
+    for(const id of Object.keys({...client,...draft})) if(!byId.has(id)) warnings.push(`${id}: this item is not present in the current automatic report; its edit is kept.`);
+    return {items:[...byId.values()],warnings};
+  }
 
   /** Everything about how a report is laid out: the sections with their ids, what is hidden and why, the blocks and notes, the preferences and the goals. */
   async function layoutRead({ clientId, month }) {
@@ -624,7 +642,8 @@ export function createReportService({ store, vault, buildFor, available = null, 
     });
     const outline = laid.map((x, i) => ({ position: i + 1, id: x.id, heading: headingOf(x.html), kind: custom?.blocks.some((b) => b.id === x.id) ? "block" : "section" }));
     const headline = (report?.headline ?? []).join(" ");
-    const warnings = [...hiddenIds].filter((id) => MENTIONS[id]?.test(headline)).map((id) => `The headline or the short version still mentions "${id}", which is left out of the page. Edit the headline (set_report_headline) so it agrees.`);
+    const copy = report ? copyFor({...report, ...(custom ? {custom} : {})}, prefs.content, edits.content) : {items:[],warnings:[]};
+    const warnings = [...copy.warnings, ...(report ? headlineNumberWarnings(report) : []), ...[...hiddenIds].filter((id) => MENTIONS[id]?.test(headline)).map((id) => `The headline or the short version still mentions "${id}", which is left out of the page. Edit the headline (set_report_headline) so it agrees.`)];
     const merged = mergeSelection(prefs.selection, edits.selection);
     const avail = report ? await availableOf(await project(clientId), month) : { rankings: [], grid: [] };
     const wk = (side) => (report?.workGroups ?? []).filter((g) => side.includes(g.side)).flatMap((g) => g.items.map((i) => ({ id: i.id, line: i.line })));
@@ -651,6 +670,8 @@ export function createReportService({ store, vault, buildFor, available = null, 
       draftEdits: row ? { ...edits, updatedAt: editsRow?.updatedAt ?? null, updatedBy: editsRow?.updatedBy ?? null } : null,
       sections,
       selections,
+      editable: copy.items,
+      numberStrip: {chosen: custom?.numberStrip ?? null, available: report ? reportStats(report) : []},
       kpis: edits.kpis,
       blocks: edits.blocks,
       outline,
@@ -669,6 +690,18 @@ export function createReportService({ store, vault, buildFor, available = null, 
     };
   }
 
+  function validateCopyPatch(patch, report) {
+    const catalog = new Map(copyFor(report).items.map(item => [item.id,item]));
+    for (const [id,e] of Object.entries(patch)) {
+      if (e === null || e.auto) continue;
+      const item = catalog.get(id);
+      if (!item) throw bad(400, "bad-copy-id", `No editable item "${id}" in this report. Read report_layout first.`);
+      if (id === "honest" && e.hidden) throw bad(400, "bad-copy", "The honest section stays in the report; its individual lines can be hidden or replaced.");
+      if (e.text !== undefined && !item.editable) throw bad(400, "bad-copy", "Edit this table's cells or labels, or hide it. Its measured picture cannot be replaced with text.");
+      if (e.text !== undefined && !numbersAllowed(e.text,item.auto)) throw bad(400, "bad-copy", `Copy for ${id} adds a number that is not in this item's evidence. Keep the measured numbers, or hide the item.`);
+    }
+  }
+
   /** Save a client's preferences (they apply every month) and redraw the client's drafts. Approved reports are not touched. */
   async function savePrefs({ clientId, prefs: raw, by = "owner", dryRun = false }) {
     await project(clientId);
@@ -679,6 +712,15 @@ export function createReportService({ store, vault, buildFor, available = null, 
       throw bad(400, "bad-prefs", String(e?.message || e));
     }
     const before = prefsFor(clientId);
+    if (raw?.content) {
+      const drafts = store.draftMonths(clientId).map(month => store.get(clientId,month,{body:true})?.report).filter(Boolean);
+      for (const [id,edit] of Object.entries(raw.content)) {
+        if (edit === null || edit.auto) continue;
+        const match = drafts.find(r => copyFor(r).items.some(item => item.id === id));
+        if (!match) throw bad(400,"bad-copy-id", `No editable item "${id}" on a current draft. Build a draft and read report_layout first.`);
+        validateCopyPatch({[id]:edit},match);
+      }
+    }
     if (dryRun) return { dryRun: true, before, after: next, drafts: store.draftMonths(clientId) };
     store.custom.savePrefs({ client: clientId, prefs: next, by, now: now() });
     if (JSON.stringify(settingsOf(before)) !== JSON.stringify(settingsOf(next))) await takeShare({ clientId, month: ym(now()) });
@@ -714,10 +756,19 @@ export function createReportService({ store, vault, buildFor, available = null, 
       const why = selectionProblems(mergeSelection({}, after.selection), await availableOf(await project(clientId), month));
       if (why) throw bad(400, "bad-edit", why);
     }
-    if (dryRun) return { dryRun: true, before, after };
+    if (patch?.content) validateCopyPatch(patch.content, cur.report);
+    if (patch?.resyncNumbers !== undefined && typeof patch.resyncNumbers !== "boolean") throw bad(400, "bad-edit", "resyncNumbers must be true or false.");
+    const headlineBefore = patch?.resyncNumbers ? cur.report.headline : undefined;
+    const headlineAfter = patch?.resyncNumbers ? syncHeadlineNumbers(cur.report.headline,cur.report) : undefined;
+    if (dryRun) return { dryRun: true, before, after, headlineBefore, headlineAfter };
     store.custom.saveEdits({ client: clientId, month, edits: after, by, now: now() });
     await refreshDraft({ clientId, month });
-    return { dryRun: false, before, after };
+    if (patch?.resyncNumbers) {
+      const current = store.get(clientId, month, {body:true});
+      await editHeadline({clientId, month, lines: syncHeadlineNumbers(current.report.headline, current.report)});
+      // Re-sync an item means return its numbers to the automatic evidence too.
+    }
+    return { dryRun: false, before, after, headlineBefore, headlineAfter };
   }
 
   /**

@@ -1,0 +1,146 @@
+// Every piece of report copy is addressable. Operates only on our generated HTML;
+// replacements are escaped text with a tiny bold/list format, never arbitrary HTML.
+import { esc } from "./brand/parts.ts";
+export interface ContentEdit { text?: string; hidden?: boolean; auto?: boolean }
+export type ContentEdits = Record<string, ContentEdit>;
+export type ContentPatch = Record<string, ContentEdit | null>;
+export interface CopyItem { id: string; kind: string; auto: string; text: string; hidden: boolean; source: "auto" | "client" | "draft"; editable: boolean }
+export const copyText = (s: string): string => s.replace(/<[^>]*>/g, " ").replace(/&#(x[\da-f]+|\d+);/gi, (_, n: string) => String.fromCodePoint(n[0].toLowerCase() === "x" ? parseInt(n.slice(1), 16) : Number(n))).replace(/&(amp|lt|gt|quot|apos|#39|nbsp|middot|copy|ndash|mdash|rarr);/g, (_, n: string) => ({amp:"&",lt:"<",gt:">",quot:'"',apos:"'","#39":"'",nbsp:" ",middot:"·",copy:"©",ndash:"–",mdash:"—",rarr:"→"}[n] ?? n)).replace(/\s+/g, " ").trim();
+export function richText(text: string): string {
+  const inline = (s: string) => esc(s).replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
+  const lines = /^\s*1\.\s/.test(text) ? text.split(/\n|\s+(?=\d+\.\s)/) : text.split(/\n/);
+  if (!lines.some(l => /^\s*\d+\.\s/.test(l))) return inline(text).replace(/\n/g, "<br>");
+  let out = "", list = false;
+  for (const l of lines) {
+    const m = /^\s*\d+\.\s+(.*)/.exec(l);
+    if (m) { if (!list) out += "<ol>"; list = true; out += `<li>${inline(m[1])}</li>`; }
+    else { if (list) out += "</ol>"; list = false; if (l.trim()) out += `<p>${inline(l)}</p>`; }
+  }
+  return out + (list ? "</ol>" : "");
+}
+export function patchContent(base: ContentEdits = {}, raw: unknown, check: (text: unknown, opts: {label: string; max: number}) => string | null): ContentEdits {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("content is { editableId: { text?, hidden? } | null }.");
+  const out = { ...base };
+  for (const [id, value] of Object.entries(raw)) {
+    if (!id || id.length > 800) throw new Error("Use an editable id from report_layout.");
+    if (value === null) { delete out[id]; continue; }
+    if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`Invalid content edit for ${id}.`);
+    const v = value as ContentEdit;
+    for (const k of Object.keys(v)) if (!["text", "hidden", "auto"].includes(k)) throw new Error(`Unknown content field ${k}.`);
+    if (v.hidden !== undefined && typeof v.hidden !== "boolean" || v.auto !== undefined && typeof v.auto !== "boolean") throw new Error("hidden and auto must be true or false.");
+    if (v.text !== undefined) {
+      if (typeof v.text !== "string") throw new Error("Replacement copy must be text.");
+      const why = check(v.text, {label: `Copy for ${id}`, max: 6000});
+      if (why) throw new Error(why);
+      if (/<[^>]*>/.test(v.text)) throw new Error("Use plain words, **bold** or numbered lines; HTML is not accepted.");
+      if (/\b(guarantee[ds]?|promise[ds]?|will (?:definitely |always )?(?:rank|reach|double|triple|bring|increase|boost))\b/i.test(v.text)) throw new Error("Report copy cannot promise a result.");
+    }
+    out[id] = v.auto ? {auto:true} : {...out[id], ...v, auto:false};
+  }
+  return out;
+}
+interface Node { tag: string; open: string; close: string; children: Node[]; raw?: string; id?: string; columnHeader?: Node; copyId?: string }
+const VOID = new Set(["area","base","br","col","embed","hr","img","input","link","meta","param","source","track","wbr","path","rect","line","circle","polygon","polyline","stop","use"]);
+function parse(html: string): Node {
+  const root: Node = {tag:"root",open:"",close:"",children:[]};
+  const stack = [root];
+  const tokens = html.match(/<!--[\s\S]*?-->|<![^>]*>|<\/?[a-zA-Z][^>]*(?:>|$)|[^<]+|</g) ?? [];
+  for (const token of tokens) {
+    const parent = stack[stack.length-1];
+    const m = /^<(\/)?([a-zA-Z][\w:-]*)\b/.exec(token);
+    if (!m) { parent.children.push({tag:"raw",open:"",close:"",children:[],raw:token}); continue; }
+    const tag = m[2].toLowerCase();
+    if (m[1]) {
+      const at = stack.map(n=>n.tag).lastIndexOf(tag);
+      if (at > 0) { stack[at].close = token; stack.length = at; }
+      continue;
+    }
+    const n: Node = {tag,open:token,close:"",children:[]}; parent.children.push(n);
+    if (!VOID.has(tag) && !/\/>$/.test(token)) stack.push(n);
+  }
+  return root;
+}
+const attr = (n: Node, name: string) => new RegExp(`\\b${name}="([^"]*)"`).exec(n.open)?.[1];
+const textOf = (n: Node): string => n.raw !== undefined ? (/^</.test(n.raw) ? "" : copyText(n.raw)) : n.children.map(textOf).join(" ").replace(/\s+/g," ").trim();
+const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"").slice(0,90) || "item";
+const hash = (s: string) => { let n = 2166136261; for (let i=0;i<s.length;i++) n = Math.imul(n ^ s.charCodeAt(i),16777619); return (n>>>0).toString(36); };
+const keyed = (s: string) => `${slug(s)}-${hash(s)}`;
+const excluded = new Set(["head","style","script","defs"]);
+/** Catalog and draw in one traversal, so an id always names the same thing in both. */
+export function reportCopy(html: string, client: ContentEdits = {}, draft: ContentEdits = {}): {html: string; items: CopyItem[]; warnings: string[]} {
+  const root = parse(html), items: CopyItem[] = [], warnings: string[] = [], seen = new Set<string>();
+  const edits = {...client, ...draft};
+  const effective = (id: string) => edits[id]?.auto ? undefined : edits[id];
+  function add(id: string, kind: string, auto: string, editable = true): ContentEdit | undefined {
+    const e = effective(id); seen.add(id);
+    const source = e ? (draft[id] && !draft[id].auto ? "draft" : "client") : "auto";
+    items.push({id,kind,auto,text:e?.text ?? auto,hidden:!!e?.hidden,source,editable});
+    // A rebuild must never silently reuse edited numbers after their evidence changes.
+    if (e?.text && !numbersAllowed(e.text, auto)) warnings.push(`${id}: edited numbers no longer match the automatic copy. Re-sync this item or revise it.`);
+    return e;
+  }
+  // Group h3 sub-parts: the switch controls their heading, description and table together.
+  function parts(n: Node) {
+    let part: Node | null = null; const cs: Node[] = [];
+    for (const c of n.children) {
+      if (c.tag === "h3") { part = {tag:"part",open:"",close:"",children:[],id:`part.${slug(textOf(c).replace(/: about .*/,""))}`}; cs.push(part); }
+      if (part) part.children.push(c); else cs.push(c);
+    }
+    n.children = cs;
+  }
+  function walk(n: Node, path: string, active: boolean): string {
+    if (n.raw !== undefined) {
+      if (!active || !textOf(n)) return n.raw;
+      const id = `${path}/text`; const e = add(id,"text",textOf(n));
+      if (e?.hidden) return "";
+      if (e?.text !== undefined) return (n.raw.match(/^\s*/)?.[0] ?? "") + richText(e.text) + (n.raw.match(/\s*$/)?.[0] ?? "");
+      return n.raw;
+    }
+    if (excluded.has(n.tag)) return n.open + n.children.map(c=>walk(c,path,false)).join("") + n.close;
+    const scope = attr(n,"data-report-scope");
+    if (scope) { path = copyText(scope); active = true; parts(n); }
+    if (n.tag === "table" && active) {
+      const rows: Node[] = [];
+      const find = (x: Node) => { if (x !== n && x.tag === "table") return; if (x.tag === "tr") rows.push(x); else x.children.forEach(find); };
+      find(n);
+      const headers = rows.find(r=>r.children.some(c=>c.tag==="th"))?.children.filter(c=>c.tag==="th");
+      if (headers) for (const r of rows) r.children.filter(c=>c.tag==="td").forEach((c,i)=>{c.columnHeader=headers[i];});
+    }
+    n.copyId = path;
+    const auto = active ? textOf(n) : "";
+    const kind = n.tag === "part" ? "subpart" : n.tag === "th" ? "column" : n.tag === "tr" ? "row" : n.tag === "li" ? "line" : attr(n,"data-copy-kind") ?? "block";
+    const e = active && auto ? add(path,kind,auto,!["svg","table","tr","thead","tbody","tfoot","ul","ol"].includes(n.tag)) : undefined;
+    let open = n.open.replace(/\sdata-report-(?:scope|key)="[^"]*"/g, "").replace(/\sdata-copy-kind="[^"]*"/g, "");
+    // Text alternatives are copy too. Preserve all other attributes, particularly links and style.
+    if (active) for (const name of ["alt","aria-label","title"]) {
+      const a = attr(n,name); if (!a) continue;
+      const id = `${path}/@${name}`, aedit = add(id,"label",copyText(a));
+      if (aedit) open = open.replace(new RegExp(`\\s${name}="[^"]*"`),aedit.hidden ? "" : ` ${name}="${esc(aedit.text ?? copyText(a))}"`);
+    }
+    const counts = new Map<string,number>();
+    const children = n.children.map(c => {
+      let key = c.id || attr(c,"data-report-key") || c.tag;
+      if (!c.id && !attr(c,"data-report-key")) {
+        if ((attr(c,"class") ?? "").split(/\s+/).includes("gcard")) key = `grid.${keyed(textOf(c.children.find(x=>x.tag==="h3") ?? c))}`;
+        else if (c.tag === "li") key = `line.${keyed(textOf(c).replace(/\d[\d,.]*%?/g,"#"))}`;
+        else if (c.tag === "tr" && c.children.some(x=>x.tag==="td")) key = `row.${keyed(textOf(c.children.find(x=>x.tag==="td")!))}`;
+        else { const cls = (attr(c,"class") ?? "").split(/\s+/)[0]; if (cls) key += `.${cls}`; }
+      }
+      const count = (counts.get(key) ?? 0)+1; counts.set(key,count);
+      return walk(c,`${path}/${key}${count>1?`.${count}`:""}`,active);
+    }).join("");
+    if (e?.hidden || n.columnHeader?.copyId && effective(n.columnHeader.copyId)?.hidden) return "";
+    if (e?.text !== undefined && !["svg","table","tr","thead","tbody","tfoot","ul","ol"].includes(n.tag)) {
+      if (n.tag === "part") return `<div>${richText(e.text)}</div>`;
+      return open + richText(e.text) + n.close;
+    }
+    return open + children + n.close;
+  }
+  const result = walk(root,"report",false);
+  for (const id of Object.keys(edits)) if (!seen.has(id)) warnings.push(`${id}: this item is not present in the current automatic report; its edit is kept.`);
+  return {html:result,items,warnings};
+}
+export function numbersAllowed(text: string, original: string): boolean {
+  const tokens = (s: string) => s.replace(/^\s*\d+\.\s/gm,"").match(/\d[\d,]*(?:\.\d+)?%?/g) ?? [];
+  const allowed = new Set(tokens(original)); return tokens(text).every(n=>allowed.has(n));
+}

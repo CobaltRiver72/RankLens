@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// "Our goal for next month" in the monthly client report: a goal for the client's overall share of the market and, when wanted, for each place a customer
+// "Our goal for next month" in the monthly client report: a goal for the client's overall search visibility and, when wanted, for each place a customer
 // finds a shop (Google results, Google map, Map grid, AI answers, Google's AI box), each with an optional one-line note.
 //
 // Goals belong to the month they are FOR (the target month). The report for month M shows (a) the goals set for M, against where the client landed in M, and

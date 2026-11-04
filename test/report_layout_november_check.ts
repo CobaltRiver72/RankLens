@@ -31,3 +31,7 @@ assert.ok(html.indexOf("Scan before") < html.indexOf("Newest scan"));
 assert.match(html, /Top 3 at <strong>25%<\/strong> of spots then, <strong>75%<\/strong> now/);
 assert.equal((renderGridPictures([{ ...pics[1], before: { ...now, size: 3 } }]).match(/class="mini"/g) ?? []).length, 1);
 console.log("report layout: November review suppression, fake listings opt-in, compact and paired grids passed");
+
+const waiting=renderGridPictures([{keyword:"ppf",now:{...now,day:"2026-10-29"},before:null}],"small","2026-11");
+assert.match(waiting,/gcard gcompare/);assert.match(waiting,/After: next scan not available/);
+assert.doesNotMatch(waiting,/0% now|75% now/);

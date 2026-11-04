@@ -12,6 +12,7 @@
 // An approved report is never changed: that is the server's rule (reportStore.mjs); this file is the pure part and knows nothing about status.
 // ---------------------------------------------------------------------------
 
+import { patchContent, richText, type ContentEdits, type ContentPatch } from "./content.ts";
 import { settingsOf, normaliseReportSettings, type ReportSettings } from "./settings.ts";
 import { ruleBrokenBy } from "../placement/guards.ts";
 import { JARGON, NEVER_TACTICS, plainText } from "./brand/plain.ts";
@@ -56,9 +57,9 @@ export const isSectionId = (s: unknown): s is SectionId => typeof s === "string"
 export const isAnchor = (s: unknown): boolean => s === SHORT || isSectionId(s);
 
 export const MAX_TITLE = 80;
-export const MAX_BLOCK_TEXT = 600;
+export const MAX_BLOCK_TEXT = 6000;
 export const MAX_NOTE = 300;
-export const MAX_BLOCKS = 12;
+export const MAX_BLOCKS = 40;
 export const MAX_REQUIREMENTS = 12;
 export const MAX_REQUIREMENT = 200;
 
@@ -71,11 +72,12 @@ const hit = (text: string, terms: readonly string[]) => terms.find((t) => new Re
  * has no em dash, and uses none of the kit's jargon or off-page tactics by name. The message says what to change.
  */
 export function clientTextProblem(text: unknown, o: { label: string; max: number }): string | null {
-  const t = String(text ?? "").trim();
+  const t = String(text ?? "").replace(/\*\*/g, "").trim();
   if (!t) return `${o.label} can't be empty.`;
   if (t.length > o.max) return `${o.label} is at most ${o.max} characters (this one is ${t.length}).`;
   if (ruleBrokenBy(t)) return `${o.label} breaks a RankLens rule: the agency's name and the word "disavow" never go in a client's report.`;
   if (/[—]|&mdash;/i.test(t)) return `${o.label} has a long dash. Use a comma or a full stop instead.`;
+  if (/\b(guarantee[ds]?|promise[ds]?|will (?:definitely |always )?(?:rank|reach|double|triple|bring|increase|boost))\b/i.test(t)) return `${o.label} promises a result. Say what was measured or what work is planned.`;
   const jargon = hit(t, JARGON);
   if (jargon) return `${o.label} uses "${jargon}", a word a shop owner would not know. Say it in plain words (for example: "${plainText(jargon).toLowerCase()}").`;
   const tactic = hit(t, NEVER_TACTICS);
@@ -83,9 +85,18 @@ export function clientTextProblem(text: unknown, o: { label: string; max: number
   return null;
 }
 
+export const STRIP_IDS = ["clicks", "page1", "reviews", "ai", "leads", "links", "impressions", "work"];
+function stripIds(raw: unknown): string[] {
+  if (!Array.isArray(raw) || raw.some(id => !STRIP_IDS.includes(id))) throw new Error(`numberStrip is a list chosen from ${STRIP_IDS.join(", ")}.`);
+  if (raw.length > 4) throw new Error("Pick at most four numbers for the strip.");
+  return [...new Set(raw)];
+}
+
 // --- preferences (per client) ---------------------------------------------------------------------------------------------------------------------------
 
 export interface ReportPrefs {
+  content?: ContentEdits;
+  numberStrip?: string[];
   settings?: ReportSettings;
   /** Section ids that go first, in this order; every other section follows in the usual order. Empty: the usual order. */
   order: string[];
@@ -115,8 +126,10 @@ function sectionList(raw: unknown, label: string, { allowShort = false, notPinne
 export function normalisePrefs(raw: unknown, base: ReportPrefs = DEFAULT_PREFS): ReportPrefs {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("Preferences are an object: { order?, hidden?, requirements?, charts? }.");
   const r = raw as Record<string, unknown>;
-  for (const k of Object.keys(r)) if (!["order", "hidden", "requirements", "charts", "selection", "settings"].includes(k)) throw new Error(`Unknown preference "${k}": use order, hidden, requirements, charts, selection.`);
-  const out: ReportPrefs = { ...base, settings: normaliseReportSettings(r.settings ?? {}, settingsOf(base)), charts: { ...base.charts }, selection: { ...(base.selection ?? {}) } };
+  for (const k of Object.keys(r)) if (!["order", "hidden", "requirements", "charts", "selection", "settings", "content", "numberStrip"].includes(k)) throw new Error(`Unknown preference "${k}": use order, hidden, requirements, charts, selection.`);
+  const out: ReportPrefs = { ...base, ...(r.settings !== undefined || base.settings ? {settings: normaliseReportSettings(r.settings ?? {}, settingsOf(base))} : {}), charts: { ...base.charts }, selection: { ...(base.selection ?? {}) } };
+  if (r.numberStrip !== undefined) out.numberStrip = stripIds(r.numberStrip);
+  if (r.content !== undefined) out.content = patchContent(base.content, r.content, clientTextProblem);
   if (r.selection !== undefined) {
     const patch = normaliseSelection(r.selection);
     const bad = defaultsProblem(patch);
@@ -160,6 +173,8 @@ export interface SectionNote {
   on: boolean;
 }
 export interface DraftEdits {
+  content?: ContentEdits;
+  numberStrip?: string[];
   /** This draft's own order (replaces the client's preferred order); null: use the client's. */
   order: string[] | null;
   /** Hidden for this draft only. */
@@ -178,6 +193,9 @@ export const EMPTY_EDITS: DraftEdits = { order: null, hide: [], show: [], blocks
 
 /** What a call changes on a draft. Every part optional. A block without an id is new; with an id it is edited (and can be switched off). A note set to null is switched off. */
 export interface DraftPatch {
+  content?: ContentPatch;
+  numberStrip?: string[] | null;
+  resyncNumbers?: boolean;
   order?: string[] | null;
   hide?: string[];
   show?: string[];
@@ -198,8 +216,12 @@ const nextBlockId = (blocks: CustomBlock[]) => `cb${blocks.reduce((n, b) => Math
 export function applyPatch(cur: DraftEdits, raw: unknown): DraftEdits {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("A draft edit is an object: { order?, hide?, show?, blocks?, notes? }.");
   const p = raw as DraftPatch;
-  for (const k of Object.keys(p)) if (!["order", "hide", "show", "blocks", "notes", "selection", "kpis"].includes(k)) throw new Error(`Unknown edit "${k}": use order, hide, show, blocks, notes, selection, kpis.`);
+  for (const k of Object.keys(p)) if (!["order", "hide", "show", "blocks", "notes", "selection", "kpis", "content", "resyncNumbers", "numberStrip"].includes(k)) throw new Error(`Unknown edit "${k}": use order, hide, show, blocks, notes, selection, kpis.`);
   const out: DraftEdits = { order: cur.order ? [...cur.order] : null, hide: [...cur.hide], show: [...cur.show], blocks: cur.blocks.map((b) => ({ ...b })), notes: Object.fromEntries(Object.entries(cur.notes).map(([k, v]) => [k, { ...v }])), selection: JSON.parse(JSON.stringify(cur.selection ?? {})), kpis: (cur.kpis ?? []).map((k) => ({ ...k })) };
+  if (p.numberStrip !== undefined) out.numberStrip = p.numberStrip === null ? undefined : stripIds(p.numberStrip);
+  else if (cur.numberStrip) out.numberStrip = [...cur.numberStrip];
+  if (p.content !== undefined) out.content = patchContent(cur.content, p.content, clientTextProblem);
+  else if (cur.content) out.content = { ...cur.content };
   if (p.selection !== undefined) out.selection = patchSelection(out.selection, normaliseSelection(p.selection) as never);
   if (p.kpis !== undefined) {
     if (!Array.isArray(p.kpis)) throw new Error("kpis is a list.");
@@ -268,7 +290,7 @@ export function applyPatch(cur: DraftEdits, raw: unknown): DraftEdits {
 /** Edits as stored (a row written by an older shape, or nothing) made whole. */
 export function editsOf(raw: unknown): DraftEdits {
   const r = (raw && typeof raw === "object" ? raw : {}) as Partial<DraftEdits>;
-  return { selection: r.selection && typeof r.selection === "object" ? (r.selection as Selection) : {}, kpis: Array.isArray(r.kpis) ? (r.kpis as KpiSpec[]) : [], order: Array.isArray(r.order) ? r.order.map(String) : null, hide: Array.isArray(r.hide) ? r.hide.map(String) : [], show: Array.isArray(r.show) ? r.show.map(String) : [], blocks: Array.isArray(r.blocks) ? r.blocks.map((b) => ({ id: String(b.id), title: String(b.title), text: String(b.text), after: String(b.after), on: b.on !== false })) : [], notes: r.notes && typeof r.notes === "object" ? Object.fromEntries(Object.entries(r.notes).map(([k, v]) => [k, { text: String((v as SectionNote).text ?? ""), on: (v as SectionNote).on !== false }])) : {} };
+  return { ...(r.numberStrip ? {numberStrip:r.numberStrip} : {}), ...(r.content ? {content: r.content} : {}), selection: r.selection && typeof r.selection === "object" ? (r.selection as Selection) : {}, kpis: Array.isArray(r.kpis) ? (r.kpis as KpiSpec[]) : [], order: Array.isArray(r.order) ? r.order.map(String) : null, hide: Array.isArray(r.hide) ? r.hide.map(String) : [], show: Array.isArray(r.show) ? r.show.map(String) : [], blocks: Array.isArray(r.blocks) ? r.blocks.map((b) => ({ id: String(b.id), title: String(b.title), text: String(b.text), after: String(b.after), on: b.on !== false })) : [], notes: r.notes && typeof r.notes === "object" ? Object.fromEntries(Object.entries(r.notes).map(([k, v]) => [k, { text: String((v as SectionNote).text ?? ""), on: (v as SectionNote).on !== false }])) : {} };
 }
 export function prefsOf(raw: unknown): ReportPrefs {
   try {
@@ -282,6 +304,10 @@ export function prefsOf(raw: unknown): ReportPrefs {
 
 /** What `renderReportHtml` reads, stored in the report so a rebuilt-in-another-brand draft and an approved page keep exactly what they were made with. */
 export interface ReportCustom {
+  content?: ContentEdits;
+  numberStrip?: string[];
+  clientContent?: ContentEdits;
+  draftContent?: ContentEdits;
   settings?: ReportSettings;
   order: string[];
   hidden: string[];
@@ -304,8 +330,10 @@ export function resolveCustom(prefs: ReportPrefs, edits: DraftEdits): ReportCust
   const notes = Object.fromEntries(Object.entries(edits.notes).filter(([, n]) => n.on && n.text).map(([k, n]) => [k, n.text]));
   const selection = mergeSelection(prefs.selection, edits.selection);
   const kpis = (edits.kpis ?? []).filter((k) => k.on);
-  const plain = !prefs.settings && !hidden.length && !order.length && !blocks.length && !Object.keys(notes).length && prefs.charts.donut && prefs.charts.bars && !Object.keys(selection).length && !kpis.length;
-  return plain ? null : { order, hidden, blocks, notes, charts: { ...prefs.charts }, ...(prefs.settings ? { settings: settingsOf(prefs) } : {}), ...(Object.keys(selection).length ? { selection } : {}), ...(kpis.length ? { kpis } : {}) };
+  const content = {...prefs.content, ...edits.content};
+  const numberStrip = edits.numberStrip ?? prefs.numberStrip;
+  const plain = !numberStrip && !Object.keys(content).length && !prefs.settings && !hidden.length && !order.length && !blocks.length && !Object.keys(notes).length && prefs.charts.donut && prefs.charts.bars && !Object.keys(selection).length && !kpis.length;
+  return plain ? null : { numberStrip, content, clientContent: prefs.content ?? {}, draftContent: edits.content ?? {}, order, hidden, blocks, notes, charts: { ...prefs.charts }, ...(prefs.settings ? { settings: settingsOf(prefs) } : {}), ...(Object.keys(selection).length ? { selection } : {}), ...(kpis.length ? { kpis } : {}) };
 }
 
 // --- the page: sections in order, minus the hidden, plus notes and blocks ------------------------------------------------------------------------------
@@ -313,7 +341,7 @@ export function resolveCustom(prefs: ReportPrefs, edits: DraftEdits): ReportCust
 export interface IdSection extends BrandSection {
   id: string;
 }
-export const withId = (id: string, group: string, html: string): IdSection => ({ id, group, html });
+export const withId = (id: string, group: string, html: string): IdSection => ({ id, group, html: html.replace(/<section\b/, `<section data-report-scope="${esc(id)}"`) });
 
 /** A section's heading as the client reads it. */
 export const headingOf = (html: string): string => (/<h2[^>]*>([\s\S]*?)<\/h2>/.exec(html)?.[1] ?? "").replace(/<[^>]*>/g, "").replace(/&amp;/g, "&").replace(/&#39;/g, "'").trim();
@@ -325,7 +353,7 @@ const groupIndex = (g: string) => {
 /** The kit's own order: sections grouped as the kit lays them out (stable inside a group). */
 const kitOrder = <T extends { group: string }>(xs: T[]) => xs.map((x, i) => ({ x, i })).sort((a, b) => groupIndex(a.x.group) - groupIndex(b.x.group) || a.i - b.i).map((e) => e.x);
 
-const blockHtml = (b: { title: string; text: string; html?: string }) => b.html ??  `<section><h2>${esc(plainText(b.title))}</h2><p>${esc(plainText(b.text))}</p></section>`;
+const blockHtml = (b: { title: string; text: string; html?: string }) => b.html ??  `<section><h2>${esc(plainText(b.title))}</h2><div>${richText(b.text)}</div></section>`;
 /** A section's own intro replaced by the report's choices: the first line under the heading. Revert = the override is cleared and the built intro is drawn. */
 function withIntro(html: string, text: string): string {
   const p = `<p class="sub">${esc(plainText(text))}</p>`;

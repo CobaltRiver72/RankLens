@@ -114,8 +114,8 @@ before.month = "2026-09";
   assert.equal(buildMarketShare(unavailableSnapshot(now.client, "2026-10", "x", ""), null), null);
   assert.equal(buildMarketShare(null, null), null);
   // the line on top
-  assert.equal(overallLine({ share: 24, was: 18, move: "up", markets: 1 }, "PPF in Naples"), "You hold about 24% of the PPF in Naples market, up from 18% last month.");
-  assert.equal(overallLine({ share: 24, was: null, move: "first", markets: 3 }, null), "Across your 3 markets you hold about 24% of the market. This is the first month we have measured it, so there is nothing to compare with yet.");
+  assert.equal(overallLine({ share: 24, was: 18, move: "up", markets: 1 }, "PPF in Naples"), "Your search visibility for PPF in Naples is about 24 out of 100, up from 18% last month.");
+  assert.equal(overallLine({ share: 24, was: null, move: "first", markets: 3 }, null), "Across your 3 markets your search visibility is about 24 out of 100. This is the first month we have measured it, so there is nothing to compare with yet.");
   ok("client copy: not-measured places and markets without a share are left out; ↑/↓/no change/first month; the line on top says it in plain words");
 }
 
@@ -124,28 +124,28 @@ before.month = "2026-09";
   const part = buildMarketShare(now, before)!;
   const report = buildReport(monthlyInput({ marketShare: part }));
   assert.ok(report.marketShare);
-  assert.ok(report.headline.some((l) => /hold about/.test(l)), "the overall line is one of the report's headline lines");
+  assert.ok(report.headline.some((l) => /search visibility/.test(l)), "the overall line is one of the report's headline lines");
   for (const [name, brand] of [["Shop Positioner", SP_BRAND], ["agency", acmeBrand()]] as const) {
     const html = renderReportHtml(report, brand);
     const t = visible(html);
-    assert.match(t, /Your share of the market/, `${name}: the section is there`);
+    assert.match(t, /Your search visibility/, `${name}: the section is there`);
     assert.match(t, /Ceramic Coating in Naples: about 23%/, name);
     assert.match(t, /Detailers of Naples/, name);
     assert.ok(!/not measured/i.test(t), `${name}: nothing 'not measured' in the client copy`);
     assert.equal(htmlRuleProblem(html, null), null, `${name}: the hard rules hold`);
     // it sits in the first group, "Where you rank now", ahead of the rankings table
-    assert.ok(html.indexOf("Your share of the market") < html.indexOf("Where you rank") || /Section 2/.test(html));
+    assert.ok(html.indexOf("Your search visibility") < html.indexOf("Where you rank") || /Section 2/.test(html));
   }
   // taken out by the owner: gone from the page, the headline and the honest part; kept in the data
   const hidden = buildReport(monthlyInput({ marketShare: part, hidden: ["marketShare"] }));
   assert.ok(hidden.marketShare, "the part stays in the data");
   assert.deepEqual(hidden.hidden, ["marketShare"]);
-  assert.ok(!hidden.headline.some((l) => /hold about/.test(l)));
-  for (const brand of [SP_BRAND, acmeBrand()]) assert.ok(!/Your share of the market/.test(renderReportHtml(hidden, brand)), "hidden: not on the page");
+  assert.ok(!hidden.headline.some((l) => /search visibility/.test(l)));
+  for (const brand of [SP_BRAND, acmeBrand()]) assert.ok(!/Your search visibility/.test(renderReportHtml(hidden, brand)), "hidden: not on the page");
   // no snapshot: no section, and the page is what it always was
   const bare = buildReport(monthlyInput({ marketShare: null }));
   assert.equal(bare.marketShare, undefined);
-  assert.ok(!/Your share of the market/.test(renderReportHtml(bare)));
+  assert.ok(!/Your search visibility/.test(renderReportHtml(bare)));
   ok("report: the section is on the page in both skins (the agency's name stays off it), the overall line opens the report, hiding takes it out of the page, headline and honest part");
 }
 console.log("market share: all checks passed");

@@ -753,6 +753,12 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
       }
       // Google check jobs for Claude's tools (server/serpJobs.mjs): run_serp_check and qualify_keywords. A job runs here in the background, survives a restart,
       // and every answer is stored once. The caller follows GET /api/market/serp-jobs?job=.
+      if (p === "/api/market/check-locations" && req.method === "POST") {
+        const body = await readBody(req);
+        const { reviewCheckLocations } = await import("./checkLocations.mjs");
+        const audit = await reviewCheckLocations({ store, readTables, serpJobs, client: client || null, dryRun: body.dryRun !== false });
+        return sendJson(res, 200, { ok: true, ...audit }), true;
+      }
       if (p === "/api/market/serp-jobs/start" && req.method === "POST") {
         if (!serpJobs) return sendJson(res, 503, { ok: false, code: "serp-jobs-off", message: "Google check jobs aren't available on this server." }), true;
         const body = await readBody(req);

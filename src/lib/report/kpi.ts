@@ -22,12 +22,12 @@ export interface Metric {
   from: string;
 }
 export const METRICS: Record<string, Metric> = {
-  "share.overall": { label: "Your overall share of the market", unit: "%", from: "the monthly Share of market" },
-  "share.organic": { label: "Your share of Google results", unit: "%", from: "the monthly Share of market" },
-  "share.mapPack": { label: "Your share of the Google map", unit: "%", from: "the monthly Share of market" },
-  "share.grid": { label: "Your share of the map grid", unit: "%", from: "the monthly Share of market" },
-  "share.ai": { label: "Your share of AI answers", unit: "%", from: "the monthly Share of market" },
-  "share.aiOverview": { label: "Your share of Google's AI box", unit: "%", from: "the monthly Share of market" },
+  "share.overall": { label: "Your overall search visibility", unit: "%", from: "the monthly Search visibility" },
+  "share.organic": { label: "Your share of Google results", unit: "%", from: "the monthly Search visibility" },
+  "share.mapPack": { label: "Your share of the Google map", unit: "%", from: "the monthly Search visibility" },
+  "share.grid": { label: "Your share of the map grid", unit: "%", from: "the monthly Search visibility" },
+  "share.ai": { label: "Your share of AI answers", unit: "%", from: "the monthly Search visibility" },
+  "share.aiOverview": { label: "Your share of Google's AI box", unit: "%", from: "the monthly Search visibility" },
   "grid.top3": { label: "Map grid: spots where you are in the top 3", unit: "%", from: "the map grid scans" },
   "grid.avgRank": { label: "Map grid: your average place", unit: "", lowerIsBetter: true, from: "the map grid scans" },
   "ai.mention": { label: "AI answers that name you", unit: "%", from: "the AI answers we read" },

@@ -150,10 +150,10 @@ try {
     await svc.savePrefs({ clientId: "c1", prefs: { hidden: ["links", "marketShare"] }, by: "claude" });
     assert.deepEqual(builds.at(-1).hidden, ["marketShare"]);
     cur = store.get("c1", MONTH, { body: true });
-    assert.ok(!/Your share of the market/.test(visible(cur.html)) && !cur.report.headline.some((l) => /hold about/.test(l)), "gone from the page and the headline");
+    assert.ok(!/Your search visibility/.test(visible(cur.html)) && !cur.report.headline.some((l) => /hold about/.test(l)), "gone from the page and the headline");
     // putting it back for this draft beats the preference
     await svc.setSection({ clientId: "c1", month: MONTH, section: "marketShare", hidden: false });
-    assert.match(visible(store.get("c1", MONTH, { body: true }).html), /Your share of the market/);
+    assert.match(visible(store.get("c1", MONTH, { body: true }).html), /Your search visibility/);
     // preferences are kept, the replaced version too
     await svc.savePrefs({ clientId: "c1", prefs: { hidden: ["links"] }, by: "owner" });
     assert.ok(JSON.parse(store.db.prepare("SELECT history FROM report_prefs").get().history).length >= 2);

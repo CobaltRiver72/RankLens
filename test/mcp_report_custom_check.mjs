@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { openMarketStore } from "../server/marketStore.mjs";
 import { openReportStore } from "../server/reportStore.mjs";
 import { snapshotOf } from "../src/lib/market/share.ts";
 import { SERVER_INSTRUCTIONS } from "../mcp/instructions.mjs";
@@ -22,7 +23,7 @@ const lastMonth = (() => {
 })();
 const monthBefore = (m) => (m.slice(5) === "01" ? `${Number(m.slice(0, 4)) - 1}-12` : `${m.slice(0, 4)}-${String(Number(m.slice(5)) - 1).padStart(2, "0")}`);
 const monthAfter = (m) => (m.slice(5) === "12" ? `${Number(m.slice(0, 4)) + 1}-01` : `${m.slice(0, 4)}-${String(Number(m.slice(5)) + 1).padStart(2, "0")}`);
-const P = { id: "p-cus", name: "Custom Detailer", domain: "custom-detailer.invalid", client: "custom-detailer.invalid", createdAt: 1, updatedAt: 1 };
+const P = { cities:["Naples, FL"], id: "p-cus", name: "Custom Detailer", domain: "custom-detailer.invalid", client: "custom-detailer.invalid", createdAt: 1, updatedAt: 1 };
 
 const srv = await startThrowawayServer({
   password: PW,
@@ -37,12 +38,16 @@ const srv = await startThrowawayServer({
     r.store.marketShare.save({ client: P.id, month: lastMonth, kind: "final", snapshot: now, now: 1 });
     r.store.marketShare.save({ client: P.id, month: monthBefore(lastMonth), kind: "final", snapshot: before, now: 1 });
     r.store.close();
+    const m = await openMarketStore(path.join(stateDir,"market","market.sqlite"));
+    for(const kind of ["organic","maps"]) m.store.addCheck({id:`fixture-${kind}`,projectId:P.id,keyword:"ppf naples",locationName:"Naples,Florida,United States",device:"mobile",kind,depth:20,checkedAt:Date.parse(`${lastMonth}-28T12:00:00Z`),items:kind==="organic"?[{type:"organic",domain:P.domain,rankGroup:2},{type:"organic",domain:"rival.invalid",rankGroup:1}]:[{type:"maps",title:P.name,domain:P.domain,cid:"you",rankGroup:2},{type:"maps",title:"Rival",domain:"rival.invalid",cid:"rival",rankGroup:1}]},"test");
+    m.store.close();
+
   },
 });
 
 try {
   const empty = { workItem: [], playbook: [], annotation: [], gamePlanItem: [], issue: [], linkPlanItem: [], linkBudget: [], serpCheck: [], linkAction: [], trackedKeyword: [], servicePage: [], sitePage: [], reportAgency: [] };
-  assert.equal((await srv.putVault({ project: [P], ...empty })).status, 200);
+  assert.equal((await srv.putVault({ ...empty, project: [P], trackedKeyword:[{id:"kw",projectId:P.id,query:"ppf naples",location:"Naples, FL",tier:"money",status:"active"}], servicePage:[{id:"svc",projectId:P.id,name:"PPF",core:true,keywords:["ppf naples"]}] })).status, 200);
   process.env.RANKLENS_URL = srv.base;
   process.env.RANKLENS_PASSWORD = PW;
   const { server } = await import("../mcp/server.mjs");
@@ -86,8 +91,25 @@ try {
   assert.equal(lay.goals.shown, null, "a suggestion is not a goal");
   assert.equal(lay.goals.canChange, true);
   assert.equal(lay.html, undefined);
-  assert.match((await call("report_layout", { ...base, includeHtml: true })).html, /Your share of the market/);
+  assert.match((await call("report_layout", { ...base, includeHtml: true })).html, /Your search visibility/);
   assert.match(lay.how, /Approving stays the owner's click/);
+  assert.ok(lay.editable.length > 20, "all copy ids are discoverable through MCP");
+  const item = lay.editable.find(i => i.id.startsWith("honest/") && i.kind === "text" && i.auto.includes("Google makes"));
+  assert.ok(item);
+  const content = {[item.id]:{text:"These readings help us see what changed."}};
+  const preview = await call("edit_report_draft", {...base,content,dryRun:true});
+  assert.equal(preview.wrote,false);
+  await call("edit_report_draft", {...base,content});
+  assert.match((await call("report_layout", {...base,includeHtml:true})).html,/These readings help us see what changed/);
+  await call("edit_report_draft", {...base,content:{[item.id]:{hidden:true}}});
+  assert.doesNotMatch((await call("report_layout", {...base,includeHtml:true})).html,/These readings help us see what changed/);
+  await call("edit_report_draft", {...base,content:{[item.id]:null}});
+  assert.match((await call("report_layout", {...base,includeHtml:true})).html,/Google makes/);
+  await call("edit_report_draft", {...base,content:{[item.id]:{text:"We promise more customers."}}},true);
+  await call("edit_report_draft", {...base,numberStrip:[],resyncNumbers:true});
+  await call("edit_report_draft", {...base,numberStrip:null});
+  ok("MCP copy catalog, dry-run, edit/hide/revert, promise guard, strip selection and numeric sync");
+
   ok("report_layout: the sections with ids, headings and the honest part pinned, a text outline, a suggestion for next month's goals that sets nothing, the page on request");
 
   // goals: dry run, then write
@@ -128,7 +150,7 @@ try {
   const lay3 = await call("report_layout", { ...base, includeHtml: true });
   const share = lay3.sections.find((s) => s.id === "marketShare");
   assert.deepEqual([share.shown, share.hiddenBy], [false, "preferences"]);
-  assert.ok(!/<h2>Your share of the market<\/h2>/.test(lay3.html), "hidden by the client's preference");
+  assert.ok(!/<h2>Your search visibility<\/h2>/.test(lay3.html), "hidden by the client's preference");
   assert.ok(!lay3.headline.some((l) => /hold about/.test(l)), "...and out of the headline too (the draft was rebuilt)");
   assert.ok(!/Always lead with the goals/.test(lay3.html), "requirements are notes: never printed");
   assert.equal(lay3.outline[0].id, "goals", "the preferred order leads");
@@ -152,9 +174,9 @@ try {
   const page = (await call("client_report", base)).html;
   assert.match(page, /How to read this report/);
   assert.match(page, /These goals are for the month after this report\./);
-  assert.match(page, /<h2>Your share of the market<\/h2>/, "show on this draft beats the client's preference");
+  assert.match(page, /<h2>Your search visibility<\/h2>/, "show on this draft beats the client's preference");
   assert.ok(page.includes("share-donut") && !page.includes("share-bars"), "the client's preferred pictures: the donut, not the bars");
-  assert.ok(page.indexOf("How to read this report") < page.indexOf("Our goal for next month") && page.indexOf("Our goal for next month") < page.indexOf("Your share of the market"), "the block, then the goals the client asked to lead with, then the rest");
+  assert.ok(page.indexOf("How to read this report") < page.indexOf("Our goal for next month") && page.indexOf("Our goal for next month") < page.indexOf("<h2>Your search visibility</h2>"), "the block, then the goals the client asked to lead with, then the rest");
   // switched off, never deleted
   const off = await call("edit_report_draft", { ...base, blocks: [{ id: "cb1", on: false }], notes: { goals: null } });
   assert.equal(off.wrote, true);
@@ -184,7 +206,7 @@ try {
   const kp = await call("edit_report_draft", { ...base, kpis: [{ metric: "share.overall", after: "marketShare", title: "Our share of the market" }] });
   assert.equal(kp.wrote, true);
   const kpage = (await call("client_report", base)).html;
-  assert.match(kpage, /Your overall share of the market: \d+% in /, "a chart block built from the stored Share of market snapshots");
+  assert.match(kpage, /Your overall search visibility: \d+% in /, "a chart block built from the stored Share of market snapshots");
   assert.match(kpage, /<title id="kpi-k1-t">Our share of the market<\/title>/);
   assert.equal((await call("report_layout", base)).kpis[0].metric, "share.overall");
   await call("edit_report_draft", { ...base, kpis: [{ metric: "spend.total", after: "short" }] }, true);

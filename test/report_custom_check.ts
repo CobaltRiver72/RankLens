@@ -99,7 +99,7 @@ before5.month = "2026-09";
     assert.equal(chartPalette(brand).accent, accent, `${name}: the brand's colour`);
     assert.ok(html.includes(accent), `${name}: the accent is in the pictures`);
     assert.match(html, /<svg[^>]*role="img"[^>]*aria-labelledby="share-donut-t share-donut-d"/, `${name}: the donut is an image with a title and a description`);
-    assert.match(html, /<title id="share-donut-t">Your share of the market<\/title><desc id="share-donut-d">You hold about \d+% of the market/);
+    assert.match(html, /<title id="share-donut-t">Your search visibility<\/title><desc id="share-donut-d">Your search visibility is about \d+ out of 100/);
     assert.match(html, /<title id="share-bars-t">Where you show up<\/title><desc id="share-bars-d">Your average in each place/);
     assert.match(html, />\d+%<\/text>/, `${name}: the big number in the middle`);
     assert.match(visible(html), /Strongest: Google map\. Most room to grow: AI answers\./, name);
@@ -205,7 +205,7 @@ before5.month = "2026-09";
 // --- preferences, draft edits --------------------------------------------------------------------------------------------------------------------
 {
   const p = normalisePrefs({ order: ["ai", "aiKeywords"], hidden: ["links", "pr"], requirements: ["Always lead with AI", " no link numbers "], charts: { bars: false } });
-  assert.deepEqual(p, { order: ["ai", "aiKeywords"], hidden: ["links", "pr"], requirements: ["Always lead with AI", "no link numbers"], charts: { donut: true, bars: false }, selection: {}, settings: settingsOf() });
+  assert.deepEqual(p, { order: ["ai", "aiKeywords"], hidden: ["links", "pr"], requirements: ["Always lead with AI", "no link numbers"], charts: { donut: true, bars: false }, selection: {} });
   // a field left out keeps the base; a field given replaces
   assert.deepEqual(normalisePrefs({ hidden: [] }, p).order, ["ai", "aiKeywords"]);
   assert.deepEqual(normalisePrefs({ hidden: [] }, p).hidden, []);
@@ -244,8 +244,8 @@ before5.month = "2026-09";
   const before = JSON.stringify(e);
   throws(() => applyPatch(e, { hide: ["pr"], blocks: [{ title: "Bad", text: "A CTR note", after: "short" }] }), /CTR/);
   assert.equal(JSON.stringify(e), before, "a refused patch changes nothing (nothing is applied partly)");
-  assert.equal(applyPatch(EMPTY_EDITS, { blocks: Array.from({ length: 12 }, (_, i) => ({ title: `T${i}`, text: "x ok", after: "short" })) }).blocks.length, 12);
-  throws(() => applyPatch(applyPatch(EMPTY_EDITS, { blocks: Array.from({ length: 12 }, (_, i) => ({ title: `T${i}`, text: "x ok", after: "short" })) }), { blocks: [{ title: "T13", text: "x ok", after: "short" }] }), /At most 12/);
+  assert.equal(applyPatch(EMPTY_EDITS, { blocks: Array.from({ length: 40 }, (_, i) => ({ title: `T${i}`, text: "x ok", after: "short" })) }).blocks.length, 40);
+  throws(() => applyPatch(applyPatch(EMPTY_EDITS, { blocks: Array.from({ length: 40 }, (_, i) => ({ title: `T${i}`, text: "x ok", after: "short" })) }), { blocks: [{ title: "T13", text: "x ok", after: "short" }] }), /At most 40/);
   assert.deepEqual(editsOf(undefined), EMPTY_EDITS);
   assert.equal(resolveCustom(DEFAULT_PREFS, EMPTY_EDITS), null, "nothing asked for: a plain report");
   const rc = resolveCustom(p, applyPatch(EMPTY_EDITS, { show: ["pr"], hide: ["authority"], blocks: [{ title: "T", text: "ok", after: "short" }] }))!;
@@ -309,7 +309,7 @@ before5.month = "2026-09";
   // no custom, no goals: byte for byte what it always was (the same sections in the same order)
   assert.equal(renderReportHtml({ ...base, custom: undefined, goals: undefined }), plain);
   // a part shown by default is not duplicated
-  assert.equal((plain.match(/Your share of the market/g) ?? []).length >= 1, true);
+  assert.equal((plain.match(/Your search visibility/g) ?? []).length >= 1, true);
   ok("the report page: goals, blocks, notes, order and hidden sections in both skins; the honest part stays; the short version's numbers follow what was left out; no customisation draws the page it always did");
 }
 

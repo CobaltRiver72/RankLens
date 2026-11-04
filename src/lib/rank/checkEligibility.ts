@@ -11,10 +11,9 @@ const pointOf = (raw: unknown) => {
   return Number.isFinite(lat) && Number.isFinite(lng) ? {lat,lng} : null;
 };
 const samePoint = (a: any, b: any) => a?.lat != null && b?.lat != null && Math.abs(a.lat-b.lat) < .005 && Math.abs(a.lng-b.lng) < .005;
-export function eligibleCheck(c: any, project: any, tracked: readonly any[]): boolean {
-  if (c.error || c.suspect) return false;
-  const k = tracked.find((k) => rosterKey(k.query) === rosterKey(c.keyword) && k.status !== "retired");
-  if (!k) return false;
+export function checkLocationProblem(c: any, project: any, tracked: readonly any[]): string | null {
+  const k = tracked.find((k) => rosterKey(k.query) === rosterKey(c.keyword));
+  if (!k) return null; // An exploratory search with no roster entry has no known intended location.
   const expected = k.location || project.cities?.[0];
   const actual = c.location ?? c.locationName;
   const asked = c.askedLocation;
@@ -25,11 +24,15 @@ export function eligibleCheck(c: any, project: any, tracked: readonly any[]): bo
   const zip = String(project.checkLocation?.zip ?? project.business?.postalCode ?? "").match(/\b\d{5}\b/)?.[0];
   const isZip = (raw: unknown) => mode === "zip" && zip && String(raw ?? "").startsWith(zip + ",");
   const fromChosenPoint = coordinate && samePoint(coordinate, chosenPoint);
-  if (!expected || (locationKey(actual) !== locationKey(expected) && !isZip(actual) && !fromChosenPoint)) return false;
-  if (asked?.locationName && locationKey(asked.locationName) !== locationKey(expected) && !isZip(asked.locationName)) return false;
+  if (!expected) return "The keyword has no saved location.";
+  if (locationKey(actual) !== locationKey(expected) && !isZip(actual) && !fromChosenPoint) return `Checked from ${actual || "an unknown place"}; this keyword belongs to ${expected}.`;
+  if (asked?.locationName && locationKey(asked.locationName) !== locationKey(expected) && !isZip(asked.locationName)) return `Asked Google from ${asked.locationName}; this keyword belongs to ${expected}.`;
   // Reject coordinate tests made far from a known check point, even if saved with the keyword's city label.
   const reference = chosenPoint ?? project.homePoint;
-  if (coordinate && reference?.lat != null && Math.hypot(coordinate.lat-reference.lat, (coordinate.lng-reference.lng)*Math.cos(coordinate.lat*Math.PI/180)) > .5) return false;
-  return true;
+  if (coordinate && reference?.lat != null && Math.hypot(coordinate.lat-reference.lat, (coordinate.lng-reference.lng)*Math.cos(coordinate.lat*Math.PI/180)) > .5) return "The requested point is outside the keyword's saved area.";
+  return null;
+}
+export function eligibleCheck(c: any, project: any, tracked: readonly any[]): boolean {
+  return !c.error && !c.suspect && tracked.some((k) => rosterKey(k.query) === rosterKey(c.keyword) && k.status !== "retired") && !checkLocationProblem(c, project, tracked);
 }
 export const eligibleChecks = (checks: readonly any[], project: any, tracked: readonly any[]) => checks.filter((c) => eligibleCheck(c, project, tracked));
