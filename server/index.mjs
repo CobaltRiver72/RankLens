@@ -919,7 +919,7 @@ async function handleRequestInner(req, res) {
 
     // Client reports: the monthly drafts, the Ready-for-review list, Approve, private links.
     if (pathname.startsWith("/api/reports")) {
-      if (!reportsApi) return json(res, 503, { ok: false, code: "reports-starting" });
+      if (!reportsApi) return json(res, 503, { ok: false, code: "reports-starting", ...(optionalStartErrors.has("client reports")?{diagnostic:optionalStartErrors.get("client reports")}: {}) });
       if (req.method === "POST") {
         const retryS = overLimit(`${ip}:reports`, Number(process.env.RANKLENS_REPORTS_POST_LIMIT) || 120, 60 * 1000);
         if (retryS) return rateLimited(res, retryS);
@@ -1315,11 +1315,13 @@ async function mountLinkmapQueue(store) {
 }
 
 /** One optional part of the market's start-up: a failure is logged and skipped, never taking the rest down with it. Returns whether it started. */
+const optionalStartErrors = new Map();
 async function optionalStart(name, fn) {
   try {
     await fn();
     return true;
   } catch (e) {
+    optionalStartErrors.set(name,{code:e?.code??e?.name,message:String(e?.message??e)});
     console.error(`[ranklens] ${name} failed to start (the rest of the market runs without it):`, e);
     return false;
   }

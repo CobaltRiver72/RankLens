@@ -1,6 +1,5 @@
 import { applySelection } from "../src/lib/report/selectionApply.ts";
 import { phoneReport } from "../src/lib/report/phoneView.ts";
-import { reportPdf } from "./reportPdf.mjs";
 import { autoCards, resolvedCards } from "../src/lib/report/cards.ts";
 import { resolveEditorial, patchEditorial, glossaryOf, glossaryEntries, CEO_NOTE, termKey } from "../src/lib/report/editorial.ts";
 import { reportMetricAllowed } from "../src/lib/report/sources.ts";
@@ -985,7 +984,15 @@ export function createReportService({ store, vault, buildFor, available = null, 
         await project(client);
         const stored = await present("monthly", store.get(client,month,{body:true}));
         if (!stored) throw bad(404,"not-found","Build this report draft first.");
-        const bytes = await reportPdf(stored.html);
+        let bytes;
+        try {
+          const {reportPdf}=await import("./reportPdf.mjs");
+          bytes=await reportPdf(stored.html);
+        } catch(error) {
+          if(error?.status===429)throw error;
+          console.error("[ranklens] report PDF:",error);
+          return sendJson(res,503,{ok:false,code:"pdf-unavailable",message:"This server could not prepare the PDF. Try again shortly.",diagnostic:{code:error?.code??error?.name,message:String(error?.message??error)}}),true;
+        }
         const filename = `${String(stored.report?.client?.name??"report").replace(/[^a-zA-Z0-9-]+/g,"-")}-${month}${stored.status==="draft"?"-draft":""}.pdf`;
         res.writeHead(200,{"content-type":"application/pdf","content-length":bytes.length,"content-disposition":`attachment; filename="${filename}"`,"cache-control":"no-store"});
         res.end(bytes); return true;
