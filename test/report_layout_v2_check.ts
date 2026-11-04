@@ -1,3 +1,4 @@
+import {phoneReport} from '../src/lib/report/phoneView.ts';
 import assert from 'node:assert/strict';
 import {monthlyInput} from './lib/brandFixture.ts';
 import {buildReport,renderReportHtml,htmlRuleProblem} from '../src/lib/report/monthly.ts';
@@ -69,3 +70,8 @@ const gridDrop={...r,local:{grid:{month:r.month,rows:[],pictures:[{keyword:"A sa
 assert.ok(autoCards(gridDrop).drops.some(d=>d.title.includes("map top 3: 25%, from 75%")));
 gridDrop.local.grid.pictures[0].before.size=3;
 assert.ok(!autoCards(gridDrop).drops.some(d=>d.title.includes("map top 3: 25%, from 75%")),"mismatched grids produce no decline claim");
+
+const preStart={...r,startedOn:'2026-11-01',rankings:{...r.rankings!,primaryDevice:'mobile' as const,summary:{...r.rankings!.summary,comparable:0,mapTop3Now:0,sinceStart:{checked:10,page1:{start:0,now:0},top3:{start:0,now:0},mapTop3:{start:11,now:0}}}}};
+assert.equal(phoneReport(preStart).rankings!.summary.sinceStart,undefined,'future start baseline is not shown');
+assert.equal(preStart.rankings.summary.sinceStart.mapTop3.start,11,'stored evidence is untouched');
+assert.ok(!autoCards(phoneReport(preStart)).drops.some(d=>d.title==='Top 3 on the Google map: 0, from 11'));
