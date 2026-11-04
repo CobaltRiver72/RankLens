@@ -141,9 +141,9 @@ export function buildOverview(i: OverviewInputs): MarketOverview {
   const settings = settingsOf({ settings: p.reportSettings });
   const core = new Set((i.coreServices ?? []).map((s) => marketIdOf(s, [], undefined, i.serviceRules).split("|")[0]));
   const intents = groupMarkets(keywords, { cities: p.cities, volumes: i.volumes, rules: i.serviceRules })
-    .filter((m) => settings.markets === "all" || (settings.markets === "pick" ? settings.marketIds.includes(m.id) : core.size ? core.has(m.service.toLowerCase()) : m.tier === "money"))
+    .filter((m) => settings.markets === "all" || (settings.markets === "pick" ? settings.marketIds.includes(m.id) : core.has(m.service.toLowerCase())))
     .map((m) => {
-      if (m.demand) return m;
+      if (m.demand || !settings.sources.searchConsole) return m;
       const impressions = (i.gscImpressions ?? []).filter((r) => m.keywords.some((k) => rosterKey(k) === rosterKey(r.query))).reduce((n, r) => n + r.impressions, 0);
       return impressions ? { ...m, demand: { searches: impressions, worthUsd: null, source: "Search Console impressions" } } : m;
     });
@@ -448,6 +448,7 @@ export function buildOverview(i: OverviewInputs): MarketOverview {
   const pinOk = kinds.length ? kinds.filter(Boolean).length * 2 >= kinds.length : !!p.homePoint?.confirmedAt;
   const checkedFrom = topFrom ? `${topFrom}${pinOk ? ", the shop's confirmed pin" : "; the shop's pin is not confirmed"}` : "no check stored yet";
   const notes: string[] = [];
+  if (settings.markets === "core" && !core.size) notes.push("Choose the client’s Core services to measure their market share, or choose All tracked in Report settings.");
   if (!haveDemand) notes.push("No search volumes are read, so every market weighs the same.");
   if (!pinOk && topFrom) notes.push("The shop's pin is not confirmed: checks are made from the city, not the shop.");
   if (i.aiRuns.length) notes.push("AI answers exclude the client's own brand checks, as AI Visibility does.");

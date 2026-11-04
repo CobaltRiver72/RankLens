@@ -52,3 +52,13 @@ store.close();
 console.log("report fixes: settings persistence, device, sources, core/all/pick, impressions, templates and fleet apply passed");
 const {reportMetricAllowed}=await import("../src/lib/report/sources.ts");
 for(const metric of ["gsc.clicks","ga4.leads","grid.top3","ai.mention","share.organic","share.mapPack","share.grid","share.ai","share.aiOverview"]) assert.equal(reportMetricAllowed(metric,off),false,metric);
+const {renderAiKeywordsHtml}=await import("../src/lib/report/aiSearch.ts");
+const aiInput:any={aiKeywords:{month:"2026-11",tools:["ChatGPT"],named:{hits:1,of:1},before:null,rows:[{keyword:"ppf",named:{hits:1,of:1},before:null,overview:"none",instead:[],overviewCounts:{shown:1,searches:2,named:1,readable:1}}]}};
+const answersOnly=reportSources(aiInput,normaliseReportSettings({sources:{aiOverview:false}}));
+assert.doesNotMatch(renderAiKeywordsHtml(answersOnly.aiKeywords),/Google's AI box|Google’s AI box|Google showed an AI box/);
+const boxOnly=reportSources(aiInput,normaliseReportSettings({sources:{aiAnswers:false}}));
+assert.match(renderAiKeywordsHtml(boxOnly.aiKeywords),/Google showed an AI box on 1 of 2 searches/);
+assert.doesNotMatch(renderAiKeywordsHtml(boxOnly.aiKeywords),/Named by|0 of 0 answers/);
+assert.equal(buildOverview({...base,project:{...project,reportSettings:normaliseReportSettings({sources:{searchConsole:false}})}}).markets[0].demand,null);
+
+assert.equal(buildOverview({...base,coreServices:[]}).markets.length,0,"Core-only never guesses core from keyword tiers");
