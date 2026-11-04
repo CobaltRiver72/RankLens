@@ -2,7 +2,11 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import puppeteer from 'puppeteer-core';
+import {createRequire} from 'node:module';
+// The ESM browser package also imports its CLI's node:process facade. On
+// Passenger hosts that eagerly opens an invalid stdin socket (EEXIST).
+// Its supported CommonJS entry leaves CLI stdin untouched.
+const puppeteer = createRequire(import.meta.url)('puppeteer-core');
 let busy = false;
 async function launchOptions() {
   if (process.env.RANKLENS_CHROME_PATH) return {executablePath:process.env.RANKLENS_CHROME_PATH,headless:true,args:['--disable-dev-shm-usage']};
