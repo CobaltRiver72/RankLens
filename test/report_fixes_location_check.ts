@@ -1,0 +1,15 @@
+import assert from "node:assert/strict";
+import { eligibleChecks } from "../src/lib/rank/checkEligibility.ts";
+import { reportData } from "../server/reportData.mjs";
+const p = { id: "407", name: "407 Sunset Customs", client: "https://407sunsetcustoms.com", cities: ["Kissimmee, FL"] };
+const tracked = [{ query: "paint protection kissimmee", location: "Kissimmee, FL", status: "active" }];
+const good = { id: "good", keyword: tracked[0].query, location: "Kissimmee,Florida,United States", device: "mobile", checkedAt: Date.parse("2026-11-03"), items: [{ type: "organic", domain: "407sunsetcustoms.com", rankGroup: 3 }] };
+const bad = { ...good, id: "pm-test", location: "Fresno,California,United States", checkedAt: good.checkedAt + 1 };
+const stored = [good, bad];
+assert.deepEqual(eligibleChecks(stored, p, tracked).map(c => c.id), ["good"]);
+assert.equal(stored.length, 2);
+const r = reportData({ checksBetween: () => stored, mapsListings: () => [], events: () => [] }, p, "2026-11", { devices: ["mobile"] }, tracked);
+assert.equal(r.rankings.keywords.length, 1);
+assert.equal(r.rankings.keywords[0].google.end, 3);
+assert.equal(eligibleChecks([{...good, error: "failed"}], p, tracked).length, 0);
+console.log("report fixes: location eligibility passed");

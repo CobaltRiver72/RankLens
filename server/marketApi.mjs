@@ -95,6 +95,7 @@ import { groupByDay } from "../src/lib/serp/changes.ts";
 import { mapsCheckCost } from "../src/lib/serp/depth.ts";
 import { createGeocoder } from "./geocode.mjs";
 import { gbpCompare, gbpGap, keywordsOf } from "./gbpTracker.mjs";
+import { eligibleChecks } from "../src/lib/rank/checkEligibility.ts";
 import { reportData, reportOptions } from "./reportData.mjs";
 import { marketSnapshot, specFromQuery } from "./snapshotData.mjs";
 import { reviewStats } from "../src/lib/gbp/tracking.ts";
@@ -237,7 +238,9 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
       }
       if (req.method === "GET" && p === "/api/market/latest") {
         if (!needClient()) return true;
-        return sendJson(res, 200, { ok: true, checks: store.latest(client, { items: Number(url.searchParams.get("items")) || 30, kind: kindOf(url) }) }), true;
+        const project = readProject ? await readProject(client) : null;
+        const tracked = readTables ? (await readTables(["trackedKeyword"])).trackedKeyword.filter((k) => k.projectId === client) : [];
+        return sendJson(res, 200, { ok: true, checks: project ? eligibleChecks(store.latest(client, { items: Number(url.searchParams.get("items")) || 30, kind: kindOf(url) }), project, tracked) : [] }), true;
       }
       if (req.method === "GET" && p === "/api/market/history") {
         if (!needClient()) return true;
@@ -293,7 +296,7 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
         } catch {
           return sendJson(res, 400, { ok: false, code: "bad-request", message: "sel is not JSON" }), true;
         }
-        return sendJson(res, 200, { ok: true, ...reportData(store, project, month, selection) }), true;
+        return sendJson(res, 200, { ok: true, ...reportData(store, project, month, selection, readTables ? (await readTables(["trackedKeyword"])).trackedKeyword.filter((k) => k.projectId === client) : []) }), true;
       }
       // What a report can choose from for the rankings section: the days each tracked search was checked, with where the client stood (server/reportData.mjs).
       if (req.method === "GET" && p === "/api/market/report-options") {
@@ -302,7 +305,7 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
         if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return sendJson(res, 400, { ok: false, code: "bad-request", message: "month=yyyy-mm is required" }), true;
         const project = readProject ? await readProject(client) : null;
         if (!project) return sendJson(res, 404, { ok: false, code: "no-such-client", message: "That client isn't in the vault (yet)." }), true;
-        return sendJson(res, 200, { ok: true, ...reportOptions(store, project, month) }), true;
+        return sendJson(res, 200, { ok: true, ...reportOptions(store, project, month, { tracked: readTables ? (await readTables(["trackedKeyword"])).trackedKeyword.filter((k) => k.projectId === client) : [] }) }), true;
       }
       // The market part of a frozen snapshot (baseline, monthly summary, "now"): server/snapshotData.mjs, src/lib/report/snapshot.ts.
       if (req.method === "GET" && p === "/api/market/snapshot") {

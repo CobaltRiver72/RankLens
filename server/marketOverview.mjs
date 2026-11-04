@@ -8,6 +8,7 @@
 // of the page "not measured", never a made-up number. Every LinkMap-visible text passes lmGuard in the /api/v1 route.
 // ---------------------------------------------------------------------------
 
+import { eligibleChecks } from "../src/lib/rank/checkEligibility.ts";
 import fsp from "node:fs/promises";
 import nodePath from "node:path";
 import { clientIdentity, isBrandPrompt } from "../src/lib/ai/identity.ts";
@@ -68,16 +69,18 @@ export function createMarketOverview({ store, ai = () => null, readTables, learn
   };
 
   /** The newest good check of each tracked keyword as of `at` (null: now). */
-  function newestChecks(clientId, kind, queries, at) {
+  function newestChecks(clientId, kind, queries, at, project, tracked) {
     if (at == null) {
       const want = new Set(queries.map(rosterKey));
-      return store.latest(clientId, { items: 100, kind }).filter((r) => want.has(rosterKey(r.keyword))).map(toCheck);
+      return eligibleChecks(store.latest(clientId, { items: 100, kind }), project, tracked).filter((r) => want.has(rosterKey(r.keyword))).map(toCheck);
     }
     const out = [];
     for (const q of queries) {
-      const rows = store.history(clientId, q, { from: at - 45 * DAY, to: at, items: 100, limit: 80, kind }).filter((r) => !r.error && !r.suspect);
-      const r = rows[rows.length - 1];
-      if (r) out.push(toCheck(r));
+      const rows = eligibleChecks(store.history(clientId, q, { from: at - 45 * DAY, to: at, items: 100, limit: 800, kind }), project, tracked);
+      for (const device of ["mobile", "desktop"]) {
+        const r = rows.filter((c) => c.device === device).at(-1);
+        if (r) out.push(toCheck(r));
+      }
     }
     return out;
   }
@@ -160,8 +163,8 @@ export function createMarketOverview({ store, ai = () => null, readTables, learn
     const asOf = at ?? now();
     const marketOf = (kw) => marketIdOf(kw, p.cities ?? [], tracked.find((k) => rosterKey(k.query) === rosterKey(kw))?.location);
 
-    const organic = newestChecks(clientId, "organic", queries, at);
-    const maps = newestChecks(clientId, "maps", queries, at);
+    const organic = newestChecks(clientId, "organic", queries, at, p, tracked);
+    const maps = newestChecks(clientId, "maps", queries, at, p, tracked);
     const grid = scansAt(clientId, at);
     const aiRows = aiRunsOf(p, at);
     const volumes = store.volumesOf(clientId);
@@ -218,11 +221,11 @@ export function createMarketOverview({ store, ai = () => null, readTables, learn
     const from = asOf - HISTORY_DAYS * DAY;
     for (const q of queries) {
       for (const c of store.history(clientId, q, { from, to: asOf, items: 30, limit: HISTORY_DAYS + 10, kind: "organic" })) {
-        if (c.error || c.suspect) continue;
+        if (!eligibleChecks([c], p, tracked).length) continue;
         inputs.history.organic.push({ keyword: c.keyword, at: c.checkedAt, position: domain ? positionOf(c.items ?? [], domain) : null });
       }
       for (const c of store.history(clientId, q, { from, to: asOf, items: 20, limit: HISTORY_DAYS + 10, kind: "maps" })) {
-        if (c.error || c.suspect) continue;
+        if (!eligibleChecks([c], p, tracked).length) continue;
         inputs.history.maps.push({ keyword: c.keyword, at: c.checkedAt, position: mapsPositionOf(c.items ?? [], domain ?? "", inputs.project.names, "maps", clientCid(p)) });
       }
     }
