@@ -1,6 +1,6 @@
 # Reporting system v3 repair
 
-Release ID: `reporting-v3-2026-11-06-r3`. Calculation/policy version: `2026-11-06-reporting-v3`.
+Release ID: `reporting-v3-2026-11-06-r4`. Calculation/policy version: `2026-11-06-reporting-v3`.
 
 This extends the existing monthly builder, Work Plan, evidence ledger, report store, scheduler, UI and MCP. It does not introduce a second application or a second work ledger. Approved report HTML stays frozen, including legacy approved exports without branding metadata.
 

@@ -558,7 +558,7 @@ export function buildReport(i: ReportInput): ClientReport {
   // --- next month ---
   const listing=plannedNext.find(w=>['gmb-services','gmb-categories','gmb-hours'].includes(w.kind));
   const posts=plannedNext.find(w=>w.kind==='gmb-post');
-  const ownerSpecific=plannedNext.find(w=>w.priority==='high' && w.source!=='monthly-standard-v3' && !['gmb-services','gmb-categories','gmb-hours','gmb-post'].includes(w.kind));
+  const ownerSpecific=plannedNext.filter(w=>w.priority==='high' && w.source!=='monthly-standard-v3' && !['gmb-services','gmb-categories','gmb-hours','gmb-post'].includes(w.kind)).sort((a,b)=>String(b.plannedFor??'').localeCompare(String(a.plannedFor??'')))[0];
   const specific=ownerSpecific ?? plannedNext.find(w=>w.subjectKind==='page' && ['faq','copy','service-page','new-page','headings','title-meta'].includes(w.kind) && w.source!=='monthly-standard-v3') ?? plannedNext.find(w=>w.stepKey==='client');
   const primary=[listing,posts,specific].filter((w):w is ReportWork=>!!w);
   const planned=[...primary,...plannedNext.filter(w=>!primary.some(p=>p.id===w.id))];
