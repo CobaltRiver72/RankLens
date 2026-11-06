@@ -951,7 +951,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
       .sort((a, b) => a.name.localeCompare(b.name));
   }
 
-  /** On or after the 4th: every active client without a report for the previous month gets a draft. Existing reports are never touched. */
+  /** From the owner's 4th: reconcile previous-month and existing current-month drafts; approved reports stay frozen. */
   let autoRun = null;
   function autoBuild(o = {}) {
     // One pass at a time: the timer, "build all" and a slow earlier pass must not build the same clients twice.

@@ -993,7 +993,11 @@ async function handle(req, res) {
   if (method === "GET" && path === "/v1/gsc/connect-url") {
     try {
       const redirectUri = gscRedirectUri();
-      return send(res, 200, { url: gsc.buildAuthUrl(redirectUri) });
+      const businessProfile=url.searchParams.get("businessProfile")==="1";
+      // Broader profile permission starts only from the owner's browser action. Ordinary Google connects retain their scopes.
+      const browserOwner=req.headers["sec-fetch-site"]==="same-origin" || (!!origin && isAllowedOrigin(origin) && req.headers["sec-fetch-mode"]==="cors");
+      if(businessProfile && (!browserOwner || req.headers["x-ranklens-internal"]))return send(res,403,{error:"Grant Business Profile permission using the button in RankLens itself."});
+      return send(res, 200, { url: gsc.buildAuthUrl(redirectUri,{businessProfile}) });
     } catch (e) {
       return send(res, 400, { error: String(e?.message || e) });
     }

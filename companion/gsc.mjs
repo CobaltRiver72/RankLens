@@ -48,6 +48,8 @@ const SCOPE = "https://www.googleapis.com/auth/webmasters.readonly";
 // owner untick it; the scopes the token really holds are read from the token response and stored beside the refresh token (hasScope()).
 export const SCOPE_ANALYTICS = "https://www.googleapis.com/auth/analytics.readonly";
 export const SCOPE_SEARCH_CONSOLE = SCOPE;
+// Requested only by the owner's explicit Business Profile connect action. Never added to ordinary Google consent.
+export const SCOPE_BUSINESS_PROFILE = "https://www.googleapis.com/auth/business.manage";
 const GSC_BASE = "https://www.googleapis.com/webmasters/v3";
 
 function readJson(p) {
@@ -218,7 +220,7 @@ function takePendingState(presented) {
 let pendingState = null; // {state, at} | null
 
 /** @param {string} redirectUri computed by the caller from its own runtime port */
-export function buildAuthUrl(redirectUri) {
+export function buildAuthUrl(redirectUri, { businessProfile = false } = {}) {
   const cfg = getConfig();
   if (!cfg) throw new Error("Google OAuth client not configured yet — paste your Client ID + Secret first.");
   const state = randomBytes(16).toString("hex");
@@ -230,7 +232,7 @@ export function buildAuthUrl(redirectUri) {
     response_type: "code",
     // Both permissions in one consent. include_granted_scopes keeps whatever this account already granted RankLens, so asking again
     // never narrows it; the owner may still untick one (granular consent) and Search Console keeps working without Analytics.
-    scope: `${SCOPE} ${SCOPE_ANALYTICS}`,
+    scope: `${SCOPE} ${SCOPE_ANALYTICS}${businessProfile === true ? ` ${SCOPE_BUSINESS_PROFILE}` : ""}`,
     include_granted_scopes: "true",
     access_type: "offline",
     // Forces Google to reissue a refresh_token even if this Google account

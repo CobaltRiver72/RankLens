@@ -1,11 +1,11 @@
 // Authorized reporting release verification. No paid provider calls, website/profile writes, approvals or sending.
-// Default/probe is GET-only. --apply-policy mutates only versioned report defaults; --samples rebuilds unapproved stored drafts.
+// Default/probe is GET-only. --apply-policy changes versioned report defaults; --samples/--fleet rebuild unapproved stored drafts.
 import fs from 'node:fs/promises';import os from 'node:os';import path from 'node:path';import crypto from 'node:crypto';
 const args=new Set(process.argv.slice(2)),outDir=path.resolve('client-data/reporting-v3-preview/live');await fs.mkdir(outDir,{recursive:true});
 let env=process.env;if(!env.RANKLENS_URL||!env.RANKLENS_PASSWORD){const c=JSON.parse(await fs.readFile(os.homedir()+'/.claude.json','utf8'));function find(v){if(v&&typeof v==='object'){if(v.env?.RANKLENS_URL&&v.env?.RANKLENS_PASSWORD)return v.env;for(const x of Object.values(v)){const got=find(x);if(got)return got;}}}env=find(c);}
 if(!env)throw Error('Saved RankLens connection unavailable.');const base=env.RANKLENS_URL.replace(/\/$/,'');
 const login=await fetch(base+'/auth/login',{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({password:env.RANKLENS_PASSWORD}),redirect:'manual'});const cookie=login.headers.getSetCookie().find(c=>c.startsWith('rl_session='))?.split(';')[0];if(!cookie)throw Error('Cannot sign in.');
-async function request(url,body){if(body && !((url==='/api/reports/policy'&&args.has('--apply-policy'))||(url.startsWith('/api/reports/build?')&&args.has('--samples'))))throw Error('Unapproved release action.');const r=await fetch(base+url,{method:body?'POST':'GET',headers:{cookie,...(body?{'content-type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(180000)});const type=r.headers.get('content-type')??'';if(!type.includes('json'))throw Error(`New reporting route is not live (${r.status}, ${type}).`);const b=await r.json();if(!r.ok||b.ok===false)throw Error(`${url}: ${b.message??r.status}`);return b;}
+async function request(url,body){if(body && !((url==='/api/reports/policy'&&args.has('--apply-policy'))||(url.startsWith('/api/reports/build?')&&args.has('--samples'))||(url==='/api/reports/build-all'&&args.has('--fleet'))))throw Error('Unapproved release action.');const r=await fetch(base+url,{method:body?'POST':'GET',headers:{cookie,...(body?{'content-type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(180000)});const type=r.headers.get('content-type')??'';if(!type.includes('json'))throw Error(`New reporting route is not live (${r.status}, ${type}).`);const b=await r.json();if(!r.ok||b.ok===false)throw Error(`${url}: ${b.message??r.status}`);return b;}
 const hash=v=>crypto.createHash('sha256').update(typeof v==='string'?v:JSON.stringify(v)).digest('hex');
 const policy=await request('/api/reports/policy');if(policy.release!=='reporting-v3-2026-11-06-r1')throw Error('Unexpected live reporting release.');
 const result={at:new Date().toISOString(),release:policy.release,version:policy.version,health:await request('/healthz'),google:await request('/api/companion/v1/gsc/status'),preview:policy};
@@ -20,4 +20,20 @@ if(args.has('--samples')){
   const stem=p.name.replace(/[^a-z0-9]+/gi,'-')+'-'+month;await fs.writeFile(path.join(outDir,stem+'.html'),after.html);await fs.writeFile(path.join(outDir,stem+'.json'),JSON.stringify({before,after,layoutBefore,layoutAfter},null,2));await fs.writeFile(path.join(outDir,'live-sample-verification.json'),JSON.stringify(result,null,2));console.log(JSON.stringify({phase:'verified-live-draft',client:p.name,month,builds:after.builds,editsPreserved,readiness:entry.readiness?.state,version:entry.version}));if(!editsPreserved)throw Error('An owner edit changed; stop release verification.');
  }
  const final=await request('/__vault/tables?names=project,workItem');result.preservedOwnerPlans=(tables.workItem??[]).filter(w=>w.projectId===selected[0].id&&['gbp-details','weekly-gbp-posts','tint-law-faq'].some(s=>w.dedupeKey?.endsWith(s))).map(w=>({id:w.id,unchanged:JSON.stringify(w)===JSON.stringify(final.tables.workItem.find(x=>x.id===w.id))}));if(result.preservedOwnerPlans.some(x=>!x.unchanged))throw Error('A saved 407 plan changed.');await fs.writeFile(path.join(outDir,'live-sample-verification.json'),JSON.stringify(result,null,2));
+}
+if(args.has('--fleet')){
+ const before=await request('/api/reports?month=2026-10');
+ const approved=[];
+ for(const month of before.months??[])for(const row of (await request('/api/reports?month='+month)).reports??[]){if(row.status==='approved'){const report=(await request(`/api/reports/one?client=${encodeURIComponent(row.client)}&month=${month}`)).report;approved.push({client:row.client,month,hash:hash(report)});}}
+ const run=await request('/api/reports/build-all',{});
+ const after=await request('/api/reports?month=2026-10');
+ const projects=(await request('/__vault/tables?names=project')).tables.project;
+ const eligible=projects.filter(p=>!p.trashedAt&&!p.deletedAt&&!p.archivedAt&&!['inactive','archived','cancelled'].includes(p.status)&&p.seo!==false&&!p.isSample&&!/\(sample\)/i.test(p.name??''));
+ const verification=[];
+ for(const p of eligible){const r=(await request(`/api/reports/one?client=${encodeURIComponent(p.id)}&month=2026-10`)).report;verification.push({client:p.name,id:p.id,status:r?.status,version:r?.report?.builtWith?.reportVersion,builds:r?.builds,readiness:r?.report?.readiness?.state});}
+ for(const a of approved){a.unchanged=a.hash===hash((await request(`/api/reports/one?client=${encodeURIComponent(a.client)}&month=${a.month}`)).report);}
+ const evidence={at:new Date().toISOString(),release:policy.release,run:run.run,eligible:eligible.length,verification,approved,afterAuto:after.auto};await fs.writeFile(path.join(outDir,'live-fleet-verification.json'),JSON.stringify(evidence,null,2));
+ const failed=verification.filter(r=>r.status!=='approved'&&r.version!==policy.version);
+ console.log(JSON.stringify({phase:'verified-live-fleet',run:run.run,eligible:eligible.length,versioned:verification.filter(r=>r.version===policy.version).length,approvedFrozen:approved.length,failures:failed.length}));
+ if(run.run.failed||failed.length||approved.some(a=>!a.unchanged))throw Error('Fleet verification has unresolved failures.');
 }

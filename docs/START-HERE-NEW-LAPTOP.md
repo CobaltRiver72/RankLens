@@ -105,6 +105,10 @@ notes, which hold the user's HARD RULES), and the handoff log
 
 ## Progress log
 
+### 2026-11-06: reporting system v3 repair
+
+Shared calculations, date/source cohorts, AI/GBP reporting, brand identity, evidence-backed work, client-specific priorities, setup information and versioned fleet defaults are implemented in release `reporting-v3-2026-11-06-r1`. The five-client October/November automatic/retained replay passes 163 assertions; the separate current 407 build-24 handoff passes 16 preservation assertions; 48 regression suites and the checked production build pass. The fleet migration proof covers 45 eligible clients, two exclusions and seven exact legacy AI hides. Native GBP activation still needs explicit owner consent, authorized mapping and confirmed Google API approval. Final deployment/live receipts and previews are recorded in the reporting review folder's `STATUS.md`; implementation alone does not establish deployment. See `docs/REPORTING-SYSTEM-V3.md`.
+
 - 2026-10-01 (old laptop): handoff written; R2 files verified live; Pristinedetailmn disconnected. Next: Stage 1 step 1 (re-review Session D).
 
 Newest entry last. Every entry: the date, what was done, what was verified and how, what's next. (The laptop that takes over mid-task starts from the last entry.)
