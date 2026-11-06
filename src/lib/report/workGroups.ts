@@ -48,6 +48,7 @@ export const groupOf = (kind: string): { key: string; label: string; side: WorkS
 export interface WorkLine {
   /** The work item's id, so the owner can edit the line it came from. */
   id: string;
+  kind?: string;
   line: string;
   doneOn: string;
   /** "Title: old → new" kept with the item: from the proof, or the owner's own note. */
@@ -81,7 +82,7 @@ export function buildWorkGroups(done: readonly GroupWork[]): WorkGroup[] {
           // A redirect or a placed link keeps page addresses in its proof: the client line already says it in words, so the addresses are left off the page.
           const wordsOnly = w.proof?.source === "redirect" || w.proof?.source === "placement";
           const ba = !wordsOnly && (w.proof?.before || w.proof?.after) ? `${w.proof?.before ? `${w.proof.before} → ` : ""}${w.proof?.after ?? ""}` : "";
-          return { id: w.id, line: safeLine(w.clientLine || defaultLine(w), defaultLine(w)), doneOn: (w.doneOn || w.doneMonth) as string, ...(ba ? { beforeAfter: ba } : {}), proven: w.doneBy === "evidence", ...(w.proof?{proof:w.proof}:{}) };
+          return { id: w.id, kind: w.kind, line: safeLine(w.clientLine || defaultLine(w), defaultLine(w)), doneOn: (w.doneOn || w.doneMonth) as string, ...(ba ? { beforeAfter: ba } : {}), proven: w.doneBy === "evidence", ...(w.proof?{proof:w.proof}:{}) };
         }),
     }))
     .filter((g) => g.items.length);

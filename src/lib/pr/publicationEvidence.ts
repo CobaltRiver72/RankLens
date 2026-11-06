@@ -24,7 +24,7 @@ const publicIndex = (obs: IndexObservation[] | undefined, today: string) => {
 export function publicationCampaigns(clientId: string, month: string, today: string, releases: readonly PrRelease[], rows: readonly SyndicationRecord[]): PublicationCampaign[] {
   return releases.filter(r => r.projectId===clientId).flatMap(r => {
     const ev = r.publicationEvidence;
-    if (!ev || (ev.campaignMonth ?? r.month) !== month || ev.status !== 'published' || !day(ev.recordedOn) || ev.recordedOn > today || (ev.publishedOn && (!day(ev.publishedOn) || ev.publishedOn > today))) return [];
+    if (!ev || (ev.campaignMonth ?? r.month) !== month || (ev.campaignMonth && !/^\d{4}-(0[1-9]|1[0-2])$/.test(ev.campaignMonth)) || ev.status !== 'published' || !day(ev.recordedOn) || ev.recordedOn > today || (ev.publishedOn && (!day(ev.publishedOn) || ev.publishedOn > today))) return [];
     const seen = new Set<string>();
     const placements: PublicationPlacement[] = [];
     for (const row of rows) {

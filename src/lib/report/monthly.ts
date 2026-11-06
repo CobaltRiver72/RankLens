@@ -440,7 +440,7 @@ export function buildReport(i: ReportInput): ClientReport {
   // --- work done in the month ---
   const unsupported = work.filter(w=>w.status==='done' && w.doneOn?.startsWith(i.month) && w.doneBy==='evidence' && (!w.proof?.at || !w.proof.source || ['gbp-change','gbp-replies','recorded-external'].includes(w.proof.source) && w.proof.ownership!=='agency'));
   if(unsupported.length)notes.push(`Completed-work evidence needs review: ${unsupported.length} saved records lack dated agency evidence and are excluded from completed totals.`);
-  const done = work.filter((w) => w.status === "done" && (w.doneOn?.startsWith(i.month) || (!w.doneOn && w.doneBy === "owner" && w.doneMonth === i.month && i.month <= i.today.slice(0,7) && (!i.startedOn || i.startedOn.slice(0,7) < i.month))) && !unsupported.some(x=>x.id===w.id));
+  const done = work.filter((w) => w.status === "done" && (w.doneOn?.startsWith(i.month) || (!w.doneOn && w.doneBy === "owner" && w.doneMonth === i.month && i.month <= i.today.slice(0,7) && (!i.startedOn || i.startedOn.slice(0,7) <= i.month))) && !unsupported.some(x=>x.id===w.id));
   const areaOf = (w: ReportWork) => (w.area as WorkArea | undefined) ?? "onpage";
   const byArea = AREA_ORDER.map((area) => ({
     area,
