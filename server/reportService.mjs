@@ -45,7 +45,7 @@ const SHARE_BACKFILL_MONTHS = 6;
 const SHARE_SOFAR_EVERY = 20 * HOUR;
 /** The parts of a report the owner can take out before approving it. */
 const HIDEABLE = new Set(["marketShare"]);
-const TABLES = ["project", "workItem", "linkPlanItem", "prRelease", "syndication", "issue", "annotation", "googleUpdate", "trackedKeyword"];
+const TABLES = ["project", "workItem", "linkPlanItem", "prRelease", "syndication", "issue", "annotation", "googleUpdate", "trackedKeyword", "servicePage", "profileEntry"];
 const bad = (status, code, message) => Object.assign(new Error(message), { status, code });
 const ym = (ms) => new Date(ms).toISOString().slice(0, 7);
 /** The page a report is saved as. It must pass the hard rules (the agency's name, "disavow") whatever text built it; otherwise nothing is saved. */
@@ -214,7 +214,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
     // A report is built from the vault as it is now, not from a table read a moment ago (the Work Log was just written by the evidence run).
     clearTableCache();
     const { tables } = await readTables(TABLES);
-    return reportFor({ ...p, reportSettings: settingsOf(prefsFor(p.id)), domain: projectDomain(p) ?? undefined }, { month, today: new Intl.DateTimeFormat("en-CA",{timeZone:"America/Los_Angeles",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(now())), preparedBy, tables, withResults: true, share, hidden, selection, kpis, shareAt });
+    return reportFor({ ...p, reportSettings: settingsOf(prefsFor(p.id)), domain: projectDomain(p) ?? undefined }, { month, today: await ownerDate(), preparedBy, tables, withResults: true, share, hidden, selection, kpis, shareAt });
   }
   const make = buildFor ?? defaultBuild;
   // The owner's own headline replaces the built one on the page; the built one is kept (`builtHeadline`) so it can come back.

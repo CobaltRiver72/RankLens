@@ -92,6 +92,7 @@ export interface ReportWork {
   kind: string;
   title: string;
   status: string;
+  priority?: string;
   area?: string;
   subjectKind?: string;
   subjectValue?: string;
@@ -557,7 +558,8 @@ export function buildReport(i: ReportInput): ClientReport {
   // --- next month ---
   const listing=plannedNext.find(w=>['gmb-services','gmb-categories','gmb-hours'].includes(w.kind));
   const posts=plannedNext.find(w=>w.kind==='gmb-post');
-  const specific=plannedNext.find(w=>w.subjectKind==='page' && ['faq','copy','service-page','new-page','headings','title-meta'].includes(w.kind) && w.source!=='monthly-standard-v3') ?? plannedNext.find(w=>w.stepKey==='client');
+  const ownerSpecific=plannedNext.find(w=>w.plannedFor===next && w.priority==='high' && w.source!=='monthly-standard-v3' && !['gmb-services','gmb-categories','gmb-hours','gmb-post'].includes(w.kind));
+  const specific=ownerSpecific ?? plannedNext.find(w=>w.subjectKind==='page' && ['faq','copy','service-page','new-page','headings','title-meta'].includes(w.kind) && w.source!=='monthly-standard-v3') ?? plannedNext.find(w=>w.stepKey==='client');
   const primary=[listing,posts,specific].filter((w):w is ReportWork=>!!w);
   const planned=[...primary,...plannedNext.filter(w=>!primary.some(p=>p.id===w.id))];
   // Keep each priority linked to its real record. Overdue items retain their original status and due date.

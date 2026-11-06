@@ -32,4 +32,4 @@ Passed 11 new `report_fixes_*_check.ts` files and the three updated report custo
 
 ## November 6 fleet repair
 
-The consolidated reporting repair extends these existing fixes. See `docs/REPORTING-SYSTEM-V3.md`; release `reporting-v3-2026-11-06-r1`. The handoff STATUS records actual deployment/live verification separately.
+The consolidated reporting repair extends these existing fixes. See `docs/REPORTING-SYSTEM-V3.md`; release `reporting-v3-2026-11-06-r2`. The handoff STATUS records actual deployment/live verification separately.

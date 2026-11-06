@@ -31,7 +31,7 @@ export function reportReadiness(r:ClientReport, warnings:string[]=[]):ReportRead
  if(r.next.items.length<3 || r.next.items.slice(0,3).some(i=>i.planStatus==='proposed'||!i.owner||i.owner.startsWith('Unassigned')))add('next-plan','review','The next work plan contains proposals or unassigned work.','Assign the agency role and confirm any proposed work or timing in the Work Plan.');
  if(r.search?.queryRows?.some(q=>q.brandClass==='unclassified'))add('identity-classification','review','Some searches may name this business or a competitor.','Review the unclassified searches and save approved aliases or exclusions.');
  if(r.goals?.comparison?.verified===false)add('goal-measurement-basis','review',r.goals.comparison.reason,'Review the goal against the saved calculation version and measured searches; target values are unchanged.');
- if(warnings.length)add('owner-copy-conflict','review',warnings.join(' '),'Review the saved copy against the refreshed evidence.');
+ if(warnings.length)add('owner-copy-conflict',warnings.some(w=>/edited numbers no longer match|edited label changes (?:a completed-work count into a search count|a map-scan count into a picture count)/.test(w))?'invalid':'review',warnings.join(' '),'Review the saved copy against the refreshed evidence.');
  const health=(key:string,source:string,fallback:{state:string;reason:string})=>({source,...(r.dataStates?.[key]??fallback)});
  const dataHealth=[
   health('search','Search Console',{state:r.search?'measured':'disconnected',reason:r.search?`${r.search.period.start} to ${r.search.period.end}; ${r.search.timeZone??'source days'}`:r.gaps?.find(x=>/Search Console|search data/i.test(x))??'No eligible stored Search Console period.'}),

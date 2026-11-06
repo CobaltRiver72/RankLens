@@ -1,6 +1,6 @@
 # Reporting system v3 repair
 
-Release ID: `reporting-v3-2026-11-06-r1`. Calculation/policy version: `2026-11-06-reporting-v3`.
+Release ID: `reporting-v3-2026-11-06-r2`. Calculation/policy version: `2026-11-06-reporting-v3`.
 
 This extends the existing monthly builder, Work Plan, evidence ledger, report store, scheduler, UI and MCP. It does not introduce a second application or a second work ledger. Approved report HTML stays frozen, including legacy approved exports without branding metadata.
 
@@ -42,6 +42,10 @@ Focused regressions cover calculation dates/cohorts, all source states, actual A
 
 The live Google connection was read on November 6. It holds `webmasters.readonly` and `analytics.readonly`; `business.manage` is absent. Native profile activation therefore needs the owner's explicit permission opt-in and an owner-confirmed authorized account/location mapping. Google Cloud Business Profile API access approval must also be confirmed. No permission flow or native Google refresh was initiated during validation. A dated native export can supply evidence independently.
 
-Unassigned agency roles and proposed timing remain grouped Work Plan exceptions. A saved submission does not establish approval, a live publication date or placements. 407's November release needs its publication/editorial status reconciled from actual evidence. Reports remain drafts until Kalraj approves them; this repair never approves or sends.
+Unassigned agency roles and proposed timing remain grouped Work Plan exceptions. A saved submission does not establish approval, a live publication date or placements. 407's later owner edits record November 5 publication evidence and replace the FAQ with the existing citations campaign. Preserve these newer records; the PR module's draft/approval mismatch still requires owner/editorial reconciliation. Ten team-confirmed links remain separate from verified URLs/publication dates. Reports remain drafts until Kalraj approves them; this repair never approves or sends.
 
 Implementation, deployment and verified-live status are recorded separately in the handoff folder's `STATUS.md` and the private delivery evidence. A successful local build is not a live deployment claim.
+
+The r2 live review also verifies client priorities outside service-page work: an owner-recorded current-month citations or other high-priority task takes precedence over a generated service proposal. Dropped work is not revived, and the former proposal remains an unchanged internal proposal rather than being silently deleted.
+
+Live-path follow-up: the default server builder reads core service/profile tables, owner-zone dates apply to default builds, and optional screenshot link/download/body reads stop after ten seconds with a retained-source gap. Dated GBP exports reject future rows in the actual location timezone. Semantic count-label conflicts and stale edited numbers block approval while retaining original edits for reconciliation. The saved service-query section renders a responsive semantic table without changing its owner text, exact values or missing-row explanation.

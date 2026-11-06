@@ -13,6 +13,7 @@ import { esc } from "./brand/parts.ts";
 import { plainText, pageName } from "./brand/plain.ts";
 import { withId, layOut, type IdSection } from "./custom.ts";
 import { reportCopy } from "./content.ts";
+import { serviceQueryTable } from "./serviceQueryTable.ts";
 import { resolveEditorial, noteHtml, glossaryEntries } from "./editorial.ts";
 import { applySelection } from "./selectionApply.ts";
 import { resolvedCards } from "./cards.ts";
@@ -177,6 +178,8 @@ export function renderV2(input:ClientReport,brand:BrandSpec=SP_BRAND,automaticCo
   const gone=[...new Set([...(r.hidden??[]),...(r.custom?.hidden??[])])];
   const kpiBlocks=(r.custom?.kpis??[]).flatMap(k=>{const result=r.kpis?.find(x=>x.id===k.id);return result?[{id:k.id,title:k.title??"",text:"",after:k.after,html:renderKpiHtml(k,result,brand)}]:[]});
   const custom={order:[],notes:{},charts:{donut:true,bars:true},...r.custom,hidden:gone,blocks:[...(r.custom?.blocks??[]),...kpiBlocks]};
+  const copyEdits={...r.custom?.content,...r.custom?.clientContent,...r.custom?.draftContent};
+  custom.blocks=custom.blocks.map(b=>Object.entries(copyEdits).some(([id,edit])=>(id===b.id||id.startsWith(`${b.id}/`))&&!edit.auto)?b:{...b,html:serviceQueryTable(b)??b.html});
   const laid=layOut(v2Sections(r),custom).sections;
   let part="";
   const sections=laid.map(s=>{const group=s.group==="part1"||s.group==="custom"?"part1":"part2";const band=group!==part?`<div class="part${group==="part2"?" two":""}" data-report-scope="${group}">${group==="part1"?'Part 1 · The one-minute read<small>The main results, our work, the honest part and what comes next.</small>':'Part 2 · The details<small>Every number behind Part 1, with where it came from.</small>'}</div>`:"";part=group;return band+s.html}).join("");

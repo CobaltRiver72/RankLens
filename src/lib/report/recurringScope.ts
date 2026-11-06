@@ -37,7 +37,11 @@ export function recurringScopeCandidates(p:ScopeProject, month:string, services:
       puts.push({...row,owner:priority.owner||owner,planStatus:priority.approved===true?'approved':'recorded',targetService:service!.name,policyVersion:WORK_SCOPE_VERSION,clientLine:priority.text,...(due&&due.slice(0,7)===month?{dueOn:due}:{})});
     }
   }
-  const existingSpecific=[...planned,...puts].find(w=>!w.source?.startsWith('monthly-standard') && ['faq','copy','service-page','new-page','headings','title-meta'].includes(w.kind)&&w.subjectKind==='page'&&w.subjectValue);
+  // An owner's client priority may be citations or another off-page task, not only a service-page edit.
+  const nonRecurringSpecific=(w:WorkItem)=>!w.source?.startsWith('monthly-standard') && !['gmb-services','gmb-categories','gmb-hours','gmb-post'].includes(w.kind);
+  const ownerSpecific=planned.find(w=>nonRecurringSpecific(w) && (context.approvedPriorities??[]).some(p=>normalized(p.text)===normalized(w.clientLine||w.title)))
+    ?? planned.find(w=>nonRecurringSpecific(w)&&w.priority==='high'&&w.plannedFor===month);
+  const existingSpecific=ownerSpecific ?? [...planned,...puts].find(w=>nonRecurringSpecific(w) && specificKinds.has(w.kind)&&w.subjectKind==='page'&&w.subjectValue);
   const gap=context.serviceGaps?.find(g=>own.some(s=>s.id===g.serviceId));
   const chosen=(gap&&own.find(s=>s.id===gap.serviceId))||own.find(s=>s.url&&s.keywords?.length)||own.find(s=>s.url)||own[0];
   const specs=[

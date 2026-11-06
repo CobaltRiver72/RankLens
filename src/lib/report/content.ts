@@ -77,6 +77,8 @@ export function reportCopy(html: string, client: ContentEdits = {}, draft: Conte
     items.push({id,kind,auto,text:e?.text ?? auto,hidden:!!e?.hidden,source,editable});
     // A rebuild must never silently reuse edited numbers after their evidence changes.
     if (e?.text && !numbersAllowed(e.text, auto)) warnings.push(`${id}: edited numbers no longer match the automatic copy. Re-sync this item or revise it.`);
+    if(e?.text && /pieces of work (?:finished|done)/i.test(auto) && /(?:searches|keywords).*(?:checked|tracked)/i.test(e.text))warnings.push(`${id}: edited label changes a completed-work count into a search count. Revert this label or use the actual checked-search source.`);
+    if(e?.text && /map scans in this month/i.test(auto) && /pictures (?:shown|displayed)/i.test(e.text))warnings.push(`${id}: edited label changes a map-scan count into a picture count. Revert this label or use the actual selected-picture source.`);
     return e;
   }
   // Group h3 sub-parts: the switch controls their heading, description and table together.
@@ -104,7 +106,7 @@ export function reportCopy(html: string, client: ContentEdits = {}, draft: Conte
       const find = (x: Node) => { if (x !== n && x.tag === "table") return; if (x.tag === "tr") rows.push(x); else x.children.forEach(find); };
       find(n);
       const headers = rows.find(r=>r.children.some(c=>c.tag==="th"))?.children.filter(c=>c.tag==="th");
-      if (headers) for (const r of rows) r.children.filter(c=>c.tag==="td").forEach((c,i)=>{c.columnHeader=headers[i];});
+      if (headers) for (const r of rows) r.children.filter(c=>c.tag==="td"||c.tag==="th").forEach((c,i)=>{if(c.tag==='td'&&Number(attr(c,'colspan')||1)===1)c.columnHeader=headers[i];});
     }
     n.copyId = path;
     const auto = active ? textOf(n) : "";

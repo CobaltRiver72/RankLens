@@ -26,6 +26,7 @@ import { buildMarketShare } from "../../src/lib/report/marketShare.ts";
 import { gbpxRead } from "./gbpExtras.mjs";
 import { kpiResults } from "./reportKpi.mjs";
 import { fileLink } from "../filesSource.mjs";
+import { inlineReportImage } from "../reportImage.mjs";
 import { market } from "./competitors.mjs";
 import { buildReport, prevMonth } from "../../src/lib/report/monthly.ts";
 import { withoutAssets } from "../../src/lib/report/brand/skin.ts";
@@ -40,7 +41,6 @@ const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(
 const lastMonth = () => prevMonth(isoDay(Date.now()).slice(0, 7));
 /** Most finished items given an early "did it work?" read per report (each is a series read). */
 
-const MAX_INLINE_PICTURE = 2 * 1024 * 1024;
 
 /**
  * The map grid, Business Profile, AI answers and Google pictures the server holds for one client (whichever exist). The pictures are
@@ -62,15 +62,9 @@ async function localFor(p, month, tracked = [], selection = null) {
   local.shots = (
     await Promise.all(
       (local.shots ?? []).slice(0, 6).map(async (s) => {
-        try {
-          const res = await fetch((await fileLink(s.sha256)).url);
-          const type = res.headers.get("content-type") || "image/png";
-          const bytes = Buffer.from(await res.arrayBuffer());
-          if (!res.ok || !/^image\//.test(type) || bytes.length > MAX_INLINE_PICTURE) return null;
-          return { ...s, dataUri: `data:${type};base64,${bytes.toString("base64")}` };
-        } catch {
-          return null;
-        }
+        const image=await inlineReportImage(s,{linkFor:fileLink});
+        if(image.reason)(local.notes??=[]).push(`Google result picture for "${s.keyword}": ${image.reason} The stored search measurements are retained.`);
+        return image.shot;
       }),
     )
   ).filter(Boolean);
