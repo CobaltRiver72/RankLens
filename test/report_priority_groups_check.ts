@@ -13,6 +13,11 @@ const work:PriorityGroupWork[]=[
 const before=JSON.stringify(work),groups=nativePriorityGroups('a','2026-11',work)!;assert.equal(groups.length,3);assert.equal(groups.flatMap(g=>g.items).length,6);assert.equal(JSON.stringify(work),before,'Grouping cannot mutate the ledger');
 for(const child of groups.flatMap(g=>g.items)){const original=work.find(w=>w.id===child.id)!;for(const key of ['id','title','kind','status','plannedFor','dueOn','owner','planStatus','cadence']as const)assert.equal(child[key],original[key],`Original ${key} retained`);}
 const seven=nativePriorityGroups('a','2026-11',[...work,{...base,id:'hours',kind:'gmb-hours',title:'Review recorded hours'}])!;assert.equal(seven.length,3);assert.equal(seven.flatMap(group=>group.items).length,7);
+const combined=work.filter(w=>w.id!=='cloud').map(w=>w.id==='citations'?{...w,clientLine:'Prepare 13 new cloud links and 17 combined citations.'}:w),combinedBefore=JSON.stringify(combined);
+const combinedGroups=nativePriorityGroups('a','2026-11',combined)!;
+assert.equal(combinedGroups.length,3);assert.equal(combinedGroups[2].items.length,1,'A real combined campaign remains one child record');assert.equal(combinedGroups[2].items[0].id,'citations');assert.equal(JSON.stringify(combined),combinedBefore);
+assert.match(priorityGroupCards(combinedGroups)[2].text,/13 new cloud links and 17 combined citations/);
+assert.equal(nativePriorityGroups('a','2026-11',combined.map(w=>w.id==='citations'?{...w,clientLine:'Review ordinary citations.'}:w)),undefined,'A citation record alone does not invent a cloud delivery plan');
 assert.equal(groups[1].items[0].plannedFor,'2026-10');assert.equal(groups[1].items[0].dueOn,'2026-10-30');assert.equal(groups[1].items[0].status,'doing');
 for(const missing of ['listing','posts','schema','cloud','citations']){const rows=work.filter(w=>w.id!==missing && (missing!=='schema'||w.id!=='speed'));assert.equal(nativePriorityGroups('a','2026-11',rows),undefined,`Missing ${missing} keeps the ordinary priorities`);}
 for(const status of ['done','dropped','inactive'])assert.equal(nativePriorityGroups('a','2026-11',work.map(w=>w.id==='cloud'?{...w,status}:w)),undefined);

@@ -33,7 +33,7 @@ export function rankingsHeadline(k: RankingsPart): { s: number; t: string }[] {
   if (r.reachedTop3.length) out.push({ s: 90, t: `${r.reachedTop3.length} search${r.reachedTop3.length === 1 ? "" : "es"} reached the top 3 on Google: ${list(r.reachedTop3)}.` });
   if (r.mapReachedTop3.length) out.push({ s: 88, t: `${r.mapReachedTop3.length} search${r.mapReachedTop3.length === 1 ? "" : "es"} reached the top 3 on the Google map: ${list(r.mapReachedTop3)}.` });
   if (r.reachedPage1.length) out.push({ s: 85, t: `${r.reachedPage1.length} search${r.reachedPage1.length === 1 ? "" : "es"} reached page 1 of Google: ${list(r.reachedPage1)}.` });
-  if (r.googlePage1Now) out.push({ s: r.reachedPage1.length ? 45 : 60, t: `${r.googlePage1Now} of the ${r.tracked} searches we track are on page 1 of Google${r.comparable ? `, against ${r.googlePage1Start} of ${r.comparable} at the start of the month` : ""}.` });
+  if (r.googlePage1Now) out.push({ s: r.reachedPage1.length ? 45 : 60, t: `${r.googlePage1Now} of the ${r.tracked} searches we track are on page 1 of Google${r.comparable > 0 && r.comparable === r.tracked ? `, against ${r.googlePage1Start} of ${r.comparable} at the start of the month` : ""}.` });
   if (r.phone && r.phone.tracked) out.push({ s: 44, t: `On a phone, ${r.phone.page1Now} of the ${r.phone.tracked} searches checked on a phone are on page 1 of Google.` });
   return out.map((h) => ({ ...h, t: h.t.replace(/on Google/g, `on Google (${device})`).replace(/of Google/g, `of Google (${device})`) }));
 }

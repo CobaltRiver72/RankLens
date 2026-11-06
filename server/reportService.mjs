@@ -163,7 +163,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
     if(r.status==="approved"){const mark=markOf(r.html);const brand=mark.key && mark.key!==brandKey(cur)?mark.key.startsWith("agency:")?{kind:"agency",agencyId:mark.key.split(":")[1],name:mark.name??"an agency"}:{kind:"sp",name:SP_BRAND.name}:r.brand??brandLabel(cur);return {...r,brand};} // Exact approved HTML is immutable, including legacy pages.
     if (!r.html) return { ...r, brand: brandLabel(cur) };
     if (kind === "monthly" && r.status === "draft" && r.report) {
-      const report = decorate(r.report, r.client, r.month);
+      const report = decorate(r.report, r.client, r.month,!!r.headlineEdit?.length);
       return {...r, report, html:guardedHtml(report, r.preparedBy, cur), brand:brandLabel(cur)};
     }
     const mark = markOf(r.html);
@@ -202,8 +202,10 @@ export function createReportService({ store, vault, buildFor, available = null, 
     return { reportVersion: REPORT_POLICY_VERSION, release:REPORT_RELEASE_ID, presentationVersion:REPORT_PRESENTATION_VERSION, settings: settingsOf(prefsFor(clientId)), rankings: r?.selection?.rankings ?? null, mapGrid: r?.selection?.mapGrid ?? null, kpis: r?.kpis ?? [] };
   };
   /** The report with this client's preferences, this draft's edits and its goals laid on (stored in the report, so the page and an approved report keep what they were made with). */
-  function decorate(report, clientId, month) {
+  function decorate(report, clientId, month,ownerHeadline=false) {
     const { custom: _c, goals: _g, ...base } = report;
+    // Repair only the recognized legacy generated comparison; saved owner headlines retain their words.
+    if(!ownerHeadline&&!base.builtHeadline && base.rankings?.summary.comparable!==base.rankings?.summary.tracked)base.headline=base.headline.map(line=>line.replace(/^(\d+ of the \d+ searches we track are on page 1 of Google(?: \((?:phone|computer)\))?), against \d+ of \d+ at the start of the month\.$/,'$1.'));
     const custom = resolveCustom(prefsFor(clientId), editsFor(clientId, month));
     if (custom?.kpis) custom.kpis = custom.kpis.filter((k) => reportMetricAllowed(k.metric, settingsOf(prefsFor(clientId))));
     const next = nextMonthOf(month);
@@ -692,7 +694,11 @@ export function createReportService({ store, vault, buildFor, available = null, 
       for (const item of extra.items) if (!byId.has(item.id)) byId.set(item.id,item);
       warnings.push(...extra.warnings.filter(w=>!w.includes("not present in the current automatic report")));
     }
-    for(const id of Object.keys({...client,...draft})) if(!byId.has(id)) warnings.push(`${id}: this item is not present in the current automatic report; its edit is kept.`);
+    const edits={...client,...draft},retired='gbp/part.actions-on-your-google-profile';
+    for(const [id,edit] of Object.entries(edits)) {
+      const intendedGlobalHide=MONTHLY_STANDARD.visibility.profileActions===false && edit?.hidden===true && (id===retired||id.startsWith(retired+'/'));
+      if(!byId.has(id)&&!edit?.auto&&!intendedGlobalHide)warnings.push(`${id}: this item is not present in the current automatic report; its edit is kept.`);
+    }
     return {items:[...byId.values()],warnings};
   }
 

@@ -25,5 +25,8 @@ export function syncHeadlineNumbers(lines: string[], r: ClientReport): string[] 
 export function headlineNumberWarnings(r: ClientReport): string[] {
   if (!r.builtHeadline) return [];
   const synced = syncHeadlineNumbers(r.headline,r);
-  return r.headline.flatMap((line,i) => line === synced[i] ? [] : [`Headline line ${i+1} has stale ranking numbers. Current page 1: ${r.rankings?.summary.googlePage1Now} of ${r.rankings?.summary.tracked}; map top 3: ${r.rankings?.summary.mapTop3Now}. Use edit_report_draft resyncNumbers:true or revise it.`]);
+  return r.headline.flatMap((line,i) => {
+    const s=r.rankings?.summary,mixed=!!s&&s.comparable>0&&s.comparable<s.tracked&&/page 1 of Google(?: \((?:phone|computer)\))?, against \d+ of \d+ at the start of the month/.test(line);
+    return [...(line===synced[i]?[]:[`Headline line ${i+1} has stale ranking numbers. Current page 1: ${s?.googlePage1Now} of ${s?.tracked}; map top 3: ${s?.mapTop3Now}. Use edit_report_draft resyncNumbers:true or revise it.`]),...(mixed?[`Headline line ${i+1} compares the full current roster with a smaller earlier sample. Keep the current count separate from the matched comparison.`]:[])];
+  });
 }

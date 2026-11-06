@@ -11,6 +11,7 @@ export interface NativePriorityGroup {id:'google-profile'|'website-technical'|'l
 const listing=new Set(['gmb-categories','gmb-services','gmb-hours']);
 const technical=new Set(['schema','schema-sameas','technical','technical-seo','canonical','indexing','sitemap','speed','redirect']);
 const citations=new Set(['citation','citations','citations-campaign','local-citations']);
+const combinedCloud=(w:PriorityGroupWork)=>citations.has(w.kind)&&/\b[1-9]\d*\s+(?:new\s+)?cloud[- ]links?\b/i.test(`${w.title} ${w.clientLine??''}`);
 /** Group only a complete saved plan. Never creates tasks, targets, dates, ownership or approval. */
 export function nativePriorityGroups(clientId:string,throughMonth:string,work:readonly PriorityGroupWork[]):NativePriorityGroup[]|undefined {
   if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(throughMonth))return;
@@ -20,7 +21,7 @@ export function nativePriorityGroups(clientId:string,throughMonth:string,work:re
   const site=eligible.filter(w=>technical.has(w.kind));
   const links=eligible.filter(w=>w.kind==='cloud-links'||citations.has(w.kind));
   // Requiring both saved subthemes preserves older/sparse plans and avoids inventing missing work.
-  if(!profile.some(w=>listing.has(w.kind))||!profile.some(w=>w.kind==='gmb-post')||!site.length||!links.some(w=>w.kind==='cloud-links')||!links.some(w=>citations.has(w.kind)))return;
+  if(!profile.some(w=>listing.has(w.kind))||!profile.some(w=>w.kind==='gmb-post')||!site.length||!links.some(w=>w.kind==='cloud-links'||combinedCloud(w))||!links.some(w=>citations.has(w.kind)))return;
   const child=(w:PriorityGroupWork):PriorityGroupChild=>({id:w.id,kind:w.kind,title:w.title,...(w.clientLine!==undefined?{clientLine:w.clientLine}:{}),displayTitle:safeLine(w.clientLine||w.title,'Work recorded in the plan.'),status:w.status as 'planned'|'doing',plannedFor:w.plannedFor!,...(w.dueOn!==undefined?{dueOn:w.dueOn}:{}),...(w.owner!==undefined?{owner:w.owner}:{}),...(w.planStatus!==undefined?{planStatus:w.planStatus}:{}),...(w.cadence!==undefined?{cadence:w.cadence}:{}),...(w.dueRule!==undefined?{dueRule:w.dueRule}:{})});
   return [
     {id:'google-profile',title:'Google listing and posts',items:profile.map(child)},

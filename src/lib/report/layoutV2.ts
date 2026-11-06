@@ -234,7 +234,7 @@ section,table,.tiles,.cards,.steps,.grids,.prcard,.vis{min-width:0}td,th{overflo
     break-before: auto !important;
     page-break-before: auto !important;
   }
-  .part { padding: 9px 28px; font-size: 14px; line-height: 1.3; }
+  .part { padding: 9px 28px; font-size: 14px; line-height: 1.3; break-inside: avoid; page-break-inside: avoid; }
   .cover { padding: 28px 28px 22px; }
   .cover h1 { font-size: 32px; margin-top: 12px; }
   .cover .m { margin-top: 14px; padding-top: 10px; font-size: 14px; }
