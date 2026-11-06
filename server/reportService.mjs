@@ -70,7 +70,7 @@ function guardedHtml(report, preparedBy, brand = SP_BRAND) {
  *   sendJson: Function, now?: () => number, log?: Console,
  * }} o
  */
-export function createReportService({ store, vault, buildFor, available = null, evidence = null, snapshotFor, patterns = async () => null, costs = null, overviewAt = null, sendJson, now = Date.now, log = console, liveTtlMs = 30_000, workPlan = null, workPlanGate = null, performance = null, zone = () => "America/Los_Angeles" }) {
+export function createReportService({ store, vault, buildFor, available = null, evidence = null, snapshotFor, patterns = async () => null, costs = null, overviewAt = null, sendJson, now = Date.now, log = console, liveTtlMs = 30_000, workPlan = null, workPlanGate = null, performance = null, readScope = null, zone = () => "America/Los_Angeles" }) {
   let timer = null;
   let baselineTimer = null;
   let summaryTimer = null;
@@ -133,6 +133,8 @@ export function createReportService({ store, vault, buildFor, available = null, 
    */
   async function present(kind, r, snap = null) {
     if (!r) return r;
+    // A just-built draft already contains the validated current render; do not redraw it a second time.
+    if(kind === "monthly" && snap === "just-built" && r.status === "draft"){const mark=markOf(r.html);if(mark.key)return {...r,brand:mark.key.startsWith("agency:")?{kind:"agency",agencyId:mark.key.split(":")[1],name:mark.name??"an agency"}:{kind:"sp",name:SP_BRAND.name}};}
     const cur = await brandOf(r.client, snap);
     if(r.status==="approved"){const mark=markOf(r.html);const brand=mark.key && mark.key!==brandKey(cur)?mark.key.startsWith("agency:")?{kind:"agency",agencyId:mark.key.split(":")[1],name:mark.name??"an agency"}:{kind:"sp",name:SP_BRAND.name}:r.brand??brandLabel(cur);return {...r,brand};} // Exact approved HTML is immutable, including legacy pages.
     if (!r.html) return { ...r, brand: brandLabel(cur) };
@@ -217,6 +219,8 @@ export function createReportService({ store, vault, buildFor, available = null, 
     return reportFor({ ...p, reportSettings: settingsOf(prefsFor(p.id)), domain: projectDomain(p) ?? undefined }, { month, today: await ownerDate(), preparedBy, tables, withResults: true, share, hidden, selection, kpis, shareAt });
   }
   const make = buildFor ?? defaultBuild;
+  // One bounded, version-checked set of reporting tables per read phase; writes stay outside the reused phase.
+  const inReadSnapshot = async (fn) => readScope ? readScope(await vault.read([...TABLES, "reportAgency"]), fn) : fn();
   // The owner's own headline replaces the built one on the page; the built one is kept (`builtHeadline`) so it can come back.
   const withEdit = (report, edit) => (Array.isArray(edit) && edit.length ? { ...report, builtHeadline: report.headline, headline: edit } : report);
 
@@ -564,13 +568,14 @@ export function createReportService({ store, vault, buildFor, available = null, 
     if (month > (await ownerDate()).slice(0,7)) throw bad(400, "bad-request", "That month hasn't started yet.");
     const key = `${clientId}|${month}`;
     if (building.has(key)) return building.get(key);
-    const run = (async () => {
+    const run = inReadSnapshot(async () => {
       const p = await project(clientId);
       const cur = store.get(clientId, month, { body: true });
       if (cur?.status === "approved") throw new Locked();
       policy?.migrate([p],{dryRun:false});
       const preparationExceptions=[];
       try { const gate=await workPlanGate?.(clientId);if(workPlanGate && (!gate || gate.locked))throw new Error(gate?.message??"Tracking readiness could not be confirmed. Complete setup before adding new implementation work.");const plan=await workPlan?.reconcile({clientId,month:nextMonthOf(month),dryRun:false});if(plan?.exceptions?.length)preparationExceptions.push(...plan.exceptions.map(x=>typeof x==="string"?x:x.message??JSON.stringify(x))); } catch(e){preparationExceptions.push(`Work Plan reconciliation: ${e.message}`);}
+      return inReadSnapshot(async () => {
       // The Work Log first: what RankLens can prove is marked done before the report reads it (free).
       try {
         await evidence?.run({ clientId, storedOnly:true });
@@ -578,6 +583,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
         log.warn?.(`[reports] evidence before the report: ${e?.message || e}`);
         preparationExceptions.push(`Completed-work reconciliation: ${e?.message||e}`);
       }
+      return inReadSnapshot(async () => {
       const prepared = typeof preparedBy === "string" ? preparedBy.trim().slice(0, 120) || null : (cur?.preparedBy ?? null);
       // Parts the owner took out stay out across rebuilds (an explicit list, from the section toggle, replaces them).
       const kept = Array.isArray(hide) ? hide.filter((x) => HIDEABLE.has(x)) : ownerHiddenOf(cur?.report);
@@ -604,7 +610,9 @@ export function createReportService({ store, vault, buildFor, available = null, 
       report.sourceFingerprint=fingerprintOf(report);
       if(cur?.report?.sourceFingerprint===report.sourceFingerprint && cur.preparedBy===prepared && markOf(cur.html).key===brandKey(await brandOf(clientId)))return cur;
       return store.saveDraft({ client: clientId, month, report, html: guardedHtml(report, prepared, await brandOf(clientId)), preparedBy: prepared, headlineEdit: edit, now: now() });
-    })().finally(() => building.delete(key));
+      });
+      });
+    }).finally(() => building.delete(key));
     building.set(key, run);
     return run;
   }
@@ -1067,7 +1075,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
       if (req.method === "POST" && p === "/api/reports/build") {
         if (!client) throw bad(400, "client-required", "?client=<project id> is required");
         const b = await readJsonBody(req, 10_000);
-        return sendJson(res, 200, { ok: true, report: one(await present("monthly", await build({ clientId: client, month, preparedBy: b.preparedBy }))) }), true;
+        return sendJson(res, 200, { ok: true, report: one(await present("monthly", await build({ clientId: client, month, preparedBy: b.preparedBy }), "just-built")) }), true;
       }
       if (req.method === "POST" && p === "/api/reports/section") {
         if (!client) throw bad(400, "client-required", "?client=<project id> is required");

@@ -33,6 +33,7 @@ export interface VaultRoutes {
   sendJson(res: ServerResponse, code: number, obj: unknown): void;
   /** Run fn with every other vault writer locked out (server/backlinkMigrate.mjs). */
   exclusive<T>(fn: (h: Record<string, any>) => Promise<T>): Promise<T>;
+  withReadSnapshot<T>(snapshot: {mtimeMs: number; tables: Record<string, unknown[]>}, fn: () => T): T;
   paths: { dataDir: string; file: string; backupsDir: string };
 }
 

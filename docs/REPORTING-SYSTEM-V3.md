@@ -1,6 +1,6 @@
 # Reporting system v3 repair
 
-Release ID: `reporting-v3-2026-11-06-r2`. Calculation/policy version: `2026-11-06-reporting-v3`.
+Release ID: `reporting-v3-2026-11-06-r3`. Calculation/policy version: `2026-11-06-reporting-v3`.
 
 This extends the existing monthly builder, Work Plan, evidence ledger, report store, scheduler, UI and MCP. It does not introduce a second application or a second work ledger. Approved report HTML stays frozen, including legacy approved exports without branding metadata.
 
@@ -49,3 +49,5 @@ Implementation, deployment and verified-live status are recorded separately in t
 The r2 live review also verifies client priorities outside service-page work: an owner-recorded current-month citations or other high-priority task takes precedence over a generated service proposal. Dropped work is not revived, and the former proposal remains an unchanged internal proposal rather than being silently deleted.
 
 Live-path follow-up: the default server builder reads core service/profile tables, owner-zone dates apply to default builds, and optional screenshot link/download/body reads stop after ten seconds with a retained-source gap. Dated GBP exports reject future rows in the actual location timezone. Semantic count-label conflicts and stale edited numbers block approval while retaining original edits for reconciliation. The saved service-query section renders a responsive semantic table without changing its owner text, exact values or missing-row explanation.
+
+The r3 fleet pass uses instance-scoped, file-version-checked reporting-table snapshots after Work Plan/evidence writes. This prevents repeated full-vault scans in one read phase without a global cache; owner writes invalidate reuse immediately. Fresh build responses reuse their already validated render. Owner priorities remain ahead of generated proposals when unfinished work carries into the next month.
