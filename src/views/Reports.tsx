@@ -17,7 +17,7 @@ import { isoDay } from "@/lib/placement/results";
 import { lineProblem } from "@/lib/report/evidence";
 import { monthLabel, prevMonth } from "@/lib/report/monthly";
 import { reportFileName, withHtmlTitle } from "@/lib/reports/fileName";
-import { reportApprove, reportBuild, reportHeadline, reportList, reportOne, reportSection, reportShare, type ReportListRow, type StoredReport } from "@/lib/reports/client";
+import { reportApprove, reportBuildBackground, reportHeadline, reportList, reportOne, reportSection, reportShare, type ReportListRow, type StoredReport } from "@/lib/reports/client";
 import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
 import { ScrollView } from "@/components/ViewContainer";
@@ -192,6 +192,9 @@ function ReportPanel({ row, month, preparedBy, brandVersion, onChanged, onDirty 
   const { registerNavGuard } = useAppState();
   const [rep, setRep] = React.useState<StoredReport | null | undefined>(undefined);
   const [busy, setBusy] = React.useState<string | null>(null);
+  const [buildMessage,setBuildMessage]=React.useState<string|null>(null);
+  const buildPoll=React.useRef<AbortController|null>(null);
+  React.useEffect(()=>()=>buildPoll.current?.abort(),[]);
   const [error, setError] = React.useState<Failure | null>(null);
   // Edits still in the editor (headline or a work line): Approve would lock the page without them, so it waits until they are saved or undone.
   const [unsaved, setUnsaved] = React.useState(false);
@@ -234,7 +237,14 @@ function ReportPanel({ row, month, preparedBy, brandVersion, onChanged, onDirty 
       setBusy(null);
     }
   }
-  const build = () => void act("build", () => reportBuild(row.client, month, preparedBy), "build the report");
+  const build = () => {
+    buildPoll.current?.abort();const controller=new AbortController();buildPoll.current=controller;
+    setBusy('build');setError(null);setBuildMessage('Updating this draft from saved evidence. Your edits stay in place.');
+    void reportBuildBackground(row.client,month,preparedBy,{signal:controller.signal}).then(async result=>{
+      if('pending' in result){setBuildMessage('This update is still running on the server. Rebuild draft reconnects to the same update; your saved draft remains available.');return;}
+      setRep(result.report);setBuildMessage('Draft updated.');await onChanged();
+    }).catch(e=>{if(!controller.signal.aborted){setBuildMessage(null);setError(fail(e,'check the report update'));}}).finally(()=>{if(!controller.signal.aborted)setBusy(null);});
+  };
   if (rep === undefined) return error ? <ErrorNote error={error} /> : <Reading />;
   if (rep === null)
     return (
@@ -245,6 +255,7 @@ function ReportPanel({ row, month, preparedBy, brandVersion, onChanged, onDirty 
         <Button disabled={!!busy} onClick={build}>
           {busy === "build" && <Loader2 className="animate-spin" aria-hidden />}Build the draft
         </Button>
+        {buildMessage && <p className="text-sm" role="status">{buildMessage}</p>}
         <ErrorNote error={error} />
       </Card>
     );
@@ -293,6 +304,7 @@ function ReportPanel({ row, month, preparedBy, brandVersion, onChanged, onDirty 
       )}
       {!approved && !running && <p className="text-xs text-muted-foreground">Approving locks it for good: no rebuild, no edit. It gets a private link you can copy. RankLens never sends it to anyone: sending stays your action.</p>}
       {unsaved && !approved && <Note tone="warning">You have edits that aren't saved. Save or undo them before you approve: approving locks the page as it is now.</Note>}
+      {buildMessage && <Note tone="info"><span role="status">{buildMessage}</span></Note>}
       <ErrorNote error={error} />
       {approved && (
         <PrivateLink

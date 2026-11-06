@@ -1,6 +1,6 @@
 import { approvedNames, IDENTITY_VERSION, normalizeIdentity } from "../src/lib/identity/classifier.ts";
 import { relevantProfileOpportunities } from "../src/lib/report/profileOpportunities.ts";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createReportPolicy, REPORT_POLICY_VERSION, REPORT_RELEASE_ID, MONTHLY_STANDARD, activeSeo } from "./reportPolicy.mjs";
 import { createReportWorkPlan } from "./reportWorkPlan.mjs";
 import { reportReadiness } from "../src/lib/report/health.ts";
@@ -76,6 +76,30 @@ export function createReportService({ store, vault, buildFor, available = null, 
   let summaryTimer = null;
   const state = { lastRunAt: null, last: null, lastError: null };
   const building = new Map();
+  // Ephemeral progress for the existing builder; no second scheduler or persistent job system.
+  const buildJobs = new Map();
+  const jobView = job => ({ id:job.id, client:job.client, month:job.month, state:job.state, startedAt:job.startedAt, finishedAt:job.finishedAt??null, ...(job.error?{error:job.error}:{}), ...(job.builtAt?{builtAt:job.builtAt,builds:job.builds}:{}) });
+  function buildJobStatus(clientId, month, expectedId=null) {
+    const job=buildJobs.get(`${clientId}|${month}`);
+    if(expectedId && job?.id!==expectedId)return {state:'interrupted',id:expectedId,client:clientId,month,message:'This update is no longer tracked after a server restart or a newer request. Check the stored draft before starting another update.'};
+    if(job)return jobView(job);
+    return {state:building.has(`${clientId}|${month}`)?'running':'idle',id:null,client:clientId,month};
+  }
+  async function startBackgroundBuild({clientId,month,preparedBy}) {
+    if(!MONTH_RE.test(month))throw bad(400,'bad-request','month=yyyy-mm is required');
+    if(month>(await ownerDate()).slice(0,7))throw bad(400,'bad-request',"That month hasn't started yet.");
+    // A cheap metadata read refuses an approved report before any work is queued.
+    if(store.get(clientId,month)?.status==='approved')throw new Locked();
+    const key=`${clientId}|${month}`,current=buildJobs.get(key);
+    if(current?.state==='running')return jobView(current);
+    const job={id:randomUUID(),client:clientId,month,state:'running',startedAt:now()};
+    buildJobs.set(key,job);
+    // Completed entries may be dropped; running promises always retain their progress entry.
+    if(buildJobs.size>200)for(const [oldKey,old]of buildJobs){if(oldKey!==key&&old.state!=='running'){buildJobs.delete(oldKey);if(buildJobs.size<=200)break;}}
+    const promise=building.get(key)??build({clientId,month,preparedBy});
+    void promise.then(report=>{job.state='complete';job.finishedAt=now();job.builtAt=report.builtAt;job.builds=report.builds;},error=>{job.state='failed';job.finishedAt=now();job.error={code:error?.code??'report-build',message:error?.status?String(error.message):'The report update could not finish. The previous saved draft is unchanged.'};log.warn?.(`[reports] background update: ${error?.message??error}`);});
+    return jobView(job);
+  }
   const policy=store.db ? createReportPolicy({store,now}) : null;
   workPlan ??= vault.patch ? createReportWorkPlan({vault,now,zone,contextFor:async(p,targetMonth)=>{
     const reportMonth=prevMonth(targetMonth), months=[...new Set([reportMonth,...store.months().filter(m=>m<=reportMonth)])].sort().reverse();
@@ -1072,9 +1096,14 @@ export function createReportService({ store, vault, buildFor, available = null, 
         res.writeHead(200,{"content-type":"application/pdf","content-length":bytes.length,"content-disposition":`attachment; filename="${filename}"`,"cache-control":"no-store"});
         res.end(bytes); return true;
       }
+      if (req.method === "GET" && p === "/api/reports/build-status") {
+        if(!client || !MONTH_RE.test(month))throw bad(400,'bad-request','client and month=yyyy-mm are required.');
+        return sendJson(res,200,{ok:true,job:buildJobStatus(client,month,url.searchParams.get('job'))}),true;
+      }
       if (req.method === "POST" && p === "/api/reports/build") {
         if (!client) throw bad(400, "client-required", "?client=<project id> is required");
         const b = await readJsonBody(req, 10_000);
+        if(b.background===true)return sendJson(res,202,{ok:true,job:await startBackgroundBuild({clientId:client,month,preparedBy:b.preparedBy})}),true;
         return sendJson(res, 200, { ok: true, report: one(await present("monthly", await build({ clientId: client, month, preparedBy: b.preparedBy }), "just-built")) }), true;
       }
       if (req.method === "POST" && p === "/api/reports/section") {

@@ -33,8 +33,8 @@ export interface StoredReport {
   brand?: { kind: "sp" | "agency"; agencyId?: string; name: string } | null;
 }
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(`/api/reports${path}`, { method, headers: body ? { "content-type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined, cache: "no-store" });
+async function call<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  const res = await fetch(`/api/reports${path}`, { method, headers: body ? { "content-type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined, cache: "no-store", signal });
   const out = (await res.json().catch(() => null)) as ({ ok?: boolean; message?: string; code?: string } & T) | null;
   if (!res.ok || !out?.ok) throw Object.assign(new Error(out?.message || `Reports: HTTP ${res.status}`), { code: out?.code });
   return out;
@@ -43,6 +43,21 @@ const q = encodeURIComponent;
 export const reportList = (month: string) => call<{ reports: ReportListRow[]; auto: { lastRunAt: number | null; last: { built: number; failed: number } | null; lastError: string | null } }>("GET", `?month=${q(month)}`);
 export const reportOne = (client: string, month: string) => call<{ report: StoredReport | null }>("GET", `/one?client=${q(client)}&month=${q(month)}`);
 export const reportBuild = (client: string, month: string, preparedBy?: string) => call<{ report: StoredReport }>("POST", `/build?client=${q(client)}&month=${q(month)}`, { preparedBy });
+export interface ReportBuildJob { id:string|null;client:string;month:string;state:'idle'|'running'|'complete'|'failed'|'interrupted';startedAt?:number;finishedAt?:number|null;error?:{code:string;message:string};message?:string }
+export async function reportBuildBackground(client:string,month:string,preparedBy?:string,options:{signal?:AbortSignal;onProgress?:(job:ReportBuildJob)=>void;pollMs?:number;maxWaitMs?:number}={}):Promise<{report:StoredReport;job:ReportBuildJob}|{pending:true;job:ReportBuildJob}> {
+  const suffix=`?client=${q(client)}&month=${q(month)}`;
+  const deadline=Date.now()+(options.maxWaitMs??5*60_000);
+  const requestSignal=(bounded=true)=>AbortSignal.any([...(options.signal?[options.signal]:[]),AbortSignal.timeout(Math.max(1,bounded?Math.min(15_000,deadline-Date.now()):15_000))]);
+  let {job}=await call<{job:ReportBuildJob}>('POST','/build'+suffix,{preparedBy,background:true},requestSignal());
+  for(;;){
+    options.onProgress?.(job);
+    if(job.state==='complete'){const {report}=await call<{report:StoredReport|null}>('GET','/one'+suffix,undefined,requestSignal(false));if(!report)throw new Error('The update finished, but its saved draft could not be read. Reopen this report.');return {report,job};}
+    if(job.state==='failed'||job.state==='interrupted')throw Object.assign(new Error(job.error?.message??job.message??'The report update could not finish.'),{code:job.error?.code??'build-interrupted'});
+    if(Date.now()>=deadline)return {pending:true,job};
+    await new Promise<void>((resolve,reject)=>{const abort=()=>{clearTimeout(timer);reject(new DOMException('Report polling stopped.','AbortError'));};const timer=setTimeout(()=>{options.signal?.removeEventListener('abort',abort);resolve();},options.pollMs??3000);if(options.signal?.aborted)abort();else options.signal?.addEventListener('abort',abort,{once:true});});
+    try{({job}=await call<{job:ReportBuildJob}>('GET',`/build-status${suffix}&job=${q(job.id??'')}`,undefined,requestSignal()));}catch(error){if(!options.signal?.aborted&&Date.now()>=deadline)return {pending:true,job};if(options.signal?.aborted)throw error;throw new Error('Update progress could not be checked. The server may still be updating this draft; reopen it before requesting another update.');}
+  }
+}
 export const reportHeadline = (client: string, month: string, lines: string[]) => call<{ report: StoredReport }>("POST", `/headline?client=${q(client)}&month=${q(month)}`, { lines });
 export const reportApprove = (client: string, month: string) => call<{ report: StoredReport }>("POST", `/approve?client=${q(client)}&month=${q(month)}`, { confirm: true });
 export const reportShare = (client: string, month: string, action: "new" | "revoke") => call<{ report: StoredReport }>("POST", `/share?client=${q(client)}&month=${q(month)}`, { action });

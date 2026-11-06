@@ -1,3 +1,4 @@
+import { nativePriorityGroups, type NativePriorityGroup } from './priorityGroups.ts';
 import { dayInZone, getOwnerZone } from "../ui/format.ts";
 import type { DataState } from "./measurement.ts";
 import { phoneReport } from "./phoneView.ts";
@@ -90,6 +91,7 @@ export interface GscPart {
 }
 export interface ReportWork {
   id: string;
+  projectId?: string;
   kind: string;
   title: string;
   status: string;
@@ -331,7 +333,7 @@ export interface ClientReport {
   workGroups: WorkGroup[];
   didItWork: DidItWork[];
   market: { keyword: string; day: string; text: string; kind?: string; who?: string }[];
-  next: { month: string; monthLabel: string; items: { title: string; why?: string; id?: string; status?:string; owner?:string; dueOn?:string; planStatus?:string; target?:string; cadence?:string; dueRule?:string; plannedFor?:string }[]; more: number; backlog?: {id:string;title:string;status:string;plannedFor?:string;dueOn?:string}[] };
+  next: { month: string; monthLabel: string; groups?:NativePriorityGroup[]; items: { title: string; why?: string; id?: string; status?:string; owner?:string; dueOn?:string; planStatus?:string; target?:string; cadence?:string; dueRule?:string; plannedFor?:string }[]; more: number; backlog?: {id:string;title:string;status:string;plannedFor?:string;dueOn?:string}[] };
   notes: string[];
 }
 
@@ -570,7 +572,9 @@ export function buildReport(i: ReportInput): ClientReport {
   const planned=[...primary,...plannedNext.filter(w=>!primary.some(p=>p.id===w.id))];
   // Keep each priority linked to its real record. Overdue items retain their original status and due date.
   const planLines = planned.map(w=>{const why=w.reason&&!ruleBrokenBy(w.reason)?w.reason:whyOf(w);return {id:w.id,title:safeLine(w.clientLine || defaultLine(w),defaultLine(w)),...(why?{why}:{}),status:w.status,owner:w.owner || "Unassigned agency role",dueOn:w.dueOn,planStatus:w.planStatus || "recorded",target:w.subjectValue || w.targetService,cadence:w.cadence,dueRule:w.dueRule,plannedFor:w.plannedFor};});
-  const nextPlan = { month: next, monthLabel: monthLabel(next), items: planLines.slice(0, 8), more: Math.max(0, planLines.length - 8), backlog:plannedNext.filter(w=>w.plannedFor!<next && !primary.some(p=>p.id===w.id)).map(w=>({id:w.id,title:safeLine(w.clientLine || defaultLine(w),defaultLine(w)),status:w.status,plannedFor:w.plannedFor,dueOn:w.dueOn})) };
+  const groups=nativePriorityGroups(i.client.id,next,i.work);
+  if(groups?.some(group=>group.items.some(item=>item.planStatus!=='approved'||!item.owner||item.owner.startsWith('Unassigned'))))notes.push('Work preparation needs review: Confirm ownership and plan approval for the grouped Work Plan records. Saved work dates and statuses are unchanged.');
+  const nextPlan = { month: next, monthLabel: monthLabel(next), ...(groups?{groups}:{}), items: planLines.slice(0, 8), more: Math.max(0, planLines.length - 8), backlog:plannedNext.filter(w=>w.plannedFor!<next && !primary.some(p=>p.id===w.id)).map(w=>({id:w.id,title:safeLine(w.clientLine || defaultLine(w),defaultLine(w)),status:w.status,plannedFor:w.plannedFor,dueOn:w.dueOn})) };
 
   // The biggest first (ties keep the order they were found in), at most five.
   const ranked = cand.map((c, n) => ({ ...c, n })).sort((a, b) => b.s - a.s || a.n - b.n);
