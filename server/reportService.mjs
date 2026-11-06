@@ -1,3 +1,10 @@
+import { approvedNames, IDENTITY_VERSION, normalizeIdentity } from "../src/lib/identity/classifier.ts";
+import { relevantProfileOpportunities } from "../src/lib/report/profileOpportunities.ts";
+import { createHash } from "node:crypto";
+import { createReportPolicy, REPORT_POLICY_VERSION, MONTHLY_STANDARD, activeSeo } from "./reportPolicy.mjs";
+import { createReportWorkPlan } from "./reportWorkPlan.mjs";
+import { reportReadiness } from "../src/lib/report/health.ts";
+import { buildSetupInventory } from "../src/lib/report/setup.ts";
 import { applySelection } from "../src/lib/report/selectionApply.ts";
 import { phoneReport } from "../src/lib/report/phoneView.ts";
 import { autoCards, resolvedCards } from "../src/lib/report/cards.ts";
@@ -63,12 +70,21 @@ function guardedHtml(report, preparedBy, brand = SP_BRAND) {
  *   sendJson: Function, now?: () => number, log?: Console,
  * }} o
  */
-export function createReportService({ store, vault, buildFor, available = null, evidence = null, snapshotFor, patterns = async () => null, costs = null, overviewAt = null, sendJson, now = Date.now, log = console, liveTtlMs = 30_000 }) {
+export function createReportService({ store, vault, buildFor, available = null, evidence = null, snapshotFor, patterns = async () => null, costs = null, overviewAt = null, sendJson, now = Date.now, log = console, liveTtlMs = 30_000, workPlan = null, workPlanGate = null, performance = null, zone = () => "America/Los_Angeles" }) {
   let timer = null;
   let baselineTimer = null;
   let summaryTimer = null;
   const state = { lastRunAt: null, last: null, lastError: null };
   const building = new Map();
+  const policy=store.db ? createReportPolicy({store,now}) : null;
+  workPlan ??= vault.patch ? createReportWorkPlan({vault,now,zone,contextFor:async(p,targetMonth)=>{
+    const reportMonth=prevMonth(targetMonth), months=[...new Set([reportMonth,...store.months().filter(m=>m<=reportMonth)])].sort().reverse();
+    const priorities=months.map(month=>({month,rows:editsFor(p.id,month).priorities??[]})).find(x=>x.rows.some(p=>/\b(add|improve|write|prepare|update|revise|answer|build|continue)\b/i.test(p.text)));
+    return {approvedPriorities:(priorities?.rows??[]).map((priority,i)=>({...priority,id:`${priorities.month}:priority:${i}`,source:'report-draft-priority'}))};
+  }}) : null;
+  const ownerDate=async(ms=now())=>new Intl.DateTimeFormat('en-CA',{timeZone:typeof zone==='function'?await zone():zone,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(ms));
+  const fleetMigration=async({dryRun=true}={})=>policy?.migrate((await vault.read(['project']))?.tables.project??[],{dryRun})??{dryRun,version:REPORT_POLICY_VERSION,note:'Policy store unavailable'};
+
 
   /**
    * Whose name this client's reports carry (docs/REPORT-BRAND.md): Shop Positioner unless the client record picked one of the agencies (vault table
@@ -118,6 +134,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
   async function present(kind, r, snap = null) {
     if (!r) return r;
     const cur = await brandOf(r.client, snap);
+    if(r.status==="approved"){const mark=markOf(r.html);const brand=mark.key && mark.key!==brandKey(cur)?mark.key.startsWith("agency:")?{kind:"agency",agencyId:mark.key.split(":")[1],name:mark.name??"an agency"}:{kind:"sp",name:SP_BRAND.name}:r.brand??brandLabel(cur);return {...r,brand};} // Exact approved HTML is immutable, including legacy pages.
     if (!r.html) return { ...r, brand: brandLabel(cur) };
     if (kind === "monthly" && r.status === "draft" && r.report) {
       const report = decorate(r.report, r.client, r.month);
@@ -156,7 +173,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
   /** The choices that change what is READ when a report is built (dates, scans, chart blocks): a change in them takes a rebuild; the rest is only redrawn. */
   const builtWithOf = (clientId, month) => {
     const r = resolveCustom(prefsFor(clientId), editsFor(clientId, month));
-    return { reportVersion: "2026-11-04-report-layout-v2", settings: settingsOf(prefsFor(clientId)), rankings: r?.selection?.rankings ?? null, mapGrid: r?.selection?.mapGrid ?? null, kpis: r?.kpis ?? [] };
+    return { reportVersion: REPORT_POLICY_VERSION, settings: settingsOf(prefsFor(clientId)), rankings: r?.selection?.rankings ?? null, mapGrid: r?.selection?.mapGrid ?? null, kpis: r?.kpis ?? [] };
   };
   /** The report with this client's preferences, this draft's edits and its goals laid on (stored in the report, so the page and an approved report keep what they were made with). */
   function decorate(report, clientId, month) {
@@ -164,8 +181,10 @@ export function createReportService({ store, vault, buildFor, available = null, 
     const custom = resolveCustom(prefsFor(clientId), editsFor(clientId, month));
     if (custom?.kpis) custom.kpis = custom.kpis.filter((k) => reportMetricAllowed(k.metric, settingsOf(prefsFor(clientId))));
     const next = nextMonthOf(month);
-    const goals = buildGoalsPart({ month, nextMonth: next, last: store.goals.get(clientId, month)?.goals, next: store.goals.get(clientId, next)?.goals, marketShare: base.marketShare });
+    const goals = buildGoalsPart({ month, nextMonth: next, last: store.goals.get(clientId, month)?.goals, next: store.goals.get(clientId, next)?.goals, marketShare: base.marketShare, measurementBasis:base.setup?.cohort&&base.setup?.version?{calculationVersion:base.setup.version,cohort:base.setup.cohort}:null });
     const decorated = { ...base, editorial:resolveEditorial(store.editorial?.get().settings, prefsFor(clientId), editsFor(clientId, month)), ...(custom ? { custom } : {}), ...(goals ? { goals } : {}) };
+    const copyWarnings=copyFor(decorated,prefsFor(clientId).content,editsFor(clientId,month).content).warnings;
+    decorated.readiness=reportReadiness(decorated,[...copyWarnings,...headlineNumberWarnings(decorated)]);
     decorated.glossary = glossaryEntries(renderReportHtml(decorated).split('<section id="glossary">')[0], decorated.editorial);
     return decorated;
   }
@@ -195,7 +214,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
     // A report is built from the vault as it is now, not from a table read a moment ago (the Work Log was just written by the evidence run).
     clearTableCache();
     const { tables } = await readTables(TABLES);
-    return reportFor({ ...p, reportSettings: settingsOf(prefsFor(p.id)), domain: projectDomain(p) ?? undefined }, { month, today: new Date(now()).toISOString().slice(0, 10), preparedBy, tables, withResults: true, share, hidden, selection, kpis, shareAt });
+    return reportFor({ ...p, reportSettings: settingsOf(prefsFor(p.id)), domain: projectDomain(p) ?? undefined }, { month, today: new Intl.DateTimeFormat("en-CA",{timeZone:"America/Los_Angeles",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(now())), preparedBy, tables, withResults: true, share, hidden, selection, kpis, shareAt });
   }
   const make = buildFor ?? defaultBuild;
   // The owner's own headline replaces the built one on the page; the built one is kept (`builtHeadline`) so it can come back.
@@ -203,7 +222,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
 
   // --- frozen snapshots: the baseline, the monthly summaries, and "Since we started" (docs/DATA-PLAN.md §5.2, §6) ---
   const SNAP_TABLES = ["workItem", "linkPlanItem", "issue"];
-  const today = () => new Date(now()).toISOString().slice(0, 10);
+  const today = () => new Intl.DateTimeFormat("en-CA",{timeZone:"America/Los_Angeles",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(now()));
   const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
   const validDay = (d) => typeof d === "string" && DAY_RE.test(d) && !Number.isNaN(Date.parse(`${d}T00:00:00Z`)) && new Date(`${d}T00:00:00Z`).toISOString().slice(0, 10) === d;
   /** The snapshot builder: the same code the server runs for a report, on the vault's tables as they are now. */
@@ -268,12 +287,13 @@ export function createReportService({ store, vault, buildFor, available = null, 
    */
   async function summaryTickOnce({ force = false } = {}) {
     const t = now();
-    const day = new Date(t).getUTCDate();
+    const scheduleDay=await ownerDate(t);
+    const day = Number(scheduleDay.slice(-2));
     const out = { written: 0, failed: 0, skipped: 0 };
     // A summary is frozen for good, so it waits for the month's last day to be final in the store: a day is marked final once it is 4 days
     // old (server/gscIngest.mjs FINAL_AFTER_DAYS), by a sync that may run hours into the 4th. The draft reports still build from the 4th.
     if (!force && day < 5) return { ...out, note: "before the 5th: the month's last day isn't final in the Search Console store yet" };
-    const last = prevMonth(ym(t));
+    const last = prevMonth(scheduleDay.slice(0,7));
     const projects = (await vault.read(["project"]))?.tables.project ?? [];
     const have = store.summaryMonths();
     const baselineDates = store.baselineDates();
@@ -317,7 +337,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
       if (have?.kind === "final") return have;
       const p = await project(clientId);
       const who = { id: p.id, name: p.name };
-      const running = month >= ym(now());
+      const running = month >= (await ownerDate()).slice(0,7);
       if (!overviewAt) return store.marketShare.save({ client: clientId, month, kind: "unavailable", snapshot: unavailableSnapshot(who, month, "The market overview is not running on this server.", new Date(now()).toISOString()), now: now() }).share;
       // A month that has ended: the "sofar" taken in its last days IS its end-of-month reading.
       if (!running && have?.kind === "sofar" && have.takenAt >= monthEndMs(month) - 3 * DAY && have.snapshot) {
@@ -340,7 +360,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
   async function ensureShare(clientId, month, { maxAgeMs = null, allowTake = true } = {}) {
     let row = store.marketShare.get(clientId, month);
     const stale = row?.kind === "sofar" && maxAgeMs != null && now() - row.takenAt > maxAgeMs;
-    if ((!row || stale || (row.kind === "sofar" && month < ym(now()))) && allowTake) {
+    if ((!row || stale || (row.kind === "sofar" && month < (await ownerDate()).slice(0,7))) && allowTake) {
       try {
         row = await takeShare({ clientId, month });
       } catch (e) {
@@ -352,7 +372,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
 
   async function shareWithSettings(clientId, month, fallback = null) {
     if (!overviewAt) return fallback;
-    const running = month >= ym(now());
+    const running = month >= (await ownerDate()).slice(0,7);
     const o = await overviewAt(clientId, running ? null : monthEndMs(month));
     return snapshotOf(o, { month, kind: running ? "sofar" : "final", backfilled: !running });
   }
@@ -365,7 +385,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
 
   /** The Market page's and the MCP's read: a month's snapshot with its changes against the month before, and which months are stored. */
   async function shareRead({ clientId, month }) {
-    const cur = ym(now());
+    const cur = (await ownerDate()).slice(0,7);
     const m = month || cur;
     if (!MONTH_RE.test(m)) throw bad(400, "bad-request", "month=yyyy-mm");
     if (m > cur) throw bad(400, "bad-request", "That month hasn't started yet.");
@@ -389,7 +409,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
   /** Take the running month and every missing earlier one, up to `months` back (from what is stored; free). Final months already stored are never touched. */
   async function shareRun({ clientId, months = SHARE_BACKFILL_MONTHS }) {
     const out = { taken: 0, kept: 0 };
-    const cur = ym(now());
+    const cur = (await ownerDate()).slice(0,7);
     const want = [cur];
     for (let i = 0, m = cur; i < Math.min(Math.max(1, months), 24); i++) want.push((m = monthBefore(m)));
     for (const month of want) {
@@ -442,7 +462,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
       const base = store.baseline(clientId);
       if (!base) throw bad(409, "no-baseline", "This client has no baseline yet: set its start date in Client → Business first.");
       try {
-        await evidence?.run({ clientId });
+        await evidence?.run({ clientId, storedOnly:true });
       } catch (e) {
         log.warn?.(`[reports] evidence before the report: ${e?.message || e}`);
       }
@@ -541,18 +561,22 @@ export function createReportService({ store, vault, buildFor, available = null, 
   /** Build (or rebuild) a client's draft for a month. An approved report is refused. */
   async function build({ clientId, month, preparedBy, hidden: hide }) {
     if (!MONTH_RE.test(month)) throw bad(400, "bad-request", "month=yyyy-mm is required");
-    if (month > ym(now())) throw bad(400, "bad-request", "That month hasn't started yet.");
+    if (month > (await ownerDate()).slice(0,7)) throw bad(400, "bad-request", "That month hasn't started yet.");
     const key = `${clientId}|${month}`;
     if (building.has(key)) return building.get(key);
     const run = (async () => {
       const p = await project(clientId);
       const cur = store.get(clientId, month, { body: true });
       if (cur?.status === "approved") throw new Locked();
+      policy?.migrate([p],{dryRun:false});
+      const preparationExceptions=[];
+      try { const gate=await workPlanGate?.(clientId);if(workPlanGate && (!gate || gate.locked))throw new Error(gate?.message??"Tracking readiness could not be confirmed. Complete setup before adding new implementation work.");const plan=await workPlan?.reconcile({clientId,month:nextMonthOf(month),dryRun:false});if(plan?.exceptions?.length)preparationExceptions.push(...plan.exceptions.map(x=>typeof x==="string"?x:x.message??JSON.stringify(x))); } catch(e){preparationExceptions.push(`Work Plan reconciliation: ${e.message}`);}
       // The Work Log first: what RankLens can prove is marked done before the report reads it (free).
       try {
-        await evidence?.run({ clientId });
+        await evidence?.run({ clientId, storedOnly:true });
       } catch (e) {
         log.warn?.(`[reports] evidence before the report: ${e?.message || e}`);
+        preparationExceptions.push(`Completed-work reconciliation: ${e?.message||e}`);
       }
       const prepared = typeof preparedBy === "string" ? preparedBy.trim().slice(0, 120) || null : (cur?.preparedBy ?? null);
       // Parts the owner took out stay out across rebuilds (an explicit list, from the section toggle, replaces them).
@@ -564,11 +588,21 @@ export function createReportService({ store, vault, buildFor, available = null, 
       // The stored Share of market snapshot of any month (a chart block reads two); only what is stored, never taken here.
       const shareAt = async (m) => shareWithSettings(clientId, m, store.marketShare.get(clientId, m)?.snapshot ?? null);
       const built = await make(p, month, { preparedBy: prepared ?? undefined, share, hidden, selection: { ...resolved?.selection, rankings: { ...resolved?.selection?.rankings, devices: reportDevices(settingsOf(prefsFor(clientId))) } }, kpis: resolved?.kpis ?? [], shareAt });
+      const contextTables=(await vault.read(["servicePage","trackedKeyword"]))?.tables??{};
+      if(built.gbp)built.gbp=relevantProfileOpportunities(built.gbp,(contextTables.servicePage??[]).filter(s=>s.projectId===clientId),p.business);
+      built.policy=MONTHLY_STANDARD;
+      if(!built.setup){const snap=await vault.read(['servicePage','trackedKeyword']);built.setup=buildSetupInventory(p,snap?.tables??{},built);}
+      const baseline=store.baseline?.(clientId);
+      if(baseline && built.setup)built.setup.baselineOn=new Date(baseline.takenAt).toISOString().slice(0,10);
+      for(const exception of preparationExceptions)built.notes.push(`Work preparation needs review: ${exception}`);
       // The owner's headline as it is NOW, not as it was before the build: one saved while this build ran would otherwise be written over.
       const edit = store.get(clientId, month, { body: true })?.headlineEdit ?? null;
       const { hiddenByOwner: _o, ...plain } = { ...withEdit(built, edit), builtWith: builtWithOf(clientId, month) };
       // `hidden` is what the page leaves out; `hiddenByOwner` is the part of it the owner's toggle chose (a client preference or an edit may add more, and can be lifted).
       const report = decorate({ ...plain, ...(hidden.length && hidden.length !== kept.length ? { hiddenByOwner: kept } : {}) }, clientId, month);
+      const fingerprintOf=r=>{const {builtOn:_b,sourceFingerprint:_f,...data}=r;if(data.setup)data.setup={...data.setup,asOf:"current configuration"};return createHash('sha256').update(JSON.stringify(data)).digest('hex');};
+      report.sourceFingerprint=fingerprintOf(report);
+      if(cur?.report?.sourceFingerprint===report.sourceFingerprint && cur.preparedBy===prepared && markOf(cur.html).key===brandKey(await brandOf(clientId)))return cur;
       return store.saveDraft({ client: clientId, month, report, html: guardedHtml(report, prepared, await brandOf(clientId)), preparedBy: prepared, headlineEdit: edit, now: now() });
     })().finally(() => building.delete(key));
     building.set(key, run);
@@ -685,6 +719,8 @@ export function createReportService({ store, vault, buildFor, available = null, 
     const goalsLast = store.goals.get(clientId, month);
     return {
       month,
+      identityReview:report?.search?.queryRows?.filter(q=>q.brandClass==="unclassified")??[],
+      policy:report?.policy??MONTHLY_STANDARD, readiness:report?reportReadiness(report,warnings):null, dataHealth:report?.readiness?.dataHealth??[], workSources:(report?.workGroups??[]).flatMap(g=>g.items), priorityProvenance:report?.next.items??[],
       status: row?.status ?? "none",
       locked: row?.status === "approved",
       marketOptions: groupMarkets(((await vault.read(["trackedKeyword"]))?.tables.trackedKeyword ?? []).filter((k) => k.projectId === clientId && k.status !== "retired"), { cities: (await project(clientId)).cities ?? [] }).map((m) => ({ id: m.id, label: `${m.service} in ${m.area}` })),
@@ -722,7 +758,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
       if (id === "note" || id.startsWith("note/") || id === "glossary" || id.startsWith("glossary/")) throw bad(400,"bad-copy-id","Use the dedicated note or glossary field for these fixed report words.");
       const item = catalog.get(id);
       if (!item) throw bad(400, "bad-copy-id", `No editable item "${id}" in this report. Read report_layout first.`);
-      if (id === "honest" && e.hidden) throw bad(400, "bad-copy", "The honest section stays in the report; its individual lines can be hidden or replaced.");
+      if (["honest","baselineSetup"].includes(id) && e.hidden) throw bad(400, "bad-copy", "The honest section stays in the report; its individual lines can be hidden or replaced.");
       if (e.text !== undefined && !item.editable) throw bad(400, "bad-copy", "Edit this table's cells or labels, or hide it. Its measured picture cannot be replaced with text.");
       if (e.text !== undefined && !numbersAllowed(e.text,item.auto)) throw bad(400, "bad-copy", `Copy for ${id} adds a number that is not in this item's evidence. Keep the measured numbers, or hide the item.`);
     }
@@ -768,7 +804,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
     }
     if (dryRun) return { dryRun: true, before, after: next, drafts: store.draftMonths(clientId) };
     store.custom.savePrefs({ client: clientId, prefs: next, by, now: now() });
-    if (JSON.stringify(settingsOf(before)) !== JSON.stringify(settingsOf(next))) await takeShare({ clientId, month: ym(now()) });
+    if (JSON.stringify(settingsOf(before)) !== JSON.stringify(settingsOf(next))) await takeShare({ clientId, month: (await ownerDate()).slice(0,7) });
     const redrawn = [];
     for (const month of store.draftMonths(clientId)) {
       try {
@@ -842,6 +878,10 @@ export function createReportService({ store, vault, buildFor, available = null, 
     } catch (e) {
       throw bad(400, "bad-goals", String(e?.message || e));
     }
+    // Bind only an explicit goal save to the report's actual measured set. Rebuilds never set targets or rewrite earlier bases.
+    const basis=store.get(clientId,month,{body:true})?.report?.setup;
+    const {measurementBasis:_suppliedBasis,...targets}=goals;
+    goals={...targets,...(basis?.cohort&&basis?.version?{measurementBasis:{calculationVersion:basis.version,cohort:basis.cohort}}:{})};
     const before = store.goals.get(clientId, target)?.goals ?? null;
     if (dryRun) return { dryRun: true, month: target, before, after: goals };
     store.goals.save({ client: clientId, month: target, goals, by, now: now() });
@@ -923,28 +963,33 @@ export function createReportService({ store, vault, buildFor, available = null, 
   }
   async function autoBuildOnce({ force = false } = {}) {
     const t = now();
-    const day = new Date(t).getUTCDate();
-    const month = prevMonth(ym(t));
+    const localDay=await ownerDate(t);
+    const day = Number(localDay.slice(-2));
+    const month = prevMonth(localDay.slice(0,7));
     const out = { month, built: 0, failed: 0, skipped: 0 };
     if (!force && day < 4) return { ...out, note: "before the 4th: Search Console hasn't settled" };
+    await fleetMigration({dryRun:false});
+    await performance?.tick?.({month});
     const snap = await vault.read(["project"]);
-    for (const p of (snap?.tables.project ?? []).filter((x) => x && !x.trashedAt && !x.deletedAt)) {
-      // Kept: an approved report, or a draft built after its month ended. A draft built while the month was still running (the "so far" preview on
+    for (const p of (snap?.tables.project ?? []).filter(activeSeo)) {
+      const months=[month,...(store.get(p.id,localDay.slice(0,7))?.status==="draft"?[localDay.slice(0,7)]:[])];
+      for(const targetMonth of months){
+      // Approved reports stay frozen. Drafts are reconciled again for late source data. A draft built while the month was still running (the "so far" preview on
       // the Reports screen) is rebuilt with the whole month.
-      const had = store.get(p.id, month);
-      const monthOver = Date.parse(`${ym(t)}-01T00:00:00Z`);
-      if (had && (had.status === "approved" || (had.builtAt ?? 0) >= monthOver)) {
+      const had = store.get(p.id, targetMonth);
+      if (had?.status === "approved") {
         out.skipped++;
         continue;
       }
       try {
-        await build({ clientId: p.id, month });
-        out.built++;
+        const refreshed=await build({ clientId: p.id, month:targetMonth });
+        if(had && refreshed.builds===had.builds)out.skipped++;else out.built++;
       } catch (e) {
         out.failed++;
         state.lastError = `${p.name}: ${String(e?.message || e)}`;
         log.warn?.(`[reports] ${state.lastError}`);
       }
+    }
     }
     state.lastRunAt = now();
     state.last = out;
@@ -970,8 +1015,26 @@ export function createReportService({ store, vault, buildFor, available = null, 
   async function handle(req, res, url) {
     const p = url.pathname;
     if (!p.startsWith("/api/reports")) return false;
+    if(performance && p.startsWith("/api/reports/gbp-performance") && await performance.handle(req,res,url))return true;
     try {
       const client = url.searchParams.get("client");
+      if(p==='/api/reports/identity' && req.method==='GET'){const pr=await project(client);return sendJson(res,200,{ok:true,version:IDENTITY_VERSION,approved:approvedNames(pr),exclusions:pr.identityExclusions??[],nonBrand:pr.identityNonBrand??[]}),true;}
+      if(p==='/api/reports/identity' && req.method==='POST'){
+        const body=await readJsonBody(req,4000),pr=await project(client),value=String(body.query??'').trim(),normalized=normalizeIdentity(value);
+        if(normalized.length<3 || /^\d+$/.test(normalized) || !['brand','non-brand','excluded-competitor'].includes(body.classification))throw bad(400,'invalid-identity','Choose a complete business name or a clear search phrase, and its classification. A number alone is not a brand alias.');
+        const field=body.classification==='brand'?'brandTerms':body.classification==='non-brand'?'identityNonBrand':'identityExclusions';
+        const before=pr[field]??[],next=before.some(v=>normalizeIdentity(v)===normalized)?before:[...before,value];
+        if(body.dryRun!==false)return sendJson(res,200,{ok:true,dryRun:true,field,before,after:next,version:IDENTITY_VERSION}),true;
+        if(!vault.patch)throw bad(503,'write-unavailable','The client record is not writable in this session.');
+        if(JSON.stringify(before)!==JSON.stringify(next)){
+          let saved=false;
+          for(let attempt=0;attempt<3;attempt++){const snap=await vault.read(['project']),current=snap?.tables.project.find(p=>p.id===client);if(!current)throw bad(404,'not-found','No such client.');const values=current[field]??[];if(values.some(v=>normalizeIdentity(v)===normalized)){saved=true;break;}const updated={...current,[field]:[...values,value],identityVersion:IDENTITY_VERSION,identityHistory:[...(current.identityHistory??[]),{field,before:values,at:now(),by:whoOf(body)}],updatedAt:now(),updatedBy:whoOf(body)};const r=await vault.patch([{op:'put',table:'project',keyPath:'id',row:updated}],snap.mtimeMs);if(r.ok){saved=true;break;}if(r.status!==412)throw bad(r.status,'identity-save','Could not save the business identity.');}if(!saved)throw bad(409,'identity-conflict','The client changed while saving; retry.');
+        }
+        return sendJson(res,200,{ok:true,dryRun:false,field,classification:body.classification,query:value,version:IDENTITY_VERSION}),true;
+      }
+      if(p==='/api/reports/policy' && req.method==='GET')return sendJson(res,200,{ok:true,...await fleetMigration({dryRun:true}),history:policy?.history()??[]}),true;
+      if(p==='/api/reports/policy' && req.method==='POST'){const body=await readJsonBody(req,4000);return sendJson(res,200,{ok:true,...await fleetMigration({dryRun:body.dryRun!==false})}),true;}
+
       const month = url.searchParams.get("month") ?? "";
       if (req.method === "GET" && p === "/api/reports") return sendJson(res, 200, { ok: true, month, reports: await list(month), months: store.months(), auto: { ...state } }), true;
       if (req.method === "GET" && p === "/api/reports/one") {
@@ -1035,7 +1098,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
         if (!client) throw bad(400, "client-required", "?client=<project id> is required");
         const b = await readJsonBody(req, 40_000);
         const common = { clientId: client, by: whoOf(b), dryRun: b.dryRun === true };
-        if (p === "/api/reports/prefs") return sendJson(res, 200, { ok: true, ...(await savePrefs({ ...common, prefs: b.prefs })), layout: await layoutRead({ clientId: client, month: month || ym(now()) }) }), true;
+        if (p === "/api/reports/prefs") return sendJson(res, 200, { ok: true, ...(await savePrefs({ ...common, prefs: b.prefs })), layout: await layoutRead({ clientId: client, month: month || (await ownerDate()).slice(0,7) }) }), true;
         if (p === "/api/reports/edits") return sendJson(res, 200, { ok: true, ...(await editDraft({ ...common, month, patch: b.patch })), layout: await layoutRead({ clientId: client, month }) }), true;
         return sendJson(res, 200, { ok: true, ...(await setGoals({ ...common, month, goals: b.goals })), layout: await layoutRead({ clientId: client, month }) }), true;
       }
@@ -1052,7 +1115,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
       if (req.method === "POST" && p === "/api/reports/templates/apply") {
         if (!client) throw bad(400, "client-required", "?client=<project id> is required");
         const b = await readJsonBody(req, 10_000);
-        return sendJson(res, 200, { ok: true, ...(await applyTemplate({ id: b.id, clientId: client, month, mode: b.mode, by: whoOf(b), dryRun: b.dryRun === true })), layout: await layoutRead({ clientId: client, month: month || ym(now()) }) }), true;
+        return sendJson(res, 200, { ok: true, ...(await applyTemplate({ id: b.id, clientId: client, month, mode: b.mode, by: whoOf(b), dryRun: b.dryRun === true })), layout: await layoutRead({ clientId: client, month: month || (await ownerDate()).slice(0,7) }) }), true;
       }
       if (req.method === "POST" && p === "/api/reports/headline") {
         if (!client) throw bad(400, "client-required", "?client=<project id> is required");
@@ -1064,6 +1127,8 @@ export function createReportService({ store, vault, buildFor, available = null, 
         const b = await readJsonBody(req, 10_000);
         // Approving locks the report for good: it takes an explicit confirm.
         if (b.confirm !== true) throw bad(409, "confirm-required", "Approving locks this report for good. Send confirm: true to approve it.");
+        const current=store.get(client,month,{body:true});
+        if(current?.report && decorate(current.report,client,month).readiness.state==="invalid")throw bad(422,"report-invalid","Resolve invalid report measurements before approval.");
         const r = store.approve({ client, month, by: "owner", now: now() });
         if (!r) throw bad(404, "not-found", "That report hasn't been built yet.");
         return sendJson(res, 200, { ok: true, report: one(await present("monthly", r)) }), true;
@@ -1138,6 +1203,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
 
   return {
     build,
+    fleetMigration,
     setSection,
     shareRead,
     shareRun,

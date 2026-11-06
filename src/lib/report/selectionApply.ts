@@ -1,3 +1,4 @@
+import { recountAiKeywordsPart } from "./aiSearch.ts";
 // The report's choices applied to the data a page is drawn from (src/lib/report/selection.ts): the lists a section shows (platforms, prompts, work items, links, pictures,
 // map grid rows) are filtered, pinned and limited. The report's own data is never changed: this makes a copy for the page, so a choice can be taken back. Pure.
 
@@ -29,8 +30,12 @@ export function applySelection(r: ClientReport): ClientReport {
     out.local = { ...r.local, grid: { ...r.local.grid, rows: pick(r.local.grid.rows, g, (x) => x.keyword), pictures: pick(r.local.grid.pictures, g, (x) => x.keyword), ...(g?.size ? { size: g.size } : {}) } };
   }
   if (r.local?.shots?.length && sel.googleShots) out.local = { ...(out.local ?? r.local), shots: pick(r.local.shots, sel.googleShots, (x) => x.keyword) };
-  if (r.ai && sel.ai) out.ai = { ...r.ai, platforms: pick(r.ai.platforms, sel.ai, (x) => [x.label, x.platform]) };
-  if (r.aiKeywords && sel.aiKeywords) out.aiKeywords = { ...r.aiKeywords, rows: pick(r.aiKeywords.rows, sel.aiKeywords, (x) => x.keyword) };
+  if (r.ai && sel.ai) {
+    const platforms=pick(r.ai.platforms,sel.ai,x=>[x.label,x.platform]);
+    const scope=`Competitor names, cited pages and sources retain the full saved sample of ${r.ai.runs} readable answers across all checked tools. Platform choices change only the tool rows and their summary.`;
+    out.ai={...r.ai,platforms,notes:platforms.length!==r.ai.platforms.length?[...new Set([...r.ai.notes,scope])]:r.ai.notes};
+  }
+  if (r.aiKeywords && sel.aiKeywords) out.aiKeywords = recountAiKeywordsPart({...r.aiKeywords,unavailable:r.aiKeywords.unavailable?pick(r.aiKeywords.unavailable,sel.aiKeywords,x=>x.keyword):undefined},pick(r.aiKeywords.rows,sel.aiKeywords,x=>x.keyword));
   if (r.links && sel.links) out.links = { ...r.links, items: pick(r.links.items, sel.links, linkKey) };
   const side = (s: "onpageWork" | "offpageWork") => {
     const want = sel[s];

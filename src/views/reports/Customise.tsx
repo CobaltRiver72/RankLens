@@ -34,7 +34,7 @@ const said = (e: unknown, doing: string): Failure => {
 
 type Key = "overall" | SharePlace;
 const KEYS: Key[] = ["overall", ...SHARE_PLACES];
-const WORD = (k: Key) => (k === "overall" ? "Overall share" : SHARE_PLACE_WORD[k]);
+const WORD = (k: Key) => (k === "overall" ? "Search visibility" : SHARE_PLACE_WORD[k]);
 const targetOf = (g: GoalSet | null | undefined, k: Key): GoalTarget | undefined => (k === "overall" ? g?.overall : g?.places?.[k]);
 
 interface Box {

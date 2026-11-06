@@ -26,6 +26,7 @@ export interface ReportGridScan {
   previousId?: string;
   /** "manual", "schedule", "claude", or an import tool ("brightlocal"). */
   source?: string;
+  depth?:number; center?:{lat:number;lng:number};
 }
 
 /** The profile comparison (src/lib/gbp/client.ts GbpCompareResponse, the parts a report reads). */
@@ -234,7 +235,7 @@ export function buildLocalSections(i: ReportLocalInput, month: string): LocalSec
   // --- map grid ---
   let grid: LocalSections["grid"] = null;
   const scans = (i.grid ?? []).filter((s) => (s.status === "done" || s.status === "partial") && s.metrics && s.metrics.points > 0 && (s.finishedAt ?? s.startedAt) <= end);
-  if (scans.length) {
+  if (scans.length || i.gridPictures?.some(p=>p.chosen)) {
     const byId = new Map((i.grid ?? []).map((s) => [s.id, s]));
     const newest = new Map<string, ReportGridScan>();
     for (const s of scans) {
@@ -246,7 +247,7 @@ export function buildLocalSections(i: ReportLocalInput, month: string): LocalSec
       .slice(0, 5)
       .map((s) => {
         const prev = s.previousId ? byId.get(s.previousId) : undefined;
-        const usable = prev && prev.metrics && prev.metrics.points > 0 && (prev.status === "done" || prev.status === "partial") ? prev : undefined;
+        const usable = prev && prev.metrics && prev.metrics.points > 0 && (prev.status === "done" || prev.status === "partial") && (prev.finishedAt??prev.startedAt)<(s.finishedAt??s.startedAt) && prev.size===s.size && prev.spacingMiles===s.spacingMiles && (prev.depth??20)===(s.depth??20) && (prev.source??"own")===(s.source??"own") && JSON.stringify(prev.center??null)===JSON.stringify(s.center??null) ? prev : undefined;
         return {
           keyword: s.keyword,
           scannedOn: day(s.finishedAt ?? s.startedAt),

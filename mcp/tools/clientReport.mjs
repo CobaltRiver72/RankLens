@@ -1,3 +1,6 @@
+import { analyticsSourceState } from "../../src/lib/report/health.ts";
+import { buildSetupInventory } from "../../src/lib/report/setup.ts";
+import { identityClassifier, IDENTITY_VERSION } from "../../src/lib/identity/classifier.ts";
 import { reportSources, reportMetricAllowed } from "../../src/lib/report/sources.ts";
 import { settingsOf, reportDevices } from "../../src/lib/report/settings.ts";
 // The monthly client report (roadmap §3.6; src/lib/report/monthly.ts, docs/REPORTS-PLAN.md).
@@ -18,7 +21,7 @@ import { gatherReport } from "../../src/lib/report/gather.ts";
 import { buildAuthorityPart } from "../../src/lib/report/authority.ts";
 import { readLocalInput } from "../../src/lib/report/local.ts";
 import { withTiers } from "../../src/lib/report/rankings.ts";
-import { buildGbpPart } from "../../src/lib/report/gbpPart.ts";
+import { buildGbpPart, profileTaggingInstruction } from "../../src/lib/report/gbpPart.ts";
 import { buildMarketShare } from "../../src/lib/report/marketShare.ts";
 import { gbpxRead } from "./gbpExtras.mjs";
 import { kpiResults } from "./reportKpi.mjs";
@@ -100,7 +103,10 @@ async function gbpFor(p, month, enc = encodeURIComponent) {
   }
   const cid = race?.you?.cid;
   const history = cid ? (await soft(() => market(`gbp/history?client=${id}&cid=${enc(cid)}`)))?.snapshots ?? null : null;
-  return buildGbpPart({ race, posts, checklist, spam, profile, history }, month);
+  const performance = await soft(async()=>{const res=await authedFetch(`/api/reports/gbp-performance?client=${id}&month=${enc(month)}`);const body=await res.json();return res.ok&&body.ok?body.part:null;}) ?? {version:"2026-11-06-gbp-performance-v1",month,period:{start:`${month}-01`,end:new Date(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5,7)),0)).toISOString().slice(0,10)},state:"unread",reason:"Native profile performance could not be read. An authorized Google account/location mapping, business.manage permission and Google Business Profile API approval are required for API activation; a dated native export can be imported instead.",metrics:{},discovery:[]};
+  const instruction=profileTaggingInstruction(p);
+  const attribution={state:profile?.connected ? profile.taggedVisitsSeen ? "measured" : "not-checked-in-period" : p.ga4?.propertyId ? "unread" : "disconnected",reason:profile?.connected ? profile.taggedVisitsSeen ? "Website sessions and recorded lead events attributed to the profile link." : "No tagged profile sessions were observed. This does not prove there was no profile traffic." : p.ga4?.propertyId ? "Analytics is configured, but profile-link attribution could not be read for this period." : "Google Analytics is not connected for profile-link attribution.",linkToUse:instruction.url,period:profile?.range,timeZone:profile?.timeZone,leadEvents:profile?.leadEvents};
+  return buildGbpPart({ race, posts, checklist, spam, profile, history, performance, attribution }, month);
 }
 
 /** One client's report from the tables already read. */
@@ -121,7 +127,7 @@ export async function reportFor(p, { month, today, preparedBy, tables, withResul
   const range = usableRange(gscClient, today);
   if (gscClient) {
     const ex = excluderFor(gscClient);
-    const enrich = await makeEnricher(gscClient);
+    const classify = identityClassifier({...p,brandTerms:p.brandTerms??gscClient.rules?.brandTerms});
     readers = {
       // Excluded pages leave the totals too (audit #11), not only the lists.
       summary: async (s, e) => (await summaryWithoutExcluded(gscClient, s, e)).summary ?? {},
@@ -129,7 +135,7 @@ export async function reportFor(p, { month, today, preparedBy, tables, withResul
       queries: async (s, e) => {
         // A keyword whose every ranking page is excluded is hidden, as in the app (lib/gsc/clientSearchData.ts).
         const hidden = await excludedQueriesFor(gscClient, s, e);
-        return ((await gsc.queries(gscClient, s, e, { limit: 1000 })).rows || []).filter((r) => !hidden.has(r.query)).map((r) => ({ query: r.query, clicks: r.clicks, impressions: r.impressions, position: r.position, branded: !!enrich(r).branded }));
+        return ((await gsc.queries(gscClient, s, e, { limit: 1000 })).rows || []).filter((r) => !hidden.has(r.query)).map((r) => ({ query: r.query, clicks: r.clicks, impressions: r.impressions, position: r.position, branded: classify(r.query)==="brand", brandClass:classify(r.query) }));
       },
     };
   } else {
@@ -202,7 +208,9 @@ export async function reportFor(p, { month, today, preparedBy, tables, withResul
   // Visits and leads from Google (Google Analytics): the month and the month before, only for a client that has it connected.
   let analytics;
   let analyticsNote;
-  if (p.ga4?.propertyId) {
+  let analyticsSnapshot=null;
+  let analyticsError;
+  if (sources.analytics && p.ga4?.propertyId) {
     const read = async (m) => {
       const res = await authedFetch(`/api/ga4/screens/snapshot?client=${encodeURIComponent(p.id)}&kind=month&month=${encodeURIComponent(m)}`);
       const body = await res.json().catch(() => null);
@@ -211,6 +219,7 @@ export async function reportFor(p, { month, today, preparedBy, tables, withResul
     };
     try {
       const cur = await read(month);
+      analyticsSnapshot=cur;
       if (cur.connected && cur.ga4) {
         // The month before: when Analytics does not cover it the report simply has nothing to compare with.
         const prev = await read(prevMonth(month)).catch(() => null);
@@ -218,11 +227,25 @@ export async function reportFor(p, { month, today, preparedBy, tables, withResul
       } else if (cur.connected) analyticsNote = (cur.gaps ?? [])[0] ?? "Google Analytics has no visits stored for the month.";
     } catch (e) {
       analyticsNote = `Google Analytics could not be read (${String(e?.message || e).slice(0, 120)}).`;
+      analyticsError=analyticsNote;
     }
   }
   // Your share of the market: the stored snapshots of the month and the month before, handed in by the server (nothing is read or spent here).
   const marketShare = share ? buildMarketShare(share.now, share.before) : null;
-  const input = await gatherReport(reportSources({ client: { id: p.id, name: p.name, domain: p.domain || undefined, cities:p.cities??[], knownQueryAreas:(tables.project??[]).flatMap(x=>x.cities??[]) }, month, today, preparedBy, marketShare, hidden, readers, gscNote, tables: { ...tables, issueEvents }, workNotes, range, ai, local, rankings, authority, market: marketChanges, issueAfter, analytics, analyticsNote, gbp, aiKeywords }, settings));
+  const dataStates={analytics:analyticsSourceState(analyticsSnapshot,{enabled:sources.analytics,configured:!!p.ga4?.propertyId,error:analyticsError})};
+  if(!analytics&&sources.analytics)analyticsNote=dataStates.analytics.reason;
+  const gatherInput=reportSources({ client: { id: p.id, name: p.name, domain: p.domain || undefined, cities:p.cities??[], knownQueryAreas:(tables.project??[]).flatMap(x=>x.cities??[]) }, month, today, preparedBy, marketShare, hidden, readers, gscNote, tables: { ...tables, issueEvents }, workNotes, range, ai, local, rankings, authority, market: marketChanges, issueAfter, analytics, analyticsNote, gbp, aiKeywords }, settings);
+  let input;
+  try{input=await gatherReport(gatherInput);}catch(e){
+    // A source read failure must not discard the client's other stored evidence.
+    const reason=`Google Search Console could not be read (${String(e?.message||e).slice(0,160)}).`;
+    input=await gatherReport({...gatherInput,readers:null,gscNote:reason});
+    dataStates.search={state:'unread',reason};
+  }
+  if(!dataStates.search)dataStates.search=!sources.searchConsole?{state:'not-applicable',reason:'Search Console is excluded by this client\'s saved report source settings.'}:input.gsc?{state:'measured',reason:`${input.gsc.period.start} to ${input.gsc.period.end}; Pacific source calendar days; all recorded devices.`}:!gscClient?{state:'disconnected',reason:input.gscNote??gscNote??'No authorized Search Console property is connected for this client.'}:{state:'insufficient-sample',reason:input.gscNote??gscNote??'Stored Search Console days do not cover the requested reporting period.'};
+  dataStates.ai=!sources.aiAnswers?{state:"not-applicable",reason:"AI question answers are excluded by saved source settings."}:ai?.runs?{state:"measured",reason:"Stored readable question answers; unread attempts are counted separately."}:ai?.unread?{state:"unread",reason:`${ai.unread} stored attempts have no readable answer in this month; none enters the mention or citation denominator.`}:{state:"not-checked-in-period",reason:"No stored question answer or attempt in this month."};
+  dataStates.gbpPerformance=!sources.businessProfile?{state:'not-applicable',reason:'Business Profile is excluded by this client\'s saved report source settings.'}:{state:gbp?.performance?.state??'unread',reason:gbp?.performance?.reason??(gbp?.performance?`${gbp.performance.period.start} to ${gbp.performance.period.end}; ${gbp.performance.timeZone??'source time zone not recorded'}`:'No native profile performance source was available.')};
+  dataStates.gbpAttribution=!sources.businessProfile?{state:'not-applicable',reason:'Business Profile is excluded by this client\'s saved report source settings.'}:{state:gbp?.visitsStatus?.state??'disconnected',reason:gbp?.visitsStatus?.reason??'Profile-link website attribution is unavailable; this does not establish zero profile traffic.'};
   // For the person reviewing the report: why a part is not in it (never printed in the page).
   const tracked = (tables.trackedKeyword || []).filter((k) => k.projectId === p.id && k.status !== "retired").length;
   const gaps = [];
@@ -236,7 +259,8 @@ export async function reportFor(p, { month, today, preparedBy, tables, withResul
   if (!readers) gaps.push("Search Console is not connected for this client: no traffic numbers.");
   // Why a choice of the report was not drawn (for the reviewer, never printed).
   for (const n of local.notes ?? []) gaps.push(n);
-  const report = buildReport({ ...input, gaps, ...(startDay ? { startedOn: startDay } : {}) });
+  const report = buildReport({ ...input, dataStates, gaps, ...(startDay ? { startedOn: startDay } : {}) });
+  report.setup=buildSetupInventory(p,tables,report,local);
   // The chart blocks: each metric read from what is stored for the two months (free).
   if (kpis.length) report.kpis = await kpiResults(kpis.filter((k) => reportMetricAllowed(k.metric, settings)), month, { p, shareAt, gscSummary: readers ? (s, e) => readers.summary(s, e).catch(() => null) : null });
   return report;

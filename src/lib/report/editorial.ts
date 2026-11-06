@@ -17,7 +17,7 @@ export interface GlossaryTerm { term: string; forms: string[]; definition: strin
 const seed = (term: string, definition: string, forms: string[] = []): GlossaryTerm => ({term, definition, forms});
 export const REPORT_GLOSSARY: readonly GlossaryTerm[] = [
   seed("Ranking", "where your shop shows up on Google's list. Number 1 is the top.", ["rank", "ranks", "rankings", "position"]),
-  seed("Average position", "a tool's guess at where you usually show up. It can be off, because results change by person and place."),
+  seed("Average position", "Google's measured average across the search appearances it recorded. It varies by search, device, place and date."),
   seed("Appearances (impressions)", "how many times your shop showed up on someone's screen.", ["appearances", "appearance", "appeared", "impressions"]),
   seed("Clicks", "how many times someone tapped your link.", ["clicked", "click"]),
   seed("Organic", "free results, not ads."),

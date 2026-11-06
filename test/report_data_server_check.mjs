@@ -27,7 +27,8 @@ const srv = await startThrowawayServer({
   },
 });
 try {
-  assert.equal((await srv.putVault({ project: [{ id: "c1", name: "Demo Shop", client: "https://demo-shop.invalid/", createdAt: 1, updatedAt: 1 }], trackedKeyword: [], workItem: [], annotation: [], issue: [], "~tombstones": [] })).status, 200);
+  assert.equal((await srv.putVault({ project: [{ id: "c1", name: "Demo Shop", client: "https://demo-shop.invalid/", createdAt: 1, updatedAt: 1 }], trackedKeyword: [{id:"tk",projectId:"c1",query:"ceramic coating naples",status:"active",location:"Naples,Florida,United States",addedAt:1}], workItem: [], annotation: [], issue: [], "~tombstones": [] })).status, 200);
+  assert.equal((await srv.app("POST","/api/reports/prefs?client=c1",{prefs:{settings:{device:"desktop"}}})).status,200,"fixture explicitly selects its recorded Computer source");
   const d = (await srv.app("GET", "/api/market/report-data?client=c1&month=2026-09")).body;
   assert.equal(d.ok, true, JSON.stringify(d));
   const k = d.rankings.keywords.find((x) => x.keyword === "ceramic coating naples");

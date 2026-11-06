@@ -94,11 +94,21 @@ export interface WorkItem extends Provenance {
   reason?: string;
   /** The competitor pages it pointed at. */
   evidenceUrls?: string[];
+  /** Internal commitment metadata. A proposed rule is not an agreed deadline. */
+  owner?: string;
+  planStatus?: "proposed" | "approved" | "recorded";
+  targetService?: string;
+  cadence?: string;
+  dueRule?: string;
+  policyVersion?: string;
+  completionStage?: "configuration" | "first-result" | "research" | "monitoring" | "implementation" | "publication";
+  originalEventIds?: string[];
+  reportEligible?: boolean;
   createdAt: number;
   updatedAt: number;
 }
 
-export type ProofSource = "placement" | "press" | "gbp-change" | "gbp-replies" | "redirect" | "crawl";
+export type ProofSource = "placement" | "press" | "gbp-change" | "gbp-replies" | "redirect" | "crawl" | "saved-action" | "stored-result" | "baseline" | "recorded-external";
 export interface WorkProof {
   source: ProofSource;
   /** yyyy-mm-dd: the day it was seen. */
@@ -107,6 +117,13 @@ export interface WorkProof {
   before?: string;
   after?: string;
   note?: string;
+  eventId?: string;
+  eventIds?: string[];
+  targets?: string[];
+  actor?: string;
+  ownership?: "agency" | "unknown" | "client" | "third-party";
+  stage?: WorkItem["completionStage"];
+  evidence?: string;
 }
 export interface WorkCheck {
   kind: "redirect";
@@ -172,6 +189,12 @@ export const WORK_KINDS: WorkKind[] = [
   { key: "gmb-photos", label: "GBP photos", area: "gmb", subject: "site" },
   { key: "gmb-reviews", label: "Review request / reply", area: "gmb", subject: "site" },
   { key: "gmb-hours", label: "GBP hours / info", area: "gmb", subject: "site" },
+
+  { key: "tracking-setup", label: "Tracking setup", area: "technical", subject: "site" },
+  { key: "tracking-first-result", label: "First tracking result", area: "reporting", subject: "site" },
+  { key: "monitoring-summary", label: "Stored monitoring checks", area: "reporting", subject: "site" },
+  { key: "keyword-research", label: "Service and keyword research", area: "reporting", subject: "site" },
+  { key: "baseline-saved", label: "Saved starting point", area: "reporting", subject: "site" },
 
   // --- reporting / client comms ---
   // Its own area rather than a note on something else: sending the monthly

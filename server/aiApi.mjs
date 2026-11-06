@@ -79,6 +79,13 @@ export function createAiApi({ store, scheduler, vault, sendJson, marketStore = n
   };
   /** The rows every number is made of: the last four months, brand checks left out. */
   const rowsOf = (p) => counted(p, store.rows(p.id, { from: now() - SOURCE_WINDOW }));
+  // Only the monthly report needs missing-answer evidence. Other AI metrics continue to read
+  // completed answers alone, so a failed, empty or pending attempt never widens their denominator.
+  const reportRowsOf = (p) => {
+    const rows = rowsOf(p);
+    const attempts = counted(p, store.questionAttempts?.(p.id, { from: now() - SOURCE_WINDOW, to: now() }) ?? []);
+    return [...new Map([...attempts, ...rows].map((r) => [r.id, r])).values()];
+  };
 
   /** The newest discovery pull as the screens and LinkMap read it: counts per platform, the questions, the topic domains. */
   function discoveryOut(d) {
@@ -338,7 +345,7 @@ export function createAiApi({ store, scheduler, vault, sendJson, marketStore = n
         const { p } = await load(client);
         const month = url.searchParams.get("month") ?? "";
         if (!/^\d{4}-\d{2}$/.test(month)) throw bad(400, "bad-request", "month=yyyy-mm is required");
-        const part = aiReportPart(rowsOf(p), (p.aiPrompts ?? []).map((x) => ({ id: x.id, text: x.text })), { month, clientDomain: projectDomain(p) ?? null });
+        const part = aiReportPart(reportRowsOf(p), (p.aiPrompts ?? []).map((x) => ({ id: x.id, text: x.text })), { month, clientDomain: projectDomain(p) ?? null });
         return sendJson(res, 200, { ok: true, part: part ? guardPayload(part).payload : null }), true;
       }
       // The AI part of a frozen snapshot (baseline, monthly summary, "now"): the round that stands for the day, brand checks left out, and a few answers' own words.

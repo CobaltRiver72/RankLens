@@ -1,3 +1,4 @@
+import { identityClassifier, IDENTITY_VERSION } from "../src/lib/identity/classifier.ts";
 // ---------------------------------------------------------------------------
 // Search Console data for ONE client and ONE date range, from the hosted
 // server's lifetime store (/api/gsc/*, see server/gscApi.mjs).
@@ -114,13 +115,14 @@ async function enrichModule() {
  * the name, as the app's rulesFor() does).
  */
 export async function makeEnricher(client) {
-  const { makeBrandMatcher, deriveBrandTerms, enrichQuery } = await enrichModule();
+  const { enrichQuery } = await enrichModule();
   const rules = client.rules ?? {};
   // The pushed rules come from the app's rulesFor (an emptied list stays empty); only a registry without rules falls back to the name.
-  const brandTerms = rules.brandTerms !== undefined ? rules.brandTerms : deriveBrandTerms(client.name, client.domain);
-  const isBranded = makeBrandMatcher(brandTerms);
+  const brandTerms = rules.brandTerms !== undefined ? rules.brandTerms : [client.name];
+  const classify=identityClassifier({...client,...client.rules?.identity,brandTerms});
+  const isBranded=q=>classify(q)==="brand";
   const opts = { cities: rules.cities ?? [], services: rules.services ?? [] };
-  return (row) => ({ ...row, ...enrichQuery(row.query, isBranded(row.query), opts) });
+  return (row) => ({ ...row, ...enrichQuery(row.query, isBranded(row.query), opts),brandClass:classify(row.query),identityVersion:IDENTITY_VERSION });
 }
 
 /** URL exclusions from the client's rules, matching engine.mjs makeExcluder. */

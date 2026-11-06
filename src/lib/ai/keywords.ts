@@ -208,10 +208,15 @@ export interface KeywordRead {
   checkId?: string;
 }
 
+export interface UnavailableAiCounts {failed:number;unread:number;noAnswer:number;queued:number;posted:number}
 export interface KeywordBoardRow {
   /** As typed (the first spelling). */
   keyword: string;
-  samples?: { named: Rate; overview: OverviewCounts; sufficient: boolean };
+  answerState?: "failed" | "unread" | "no-answer" | "queued" | "posted" | "not-checked-in-period";
+  answerReason?: string;
+  samples?: { named: Rate; overview: OverviewCounts; sufficient: boolean; unavailableByState?:UnavailableAiCounts;
+    byPlatform?: Partial<Record<PlatformId,{named:Rate;cited:Rate;firstAt:number;lastAt:number}>>;
+  };
   id: string;
   /** The newest answer per platform; a platform not asked (or whose answer is still on its way) has none. */
   reads: Partial<Record<PlatformId, KeywordRead>>;
@@ -256,7 +261,7 @@ export function keywordBoard(o: { keywords: readonly { query: string }[]; runs: 
     const key = rosterKey(p.text);
     const reads: Partial<Record<PlatformId, KeywordRead>> = {};
     for (const r of o.runs) {
-      if (rosterKey(r.keyword) !== key || r.at < since) continue;
+      if (rosterKey(r.keyword) !== key || r.at < since || ["error","failed","unread","no-answer","queued","posted"].includes(String((r as KeywordRun & {status?:string}).status??""))) continue;
       const cur = reads[r.platform];
       if (!cur || r.at > cur.at) reads[r.platform] = readOf(r, false);
     }
@@ -266,13 +271,23 @@ export function keywordBoard(o: { keywords: readonly { query: string }[]; runs: 
     const newest = ovs[0] ?? null;
     const ov = newest?.state === "unread" ? (ovs.find((v) => v.state === "shown" && newest.at - v.at <= 2 * 86_400_000) ?? newest) : newest;
     if (ov?.run) reads[OVERVIEW_PLATFORM] = readOf(ov.run, true, ov);
-    const paid = o.runs.filter((r) => rosterKey(r.keyword) === key && r.at >= since && r.platform !== OVERVIEW_PLATFORM);
+    const attempts=[...new Map(o.runs.filter(r=>rosterKey(r.keyword)===key&&r.at>=since&&r.platform!==OVERVIEW_PLATFORM).map(r=>[r.id,r])).values()];
+    const unavailableByState:UnavailableAiCounts={failed:0,unread:0,noAnswer:0,queued:0,posted:0};
+    for(const r of attempts){const state=String((r as KeywordRun & {status?:string}).status??'');if(state==='error'||state==='failed')unavailableByState.failed++;else if(state==='no-answer')unavailableByState.noAnswer++;else if(state==='unread')unavailableByState.unread++;else if(state==='queued')unavailableByState.queued++;else if(state==='posted')unavailableByState.posted++;}
+    const paid = [...new Map(o.runs.filter((r) => rosterKey(r.keyword) === key && r.at >= since && r.platform !== OVERVIEW_PLATFORM && !["error","failed","unread","no-answer","queued","posted"].includes(String((r as KeywordRun & {status?:string}).status??""))).map(r=>[r.id,r])).values()];
     const groups = new Map<string, number>();
     for (const r of paid) groups.set(r.platform, (groups.get(r.platform) ?? 0) + 1);
-    const samples = { named: { hits: paid.filter((r) => r.mentioned).length, of: paid.length }, sufficient: paid.length > 0 && [...groups.values()].every((n) => n >= MIN_AI_READINGS), overview: { searches: ovs.length, shown: ovs.filter((v) => v.state !== "none").length, readable: ovs.filter((v) => v.state === "shown").length, named: ovs.filter((v) => v.run?.mentioned).length } };
+    const byPlatform:NonNullable<KeywordBoardRow["samples"]>["byPlatform"]={};
+    for(const platform of new Set(paid.map(r=>r.platform))){const samples=paid.filter(r=>r.platform===platform);byPlatform[platform]={named:{hits:samples.filter(r=>r.mentioned).length,of:samples.length},cited:{hits:samples.filter(r=>r.cited).length,of:samples.length},firstAt:Math.min(...samples.map(r=>r.at)),lastAt:Math.max(...samples.map(r=>r.at))};}
+    const samples = { unavailableByState, byPlatform, named: { hits: paid.filter((r) => r.mentioned).length, of: paid.length }, sufficient: paid.length > 0 && [...groups.values()].every((n) => n >= MIN_AI_READINGS), overview: { searches: ovs.length, shown: ovs.filter((v) => v.state !== "none").length, readable: ovs.filter((v) => v.state === "shown").length, named: ovs.filter((v) => v.run?.mentioned).length } };
+    const failures=attempts.filter(r=>["error","failed","unread","no-answer","queued","posted"].includes(String((r as KeywordRun & {status?:string}).status??""))).sort((a,b)=>b.at-a.at);
+    const latestFailure=failures[0] as (KeywordRun & {status?:string;error?:string})|undefined;
+    const answerState:NonNullable<KeywordBoardRow['answerState']>=latestFailure?(["error","failed"].includes(latestFailure.status??"")?"failed":latestFailure.status==='no-answer'?'no-answer':latestFailure.status==='queued'?'queued':latestFailure.status==='posted'?'posted':'unread'):"not-checked-in-period";
+    const answerReason=latestFailure?.error||(answerState==='failed'?'A stored answer check failed.':answerState==='unread'?'A stored answer could not be read.':answerState==='no-answer'?'The provider returned no readable answer.':answerState==='queued'?'An answer check is queued; no readable result has arrived.':answerState==='posted'?'An answer check is awaiting its result.':'No readable answer was saved in this period.');
     const list = Object.values(reads);
     return {
       keyword: p.text,
+      answerState,answerReason,
       samples,
       id: p.id,
       reads,

@@ -135,6 +135,8 @@ export interface Project {
   apiClientId?: string;
   // Editable enrichment rules (override auto-derived defaults).
   brandTerms?: string[];
+  identityExclusions?: string[];
+  identityNonBrand?: string[];
   serviceTerms?: string[];
   cities?: string[];
   /**

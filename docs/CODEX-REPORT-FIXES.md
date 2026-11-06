@@ -29,3 +29,7 @@ Passed 11 new `report_fixes_*_check.ts` files and the three updated report custo
 - Defaults take effect for every client when this code runs; no production preferences were changed here. Core-only needs marked Core services. Missing Phone checks stay missing. Report work outcomes require comparable numeric readings in the 28 days before/after the work.
 - PM must integrate `rank-accuracy` and `no-data-results`, rebuild/review 407's October and November drafts, and review/deploy. Those branches' features were not reimplemented or merged here. Frozen historical share records are preserved; new report/share views can recalculate from stored checks using current settings.
 - Concurrent PM-owned layout/review changes are also on this shared branch (`3082e0e`, `2530773`). They are separate from this chat's A/B/C work. Existing unrelated untracked files were left alone.
+
+## November 6 fleet repair
+
+The consolidated reporting repair extends these existing fixes. See `docs/REPORTING-SYSTEM-V3.md`; release `reporting-v3-2026-11-06-r1`. The handoff STATUS records actual deployment/live verification separately.

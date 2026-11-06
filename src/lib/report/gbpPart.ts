@@ -25,9 +25,38 @@ export interface GbpBusinessRow {
   /** Google posts in the report month, and in the last 30 days. Null: this business's posts were never read, so "none" would be a guess. */
   posts: { month: number; last30: number } | null;
   /** Photos added over the span between two readings of the profile (days). Null: fewer than two readings. */
-  photosAdded: { count: number; days: number } | null;
+  photosAdded: { count: number; days: number; from?: string | null; to?: string | null } | null;
+  postsReadOn?: string | null;
 }
 
+export interface GbpPerformancePart {
+  version: string;
+  month: string;
+  state: string;
+  reason?: string | null;
+  period: {start:string;end:string};
+  timeZone?: string | null;
+  source?: string;
+  fetchedAt?: number;
+  exportedAt?: number | null;
+  sourceFile?: string | null;
+  account?: string;
+  location?: string;
+  metrics: Record<string,{value:number|null;state:string;days:number;expectedDays:number;firstDay?:string|null;lastDay?:string|null}>;
+  discovery: {query:string;value:number|null;threshold:number|null}[];
+  discoveryState?: string;
+  discoveryError?: {code:string;message:string} | null;
+  caveat?: string;
+  refresh?: {state:string;at:number;error?:{code:string;message:string}|null}|null;
+}
+export interface GbpAttributionStatus {
+  state: "measured" | "disconnected" | "not-checked-in-period" | "unread";
+  reason: string;
+  period?: {start:string;end:string};
+  timeZone?: string | null;
+  leadEvents?: string[];
+  linkToUse?: string | null;
+}
 export interface GbpReportPart {
   month: string;
   /** The client and the businesses at the top of its Maps results on its main searches. */
@@ -36,6 +65,8 @@ export interface GbpReportPart {
   checklist: { done: number; total: number; open: { line: string; topShops: string | null }[] } | null;
   /** Visits and leads that came from the profile's website link (Analytics), the month and the month before. */
   visits: { visits: number; before: number | null; leads: number | null; leadsBefore: number | null } | null;
+  visitsStatus?: GbpAttributionStatus;
+  performance?: GbpPerformancePart | null;
   /** Listings in the client's Maps results that look fake. `checked`: how many businesses were looked at. Listings the owner marked fine are left out. */
   spam: { checked: number; listings: { name: string; signs: string[]; places: string | null }[] } | null;
   /** Rating and review count at the end of each month the profile's daily history covers (oldest first). */
@@ -58,13 +89,16 @@ interface PostsRowIn {
   postsRead?: boolean;
   months?: { month: string; count: number }[];
   last30?: number;
-  photos?: { added: number | null; days: number | null };
+  postsReadOn?: string | null;
+  photos?: { added: number | null; days: number | null; from?: number | null; readAt?: number | null };
 }
 export interface GbpBodies {
   race?: { hasMaps?: boolean; you?: RaceRowIn | null; rivalRows?: RaceRowIn[] } | null;
   posts?: { you?: PostsRowIn | null; rivalRows?: PostsRowIn[] } | null;
   checklist?: { youKnown?: boolean; summary?: { open: number; done: number; total: number }; items?: { label: string; state: string; status: string; count: number | null; of: number }[] } | null;
-  profile?: { connected?: boolean; taggedVisitsSeen?: boolean; leadEvents?: string[]; totals?: { sessions: number; leads: number }; previous?: { totals?: { sessions: number; leads: number }; startsLater?: string | null } } | null;
+  attribution?: GbpAttributionStatus;
+  performance?: GbpPerformancePart | null;
+  profile?: { timeZone?: string | null; range?: {start:string;end:string}; connected?: boolean; taggedVisitsSeen?: boolean; leadEvents?: string[]; totals?: { sessions: number; leads: number }; previous?: { totals?: { sessions: number; leads: number }; startsLater?: string | null } } | null;
   spam?: { checked?: number; findings?: { name: string; level?: string; flags?: { text: string }[]; positionsText?: string | null; notSpam?: unknown }[] } | null;
   history?: { day: string; profile?: { rating?: number | null; reviews?: number | null } }[] | null;
 }
@@ -94,7 +128,8 @@ export function buildGbpPart(b: GbpBodies, month: string): GbpReportPart | null 
         totalReviews: r.total ?? null,
         replies: all > 0 ? { answered, of: all } : null,
         posts: p?.postsRead && pc ? { month: pc.count, last30: p.last30 ?? 0 } : null,
-        photosAdded: p?.photos?.added != null && p.photos.days != null ? { count: p.photos.added, days: p.photos.days } : null,
+        photosAdded: p?.photos?.added != null && p.photos.days != null ? { count: p.photos.added, days: p.photos.days, from:p.photos.from ? new Date(p.photos.from).toISOString().slice(0,10):null, to:p.photos.readAt ? new Date(p.photos.readAt).toISOString().slice(0,10):null } : null,
+        postsReadOn:p?.postsReadOn ?? null,
       };
     });
   const hasYou = businesses.some((x) => x.isYou);
@@ -125,8 +160,11 @@ export function buildGbpPart(b: GbpBodies, month: string): GbpReportPart | null 
     if (!cur || s.day > cur.day) byMonth.set(m, { day: s.day, rating: s.profile?.rating ?? null, reviews: s.profile?.reviews ?? null });
   }
   const history = [...byMonth.entries()].sort((a, c) => a[0].localeCompare(c[0])).slice(-6).map(([m, v]) => ({ month: m, rating: v.rating, reviews: v.reviews }));
-  const part: GbpReportPart = { month, businesses: hasYou ? businesses : [], checklist, visits, spam, history: history.length >= 2 ? history : null };
-  return part.businesses.length || part.checklist || part.visits || part.spam || part.history ? part : null;
+  const visitsStatus: GbpAttributionStatus = visits
+    ? {state:"measured",reason:"Website sessions and recorded lead events attributed to the tagged profile link; these are not native Google profile actions.",period:pr?.range,timeZone:pr?.timeZone,leadEvents:pr?.leadEvents,linkToUse:b.attribution?.linkToUse}
+    : b.attribution ?? {state:pr?.connected ? "not-checked-in-period" : "disconnected",reason:pr?.connected ? "No tagged profile sessions were observed. This does not prove there was no profile traffic." : "Google Analytics profile-link attribution is not connected or has no stored coverage for this period."};
+  const part: GbpReportPart = { month, businesses: hasYou ? businesses : [], checklist, visits, visitsStatus, ...(b.performance ? {performance:b.performance}:{}), spam, history: history.length >= 2 ? history : null };
+  return part.businesses.length || part.checklist || part.visits || part.spam || part.history || b.attribution || b.performance ? part : null;
 }
 
 // --- the page ----------------------------------------------------------------------------------------------------------------------------------
@@ -151,7 +189,7 @@ export function gbpHeadline(g: GbpReportPart): { s: number; t: string }[] {
     out.push({ s: 72, t: `You got ${you.newReviews} new Google review${you.newReviews === 1 ? "" : "s"} in ${monthName(g.month)}; ${top.name}, the busiest of the top ${g.businesses.filter((x) => !x.isYou).length}, got ${top.newReviews}.` });
   } else if (you?.newReviews != null) out.push({ s: 56, t: `You got ${you.newReviews} new Google review${you.newReviews === 1 ? "" : "s"} in ${monthName(g.month)}.` });
   if (g.checklist) out.push({ s: 52, t: `Your Business Profile has ${g.checklist.done} of the ${g.checklist.total} things the top shops have.` });
-  if (g.visits && g.visits.visits > 0) out.push({ s: 49, t: `${fmt(g.visits.visits)} visit${g.visits.visits === 1 ? "" : "s"} to your website came from your Business Profile${g.visits.leads ? `, and ${fmt(g.visits.leads)} became a lead` : ""}.` });
+  if (g.visits && g.visits.visits > 0) out.push({ s: 49, t: `${fmt(g.visits.visits)} visit${g.visits.visits === 1 ? "" : "s"} to your website came from your Business Profile${g.visits.leads ? `, with ${fmt(g.visits.leads)} recorded lead events` : ""}.` });
   return out;
 }
 
@@ -206,4 +244,15 @@ export function renderGbpHtml(g: GbpReportPart, showFakeListings = false): strin
     parts.push(`<h3>Rating and reviews over time</h3>${table(`<th>End of</th><th class="n">Rating</th><th class="n">Reviews in all</th>`, g.history.map((h) => `<tr><td>${esc(monthShort(h.month))}</td>${cell(true, h.rating == null ? null : String(h.rating))}${cell(true, h.reviews == null ? null : fmt(h.reviews))}</tr>`).join(""))}`);
   }
   return parts.length ? `<section><h2>Your Google Business Profile</h2>${parts.join("")}</section>` : "";
+}
+
+/** Saved website URL with tagging instructions only. Never updates a live profile or overwrites existing campaign tags. */
+export function profileTaggingInstruction(p:{domain?:string|null;business?:{website?:string;gbpWebsite?:string}}):{url:string|null;state:string;reason:string} {
+  const raw=p.business?.gbpWebsite || p.business?.website || p.domain;
+  if(!raw)return {url:null,state:"missing-website",reason:"Record the client website URL before preparing a profile-link instruction."};
+  try {const u=new URL(/^https?:\/\//i.test(raw)?raw:`https://${raw}`);if(!/^https?:$/.test(u.protocol))throw new Error("scheme");
+    const tagged=[...u.searchParams.keys()].some(k=>/^utm_/i.test(k));
+    if(tagged)return {url:u.toString(),state:"existing-tags",reason:"Existing campaign tags are preserved. Verify their profile attribution before making any owner-authorized Google edit."};
+    u.searchParams.set("utm_source","GBP");u.searchParams.set("utm_medium","organic");return {url:u.toString(),state:"instruction-only",reason:"Use this tagged website link only after the team has permission to edit the profile. This instruction has not changed Google."};
+  }catch{return {url:null,state:"invalid-website",reason:"The saved client website URL needs review before a tagging instruction can be prepared."};}
 }

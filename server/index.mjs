@@ -1636,7 +1636,7 @@ async function startMarket() {
     marketUp.evidence = await optionalStart("evidence", async () => {
       const { createEvidence } = await import("./evidence.mjs");
       const M1 = await import("./placementMonitor.mjs");
-      evidence = createEvidence({ vault: M1.createInProcessVault(vault.handle, "evidence"), store: opened.store });
+      evidence = createEvidence({ vault: M1.createInProcessVault(vault.handle, "evidence"), store: opened.store, activity:vault.activity, zone:()=>ownerSettings.timeZone(), completionEvents:async p=>{const baseline=reportStore?.baseline(p.id);return baseline?[{id:`baseline:${baseline.id}`,projectId:p.id,action:"baseline-saved",at:baseline.takenAt,source:"baseline",actor:"RankLens",ownership:"agency",stage:"research",line:"Saved the dated starting measurements.",evidence:`baseline:${baseline.id}`}]:[];} });
       if (!/^(0|false|off|no)$/i.test((process.env.RANKLENS_EVIDENCE ?? "").trim())) evidence.start();
     });
     marketUp.reports = await optionalStart("client reports", async () => {
@@ -1646,7 +1646,12 @@ async function startMarket() {
       const opened2 = await openReportStore(path.join(STATE_DIR, "reports", "reports.sqlite"));
       if (!opened2.ok) throw new Error(opened2.reason);
       reportStore = opened2.store;
-      const svc = createReportService({ store: opened2.store, vault: M2.createInProcessVault(vault.handle, "reports"), evidence, costs: async () => (costApi ? await costApi.portfolioSection() : null), patterns: async () => (await (await getLearnData()).playbook({ client: "all" })).patterns, /* the playbook table (docs/DATA-PLAN.md §5.5): Year in review and the CEO portfolio */ /* Share of market snapshots (src/lib/market/share.ts): the overview as of a day, from what is stored */ overviewAt: async (clientId, at) => (await getMarketOverview()).overviewAt(clientId, at), sendJson: json });
+      const {createGbpPerformance,createGbpPerformanceGoogle}=await import("./gbpPerformance.mjs");
+      const gscConnection=await import("../companion/gsc.mjs");
+      const performance=createGbpPerformance({db:reportStore.db,google:createGbpPerformanceGoogle({getToken:()=>gscConnection.getAccessToken(),hasScope:gscConnection.hasScope}),readProject:async id=>(await M2.createInProcessVault(vault.handle,"gbp-performance").read(["project"]))?.tables.project?.find(p=>p.id===id),sendJson:json});
+      const {createOnboardingStatus}=await import("./onboardingStatus.mjs");
+      const reportTrackingGate=createOnboardingStatus({vault:M2.createInProcessVault(vault.handle,"report-tracking-gate"),market:()=>marketStoreRef,ai:()=>aiStoreRef,gsc:()=>gscAccess,reports:()=>reportStore});
+      const svc = createReportService({ workPlanGate:clientId=>reportTrackingGate.status(clientId), performance, zone:()=>ownerSettings.timeZone(), store: opened2.store, vault: M2.createInProcessVault(vault.handle, "reports"), evidence, costs: async () => (costApi ? await costApi.portfolioSection() : null), patterns: async () => (await (await getLearnData()).playbook({ client: "all" })).patterns, /* the playbook table (docs/DATA-PLAN.md §5.5): Year in review and the CEO portfolio */ /* Share of market snapshots (src/lib/market/share.ts): the overview as of a day, from what is stored */ overviewAt: async (clientId, at) => (await getMarketOverview()).overviewAt(clientId, at), sendJson: json });
       reportsApi = svc;
       if (!/^(0|false|off|no)$/i.test((process.env.RANKLENS_REPORTS ?? "").trim())) svc.start();
     });
@@ -1987,7 +1992,11 @@ async function openBacklinks() {
  */
 async function openGsc() {
   const opened = await openGscStore(path.join(GSC_DIR, "gsc.sqlite"));
-  const getClients = async () => (await import("../companion/registry.mjs")).getClients();
+  const getClients = memoFor(30_000,async()=>{
+    const registry=(await import("../companion/registry.mjs")).getClients();
+    const M=await import("./placementMonitor.mjs");const projects=(await M.createInProcessVault(vault.handle,"gsc-identity").read(["project"]))?.tables.project??[];
+    return registry.map(c=>{const p=projects.find(p=>p.id===c.projectId);return p?{...c,rules:{...c.rules,identity:{name:p.name,domain:p.domain,brandTerms:p.brandTerms,aiAliases:p.aiAliases,identityExclusions:p.identityExclusions,identityNonBrand:p.identityNonBrand,business:p.business},...(p.brandTerms!==undefined?{brandTerms:p.brandTerms}:{})}}:c;});
+  });
   if (!opened.ok) {
     console.warn(`[ranklens] GSC store unavailable: ${opened.reason}`);
     gscApi = createGscApi({ store: null, unavailableReason: opened.reason, ingest: null, getClients, sendJson: json });

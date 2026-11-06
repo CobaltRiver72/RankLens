@@ -27,8 +27,9 @@ assert.doesNotMatch(auto,/—|&mdash;|Checked from|\[object Object\]|example\.co
 assert.equal(htmlRuleProblem(auto),null);
 const blank=buildReport({...monthlyInput(),gsc:null,ai:null,analytics:null,rankings:null,marketShare:null,local:undefined,gbp:null,prReleases:[],links:[],work:[]});
 const empty=renderReportHtml(blank);
-assert.equal(v2Sections(blank).length,14);
-for(const words of ['No press release went out this month.','No new links went live this month.','Google Analytics data is not connected','No AI answers are saved','No phone ranking checks'])assert.ok(empty.includes(words),words);
+assert.equal(v2Sections(blank).length,V2_ORDER.length);
+assert.ok(V2_ORDER.includes("aiKeywords")&&V2_ORDER.includes("baselineSetup"),"restored keyword AI and generated setup sections are real display paths");
+for(const words of ['No approved or submitted release has dated activity in this month.','No new live-link evidence was dated in this month.','No eligible Google Analytics source period is available','No AI answers are saved','No eligible ranking checks are saved for the selected device'])assert.ok(empty.includes(words),words);
 const scan={day:'2026-10-29',size:2,spacingMiles:1,shareTop3:25,foundAt:100,cells:[[1,4],[7,14]],depth:20};
 assert.equal(comparableGrids(scan,{...scan,day:'2026-10-01'}),true);
 for(const change of [{size:3},{spacingMiles:2},{source:'brightlocal'},{depth:100}])assert.equal(comparableGrids(scan,{...scan,day:'2026-10-01',...change}),false);
@@ -64,8 +65,8 @@ assert.equal(queryInArea('paint protection film indian rocks beach',['Kissimmee'
 assert.equal(queryInArea('paint protection film indian shores, fl',['Kissimmee']),false);
 assert.equal(queryInArea('window tinting kissimmee',['Kissimmee']),true);
 assert.equal(queryInArea('window tinting near me',['Kissimmee']),true);
-const measured=autoCards({...r,analytics:{period:{start:'2026-10-01',end:'2026-10-31'},previousPeriod:null,visits:{now:178,prev:177,changePct:-2.7},stayed:{now:.62,prev:.66,changePct:-6},leads:null,leadRate:null,topPages:[],approx:false}});
-assert.ok(measured.drops.some(d=>d.title==='Visits from Google: 178, down 2.7%'));
+const measured=autoCards({...r,analytics:{period:{start:'2026-10-01',end:'2026-10-31'},previousPeriod:null,visits:{now:178,prev:177,changePct:0.6},dailyChange:{visits:-2.7,leads:null},stayed:{now:.62,prev:.66,changePct:-6},leads:null,leadRate:null,topPages:[],approx:false}});
+assert.ok(!measured.drops.some(d=>d.title.startsWith('Visits from Google')),'an increase in monthly visits does not become a daily-rate decline card');
 assert.ok(measured.drops.some(d=>d.title.includes('62%')));
 console.log(`layout v2: order, empty states, print rules, grid matching, publication filters, all card edit/revert and ${catalog.length} unique copy ids passed`);
 

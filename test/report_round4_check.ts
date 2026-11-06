@@ -24,7 +24,7 @@ const section = (h: string) => {
 
 // 2. grammar --------------------------------------------------------------------------------------------------------------------------------------
 {
-  assert.match(nvs.headline[0], /down 1\.6% compared with September\./, "'compared with September', not 'a day on September 2026'");
+  assert.match(nvs.headline[0], /up 1\.7% compared with September\./, "monthly-total comparison names September, not an unlabelled daily-rate change");
   assert.ok(!/ a day on /.test(nvs.headline[0]));
   assert.equal(groupPhrase("improvements", 3), "3 page improvements");
   assert.equal(groupPhrase("improvements", 1), "1 page improvement");
@@ -104,10 +104,12 @@ const section = (h: string) => {
 // 9. what happens next ----------------------------------------------------------------------------------------------------------------------------
 {
   assert.equal(plannedPhrase("force-index", 5), "Getting 5 new links noticed by Google");
-  assert.equal(count(text, /noticed by Google/g), 1, "five of one kind are one line with a count");
-  assert.equal(count(text, /business directory listings/g), 1);
+  const next=nvs.next.items;
+  assert.equal(new Set(next.map(w=>w.id)).size,next.length,"separate Work Plan records retain distinct provenance");
+  assert.ok(next.some(w=>w.id==="fi0"),"the planned link work remains linked to its record");
+  assert.ok(next.some(w=>/^ci/.test(w.id??"")),"directory work retains its record instead of losing its identity in prose");
   assert.ok(/Post about winter ceramic coating offers/.test(text), "an item with its own client line keeps it");
-  ok("what happens next: repeated kinds are one line with a count");
+  ok("what happens next: the planned work retains record provenance and saved client wording");
 }
 
 // 1. pages: the closing panel follows the last section, and nothing is held whole that is long -----------------------------------------------------

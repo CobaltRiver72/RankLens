@@ -9,6 +9,7 @@
 // Pure: `reconcileEvidence` takes the tables as they are and returns only the rows that must change (none when nothing is new), so the server,
 // the app and the tests agree and a second run changes nothing.
 
+import { groupedCompletions, type CompletionEvent } from "./completionEvents.ts";
 import type { LinkPlanItem, PrRelease } from "../db.ts";
 import { ruleBrokenBy } from "../placement/guards.ts";
 import { isoDay } from "../placement/results.ts";
@@ -17,6 +18,10 @@ import { buildWorkItem, type Clock } from "../work/model.ts";
 import type { ProofSource, WorkItem, WorkProof } from "../work/types.ts";
 
 export const PROOF_LABEL: Record<ProofSource, string> = {
+  "saved-action": "the saved action log recorded the setup",
+  "stored-result": "the monitoring result was stored",
+  baseline: "the starting point was saved",
+  "recorded-external": "the recorded work evidence confirms it",
   placement: "the link checker saw it live",
   press: "the press release copies were seen live",
   "gbp-change": "the Google Business Profile change log saw it",
@@ -106,6 +111,9 @@ type SyndicationLike = Parameters<typeof stateOfRow>[0] & { prReleaseId?: string
 
 export interface EvidenceInput {
   projectId: string;
+  startedOn?: string | null;
+  timeZone?: string;
+  completions?: readonly CompletionEvent[];
   work: readonly WorkItem[];
   linkPlan: readonly LinkPlanItem[];
   prReleases: readonly PrRelease[];
@@ -125,8 +133,6 @@ const GBP_KIND: Record<string, { work: string; /** True: the change log sees it,
   gbp_hours: { work: "gmb-hours", unsure: true },
 };
 
-const monthName = (m: string) => new Date(`${m}-01T00:00:00Z`).toLocaleDateString("en-US", { month: "long", timeZone: "UTC" });
-
 /** The rows that must be written: new items and changed ones, nothing for what is already as the evidence says. */
 export function reconcileEvidence(i: EvidenceInput): { puts: WorkItem[] } {
   const puts = new Map<string, WorkItem>();
@@ -145,11 +151,33 @@ export function reconcileEvidence(i: EvidenceInput): { puts: WorkItem[] } {
     puts.set(id, { ...row, ...extra, doneBy: "evidence", proof, clientLine, updatedBy: "evidence" });
   };
 
+  // 0. Durable saved actions, explicitly recorded external work, and first stored results.
+  // Never borrow a current configuration timestamp or infer an operator approval.
+  for (const event of groupedCompletions((i.completions ?? []).filter(e => e.projectId===i.projectId && e.ownership==="agency" && e.actor && e.evidence && Number.isFinite(e.at) && e.at>0 && e.at<=i.clock.now),i.timeZone)) {
+    const at=event.completedOn??isoDay(event.at);
+    if(i.startedOn && at<i.startedOn)continue;
+    const key=`ev:completion:${event.id}`;
+    const haveEvent=byKey.get(key);
+    if(haveEvent){
+      if(haveEvent.doneBy==="evidence" && (JSON.stringify(haveEvent.proof?.eventIds)!==JSON.stringify(event.eventIds) || haveEvent.proof?.note!==event.line || haveEvent.doneOn!==at))puts.set(haveEvent.id,{...haveEvent,doneOn:at,proof:{...haveEvent.proof!,at,eventIds:event.eventIds,targets:event.targets,note:event.line},...(haveEvent.clientLine===haveEvent.proof?.note?{clientLine:safeLine(event.line,"Recorded completed work.")} : {}),originalEventIds:event.eventIds,updatedAt:i.clock.now,updatedBy:"evidence"});
+      continue;
+    }
+    const source:ProofSource=event.source==="activity"?"saved-action":event.source==="stored-result"?"stored-result":event.source==="baseline"?"baseline":"recorded-external";
+    const proof:WorkProof={source,at,eventId:event.id,eventIds:event.eventIds,targets:event.targets,actor:event.actor,ownership:event.ownership,stage:event.stage,evidence:event.evidence,note:event.line,...(event.url?{url:event.url}:{})};
+    const kind=event.source==="baseline"?"baseline-saved":event.stage==="configuration"?"tracking-setup":event.stage==="research"?"keyword-research":event.stage==="first-result"?"tracking-first-result":event.stage==="monitoring"?"monitoring-summary":"audit";
+    const extra={completionStage:event.stage,originalEventIds:event.eventIds,owner:event.actor,reportEligible:true};
+    const linked=event.workItemId?current(event.workItemId):undefined;
+    if(linked)done(linked,proof,safeLine(event.line,"Recorded completed work."),extra);
+    else create(`wi|ev|${i.projectId}|completion|${event.id}`,key,kind,event.line,{kind:event.subjectKind??"site",value:event.subjectValue},proof,safeLine(event.line,"Recorded completed work."),extra);
+  }
+
   // 1. A paid link the placement monitor verified live.
   for (const lp of i.linkPlan.filter((x) => x.projectId === i.projectId && x.status !== "cancelled")) {
     const verified = lp.status === "verified" || lp.lastCheck?.outcome === "verified";
     if (!verified) continue;
-    const at = lp.liveAt ?? isoDay(lp.verifiedAt ?? lp.lastCheck?.checkedAt ?? i.clock.now);
+    const recordedAt=lp.verifiedAt ?? lp.lastCheck?.checkedAt;
+    if(!lp.liveAt && !recordedAt)continue;
+    const at = lp.liveAt ?? isoDay(recordedAt!);
     const proof: WorkProof = { source: "placement", at, ...(lp.liveUrl ? { url: lp.liveUrl } : {}), after: `link to ${lp.targetPage}${lp.anchorText ? ` worded "${lp.anchorText}"` : ""}` };
     const line = lines.placement(lp);
     const linked = lp.workItemId ? current(lp.workItemId) : undefined;
@@ -164,7 +192,9 @@ export function reconcileEvidence(i: EvidenceInput): { puts: WorkItem[] } {
     if (stateOfRow(s) !== "live") continue;
     const e = liveByRelease.get(s.prReleaseId) ?? { n: 0, first: Infinity };
     e.n++;
-    e.first = Math.min(e.first, s.firstSeenAt ?? s.lastCheckedAt ?? i.clock.now);
+    const seenAt=s.firstSeenAt ?? s.lastCheckedAt;
+    if(!seenAt)continue;
+    e.first = Math.min(e.first, seenAt);
     liveByRelease.set(s.prReleaseId, e);
   }
   for (const r of i.prReleases.filter((x) => x.projectId === i.projectId && x.status !== "superseded" && x.status !== "draft")) {
@@ -186,36 +216,23 @@ export function reconcileEvidence(i: EvidenceInput): { puts: WorkItem[] } {
       if (cur.status === "done" || cur.status === "dropped") continue;
       const hit = own.filter((e) => GBP_KIND[e.kind].work === cur.kind && e.at >= cur.createdAt).sort((a, b) => a.at - b.at)[0];
       if (!hit) continue;
-      if (GBP_KIND[hit.kind].unsure) {
+      const ownershipKnown=hit.detail?.agencyOwned===true && typeof hit.detail?.actor==="string" && (hit.detail?.workItemId===cur.id || hit.detail?.actionId===cur.id);
+      if (GBP_KIND[hit.kind].unsure || !ownershipKnown) {
         // Said on the item (internal notes, never printed on a report), once; the owner ticks it if they did it.
         const seen = `RankLens saw on ${hit.day}: ${hit.summary}`;
-        if (!cur.notes?.includes(seen)) puts.set(cur.id, { ...cur, notes: `${cur.notes ? `${cur.notes}\n` : ""}${seen} It can't tell who made that change (customers can add photos and Google edits hours), so tick this done yourself if it was your work.`, updatedAt: i.clock.now, updatedBy: "evidence" });
+        if (!cur.notes?.includes(seen)) puts.set(cur.id, { ...cur, notes: `${cur.notes ? `${cur.notes}\n` : ""}${seen} It cannot establish agency ownership from a public change. Record who did it and its dated work evidence before claiming completion.`, updatedAt: i.clock.now, updatedBy: "evidence" });
         continue;
       }
       const d = (hit.detail ?? {}) as Record<string, unknown>;
       const before = typeof d.from === "string" || typeof d.from === "number" ? String(d.from) : undefined;
       const after = Array.isArray(d.added) ? (d.added as string[]).join(", ") : typeof d.to === "string" || typeof d.to === "number" ? String(d.to) : undefined;
-      const proof: WorkProof = { source: "gbp-change", at: hit.day, ...(before ? { before } : {}), ...(after ? { after } : {}), note: hit.summary };
+      const proof: WorkProof = { source: "gbp-change", at: hit.day, ...(before ? { before } : {}), ...(after ? { after } : {}), note: hit.summary, actor:String(d.actor), ownership:"agency", eventId:String(d.actionId??hit.id) };
       const line = hit.kind === "gbp_category" ? lines.gbpCategory(Array.isArray(d.added) ? (d.added as string[]) : after ? [after] : undefined) : lines.gbpPost();
       done(cur, proof, line);
     }
-    // 4. The owner's replies to reviews, a month at a time (the last three months).
-    const months = new Map<string, number[]>();
-    for (const at of i.gbp.replies) {
-      const m = new Date(at).toISOString().slice(0, 7);
-      months.set(m, [...(months.get(m) ?? []), at]);
-    }
-    const floor = new Date(i.clock.now - 100 * 86_400_000).toISOString().slice(0, 7);
-    for (const [m, ats] of months) {
-      if (m < floor) continue;
-      const key = `ev:replies:${m}`;
-      const last = isoDay(Math.max(...ats));
-      const proof: WorkProof = { source: "gbp-replies", at: last, note: `${ats.length} owner repl${ats.length === 1 ? "y" : "ies"} seen` };
-      const line = lines.replies(ats.length, monthName(m));
-      const have = byKey.get(key);
-      if (!have) create(`wi|ev|${i.projectId}|replies|${m}`, key, "gmb-reviews", `Replied to ${ats.length} review${ats.length === 1 ? "" : "s"} (${monthName(m)})`, { kind: "site" }, proof, line);
-      else if (have.doneBy === "evidence" && (have.proof?.note !== proof.note || have.proof?.at !== proof.at)) puts.set(have.id, { ...have, doneOn: last, proof, clientLine: line, title: `Replied to ${ats.length} review${ats.length === 1 ? "" : "s"} (${monthName(m)})`, updatedAt: i.clock.now, updatedBy: "evidence" });
-    }
+    // 4. A public owner reply does not establish that the agency wrote it.
+    // Agency replies require an explicit recorded completion with ownership and proof.
+
   }
 
   // 5. A redirect RankLens tested itself.

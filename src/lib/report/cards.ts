@@ -1,3 +1,4 @@
+import { pageName } from "./brand/plain.ts";
 import { sameLayout } from "./gridPicture.ts";
 import type { ClientReport } from "./monthly.ts";
 import type { ReportCards, DropCard, WinCard } from "./custom.ts";
@@ -26,19 +27,23 @@ export function autoCards(r: ClientReport): Required<ReportCards> {
   if (a) for (const [key,label] of [["visits","Visits from Google"],["stayed","Stayed and looked around"],["leads","Leads from Google"],["leadRate","Leads per visit"]] as const) { const scale = ["stayed","leadRate"].includes(key) ? 100 : 1; const f = a[key]; compare("analytics",label,f ? Math.round(f.now*scale*(key==="stayed"?1:10))/(key==="stayed"?1:10) : null,f?.prev == null ? null : Math.round(f.prev*scale*(key==="stayed"?1:10))/(key==="stayed"?1:10),false,scale===100 ? "%" : "",f?.changePct); }
   const rank = r.rankings;
   if (rank) {
-    compare("rankings","Page 1 on Google",rank.summary.googlePage1Now,rank.summary.comparable ? rank.summary.googlePage1Start : null);
-    compare("rankings","Top 3 on Google",rank.summary.googleTop3Now,rank.summary.comparable ? rank.summary.googleTop3Start : null);
-    compare("rankings","Top 3 on the Google map",rank.summary.mapTop3Now,rank.summary.sinceStart?.mapTop3.start ?? (rank.summary.comparable ? rank.summary.mapTop3Start : null));
+    compare("rankings","Page 1 on Google",rank.summary.googlePage1ComparableNow ?? rank.summary.googlePage1Now,rank.summary.comparable ? rank.summary.googlePage1Start : null);
+    compare("rankings","Top 3 on Google",rank.summary.googleTop3ComparableNow ?? rank.summary.googleTop3Now,rank.summary.comparable ? rank.summary.googleTop3Start : null);
+    compare("rankings","Top 3 on the Google map",rank.summary.mapTop3ComparableNow,rank.summary.mapComparable ? rank.summary.mapTop3Start : null);
   }
-  for (const picture of r.local?.grid?.pictures??[]) if (picture.before && sameLayout(picture.before,picture.now)) compare("mapGrid",`${picture.keyword}, map top 3`,picture.now.shareTop3,picture.before.shareTop3,false,"%");
+  for (const picture of r.local?.grid?.pictures??[]) if (picture.before && picture.now.day.slice(0,7)<=r.month && picture.before.day < picture.now.day && sameLayout(picture.before,picture.now)) compare("mapGrid",`${picture.keyword}, map top 3`,picture.now.shareTop3,picture.before.shareTop3,false,"%");
   const m = r.marketShare;
   if (m) {
     compare("marketShare","Search visibility",m.overall.share,m.overall.was);
   }
-  if (r.ai) for (const p of r.ai.platforms) compare("ai",`${p.label} answers naming you`,p.named.hits,p.namedBefore?.hits);
+  if (r.ai) for (const p of r.ai.platforms.filter(p=>p.named.of>=10 && (p.namedBefore?.of??0)>=10 && p.changePoints!=null)) compare("ai",`${p.label} answers naming you`,p.named.hits,p.namedBefore?.hits);
   if (!gone.has("ai")) for (const question of r.ai?.lost ?? []) drops.push({title:`No longer named: ${question.prompt}`,why:"AI answers can change between checks. The cause is not recorded.",whatWeDo:"We will check this question again and review the related page."});
   const items = r.next.items.slice(0,3);
-  const priorities = Array.from({length:3},(_,i) => ({text:items[i]?.title ?? "The next priority has not been set yet.",date:"Date to be agreed"}));
+  const priorities = items.map(p=>{
+    const target=p.target?/^https?:/i.test(p.target)?pageName(p.target,{cap:true}):p.target.includes(',')?'your confirmed services':p.target:'';
+    const why=p.why?.startsWith('Carried from the saved report priority')?'':p.why?.startsWith('Keep the listing accurate for')?'Keep the listing accurate for your confirmed services. Existing categories stay unchanged until you decide.':p.why??'';
+    return {text:`${p.planStatus==="proposed"?"Proposed: ":""}${p.title}${why?` ${why}`:""} (${p.status??"planned"}; ${p.owner??"Unassigned agency role"}${target?`; ${target}`:""})`,date:p.dueOn?`Original due date: ${p.dueOn}`:p.dueRule?`Proposed timing: ${p.dueRule}`:"Date to be agreed"};
+  });
   return {wins:wins.slice(0,3),drops,priorities};
 }
 export function resolvedCards(r: ClientReport): Required<ReportCards> {

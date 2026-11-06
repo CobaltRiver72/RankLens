@@ -21,6 +21,7 @@ export const MAX_MARKET_BLOCKS = 6;
 
 export interface MarketShareRow {
   place: SharePlace;
+  supportingQuery?:string; checkedAt?:string|null;
   word: string;
   /** Where the shop stands: "#4", "top 3 at 22% of points", "named in 2 of 9 answers". */
   now: string;
@@ -66,7 +67,7 @@ export function overallLine(o: MarketSharePart["overall"], title: string | null)
 }
 
 const rowOf = (p: PlaceView): MarketShareRow => ({
-  place: p.place as SharePlace,
+  place: p.place as SharePlace, supportingQuery:p.supportingQuery, checkedAt:p.checkedAt,
   word: SHARE_PLACE_WORD[p.place as SharePlace],
   now: p.label,
   was: p.before?.label ?? null,

@@ -75,6 +75,11 @@ export interface LayoutSelection {
   available?: { keywords?: RankOption[] | string[]; scans?: GridOption[]; platforms?: string[]; items?: ({ id: string; line: string } | string)[] };
 }
 export interface ReportLayout {
+  identityReview?: {query:string;clicks:number;impressions:number}[];
+  readiness?: import("../report/health").ReportReadiness | null;
+  policy?:{name:string;version:string};
+  workSources?: unknown[];
+  priorityProvenance?: unknown[];
   note?: import("@/lib/report/editorial").ReportEditorial["note"] & {id:string; client:import("@/lib/report/custom").ReportNote | null; draft:{text:string} | null; agency:{text:string} | null; builtInText:string};
   glossary?: {id:string; heading:string; terms:import("@/lib/report/editorial").GlossaryTerm[]; overrides:Record<string,string|false>; shown:ReturnType<typeof import("@/lib/report/editorial").glossaryEntries>};
   marketOptions?: { id: string; label: string }[];

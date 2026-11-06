@@ -1,3 +1,4 @@
+import { approvedNames, IDENTITY_VERSION } from "../identity/classifier.ts";
 // Who is named in an AI answer: the client, and each competitor being tracked. Identity is a set of names plus a domain; an answer is
 // read for who it names (in its text, its business list and its brand list), in what order, and whose pages it cites.
 // docs/LOCAL-AND-AI-PLAN.md, "Identity matching" and "Metrics".
@@ -108,7 +109,7 @@ export function nameVariants(name: string): string[] {
 /** The client's identity: its name and variants, its domain, any aliases. */
 export function clientIdentity(o: { name: string; domain?: string | null; aliases?: readonly string[] }): Identity {
   const names = new Set<string>();
-  for (const n of [o.name, ...(o.aliases ?? [])]) for (const v of nameVariants(n)) names.add(v);
+  for (const n of approvedNames({name:o.name,aiAliases:{client:o.aliases}})) names.add(n);
   const d = normalizeDomain(o.domain ?? undefined);
   return { key: "client", label: o.name, names: [...names], domains: d ? [d] : [] };
 }
@@ -131,7 +132,8 @@ export function competitorIdentity(o: { domain: string; names?: readonly string[
  *      naplesceramiccoatings.com) is that competitor. v3 had SFSC "#1" in an AI Overview that listed it third, after two competitors
  *      RankLens knew only by website, and listed "Detailers of Naples, LLC" and detailersofnaples.com as two businesses.
  */
-export const ANALYSIS_VERSION = 4;
+export const ANALYSIS_VERSION = 5;
+export const IDENTITY_CLASSIFIER_VERSION = IDENTITY_VERSION;
 
 const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /**

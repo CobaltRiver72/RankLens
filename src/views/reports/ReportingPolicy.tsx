@@ -1,0 +1,7 @@
+import * as React from 'react';
+import {Card} from '@/components/ui/card';
+export function ReportingPolicy(){
+ const [data,setData]=React.useState<any>(null),[error,setError]=React.useState('');
+ React.useEffect(()=>{let active=true;fetch('/api/reports/policy',{cache:'no-store'}).then(async r=>{const b=await r.json();if(!r.ok)throw Error(b.message);if(active)setData(b);}).catch(e=>{if(active)setError(e.message);});return()=>{active=false;};},[]);
+ return <Card className="space-y-2 p-4"><h3 className="font-semibold">Monthly standard v3</h3>{error?<p className="text-sm">{error}</p>:!data?<p className="text-sm">Reading shared defaults…</p>:<><p className="text-sm">{data.eligible} active clients. {data.unchanged} already on this version; {data.updated} will receive it on the next build. New clients inherit the same rules.</p><p className="text-sm">Saved client words, sources, goals and approved reports are retained. Version: {data.version}.</p><details><summary className="text-sm">Client exceptions and profile-link instructions</summary>{data.outcomes.filter((r:any)=>r.exceptions?.length).map((r:any)=><p className="text-sm" key={r.client}>{r.name}: {r.exceptions.map((e:any)=>e.reason+' ('+e.field+')').join('; ')}</p>)}<ul className="space-y-2 text-xs">{data.taggingInstructions?.map((r:any)=><li key={r.client}><b>{r.name}</b>: {r.action}<br/>{r.url}<br/>{r.reason}</li>)}</ul></details></> }</Card>;
+}

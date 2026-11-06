@@ -1,3 +1,5 @@
+import { IdentityReview } from "./reports/IdentityReview";
+import { GbpPerformance } from "./reports/GbpPerformance";
 import {downloadMonthlyPdf} from "@/lib/reports/client";
 // ---------------------------------------------------------------------------
 // Reports: one monthly report per client, built BY THE SERVER on the 4th of each month as a DRAFT (docs/REPORTS-PLAN.md §3).
@@ -280,7 +282,7 @@ function ReportPanel({ row, month, preparedBy, brandVersion, onChanged, onDirty 
             </Button>
           )}
           <ReportViewButtons downloading={busy === "pdf"} disabled={!!busy} onDownload={() => { setBusy("pdf"); void downloadMonthlyPdf(row.client,month,fileName).catch(e=>setError(fail(e,"download the PDF"))).finally(()=>setBusy(null)); }} onFull={() => setFull(true)} />
-          {!approved && <ConfirmCost label="Approve" variant="outline" icon={<Check aria-hidden />} disabled={!!busy || unsaved || running} busy={busy === "approve"} onConfirm={() => void act("approve", () => reportApprove(row.client, month), "approve the report")} />}
+          {!approved && <ConfirmCost label="Approve" variant="outline" icon={<Check aria-hidden />} disabled={!!busy || unsaved || running || rep.report?.readiness?.state==="invalid"} busy={busy === "approve"} onConfirm={() => void act("approve", () => reportApprove(row.client, month), "approve the report")} />}
         </>
       }
     >
@@ -313,6 +315,9 @@ function ReportPanel({ row, month, preparedBy, brandVersion, onChanged, onDirty 
           />
         </Card>
       )}
+      {!approved && rep.report?.readiness && <Card className="space-y-2 p-4"><h3 className="font-semibold">Report readiness: {rep.report.readiness.state}</h3><p className="text-sm">Shared standard: {rep.report.policy?.name} ({rep.report.policy?.version})</p>{rep.report.readiness.exceptions.map(e=><Note key={e.id} tone="warning">{e.message} {e.action}</Note>)}<details><summary className="text-sm">Sources and dates</summary>{rep.report.readiness.dataHealth.map(d=><p key={d.source} className="text-sm">{d.source}: {d.state}. {d.reason}</p>)}</details></Card>}
+      {!approved && rep.report && <IdentityReview client={rep.client} rows={(rep.report.search?.queryRows??[]).filter(q=>q.brandClass==="unclassified")} onSaved={()=>void onChanged()} />}
+      {!approved && <GbpPerformance clientId={rep.client} month={month} />}
       {!approved && rep.report && <Customise rep={rep} onReport={(r) => (setRep(r), void onChanged())} />}
       {!approved && rep.report && <Editor rep={rep} locked={!!busy} onUnsaved={setUnsaved} onSaved={(r) => (setRep(r), void onChanged())} onRebuild={build} />}
       <BrandDiffNote clientId={row.client} shown={rep.brand} />

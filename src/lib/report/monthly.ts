@@ -1,3 +1,5 @@
+import { dayInZone, getOwnerZone } from "../ui/format.ts";
+import type { DataState } from "./measurement.ts";
 import { phoneReport } from "./phoneView.ts";
 import { renderV2, v2Sections } from "./layoutV2.ts";
 import { resolveEditorial, noteHtml, glossaryEntries, glossaryHtml, type ReportEditorial } from "./editorial.ts";
@@ -40,7 +42,7 @@ import { renderRankingsHtml, rankingsHeadline } from "./rankingsHtml.ts";
 import { renderGbpHtml, gbpHeadline, gbpDeclines, type GbpReportPart } from "./gbpPart.ts";
 import { renderAiSearchHtml, renderAiKeywordsHtml, aiHeadline, aiDeclines, type AiKeywordsPart } from "./aiSearch.ts";
 import { TO_CONFIRM, figure, pageName, plainText as P, prettyLocation } from "./brand/plain.ts";
-import { buildDidItWork, buildWorkGroups, defaultLine, groupPhrase, plannedPhrase, type DidItWork, type WorkGroup } from "./workGroups.ts";
+import { buildDidItWork, buildWorkGroups, defaultLine, groupPhrase, type DidItWork, type WorkGroup } from "./workGroups.ts";
 import { safeLine } from "./evidence.ts";
 import { isReviewReplyLine, suppressNewReviews } from "./reviewQuality.ts";
 import { settingsOf } from "./settings.ts";
@@ -71,6 +73,7 @@ export interface QueryRow {
   impressions: number;
   position: number;
   branded?: boolean;
+  brandClass?: string;
 }
 export interface GscPart {
   period: { start: string; end: string };
@@ -101,14 +104,18 @@ export interface ReportWork {
   /** The plain line a client reads (src/lib/report/evidence.ts), and how the item came to be done. */
   clientLine?: string;
   doneBy?: string;
-  proof?: { source: string; at: string; before?: string; after?: string };
+  stepKey?: string;
+  dueOn?: string; owner?: string; planStatus?: string; reason?: string; cadence?: string; dueRule?: string; targetService?: string; source?: string;
+  proof?: { source: string; at: string; before?: string; after?: string; actor?:string;ownership?:string;evidence?:string };
 }
 export interface ReportIssue {
   status: string;
   severity: string;
   firstSeen?: string;
 }
+export type ReportDataStates = Record<string,{state:DataState;reason:string}>;
 export interface ReportInput {
+  dataStates?: ReportDataStates;
   client: { id: string; name: string; domain?: string; cities?: string[]; knownQueryAreas?: string[] };
   /** yyyy-mm. */
   month: string;
@@ -232,7 +239,13 @@ const perDay = (t: Totals | null | undefined, from: { start: string; end: string
 /** Work the client report never shows: disavowing links is not a service RankLens offers or reports. */
 export const isReportableWork = (w: { kind: string; title: string }) => w.kind !== "disavow" && !/disavow/i.test(w.title);
 
+export interface ReportLinkEvidence {vendor:string;status:string;target:string;anchor:string;liveUrl?:string;cost:string;liveAt?:string;evidenceOn?:string;dateBasis?:string}
+export interface ReportPublicationUpdate {headline:string;kind:"submitted"|"verified-copy";on:string;url?:string}
 export interface ClientReport {
+  dataStates?: ReportDataStates;
+  readiness?: import("./health.ts").ReportReadiness;
+  policy?: {version:string;name:string;comparisonBasis:string;[key:string]:unknown};
+  setup?: {asOf:string;baselineOn:string|null;keywords:number;scheduledGrids:number;completedScans:number;prompts:number;answers:number;services:{name:string;url?:string;state:string;query?:string;date?:string}[];version:string;cohort:string};
   editorial?: ReportEditorial;
   glossary?: ReturnType<typeof glossaryEntries>;
   client: { id: string; name: string; domain?: string; cities?: string[]; knownQueryAreas?: string[] };
@@ -244,6 +257,9 @@ export interface ClientReport {
   search: null | {
     period: { start: string; end: string };
     partial: boolean;
+    timeZone?: string; comparisonBasis?: string; previousPeriod?: {start:string;end:string}; dailyChange?: Change | null;
+    queryCoverage?: {clicks:number;propertyClicks:number;unavailableClicks:number|null;unclassifiedClicks:number;nonBrandClicks:number;note:string};
+    queryRows?: QueryRow[]; pageRows?: PageRow[];
     totals: Totals;
     vsPrevious: Change | null;
     previous: Totals | null;
@@ -254,7 +270,7 @@ export interface ClientReport {
       reachedPageOne: { query: string; position: number; before: number | null; impressions: number }[];
     };
     watch: { pages: { page: string; clicks: number; before: number; lost: number; changePct: number | null; onNextPlan: boolean }[] };
-    topQueries: { query: string; clicks: number; impressions: number; position: number; branded: boolean }[];
+    topQueries: { query: string; clicks: number; impressions: number; position: number; branded: boolean; brandClass?:string }[];
     /** Clicks from searches for the business's own name (and how many such searches), which the top-searches list leaves out. Absent in a report stored before it. */
     brand?: { clicks: number; searches: number };
   };
@@ -267,14 +283,18 @@ export interface ClientReport {
     committed: string;
     paid: string;
     costPerVerified: string;
-    items: { vendor: string; status: string; target: string; anchor: string; liveUrl?: string; cost: string; liveAt?: string }[];
+    items: ReportLinkEvidence[];
+    afterMonth?: ReportLinkEvidence[];
+    undated?: {vendor:string;target:string;status:string}[];
+    sourceTimeZone?: string;
   };
-  pr: null | { releases: { headline: string; status: string; placements: number; live: number; independentSources: number; sentAt?: string; service?: string; cost?: string }[]; spend: string; summary: string };
+  pr: null | { releases: { headline: string; status: string; placements: number; live: number; independentSources: number; sentAt?: string; approvedOn?:string;verifiedOn?:string;service?: string; cost?: string }[]; spend: string; summary: string;afterMonth?:ReportPublicationUpdate[];undated?:{headline:string;status:string;reason:string}[];sourceTimeZone?:string };
   issues: { open: number; openHighOrCritical: number };
   /** The month's issues: found, fixed, still open, set aside, and what Google did after earlier fixes. Absent in reports stored before issues were kept. */
   issuesMonth?: IssuesMonth | null;
   /** Where the shop shows on the map, its Business Profile against the businesses it is compared with, AI answers, pictures of Google's results. */
   local?: LocalSections;
+  publicationReview?: {id:string;headline:string;status:string;submittedOn:string}[];
   ai: AiReportPart | null;
   rankings: RankingsPart | null;
   /** Visits and leads from Google for the month against the month before. Absent for a client without Analytics. */
@@ -306,7 +326,7 @@ export interface ClientReport {
   workGroups: WorkGroup[];
   didItWork: DidItWork[];
   market: { keyword: string; day: string; text: string; kind?: string; who?: string }[];
-  next: { month: string; monthLabel: string; items: { title: string; why?: string }[]; more: number };
+  next: { month: string; monthLabel: string; items: { title: string; why?: string; id?: string; status?:string; owner?:string; dueOn?:string; planStatus?:string; target?:string; cadence?:string; dueRule?:string; plannedFor?:string }[]; more: number; backlog?: {id:string;title:string;status:string;plannedFor?:string;dueOn?:string}[] };
   notes: string[];
 }
 
@@ -330,7 +350,7 @@ export function buildReport(i: ReportInput): ClientReport {
   const next = nextMonthOf(i.month);
 
   const work = i.work.filter(w => !i.startedOn || !w.doneOn || w.doneOn >= i.startedOn).filter(isReportableWork).filter((w) => !suppressNewReviews(i.month) || !isReviewReplyLine(w.clientLine || defaultLine(w)));
-  const plannedNext = work.filter((w) => (w.status === "planned" || w.status === "doing") && w.plannedFor === next);
+  const plannedNext = work.filter((w) => (w.status === "planned" || w.status === "doing") && !!w.plannedFor && w.plannedFor <= next).sort((a,b)=>Number(a.planStatus==="proposed")-Number(b.planStatus==="proposed") || Number(a.source==="monthly-standard-v3")-Number(b.source==="monthly-standard-v3"));
 
   // --- Search Console ---
   let search: ClientReport["search"] = null;
@@ -345,7 +365,7 @@ export function buildReport(i: ReportInput): ClientReport {
     const prevPagesWhole = g.pagesPrev.length < PAGE_LIST_LIMIT / 2 || g.pagesPrev.some((p) => p.clicks === 0);
     const prevQueriesWhole = g.queriesPrev.length < QUERY_LIST_LIMIT / 2 || g.queriesPrev.some((q) => q.clicks === 0 && q.impressions <= 1);
     // Last month's clicks scaled to this month's days, as the totals are: 31 days against 30 (or a month still settling) isn't a gain or a loss.
-    const k = daysOf(g.period) / daysOf(g.prevPeriod);
+    const k = 1;
     // Two addresses of one page (the home page with and without "index", with and without "www") are one page to a shop owner: they get the same name, so they are summed
     // before any line is written, not listed twice ("The home page lost 53% ... The home page lost 39%").
     const mergeByName = (rows: readonly PageRow[]): PageRow[] => {
@@ -387,9 +407,12 @@ export function buildReport(i: ReportInput): ClientReport {
       period: g.period,
       partial: periods.partial,
       totals: g.totals,
-      vsPrevious: changeOf(g.totals, perDay(g.prevTotals, g.prevPeriod, g.period)),
+      vsPrevious: changeOf(g.totals, g.prevTotals),
+      comparisonBasis:"monthly totals", timeZone:"America/Los_Angeles", previousPeriod:g.prevPeriod, dailyChange:changeOf(g.totals, perDay(g.prevTotals, g.prevPeriod, g.period)),
+      queryRows:[...g.queriesNow], pageRows:[...g.pagesNow],
+      queryCoverage:(()=>{const clicks=g.queriesNow.reduce((n,q)=>n+q.clicks,0);return {clicks,propertyClicks:g.totals.clicks,unavailableClicks:clicks<=g.totals.clicks?g.totals.clicks-clicks:null,unclassifiedClicks:g.queriesNow.filter(q=>q.brandClass==="unclassified").reduce((n,q)=>n+q.clicks,0),nonBrandClicks:g.queriesNow.filter(q=>q.brandClass==="non-brand"||q.brandClass==="excluded-competitor").reduce((n,q)=>n+q.clicks,0),note:"Query rows can omit private searches and use a different aggregation. The remainder is unavailable query coverage, not proven non-brand."};})(),
       previous: g.prevTotals,
-      vsLastYear: changeOf(g.totals, perDay(g.yoyTotals, g.yoyPeriod, g.period)),
+      vsLastYear: changeOf(g.totals, g.yoyTotals),
       lastYear: g.yoyTotals ?? null,
       wins: { pages: gains, reachedPageOne: reached },
       watch: { pages: losses.map((p) => ({ ...p, onNextPlan: plannedNext.some((w) => w.subjectKind === "page" && !!w.subjectValue && pageKey(w.subjectValue) === pageKey(p.page)) })) },
@@ -397,9 +420,9 @@ export function buildReport(i: ReportInput): ClientReport {
         const b = g.queriesNow.filter((q) => q.branded);
         return { clicks: b.reduce((n, q) => n + q.clicks, 0), searches: b.length };
       })(),
-      topQueries: [...g.queriesNow].sort((a, b) => b.clicks - a.clicks || b.impressions - a.impressions).slice(0, 10).map((q) => ({ query: q.query, clicks: q.clicks, impressions: q.impressions, position: r1(q.position), branded: !!q.branded })),
+      topQueries: [...g.queriesNow].sort((a, b) => b.clicks - a.clicks || b.impressions - a.impressions).slice(0, 10).map((q) => ({ query: q.query, clicks: q.clicks, impressions: q.impressions, position: r1(q.position), branded: !!q.branded, brandClass:q.brandClass })),
     };
-    if (g.prevTotals && daysOf(g.prevPeriod) !== daysOf(g.period)) notes.push(`${monthLabel(i.month)} has ${daysOf(g.period)} days counted and ${monthLabel(prevMonth(i.month))} ${daysOf(g.prevPeriod)}, so the changes from one month to the next are per day.`);
+    if (g.prevTotals && daysOf(g.prevPeriod) !== daysOf(g.period)) notes.push(`${monthLabel(i.month)} has ${daysOf(g.period)} days counted and ${monthLabel(prevMonth(i.month))} ${daysOf(g.prevPeriod)}, so changes compare monthly totals. Daily-rate changes are recorded separately.`);
     if (periods.partial) notes.push(`Google's numbers run to ${g.period.end}: the last days of ${monthLabel(i.month)} aren't settled yet (Google reports with a delay of about 3 days).`);
     const c = search.vsPrevious;
     head(95, `${fmt(g.totals.clicks)} people clicked through to your site from Google in ${monthLabel(i.month)}${c?.clicks != null ? `, ${c.clicks >= 0 ? "up" : "down"} ${Math.abs(c.clicks)}% compared with ${monthWord(prevMonth(i.month), i.month)}` : ""}. You appeared in Google ${fmt(g.totals.impressions)} times${c?.clicks != null && c.clicks <= -DIP ? ". We saw the dip, and the honest part below says what we are doing about it" : ""}.`, "traffic");
@@ -410,7 +433,9 @@ export function buildReport(i: ReportInput): ClientReport {
   }
 
   // --- work done in the month ---
-  const done = work.filter((w) => w.status === "done" && w.doneOn && w.doneOn.startsWith(i.month));
+  const unsupported = work.filter(w=>w.status==='done' && w.doneOn?.startsWith(i.month) && w.doneBy==='evidence' && (!w.proof?.at || !w.proof.source || ['gbp-change','gbp-replies','recorded-external'].includes(w.proof.source) && w.proof.ownership!=='agency'));
+  if(unsupported.length)notes.push(`Completed-work evidence needs review: ${unsupported.length} saved records lack dated agency evidence and are excluded from completed totals.`);
+  const done = work.filter((w) => w.status === "done" && w.doneOn && w.doneOn.startsWith(i.month) && !unsupported.some(x=>x.id===w.id));
   const areaOf = (w: ReportWork) => (w.area as WorkArea | undefined) ?? "onpage";
   const byArea = AREA_ORDER.map((area) => ({
     area,
@@ -436,45 +461,54 @@ export function buildReport(i: ReportInput): ClientReport {
   const didItWork = buildDidItWork(recentDone, i.workNotes, monthEnd);
   if (done.length) head(40, `${done.length} piece${done.length === 1 ? "" : "s"} of work finished${workGroups.length > 1 ? `: ${workGroups.slice(0, 4).map((g) => groupPhrase(g.key, g.items.length)).join(", ")}` : ""}.`);
 
-  // --- links ---
-  const monthLinks = i.links.filter((l) => l.month === i.month && l.status !== "cancelled");
-  let links: ClientReport["links"] = null;
-  if (monthLinks.length) {
-    const s = spendSummary(monthLinks);
-    links = {
-      planned: monthLinks.length,
-      live: monthLinks.filter((l) => LIVEISH.has(l.status)).length,
-      verified: s.verifiedLinks,
-      lostOrWrong: s.lostOrWrong,
-      committed: formatMoney(s.committed),
-      paid: formatMoney(s.paid),
-      costPerVerified: formatMoney(s.costPerVerifiedAllIn),
-      items: monthLinks
-        .filter((l) => LIVEISH.has(l.status))
-        .map((l) => ({ vendor: l.vendorDomain ?? "another site", status: l.status, target: pathOf(l.targetPage), anchor: l.anchorText ?? "", ...(l.liveUrl ? { liveUrl: l.liveUrl } : {}), cost: formatMoney({ [(l.currency || "USD").toUpperCase()]: (l.price ?? 0) + (l.fees ?? 0) }), ...(l.liveAt ? { liveAt: l.liveAt } : {}) })),
-    };
-    if (s.verifiedLinks) head(60, `${s.verifiedLinks} new link${s.verifiedLinks === 1 ? " was" : "s were"} checked and confirmed live.`);
+  // --- links: plan/budget month and dated live evidence are distinct ---
+  const validDay=(raw:string|undefined)=>{const day=String(raw??'').slice(0,10);return /^\d{4}-\d{2}-\d{2}$/.test(day)&&Number.isFinite(Date.parse(day+'T00:00:00Z'))&&new Date(day+'T00:00:00Z').toISOString().slice(0,10)===day?day:null;};
+  const timestampDay=(at:number|undefined)=>typeof at==='number'&&Number.isFinite(at)&&at>0?dayInZone(at):null;
+  const linkDay=(l:LinkPlanItem)=>validDay(l.liveAt)||timestampDay(l.verifiedAt)||(l.lastCheck?.outcome==='verified'?timestampDay(l.lastCheck.checkedAt):null);
+  const availableLinks=i.links.filter(l=>l.status!=='cancelled');
+  const monthLinks=availableLinks.filter(l=>l.month===i.month);
+  const datedLinks=availableLinks.filter(l=>LIVEISH.has(l.status)&&linkDay(l));
+  const monthlyLive=datedLinks.filter(l=>linkDay(l)!.slice(0,7)===i.month&&linkDay(l)!<=i.today);
+  const laterLive=datedLinks.filter(l=>l.month<=i.month&&linkDay(l)!>monthEnd&&linkDay(l)!<=i.today);
+  const undatedLinks=availableLinks.filter(l=>l.month<=i.month&&LIVEISH.has(l.status)&&!linkDay(l));
+  const linkRow=(l:LinkPlanItem):ReportLinkEvidence=>({vendor:l.vendorDomain??'another site',status:l.status,target:pathOf(l.targetPage),anchor:l.anchorText??'',...(l.liveUrl?{liveUrl:l.liveUrl}:{}),cost:formatMoney({[(l.currency||'USD').toUpperCase()]:(l.price??0)+(l.fees??0)}),...(validDay(l.liveAt)?{liveAt:validDay(l.liveAt)!}:{}),evidenceOn:linkDay(l)??undefined,dateBasis:validDay(l.liveAt)?'Recorded live date':'Verification recorded'});
+  let links:ClientReport['links']=null;
+  if(monthLinks.length||monthlyLive.length||laterLive.length||undatedLinks.length){
+    const plannedSpend=spendSummary(monthLinks),measuredSpend=spendSummary(monthlyLive);
+    links={planned:monthLinks.length,live:monthlyLive.length,verified:measuredSpend.verifiedLinks,lostOrWrong:plannedSpend.lostOrWrong,committed:formatMoney(plannedSpend.committed),paid:formatMoney(plannedSpend.paid),costPerVerified:formatMoney(measuredSpend.costPerVerifiedAllIn),items:monthlyLive.map(linkRow),afterMonth:laterLive.map(linkRow),undated:undatedLinks.map(l=>({vendor:l.vendorDomain??'another site',target:pathOf(l.targetPage),status:l.status})),sourceTimeZone:getOwnerZone()};
+    if(measuredSpend.verifiedLinks)head(60,`${measuredSpend.verifiedLinks} link${measuredSpend.verifiedLinks===1?' was':'s were'} checked and confirmed live in ${monthLabel(i.month)}.`);
   }
+  for(const l of datedLinks.filter(l=>l.month<=i.month&&linkDay(l)!>i.today))notes.push(`Publication needs review: a link to ${pathOf(l.targetPage)} has a future saved evidence date ${linkDay(l)}. It is outside this month's totals.`);
 
-  // --- press releases ---
-  const rels = i.prReleases.filter((r) => r.month === i.month && ["sent", "published"].includes(r.status));
-  let pr: ClientReport["pr"] = null;
-  if (rels.length) {
-    const rep = monthSyndicationReport(i.prReleases.filter((r) => r.month === i.month), i.syndication);
-    pr = {
-      releases: rels.map((r) => {
-        const mine = rep.rows.filter((row) => i.syndication.find((s) => s.id === row.id)?.prReleaseId === r.id);
-        return { headline: r.headline, status: r.status, sentAt:r.distribution?.sentAt, service:r.distribution?.service, placements: mine.length, live: mine.filter((row) => row.state === "live").length, independentSources: new Set(mine.filter((row) => row.state === "live").map((row) => row.network)).size, ...(r.distribution?.cost ? { cost: formatMoney({ [(r.distribution.currency || "USD").toUpperCase()]: r.distribution.cost }) } : {}) };
-      }),
-      spend: formatMoney(prSpend(rels)),
-      summary: `${rep.summary.totalPlacements} places, ${rep.summary.live} live, on ${rep.summary.independentSources} different website${rep.summary.independentSources === 1 ? "" : "s"}`,
-    };
-    for (const w of rep.summary.warnings) notes.push(w);
-    if (rep.summary.totalPlacements) head(55, `Your press release is live in ${rep.summary.live} of ${rep.summary.totalPlacements} places, on ${rep.summary.independentSources} different website${rep.summary.independentSources === 1 ? "" : "s"}.`);
+  // --- press releases: approval, recorded submission and verified copies retain their own dates ---
+  const publicationConflicts=i.prReleases.filter(r=>r.status==='draft'&&r.distribution?.sentAt&&(r.month===i.month||validDay(r.distribution.sentAt)?.slice(0,7)===i.month));
+  for(const r of publicationConflicts)notes.push(`Publication needs review: "${r.headline}" is a draft with a recorded submission date of ${r.distribution?.sentAt}. Approval and publication are not verified.`);
+  const releaseDay=(r:PrRelease)=>validDay(r.distribution?.sentAt);
+  const observationDay=(s:SyndicationRecord)=>timestampDay(s.firstSeenAt)||timestampDay(s.lastCheckedAt);
+  const releasable=i.prReleases.filter(r=>['sent','published'].includes(r.status));
+  const relevantIds=new Set(releasable.filter(r=>releaseDay(r)?.slice(0,7)===i.month||i.syndication.some(s=>s.prReleaseId===r.id&&observationDay(s)?.slice(0,7)===i.month)).map(r=>r.id));
+  const rels=releasable.filter(r=>relevantIds.has(r.id));
+  const datedMonthlyCopies=i.syndication.filter(s=>relevantIds.has(s.prReleaseId)&&observationDay(s)?.slice(0,7)===i.month&&observationDay(s)!<=i.today);
+  const afterMonth:ReportPublicationUpdate[]=[];
+  for(const r of releasable.filter(r=>r.month<=nextMonthOf(i.month))){
+    const submitted=releaseDay(r);
+    if(submitted&&submitted>monthEnd&&submitted<=i.today)afterMonth.push({headline:r.headline,kind:'submitted',on:submitted});
+    // Network/page deduplication is shared with the existing publication evidence system.
+    const later=monthSyndicationReport([r],i.syndication.filter(s=>s.prReleaseId===r.id&&observationDay(s)!>monthEnd&&observationDay(s)!<=i.today));
+    for(const copy of later.rows.filter(s=>s.state==='live'))afterMonth.push({headline:r.headline,kind:'verified-copy',on:timestampDay(copy.firstSeenAt??copy.lastCheckedAt??undefined)!,url:copy.url});
+  }
+  const undatedPublication=releasable.filter(r=>r.month<=i.month&&!releaseDay(r)).map(r=>({headline:r.headline,status:r.status,reason:'No actual submission date is recorded; excluded from monthly sent totals.'}));
+  for(const placement of i.syndication.filter(s=>!observationDay(s))){const r=releasable.find(r=>r.id===placement.prReleaseId&&r.month<=i.month);if(r)undatedPublication.push({headline:r.headline,status:r.status,reason:'A saved placement has no verification date; excluded from dated publication totals.'});}
+  let pr:ClientReport['pr']=null;
+  if(rels.length||afterMonth.length||undatedPublication.length){
+    const rep=monthSyndicationReport(rels,datedMonthlyCopies);
+    pr={releases:rels.map(r=>{const mine=rep.rows.filter(row=>i.syndication.find(s=>s.id===row.id)?.prReleaseId===r.id);const verified=mine.filter(row=>row.state==='live');return {headline:r.headline,status:r.status,sentAt:r.distribution?.sentAt,approvedOn:timestampDay(r.approvedAt)??undefined,verifiedOn:verified.length?observationDay(i.syndication.find(s=>s.id===verified[0].id)!)??undefined:undefined,service:r.distribution?.service,placements:mine.length,live:verified.length,independentSources:new Set(verified.map(row=>row.network)).size,...(r.distribution?.cost?{cost:formatMoney({[(r.distribution.currency||'USD').toUpperCase()]:r.distribution.cost})}:{})};}),spend:formatMoney(prSpend(rels.filter(r=>releaseDay(r)?.slice(0,7)===i.month))),summary:`${rep.summary.totalPlacements} dated places, ${rep.summary.live} confirmed live, on ${rep.summary.independentSources} different websites`,afterMonth:afterMonth.sort((a,b)=>a.on.localeCompare(b.on)),undated:undatedPublication,sourceTimeZone:getOwnerZone()};
+    for(const warning of rep.summary.warnings)notes.push(warning);
+    if(rep.summary.live)head(55,`Your press release had ${rep.summary.live} copies confirmed live in ${monthLabel(i.month)}, on ${rep.summary.independentSources} different website${rep.summary.independentSources===1?'':'s'}.`);
   }
 
   // --- AI visibility ---
-  const ai = i.ai && i.ai.runs > 0 ? i.ai : null;
+  const ai = i.ai && (i.ai.runs > 0 || (i.ai.unread??0)>0) ? i.ai : null;
   if (ai) {
     for (const n of ai.notes) notes.push(n);
   }
@@ -499,7 +533,7 @@ export function buildReport(i: ReportInput): ClientReport {
   const analytics = buildAnalytics(i.analytics);
   if (analytics) {
     for (const c of analyticsHeadline(analytics, monthLabel(i.month))) head(c.s, c.t);
-    notes.push("Visits and leads from Google come from your website visits data: a visit is one person's trip to the site, and a lead is a phone call, a form or a booking made during one. That count and Google's search data are made in different ways, so the two sets of numbers are close, not identical.");
+    notes.push("Visits and leads from Google come from your website visits data: a visit is one person's trip to the site, and lead events are the client's configured website actions, not unique customers. That count and Google's search data are made in different ways, so the two sets of numbers are close, not identical.");
   } else if (i.analyticsNote) {
     notes.push(`Visits and leads from Google are not in this report: ${i.analyticsNote}`);
   }
@@ -521,26 +555,14 @@ export function buildReport(i: ReportInput): ClientReport {
   }
 
   // --- next month ---
-  const planned = plannedNext;
-  // Items with a line of their own (or a reason) are listed as written; the rest are grouped by kind with a count, in plain words ("Getting 5 new links noticed by Google").
-  const planLines: { title: string; why?: string }[] = [];
-  const grouped = new Map<string, { kind: string; n: number; at: number; first: (typeof planned)[number] }>();
-  for (const w of planned) {
-    const why = whyOf(w);
-    if (w.clientLine || why) {
-      planLines.push({ title: safeLine(w.clientLine || defaultLine(w), defaultLine(w)), ...(why ? { why } : {}) });
-      continue;
-    }
-    const key = defaultLine(w);
-    const g = grouped.get(key);
-    if (g) g.n++;
-    else {
-      grouped.set(key, { kind: w.kind, n: 1, at: planLines.length, first: w });
-      planLines.push({ title: key });
-    }
-  }
-  for (const g of grouped.values()) if (g.n > 1 || plannedPhrase(g.kind, 1)) planLines[g.at] = { title: `${plannedPhrase(g.kind, g.n) ?? `${planLines[g.at].title.replace(/\.$/, "")} (${g.n})`}.` };
-  const nextPlan = { month: next, monthLabel: monthLabel(next), items: planLines.slice(0, 8), more: Math.max(0, planLines.length - 8) };
+  const listing=plannedNext.find(w=>['gmb-services','gmb-categories','gmb-hours'].includes(w.kind));
+  const posts=plannedNext.find(w=>w.kind==='gmb-post');
+  const specific=plannedNext.find(w=>w.subjectKind==='page' && ['faq','copy','service-page','new-page','headings','title-meta'].includes(w.kind) && w.source!=='monthly-standard-v3') ?? plannedNext.find(w=>w.stepKey==='client');
+  const primary=[listing,posts,specific].filter((w):w is ReportWork=>!!w);
+  const planned=[...primary,...plannedNext.filter(w=>!primary.some(p=>p.id===w.id))];
+  // Keep each priority linked to its real record. Overdue items retain their original status and due date.
+  const planLines = planned.map(w=>{const why=w.reason&&!ruleBrokenBy(w.reason)?w.reason:whyOf(w);return {id:w.id,title:safeLine(w.clientLine || defaultLine(w),defaultLine(w)),...(why?{why}:{}),status:w.status,owner:w.owner || "Unassigned agency role",dueOn:w.dueOn,planStatus:w.planStatus || "recorded",target:w.subjectValue || w.targetService,cadence:w.cadence,dueRule:w.dueRule,plannedFor:w.plannedFor};});
+  const nextPlan = { month: next, monthLabel: monthLabel(next), items: planLines.slice(0, 8), more: Math.max(0, planLines.length - 8), backlog:plannedNext.filter(w=>w.plannedFor!<next && !primary.some(p=>p.id===w.id)).map(w=>({id:w.id,title:safeLine(w.clientLine || defaultLine(w),defaultLine(w)),status:w.status,plannedFor:w.plannedFor,dueOn:w.dueOn})) };
 
   // The biggest first (ties keep the order they were found in), at most five.
   const ranked = cand.map((c, n) => ({ ...c, n })).sort((a, b) => b.s - a.s || a.n - b.n);
@@ -552,7 +574,7 @@ export function buildReport(i: ReportInput): ClientReport {
   for (const c of ranked) if (chosen.size < 5) chosen.add(c.n);
   const headline = ranked.filter((c) => chosen.has(c.n)).slice(0, 5).map((c) => c.t);
   if (!headline.length) headline.push(`No traffic numbers, finished work or placements are on record for ${monthLabel(i.month)}.`);
-  return { client: i.client, month: i.month, monthLabel: monthLabel(i.month), ...(i.preparedBy ? { preparedBy: i.preparedBy } : {}), ...(i.today ? { builtOn: i.today } : {}), ...(i.startedOn ? { startedOn: i.startedOn } : {}), headline, search, work: { total: done.length, byArea }, links, pr, issues, ...(issuesMonth ? { issuesMonth } : {}), ai, rankings, ...(analytics ? { analytics } : {}), ...(gbp ? { gbp } : {}), ...(aiKeywords ? { aiKeywords } : {}), ...(marketShare ? { marketShare } : {}), ...(i.hidden?.length ? { hidden: [...i.hidden] } : {}), ...(i.gaps?.length ? { gaps: [...i.gaps] } : {}), ...(authority ? { authority } : {}), workGroups, didItWork, market, ...(local ? { local } : {}), next: nextPlan, notes };
+  return { ...(i.dataStates?{dataStates:i.dataStates}:{}), client: i.client, month: i.month, monthLabel: monthLabel(i.month), ...(i.preparedBy ? { preparedBy: i.preparedBy } : {}), ...(i.today ? { builtOn: i.today } : {}), ...(i.startedOn ? { startedOn: i.startedOn } : {}), headline, search, publicationReview:publicationConflicts.map(r=>({id:r.id,headline:r.headline,status:r.status,submittedOn:r.distribution!.sentAt!})), work: { total: done.length, byArea }, links, pr, issues, ...(issuesMonth ? { issuesMonth } : {}), ai, rankings, ...(analytics ? { analytics } : {}), ...(gbp ? { gbp } : {}), ...(aiKeywords ? { aiKeywords } : {}), ...(marketShare ? { marketShare } : {}), ...(i.hidden?.length ? { hidden: [...i.hidden] } : {}), ...(i.gaps?.length ? { gaps: [...i.gaps] } : {}), ...(authority ? { authority } : {}), workGroups, didItWork, market, ...(local ? { local } : {}), next: nextPlan, notes };
 }
 
 // --- HTML ----------------------------------------------------------------------------------
@@ -822,7 +844,7 @@ export function reportStats(input: ClientReport) {
   if (r.rankings && !off("rankings")) stats.push({ value: `${r.rankings.summary.googlePage1Now} of ${r.rankings.summary.tracked}`, id: "page1", label: "tracked searches on page 1 of Google" });
   const me = r.gbp?.businesses.find((b) => b.isYou);
   if (!suppressNewReviews(r.month) && me?.newReviews != null && !off("gbp")) stats.push({ value: String(me.newReviews), id: "reviews", label: "new Google reviews" });
-  if (r.ai && !off("ai")) stats.push({ value: `${r.ai.platforms.reduce((n, p) => n + p.named.hits, 0)} of ${r.ai.platforms.reduce((n, p) => n + p.named.of, 0)}`, id: "ai", label: "AI answers that named you" });
+  if (r.ai?.platforms.some(p=>p.named.of>0) && !off("ai")) stats.push({ value: `${r.ai.platforms.reduce((n, p) => n + p.named.hits, 0)} of ${r.ai.platforms.reduce((n, p) => n + p.named.of, 0)}`, id: "ai", label: "AI answers that named you" });
   if (r.analytics?.leads && !off("analytics")) stats.push({ value: figure(r.analytics.leads.now), id: "leads", label: "leads from Google" });
   if (r.links?.verified && !off("links")) stats.push({ value: String(r.links.verified), id: "links", label: "new links confirmed live" });
   if (s && !off("search")) stats.push({ value: figure(s.totals.impressions), id: "impressions", label: "times you appeared in Google" });

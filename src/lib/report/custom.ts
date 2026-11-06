@@ -23,6 +23,7 @@ import { normaliseKpi, type KpiSpec } from "./kpi.ts";
 
 /** Every section a monthly report can carry, with its id (the ids are what a tool or a form names). Not every section is in every report: only those with data. */
 export const SECTION_IDS = [
+  "baselineSetup",
   "overview",
   "wins",
   "sources",
@@ -52,7 +53,7 @@ export type SectionId = (typeof SECTION_IDS)[number];
 /** The first part of every report (the short version): a block can be placed after it, it cannot be moved or hidden. */
 export const SHORT = "short";
 /** Sections that are part of every report and cannot be hidden (the honest part is the agency's own rule). They can be moved. */
-export const PINNED: readonly string[] = ["honest"];
+export const PINNED: readonly string[] = ["honest", "baselineSetup"];
 /** The group a custom block placed right after the short version belongs to. */
 export const CUSTOM_GROUP = { key: "custom", label: "A note for you" } as const;
 

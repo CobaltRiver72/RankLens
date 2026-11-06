@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import {buildGoalsPart,normaliseGoals,renderGoalsHtml,suggestGoals} from '../src/lib/report/goals.ts';
+const market:any={overall:{share:32},charts:{bars:[{place:'organic',value:32}]},sofar:false};
+const basis={calculationVersion:'v3',cohort:'services:tint;keywords:tint-near-me;weights:gsc;device:phone'};
+const goal=normaliseGoals({overall:{target:30,note:'Our approved aim.'},measurementBasis:basis});
+const options={month:'2026-11',nextMonth:'2026-12',last:goal,next:null,marketShare:market};
+const same=buildGoalsPart({...options,measurementBasis:basis})!;assert.equal(same.lastMonth?.rows[0].verdict,'hit');assert.equal(same.comparison?.verified,true);
+const changed=buildGoalsPart({...options,measurementBasis:{...basis,cohort:basis.cohort+';keywords:ppf-near-me'}})!;assert.equal(changed.lastMonth?.rows[0].verdict,'unknown');assert.equal(changed.lastMonth?.rows[0].target,30);assert.equal(changed.lastMonth?.rows[0].actual,32);assert.equal(changed.lastMonth?.rows[0].note,'Our approved aim.');assert.equal(changed.comparison?.verified,false);assert.match(renderGoalsHtml(changed,{month:'November 2026',next:'December 2026'}),/Comparison not verified/);assert.ok(!renderGoalsHtml(changed,{month:'November 2026',next:'December 2026'}).includes('<strong>Hit</strong>'));
+const legacy=buildGoalsPart({...options,last:{overall:{target:30}},measurementBasis:basis})!;assert.equal(legacy.lastMonth?.rows[0].verdict,'unknown','Production cannot validate a legacy unrecorded measurement definition');
+assert.equal(buildGoalsPart(options)?.lastMonth?.rows[0].verdict,'hit','Older direct pure calls remain compatible');
+assert.equal(suggestGoals(market)?.measurementBasis,undefined,'A suggestion never saves a measurement definition or target');assert.equal(suggestGoals(market)?.overall?.target,35);assert.equal(goal.overall?.target,30);assert.deepEqual(goal.measurementBasis,basis);
+console.log('Goal measurement basis: saved targets preserved, matched verdict, changed/unrecorded monitoring blocks false hit/miss, suggestions remain proposals PASS');

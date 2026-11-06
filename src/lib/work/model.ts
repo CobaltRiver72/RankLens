@@ -41,6 +41,11 @@ export interface NewWorkInput extends Provenance {
   /** The plain line a client reads in their report (src/lib/report/evidence.ts checks it). */
   clientLine?: string;
   check?: import("./types.ts").WorkCheck;
+  owner?: string;
+  planStatus?: WorkItem["planStatus"];
+  targetService?: string;
+  cadence?: string;
+  dueRule?: string;
 }
 
 export interface Clock {
@@ -93,6 +98,11 @@ export function buildWorkItem(input: NewWorkInput, id: string, clock: Clock): Wo
     ...(input.evidenceUrls?.length ? { evidenceUrls: input.evidenceUrls } : {}),
     ...(input.clientLine ? { clientLine: input.clientLine } : {}),
     ...(input.check ? { check: input.check } : {}),
+    ...(input.owner ? {owner:input.owner} : {}),
+    ...(input.planStatus ? {planStatus:input.planStatus} : {}),
+    ...(input.targetService ? {targetService:input.targetService} : {}),
+    ...(input.cadence ? {cadence:input.cadence} : {}),
+    ...(input.dueRule ? {dueRule:input.dueRule} : {}),
     createdBy: input.createdBy,
     updatedBy: input.createdBy,
     evidence: input.evidence?.trim() || undefined,

@@ -36,11 +36,19 @@ export function collectKeywordAi({ project, tracked, aiStore, marketStore = null
   const keywords = tracked.filter((k) => k && k.status !== "retired" && String(k.query ?? "").trim());
   const ids = identitiesFor({ name: project.name, domain: projectDomain(project) ?? null, aliases: project.aiAliases, competitorDomains: project.competitorDomains ?? [], tracked: keywords, names: names ?? namesFromMaps(marketStore, project.id) });
   const to = (at ?? Date.now()) + 1;
+  const window = { from: to - KEYWORD_WINDOW, to };
   let runs = [];
   try {
-    runs = aiStore ? aiStore.keywordRows(project.id, { from: to - KEYWORD_WINDOW, to }) : [];
+    runs = aiStore ? aiStore.keywordRows(project.id, window) : [];
   } catch {
     runs = []; // the AI store is down: no paid keyword answers, never an error
+  }
+  try {
+    const attempts = aiStore?.keywordAttempts?.(project.id, window) ?? [];
+    // Answer rows win if a fixture or older store returned the same id in both reads.
+    runs = [...new Map([...attempts, ...runs].map((r) => [r.id, r])).values()];
+  } catch {
+    /* Missing attempt evidence must not hide successfully stored answers. */
   }
   const want = new Set(keywords.map((k) => rosterKey(k.query)));
   let checks = organic;

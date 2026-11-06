@@ -114,11 +114,11 @@ try {
     assert.equal(cur.status, "draft");
     assert.equal(cur.builds, draft.builds, "redrawn, not rebuilt: no build was run");
     // October's own goals (set a month ago), against where the client landed, show as last month's goals
-    store.goals.save({ client: "c1", month: MONTH, goals: { overall: { target: 5 }, places: { ai: { target: 60 } } }, by: "owner", now: 5 });
+    store.goals.save({ client: "c1", month: MONTH, goals: { measurementBasis:{calculationVersion:draft.report.setup.version,cohort:draft.report.setup.cohort}, overall: { target: 5 }, places: { ai: { target: 60 } } }, by: "owner", now: 5 });
     await svc.setGoals({ clientId: "c1", month: MONTH, goals: { overall: { target: 25, note: "Reach one in four." }, places: { ai: { target: 30 } } } });
     const t = visible(store.get("c1", MONTH, { body: true }).html);
     assert.match(t, /The goals for October 2026/);
-    assert.match(t, /Overall share: goal 5%, we reached \d+%: hit\./);
+    assert.match(t, /Search visibility: goal 5 out of 100, we reached \d+ out of 100: hit\./);
     assert.match(t, /AI answers: goal 60%, we reached \d+%: missed\./);
     ok("goals: set for the month after (dry run first, nothing written), shown on the draft as next month's goals with their note, last month's goals against where the client landed; the draft is redrawn, not rebuilt");
   }
@@ -270,9 +270,10 @@ try {
     assert.throws(() => svc.saveTemplate({ template: { name: "Bad", blocks: [{ title: "x", text: "Our CTR rose", after: "short" }] }, dryRun: true }), (e) => e.status === 400 && /CTR/.test(e.message));
     assert.throws(() => svc.saveTemplate({ template: { name: "" } }), /needs a name/);
     const spec = { name: "AI first", about: "Leads with the AI sections.", order: ["ai", "aiKeywords"], hidden: ["links"], charts: { bars: false }, selection: { rankings: { limit: 6 } }, blocks: [{ title: "About this report", text: "We lead with how you show up in AI answers.", after: "short" }], kpis: [{ metric: "share.overall", after: "marketShare" }] };
+    const existingTemplates=store.templates.list().length;
     const dry = svc.saveTemplate({ template: spec, dryRun: true });
     assert.equal(dry.dryRun, true);
-    assert.equal(store.templates.list().length, 0, "a dry run saves nothing");
+    assert.equal(store.templates.list().length, existingTemplates, "a dry run saves nothing; the shared policy template is retained");
     const t = svc.saveTemplate({ template: spec, by: "claude" }).template;
     assert.deepEqual([t.name, t.spec.prefs.order, t.spec.blocks.length, t.spec.kpis.length, t.updatedBy], ["AI first", ["ai", "aiKeywords"], 1, 1, "claude"]);
     assert.throws(() => svc.saveTemplate({ template: { ...spec, name: "ai FIRST" } }), (e) => e.status === 409, "names are unique");
@@ -294,8 +295,8 @@ try {
     // archived, never deleted
     const arch = svc.saveTemplate({ id: t.id, template: spec, archived: true }).template;
     assert.equal(arch.archived, true);
-    assert.equal(store.templates.list().length, 0);
-    assert.equal(store.templates.list({ archived: true }).length, 1);
+    assert.equal(store.templates.list().length,existingTemplates);
+    assert.equal(store.templates.list({ archived: true }).length,existingTemplates+1);
     await rejects(() => svc.applyTemplate({ id: t.id, clientId: "c1", mode: "client" }), 409);
     assert.throws(() => store.db.exec("DELETE FROM report_template"), /archived, never deleted/);
     assert.equal(store.templates.get(t.id).versions, 2, "the version replaced is kept");

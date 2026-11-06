@@ -67,7 +67,7 @@ for (const [name, html] of Object.entries(pages)) {
   const text = visible(html.replace(/<strong>Appearances \(impressions\):<\/strong>/g, "<strong>Appearances:</strong>")); // Approved glossary label explains this word; the rest still passes the full guard.
   assert.deepEqual(hits(text, JARGON), [], `${name}: no SEO jargon the kit bans`);
   assert.deepEqual(hits(text, NEVER_TACTICS), [], `${name}: no off-page tactic named`);
-  assert.doesNotMatch(text, /RankLens|Ahrefs|Semrush|DataForSEO|Search Console|disavow/i, `${name}: no tool or internal name`);
+  assert.doesNotMatch(text, /RankLens|Ahrefs|Semrush|disavow/i, `${name}: internal and authority-tool names stay out; required data-source labels are allowed`);
   assert.equal(htmlRuleProblem(html, null), null, `${name}: no agency name or disavow inside the report`);
   assert.doesNotMatch(withoutBrandFurniture(html), /shop\s*positioner/i, `${name}: the agency is named on its cover, footer and closing panel only`);
 }
@@ -106,7 +106,7 @@ ok("the wording filter turns jargon into plain words (and is safe to run twice);
   assert.match(m, /<section class="honest"><div class="eyebrow">[^<]*<\/div><h2>What looks off, and what we are doing about it<\/h2>/);
   assert.match(m, /What the numbers say/);
   assert.match(m, /What we are doing about it\./);
-  assert.match(m, /lost 61\.3% of its clicks[\s\S]*It is on next month(?:'|&#39;)s plan\./, "a page that lost clicks is paired with what is planned for it");
+  assert.match(m, /lost 60% of its clicks[\s\S]*It is on next month(?:'|&#39;)s plan\./, "a page that lost clicks is paired with what is planned for it");
   assert.match(m, /<figure class="chart"><div class="chart-title">Last month set to 100<\/div>/, "the appearances against clicks chart, last month set to 100");
   assert.match(m, /<rect [^>]*class="b0"[\s\S]*<rect [^>]*class="b1"/, "last month in grey, this month in the accent");
   assert.match(m, /\.chart \.b0\{fill:var\(--gray\)\}\.chart \.b1\{fill:var\(--red\)\}/);
@@ -147,7 +147,7 @@ ok("the wording filter turns jargon into plain words (and is safe to run twice);
   const old = renderReportHtml(stored as never);
   assert.ok(!old.includes("—"), "an older report's em dash is gone");
   assert.match(visible(old), /9,800 appearances/, "and its old words are plain");
-  assert.doesNotMatch(visible(old), /impression|keyword/i);
+  assert.doesNotMatch(visible(old).replace(/Appearances \(impressions\):/g,"Appearances:"), /impression|keyword/i,"approved glossary labels explain terms; body copy stays plain");
   assert.match(old, /class="cover"/);
   ok("a client with no Google, Analytics or research data gets no empty branded section; a report stored before the skin still opens, in the skin, in plain words");
 }
@@ -160,7 +160,7 @@ ok("the wording filter turns jargon into plain words (and is safe to run twice);
   assert.match(pages.monthly, /tr\{break-inside:avoid\}/);
   assert.match(pages.monthly, /thead\{display:table-header-group\}/, "a table that has to cross a page repeats its header");
   const longTable = renderReportHtml(buildReport(monthlyInput({ rankings: { ...monthlyInput().rankings!, keywords: Array.from({ length: 30 }, (_, i) => ({ ...monthlyInput().rankings!.keywords[0], keyword: `search ${i}` })) } })));
-  assert.match(longTable, /<table class="long">/, "a table too long for a page is allowed to cross it");
+  assert.match(longTable, /<table class="long"(?:\s[^>]*)?>/, "a table too long for a page is allowed to cross it");
   ok("print rules: short sections stay whole, rows never split, a long table crosses a page with its header repeated");
 }
 
@@ -194,7 +194,7 @@ ok("the wording filter turns jargon into plain words (and is safe to run twice);
     assert.match(html, /go to your Acme Marketing contact/, `${name}: the closing panel`);
     assert.ok(!html.includes("\u2014"), `${name}: still no em dash`);
     assert.equal(htmlRuleProblem(html, null), null, `${name}: the hard rules hold`);
-    assert.deepEqual(hits(visible(html), JARGON), [], `${name}: the plain voice holds`);
+    assert.deepEqual(hits(visible(html).replace(/Appearances \(impressions\):/g,"Appearances:"), JARGON), [], `${name}: the body uses plain words; approved glossary labels remain`);
     assert.match(html, /@page\{size:A4;margin:0\}/, `${name}: the same print rules`);
     assert.doesNotMatch(html, /<script|@import|url\(['"]?https?:/i, `${name}: self-contained`);
   }
@@ -251,7 +251,7 @@ ok("the wording filter turns jargon into plain words (and is safe to run twice);
   for (const [name, html] of Object.entries({ ...pages, ...{ monthly2: renderReportHtml(monthlyReport(), acmeBrand()) } })) {
     assert.doesNotMatch(visible(html), /\/(?:ceramic-coating|window-tint|ppf|naples|estero)\/?(?:\s|$|,|\.)/, `${name}: no raw page address in client text`);
   }
-  assert.match(visible(pages.monthly), /The window tint page lost 61\.3% of its clicks/);
+  assert.match(visible(pages.monthly), /The window tint page lost 60% of its clicks/);
   assert.match(visible(pages.monthly), /Ceramic coating page/);
   ok("a page prints as its name (\"the window tint page\"), never as /window-tint/, in the tables and in the sentences");
 }

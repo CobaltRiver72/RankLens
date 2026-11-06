@@ -53,6 +53,7 @@ export interface WorkLine {
   beforeAfter?: string;
   /** Marked done because RankLens (or LinkMap) saw it, not because someone ticked it. */
   proven: boolean;
+  proof?: GroupWork["proof"];
 }
 export interface WorkGroup {
   key: string;
@@ -79,7 +80,7 @@ export function buildWorkGroups(done: readonly GroupWork[]): WorkGroup[] {
           // A redirect or a placed link keeps page addresses in its proof: the client line already says it in words, so the addresses are left off the page.
           const wordsOnly = w.proof?.source === "redirect" || w.proof?.source === "placement";
           const ba = !wordsOnly && (w.proof?.before || w.proof?.after) ? `${w.proof?.before ? `${w.proof.before} → ` : ""}${w.proof?.after ?? ""}` : "";
-          return { id: w.id, line: safeLine(w.clientLine || defaultLine(w), defaultLine(w)), doneOn: w.doneOn as string, ...(ba ? { beforeAfter: ba } : {}), proven: w.doneBy === "evidence" };
+          return { id: w.id, line: safeLine(w.clientLine || defaultLine(w), defaultLine(w)), doneOn: w.doneOn as string, ...(ba ? { beforeAfter: ba } : {}), proven: w.doneBy === "evidence", ...(w.proof?{proof:w.proof}:{}) };
         }),
     }))
     .filter((g) => g.items.length);

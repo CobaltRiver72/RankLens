@@ -344,8 +344,12 @@ async function main() {
   assert.doesNotMatch(runningText, /Approving locks it for good/, "a running month says it can't be approved; the line about what approving does is left out");
   assert.equal(await ev(`return [...document.querySelectorAll('main button')].find(b=>b.textContent.trim()==='Approve').disabled`), true);
   await shot("screen-running-1280");
+  const beforeRebuild=(await srv.app("GET",`/api/reports/one?client=${P}&month=${thisMonth}`)).body.report;
   assert.equal(await ev(clickText("Rebuild draft")), 1);
-  await until(() => ev(`return /\(2 times\)/.test(document.querySelector('main')?.innerText ?? '')`), "the rebuild");
+  await until(()=>ev(`return !![...document.querySelectorAll('main button')].find(b=>b.textContent.trim()==='Rebuild draft'&&!b.disabled)`),"the unchanged-data rebuild finishing");
+  const afterRebuild=(await srv.app("GET",`/api/reports/one?client=${P}&month=${thisMonth}`)).body.report;
+  assert.equal(afterRebuild.builds,beforeRebuild.builds,"unchanged data does not create another report version");
+  assert.equal(afterRebuild.report.sourceFingerprint,beforeRebuild.report.sourceFingerprint);
   assert.equal(await ev(`return ${rowChip}`), "Needs review");
   ok("the list row and the counts follow a build and a rebuild");
 

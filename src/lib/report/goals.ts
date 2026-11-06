@@ -20,7 +20,10 @@ export interface GoalTarget {
   /** One line, in plain words. */
   note?: string;
 }
+export interface GoalMeasurementBasis { calculationVersion:string; cohort:string }
 export interface GoalSet {
+  /** Snapshot of the measurement definition at the owner's explicit save, never a generated target. */
+  measurementBasis?: GoalMeasurementBasis;
   overall?: GoalTarget;
   places?: Partial<Record<SharePlace, GoalTarget>>;
 }
@@ -46,8 +49,11 @@ export interface GoalRow {
   /** Where the client stands in this place (the month's reading), null when not measured. */
   actual: number | null;
   verdict: GoalVerdict;
+  comparisonVerified?: boolean;
+  comparisonReason?: string;
 }
 export interface GoalsPart {
+  comparison?: {verified:boolean;reason:string;savedBasis?:GoalMeasurementBasis;currentBasis:GoalMeasurementBasis|null};
   /** Goals that were set for the report's own month, against where the client landed. Null: none were set. */
   lastMonth: { month: string; rows: GoalRow[]; sofar: boolean } | null;
   /** Goals for the month after. `now` is where the client stands today in each. Null: none set yet. */
@@ -55,7 +61,7 @@ export interface GoalsPart {
 }
 
 const PLACE_ORDER: GoalPlace[] = ["overall", ...SHARE_PLACES];
-export const goalWord = (k: GoalPlace) => (k === "overall" ? "Overall share" : SHARE_PLACE_WORD[k]);
+export const goalWord = (k: GoalPlace) => (k === "overall" ? "Search visibility" : SHARE_PLACE_WORD[k]);
 
 /** What the client reads in each place now: the donut's overall share and each bar's average. */
 export function readingsOf(p: MarketSharePart | null | undefined): Partial<Record<GoalPlace, number>> {
@@ -77,11 +83,17 @@ const rowsOf = (g: GoalSet, readings: Partial<Record<GoalPlace, number>>): GoalR
 const has = (g: GoalSet | null | undefined): g is GoalSet => !!g && (!!g.overall || Object.keys(g.places ?? {}).length > 0);
 
 /** The report's goals part: last month's goals against the reading, and next month's goals. Null when neither month has any. */
-export function buildGoalsPart(i: { month: string; nextMonth: string; last: GoalSet | null | undefined; next: GoalSet | null | undefined; marketShare: MarketSharePart | null | undefined }): GoalsPart | null {
+export function buildGoalsPart(i: { month: string; nextMonth: string; last: GoalSet | null | undefined; next: GoalSet | null | undefined; marketShare: MarketSharePart | null | undefined; measurementBasis?:GoalMeasurementBasis|null }): GoalsPart | null {
   const readings = readingsOf(i.marketShare);
-  const lastMonth = has(i.last) ? { month: i.month, rows: rowsOf(i.last, readings), sofar: !!i.marketShare?.sofar } : null;
-  const next = has(i.next) ? { month: i.nextMonth, rows: rowsOf(i.next, readings) } : null;
-  return lastMonth || next ? { lastMonth, next } : null;
+  // Old direct pure calls preserve their existing behavior. Production always supplies the current measurement definition.
+  const verify=Object.prototype.hasOwnProperty.call(i,'measurementBasis');
+  const saved=i.last?.measurementBasis,current=i.measurementBasis??null;
+  const verified=!!saved&&!!current&&saved.calculationVersion===current.calculationVersion&&saved.cohort===current.cohort;
+  const reason=verified?'The saved goal and current reading use the same measurement set.':!saved?'The goal has no saved measurement set. The current reading and target are shown, but their comparison is not verified.':!current?'The current measurement set is unavailable. The target is preserved and no result is claimed.':'The measured searches, services, weights or source settings changed. The current reading and saved target are shown, but their comparison is not verified.';
+  const comparison=verify&&has(i.last)?{verified,reason,...(saved?{savedBasis:saved}:{}),currentBasis:current}:undefined;
+  const lastMonth=has(i.last)?{month:i.month,rows:rowsOf(i.last,readings).map(row=>verify&&!verified?{...row,verdict:'unknown' as const,comparisonVerified:false,comparisonReason:reason}:row),sofar:!!i.marketShare?.sofar}:null;
+  const next=has(i.next)?{month:i.nextMonth,rows:rowsOf(i.next,readings)}:null;
+  return lastMonth||next?{lastMonth,next,...(comparison?{comparison}:{})}:null;
 }
 
 /**
@@ -102,7 +114,7 @@ export function suggestGoals(p: MarketSharePart | null | undefined, o: { overall
 export function normaliseGoals(raw: unknown): GoalSet {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("Goals are an object: { overall?: { target, note? }, places?: { organic?, mapPack?, grid?, ai?, aiOverview? } }.");
   const g = raw as Record<string, unknown>;
-  for (const k of Object.keys(g)) if (k !== "overall" && k !== "places") throw new Error(`Unknown goal field "${k}": use overall and places.`);
+  for (const k of Object.keys(g)) if (k !== "overall" && k !== "places" && k !== "measurementBasis") throw new Error(`Unknown goal field "${k}": use overall and places.`);
   const one = (v: unknown, label: string): GoalTarget => {
     if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error(`${label}: give { target: 0-100, note? }.`);
     const t = v as Record<string, unknown>;
@@ -119,6 +131,7 @@ export function normaliseGoals(raw: unknown): GoalSet {
     return out;
   };
   const out: GoalSet = {};
+  if(g.measurementBasis!=null){const basis=g.measurementBasis as Record<string,unknown>;if(!basis||typeof basis!=='object'||Array.isArray(basis)||typeof basis.calculationVersion!=='string'||!basis.calculationVersion||basis.calculationVersion.length>160||typeof basis.cohort!=='string'||!basis.cohort||basis.cohort.length>200000)throw new Error('The saved goal measurement set needs a calculation version and the measured cohort.');out.measurementBasis={calculationVersion:basis.calculationVersion,cohort:basis.cohort};}
   if (g.overall != null) out.overall = one(g.overall, "Overall share");
   if (g.places != null) {
     if (typeof g.places !== "object" || Array.isArray(g.places)) throw new Error("places is an object keyed by place.");
@@ -138,9 +151,11 @@ const VERDICT_SOFAR: Record<GoalVerdict, string> = { hit: "Hit so far", close: "
 const VERDICT_CLASS: Record<GoalVerdict, string> = { hit: "good", close: "was", missed: "bad", unknown: "was" };
 
 /** "Goal 30%, we reached 32%: hit." The sentence form of one row, for the page and for a reader who skips the table. */
+const goalValue=(r:GoalRow,n:number)=>['overall','organic','mapPack'].includes(r.key)?`${n} out of 100`:`${n}%`;
 export function goalSentence(r: GoalRow, sofar = false): string {
+  if(r.comparisonVerified===false)return `${r.word}: goal ${goalValue(r,r.target)}; current reading ${r.actual==null?"not measured":goalValue(r,r.actual)}. Comparison not verified because the measurement set is different or was not recorded.`;
   const word = (sofar ? VERDICT_SOFAR : VERDICT_WORD)[r.verdict].toLowerCase();
-  return r.actual == null ? `${r.word}: goal ${r.target}%, not measured.` : `${r.word}: goal ${r.target}%, we ${sofar ? "have reached" : "reached"} ${r.actual}%: ${word}.`;
+  return r.actual == null ? `${r.word}: goal ${goalValue(r,r.target)}, not measured.` : `${r.word}: goal ${goalValue(r,r.target)}, we ${sofar ? "have reached" : "reached"} ${goalValue(r,r.actual)}: ${word}.`;
 }
 
 const table = (head: string, rows: string) => `<div class="table-wrap"><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
@@ -150,10 +165,10 @@ const note = (r: GoalRow) => (r.note ? `<div class="sub">${esc(P(r.note))}</div>
 export function renderGoalsHtml(g: GoalsPart | null | undefined, labels: { month: string; next: string }): string {
   if (!g) return "";
   const last = g.lastMonth
-    ? `<h3>The goals for ${esc(labels.month)}</h3>${table('<th>Where</th><th class="n">Goal</th><th class="n">We reached</th><th>Result</th>', g.lastMonth.rows.map((r) => `<tr><td>${esc(r.word)}${note(r)}</td><td class="n">${r.target}%</td><td class="now n">${r.actual == null ? "Not measured" : `${r.actual}%`}</td><td class="${VERDICT_CLASS[r.verdict]}"><strong>${esc((g.lastMonth!.sofar ? VERDICT_SOFAR : VERDICT_WORD)[r.verdict])}</strong></td></tr>`).join(""))}<p class="sub">${esc(g.lastMonth.rows.map((r) => goalSentence(r, g.lastMonth!.sofar)).join(" "))} A goal is hit when we reach it and close when we are within ${CLOSE_WITHIN} points of it.</p>`
+    ? `<h3>The goals for ${esc(labels.month)}</h3>${table('<th>Where</th><th class="n">Goal</th><th class="n">We reached</th><th>Result</th>', g.lastMonth.rows.map((r) => `<tr><td>${esc(r.word)}${note(r)}</td><td class="n">${goalValue(r,r.target)}</td><td class="now n">${r.actual == null ? "Not measured" : goalValue(r,r.actual)}</td><td class="${VERDICT_CLASS[r.verdict]}"><strong>${esc(r.comparisonVerified===false?"Comparison not verified":(g.lastMonth!.sofar ? VERDICT_SOFAR : VERDICT_WORD)[r.verdict])}</strong></td></tr>`).join(""))}<p class="sub">${esc(g.lastMonth.rows.map((r) => goalSentence(r, g.lastMonth!.sofar)).join(" "))} ${g.comparison?.verified===false?esc(g.comparison.reason):`A goal is hit when we reach it and close when we are within ${CLOSE_WITHIN} points of it.`}</p>`
     : "";
   const next = g.next
-    ? `<h3>Our goals for ${esc(labels.next)}</h3>${table('<th>Where</th><th class="n">Where you are now</th><th class="n">Our goal</th>', g.next.rows.map((r) => `<tr><td>${esc(r.word)}${note(r)}</td><td class="n">${r.actual == null ? "Not measured" : `${r.actual}%`}</td><td class="now n">${r.target}%</td></tr>`).join(""))}<p class="sub">A goal is a number we are working toward, not a promise: Google and the other places change on their own too.</p>`
+    ? `<h3>Our goals for ${esc(labels.next)}</h3>${table('<th>Where</th><th class="n">Where you are now</th><th class="n">Our goal</th>', g.next.rows.map((r) => `<tr><td>${esc(r.word)}${note(r)}</td><td class="n">${r.actual == null ? "Not measured" : goalValue(r,r.actual)}</td><td class="now n">${goalValue(r,r.target)}</td></tr>`).join(""))}<p class="sub">Score changes are measured in score points; map coverage changes are percentage points. These are not a share of sales. A goal is an aim, not a promise: Google and the other places change on their own too.</p>`
     : "";
   return `<section><h2>Our goal for next month</h2>${last}${next}</section>`;
 }

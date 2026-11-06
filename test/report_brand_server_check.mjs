@@ -59,7 +59,7 @@ const isAcme = (html) => /Acme Marketing/.test(html) && !/shop\s*positioner/i.te
   assert.ok(isAcme(shared.html), "and so does its private link");
   ok("an approved report (and its private link) keeps its brand when the client's choice changes");
 
-  // a report stored before the brands existed: no brand mark, drawn from the report as stored in the client's CURRENT brand, also when approved
+  // a report stored before the brands existed: drafts redraw in the current brand, approved bytes remain frozen
   store.saveDraft({ client: "c2", month: "2026-10", report: JSON.parse(JSON.stringify(monthlyReport({ client: { id: "c2", name: "Second Shop" } }))), html: "<!doctype html><p>the old page</p>", now: 5 });
   r = await get("c2");
   assert.ok(isSp(r.html) && !/the old page/.test(r.html), "an old draft is drawn again, in the client's brand");
@@ -67,12 +67,12 @@ const isAcme = (html) => /Acme Marketing/.test(html) && !/shop\s*positioner/i.te
   assert.ok(isAcme((await get("c2")).html), "in the CURRENT brand");
   store.approve({ client: "c2", month: "2026-10", by: "owner", now: 6 });
   const t2 = store.setShare({ client: "c2", month: "2026-10", on: true }).shareToken;
-  assert.ok(isAcme((await svc.shared(t2)).html), "an old approved report's private link is drawn in the current brand too");
+  assert.equal((await svc.shared(t2)).html,"<!doctype html><p>the old page</p>","approved legacy exports keep their original bytes");
   assert.equal(store.get("c2", "2026-10", { body: true }).html, "<!doctype html><p>the old page</p>", "the stored row itself is never rewritten");
   // an agency that is gone (or invalid) falls back to Shop Positioner
   tables.project[1].reportBrand = { kind: "agency", agencyId: "nope" };
-  assert.ok(isSp((await svc.shared(t2)).html));
-  ok("a report stored before the brands existed is drawn in the client's current brand, nothing rewritten; an unknown agency is Shop Positioner");
+  assert.equal((await svc.shared(t2)).html,"<!doctype html><p>the old page</p>","changing the current agency cannot redraw an approved legacy export");
+  ok("legacy drafts use the current brand; every approved export keeps its original bytes through later agency changes");
 
   // "Since we started" and the year review go the same way
   store.since.saveDraft({ client: "c1", baselineId: 1, asOf: "2026-11-05", report: JSON.parse(JSON.stringify(sinceReport())), html: "<p>old since</p>", now: 7 });
@@ -87,8 +87,9 @@ const isAcme = (html) => /Acme Marketing/.test(html) && !/shop\s*positioner/i.te
 // --- the real server and the MCP ------------------------------------------------------------------------------------------------------------
 const srv = await startThrowawayServer({ password: PASSWORD, beforeStart: seedStores });
 try {
-  const put = (p) => srv.putVault({ ...vault(p), reportAgency: [ACME, { id: "ag-hidden", name: "Hidden Agency", hidden: true, createdAt: 1, updatedAt: 1 }] });
+  const put = (p) => srv.putVault({ ...vault(p), trackedKeyword:["ceramic coating naples","window tint naples"].map((query,i)=>({id:`fixture-${i}`,projectId:p.id,query,status:"active",location:"Naples,Florida,United States",addedAt:1})), reportAgency: [ACME, { id: "ag-hidden", name: "Hidden Agency", hidden: true, createdAt: 1, updatedAt: 1 }] });
   assert.equal((await put(project())).status, 200);
+  assert.equal((await srv.app("POST","/api/reports/prefs?client=c1",{prefs:{settings:{device:"desktop"}}})).status,200,"stored fixture checks are explicitly Computer");
   process.env.RANKLENS_URL = srv.base;
   process.env.RANKLENS_PASSWORD = PASSWORD;
   const { server } = await import("../mcp/server.mjs");

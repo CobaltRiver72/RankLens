@@ -1,3 +1,4 @@
+import { ReportingPolicy } from "./ReportingPolicy";
 import { SharedReportWords } from "./ReportWords";
 import { PrefsEditor } from "./Customise";
 import { TemplatesBar } from "./Choices";
@@ -21,6 +22,7 @@ import { PreparedByField, usePreparedBy } from "@/views/reports/parts";
 export function ReportSettings() {
   return (
     <div className="space-y-6">
+      <ReportingPolicy />
       <SharedReportWords />
       <ClientReportDefaults />
       <AgenciesSection />
