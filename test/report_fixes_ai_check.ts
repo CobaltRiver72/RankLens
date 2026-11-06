@@ -23,7 +23,7 @@ for(const n of [1,9,10]){
  assert.equal(part.rows[0].overviewCounts?.named,n);
  const html=renderAiKeywordsHtml(part);
  assert.match(html,new RegExp(`Google showed an AI box on ${n} of ${n+1} searches`));
- assert.match(html,new RegExp(`it named you ${n} times`));
+ assert.match(html,new RegExp(`Of ${n} readable AI-box answers, ${n} named you`));
  const overview=buildOverview({...base,organic:rows.filter(r=>r.id!=="wrong-city"),aiKeywordRuns:all.overviews.map(v=>v.run).filter(Boolean),aiKeywordOverviews:all.overviews});
  const c=overview.markets[0].cells.aiOverview;
  assert.equal(c.value,n<10?null:1);
