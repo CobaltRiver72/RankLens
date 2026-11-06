@@ -7,7 +7,7 @@ import {doneLog} from '../src/lib/work/store.ts';
 import {patchWorkItem} from '../src/lib/work/model.ts';
 import {stateOfRow} from '../src/lib/pr/syndicationRows.ts';
 const f=JSON.parse(fs.readFileSync(new URL('../fixtures/publication/407-owner-confirmation.json',import.meta.url),'utf8'));
-const release:any={id:f.releaseId,projectId:f.projectId,month:'2026-10',version:1,status:'draft',headline:'Different draft headline',body:'Do not overwrite',links:[],images:[],createdAt:1,updatedAt:1};
+const release:any={id:f.releaseId,projectId:f.projectId,month:'2026-11',version:1,status:'draft',headline:'Different draft headline',body:'Do not overwrite',links:[],images:[],createdAt:1,updatedAt:1};
 const original=structuredClone(release), tables:any={prRelease:[release],syndication:[],workItem:[]};
 const ops=publicationOps(tables,f.projectId,f,5);assert.equal(ops.length,7);assert.equal(release.status,'draft');assert.deepEqual(release,original);
 const saved=ops.find((x:any)=>x.table==='prRelease').row;
@@ -23,7 +23,7 @@ assert.equal(publicationCampaigns(f.projectId,'2026-11','2026-11-06',[saved],pla
 const duplicate={...placements[0],id:'duplicate',url:placements[0].url+'?utm_source=x#top'};
 assert.equal(publicationCampaigns(f.projectId,'2026-10','2026-11-06',[saved],[...placements,duplicate])[0].placements.length,6);
 assert.deepEqual(publicationOps({prRelease:[saved],syndication:placements},f.projectId,f,10),[]);
-assert.throws(()=>publicationOps(tables,'other',f,5));assert.throws(()=>publicationOps({prRelease:[{...release,month:'2026-11'}],syndication:[]},f.projectId,f,5));
+assert.throws(()=>publicationOps(tables,'other',f,5));assert.throws(()=>publicationOps({prRelease:[{...release,month:'2026-12'}],syndication:[]},f.projectId,f,5));
 const noDate={...f,publishedOn:undefined};const undated=publicationOps(tables,f.projectId,noDate,5);assert.equal(undated[0].row.publicationEvidence.publishedOn,undefined);
 const scheduled={...release,status:'approved'};assert.deepEqual(publicationCampaigns(f.projectId,'2026-10','2026-11-06',[scheduled],[]),[]);
 // A campaign estimate is never added to placement or indexing counts.

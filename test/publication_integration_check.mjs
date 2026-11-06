@@ -7,7 +7,7 @@ import {buildReport} from '../src/lib/report/monthly.ts';
 import {gatherReport} from '../src/lib/report/gather.ts';
 import {EMPTY_EDITS} from '../src/lib/report/custom.ts';
 const f=JSON.parse(fs.readFileSync(new URL('../fixtures/publication/407-owner-confirmation.json',import.meta.url),'utf8'));
-const draftRelease={id:f.releaseId,projectId:f.projectId,month:'2026-10',version:1,status:'draft',headline:'Draft copy must remain',body:'Original draft',links:[],images:[],createdAt:1,updatedAt:1};
+const draftRelease={id:f.releaseId,projectId:f.projectId,month:'2026-11',version:1,status:'draft',headline:'Draft copy must remain',body:'Original draft',links:[],images:[],createdAt:1,updatedAt:1};
 const ops=publicationOps({prRelease:[draftRelease],syndication:[]},f.projectId,f,5);
 const publishedRelease=ops.find(o=>o.table==='prRelease').row;
 const release=distributionSummaryOps({prRelease:[publishedRelease]},f.projectId,{releaseId:f.releaseId,...f.distributionSummary},5)[0].row;

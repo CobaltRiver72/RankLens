@@ -6,7 +6,7 @@ import type { SyndicationRecord } from './syndicationRows.ts';
 export type IndexChannel = 'google' | 'google-news' | 'bing' | 'yahoo';
 export type EvidenceType = 'owner-confirmed' | 'automated-check';
 export interface IndexObservation { channel: IndexChannel; status: 'indexed' | 'not-indexed' | 'unknown'; evidenceType: EvidenceType; observedOn?: string; note?: string }
-export interface PublicationEvidence { status: 'published'; evidenceType: EvidenceType; recordedOn: string; publishedOn?: string; publicHeadline?: string; note?: string; indexing?: IndexObservation[] }
+export interface PublicationEvidence { status: 'published'; evidenceType: EvidenceType; recordedOn: string; campaignMonth?: string; publishedOn?: string; publicHeadline?: string; note?: string; indexing?: IndexObservation[] }
 /** Owner-supplied estimate, distinct from URL rows and search indexing. */
 export interface DistributionSummary { scope: 'distribution-network-size' | 'published-placement-count' | 'unspecified'; count: number; precision: 'approximate' | 'exact'; evidenceType: 'owner-confirmed'; recordedOn: string; note: string }
 export interface PublicDistributionSummary { scope: 'distribution-network-size' | 'published-placement-count'; count: number; precision: 'approximate' | 'exact'; basis: 'owner-reported' }
@@ -22,9 +22,9 @@ const publicIndex = (obs: IndexObservation[] | undefined, today: string) => {
 };
 /** Sanitized contract: no vendor, cost, evidence notes, or internal provenance. */
 export function publicationCampaigns(clientId: string, month: string, today: string, releases: readonly PrRelease[], rows: readonly SyndicationRecord[]): PublicationCampaign[] {
-  return releases.filter(r => r.projectId===clientId && r.month===month).flatMap(r => {
+  return releases.filter(r => r.projectId===clientId).flatMap(r => {
     const ev = r.publicationEvidence;
-    if (!ev || ev.status !== 'published' || !day(ev.recordedOn) || ev.recordedOn > today || (ev.publishedOn && (!day(ev.publishedOn) || ev.publishedOn > today))) return [];
+    if (!ev || (ev.campaignMonth ?? r.month) !== month || ev.status !== 'published' || !day(ev.recordedOn) || ev.recordedOn > today || (ev.publishedOn && (!day(ev.publishedOn) || ev.publishedOn > today))) return [];
     const seen = new Set<string>();
     const placements: PublicationPlacement[] = [];
     for (const row of rows) {
@@ -36,6 +36,6 @@ export function publicationCampaigns(clientId: string, month: string, today: str
     }
     const ds=r.distributionSummary;
     const distributionSummary: PublicDistributionSummary | undefined = ds && ds.scope !== 'unspecified' && ['distribution-network-size','published-placement-count'].includes(ds.scope) && Number.isSafeInteger(ds.count) && ds.count > 0 && ['approximate','exact'].includes(ds.precision) && ds.evidenceType === 'owner-confirmed' && day(ds.recordedOn) && ds.recordedOn <= today ? {scope:ds.scope,count:ds.count,precision:ds.precision,basis:'owner-reported'} : undefined;
-    return [{releaseId:r.id,campaignMonth:r.month,headline:ev.publicHeadline || "Press release",...(ev.publishedOn?{publishedOn:ev.publishedOn}:{}),placements,indexing:publicIndex(ev.indexing,today),...(distributionSummary?{distributionSummary}:{})}];
+    return [{releaseId:r.id,campaignMonth:ev.campaignMonth ?? r.month,headline:ev.publicHeadline || "Press release",...(ev.publishedOn?{publishedOn:ev.publishedOn}:{}),placements,indexing:publicIndex(ev.indexing,today),...(distributionSummary?{distributionSummary}:{})}];
   });
 }
