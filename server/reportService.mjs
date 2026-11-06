@@ -1,7 +1,7 @@
 import { approvedNames, IDENTITY_VERSION, normalizeIdentity } from "../src/lib/identity/classifier.ts";
 import { relevantProfileOpportunities } from "../src/lib/report/profileOpportunities.ts";
 import { createHash } from "node:crypto";
-import { createReportPolicy, REPORT_POLICY_VERSION, MONTHLY_STANDARD, activeSeo } from "./reportPolicy.mjs";
+import { createReportPolicy, REPORT_POLICY_VERSION, REPORT_RELEASE_ID, MONTHLY_STANDARD, activeSeo } from "./reportPolicy.mjs";
 import { createReportWorkPlan } from "./reportWorkPlan.mjs";
 import { reportReadiness } from "../src/lib/report/health.ts";
 import { buildSetupInventory } from "../src/lib/report/setup.ts";
@@ -173,7 +173,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
   /** The choices that change what is READ when a report is built (dates, scans, chart blocks): a change in them takes a rebuild; the rest is only redrawn. */
   const builtWithOf = (clientId, month) => {
     const r = resolveCustom(prefsFor(clientId), editsFor(clientId, month));
-    return { reportVersion: REPORT_POLICY_VERSION, settings: settingsOf(prefsFor(clientId)), rankings: r?.selection?.rankings ?? null, mapGrid: r?.selection?.mapGrid ?? null, kpis: r?.kpis ?? [] };
+    return { reportVersion: REPORT_POLICY_VERSION, release:REPORT_RELEASE_ID, settings: settingsOf(prefsFor(clientId)), rankings: r?.selection?.rankings ?? null, mapGrid: r?.selection?.mapGrid ?? null, kpis: r?.kpis ?? [] };
   };
   /** The report with this client's preferences, this draft's edits and its goals laid on (stored in the report, so the page and an approved report keep what they were made with). */
   function decorate(report, clientId, month) {

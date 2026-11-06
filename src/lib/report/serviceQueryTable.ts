@@ -47,5 +47,5 @@ export const SERVICE_QUERY_TABLE_CSS = `
 .service-query-table td,.service-query-table td.sqt-number{display:grid;grid-template-columns:minmax(105px,38%) minmax(0,1fr);gap:12px;border:0;padding:4px 0;text-align:left;white-space:normal}
 .service-query-table td:before{content:attr(data-label);font-size:13px;font-weight:600;color:#505968}
 }
-@media print{.service-query-table{overflow:visible}.service-query-table table{font-size:13px}.service-query-table th,.service-query-table td{padding:8px}.service-query-table thead{display:table-header-group}.service-query-table tr{break-inside:avoid;page-break-inside:avoid}}
+@media print{.service-query-section{break-inside:avoid;page-break-inside:avoid}.service-query-table{overflow:visible}.service-query-table table{font-size:13px}.service-query-table th,.service-query-table td{padding:8px}.service-query-table thead{display:table-header-group}.service-query-table tr{break-inside:avoid;page-break-inside:avoid}}
 `;
