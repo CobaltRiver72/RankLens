@@ -10,6 +10,7 @@
 //
 // The copy lock and the agency-name / disavow rules are enforced on the server
 // too (server/vaultGuards.mjs): these tools check first so the refusal is plain.
+import { registerPublicationEvidenceTools } from "./publicationEvidence.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
@@ -145,6 +146,7 @@ const reportTotals = (sum) => ({
 const violationText = (vs) => vs.map((v) => v.message).join(" ");
 
 export function registerPrTools(server) {
+  registerPublicationEvidenceTools(server);
   // --- create ---------------------------------------------------------------
   server.registerTool(
     "create_pr_release",

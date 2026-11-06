@@ -1,0 +1,67 @@
+// Explicit, preview-first historical attestations. No network requests or workflow transitions.
+import { z } from 'zod';
+import { dedupeKey, normalizeSyndicationUrl } from '../../src/lib/pr/syndication.ts';
+import { syndicationId, uncheckedRow } from '../../src/lib/pr/syndicationRows.ts';
+import { validPublicationDay } from '../../src/lib/pr/publicationEvidence.ts';
+import { CLAUDE, clock, writeTables } from '../vaultWrite.mjs';
+import { PROJECT, DAY, MONTH, guarded, json, resolveProject, projectRef, writeReport } from '../toolkit.mjs';
+
+export function publicationOps(t, projectId, input, now) {
+  const release=(t.prRelease||[]).find(r=>r.id===input.releaseId && r.projectId===projectId);
+  if(!release) throw Error('Release does not belong to this client.');
+  if(input.expectedCampaignMonth && release.month!==input.expectedCampaignMonth) throw Error('Release campaign month differs; reconcile before attaching evidence.');
+  if(!validPublicationDay(input.recordedOn) || input.publishedOn && !validPublicationDay(input.publishedOn)) throw Error('Invalid publication or evidence date.');
+  if(input.publishedOn && input.publishedOn>input.recordedOn) throw Error('Publication cannot postdate the owner confirmation.');
+  const ev={status:'published',evidenceType:'owner-confirmed',recordedOn:input.recordedOn,...(input.publishedOn?{publishedOn:input.publishedOn}:{}),note:input.evidence,...(input.publicHeadline?{publicHeadline:input.publicHeadline}:{}),...(input.indexing?.length?{indexing:input.indexing.map(channel=>({channel,status:'indexed',evidenceType:'owner-confirmed'}))}: {})};
+  if(release.publicationEvidence && JSON.stringify(release.publicationEvidence)!==JSON.stringify(ev)) throw Error('Existing publication evidence differs; review it before changing it.');
+  const placementEv={...ev}; delete placementEv.indexing;
+  const ops=[];
+  if(!release.publicationEvidence) ops.push({op:'put',table:'prRelease',row:{...release,publicationEvidence:ev,updatedAt:now,updatedBy:CLAUDE}});
+  const existing=(t.syndication||[]).filter(r=>r.projectId===projectId && r.prReleaseId===release.id);
+  const seen=new Set();
+  for(const p of input.placements) {
+    const url=normalizeSyndicationUrl(p.url); if(!url || !/^https?:\/\//i.test(p.url) || !p.outlet.trim()) throw Error('Each placement requires a public HTTP URL and outlet name.');
+    const key=dedupeKey(url); if(seen.has(key)) continue; seen.add(key);
+    const old=existing.find(r=>dedupeKey(r.url)===key);
+    if(old?.publicationEvidence && (old.outletName!==p.outlet || old.publicationDate!==input.publishedOn || JSON.stringify(old.publicationEvidence)!==JSON.stringify(placementEv))) throw Error('Existing placement evidence differs; review it before changing it.');
+    if(old?.publicationEvidence) continue;
+    const base=old || uncheckedRow(url,{projectId,prReleaseId:release.id,actor:CLAUDE,now});
+    ops.push({op:'put',table:'syndication',row:{...base,outletName:p.outlet,publicationStatus:'published',...(input.publishedOn?{publicationDate:input.publishedOn}:{}),publicationEvidence:placementEv,updatedAt:now,updatedBy:CLAUDE}});
+  }
+  return ops;
+}
+export function indexObservationOps(t, projectId, input, now) {
+  const release=(t.prRelease||[]).find(r=>r.id===input.releaseId && r.projectId===projectId);
+  if(!release?.publicationEvidence || release.publicationEvidence.status!=="published") throw Error("Publication must be recorded before indexing observations.");
+  if(input.observedOn && !validPublicationDay(input.observedOn)) throw Error("Invalid observation date.");
+  const observation={channel:input.channel,status:input.status,evidenceType:input.evidenceType,...(input.observedOn?{observedOn:input.observedOn}:{}),note:input.evidence};
+  if(input.placementId) {
+    const row=(t.syndication||[]).find(s=>s.id===input.placementId&&s.projectId===projectId&&s.prReleaseId===release.id);
+    if(!row || row.publicationStatus!=="published") throw Error("Published placement not found for this campaign and client.");
+    const observations=row.indexObservations||[]; if(observations.some(o=>JSON.stringify(o)===JSON.stringify(observation)))return [];
+    return [{op:'put',table:'syndication',row:{...row,indexObservations:[...observations,observation],updatedAt:now,updatedBy:CLAUDE}}];
+  }
+  const observations=release.publicationEvidence.indexing||[]; if(observations.some(o=>JSON.stringify(o)===JSON.stringify(observation)))return [];
+  return [{op:'put',table:'prRelease',row:{...release,publicationEvidence:{...release.publicationEvidence,indexing:[...observations,observation]},updatedAt:now,updatedBy:CLAUDE}}];
+}
+export function distributionSummaryOps(t, projectId, input, now) {
+  const release=(t.prRelease||[]).find(r=>r.id===input.releaseId && r.projectId===projectId);
+  if(!release) throw Error('Release does not belong to this client.');
+  if(!['distribution-network-size','published-placement-count','unspecified'].includes(input.scope) || !Number.isSafeInteger(input.count) || input.count<1 || !['approximate','exact'].includes(input.precision) || !validPublicationDay(input.recordedOn) || !input.evidence?.trim()) throw Error('A valid scope, count, precision, recording date and owner evidence are required.');
+  const summary={scope:input.scope,count:input.count,precision:input.precision,evidenceType:'owner-confirmed',recordedOn:input.recordedOn,note:input.evidence};
+  if(release.distributionSummary) {if(JSON.stringify(release.distributionSummary)!==JSON.stringify(summary)) throw Error('Existing distribution summary differs; review it before changing it.'); return [];}
+  return [{op:'put',table:'prRelease',row:{...release,distributionSummary:summary,updatedAt:now,updatedBy:CLAUDE}}];
+}
+export function monthWorkOps(t, projectId, input, now) {
+  if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(input.month) || !Number.isInteger(input.count) || input.count<1) throw Error('A real completion month and positive count are required.');
+  const key=`owner-cloud-delivery|${input.month}`;
+  const old=(t.workItem||[]).find(w=>w.projectId===projectId && w.dedupeKey===key);
+  if(old) { if(old.doneMonth!==input.month || old.deliveredCount!==input.count || old.doneBy!=="owner") throw Error("Existing month delivery differs; review it before changing it."); return []; }
+  return [{op:'insert',table:'workItem',row:{id:`wi|claude|${projectId}|${key}`,projectId,kind:'cloud-links',area:'offpage',title:'Cloud links delivered',subjectKind:'site',status:'done',priority:'medium',plannedFor:input.month,doneMonth:input.month,doneBy:'owner',deliveredCount:input.count,clientLine:`${input.count} cloud links delivered during the month.`,evidence:input.evidence,dedupeKey:key,createdAt:now,updatedAt:now,createdBy:CLAUDE,updatedBy:CLAUDE}}];
+}
+export function registerPublicationEvidenceTools(server) {
+ server.registerTool('reconcile_publication_evidence',{title:'Record historical publication evidence',description:'Preview by default. Record owner-confirmed campaign and outlet evidence without checking URLs, approving copy, sending, or changing release status. Existing conflicting evidence is never overwritten.',inputSchema:{project:PROJECT,releaseId:z.string(),expectedCampaignMonth:MONTH.optional(),recordedOn:DAY,publishedOn:DAY.optional(),publicHeadline:z.string().min(1).max(500).optional(),evidence:z.string().min(1).max(4000),placements:z.array(z.object({outlet:z.string().min(1).max(200),url:z.string().url().max(2000)})).min(1).max(300),indexing:z.array(z.enum(['google','google-news','bing','yahoo'])).max(4).optional(),dryRun:z.boolean().optional()}},guarded(async ({project,dryRun=true,...input})=>{const p=await resolveProject(project);const out=await writeTables(['prRelease','syndication'],t=>({ops:publicationOps(t,p.id,input,clock().now)}),{dryRun});return json({project:projectRef(p),...writeReport(dryRun?'Publication evidence preview.':'Publication evidence recorded.',out)});}));
+ server.registerTool('record_publication_index_observation',{title:'Record a publication indexing observation',description:'Preview by default. Record a supplied observation for one named channel at campaign or placement scope. This performs no search or paid check. Owner confirmation and automated-check evidence remain distinct; query links alone are not proof.',inputSchema:{project:PROJECT,releaseId:z.string(),placementId:z.string().optional(),channel:z.enum(['google','google-news','bing','yahoo']),status:z.enum(['indexed','not-indexed','unknown']),evidenceType:z.enum(['owner-confirmed','automated-check']),observedOn:DAY.optional(),evidence:z.string().min(1).max(4000),dryRun:z.boolean().optional()}},guarded(async ({project,dryRun=true,...input})=>{const p=await resolveProject(project);if(input.evidenceType==='automated-check'&&!input.observedOn) throw Error('Automated observations require their actual check date.');if(/^https?:\/\//i.test(input.evidence.trim()) && /(?:google|bing|yahoo)\.[^/]+\/search[?/?]/i.test(input.evidence)) throw Error('A search query URL alone is not indexing evidence.');const out=await writeTables(['prRelease','syndication'],t=>({ops:indexObservationOps(t,p.id,input,clock().now)}),{dryRun});return json({project:projectRef(p),...writeReport(dryRun?'Index observation preview.':'Index observation recorded.',out)});}));
+ server.registerTool('record_pr_distribution_summary',{title:'Record owner-reported distribution summary',description:'Preview by default. Record a campaign-level owner estimate with explicit scope. Network size is not published placements; no estimate is a URL count, verified backlink count, indexing result, or number additional to highlighted outlets. Unspecified scope remains internal until clarified.',inputSchema:{project:PROJECT,releaseId:z.string(),scope:z.enum(['distribution-network-size','published-placement-count','unspecified']),count:z.number().int().min(1).max(100000000),precision:z.enum(['approximate','exact']),recordedOn:DAY,evidence:z.string().min(1).max(4000),dryRun:z.boolean().optional()}},guarded(async ({project,dryRun=true,...input})=>{const p=await resolveProject(project);const out=await writeTables(['prRelease'],t=>({ops:distributionSummaryOps(t,p.id,input,clock().now)}),{dryRun});return json({project:projectRef(p),...writeReport(dryRun?'Distribution summary preview.':'Distribution summary recorded.',out)});}));
+ server.registerTool('record_month_cloud_delivery',{title:'Record month-only cloud delivery',description:'Preview by default. Record an owner-confirmed delivery count for a single client and month, without inventing a day or claiming verified backlinks.',inputSchema:{project:PROJECT,month:MONTH,count:z.number().int().min(1).max(100000),evidence:z.string().min(1).max(4000),dryRun:z.boolean().optional()}},guarded(async ({project,dryRun=true,...input})=>{const p=await resolveProject(project);const out=await writeTables(['workItem'],t=>({ops:monthWorkOps(t,p.id,input,clock().now)}),{dryRun});return json({project:projectRef(p),...writeReport(dryRun?'Month-only delivery preview.':'Month-only delivery recorded.',out)});}));
+}

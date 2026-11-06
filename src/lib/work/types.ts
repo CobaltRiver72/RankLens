@@ -62,6 +62,9 @@ export interface WorkItem extends Provenance {
   dueOn?: string;
   /** yyyy-mm-dd. Set when status becomes "done" — the dated intervention. */
   doneOn?: string;
+  /** Owner-confirmed completion month when the day is unknown. */
+  doneMonth?: string;
+  deliveredCount?: number;
   /** What changed afterwards, in the operator's own words. Self-reported. */
   observed?: string;
   notes?: string;
@@ -180,6 +183,7 @@ export const WORK_KINDS: WorkKind[] = [
   { key: "disavow", label: "Disavow / cleanup", area: "offpage", subject: "domain" },
   { key: "force-index", label: "Force-index a link", area: "offpage", subject: "domain" },
   { key: "pr", label: "PR / press release", area: "offpage", subject: "site" },
+  { key: "cloud-links", label: "Cloud links", area: "offpage", subject: "site" },
   { key: "citations-campaign", label: "Citations campaign", area: "offpage", subject: "site" },
 
   // --- GMB ---

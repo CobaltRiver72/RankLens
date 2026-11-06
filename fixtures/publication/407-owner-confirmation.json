@@ -1,0 +1,48 @@
+{
+  "projectId": "14685b31-1ece-49df-9fbc-4edc679bdba6",
+  "releaseId": "pr|claude|14685b31-1ece-49df-9fbc-4edc679bdba6|407-pr-2026-11-v1",
+  "expectedCampaignMonth": "2026-10",
+  "recordedOn": "2026-11-06",
+  "publishedOn": "2026-11-05",
+  "publicHeadline": "407 Sunset Customs Announces 3M Window Tinting and XPEL Stealth Paint Protection Film for Kissimmee Drivers",
+  "evidence": "Owner supplied the six placements and confirmed campaign indexing on November 6, 2026. The FinancialContent provider index listed the November 5 announcement; direct reader opens were unavailable for several URLs. No per-URL indexing observations were supplied.",
+  "indexing": [
+    "google",
+    "google-news",
+    "bing",
+    "yahoo"
+  ],
+  "placements": [
+    {
+      "outlet": "AP News",
+      "url": "https://apnews.com/press-release/getnews/press-release-dd29d631a5536bd1d5fd35ed6400bb3d"
+    },
+    {
+      "outlet": "StreetInsider",
+      "url": "https://www.streetinsider.com/GetNews/407+Sunset+Customs+Announces+3M+Window+Tinting+and+XPEL+Stealth+Paint+Protection+Film+for+Kissimmee+Drivers/27292811.html"
+    },
+    {
+      "outlet": "FinancialContent",
+      "url": "https://www.financialcontent.com/article/abnewswire-2026-11-5-407-sunset-customs-announces-3m-window-tinting-and-xpel-stealth-paint-protection-film-for-kissimmee-drivers"
+    },
+    {
+      "outlet": "Business Insurance",
+      "url": "https://index.businessinsurance.com/businessinsurance/article/abnewswire-2026-11-5-407-sunset-customs-announces-3m-window-tinting-and-xpel-stealth-paint-protection-film-for-kissimmee-drivers"
+    },
+    {
+      "outlet": "The Chronicle-Journal",
+      "url": "https://markets.chroniclejournal.com/chroniclejournal/article/abnewswire-2026-11-5-407-sunset-customs-announces-3m-window-tinting-and-xpel-stealth-paint-protection-film-for-kissimmee-drivers/"
+    },
+    {
+      "outlet": "openPR",
+      "url": "https://www.openpr.com/news/4682711/407-sunset-customs-announces-3m-window-tinting-and-xpel-stealth"
+    }
+  ],
+  "distributionSummary": {
+    "scope": "published-placement-count",
+    "count": 350,
+    "precision": "approximate",
+    "recordedOn": "2026-11-06",
+    "evidence": "Owner subsequently clarified that around 350 is the reported total of published placements, including the six highlighted outlets. This confirmation date is not a publication timestamp; it does not establish individual URLs, automated verification, backlinks, or indexing."
+  }
+}

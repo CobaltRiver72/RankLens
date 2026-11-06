@@ -70,8 +70,8 @@ export async function deleteWork(id: string): Promise<void> {
 /** Completed items in date order — the intervention log. */
 export function doneLog(items: WorkItem[]): WorkItem[] {
   return items
-    .filter((i) => i.status === "done" && i.doneOn)
-    .sort((a, b) => (b.doneOn ?? "").localeCompare(a.doneOn ?? ""));
+    .filter((i) => i.status === "done" && (i.doneOn || i.doneMonth))
+    .sort((a, b) => (b.doneOn ?? b.doneMonth ?? "").localeCompare(a.doneOn ?? a.doneMonth ?? ""));
 }
 
 export interface AreaProgress {

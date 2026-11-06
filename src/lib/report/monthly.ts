@@ -23,8 +23,9 @@ import { resolveEditorial, noteHtml, glossaryEntries, glossaryHtml, type ReportE
 
 import { reportCopy } from "./content.ts";
 import { SP_BRAND, type BrandSpec } from "./brand/brands.ts";
-import { formatMoney, prSpend, spendSummary } from "../placement/costs.ts";
+import { formatMoney, spendSummary } from "../placement/costs.ts";
 import { addDays } from "../placement/results.ts";
+import { publicationCampaigns, type PublicationCampaign } from "../pr/publicationEvidence.ts";
 import { monthSyndicationReport, type SyndicationRecord } from "../pr/syndicationRows.ts";
 import { pageKey } from "../rank/trackedPositions.ts";
 import type { LinkPlanItem, PrRelease } from "../db.ts";
@@ -98,6 +99,8 @@ export interface ReportWork {
   subjectValue?: string;
   plannedFor?: string;
   doneOn?: string;
+  doneMonth?: string;
+  deliveredCount?: number;
   observed?: string;
   notes?: string;
   /** Drafted items ("plan:…") keep their reason in notes; any other item's notes are internal and never printed. */
@@ -241,7 +244,7 @@ const perDay = (t: Totals | null | undefined, from: { start: string; end: string
 export const isReportableWork = (w: { kind: string; title: string }) => w.kind !== "disavow" && !/disavow/i.test(w.title);
 
 export interface ReportLinkEvidence {vendor:string;status:string;target:string;anchor:string;liveUrl?:string;cost:string;liveAt?:string;evidenceOn?:string;dateBasis?:string}
-export interface ReportPublicationUpdate {headline:string;kind:"submitted"|"verified-copy";on:string;url?:string}
+export interface ReportPublicationUpdate {releaseId?:string;headline:string;kind:"submitted"|"verified-copy";on:string;url?:string}
 export interface ClientReport {
   dataStates?: ReportDataStates;
   readiness?: import("./health.ts").ReportReadiness;
@@ -289,7 +292,8 @@ export interface ClientReport {
     undated?: {vendor:string;target:string;status:string}[];
     sourceTimeZone?: string;
   };
-  pr: null | { releases: { headline: string; status: string; placements: number; live: number; independentSources: number; sentAt?: string; approvedOn?:string;verifiedOn?:string;service?: string; cost?: string }[]; spend: string; summary: string;afterMonth?:ReportPublicationUpdate[];undated?:{headline:string;status:string;reason:string}[];sourceTimeZone?:string };
+  publicationCampaigns?: PublicationCampaign[];
+  pr: null | { releases: { id?: string; headline: string; status: string; placements: number; live: number; independentSources: number; sentAt?: string; approvedOn?:string;verifiedOn?:string;service?: string; cost?: string }[]; spend: string; summary: string;afterMonth?:ReportPublicationUpdate[];undated?:{releaseId?:string;headline:string;status:string;reason:string}[];sourceTimeZone?:string };
   issues: { open: number; openHighOrCritical: number };
   /** The month's issues: found, fixed, still open, set aside, and what Google did after earlier fixes. Absent in reports stored before issues were kept. */
   issuesMonth?: IssuesMonth | null;
@@ -436,20 +440,20 @@ export function buildReport(i: ReportInput): ClientReport {
   // --- work done in the month ---
   const unsupported = work.filter(w=>w.status==='done' && w.doneOn?.startsWith(i.month) && w.doneBy==='evidence' && (!w.proof?.at || !w.proof.source || ['gbp-change','gbp-replies','recorded-external'].includes(w.proof.source) && w.proof.ownership!=='agency'));
   if(unsupported.length)notes.push(`Completed-work evidence needs review: ${unsupported.length} saved records lack dated agency evidence and are excluded from completed totals.`);
-  const done = work.filter((w) => w.status === "done" && w.doneOn && w.doneOn.startsWith(i.month) && !unsupported.some(x=>x.id===w.id));
+  const done = work.filter((w) => w.status === "done" && (w.doneOn?.startsWith(i.month) || (!w.doneOn && w.doneBy === "owner" && w.doneMonth === i.month && i.month <= i.today.slice(0,7) && (!i.startedOn || i.startedOn.slice(0,7) < i.month))) && !unsupported.some(x=>x.id===w.id));
   const areaOf = (w: ReportWork) => (w.area as WorkArea | undefined) ?? "onpage";
   const byArea = AREA_ORDER.map((area) => ({
     area,
     label: AREA_LABEL[area],
     items: done
       .filter((w) => areaOf(w) === area)
-      .sort((a, b) => (a.doneOn as string).localeCompare(b.doneOn as string))
+      .sort((a, b) => (a.doneOn || a.doneMonth || "").localeCompare(b.doneOn || b.doneMonth || ""))
       .map((w) => {
         const n = i.workNotes?.[w.id];
         return {
           title: w.title,
           kind: kindLabel(w.kind),
-          doneOn: w.doneOn as string,
+          doneOn: (w.doneOn || w.doneMonth) as string,
           ...(w.subjectValue ? { subject: w.subjectKind === "page" ? pathOf(w.subjectValue) : w.subjectValue } : {}),
           ...(w.observed ? { observed: w.observed } : {}),
           ...(n && ["improved", "declined", "flat", "mixed"].includes(n.verdict) ? { earlyRead: n.note } : {}),
@@ -482,7 +486,9 @@ export function buildReport(i: ReportInput): ClientReport {
   for(const l of datedLinks.filter(l=>l.month<=i.month&&linkDay(l)!>i.today))notes.push(`Publication needs review: a link to ${pathOf(l.targetPage)} has a future saved evidence date ${linkDay(l)}. It is outside this month's totals.`);
 
   // --- press releases: approval, recorded submission and verified copies retain their own dates ---
-  const publicationConflicts=i.prReleases.filter(r=>r.status==='draft'&&r.distribution?.sentAt&&(r.month===i.month||validDay(r.distribution.sentAt)?.slice(0,7)===i.month));
+  const publicCampaigns = publicationCampaigns(i.client.id, i.month, i.today, i.prReleases, i.syndication);
+  const publicIds = new Set(publicCampaigns.map(c=>c.releaseId));
+  const publicationConflicts=i.prReleases.filter(r=>!publicIds.has(r.id)&&r.status==='draft'&&r.distribution?.sentAt&&(r.month===i.month||validDay(r.distribution.sentAt)?.slice(0,7)===i.month));
   for(const r of publicationConflicts)notes.push(`Publication needs review: "${r.headline}" is a draft with a recorded submission date of ${r.distribution?.sentAt}. Approval and publication are not verified.`);
   const releaseDay=(r:PrRelease)=>validDay(r.distribution?.sentAt);
   const observationDay=(s:SyndicationRecord)=>timestampDay(s.firstSeenAt)||timestampDay(s.lastCheckedAt);
@@ -493,17 +499,17 @@ export function buildReport(i: ReportInput): ClientReport {
   const afterMonth:ReportPublicationUpdate[]=[];
   for(const r of releasable.filter(r=>r.month<=nextMonthOf(i.month))){
     const submitted=releaseDay(r);
-    if(submitted&&submitted>monthEnd&&submitted<=i.today)afterMonth.push({headline:r.headline,kind:'submitted',on:submitted});
+    if(submitted&&submitted>monthEnd&&submitted<=i.today)afterMonth.push({releaseId:r.id,headline:r.headline,kind:'submitted',on:submitted});
     // Network/page deduplication is shared with the existing publication evidence system.
     const later=monthSyndicationReport([r],i.syndication.filter(s=>s.prReleaseId===r.id&&observationDay(s)!>monthEnd&&observationDay(s)!<=i.today));
-    for(const copy of later.rows.filter(s=>s.state==='live'))afterMonth.push({headline:r.headline,kind:'verified-copy',on:timestampDay(copy.firstSeenAt??copy.lastCheckedAt??undefined)!,url:copy.url});
+    for(const copy of later.rows.filter(s=>s.state==='live'))afterMonth.push({releaseId:r.id,headline:r.headline,kind:'verified-copy',on:timestampDay(copy.firstSeenAt??copy.lastCheckedAt??undefined)!,url:copy.url});
   }
-  const undatedPublication=releasable.filter(r=>r.month<=i.month&&!releaseDay(r)).map(r=>({headline:r.headline,status:r.status,reason:'No actual submission date is recorded; excluded from monthly sent totals.'}));
-  for(const placement of i.syndication.filter(s=>!observationDay(s))){const r=releasable.find(r=>r.id===placement.prReleaseId&&r.month<=i.month);if(r)undatedPublication.push({headline:r.headline,status:r.status,reason:'A saved placement has no verification date; excluded from dated publication totals.'});}
+  const undatedPublication=releasable.filter(r=>r.month<=i.month&&!releaseDay(r)).map(r=>({releaseId:r.id,headline:r.headline,status:r.status,reason:'No actual submission date is recorded; excluded from monthly sent totals.'}));
+  for(const placement of i.syndication.filter(s=>!observationDay(s))){const r=releasable.find(r=>r.id===placement.prReleaseId&&r.month<=i.month);if(r)undatedPublication.push({releaseId:r.id,headline:r.headline,status:r.status,reason:'A saved placement has no verification date; excluded from dated publication totals.'});}
   let pr:ClientReport['pr']=null;
   if(rels.length||afterMonth.length||undatedPublication.length){
     const rep=monthSyndicationReport(rels,datedMonthlyCopies);
-    pr={releases:rels.map(r=>{const mine=rep.rows.filter(row=>i.syndication.find(s=>s.id===row.id)?.prReleaseId===r.id);const verified=mine.filter(row=>row.state==='live');return {headline:r.headline,status:r.status,sentAt:r.distribution?.sentAt,approvedOn:timestampDay(r.approvedAt)??undefined,verifiedOn:verified.length?observationDay(i.syndication.find(s=>s.id===verified[0].id)!)??undefined:undefined,service:r.distribution?.service,placements:mine.length,live:verified.length,independentSources:new Set(verified.map(row=>row.network)).size,...(r.distribution?.cost?{cost:formatMoney({[(r.distribution.currency||'USD').toUpperCase()]:r.distribution.cost})}:{})};}),spend:formatMoney(prSpend(rels.filter(r=>releaseDay(r)?.slice(0,7)===i.month))),summary:`${rep.summary.totalPlacements} dated places, ${rep.summary.live} confirmed live, on ${rep.summary.independentSources} different websites`,afterMonth:afterMonth.sort((a,b)=>a.on.localeCompare(b.on)),undated:undatedPublication,sourceTimeZone:getOwnerZone()};
+    pr={releases:rels.map(r=>{const mine=rep.rows.filter(row=>i.syndication.find(s=>s.id===row.id)?.prReleaseId===r.id);const verified=mine.filter(row=>row.state==='live');return {id:r.id,headline:r.headline,status:r.status,sentAt:r.distribution?.sentAt,approvedOn:timestampDay(r.approvedAt)??undefined,verifiedOn:verified.length?observationDay(i.syndication.find(s=>s.id===verified[0].id)!)??undefined:undefined,placements:mine.length,live:verified.length,independentSources:new Set(verified.map(row=>row.network)).size};}),spend:'—',summary:`${rep.summary.totalPlacements} dated places, ${rep.summary.live} confirmed live, on ${rep.summary.independentSources} different websites`,afterMonth:afterMonth.sort((a,b)=>a.on.localeCompare(b.on)),undated:undatedPublication,sourceTimeZone:getOwnerZone()};
     for(const warning of rep.summary.warnings)notes.push(warning);
     if(rep.summary.live)head(55,`Your press release had ${rep.summary.live} copies confirmed live in ${monthLabel(i.month)}, on ${rep.summary.independentSources} different website${rep.summary.independentSources===1?'':'s'}.`);
   }
@@ -576,7 +582,7 @@ export function buildReport(i: ReportInput): ClientReport {
   for (const c of ranked) if (chosen.size < 5) chosen.add(c.n);
   const headline = ranked.filter((c) => chosen.has(c.n)).slice(0, 5).map((c) => c.t);
   if (!headline.length) headline.push(`No traffic numbers, finished work or placements are on record for ${monthLabel(i.month)}.`);
-  return { ...(i.dataStates?{dataStates:i.dataStates}:{}), client: i.client, month: i.month, monthLabel: monthLabel(i.month), ...(i.preparedBy ? { preparedBy: i.preparedBy } : {}), ...(i.today ? { builtOn: i.today } : {}), ...(i.startedOn ? { startedOn: i.startedOn } : {}), headline, search, publicationReview:publicationConflicts.map(r=>({id:r.id,headline:r.headline,status:r.status,submittedOn:r.distribution!.sentAt!})), work: { total: done.length, byArea }, links, pr, issues, ...(issuesMonth ? { issuesMonth } : {}), ai, rankings, ...(analytics ? { analytics } : {}), ...(gbp ? { gbp } : {}), ...(aiKeywords ? { aiKeywords } : {}), ...(marketShare ? { marketShare } : {}), ...(i.hidden?.length ? { hidden: [...i.hidden] } : {}), ...(i.gaps?.length ? { gaps: [...i.gaps] } : {}), ...(authority ? { authority } : {}), workGroups, didItWork, market, ...(local ? { local } : {}), next: nextPlan, notes };
+  return { ...(i.dataStates?{dataStates:i.dataStates}:{}), client: i.client, month: i.month, monthLabel: monthLabel(i.month), ...(i.preparedBy ? { preparedBy: i.preparedBy } : {}), ...(i.today ? { builtOn: i.today } : {}), ...(i.startedOn ? { startedOn: i.startedOn } : {}), headline, search, publicationReview:publicationConflicts.map(r=>({id:r.id,headline:r.headline,status:r.status,submittedOn:r.distribution!.sentAt!})), work: { total: done.length, byArea }, links, pr, publicationCampaigns: publicCampaigns, issues, ...(issuesMonth ? { issuesMonth } : {}), ai, rankings, ...(analytics ? { analytics } : {}), ...(gbp ? { gbp } : {}), ...(aiKeywords ? { aiKeywords } : {}), ...(marketShare ? { marketShare } : {}), ...(i.hidden?.length ? { hidden: [...i.hidden] } : {}), ...(i.gaps?.length ? { gaps: [...i.gaps] } : {}), ...(authority ? { authority } : {}), workGroups, didItWork, market, ...(local ? { local } : {}), next: nextPlan, notes };
 }
 
 // --- HTML ----------------------------------------------------------------------------------
@@ -593,7 +599,7 @@ function placesText(delta: number): string {
 const sgn = (n: number | null, suffix = "%") => (n === null ? "" : `${n > 0 ? "+" : ""}${n}${suffix}`);
 const vs = (n: number | null, what = "vs last month") => (n === null ? "" : `${sgn(n)} ${what}`);
 const tone = (n: number | null, invert = false) => (n === null || n === 0 ? "" : (n > 0) !== invert ? "good" : "bad");
-const shortDay = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+const shortDay = (d: string) => /^\d{4}-\d{2}$/.test(d) ? monthLabel(d) : new Date(`${d}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 const longDate = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
 /** A change in clicks smaller than this (in percent) is "about the same", not a dip: a month of 31 days against 30 moves the per-day figure by itself. */
 const DIP = 2;
@@ -813,7 +819,7 @@ ${s.topQueries.some((q) => !q.branded) || bl?.clicks ? `<h3>Top searches</h3>${s
     add("offpage", "links", `<section><h2>Links to your website</h2><div class="kpis">${kpi("Planned", String(r.links.planned))}${kpi("Live", String(r.links.live))}${kpi("Checked and confirmed", String(r.links.verified))}${kpi("Spent", r.links.committed, r.links.costPerVerified !== "\u2014" ? `${r.links.costPerVerified} per confirmed link` : "")}</div>${r.links.lostOrWrong ? `<p class="sub">${r.links.lostOrWrong} link${r.links.lostOrWrong === 1 ? " is" : "s are"} lost or ${r.links.lostOrWrong === 1 ? "points" : "point"} to the wrong page and ${r.links.lostOrWrong === 1 ? "is" : "are"} being chased.</p>` : ""}${r.links.items.length ? table('<th>Site</th><th>Page linked</th><th>Link wording</th><th>Status</th><th class="n">Cost</th>', r.links.items.map((l) => `<tr><td>${esc(l.vendor)}</td><td>${esc(pageName(l.target, { cap: true }))}</td><td>${esc(l.anchor)}</td><td>${esc(l.status.charAt(0).toUpperCase() + l.status.slice(1))}</td><td class="n">${esc(l.cost)}</td></tr>`).join("")) : ""}</section>`);
   }
   if (r.pr) {
-    add("offpage", "pr", `<section><h2>Press release</h2><p class="sub">${esc(r.pr.summary)}${r.pr.spend !== "\u2014" ? `. Distribution cost ${esc(r.pr.spend)}` : ""}.</p>${table('<th>Release</th><th>Status</th><th class="n">Places</th><th class="n">Live</th><th class="n">Different websites</th>', r.pr.releases.map((p) => `<tr><td>${esc(p.headline)}</td><td>${esc(p.status.charAt(0).toUpperCase() + p.status.slice(1))}</td><td class="n">${p.placements}</td><td class="n">${p.live}</td><td class="n">${p.independentSources}</td></tr>`).join(""))}</section>`);
+    add("offpage", "pr", `<section><h2>Press release</h2><p class="sub">${esc(r.pr.summary)}.</p>${table('<th>Release</th><th>Status</th><th class="n">Places</th><th class="n">Live</th><th class="n">Different websites</th>', r.pr.releases.map((p) => `<tr><td>${esc(p.headline)}</td><td>${esc(p.status.charAt(0).toUpperCase() + p.status.slice(1))}</td><td class="n">${p.placements}</td><td class="n">${p.live}</td><td class="n">${p.independentSources}</td></tr>`).join(""))}</section>`);
   }
   if (r.authority) add("offpage", "authority", renderAuthorityHtml(r.authority));
 

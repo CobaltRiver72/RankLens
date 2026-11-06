@@ -133,14 +133,16 @@ export function patchWorkItem(cur: WorkItem, patch: Partial<WorkItem>, clock: Cl
       if (!patch.doneBy) next.doneBy = "owner";
     } else {
       next.doneOn = undefined;
+      next.doneMonth = undefined;
       // Reopened by a person: no longer done by anything.
       next.doneBy = undefined;
       next.proof = undefined;
     }
-  } else if (next.status === "done" && !next.doneOn) {
+  } else if (next.status === "done" && !next.doneOn && !next.doneMonth) {
     // An emptied date on an item that stays done keeps the date it had.
     next.doneOn = cur.doneOn || clock.today;
   }
+  if (next.doneOn) next.doneMonth = undefined;
   return next;
 }
 

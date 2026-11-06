@@ -13,6 +13,11 @@ import { summarizeSyndication, type SyndicationReportRow, type SyndicationSummar
 import { classifyControl, dedupeKey, hostOf, judgeSyndication, registrableDomain, type ControlResult, type ControlVerdict, type SyndicationState } from "./syndication.ts";
 
 export type SyndicationRecord = Syndication & {
+  outletName?: string;
+  publicationStatus?: "published" | "scheduled";
+  publicationDate?: string;
+  publicationEvidence?: import("./publicationEvidence.ts").PublicationEvidence;
+  indexObservations?: import("./publicationEvidence.ts").IndexObservation[];
   /** Who distributed it (the release's service by default, stored on the row when it was added); none for an organic pickup. */
   distributionPartner?: string;
   /** The day the piece was published, when known (ms). */

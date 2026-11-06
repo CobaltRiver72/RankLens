@@ -24,7 +24,7 @@ export function reportReadiness(r:ClientReport, warnings:string[]=[]):ReportRead
  const workLines=(r.workGroups??[]).flatMap(g=>g.items);
  if(workLines.some(w=>w.proven && (!w.proof?.source || !w.proof.at || w.proof.at!==w.doneOn)))add('unsupported-completed-work','invalid','A claimed evidence-based completion has no matching dated proof.','Reconcile the original completion evidence in the Work Plan.');
  if(r.work.total!==workLines.length)add('work-total','invalid','The completed work total does not match its visible source records.','Reconcile the Work Plan evidence.');
- if(workLines.some(w=>w.doneOn.slice(0,7)!==r.month || r.startedOn && w.doneOn<r.startedOn))add('work-dates','invalid','Completed work is outside the eligible period.','Review its original completion evidence.');
+ if(workLines.some(w=>w.doneOn.slice(0,7)!==r.month || r.startedOn && (w.doneOn.length===7 ? w.doneOn < r.startedOn.slice(0,7) : w.doneOn<r.startedOn)))add('work-dates','invalid','Completed work is outside the eligible period.','Review its original completion evidence.');
  for(const n of r.notes.filter(n=>n.startsWith('Publication needs review:')))add('publication-state','review',n,'Reconcile submission, approval and verified publication dates in the release record.');
  for(const n of r.notes.filter(n=>n.startsWith('Completed-work evidence needs review:')))add('completed-evidence','review',n,'Record the original dated evidence and who performed this work; observed public changes are excluded.');
  const preparation=r.notes.filter(n=>n.startsWith('Work preparation needs review:'));if(preparation.length)add('next-plan','review',preparation.join(' '),'Open Work Plan, assign the agency role and confirm proposed work or timing.');

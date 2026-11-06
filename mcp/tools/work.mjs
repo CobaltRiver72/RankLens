@@ -51,6 +51,8 @@ export function showWork(i, month = clock().month, today = clock().today) {
     policyVersion:i.policyVersion??null, completionStage:i.completionStage??null, originalEventIds:i.originalEventIds??[], reportEligible:i.reportEligible??null,
     subject: i.subjectValue ? `${i.subjectKind}: ${i.subjectValue}` : i.subjectKind,
     doneOn: i.doneOn ?? null,
+    doneMonth: i.doneMonth ?? null,
+    deliveredCount: i.deliveredCount ?? null,
     observed: i.observed ?? null,
     notes: i.notes ?? null,
     overdue: isOverdue(i, month, today),
