@@ -54,7 +54,7 @@ The r3 fleet pass uses instance-scoped, file-version-checked reporting-table sna
 
 ## Additive presentation and publication release
 
-Presentation version `2026-11-06-presentation-v1` universally hides “Actions on your Google profile”, including its account/API access paragraph. Internal source records remain intact, deliberate saved hides remain intact, and approved HTML remains frozen. Short authored report sections are kept together in printed exports.
+Presentation version `2026-11-06-presentation-v2` universally hides “Actions on your Google profile”, including its account/API access paragraph. Internal source records remain intact, deliberate saved hides remain intact, and approved HTML remains frozen. Authored report copy is preserved while long sections flow across pages. The compact print layout removes forced section starts, keeps table rows and headings readable, and adds Page X of Y to every page. Main body and table text use at least 10.5pt. The unchanged-content October test drops from 21 to 15 pages; actual live exports are checked separately.
 
 Publication evidence records campaign month separately from the release workflow month. Owner-confirmed publication, reported indexing and approximate published-placement totals do not imply approval, sending, per-URL publication dates, automated checks or verified backlinks. Six genuine publication marks are embedded for reliable HTML/PDF output. The reported total includes highlighted outlets; it is not added to their count. Legacy 407 authored PR/cloud-link copy is preserved until its native reconciliation is complete.
 
@@ -63,3 +63,7 @@ When a saved unfinished plan contains listing/posts, technical work, cloud links
 The report page now starts the existing builder in the background and polls a lightweight status endpoint. Duplicate requests join the same build. A long update keeps the previous saved draft available; failures and server restarts are distinguished from completion. Synchronous API callers remain supported.
 
 If a connected MCP catalog has not refreshed, `node scripts/reporting-native-mcp.mjs --list` inspects a fresh local catalog for four native evidence tools. Use `--tool NAME --input arguments.json` to preview against the saved connection. The bridge forces preview unless `--apply` is explicit; applying client records belongs to the authorized client reconciliation workflow. It never uses raw vault patches, checks paid sources, approves or sends reports. Listing the local catalog alone does not verify deployed data or a connected catalog refresh.
+
+The overall visibility comparison explicitly names its matching service/city subset. Current service and channel readings can cover more markets; they are labelled separately from that subset. Prior scores are expressed out of 100, not as percentages of sales. This changes scope wording, not the saved calculation.
+
+The month-delivery tool also accepts an explicitly selected legacy work ID and owner confirmation that the exact day is unknown. It converts that same row in place, keeps its identity, original source, owner, deadline and prior completion history, and refuses dated proof, foreign clients, future months, duplicate candidates and count/month conflicts. Preview remains the default.

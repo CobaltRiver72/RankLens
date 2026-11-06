@@ -65,7 +65,7 @@ export function buildCharts(markets: readonly MarketView[], overall: { share: nu
       continue;
     }
     const before = cells.map((c) => c.before?.value).filter((v): v is number => v != null);
-    bars.push({ place, word: SHARE_PLACE_WORD[place], value: pct(mean(cells.map((c) => c.value as number)) * 100), was: before.length ? pct(mean(before) * 100) : null, markets: cells.length });
+    bars.push({ place, word: SHARE_PLACE_WORD[place], value: pct(mean(cells.map((c) => c.value as number)) * 100), was: before.length===cells.length ? pct(mean(before) * 100) : null, markets: cells.length });
   }
   if (!bars.length) return null;
   // Strongest and weakest need two places that differ: one place, or all alike, has neither.

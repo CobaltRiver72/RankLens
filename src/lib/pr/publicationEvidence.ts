@@ -32,7 +32,11 @@ export function publicationCampaigns(clientId: string, month: string, today: str
       if (row.publicationDate && (!day(row.publicationDate) || row.publicationDate>today)) continue;
       const url=normalizeSyndicationUrl(row.url); if(!url) continue;
       const key=dedupeKey(url); if(seen.has(key)) continue; seen.add(key);
-      placements.push({outlet:row.outletName,url,...(row.publicationDate?{publishedOn:row.publicationDate}:{}),indexing:publicIndex(row.indexObservations,today)});
+      // The legacy importer cloned campaign-level evidence into each outlet row.
+      // Retain those source records, but do not turn their shared campaign date into six individual dates.
+      const copiedCampaignDate=row.publicationEvidence.campaignMonth===ev.campaignMonth && !!ev.campaignMonth && row.publicationEvidence.publishedOn===ev.publishedOn && row.publicationDate===ev.publishedOn && row.publicationEvidence.note===ev.note;
+      const individualDate=copiedCampaignDate?undefined:row.publicationDate;
+      placements.push({outlet:row.outletName,url,...(individualDate?{publishedOn:individualDate}:{}),indexing:publicIndex(row.indexObservations,today)});
     }
     const ds=r.distributionSummary;
     const distributionSummary: PublicDistributionSummary | undefined = ds && ds.scope !== 'unspecified' && ['distribution-network-size','published-placement-count'].includes(ds.scope) && Number.isSafeInteger(ds.count) && ds.count > 0 && ['approximate','exact'].includes(ds.precision) && ds.evidenceType === 'owner-confirmed' && day(ds.recordedOn) && ds.recordedOn <= today ? {scope:ds.scope,count:ds.count,precision:ds.precision,basis:'owner-reported'} : undefined;

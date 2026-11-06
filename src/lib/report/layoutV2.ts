@@ -18,6 +18,7 @@ import { plainText, pageName } from "./brand/plain.ts";
 import { withId, layOut, type IdSection } from "./custom.ts";
 import { reportCopy } from "./content.ts";
 import { serviceQueryTable } from "./serviceQueryTable.ts";
+import { marketShareScope } from "./marketShare.ts";
 import { resolveEditorial, noteHtml, glossaryEntries } from "./editorial.ts";
 import { applySelection } from "./selectionApply.ts";
 import { resolvedCards } from "./cards.ts";
@@ -100,7 +101,7 @@ export function v2Sections(input: ClientReport, _brand?: BrandSpec): IdSection[]
   const statChoices: Record<string,string> = {
     clicks:tile("People who clicked from Google",num(s?.totals.clicks),s?change(s.vsPrevious?.clicks):"Search data is not connected.","clicks"),
     leads:tile("Leads from Google visits",num(a?.leads?.now),a?.leads?change(a.leads.changePct):"Lead tracking is not available.","leads"),
-    visibility:tile("Search visibility",m?`${num(m.overall.share)}<small> /100</small>`:"Not available yet",m?m.overall.was==null?"First month":change(m.overall.share-m.overall.was,false," points"):"No visibility reading this month.","visibility"),
+    visibility:tile("Search visibility",m?`${num(m.overall.share)}<small> /100</small>`:"Not available yet",m?`${m.overall.was==null?"First measured overall score":change(m.overall.share-m.overall.was,false," points")} · ${m.overall.markets} ${m.overall.was==null?"measured":"comparable"} market${m.overall.markets===1?"":"s"}`:"No visibility reading this month.","visibility"),
     ai:tile("AI answers that named you",ai?`${ai.hits}<small> of ${ai.of}</small>`:"Not available yet",ai?ai.before==null?noEarlier:change(ai.hits-ai.before,false," answers"):"No AI answers saved this month.","ai"),
     page1:tile("Searches on page 1",num(r.rankings?.summary.googlePage1Now),r.rankings?`of ${r.rankings.summary.tracked} tracked`:"No ranking checks saved.","page1"),
     impressions:tile("Times shown in Google",num(s?.totals.impressions),s?change(s.vsPrevious?.impressions):"Search data is not connected.","impressions"),
@@ -125,7 +126,7 @@ export function v2Sections(input: ClientReport, _brand?: BrandSpec): IdSection[]
   // Keep month-only cloud delivery visible if the generic work list is hidden.
   const cloudDeliveries = publication && !hidden.has("pr") ? eligibleWork.filter(w=>w.kind === "cloud-links" && w.doneOn.length === 7) : [];
   const work = eligibleWork.filter(w=>!cloudDeliveries.includes(w));
-  add("onpageWork",2,"Our work","What we did this month",`<div class="did">${[[r.work.total,"pieces of work finished"],[r.setup?.completedScans??r.local?.grid?.rows.length??"Not available yet","map scans in this month"],[sentThisMonth.length,"press releases sent"],[liveLinks.length,"links confirmed this month"]].map(([n,t])=>`<div class="chip"><b${typeof n==="string"?' class="missing-count"':""}>${n}</b>${E(t)}${typeof n==="string"?'<span class="chip-reason">No saved checks this month.</span>':""}</div>`).join("")}</div>${work.length||checks.length?`<ul class="check">${checks.map(line=>`<li>${E(line)}</li>`).join("")}${work.map(w=>`<li data-report-key="work.${E(w.id)}">${E(w.line)}<span class="work-date">${day(w.doneOn)}</span></li>`).join("")}</ul>`:empty("No finished work was recorded for this month.")}${source(`Work Log, ranking checks and live link records. ${r.monthLabel}.`)}`);
+  add("onpageWork",2,"Our work","What we did this month",`<div class="did">${[[r.work.total,"pieces of work finished"],[r.setup?.completedScans??r.local?.grid?.rows.length??"Not available yet","map scans in this month"],[sentThisMonth.length,"PR submissions recorded"],[liveLinks.length,"links confirmed this month"]].map(([n,t])=>`<div class="chip"><b${typeof n==="string"?' class="missing-count"':""}>${n}</b>${E(t)}${typeof n==="string"?'<span class="chip-reason">No saved checks this month.</span>':""}</div>`).join("")}</div>${work.length||checks.length?`<ul class="check">${checks.map(line=>`<li>${E(line)}</li>`).join("")}${work.map(w=>`<li data-report-key="work.${E(w.id)}">${E(w.line)}<span class="work-date">${day(w.doneOn)}</span></li>`).join("")}</ul>`:empty("No finished work was recorded for this month.")}${source(`Work Log, ranking checks and live link records. ${r.monthLabel}.`)}`);
   const setup=r.setup;
   add("baselineSetup",2,"Starting point","Where we started and what we check",setup?`<p class="sub">Current setup read ${day(setup.asOf)}. This inventory is separate from work completed in ${E(r.monthLabel)}.</p>${table(["Coverage","Saved configuration or result"],[row(["Baseline",setup.baselineOn?day(setup.baselineOn):"No dated baseline is saved"]),row(["Keywords watched",num(setup.keywords)]),row(["Grids scheduled",num(setup.scheduledGrids)]),row(["Scans completed in this month",num(setup.completedScans)]),row(["Questions configured",num(setup.prompts)]),row(["Readable question answers in the selected check",num(setup.answers)])].join(""))}<h3 class="s">Your core services</h3>${table(["Service","Measurement status","Supporting search and date"],setup.services.map(v=>row([E(v.name),E(v.state),E(v.query?`${v.query}; ${v.date??"date not recorded"}`:"No eligible reading in this period")])).join(""))}<p class="small">New monitoring expands coverage. It is not a performance loss. Service ranks elsewhere are the best measured search variant, not every search for that service.</p>${source(`Configuration read ${day(setup.asOf)}. Calculation ${setup.version}. The service, search, weight and source set is retained with this draft.`)}`:empty("No dated setup inventory was available to this build. Save the client configuration and baseline; no setup date is assumed."));
   add("wins",3,"Wins","What got better",(cards.wins.length?`<div class="cards">${cards.wins.map((w,i)=>`<div class="win" data-report-key="win.${i}"><div class="big">${E(w.number)}</div><b>${E(w.title)}</b><p>${E(w.sentence)}</p></div>`).join("")}</div>`:empty("There are no confirmed gains to show yet."))+source(`RankLens summary. ${r.monthLabel}. Readings come from the tables in this report.`),"keep-source");
@@ -134,7 +135,7 @@ export function v2Sections(input: ClientReport, _brand?: BrandSpec): IdSection[]
   if (m) {
     const bars=m.charts?.bars??[];
     const serviceRows=m.markets.map(service=>row([E(service.title),...(["organic","mapPack","ai"] as const).map(place=>(()=>{const cell=service.rows.find(x=>x.place===place);return E(`${cell?.now??"Not checked in this period"}${cell?.supportingQuery?`; best measured search: ${cell.supportingQuery}; ${cell.checkedAt?.slice(0,10)??"date not recorded"}`:""}`);})()),E(service.rows.find(x=>x.place==="organic")?.leader?.you?"You":service.rows.find(x=>x.place==="organic")?.leader?.name??"No leader recorded")])).join("");
-    add("marketShare",6,"Search visibility","Your search visibility",`<p class="sub">How well you show up across the searches we track, out of 100.</p><div class="vis" data-report-key="charts">${r.custom?.charts.donut===false?"":`<div class="donut" data-chart="share-donut" style="--score:${m.overall.share}"><div><b>${m.overall.share}</b><span>out of 100</span></div></div>`}<div>${r.custom?.charts.bars===false?"":bars.map(b=>`<div class="bar" data-chart="share-bars"><span>${E(b.word)}</span><div class="track"><div class="fill${b.place.startsWith("ai")?" ai":""}" style="width:${b.value}%"></div></div><b>${b.value}</b></div>`).join("")}<p class="small">${m.charts?.strongest?`Strongest: ${E(bars.find(b=>b.place===m.charts?.strongest)?.word)}. `:""}${m.charts?.weakest?`Most room to grow: ${E(bars.find(b=>b.place===m.charts?.weakest)?.word)}. `:""}${(m.charts?.leaders??[]).filter(l=>businessLabel(l.name)).map(l=>`${E(l.name)} leads ${l.leads}.`).join(" ")}</p></div></div><h3 class="s">By service</h3><div class="svc">${m.markets.map(v=>`<div><b>${v.share}</b>${E(v.title)}</div>`).join("")}</div>${table(["Service","Google","Google map","AI answers","Who leads on Google"],serviceRows)}${source(`RankLens, ${r.monthLabel}. Average of measured places within each service and city, then weighted by saved search demand when available; otherwise equal weights. Saved search volume is kept; Search Console impressions supply missing demand. Unmeasured places are excluded. This is not a share of sales.`)}`);
+    add("marketShare",6,"Search visibility","Your search visibility",`<p class="sub">How well you show up across the searches we track, out of 100. ${E(marketShareScope(m))}</p><div class="vis" data-report-key="charts">${r.custom?.charts.donut===false?"":`<div class="donut" data-chart="share-donut" style="--score:${m.overall.share}"><div><b>${m.overall.share}</b><span>out of 100</span></div></div>`}<div>${r.custom?.charts.bars===false?"":bars.map(b=>`<div class="bar" data-chart="share-bars"><span>${E(b.word)}</span><div class="track"><div class="fill${b.place.startsWith("ai")?" ai":""}" style="width:${b.value}%"></div></div><b>${b.value}</b></div>`).join("")}<p class="small">${m.charts?.strongest?`Strongest: ${E(bars.find(b=>b.place===m.charts?.strongest)?.word)}. `:""}${m.charts?.weakest?`Most room to grow: ${E(bars.find(b=>b.place===m.charts?.weakest)?.word)}. `:""}${(m.charts?.leaders??[]).filter(l=>businessLabel(l.name)).map(l=>`${E(l.name)} leads ${l.leads}.`).join(" ")}</p></div></div><h3 class="s">By service</h3><div class="svc">${m.markets.map(v=>`<div><b>${v.share}</b>${E(v.title)}</div>`).join("")}</div>${table(["Service","Google","Google map","AI answers","Who leads on Google"],serviceRows)}${source(`RankLens, ${r.monthLabel}. Average of measured places within each service and city, then weighted by saved search demand when available; otherwise equal weights. Saved search volume is kept; Search Console impressions supply missing demand. Unmeasured places are excluded. This is not a share of sales.`)}`);
   } else add("marketShare",6,"Search visibility","Your search visibility",empty("Not available yet. No search visibility reading is saved for this month."));
   const ranks = r.rankings;
   if (ranks) {
@@ -215,6 +216,56 @@ section,table,.tiles,.cards,.steps,.grids,.prcard,.vis{min-width:0}td,th{overflo
 @media print{#rank-sec.dense table{font-size:14px;line-height:1.25}#rank-sec.dense td{padding:3px 6px}#rank-sec.dense .pos{font-size:13px;line-height:16px}#rank-sec.dense .mk{line-height:16px}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}.page{width:auto}thead{display:table-header-group}tfoot{display:table-footer-group}.tile,.chip,.win,.down,.step,.gcard,.todo,.prcard,.svc>div,tr,.bar,.gloss p,.about,.end{break-inside:avoid;page-break-inside:avoid}.keep-source{break-inside:avoid;page-break-inside:avoid}.src,.legend{break-before:avoid;page-break-before:avoid}.part{break-before:page;page-break-before:always;break-after:avoid}#rank-sec,#map-sec,#glossary{break-before:page;page-break-before:always}h2,h3,.ey,.sub{break-after:avoid;page-break-after:avoid}.gloss{display:block;columns:2;column-gap:32px}.gloss p{break-inside:avoid-column}.end{break-inside:avoid}}
 /* Table date captions must not chain adjacent cells/rows across print pages. */
 @media print{.table-wrap .sub{break-after:auto;page-break-after:auto}[data-report-authored]{break-inside:avoid;page-break-inside:avoid}}
+/* Print-only flow and continuity; source content and screen layout stay unchanged. */
+@page {
+  size: Letter;
+  margin: 7mm 0 12mm;
+  @bottom-center {
+    content: "Page " counter(page) " of " counter(pages);
+    font: 10.5pt Inter, Arial, sans-serif;
+    color: #555;
+    vertical-align: middle;
+  }
+}
+@media print {
+  body { font-size: 14px; line-height: 1.35; }
+  section { padding: 14px 28px; break-inside: auto; page-break-inside: auto; }
+  .part, #rank-sec, #map-sec, #gloss-sec, #glossary {
+    break-before: auto !important;
+    page-break-before: auto !important;
+  }
+  .part { padding: 9px 28px; font-size: 14px; line-height: 1.3; }
+  .cover { padding: 28px 28px 22px; }
+  .cover h1 { font-size: 32px; margin-top: 12px; }
+  .cover .m { margin-top: 14px; padding-top: 10px; font-size: 14px; }
+  .toc { margin-top: 14px; font-size: 14px; }
+  h2 { font-size: 18px; line-height: 1.3; margin-bottom: 7px; }
+  h3.s { font-size: 14.5px; margin: 14px 0 6px; }
+  h2, h3, .ey, .part { break-after: avoid; page-break-after: avoid; }
+  p { orphans: 3; widows: 3; break-inside: avoid; page-break-inside: avoid; }
+  section p { margin-top: 0; margin-bottom: 8px; }
+  .sub { font-size: 14px; line-height: 1.35; margin-bottom: 10px; }
+  .report-note p { font-size: 14px; line-height: 1.35; margin-bottom: 8px; }
+  .report-note h2 { font-size: 18px; }
+  table, #rank-sec.dense table { font-size: 14px; line-height: 1.35; }
+  td, #rank-sec.dense td { padding: 4px 5px; }
+  th { font-size: 14px; padding: 6px 5px; }
+  tr { break-inside: avoid; page-break-inside: avoid; }
+  .service-query-section { break-inside: auto !important; page-break-inside: auto !important; }
+  .service-query-table table, .service-query-table th, .service-query-table td { font-size: 14px !important; line-height: 1.35; }
+  .service-query-table th, .service-query-table td { padding: 5px !important; }
+  .table-wrap .sub { break-after: auto; page-break-after: auto; }
+  [data-report-authored] { break-inside: auto !important; page-break-inside: auto !important; }
+  .about, .publication-highlight, .publication-outlets { break-inside: auto; page-break-inside: auto; }
+  .tile, .chip, .win, .down, .step, .gcard, .publication-outlet { padding: 12px; }
+  .tiles, .cards, .steps, .grids, .grid-pair { gap: 10px; }
+  .small, .src, .legend, .gloss, .about ul, .tile .lab, .step .d, .work-date { font-size: 14px; line-height: 1.35; }
+  #map-sec > .sub { break-after: auto; page-break-after: auto; }
+  .g { max-width: 240px; }
+  .gloss { column-gap: 24px; }
+  .gloss p { margin-bottom: 7px; }
+  .end { padding: 16px 28px; }
+}
 `;
 /** Same renderer serves the app, shared pages, HTML exports and headless PDF. */
 export function renderV2(input:ClientReport,brand:BrandSpec=SP_BRAND,automaticCopy=false):string {

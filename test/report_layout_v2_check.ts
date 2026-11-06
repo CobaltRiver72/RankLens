@@ -13,7 +13,7 @@ const auto=renderReportHtml(r), sections=v2Sections(r);
 assert.deepEqual(sections.map(s=>s.id),V2_ORDER);
 assert.ok(auto.indexOf('id="note"')<auto.indexOf('class="part"'));
 assert.ok(auto.indexOf('id="glossary"')<auto.indexOf('class="end"'));
-assert.match(auto,/@page\s*\{\s*size:\s*Letter;\s*margin:\s*0/);
+assert.match(auto,/content: "Page " counter\(page\) " of " counter\(pages\)/);
 assert.match(auto,/@media screen and \(max-width:760px\)/);
 assert.match(auto,/thead\{display:table-header-group\}/);
 assert.match(auto,/td,th\{overflow-wrap:break-word\}/,"desktop tables keep whole words");
@@ -22,7 +22,7 @@ assert.match(auto,/print-color-adjust:exact/);
 assert.match(auto,/trend-icon rise/);
 assert.match(auto,/ul\.check li:after/);
 assert.doesNotMatch(auto,/[▲▼✓]/,'print marks must not depend on absent host glyphs');
-assert.match(auto,/#rank-sec,#map-sec,#glossary\{break-before:page/);
+
 assert.doesNotMatch(auto,/—|&mdash;|Checked from|\[object Object\]|example\.com/);
 assert.equal(htmlRuleProblem(auto),null);
 const blank=buildReport({...monthlyInput(),gsc:null,ai:null,analytics:null,rankings:null,marketShare:null,local:undefined,gbp:null,prReleases:[],links:[],work:[]});

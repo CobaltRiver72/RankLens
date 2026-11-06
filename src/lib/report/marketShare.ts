@@ -62,8 +62,18 @@ const WORD_MOVE: Record<"up" | "down", string> = { up: "up", down: "down" };
 export function overallLine(o: MarketSharePart["overall"], title: string | null): string {
   const base = o.markets > 1 || !title ? `Across your ${o.markets} markets your search visibility is about ${o.share} out of 100` : `Your search visibility for ${title} is about ${o.share} out of 100`;
   if (o.was == null) return `${base}. This is the first month we have measured it, so there is nothing to compare with yet.`;
-  if (o.move === "up" || o.move === "down") return `${base}, ${WORD_MOVE[o.move]} from ${o.was}% last month.`;
-  return `${base}, about the same as last month (${o.was}%).`;
+  if (o.move === "up" || o.move === "down") return `${base}, ${WORD_MOVE[o.move]} from ${o.was} out of 100 last month.`;
+  return `${base}, about the same as last month (${o.was} out of 100).`;
+}
+
+/** The overall comparison can use a smaller matching set than the current service/channel readings. */
+export function marketShareScope(p: MarketSharePart): string {
+  const total=p.markets.length+p.more,n=p.overall.markets;
+  const title=n===1?p.markets.find(m=>p.overall.was===null||m.was!==null)?.title:undefined;
+  const scope=p.overall.was===null
+    ? `The overall score covers ${n} measured service and city market${n===1?'':'s'}${title?`: ${title}`:''}. No comparable earlier overall score is available.`
+    : `The overall score compares ${n} of ${total} measured service and city markets${title?`: ${title}`:''}. Only markets with matching search, source and weighting definitions enter that comparison.`;
+  return `${scope} Service scores and channel bars use the available readings for each service or channel.`;
 }
 
 const rowOf = (p: PlaceView): MarketShareRow => ({
@@ -96,7 +106,8 @@ export function buildMarketShare(now: ShareSnapshot | null | undefined, before: 
   const blocks = have.slice(0, MAX_MARKET_BLOCKS).map(blockOf);
   const overall = { share: v.overall.share, was: v.overall.before, move: v.overall.move, markets: v.overall.markets };
   // One market named: its title; several: "Across your N markets".
-  const line = overallLine(overall, have.length === 1 ? have[0].title : null);
+  const compared=overall.was==null?have:have.filter(m=>m.shareBefore!=null);
+  const line = overallLine(overall, compared.length === 1 ? compared[0].title : null);
   const charts = buildCharts(have, { share: v.overall.share, before: v.overall.before });
   return { month: now.month, against: v.against?.month ?? null, sofar: now.kind === "sofar", overall, line, markets: blocks, more: Math.max(0, have.length - blocks.length), ...(charts ? { charts } : {}) };
 }
@@ -152,5 +163,5 @@ export function renderMarketShareHtml(p: MarketSharePart, brand?: BrandSpec | nu
     .join("");
   const more = p.more ? `<p class="sub">And ${p.more} more market${p.more === 1 ? "" : "s"}, which RankLens tracks the same way.</p>` : "";
   const note = p.sofar ? "These are the numbers so far this month." : "";
-  return `<section><h2>Your search visibility</h2><p class="sub">${esc(P(p.line))} Search visibility is your average showing on Google, the Google map, the map grid and AI answers across the searches we track, out of 100. Only places with enough readings count; markets are weighted by search demand when it is known. It is not a share of market sales. ${esc(note)}</p>${renderShareCharts(p, brand, choice)}${blocks}${more}</section>`;
+  return `<section><h2>Your search visibility</h2><p class="sub">${esc(P(p.line))} Search visibility is your average showing on Google, the Google map, the map grid and AI answers across the searches we track, out of 100. Only places with enough readings count; markets are weighted by search demand when it is known. It is not a share of market sales. ${esc(note)}</p><p class="small">${esc(marketShareScope(p))}</p>${renderShareCharts(p, brand, choice)}${blocks}${more}</section>`;
 }

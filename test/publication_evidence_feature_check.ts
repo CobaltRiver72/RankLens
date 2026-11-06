@@ -48,6 +48,10 @@ assert.throws(()=>distributionSummaryOps({prRelease:[saved]},f.projectId,{...est
 assert.throws(()=>indexObservationOps({prRelease:[saved],syndication:placements},f.projectId,{releaseId:f.releaseId,channel:'google',status:'indexed',evidenceType:'automated-check',observedOn:'2026-11-07',evidence:'x'},NOW));
 const dated=publicationOps(tables,f.projectId,{...f,placements:[{...f.placements[0],publishedOn:'2026-11-05'}]},NOW).find((x:any)=>x.table==='syndication').row;
 assert.equal(dated.publicationDate,'2026-11-05');
+assert.equal(publicationCampaigns(f.projectId,'2026-10','2026-11-06',[saved],[dated])[0].placements[0].publishedOn,'2026-11-05','An explicitly supplied individual date remains available');
+const copied=placements.map((p:any)=>({...p,publicationDate:saved.publicationEvidence.publishedOn,publicationEvidence:{...saved.publicationEvidence,indexing:undefined}}));
+const copiedBefore=JSON.stringify(copied),copiedView=publicationCampaigns(f.projectId,'2026-10','2026-11-06',[saved],copied)[0];
+assert.equal(copiedView.publishedOn,'2026-11-05');assert.ok(copiedView.placements.every(p=>p.publishedOn===undefined),'Legacy campaign dates cannot become individual publication dates');assert.equal(JSON.stringify(copied),copiedBefore,'Source evidence is retained for reviewed reconciliation');
 const previouslyDated={...dated,publicationEvidence:undefined};const retained=publicationOps({prRelease:[release],syndication:[previouslyDated]},f.projectId,{...f,placements:[f.placements[0]]},NOW).find((x:any)=>x.table==='syndication').row;assert.equal(retained.publicationDate,'2026-11-05');
 const legacy={id:'existing-dated',projectId:f.projectId,status:'done',kind:'outreach',title:'10 backlinks drip-fed during October 2026',plannedFor:'2026-10',doneOn:'2026-10-31'};
 assert.throws(()=>monthWorkOps({workItem:[legacy]},f.projectId,{month:'2026-10',count:10,evidence:'owner'},NOW),/requires review/);

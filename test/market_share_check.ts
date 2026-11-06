@@ -115,7 +115,7 @@ before.month = "2026-09";
   assert.equal(buildMarketShare(unavailableSnapshot(now.client, "2026-10", "x", ""), null), null);
   assert.equal(buildMarketShare(null, null), null);
   // the line on top
-  assert.equal(overallLine({ share: 24, was: 18, move: "up", markets: 1 }, "PPF in Naples"), "Your search visibility for PPF in Naples is about 24 out of 100, up from 18% last month.");
+  assert.equal(overallLine({ share: 24, was: 18, move: "up", markets: 1 }, "PPF in Naples"), "Your search visibility for PPF in Naples is about 24 out of 100, up from 18 out of 100 last month.");
   assert.equal(overallLine({ share: 24, was: null, move: "first", markets: 3 }, null), "Across your 3 markets your search visibility is about 24 out of 100. This is the first month we have measured it, so there is nothing to compare with yet.");
   ok("client copy: not-measured places and markets without a share are left out; ↑/↓/no change/first month; the line on top says it in plain words");
 }

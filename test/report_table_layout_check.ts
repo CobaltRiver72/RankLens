@@ -11,7 +11,9 @@ const legacy=fs.readFileSync(new URL('./fixtures/report-visibility-table-legacy.
 const current=renderMarketShareHtml(part);
 const draw=(html:string,edits={})=>reportCopy(withId('marketShare','where',html).html,{},edits);
 const old=draw(legacy), now=draw(current);
-assert.deepEqual(now.items.map(i=>({id:i.id,auto:i.auto,kind:i.kind})),old.items.map(i=>({id:i.id,auto:i.auto,kind:i.kind})), 'Existing MCP ids and every reported fact survive layout-only changes.');
+const retained=now.items.filter(i=>old.items.some(o=>o.id===i.id)&&i.id!=='marketShare');
+assert.deepEqual(retained.map(i=>({id:i.id,auto:i.auto,kind:i.kind})),old.items.filter(i=>i.id!=='marketShare').map(i=>({id:i.id,auto:i.auto,kind:i.kind})), 'Existing MCP ids and every reported fact survive the additive scope disclosure.');
+assert.equal(now.items.filter(i=>!old.items.some(o=>o.id===i.id)).length,2,'Only the new scope paragraph and its text are added; its parent aggregate includes the disclosure.');
 const sentence=now.items.find(i=>i.auto===part.markets[0].rows.at(-1)!.now && i.id.includes('/cell.'))!;
 assert.ok(sentence);
 const change={[sentence.id]:{text:'We checked the searches. Too few readings yet.'}};
