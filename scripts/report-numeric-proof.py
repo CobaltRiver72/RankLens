@@ -28,11 +28,11 @@ class Report(HTMLParser):
   s=re.sub(r'\s+',' ',self.buf).strip();self.buf=''
   if s:self.blocks.append((self.section,s))
 def audit(p):
- h=Report();h.feed(p.read_text());h.flush();sentences=[]
+ h=Report();h.feed(p.read_text());h.flush();sentences=[];sectionSentences=[]
  for sec,b in h.blocks:
   for s in re.split(r'(?<=[.!?])\s+',b):
-   if len(s)>=25 and re.search(r'[a-zA-Z][.!?]$',s):sentences.append(s)
+   if len(s)>=25 and re.search(r'[a-zA-Z][.!?]$',s):sentences.append(s);sectionSentences.append((sec,s))
  counts=Counter(sentences);dupes=[{'sentence':s,'count':n} for s,n in counts.items() if n>2]
  txt=' '.join(s for _,s in h.blocks)
- return {'file':p.name,'repeated':dupes,'method':re.findall(r'\bmeasured\b|best measured search|saved service searches|\bUTC\b|\b\d{4}-\d{2}-\d{2}\b',txt,re.I),'subjectless':len(re.findall(r'Too early to tell\. We are checking this every month\.',txt,re.I)),'keepBuilding':len(re.findall('keep building this up',txt,re.I)),'duplicateRanks':[s for s,n in Counter(row[0].lower() for row in h.rows[1:]).items() if n>1]}
-phase=sys.argv[1] if len(sys.argv)>1 else 'local';folder=Path('client-data/report-wording-1c');out=[audit(p) for p in sorted(folder.glob('*-'+phase+'.html'))];(folder/('audit-'+phase+'.json')).write_text(json.dumps(out,indent=2));print(json.dumps({'reports':len(out),'repeats':sum(len(x['repeated']) for x in out),'method':sum(len(x['method']) for x in out),'subjectless':sum(x['subjectless'] for x in out),'keepBuilding':sum(x['keepBuilding'] for x in out),'duplicateRankRows':sum(len(x['duplicateRanks']) for x in out)},indent=2));print(json.dumps([x for x in out if any([x['repeated'],x['method'],x['subjectless'],x['keepBuilding'],x['duplicateRanks']])][:8],indent=2)[:10000])
+ return {'file':p.name,'repeated':dupes,'sectionRepeated':[{'section':sec,'sentence':s,'count':n} for (sec,s),n in Counter(sectionSentences).items() if n>1],'method':re.findall(r'\bmeasured\b|best measured search|saved service searches|\bUTC\b|\b\d{4}-\d{2}-\d{2}\b',txt,re.I),'subjectless':len(re.findall(r'Too early to tell\. We are checking this every month\.',txt,re.I)),'keepBuilding':len(re.findall('keep building this up',txt,re.I)),'duplicateRanks':[s for s,n in Counter(row[0].lower() for row in h.rows[1:]).items() if n>1]}
+phase=sys.argv[1] if len(sys.argv)>1 else 'local';folder=Path('client-data/report-wording-1c');out=[audit(p) for p in sorted(folder.glob('*-'+phase+'.html'))];(folder/('audit-'+phase+'.json')).write_text(json.dumps(out,indent=2));print(json.dumps({'reports':len(out),'repeats':sum(len(x['repeated']) for x in out),'sectionRepeats':sum(len(x['sectionRepeated']) for x in out),'method':sum(len(x['method']) for x in out),'subjectless':sum(x['subjectless'] for x in out),'keepBuilding':sum(x['keepBuilding'] for x in out),'duplicateRankRows':sum(len(x['duplicateRanks']) for x in out)},indent=2));print(json.dumps([x for x in out if any([x['repeated'],x['sectionRepeated'],x['method'],x['subjectless'],x['keepBuilding'],x['duplicateRanks']])][:8],indent=2)[:10000])

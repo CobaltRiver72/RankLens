@@ -1,4 +1,4 @@
-import {positionText,displayedRankRows,searchSubject,rankNote,corePositions,winningNow,groupedHonest,ownerPressStatus,serviceSearchData} from './numericResults.ts';
+import {positionText,displayedRankRows,searchSubject,rankNote,corePositions,winningNow,groupedHonest,ownerPressStatus,serviceSearchData,methodFreeText} from './numericResults.ts';
 import { authoredResultBlock } from './authoredResults.ts';
 import { cloudDone, cloudPriority } from './cloudWords.ts';
 import { competingShop, marketWin, priorityHope, clientResultText } from './resultWords.ts';
@@ -120,7 +120,8 @@ export function v2Sections(input: ClientReport, _brand?: BrandSpec): IdSection[]
   const eligibleWork = (r.workGroups??[]).flatMap(g=>g.items).filter(w=>!r.startedOn || (w.doneOn.length===7 ? w.doneOn >= r.startedOn.slice(0,7) : w.doneOn>=r.startedOn));
   // Keep month-only cloud delivery visible if the generic work list is hidden.
   const cloudDeliveries = campaigns.length>0 && !hidden.has("pr") ? eligibleWork.filter(w=>w.kind === "cloud-links" && w.doneOn.length === 7) : [];
-  const work = eligibleWork.filter(w=>!cloudDeliveries.includes(w));
+  const workWords=new Set<string>();
+  const work = eligibleWork.filter(w=>!cloudDeliveries.includes(w)).filter(w=>{const line=methodFreeText(E(cloudDone(w.line,w.kind)));if(workWords.has(line))return false;workWords.add(line);return true;});
   add("onpageWork",2,"Our work","What we did this month",work.length?`<ul class="check">${work.map(w=>`<li data-report-key="work.${E(w.id)}">${E(cloudDone(w.line,w.kind))}<span class="work-date">${day(w.doneOn)}</span></li>`).join("")}</ul>`:empty("No finished work was recorded for this month."));
   const setup=r.setup;
   const serviceResults=(setup?.services??[]).map(service=>({service,...corePositions(service,r)})).sort((a,b)=>b.win-a.win);
@@ -129,7 +130,9 @@ export function v2Sections(input: ClientReport, _brand?: BrandSpec): IdSection[]
   add("wins",3,"Wins",currentWins.length?"Where you are winning":"What got better",wins.length?`<div class="cards">${wins.map((w,i)=>`<div class="win" data-report-key="win.${i}"><div class="big">${E(w.number)}</div><b>${E(w.title)}</b><p>${E(w.sentence)}</p></div>`).join("")}</div>`:empty("No leading positions or AI mentions are saved for your shop yet."),"keep-source");
   const honest=groupedHonest(r,cards.drops);
   add("honest",4,"The honest part","What went down, and what we are doing",honest?`<div class="down" data-report-key="drop.0"><h3>${E(honest.title)}</h3><ul>${[...new Set(cards.drops.map(d=>d.title))].map(t=>`<li>${E(t)}</li>`).join('')}</ul><div class="row"><b>Why</b><span>${E(honest.why)}</span><b>What we do</b><span>${E(honest.whatWeDo)}</span></div></div>`:empty("No confirmed drop was found in the results for this month."));
-  add("next",5,"Next","Our next 3 priorities",`<div class="steps">${cards.priorities.map((p,i)=>`<div class="step" data-report-key="priority.${i}"><div class="n">${i+1}</div><p${stablePriorities?' data-report-key="description"':''}>${E(cloudPriority(p.text))}</p>${p.text.includes("cloud")?"":priorityHope(p.text)?`<p class="hope">${E(priorityHope(p.text))}</p>`:""}<span class="d">${E(p.date)}</span></div>`).join("")}</div>${nextBacklog.length?`<h3 class="s">Carried-forward work</h3>${table(["Work","Status","Original plan or due date"],[...backlogGroups.values()].map(w=>row([E(w.title).replace(/\.$/,'')+(w.count>1?` (${w.count} tasks)`:""),E(w.status),E(w.due?day(w.due):"No date set")])).join(""))}`:""}${source(`Saved work plan. ${r.monthLabel}. Dates remain unset unless agreed.`)}`);
+  const shownHopes=new Set<string>();
+  const hope=(text:string)=>{const line=priorityHope(text);if(!line||shownHopes.has(line))return '';shownHopes.add(line);return `<p class="hope">${E(line)}</p>`;};
+  add("next",5,"Next","Our next 3 priorities",`<div class="steps">${cards.priorities.map((p,i)=>`<div class="step" data-report-key="priority.${i}"><div class="n">${i+1}</div><p${stablePriorities?' data-report-key="description"':''}>${E(cloudPriority(p.text)).replace(/\. (?=\()/g,' ')}</p>${p.text.includes("cloud")?"":hope(p.text)}<span class="d">${E(p.date)}</span></div>`).join("")}</div>${nextBacklog.length?`<h3 class="s">Carried-forward work</h3>${table(["Work","Status","Original plan or due date"],[...backlogGroups.values()].map(w=>row([E(w.title).replace(/\.$/,'')+(w.count>1?` (${w.count} tasks)`:""),E(w.status),E(w.due?day(w.due):"No date set")])).join(""))}`:""}${source(`Saved work plan. ${r.monthLabel}. Dates remain unset unless agreed.`)}`);
   if(m){
     const services=[...m.markets].sort((a,b)=>marketWin(b)-marketWin(a));
     const leader=(service:typeof services[number])=>{const lead=service.rows.find(x=>x.place==='organic')?.leader;return lead?.you?'':competingShop(lead?.name)??'';};
@@ -295,10 +298,10 @@ export function renderV2(input:ClientReport,brand:BrandSpec=SP_BRAND,automaticCo
   // Generic edits apply before matching glossary terms. Fixed note/glossary have dedicated controls.
   const stablePriorities=!r.custom?.priorities&&!!(r.next.groups&&priorityGroupCards(r.next.groups,r.next.month));
   html=automaticCopy?html:reportCopy(html,stablePriorities?priorityDescriptionEdits(r.custom?.clientContent??r.custom?.content):r.custom?.clientContent??r.custom?.content,stablePriorities?priorityDescriptionEdits(r.custom?.draftContent):r.custom?.draftContent).html;
-  html=clientResultText(html);
+  html=clientResultText(html,r.setup?.services.map(s=>s.name));
   const terms=glossaryEntries(html.replace(closing,""),editorial);
   const glossary=`<section id="glossary"><div class="ey" data-report-scope="glossaryLabel">Words used</div><h2 data-report-scope="glossaryTitle">Words used in this report</h2><div class="gloss">${terms.map(t=>`<p data-report-scope="glossaryEntry.${encodeURIComponent(t.term.toLowerCase())}"><strong>${esc(t.term)}:</strong> ${esc(t.definition)}</p>`).join("")}</div></section>`;
   const glossaryEdits = (edits:Record<string,unknown> | undefined) => Object.fromEntries(Object.entries(edits??{}).filter(([key])=>/^glossary(?:Label|Title|Entry\.)/.test(key)&&!key.startsWith("glossaryEntry.cloud%20links")));
   const finalGlossary=automaticCopy?glossary:reportCopy(glossary,glossaryEdits(r.custom?.clientContent??r.custom?.content) as never,glossaryEdits(r.custom?.draftContent) as never).html;
-  return clientResultText(html.replace("<!--report:glossary-->",finalGlossary)).replace(/—|&mdash;|&#8212;/g,",");
+  return clientResultText(html.replace("<!--report:glossary-->",finalGlossary),r.setup?.services.map(s=>s.name)).replace(/—|&mdash;|&#8212;/g,",");
 }

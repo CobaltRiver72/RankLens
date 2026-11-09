@@ -91,6 +91,6 @@ export function priorityHope(text:string):string {
 }
 
 /** Legacy saved copy keeps its source text; presentation follows the current words policy. */
-export function clientResultText(html:string):string {
-  return html.replace(/<p\b[^>]*>([\s\S]*?)<\/p>/gi,(p,body:string)=>/^\s*Source:/i.test(body.replace(/<[^>]*>/g,''))?'':p).replace(/(<head\b[\s\S]*?<\/head>|<style\b[\s\S]*?<\/style>|<script\b[\s\S]*?<\/script>|<!--[^]*?-->|<[^>]+>)|([^<]+)/gi,(_all,tag:string|undefined,text:string|undefined)=>tag??methodFreeText(text??''));
+export function clientResultText(html:string,services:readonly string[]=[]):string {
+  return html.replace(/<p\b[^>]*>([\s\S]*?)<\/p>/gi,(p,body:string)=>/^\s*Source:/i.test(body.replace(/<[^>]*>/g,''))?'':p).replace(/(<head\b[\s\S]*?<\/head>|<style\b[\s\S]*?<\/style>|<script\b[\s\S]*?<\/script>|<!--[^]*?-->|<[^>]+>)|([^<]+)/gi,(_all,tag:string|undefined,text:string|undefined)=>tag??methodFreeText(text??'',services));
 }
