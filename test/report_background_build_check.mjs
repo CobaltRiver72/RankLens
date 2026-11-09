@@ -9,6 +9,7 @@ const route=async(method,url,body)=>{const req=Readable.from(body===undefined?[]
 const start=id=>route('POST',`/api/reports/build?client=${id}&month=2026-10`,{background:true});
 const status=(id,job)=>route('GET',`/api/reports/build-status?client=${id}&month=2026-10${job?'&job='+job:''}`);
 try{
+ const dry=await route('POST','/api/reports/build?client=sync&month=2026-10',{dryRun:true});assert.equal(dry.body.dryRun,true);assert.equal(builds,0);assert.equal(store.get('sync','2026-10'),null);assert.equal((await route('POST','/api/reports/build?client=sync&month=invalid',{dryRun:true})).status,400);
  const release=hold('slow');let first=await start('slow');assert.equal(first.status,202,JSON.stringify(first));assert.equal(first.body.job.state,'running');await until(()=>builds===1);
  const second=await start('slow');assert.equal(second.body.job.id,first.body.job.id);assert.equal(builds,1,'Duplicate background requests coalesce');
  const beforeReads=reads;const pendingStatus=await status('slow',first.body.job.id);assert.equal(pendingStatus.body.job.state,'running');assert.equal(reads,beforeReads,'Status never scans the vault');assert.ok(!JSON.stringify(pendingStatus.body).includes('<html'),'Status does not return report HTML');

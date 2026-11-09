@@ -1,4 +1,4 @@
-import { aiWords, competingShop, EARLY_WORDS, topicLabel } from './resultWords.ts';
+import { competingShop } from './resultWords.ts';
 // ---------------------------------------------------------------------------
 // "Showing up in AI search" and "AI answers for your main searches" in the monthly client report.
 //   - the first is the questions customers ask the AI tools (src/lib/ai/report.ts): per tool, named in X of Y answers against the month before, who the
@@ -161,10 +161,14 @@ export function renderAiSearchHtml(a: AiReportPart, client: string, monthLabel: 
 
 
 /** "AI answers for your main searches". At most `max` searches; the rest are summed. */
-export function renderAiKeywordsHtml(k: AiKeywordsPart, max = 15, label:(query:string)=>string=topicLabel): string {
-  const rows=[...k.rows].sort((a,b)=>Number(b.sufficient&&b.named.of>=MIN_AI_READINGS&&b.named.hits>0)-Number(a.sufficient&&a.named.of>=MIN_AI_READINGS&&a.named.hits>0)).slice(0,max);
-  const answer=(r:AiKeywordRow)=>k.answersOn!==false?aiWords(r.named,label(r.keyword),r.sufficient===true):r.overviewCounts?aiWords({hits:r.overviewCounts.named,of:r.overviewCounts.readable},label(r.keyword),undefined,"Google's AI answers"):EARLY_WORDS;
-  const all=[...rows.map(r=>({topic:label(r.keyword),text:answer(r),names:r.instead.map(competingShop).filter((name):name is string=>!!name)})),...(k.unavailable??[]).slice(0,Math.max(0,max-rows.length)).map(r=>({topic:label(r.keyword),text:EARLY_WORDS,names:[] as string[]}))];
-  const competitors=k.answersOn!==false&&all.some(r=>r.names.length);
-  return `<section><h2>AI answers for your main searches</h2>${table(`<th>Service</th><th>What this means</th>${competitors?'<th>Other shops mentioned</th>':''}`,all.map(r=>`<tr><td>${esc(r.topic)}</td><td>${esc(r.text)}</td>${competitors?`<td data-competitor-cell="true">${esc(r.names.join(', '))}</td>`:''}</tr>`).join(''))}<p>We check these services every month.</p></section>`;
+export function renderAiKeywordsHtml(k:AiKeywordsPart,max=1000,_label?:(query:string)=>string):string {
+ const by=new Map<string,AiKeywordRow>();
+ for(const row of k.rows){const key=row.keyword.trim().toLowerCase().replace(/\s+/g,' '),old=by.get(key);if(!old||(row.sourceDates?.lastAt??0)>(old.sourceDates?.lastAt??0)||(row.sourceDates?.lastAt??0)===(old.sourceDates?.lastAt??0)&&row.named.of>old.named.of)by.set(key,row);}
+ const eligible=[...by.values()].filter(r=>k.answersOn!==false&&r.named.of>=5||k.overviewOn!==false&&(r.overviewCounts?.readable??0)>=5).slice(0,max);
+ const validKeys=new Set(eligible.map(r=>r.keyword.trim().toLowerCase().replace(/\s+/g,' ')));
+ const few=[...new Map([...by.values(),...(k.unavailable??[])].filter(r=>!validKeys.has(r.keyword.trim().toLowerCase().replace(/\s+/g,' '))).map(r=>[r.keyword.trim().toLowerCase().replace(/\s+/g,' '),r.keyword])).values()];
+ const assistants=k.answersOn!==false&&eligible.some(r=>r.named.of>=5),overview=k.overviewOn!==false&&eligible.some(r=>(r.overviewCounts?.readable??0)>=5);
+ const named=eligible.some(r=>r.instead.some(competingShop));
+ const rows=eligible.map(r=>`<tr><td>${esc(r.keyword)}</td>${assistants?`<td>${r.named.of>=5?`${r.named.hits} of ${r.named.of} answers`:'—'}</td>`:''}${overview?`<td>${(r.overviewCounts?.readable??0)>=5?`${r.overviewCounts!.named} of ${r.overviewCounts!.readable} answers`:'—'}</td>`:''}${named?`<td data-competitor-cell="true">${esc([...new Set(r.instead.map(competingShop).filter(Boolean))].join(', '))}</td>`:''}</tr>`).join('');
+ return `<section><h2>AI answers for your main searches</h2>${eligible.length?table(`<th>Search</th>${assistants?'<th>Named you</th>':''}${overview?"<th>Google's AI box named you</th>":''}${named?'<th>Other shops mentioned</th>':''}`,rows):''}${few.length?`<p>Too few AI answers yet for: ${esc(few.join('; '))}.</p>`:eligible.length?'':'<p>No search-based AI answers are saved for your shop this month.</p>'}</section>`;
 }

@@ -265,7 +265,7 @@ export interface ClientReport {
     partial: boolean;
     timeZone?: string; comparisonBasis?: string; previousPeriod?: {start:string;end:string}; dailyChange?: Change | null;
     queryCoverage?: {clicks:number;propertyClicks:number;unavailableClicks:number|null;unclassifiedClicks:number;nonBrandClicks:number;note:string};
-    queryRows?: QueryRow[]; pageRows?: PageRow[];
+    queryRows?: QueryRow[]; previousQueryRows?:QueryRow[]; pageRows?: PageRow[];
     totals: Totals;
     vsPrevious: Change | null;
     previous: Totals | null;
@@ -416,7 +416,7 @@ export function buildReport(i: ReportInput): ClientReport {
       totals: g.totals,
       vsPrevious: changeOf(g.totals, g.prevTotals),
       comparisonBasis:"monthly totals", timeZone:"America/Los_Angeles", previousPeriod:g.prevPeriod, dailyChange:changeOf(g.totals, perDay(g.prevTotals, g.prevPeriod, g.period)),
-      queryRows:[...g.queriesNow], pageRows:[...g.pagesNow],
+      queryRows:[...g.queriesNow], previousQueryRows:[...g.queriesPrev], pageRows:[...g.pagesNow],
       queryCoverage:(()=>{const clicks=g.queriesNow.reduce((n,q)=>n+q.clicks,0);return {clicks,propertyClicks:g.totals.clicks,unavailableClicks:clicks<=g.totals.clicks?g.totals.clicks-clicks:null,unclassifiedClicks:g.queriesNow.filter(q=>q.brandClass==="unclassified").reduce((n,q)=>n+q.clicks,0),nonBrandClicks:g.queriesNow.filter(q=>q.brandClass==="non-brand"||q.brandClass==="excluded-competitor").reduce((n,q)=>n+q.clicks,0),note:"Query rows can omit private searches and use a different aggregation. The remainder is unavailable query coverage, not proven non-brand."};})(),
       previous: g.prevTotals,
       vsLastYear: changeOf(g.totals, g.yoyTotals),

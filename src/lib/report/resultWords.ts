@@ -1,3 +1,4 @@
+import {methodFreeText} from './numericResults.ts';
 import { MIN_AI_READINGS } from '../ai/sample.ts';
 import { businessLabel } from '../market/businessLabel.ts';
 import { canonicalService } from '../market/markets.ts';
@@ -91,22 +92,5 @@ export function priorityHope(text:string):string {
 
 /** Legacy saved copy keeps its source text; presentation follows the current words policy. */
 export function clientResultText(html:string):string {
-  return html.replace(/<p\b[^>]*>([\s\S]*?)<\/p>/gi,(p,body:string)=>/^\s*Source:/i.test(body.replace(/<[^>]*>/g,''))?'':p).replace(/(<head\b[\s\S]*?<\/head>|<style\b[\s\S]*?<\/style>|<script\b[\s\S]*?<\/script>|<!--[^]*?-->|<[^>]+>)|([^<]+)/gi,(_all,tag:string|undefined,text:string|undefined)=>tag??legacyResultWords(text??'').replace(/\bbest measured search\s*:[^.;]+[.;]?/gi,'').replace(/\bbest of the saved service searches\b/gi,'current search results').replace(/\bsaved service searches\b/gi,'service results').replace(/\breadings\b/gi,'results').replace(/\bmeasured\b/gi,'checked').replace(/\bUTC\b/g,'').replace(/\b(\d{4}-\d{2}-\d{2})\b/g,d=>new Date(d+'T00:00:00Z').toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric',timeZone:'UTC'})));
-}
-
-function legacyResultWords(text:string):string {
-  return text
-    .replace(/Number 1 is the top\./g,'The top shop appears first.')
-    .replace(/\bin the top 3\b/gi,'near the top')
-    .replace(/Google visits recorded (\d+) lead events(?: in October)?, compared with (\d+) in September\./gi,(_m,n,b)=>`Contact actions after Google visits ${Number(n)>Number(b)?'increased':Number(n)<Number(b)?'fell':'held steady'} this month.`)
-    .replace(/Google searches brought \d+ clicks to your website, down [\d.]+% from September\./gi,'Fewer people clicked through to your website from Google this month.')
-    .replace(/Google sent \d+ clicks in October\./gi,'People found your website through Google this month.')
-    .replace(/Your website appeared on Google(?:&#39;|')s first page for \d+ of \d+ (?:measured|checked) searches\./gi,"Your website shows on Google's first page for some of your services.")
-    .replace(/AI tools named your shop in (\d+) of (\d+) answers\./gi,(_m,h,n)=>aiWords({hits:Number(h),of:Number(n)}))
-    .replace(/((?:Clicks|Times shown|Shown and clicked|Visits|Leads|Average place)[^:]{0,40}): [\d.]+%?, (?:down|from) [\d.]+%?/gi,(_m,label)=>`${label} fell this month.`)
-    .replace(/\b(?:ChatGPT|Gemini|Copilot) named you in \d+ answers, down from \d+/gi,'AI mentions fell this month')
-    .replace(/\b\d+ (?:new )?cloud[- ]links?\b/gi,'cloud links')
-    .replace(/Filed \d+ selected searches in the saved search roster\. Filing is separate from tracking\./gi,'Chose the services and searches to watch for your shop.')
-    .replace(/Added \d+ selected searches to the tracking roster\./gi,'Set up regular checks for your services.')
-    .replace(/Stored completed monitoring results from \d+ tracking sources during the month\./gi,'Saved your starting results so we can follow your progress.');
+  return html.replace(/<p\b[^>]*>([\s\S]*?)<\/p>/gi,(p,body:string)=>/^\s*Source:/i.test(body.replace(/<[^>]*>/g,''))?'':p).replace(/(<head\b[\s\S]*?<\/head>|<style\b[\s\S]*?<\/style>|<script\b[\s\S]*?<\/script>|<!--[^]*?-->|<[^>]+>)|([^<]+)/gi,(_all,tag:string|undefined,text:string|undefined)=>tag??methodFreeText(text??''));
 }
