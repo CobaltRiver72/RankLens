@@ -91,11 +91,13 @@ export function priorityHope(text:string):string {
 
 /** Legacy saved copy keeps its source text; presentation follows the current words policy. */
 export function clientResultText(html:string):string {
-  return html.replace(/<p\b[^>]*>Source:[\s\S]*?<\/p>/gi,'').replace(/(<head\b[\s\S]*?<\/head>|<style\b[\s\S]*?<\/style>|<script\b[\s\S]*?<\/script>|<!--[^]*?-->|<[^>]+>)|([^<]+)/gi,(_all,tag:string|undefined,text:string|undefined)=>tag??legacyResultWords(text??'').replace(/\bbest measured search\s*:[^.;]+[.;]?/gi,'').replace(/\bbest of the saved service searches\b/gi,'current search results').replace(/\bsaved service searches\b/gi,'service results').replace(/\breadings\b/gi,'results').replace(/\bmeasured\b/gi,'checked').replace(/\bUTC\b/g,'').replace(/\b(\d{4}-\d{2}-\d{2})\b/g,d=>new Date(d+'T00:00:00Z').toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric',timeZone:'UTC'})));
+  return html.replace(/<p\b[^>]*>([\s\S]*?)<\/p>/gi,(p,body:string)=>/^\s*Source:/i.test(body.replace(/<[^>]*>/g,''))?'':p).replace(/(<head\b[\s\S]*?<\/head>|<style\b[\s\S]*?<\/style>|<script\b[\s\S]*?<\/script>|<!--[^]*?-->|<[^>]+>)|([^<]+)/gi,(_all,tag:string|undefined,text:string|undefined)=>tag??legacyResultWords(text??'').replace(/\bbest measured search\s*:[^.;]+[.;]?/gi,'').replace(/\bbest of the saved service searches\b/gi,'current search results').replace(/\bsaved service searches\b/gi,'service results').replace(/\breadings\b/gi,'results').replace(/\bmeasured\b/gi,'checked').replace(/\bUTC\b/g,'').replace(/\b(\d{4}-\d{2}-\d{2})\b/g,d=>new Date(d+'T00:00:00Z').toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric',timeZone:'UTC'})));
 }
 
 function legacyResultWords(text:string):string {
   return text
+    .replace(/Number 1 is the top\./g,'The top shop appears first.')
+    .replace(/\bin the top 3\b/gi,'near the top')
     .replace(/Google visits recorded (\d+) lead events(?: in October)?, compared with (\d+) in September\./gi,(_m,n,b)=>`Contact actions after Google visits ${Number(n)>Number(b)?'increased':Number(n)<Number(b)?'fell':'held steady'} this month.`)
     .replace(/Google searches brought \d+ clicks to your website, down [\d.]+% from September\./gi,'Fewer people clicked through to your website from Google this month.')
     .replace(/Google sent \d+ clicks in October\./gi,'People found your website through Google this month.')

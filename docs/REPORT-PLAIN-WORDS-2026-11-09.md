@@ -1,6 +1,6 @@
 # Shared monthly report: results and hope
 
-Owner instruction: Carlos via Kalraj, November 9, 2026. Supersedes numeric rank/sample tables and printed measurement methods. Release: `report-plain-words-2026-11-09`; presentation: `2026-11-09-results-and-hope`. Calculation version is unchanged.
+Owner instruction: Carlos via Kalraj, November 9, 2026. Supersedes numeric rank/sample tables and printed measurement methods. Release: `report-plain-words-2026-11-09-r2`; presentation: `2026-11-09-results-and-hope`. Calculation version is unchanged.
 
 All monthly report paths use `renderReportHtml` / `renderV2`: current unapproved drafts redraw on read, and future builds inherit the same words. The shared Monthly standard v3 policy records the presentation contract. Approved HTML remains frozen.
 

@@ -25,7 +25,7 @@ async function request(route,body){
 const policy=await request('/api/reports/policy');
 console.log(JSON.stringify({phase:'live-policy',release:policy.release,presentationVersion:policy.presentationVersion,eligible:policy.eligible}));
 if(mode==='--probe')process.exit(0);
-assert.equal(policy.release,'report-plain-words-2026-11-09');assert.equal(policy.presentationVersion,'2026-11-09-results-and-hope');
+assert.equal(policy.release,'report-plain-words-2026-11-09-r2');assert.equal(policy.presentationVersion,'2026-11-09-results-and-hope');
 const hash=x=>crypto.createHash('sha256').update(typeof x==='string'?x:JSON.stringify(x)).digest('hex');
 const banned=/best measured|saved service|\bUTC\b|readings|Measured;|2026-10-/gi;
 const report={at:new Date().toISOString(),release:policy.release,presentationVersion:policy.presentationVersion,paidChecks:0,approvals:0,sends:0,results:[],mutations};

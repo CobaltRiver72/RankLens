@@ -3,7 +3,7 @@ import { profileTaggingInstruction } from "../src/lib/report/gbpPart.ts";
 // One dynamic policy, separate from owner copy. Membership and migrations are versioned; preferences and approved pages stay intact.
 import { CALCULATION_VERSION } from '../src/lib/report/measurement.ts';
 export const REPORT_POLICY_VERSION=CALCULATION_VERSION;
-export const REPORT_RELEASE_ID='report-plain-words-2026-11-09';
+export const REPORT_RELEASE_ID='report-plain-words-2026-11-09-r2';
 export const REPORT_PRESENTATION_VERSION='2026-11-09-results-and-hope';
 export const MONTHLY_STANDARD={name:'Monthly standard v3',presentationVersion:REPORT_PRESENTATION_VERSION,visibility:{profileActions:false},clientWords:{results:'plain sentences; wins first',ranks:'word scale',ai:'plain outcome; small samples say too early',competitors:'verified shop names only',method:'internal JSON only',cloudLinks:'Kalraj verbatim, no counts',glossary:'final visible terms; cloud links definition required'},version:REPORT_POLICY_VERSION,calculationVersion:CALCULATION_VERSION,comparisonBasis:'monthly totals',weighting:'saved preference; Search Console impressions when volume is absent',sections:{baselineSetup:'required',aiKeywords:'when evidence or a missing-source reason exists',onpageWork:'all eligible completed work',gbp:'listing comparisons and website attribution; native actions retained internally'},scope:{listing:'monthly',posts:'weekly',clientPriority:'monthly'},goals:'proposal only'};
 export function activeSeo(p){return !!p && !p.trashedAt && !p.deletedAt && !p.archivedAt && !['inactive','archived','cancelled'].includes(p.status) && p.seo!==false && !p.isSample && !/\(sample\)/i.test(p.name??'');}
