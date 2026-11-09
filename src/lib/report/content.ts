@@ -4,6 +4,24 @@ import { esc } from "./brand/parts.ts";
 export interface ContentEdit { text?: string; hidden?: boolean; auto?: boolean }
 export type ContentEdits = Record<string, ContentEdit>;
 export type ContentPatch = Record<string, ContentEdit | null>;
+/** Legacy priority descriptions used text-derived IDs; each card now has a stable description ID. */
+export function priorityDescriptionTarget(id:string):string {
+  const m=/^(next\/div\.steps\/priority\.([012])\/)paragraph\.([^/]+)(\/.*)?$/.exec(id);
+  if(!m)return id;
+  const names=[['google-listing-and-posts'],['website-technical-work'],['cloud-links-and-citations','cloud-links-and-business-listings']][Number(m[2])];
+  return names.some(name=>m[3]===name||m[3].startsWith(name+'-'))?`${m[1]}description${m[4]??''}`:id;
+}
+export function priorityDescriptionEdits(edits:ContentEdits={}):ContentEdits {
+  const out={...edits},aliases=new Map<string,string[]>();
+  for(const id of Object.keys(edits)){const target=priorityDescriptionTarget(id);if(target!==id)aliases.set(target,[...(aliases.get(target)??[]),id]);}
+  for(const [target,ids]of aliases){
+    if(Object.prototype.hasOwnProperty.call(edits,target)){for(const id of ids)delete out[id];continue;}
+    const active=ids.filter(id=>!edits[id]?.auto),values=new Set(active.map(id=>JSON.stringify([edits[id]?.text,edits[id]?.hidden])));
+    // Conflicting historical edits remain unresolved and visible to the existing review system.
+    if(active.length&&values.size===1){out[target]=edits[active[0]];for(const id of ids)delete out[id];}
+  }
+  return out;
+}
 export interface CopyItem { id: string; kind: string; auto: string; text: string; hidden: boolean; source: "auto" | "client" | "draft"; editable: boolean }
 export const copyText = (s: string): string => s.replace(/<[^>]*>/g, " ").replace(/&#(x[\da-f]+|\d+);/gi, (_, n: string) => String.fromCodePoint(n[0].toLowerCase() === "x" ? parseInt(n.slice(1), 16) : Number(n))).replace(/&(amp|lt|gt|quot|apos|#39|nbsp|middot|copy|ndash|mdash|rarr);/g, (_, n: string) => ({amp:"&",lt:"<",gt:">",quot:'"',apos:"'","#39":"'",nbsp:" ",middot:"·",copy:"©",ndash:"–",mdash:"—",rarr:"→"}[n] ?? n)).replace(/\s+/g, " ").trim();
 export function richText(text: string): string {
@@ -23,7 +41,7 @@ export function patchContent(base: ContentEdits = {}, raw: unknown, check: (text
   const out = { ...base };
   for (const [id, value] of Object.entries(raw)) {
     if (!id || id.length > 800) throw new Error("Use an editable id from report_layout.");
-    if (value === null) { delete out[id]; continue; }
+    if (value === null) { delete out[id];for(const previous of Object.keys(out))if(priorityDescriptionTarget(previous)===id)delete out[previous];continue; }
     if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`Invalid content edit for ${id}.`);
     const v = value as ContentEdit;
     for (const k of Object.keys(v)) if (!["text", "hidden", "auto"].includes(k)) throw new Error(`Unknown content field ${k}.`);

@@ -4,7 +4,7 @@ import { profileTaggingInstruction } from "../src/lib/report/gbpPart.ts";
 import { CALCULATION_VERSION } from '../src/lib/report/measurement.ts';
 export const REPORT_POLICY_VERSION=CALCULATION_VERSION;
 export const REPORT_RELEASE_ID='reporting-v3-2026-11-06-r4';
-export const REPORT_PRESENTATION_VERSION='2026-11-06-presentation-v2';
+export const REPORT_PRESENTATION_VERSION='2026-11-06-presentation-v3';
 export const MONTHLY_STANDARD={name:'Monthly standard v3',presentationVersion:REPORT_PRESENTATION_VERSION,visibility:{profileActions:false},version:REPORT_POLICY_VERSION,calculationVersion:CALCULATION_VERSION,comparisonBasis:'monthly totals',weighting:'saved preference; Search Console impressions when volume is absent',sections:{baselineSetup:'required',aiKeywords:'when evidence or a missing-source reason exists',onpageWork:'all eligible completed work',gbp:'listing comparisons and website attribution; native actions retained internally'},scope:{listing:'monthly',posts:'weekly',clientPriority:'monthly'},goals:'proposal only'};
 export function activeSeo(p){return !!p && !p.trashedAt && !p.deletedAt && !p.archivedAt && !['inactive','archived','cancelled'].includes(p.status) && p.seo!==false && !p.isSample && !/\(sample\)/i.test(p.name??'');}
 // Fingerprint of the obsolete November 4 batch default. A deliberate owner hide or any different hidden set is retained for review.
@@ -13,7 +13,7 @@ export function createReportPolicy({store,now=Date.now}){
  const db=store.db;
  db.exec(`CREATE TABLE IF NOT EXISTS report_policy_migration(client TEXT NOT NULL,version TEXT NOT NULL,at INTEGER NOT NULL,outcome TEXT NOT NULL,detail TEXT NOT NULL,PRIMARY KEY(client,version));
  CREATE TABLE IF NOT EXISTS report_policy_run(id INTEGER PRIMARY KEY AUTOINCREMENT,at INTEGER NOT NULL,version TEXT NOT NULL,preview TEXT NOT NULL);`);
- function template(){let t=store.templates.byName(MONTHLY_STANDARD.name);const spec={prefs:{},blocks:[],kpis:[],policy:MONTHLY_STANDARD};if(!t||t.spec?.policy?.version!==REPORT_POLICY_VERSION||t.spec?.policy?.presentationVersion!==REPORT_PRESENTATION_VERSION)t=store.templates.save({id:t?.id??null,name:MONTHLY_STANDARD.name,about:'Dynamic shared rules. Client copy, sources and deliberate exceptions are retained.',spec,by:'reporting-system',now:now()});return t;}
+ function template(){let t=store.templates.byName(MONTHLY_STANDARD.name);const spec={...t?.spec,prefs:t?.spec?.prefs??{},blocks:t?.spec?.blocks??[],kpis:t?.spec?.kpis??[],policy:MONTHLY_STANDARD};if(!t||t.spec?.policy?.version!==REPORT_POLICY_VERSION||t.spec?.policy?.presentationVersion!==REPORT_PRESENTATION_VERSION)t=store.templates.save({id:t?.id??null,name:t?.name??MONTHLY_STANDARD.name,about:t?.about??'Dynamic shared rules. Client copy, sources and deliberate exceptions are retained.',spec,by:'reporting-system',now:now()});return t;}
  function preview(projects){
   const editorial=store.editorial?.get().settings??{},oldDefinition="a tool's guess at where you usually show up. It can be off, because results change by person and place.";
   const sharedChanges=editorial.glossary?.["average position"]?.definition===oldDefinition?[{field:"editorial.glossary.average position.definition",before:oldDefinition,after:REPORT_GLOSSARY.find(t=>t.term==="Average position").definition}]:[];

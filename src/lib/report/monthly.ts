@@ -1,4 +1,4 @@
-import { nativePriorityGroups, type NativePriorityGroup } from './priorityGroups.ts';
+import { nativePriorityGroups, groupedPriorityBacklog, type NativePriorityGroup } from './priorityGroups.ts';
 import { dayInZone, getOwnerZone } from "../ui/format.ts";
 import type { DataState } from "./measurement.ts";
 import { phoneReport } from "./phoneView.ts";
@@ -574,7 +574,8 @@ export function buildReport(i: ReportInput): ClientReport {
   const planLines = planned.map(w=>{const why=w.reason&&!ruleBrokenBy(w.reason)?w.reason:whyOf(w);return {id:w.id,title:safeLine(w.clientLine || defaultLine(w),defaultLine(w)),...(why?{why}:{}),status:w.status,owner:w.owner || "Unassigned agency role",dueOn:w.dueOn,planStatus:w.planStatus || "recorded",target:w.subjectValue || w.targetService,cadence:w.cadence,dueRule:w.dueRule,plannedFor:w.plannedFor};});
   const groups=nativePriorityGroups(i.client.id,next,i.work);
   if(groups?.some(group=>group.items.some(item=>item.planStatus!=='approved'||!item.owner||item.owner.startsWith('Unassigned'))))notes.push('Work preparation needs review: Confirm ownership and plan approval for the grouped Work Plan records. Saved work dates and statuses are unchanged.');
-  const nextPlan = { month: next, monthLabel: monthLabel(next), ...(groups?{groups}:{}), items: planLines.slice(0, 8), more: Math.max(0, planLines.length - 8), backlog:plannedNext.filter(w=>w.plannedFor!<next && !primary.some(p=>p.id===w.id)).map(w=>({id:w.id,title:safeLine(w.clientLine || defaultLine(w),defaultLine(w)),status:w.status,plannedFor:w.plannedFor,dueOn:w.dueOn})) };
+  const nextPlan:ClientReport['next'] = { month: next, monthLabel: monthLabel(next), ...(groups?{groups}:{}), items: planLines.slice(0, 8), more: Math.max(0, planLines.length - 8), backlog:plannedNext.filter(w=>w.plannedFor!<next && !primary.some(p=>p.id===w.id)).map(w=>({id:w.id,title:safeLine(w.clientLine || defaultLine(w),defaultLine(w)),status:w.status,plannedFor:w.plannedFor,dueOn:w.dueOn})) };
+  nextPlan.backlog=groupedPriorityBacklog(nextPlan);
 
   // The biggest first (ties keep the order they were found in), at most five.
   const ranked = cand.map((c, n) => ({ ...c, n })).sort((a, b) => b.s - a.s || a.n - b.n);

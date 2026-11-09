@@ -29,10 +29,33 @@ export function nativePriorityGroups(clientId:string,throughMonth:string,work:re
     {id:'links-citations',title:'Cloud links and citations',items:links.map(child)},
   ];
 }
-/** Counts appear only in the original saved wording. Dates/status are displayed per real child. */
-export function priorityGroupCards(groups:readonly NativePriorityGroup[]):PriorityCard[]{
-  return groups.map(group=>{
-    const dates=[...new Set(group.items.flatMap(item=>item.dueOn?[item.dueOn]:[]))];
-    return {text:`${group.title}. ${group.items.map(item=>`${item.planStatus==='proposed'?'Proposed: ':''}${item.displayTitle} (${item.status}; ${item.owner||'Unassigned agency role'}; saved plan ${item.plannedFor}${item.dueOn?`; original due ${item.dueOn}`:''}${item.planStatus?`; ${item.planStatus} plan`:'; plan approval not recorded'}${item.cadence?`; ${item.cadence}`:''})`).join(' ')}`,date:dates.length?`Original due dates: ${dates.join(', ')}`:'No agreed due dates recorded'};
+/** Current-month client copy only; all child provenance and original dates remain in the model. */
+export function priorityGroupCards(groups:readonly NativePriorityGroup[],month?:string):PriorityCard[]|undefined{
+  const target=month??groups.flatMap(g=>g.items.map(item=>item.plannedFor)).sort().slice(-1)[0];
+  if(!target||!/^\d{4}-(0[1-9]|1[0-2])$/.test(target)||groups.length!==3)return;
+  const current=groups.map(group=>({...group,items:group.items.filter(item=>item.plannedFor===target&&(item.status==='planned'||item.status==='doing'))}));
+  const profile=current.find(g=>g.id==='google-profile')?.items??[],site=current.find(g=>g.id==='website-technical')?.items??[],links=current.find(g=>g.id==='links-citations')?.items??[];
+  if(!profile.some(w=>listing.has(w.kind))||!profile.some(w=>w.kind==='gmb-post')||!site.length||!links.some(w=>w.kind==='cloud-links'||combinedCloud(w))||!links.some(w=>citations.has(w.kind)))return;
+  const label=new Date(target+'-01T00:00:00Z').toLocaleDateString('en-US',{month:'long',year:'numeric',timeZone:'UTC'});
+  return current.map(group=>{
+    const seen=new Set<string>();
+    const lines=group.items.flatMap(item=>{
+      const words=item.displayTitle.trim(),weekly=item.cadence==='weekly'&&!/\b(?:weekly|each week|every week)\b/i.test(words)?'Weekly updates: ':'';
+      const qualifier=item.planStatus==='proposed'?'Proposed: ':item.planStatus==='approved'?'':'To confirm: ';
+      const line=qualifier+weekly+words,key=line.toLocaleLowerCase().replace(/\s+/g,' ');
+      if(seen.has(key))return[];seen.add(key);return /[.!?]$/.test(line)?[line]:[line+'.'];
+    });
+    return {text:`${group.title}. ${lines.join(' ')}`,date:`In ${label}`};
   });
+}
+
+export interface PriorityBacklogRow {id:string;title:string;status:string;plannedFor?:string;dueOn?:string}
+interface PriorityPlan {month:string;groups?:NativePriorityGroup[];items:readonly {id?:string;title:string;status?:string;plannedFor?:string;dueOn?:string}[];backlog?:readonly PriorityBacklogRow[]}
+/** Older work stays visible even when a cached report previously selected it as a primary card. */
+export function groupedPriorityBacklog(plan:PriorityPlan):PriorityBacklogRow[]{
+  if(!plan.groups||!priorityGroupCards(plan.groups,plan.month))return [...(plan.backlog??[])];
+  const rows=new Map((plan.backlog??[]).map(row=>[row.id,{...row}]));
+  const candidates=[...plan.items,...plan.groups.flatMap(g=>g.items.map(item=>({...item,title:item.displayTitle})))];
+  for(const item of candidates)if(item.id&&item.plannedFor&&item.plannedFor<plan.month&&(item.status==='planned'||item.status==='doing')&&!rows.has(item.id))rows.set(item.id,{id:item.id,title:item.title,status:item.status,plannedFor:item.plannedFor,...(item.dueOn?{dueOn:item.dueOn}:{})});
+  return [...rows.values()];
 }

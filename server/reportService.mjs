@@ -8,6 +8,7 @@ import { buildSetupInventory } from "../src/lib/report/setup.ts";
 import { applySelection } from "../src/lib/report/selectionApply.ts";
 import { phoneReport } from "../src/lib/report/phoneView.ts";
 import { autoCards, resolvedCards } from "../src/lib/report/cards.ts";
+import { priorityGroupCards } from "../src/lib/report/priorityGroups.ts";
 import { resolveEditorial, patchEditorial, glossaryOf, glossaryEntries, CEO_NOTE, termKey } from "../src/lib/report/editorial.ts";
 import { reportMetricAllowed } from "../src/lib/report/sources.ts";
 // Automatic client reports (docs/REPORTS-PLAN.md §3). On the 4th of each month (Search Console has settled) the server builds every active
@@ -17,7 +18,7 @@ import { reportMetricAllowed } from "../src/lib/report/sources.ts";
 // NOTHING is ever sent: no email, no message, no upload. A report reaches a client only when a person copies its link or prints it.
 // RANKLENS_REPORTS=0 turns the monthly timer off.
 
-import { reportCopy, numbersAllowed, copyText } from "../src/lib/report/content.ts";
+import { reportCopy, numbersAllowed, copyText, priorityDescriptionEdits, priorityDescriptionTarget } from "../src/lib/report/content.ts";
 import { syncHeadlineNumbers, headlineNumberWarnings } from "../src/lib/report/headlineNumbers.ts";
 import { lineProblem } from "../src/lib/report/evidence.ts";
 import { renderReportHtml, prevMonth, nextMonthOf, htmlRuleProblem, reportSections, reportStats } from "../src/lib/report/monthly.ts";
@@ -683,6 +684,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
   const MENTIONS = { links: /\blinks?\b/i, pr: /\bpress\b/i, ai: /\bAI\b/, aiKeywords: /\bAI (?:answers|tools) (?:for|on) (?:your|the|our) (?:main|tracked) searches\b/i, gbp: /\b(profile|reviews?)\b/i, search: /\bclicks?\b|\bappear/i, rankings: /\b(page 1|top 3|ranking)/i, marketShare: /\bmarket\b|search visibility/i, analytics: /\b(visits|leads)\b/i, authority: /\bstrength\b/i, didItWork: /\bworked\b/i };
 
   function copyFor(report, client = {}, draft = {}) {
+    if(!report.custom?.priorities&&report.next?.groups&&priorityGroupCards(report.next.groups,report.next.month)){client=priorityDescriptionEdits(client);draft=priorityDescriptionEdits(draft);}
     const drawn = reportCopy(renderReportHtml(report, SP_BRAND, true), client, draft);
     const byId = new Map(drawn.items.map(item=>[item.id,item]));
     const warnings = drawn.warnings.filter(w=>!w.includes("not present in the current automatic report"));
@@ -794,7 +796,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
     for (const [id,e] of Object.entries(patch)) {
       if (e === null || e.auto) continue;
       if (id === "note" || id.startsWith("note/") || id === "glossary" || id.startsWith("glossary/")) throw bad(400,"bad-copy-id","Use the dedicated note or glossary field for these fixed report words.");
-      const item = catalog.get(id);
+      const item = catalog.get(id)??catalog.get(priorityDescriptionTarget(id));
       if (!item) throw bad(400, "bad-copy-id", `No editable item "${id}" in this report. Read report_layout first.`);
       if (["honest","baselineSetup"].includes(id) && e.hidden) throw bad(400, "bad-copy", "The honest section stays in the report; its individual lines can be hidden or replaced.");
       if (e.text !== undefined && !item.editable) throw bad(400, "bad-copy", "Edit this table's cells or labels, or hide it. Its measured picture cannot be replaced with text.");
@@ -835,7 +837,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
       const drafts = store.draftMonths(clientId).map(month => store.get(clientId,month,{body:true})?.report).filter(Boolean);
       for (const [id,edit] of Object.entries(raw.content)) {
         if (edit === null || edit.auto) continue;
-        const match = drafts.find(r => copyFor(r).items.some(item => item.id === id));
+        const match = drafts.find(r => copyFor(r).items.some(item => item.id===id||item.id===priorityDescriptionTarget(id)));
         if (!match) throw bad(400,"bad-copy-id", `No editable item "${id}" on a current draft. Build a draft and read report_layout first.`);
         validateCopyPatch({[id]:edit},match);
       }
