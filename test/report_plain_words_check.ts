@@ -48,3 +48,5 @@ assert.match(renderedText(renderAiKeywordsHtml(k)),/Too early to tell/);assert.d
 const authored={title:'Selected Google positions by service',text:'ceramic coating near me: Google 4; Maps 1.'};
 const authoredBefore=JSON.stringify(authored);assert.match(authoredResultBlock(authored,r)!,/first page/);assert.equal(JSON.stringify(authored),authoredBefore);
 console.log('report plain words: rank boundaries, missing evidence, AI sufficiency, real shop filtering, wins first, owner/source preservation, verbatim cloud copy and glossary passed');
+
+const kpiReport=structuredClone(r);kpiReport.custom!.kpis=[{id:'owner-kpi',metric:'gsc.clicks',title:'Google visits',caption:'Internal sample method: 999',after:'next',on:true}];kpiReport.kpis=[{id:'owner-kpi',metric:'gsc.clicks',period:'2026-10',against:'2026-09',value:12345,was:999}];const kpiBefore=JSON.stringify(kpiReport);const kpiHtml=renderReportHtml(kpiReport);assert.match(kpiHtml,/This improved this month/);assert.doesNotMatch(renderedText(kpiHtml),/12345|Internal sample method: 999/);assert.equal(JSON.stringify(kpiReport),kpiBefore,'Saved owner charts keep their full data while the client sees results in words');

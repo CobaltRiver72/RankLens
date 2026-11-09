@@ -25,7 +25,7 @@ import { resolvedCards } from "./cards.ts";
 import { LAYOUT_V2_CSS } from "./layoutV2Css.ts";
 import { LAYOUT_V2_FONTS } from "./layoutV2Fonts.ts";
 import { sameLayout } from "./gridPicture.ts";
-import { renderKpiHtml } from "./kpi.ts";
+import { METRICS } from "./kpi.ts";
 
 export const V2_ORDER = ["overview","onpageWork","baselineSetup","wins","honest","next","marketShare","rankings","mapGrid","analytics","search","pr","gbp","ai","aiKeywords","sources"];
 const E = (s: unknown) => {
@@ -247,7 +247,12 @@ section,table,.tiles,.cards,.steps,.grids,.prcard,.vis{min-width:0}td,th{overflo
 export function renderV2(input:ClientReport,brand:BrandSpec=SP_BRAND,automaticCopy=false):string {
   const r=phoneReport(applySelection(input)),editorial=r.editorial??resolveEditorial();
   const gone=[...new Set([...(r.hidden??[]),...(r.custom?.hidden??[])])];
-  const kpiBlocks=(r.custom?.kpis??[]).flatMap(k=>{const result=r.kpis?.find(x=>x.id===k.id);return result?[{id:k.id,title:k.title??"",text:"",after:k.after,html:renderKpiHtml(k,result,brand)}]:[]});
+  const kpiBlocks=(r.custom?.kpis??[]).flatMap(k=>{
+    const result=r.kpis?.find(x=>x.id===k.id);if(!result)return [];
+    const metric=METRICS[k.metric],title=k.title??metric?.label??"Your results";
+    const words=result.value===null?EARLY_WORDS:result.was===null?"This is your starting point. We will check this every month.":result.value===result.was?"This held steady this month. We will keep watching it.":((result.value>result.was)!==!!metric?.lowerIsBetter)?"This improved this month. We will keep building on it.":`This fell this month. We will review it in ${r.next.monthLabel}.`;
+    return [{id:k.id,title,text:"",after:k.after,html:`<section><h2>${E(title)}</h2><p>${E(words)}</p></section>`}];
+  });
   const custom={order:[],notes:{},charts:{donut:true,bars:true},...r.custom,hidden:gone,blocks:[...(r.custom?.blocks??[]),...kpiBlocks]};
   const copyEdits={...r.custom?.content,...r.custom?.clientContent,...r.custom?.draftContent};
   const legacyCampaign=(r.client.id === "14685b31-1ece-49df-9fbc-4edc679bdba6" && r.month === "2026-10" && !gone.includes("pr")) ? r.publicationCampaigns?.find(c=>c.releaseId === "pr|claude|14685b31-1ece-49df-9fbc-4edc679bdba6|407-pr-2026-11-v1") : undefined;
