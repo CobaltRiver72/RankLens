@@ -89,7 +89,7 @@ export function serviceSearchData(r:ClientReport):string {
  const current=r.search?.queryRows??r.search?.topQueries??[],previous=r.search?.previousQueryRows??[];
  const before=new Map(previous.map(q=>[key(q.query),q]));
  const services=r.setup?.services??[];const rows: {service:string;now:QueryRow[];before:QueryRow[]|null}[]=[],missing:string[]=[];
- for(const service of services){const accepted=new Set([service.query,...service.queries??[]].filter((s):s is string=>!!s).map(key));const now=current.filter(q=>accepted.has(key(q.query)));if(!now.length){missing.push(service.name);continue;}const old=now.map(q=>before.get(key(q.query)));rows.push({service:service.name,now,before:r.search?.previous&&old.every(Boolean)?old as QueryRow[]:null});}
+ for(const service of services){const accepted=new Set([service.query,...service.queries??[]].filter((s):s is string=>!!s).map(key));const now=current.filter(q=>accepted.has(key(q.query)));if(!now.length){missing.push(service.name);continue;}const old=now.map(q=>before.get(key(q.query))),oldService=previous.filter(q=>accepted.has(key(q.query))),sameQueries=oldService.length===now.length&&old.every(Boolean);rows.push({service:service.name,now,before:r.search?.previous&&sameQueries?old as QueryRow[]:null});}
  if(!services.length)return '';
  const sum=(qs:QueryRow[],k:'clicks'|'impressions')=>qs.reduce((n,q)=>n+q[k],0);
  const most=Math.max(...rows.map(row=>sum(row.now,'impressions')),0),prevMonth=r.search?.previousPeriod?.start?new Date(r.search.previousPeriod.start+'T00:00:00Z').toLocaleDateString('en-US',{month:'long',timeZone:'UTC'}):'last month';
