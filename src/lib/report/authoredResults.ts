@@ -1,4 +1,4 @@
-import {positionText,ownerPressStatus,uniqueRankRows,searchSubject,rankNote} from './numericResults.ts';
+import {positionText,ownerPressStatus,displayedRankRows,searchSubject,rankNote} from './numericResults.ts';
 import {renderAiKeywordsHtml,type AiKeywordsPart} from './aiSearch.ts';
 import type { ClientReport } from './monthly.ts';
 import { esc } from './brand/parts.ts';
@@ -16,7 +16,7 @@ export function authoredResultBlock(block:{title:string;text:string;html?:string
     return [`<tr><td>${esc(m[1])}</td><td>${esc(positionText(m[2]==='not found'?null:Number(m[2])))}</td><td>${esc(positionText(/^\d+$/.test(m[3])?Number(m[3]):null,undefined,!/^no /i.test(m[3])))}</td></tr>`];
   });
   if(ranks.length){
-    const rows=uniqueRankRows(r.rankings?.keywords??[]);
+    const rows=displayedRankRows(r);
     return `<section><h2>Where you show up on Google</h2><table><thead><tr><th>Search</th><th>Google</th><th>Google map</th><th>Note</th></tr></thead><tbody>${rows.length?rows.map(k=>`<tr><td>${esc(searchSubject(k.keyword,k.location))}</td><td>${esc(positionText(k.google.end,k.measurements?.google,k.computerRead!==false))}</td><td>${esc(positionText(k.map.end,k.measurements?.map,k.mapRead!==false))}</td><td>${esc(rankNote(k))}</td></tr>`).join(''):ranks.join('')}</tbody></table></section>`;
   }
   const answers=lines.flatMap(line=>{const m=/^(.+?): (\d+) of (\d+) answers named you\.$/i.exec(line);return m?[{keyword:m[1],named:{hits:Number(m[2]),of:Number(m[3])},before:null,overview:null,instead:[]}]:[];});

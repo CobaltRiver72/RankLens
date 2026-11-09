@@ -1,4 +1,4 @@
-import {positionText,uniqueRankRows,searchSubject,rankNote,corePositions,winningNow,groupedHonest,ownerPressStatus,serviceSearchData} from './numericResults.ts';
+import {positionText,displayedRankRows,searchSubject,rankNote,corePositions,winningNow,groupedHonest,ownerPressStatus,serviceSearchData} from './numericResults.ts';
 import { authoredResultBlock } from './authoredResults.ts';
 import { cloudDone, cloudPriority } from './cloudWords.ts';
 import { competingShop, marketWin, priorityHope, clientResultText } from './resultWords.ts';
@@ -139,7 +139,7 @@ export function v2Sections(input: ClientReport, _brand?: BrandSpec): IdSection[]
   }else add("marketShare",6,"Search results","Results by service and city",empty("No service comparison is saved for your shop this month."));
   const ranks = r.rankings;
   const curatedRankTable=r.custom?.blocks?.some(b=>/^.+?: Google (?:\d+|not found); Maps /im.test(b.text));
-  if(ranks&&!curatedRankTable){const entries=uniqueRankRows(ranks.keywords);add("rankings",7,"Google results","Where you show up on Google",table(["Search","Google","Google map","Note"],entries.map(k=>row([E(searchSubject(k.keyword,k.location)),E(positionText(k.google.end,k.measurements?.google,k.computerRead!==false)),E(positionText(k.map.end,k.measurements?.map,k.mapRead!==false)),E(rankNote(k))])).join('')));}else if(!curatedRankTable) add("rankings",7,"Google results","Where you show up on Google",empty("No Google positions are saved for your shop this month."));
+  if(ranks&&!curatedRankTable){const entries=displayedRankRows(r);add("rankings",7,"Google results","Where you show up on Google",table(["Search","Google","Google map","Note"],entries.map(k=>row([E(searchSubject(k.keyword,k.location)),E(positionText(k.google.end,k.measurements?.google,k.computerRead!==false)),E(positionText(k.map.end,k.measurements?.map,k.mapRead!==false)),E(rankNote(k))])).join('')));}else if(!curatedRankTable) add("rankings",7,"Google results","Where you show up on Google",empty("No Google positions are saved for your shop this month."));
   const pics=r.local?.grid?.pictures??[];
   if (pics.length) {
     const byShare=pics.filter(p=>p.now.day.slice(0,7)===r.month && p.now.shareTop3!=null).sort((a,b)=>(b.now.shareTop3??0)-(a.now.shareTop3??0));
@@ -282,7 +282,8 @@ export function renderV2(input:ClientReport,brand:BrandSpec=SP_BRAND,automaticCo
   const kpiBlocks=(r.custom?.kpis??[]).flatMap(k=>{const result=r.kpis?.find(x=>x.id===k.id);return result?[{id:k.id,title:k.title??"",text:"",after:k.after,html:renderKpiHtml({...k,caption:undefined},result,brand).replace(/<p class="sub">[\s\S]*?<\/p>/g,'')}]:[]});
   const custom={order:[],notes:{},charts:{donut:true,bars:true},...r.custom,hidden:gone,blocks:[...(r.custom?.blocks??[]),...kpiBlocks]};
   const copyEdits={...r.custom?.content,...r.custom?.clientContent,...r.custom?.draftContent};
-  custom.blocks=custom.blocks.filter(b=>!(/press release|publication/i.test(b.title)&&/press release|publication/i.test(b.text))).map(b=>({...b,html:authoredResultBlock(b,r)??(Object.entries(copyEdits).some(([id,edit])=>(id===b.id||id.startsWith(`${b.id}/`))&&!edit.auto)?b.html:serviceQueryTable(b)??b.html)}));
+  const nativePressHidden=gone.includes('pr')||!!(copyEdits.pr?.hidden&&!copyEdits.pr?.auto);
+  custom.blocks=custom.blocks.filter(b=>nativePressHidden||!(/press release|publication/i.test(b.title)&&/press release|publication/i.test(b.text))).map(b=>({...b,html:authoredResultBlock(b,r)??(Object.entries(copyEdits).some(([id,edit])=>(id===b.id||id.startsWith(`${b.id}/`))&&!edit.auto)?b.html:serviceQueryTable(b)??b.html)}));
   const authoredIds=new Set(custom.blocks.map(b=>b.id));
   const laid=(layOut(v2Sections(r),custom).sections as IdSection[]).map(s=>authoredIds.has(s.id)?{...s,html:s.html.replace(/<section\b/,'<section data-report-authored="true"')}:s);
   let part="";const shownParts=new Set<string>();

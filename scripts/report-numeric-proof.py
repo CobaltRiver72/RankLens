@@ -7,7 +7,7 @@ class Report(HTMLParser):
  def __init__(self):super().__init__();self.stack=[];self.blocks=[];self.buf='';self.skip=0;self.section='';self.rows=[];self.row=[];self.cell='';self.incell=False;self.rank=False
  def handle_starttag(self,t,attrs):
   a=dict(attrs);self.stack.append((t,a));
-  if t in ['head','style','script'] or a.get('id')=='glossary' or a.get('data-report-scope')=='ceoNote' or 'ceo-note' in a.get('class',''):self.skip+=1
+  if t in ['head','style','script'] or a.get('id') in ['glossary','note'] or a.get('data-report-scope')=='ceoNote' or 'ceo-note' in a.get('class',''):self.skip+=1
   if t=='section':self.section=a.get('id','custom');self.rank=self.section=='rank-sec'
   if t in ['p','li','h2','h3','td','th','div','span']:self.flush()
   if t=='tr':self.row=[]
@@ -19,7 +19,7 @@ class Report(HTMLParser):
   pos=next((i for i in range(len(self.stack)-1,-1,-1) if self.stack[i][0]==t),None)
   if pos is not None:
    for tag,a in self.stack[pos:]:
-    if tag in ['head','style','script'] or a.get('id')=='glossary' or a.get('data-report-scope')=='ceoNote' or 'ceo-note' in a.get('class',''):self.skip=max(0,self.skip-1)
+    if tag in ['head','style','script'] or a.get('id') in ['glossary','note'] or a.get('data-report-scope')=='ceoNote' or 'ceo-note' in a.get('class',''):self.skip=max(0,self.skip-1)
    self.stack=self.stack[:pos]
  def handle_data(self,s):
   if not self.skip:self.buf+=s

@@ -29,6 +29,13 @@ export function uniqueRankRows(rows:readonly KeywordRank[]):KeywordRank[]{
  }
  return [...by.values()];
 }
+/** Keep deliberate owner row omissions while subjects gain their city label. */
+export function displayedRankRows(r:ClientReport):KeywordRank[]{
+ const edits={...r.custom?.content,...r.custom?.clientContent,...r.custom?.draftContent};
+ const hidden=Object.entries(edits).filter(([id,e])=>/^rankings\/table\/tbody\/row\.[^/]+$/.test(id)&&e.hidden&&!e.auto).map(([id])=>id);
+ const slug=(s:string)=>s.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,90)||'item';
+ return uniqueRankRows(r.rankings?.keywords??[]).filter(k=>!hidden.some(id=>[k.keyword,k.keyword+' main'].some(q=>id.startsWith('rankings/table/tbody/row.'+slug(q)+'-'))));
+}
 export function rankNote(k:KeywordRank):string {
  const map=k.measurements?.map?.state==='measured'||!k.measurements?.map&&k.mapRead!==false?k.map.end:null;
  const google=k.measurements?.google?.state==='measured'||!k.measurements?.google&&k.computerRead!==false?k.google.end:null;

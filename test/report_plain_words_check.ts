@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {positionText,uniqueRankRows,serviceSearchData,ownerPressStatus,winningNow} from '../src/lib/report/numericResults.ts';
+import {positionText,uniqueRankRows,displayedRankRows,serviceSearchData,ownerPressStatus,winningNow} from '../src/lib/report/numericResults.ts';
 import {clientResultText,competingShop} from '../src/lib/report/resultWords.ts';
 import {renderAiKeywordsHtml} from '../src/lib/report/aiSearch.ts';
 import {CLOUD_DONE,CLOUD_NEXT,CLOUD_DEFINITION} from '../src/lib/report/cloudWords.ts';
@@ -12,6 +12,7 @@ assert.equal(positionText(1,{state:'failed',value:1}),'Not checked','Failed sour
 assert.equal(positionText(null,undefined,false),'Not checked');
 const rank=(endAt:number,rank:number)=>({keyword:'ceramic coating hialeah',location:'Hialeah',endAt,google:{start:null,end:rank},map:{start:null,end:1},comparable:false,startAt:null} as KeywordRank);
 assert.deepEqual(uniqueRankRows([rank(1,2),rank(2,4),rank(2,3)]).map(r=>r.google.end),[3],'Latest check wins, then better rank; no repeated search');
+assert.equal(displayedRankRows({rankings:{keywords:[rank(1,4)]},custom:{content:{'rankings/table/tbody/row.ceramic-coating-hialeah-ownerid':{hidden:true}}}} as never).length,0,'Owner omissions survive the new city and numeric columns');
 const ai=renderAiKeywordsHtml({month:'2026-10',tools:[],rows:[{keyword:'tint hialeah',named:{hits:0,of:4},instead:[]},{keyword:'coating hialeah',named:{hits:0,of:3},instead:[]},{keyword:'ppf hialeah',named:{hits:1,of:5},instead:[]},{keyword:'wrap hialeah',named:{hits:0,of:5},instead:[]}],named:{hits:1,of:17},before:null} as never);
 assert.match(ai,/ppf hialeah/);assert.match(ai,/1 of 5 answers/);assert.match(ai,/0 of 5 answers/);assert.match(ai,/Too few AI answers yet for: tint hialeah; coating hialeah\./);assert.equal((ai.match(/Too few/g)??[]).length,1);assert.doesNotMatch(ai,/Too early/);
 assert.equal(clientResultText('<p>#4; 1,240 times shown; 38 clicks; measured UTC</p>'),'<p>#4; 1,240 times shown; 38 clicks;  </p>');
@@ -26,5 +27,6 @@ r.custom={...r.custom,priorities:[{text:'Build 10 cloud links and 20 business li
 const before=JSON.stringify(r),html=renderReportHtml(r);assert.equal(JSON.stringify(r),before,'Presentation leaves owner edits and source data intact');assert.ok(html.includes(CLOUD_DONE));assert.ok(html.includes(CLOUD_NEXT));assert.ok(html.includes(CLOUD_DEFINITION));assert.match(html,/10 cloud links/);assert.match(html,/20 business listings/);assert.match(html,/#4/);assert.match(html,/#1/);
 for(const name of ['407 Sunset Customs','SoFlo Suds','Orlando Car Care','Harco Detailing','Miracle Auto Spa','Superior Sounds'])assert.equal(ownerPressStatus({...r,month:'2026-10',client:{...r.client,name}})?.state,'published');assert.equal(ownerPressStatus({...r,month:'2026-10',client:{...r.client,name:'Other Shop'}})?.state,'planned');assert.equal(ownerPressStatus({...r,month:'2026-11'}),null);
 assert.ok(renderReportHtml({...r,month:'2026-10',client:{...r.client,name:'Harco Detailing'}}).includes('Your press release is published. It is indexed in Google, Google News, Bing and Yahoo.'));
+const hiddenPress=structuredClone(r);hiddenPress.client.name='Miracle Auto Spa';hiddenPress.custom={...hiddenPress.custom,content:{pr:{hidden:true}},clientContent:{pr:{hidden:true}},blocks:[{id:'press-note',title:'Press release update',text:'The October press release is published.',after:'pr'}]};assert.ok(renderReportHtml(hiddenPress).includes('Your press release is published. It is indexed in Google, Google News, Bing and Yahoo.'));
 const kpi=structuredClone(r);kpi.custom!.kpis=[{id:'owner-kpi',metric:'gsc.clicks',title:'Google clicks',caption:'Internal sample method: 999',after:'next',on:true}];kpi.kpis=[{id:'owner-kpi',metric:'gsc.clicks',period:'2026-10',against:'2026-09',value:12345,was:999}];assert.match(renderReportHtml(kpi),/12,345/);assert.doesNotMatch(renderReportHtml(kpi),/Internal sample method/);
 console.log('Rule 0 PASS: numeric results, latest deduped searches, checked depth, failed sources, AI 4/5 boundary, comparable service totals, numeric baseline wins, owner preservation, PR policy and verbatim cloud copy.');
