@@ -1,3 +1,4 @@
+import {packageCall} from './clientPackages.mjs';
 // Draft a client's monthly Work Plan (roadmap §3.4; src/lib/work/plan.ts).
 //   draft_monthly_plan   READ-ONLY. Proposes next month's work items, each with the reason and the numbers
 //                        behind it (pages losing clicks, striking-distance keywords, good rankings that don't
@@ -78,6 +79,8 @@ export function registerWorkPlanDraftTools(server) {
         .filter((i) => i.projectId === p.id && i.month === planMonth && ["ordered", "live", "verified", "wrong-target", "lost"].includes(i.status))
         .reduce((n, i) => n + (i.price ?? 0) + (i.fees ?? 0), 0);
 
+      const clientPackage=await packageCall("/api/client-package?"+new URLSearchParams({client:p.id,month:planMonth}));
+      const packageDraft=await packageCall("/api/client-package/plan?"+new URLSearchParams({client:p.id,month:planMonth}));
       const plan = draftPlan({
         month: planMonth,
         today,
@@ -94,6 +97,7 @@ export function registerWorkPlanDraftTools(server) {
 
       return json({
         project: projectRef(p),
+        clientPackage,packageDraft,
         month: planMonth,
         searchConsole: client && usable ? { connected: true, period: { start, end }, previous: { start: prevStart, end: prevEnd } } : { connected: !!client, note: `${range.ok ? "The stored history doesn't cover the 56 days compared." : range.reason} Only issues, alerts and the monthly report can be drafted.` },
         drafts: plan.drafts.map((d) => ({

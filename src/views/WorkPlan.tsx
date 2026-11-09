@@ -1,3 +1,4 @@
+import {PackageWarning} from './client/Package';
 // ---------------------------------------------------------------------------
 // Work Plan — what I owe this client, and what I have already done for them.
 //
@@ -267,6 +268,7 @@ export function WorkPlan() {
 
   return (
     <ScrollView>
+      <PackageWarning client={projectId}/>
       <PageHeader
         title="Work Plan"
         subtitle={allItems.length ? `${openCount} open · ${completed} completed${project?.name ? ` · ${project.name}` : ""}` : "Plan the next three months and keep a dated record of what you shipped"}

@@ -22,6 +22,8 @@ export const GUARD_TABLES = ["placementKit", "prRelease", "authorProfile", "link
 // The rules above never look at them: checkGuards only walks GUARD_TABLES.
 const EXTRA_SLICES = ["issue"];
 
+let packageBudgetGuard=null;
+export function setPackageBudgetGuard(check){packageBudgetGuard=check;}
 let rules = null;
 let loadError = null;
 async function loadRules() {
@@ -110,7 +112,7 @@ export async function checkGuards(prev, next) {
     p[name] = parse(prev?.[name]);
     n[name] = parse(next[name]);
   }
-  return rules.guardViolations(p, n);
+  return [...rules.guardViolations(p,n),...(packageBudgetGuard&&changed.includes("linkPlanItem")?await packageBudgetGuard(p,n):[])];
 }
 
 /** The 409 body for a refused write. */

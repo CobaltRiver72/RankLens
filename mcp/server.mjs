@@ -1,3 +1,4 @@
+import {registerClientPackageTools} from './tools/clientPackages.mjs';
 #!/usr/bin/env node
 // RankLens MCP server — reads a project's data from the hosted RankLens (or
 // exported files), and, against the hosted vault, WRITES the records Claude
@@ -1214,6 +1215,7 @@ registerServicesTools(server);
 registerReportAdminTools(server);
 registerReportCustomTools(server);
 registerReportTemplateTools(server);
+registerClientPackageTools(server);
 registerSmallGapTools(server);
 registerRecoverChecksTools(server);
 

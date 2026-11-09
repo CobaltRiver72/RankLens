@@ -1,3 +1,4 @@
+import {packageReport} from '../packages/report.ts';
 import { authoredResultBlock } from './authoredResults.ts';
 import { cloudDone, cloudPriority } from './cloudWords.ts';
 import { aiWords, competingShop, coreResult, EARLY_WORDS, marketWin, marketWords, measurementResult, priorityHope, topicLabel, clientResultText } from './resultWords.ts';
@@ -71,7 +72,7 @@ function publicationStrip(campaigns: readonly PublicationCampaign[]): string {
   }).join("");
 }
 export function v2Sections(input: ClientReport, _brand?: BrandSpec): IdSection[] {
-  const r = phoneReport(applySelection(input)), cards = resolvedCards(r), sections: IdSection[] = [];
+  const r = phoneReport(applySelection(packageReport(input))), cards = resolvedCards(r), sections: IdSection[] = [];
   const stablePriorities=!r.custom?.priorities&&!!(r.next.groups&&priorityGroupCards(r.next.groups,r.next.month));
   const nextBacklog=groupedPriorityBacklog(r.next);
   const hidden = new Set([...(r.hidden??[]),...(r.custom?.hidden??[])]);
@@ -107,7 +108,7 @@ export function v2Sections(input: ClientReport, _brand?: BrandSpec): IdSection[]
   add("baselineSetup",2,"Your services","Your core services",serviceResults.length?table(["Service","Where you stand"],serviceResults.map(v=>row([E(v.service.name),E(v.text)])).join("")):empty("Too early to tell. We are checking your services every month."));
   add("wins",3,"Wins","What got better",(cards.wins.length?`<div class="cards">${cards.wins.map((w,i)=>`<div class="win" data-report-key="win.${i}"><b>${E(w.title)}</b><p>${E(r.custom?.wins?w.sentence:w.title.includes("AI")||/answers naming you/i.test(w.title)?"AI tools mention your shop more often. We will keep checking each month.":"More people found your website through Google this month.")}</p></div>`).join("")}</div>`:empty("There are no confirmed gains to show yet."))+source(`RankLens summary. ${r.monthLabel}. Results come from the details in this report.`),"keep-source");
   add("honest",4,"The honest part","What went down, and what we are doing",`${cards.drops.length?cards.drops.map((d,i)=>`<div class="down" data-report-key="drop.${i}"><h3>${E(r.custom?.drops?d.title:d.title.split(":")[0]+" fell this month.")}</h3><div class="row"><b>Why</b><span>${E(d.why)}</span><b>What we do</b><span>${E(r.custom?.drops?d.whatWeDo:`In ${r.next.monthLabel}, we will review the affected searches, pages and related work.`)}</span></div></div>`).join(""):empty("No confirmed drop was found this month.")}<p class="aside">Google makes both big changes and small ones. We do not control these changes. We track your checks, pages, listings and reviews.</p>${source(`Saved comparisons. ${r.monthLabel}. Causes are unknown unless recorded.`)}`);
-  add("next",5,"Next","Our next 3 priorities",`<div class="steps">${cards.priorities.map((p,i)=>`<div class="step" data-report-key="priority.${i}"><div class="n">${i+1}</div><p${stablePriorities?' data-report-key="description"':''}>${E(cloudPriority(p.text))}</p>${p.text.includes("cloud")?"":priorityHope(p.text)?`<p class="hope">${E(priorityHope(p.text))}</p>`:""}<span class="d">${E(p.date)}</span></div>`).join("")}</div>${nextBacklog.length?`<h3 class="s">Carried-forward work</h3>${table(["Work","Status","Original plan or due date"],nextBacklog.map(w=>row([E(w.title),E(w.status),E(w.dueOn||w.plannedFor?day(w.dueOn??w.plannedFor):"No date set")])).join(""))}`:""}${source(`Saved work plan. ${r.monthLabel}. Dates remain unset unless agreed.`)}`);
+  add("next",5,"Next",cards.priorities.length===3?"Our next 3 priorities":"Our next priorities",`<div class="steps">${cards.priorities.map((p,i)=>`<div class="step" data-report-key="priority.${i}"><div class="n">${i+1}</div><p${stablePriorities?' data-report-key="description"':''}>${E(cloudPriority(p.text,r.clientPackage))}</p>${p.text.includes("cloud")?"":priorityHope(p.text)?`<p class="hope">${E(priorityHope(p.text))}</p>`:""}<span class="d">${E(p.date)}</span></div>`).join("")}</div>${nextBacklog.length?`<h3 class="s">Carried-forward work</h3>${table(["Work","Status","Original plan or due date"],nextBacklog.map(w=>row([E(w.title),E(w.status),E(w.dueOn||w.plannedFor?day(w.dueOn??w.plannedFor):"No date set")])).join(""))}`:""}${source(`Saved work plan. ${r.monthLabel}. Dates remain unset unless agreed.`)}`);
   if (m) {
     const services=[...m.markets].sort((a,b)=>marketWin(b)-marketWin(a));
     const leader=(service:typeof services[number])=>{
@@ -245,7 +246,8 @@ section,table,.tiles,.cards,.steps,.grids,.prcard,.vis{min-width:0}td,th{overflo
 `;
 /** Same renderer serves the app, shared pages, HTML exports and headless PDF. */
 export function renderV2(input:ClientReport,brand:BrandSpec=SP_BRAND,automaticCopy=false):string {
-  const r=phoneReport(applySelection(input)),editorial=r.editorial??resolveEditorial();
+  if(input.clientPackage?.effective?.reportType==="none")return "";
+  const r=phoneReport(applySelection(packageReport(input))),editorial=r.editorial??resolveEditorial();
   const gone=[...new Set([...(r.hidden??[]),...(r.custom?.hidden??[])])];
   const kpiBlocks=(r.custom?.kpis??[]).flatMap(k=>{
     const result=r.kpis?.find(x=>x.id===k.id);if(!result)return [];

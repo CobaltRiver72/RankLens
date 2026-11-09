@@ -207,6 +207,14 @@ const ownerSettings = createOwnerSettings({
     vault.activity.appendPerson([{ uid: `tz|${at}`, at, table: "ownerSetting", key: "timeZone", projectId: null, status: "updated", title: "Time zone", before: { timeZone: before }, after: { timeZone: after } }]),
 });
 const ownerSettingsApi = createOwnerSettingsApi({ settings: ownerSettings, sendJson: json });
+const {createClientPackages,createClientPackagesApi}=await import('./clientPackages.mjs');
+const {readJsonBody:readPackageBody}=await import('./v1Api.mjs');
+const packageVault=(await import('./placementMonitor.mjs')).createInProcessVault(vault.handle,'packages');
+const clientPackages=createClientPackages({dir:VAULT_DIR,vault:packageVault});
+await clientPackages.load();
+(await import('./vaultGuards.mjs')).setPackageBudgetGuard((prev,next)=>clientPackages.guard(prev,next));
+const clientPackagesApi=createClientPackagesApi({packages:clientPackages,sendJson:json,readBody:readPackageBody});
+
 /** The DataForSEO balance last read (GET /api/dataforseo/balance), kept a minute. */
 let dfsBalance = null;
 /** The balance, from DataForSEO's free user_data call: kept a minute (`fresh` asks again, at most every 10 s). Read for the SERP pages and by the spend ledger. */
@@ -422,6 +430,7 @@ const offsite = createOffsiteBackup({
         { name: "clients.json", path: path.join(process.env.RANKLENS_DATA_DIR, "clients.json") },
         // The owner's settings (the time zone): one small file, kept with the rest.
         ...((await fs.stat(ownerSettings.file).then(() => true, () => false)) ? [{ name: "owner-settings.json", path: ownerSettings.file }] : []),
+        ...((await fs.stat(clientPackages.file).then(()=>true,()=>false))?[{name:"client-packages.json",path:clientPackages.file}]:[]),
         ...(fileKeys ? [{ name: "files-keys.json", path: fileKeys }] : []),
       ],
     };
@@ -897,6 +906,8 @@ async function handleRequestInner(req, res) {
       }
       if (await apiKeysApi(req, res, url)) return;
     }
+
+    if(pathname.startsWith('/api/packages')||pathname.startsWith('/api/client-package')){if(await clientPackagesApi(req,res,url))return;}
 
     // The owner's settings: the time zone (ownerSettings.mjs).
     if (pathname === "/api/settings/owner") {
@@ -1651,7 +1662,7 @@ async function startMarket() {
       const performance=createGbpPerformance({db:reportStore.db,google:createGbpPerformanceGoogle({getToken:()=>gscConnection.getAccessToken(),hasScope:gscConnection.hasScope}),readProject:async id=>(await M2.createInProcessVault(vault.handle,"gbp-performance").read(["project"]))?.tables.project?.find(p=>p.id===id),sendJson:json});
       const {createOnboardingStatus}=await import("./onboardingStatus.mjs");
       const reportTrackingGate=createOnboardingStatus({vault:M2.createInProcessVault(vault.handle,"report-tracking-gate"),market:()=>marketStoreRef,ai:()=>aiStoreRef,gsc:()=>gscAccess,reports:()=>reportStore});
-      const svc = createReportService({ readScope:(snapshot,fn)=>vault.withReadSnapshot(snapshot,fn), workPlanGate:clientId=>reportTrackingGate.status(clientId), performance, zone:()=>ownerSettings.timeZone(), store: opened2.store, vault: M2.createInProcessVault(vault.handle, "reports"), evidence, costs: async () => (costApi ? await costApi.portfolioSection() : null), patterns: async () => (await (await getLearnData()).playbook({ client: "all" })).patterns, /* the playbook table (docs/DATA-PLAN.md §5.5): Year in review and the CEO portfolio */ /* Share of market snapshots (src/lib/market/share.ts): the overview as of a day, from what is stored */ overviewAt: async (clientId, at) => (await getMarketOverview()).overviewAt(clientId, at), sendJson: json });
+      const svc = createReportService({ packages:clientPackages, readScope:(snapshot,fn)=>vault.withReadSnapshot(snapshot,fn), workPlanGate:clientId=>reportTrackingGate.status(clientId), performance, zone:()=>ownerSettings.timeZone(), store: opened2.store, vault: M2.createInProcessVault(vault.handle, "reports"), evidence, costs: async () => (costApi ? await costApi.portfolioSection() : null), patterns: async () => (await (await getLearnData()).playbook({ client: "all" })).patterns, /* the playbook table (docs/DATA-PLAN.md §5.5): Year in review and the CEO portfolio */ /* Share of market snapshots (src/lib/market/share.ts): the overview as of a day, from what is stored */ overviewAt: async (clientId, at) => (await getMarketOverview()).overviewAt(clientId, at), sendJson: json });
       reportsApi = svc;
       if (!/^(0|false|off|no)$/i.test((process.env.RANKLENS_REPORTS ?? "").trim())) svc.start();
     });

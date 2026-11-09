@@ -71,7 +71,7 @@ function guardedHtml(report, preparedBy, brand = SP_BRAND) {
  *   sendJson: Function, now?: () => number, log?: Console,
  * }} o
  */
-export function createReportService({ store, vault, buildFor, available = null, evidence = null, snapshotFor, patterns = async () => null, costs = null, overviewAt = null, sendJson, now = Date.now, log = console, liveTtlMs = 30_000, workPlan = null, workPlanGate = null, performance = null, readScope = null, zone = () => "America/Los_Angeles" }) {
+export function createReportService({ store, vault, buildFor, available = null, evidence = null, snapshotFor, patterns = async () => null, costs = null, overviewAt = null, sendJson, now = Date.now, log = console, liveTtlMs = 30_000, packages = null, workPlan = null, workPlanGate = null, performance = null, readScope = null, zone = () => "America/Los_Angeles" }) {
   let timer = null;
   let baselineTimer = null;
   let summaryTimer = null;
@@ -105,7 +105,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
   workPlan ??= vault.patch ? createReportWorkPlan({vault,now,zone,contextFor:async(p,targetMonth)=>{
     const reportMonth=prevMonth(targetMonth), months=[...new Set([reportMonth,...store.months().filter(m=>m<=reportMonth)])].sort().reverse();
     const priorities=months.map(month=>({month,rows:editsFor(p.id,month).priorities??[]})).find(x=>x.rows.some(p=>/\b(add|improve|write|prepare|update|revise|answer|build|continue)\b/i.test(p.text)));
-    return {approvedPriorities:(priorities?.rows??[]).map((priority,i)=>({...priority,id:`${priorities.month}:priority:${i}`,source:'report-draft-priority'}))};
+    return {...(packages?{clientPackage:await packages.get(p.id,targetMonth)}:{}),approvedPriorities:(priorities?.rows??[]).map((priority,i)=>({...priority,id:`${priorities.month}:priority:${i}`,source:'report-draft-priority'}))};
   }}) : null;
   const ownerDate=async(ms=now())=>new Intl.DateTimeFormat('en-CA',{timeZone:typeof zone==='function'?await zone():zone,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(ms));
   const fleetMigration=async({dryRun=true}={})=>policy?.migrate((await vault.read(['project']))?.tables.project??[],{dryRun})??{dryRun,version:REPORT_POLICY_VERSION,note:'Policy store unavailable'};
@@ -211,7 +211,8 @@ export function createReportService({ store, vault, buildFor, available = null, 
     if (custom?.kpis) custom.kpis = custom.kpis.filter((k) => reportMetricAllowed(k.metric, settingsOf(prefsFor(clientId))));
     const next = nextMonthOf(month);
     const goals = buildGoalsPart({ month, nextMonth: next, last: store.goals.get(clientId, month)?.goals, next: store.goals.get(clientId, next)?.goals, marketShare: base.marketShare, measurementBasis:base.setup?.cohort&&base.setup?.version?{calculationVersion:base.setup.version,cohort:base.setup.cohort}:null });
-    const decorated = { ...base, editorial:resolveEditorial(store.editorial?.get().settings, prefsFor(clientId), editsFor(clientId, month)), ...(custom ? { custom } : {}), ...(goals ? { goals } : {}) };
+    const clientPackage=packages?.peek(clientId,base.client.name,month);
+    const decorated = { ...base, ...(clientPackage?{clientPackage,notes:[...(base.notes??[]).filter(n=>!n.startsWith("Package: ")),...clientPackage.warnings.map(w=>"Package: "+w)]}:{}), editorial:resolveEditorial(store.editorial?.get().settings, prefsFor(clientId), editsFor(clientId, month)), ...(custom ? { custom } : {}), ...(goals ? { goals } : {}) };
     const copyWarnings=copyFor(decorated,prefsFor(clientId).content,editsFor(clientId,month).content).warnings;
     decorated.readiness=reportReadiness(decorated,[...copyWarnings,...headlineNumberWarnings(decorated)]);
     decorated.glossary = glossaryEntries(renderReportHtml(decorated).split('<section id="glossary">')[0], decorated.editorial);
@@ -598,6 +599,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
     const run = inReadSnapshot(async () => {
       const p = await project(clientId);
       const cur = store.get(clientId, month, { body: true });
+      if(packages&&(await packages.get(clientId,month)).effective?.reportType==="none")throw bad(409,"package-no-report","This client’s package has no report. The stored draft is unchanged.");
       if (cur?.status === "approved") throw new Locked();
       policy?.migrate([p],{dryRun:false});
       const preparationExceptions=[];
@@ -760,7 +762,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
     return {
       month,
       identityReview:report?.search?.queryRows?.filter(q=>q.brandClass==="unclassified")??[],
-      policy:report?.policy??MONTHLY_STANDARD, readiness:report?reportReadiness(report,warnings):null, dataHealth:report?.readiness?.dataHealth??[], workSources:(report?.workGroups??[]).flatMap(g=>g.items), priorityProvenance:report?.next.items??[],
+      clientPackage:packages?.peek(clientId,report?.client.name??clientId,month)??null, packageWarnings:packages?.peek(clientId,report?.client.name??clientId,month).warnings??[], policy:report?.policy??MONTHLY_STANDARD, readiness:report?reportReadiness(report,warnings):null, dataHealth:report?.readiness?.dataHealth??[], workSources:(report?.workGroups??[]).flatMap(g=>g.items), priorityProvenance:report?.next.items??[],
       status: row?.status ?? "none",
       locked: row?.status === "approved",
       marketOptions: groupMarkets(((await vault.read(["trackedKeyword"]))?.tables.trackedKeyword ?? []).filter((k) => k.projectId === clientId && k.status !== "retired"), { cities: (await project(clientId)).cities ?? [] }).map((m) => ({ id: m.id, label: `${m.service} in ${m.area}` })),

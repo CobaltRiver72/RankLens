@@ -1,3 +1,4 @@
+import {PackageCatalog} from './client/Package';
 // ---------------------------------------------------------------------------
 // Settings: what the owner runs RankLens with, in one place (Kalraj, 2026-10-29: "keys and limits and everything").
 //
@@ -28,6 +29,7 @@ import { fmtMoney } from "@/lib/ui/format";
 import { fmtInt } from "@/lib/utils";
 
 const TABS = [
+  {id:"packages",label:"Client packages"},
   { id: "limits", label: "Daily limits" },
   { id: "keys", label: "Keys and tokens" },
   { id: "backups", label: "Backups" },
@@ -199,6 +201,7 @@ export function Settings() {
       <PageHeader title="Settings" subtitle="What RankLens runs with: daily spend limits, API keys and tokens, sign-ins, backups. For every client." />
       <Tabs label="Settings" tabs={[...TABS]} value={tab} onChange={setTab} />
       {tab === "limits" && <DailyLimits />}
+      {tab === "packages" && <PackageCatalog />}
       {tab === "keys" && (
         <>
           <ApiConnections />

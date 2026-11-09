@@ -251,6 +251,7 @@ export interface ClientReport {
   dataStates?: ReportDataStates;
   readiness?: import("./health.ts").ReportReadiness;
   policy?: {version:string;name:string;comparisonBasis:string;[key:string]:unknown};
+  clientPackage?: import('../packages/model.ts').ClientPackage;
   setup?: {asOf:string;baselineOn:string|null;keywords:number;scheduledGrids:number;completedScans:number;prompts:number;answers:number;services:{name:string;url?:string;state:string;query?:string;queries?:string[];date?:string}[];version:string;cohort:string};
   editorial?: ReportEditorial;
   glossary?: ReturnType<typeof glossaryEntries>;

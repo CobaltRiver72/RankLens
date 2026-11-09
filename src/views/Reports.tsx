@@ -1,3 +1,4 @@
+import {PackageWarning} from './client/Package';
 import { IdentityReview } from "./reports/IdentityReview";
 import { GbpPerformance } from "./reports/GbpPerformance";
 import {downloadMonthlyPdf} from "@/lib/reports/client";
@@ -71,6 +72,7 @@ export function Reports() {
   const [view, setView] = useScreenTab<ReportView>("monthly", TABS.map((x) => x.id));
   return (
     <ScrollView>
+      <PackageWarning client={useAppState().projectId}/>
       <PageHeader title="Reports" subtitle="Read a client's report, approve it, and send it yourself. RankLens never sends one." />
       <Tabs label="Kind of report" tabs={TABS} value={view} onChange={setView} />
       {view === "since" || view === "year" ? (

@@ -1,3 +1,4 @@
+import {ClientPackagePanel} from './client/Package';
 // ---------------------------------------------------------------------------
 // The client record — the page you open to remember who this is.
 //
@@ -94,8 +95,8 @@ const KINDS: { v: BusinessKind; label: string }[] = [
   { v: "other", label: "Other" },
 ];
 
-type Tab = "setup" | "business" | "location" | "owner" | "services" | "areas" | "profiles" | "intake";
-const TAB_IDS: Tab[] = ["setup", "business", "location", "owner", "services", "areas", "profiles", "intake"];
+type Tab = "package" | "setup" | "business" | "location" | "owner" | "services" | "areas" | "profiles" | "intake";
+const TAB_IDS: Tab[] = ["package","setup", "business", "location", "owner", "services", "areas", "profiles", "intake"];
 
 const SUBTITLE = "Who this business is, who runs it, and which profiles they hold: the record every other page refers to.";
 
@@ -297,6 +298,7 @@ export function Client() {
   const pinConfirmed = !!project.homePoint?.confirmedAt;
 
   const tabs: TabItem<Tab>[] = [
+    {id:"package",label:"Package"},
     {
       id: "setup",
       label: (
@@ -398,6 +400,7 @@ export function Client() {
       />
 
       {tab === "setup" && <Setup project={project} />}
+      {tab === "package" && <ClientPackagePanel key={project.id} client={project.id}/>}
 
       {tab === "business" && (
         <div className="space-y-6">

@@ -1,9 +1,11 @@
+import {packagePlan,type ClientPackage} from '../packages/model.ts';
 import { buildWorkItem, type Clock } from '../work/model.ts';
 import type { WorkItem } from '../work/types.ts';
 export const WORK_SCOPE_VERSION='2026-11-06-monthly-scope-v3';
 export interface ScopeProject {id:string;name:string;business?:{gbpPrimaryCategory?:string;gbpAdditionalCategories?:string[]};reportScope?:{off?:boolean;owner?:string;postingCadence?:string;exceptions?:string[]}}
 export interface ScopeService {id:string;projectId:string;name:string;url?:string;keywords?:string[];core?:boolean;nameConfirmed?:boolean}
 export interface ScopeContext {
+  clientPackage?:ClientPackage;
   serviceGaps?:{serviceId:string;reason:string}[];
   /** Name retained for the saved owner-copy catalog. `approved` must be explicit; ordinary copy is only recorded. */
   approvedPriorities?:{id?:string;text:string;date?:string;dueOn?:string;owner?:string;approved?:boolean;source?:string}[];
@@ -18,6 +20,11 @@ const specificKinds=new Set(['faq','copy','service-page','new-page','headings','
 const live=(w:WorkItem)=>['planned','doing'].includes(w.status);
 /** Only internal plans. They cannot publish, claim work done, set a numerical goal or overwrite an older due date. */
 export function recurringScopeCandidates(p:ScopeProject, month:string, services:readonly ScopeService[], work:readonly WorkItem[], clock:Clock, context:ScopeContext={}) {
+  if(context.clientPackage){
+    const pkg=context.clientPackage,plan=packagePlan(pkg,month,work);
+    const puts=plan.drafts.filter(d=>!d.existingId).map(d=>({...buildWorkItem({projectId:p.id,kind:d.kind,title:d.title,subjectKind:'site',status:'planned',plannedFor:month,dedupeKey:d.dedupeKey,source:'client-package',createdBy:'report-policy',reason:`${pkg.packageName}: ${d.quantity} ${d.unit}`},`wi|package|${p.id}|${d.dedupeKey}`,clock),packageId:pkg.packageId,packageQuantity:d.quantity,packageUnit:d.unit,owner:p.reportScope?.owner||'Unassigned agency role',planStatus:'proposed' as const,clientLine:d.title}));
+    return {puts,reused:plan.drafts.flatMap(d=>d.existingId?[d.existingId]:[]),exceptions:plan.warnings.map((message,index)=>({id:`package:${p.id}:${index}`,message,action:'Review the client package in Client → Package.'}))};
+  }
   if(p.reportScope?.off)return {puts:[] as WorkItem[],exceptions:[] as {id:string;message:string;action:string}[],reused:[] as string[]};
   const mine=work.filter(w=>w.projectId===p.id),own=services.filter(s=>s.projectId===p.id&&s.core&&s.nameConfirmed!==false);
   const exceptions:{id:string;message:string;action:string}[]=[],puts:WorkItem[]=[],reused:string[]=[];
