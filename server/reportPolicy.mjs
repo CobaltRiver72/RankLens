@@ -3,8 +3,8 @@ import { profileTaggingInstruction } from "../src/lib/report/gbpPart.ts";
 // One dynamic policy, separate from owner copy. Membership and migrations are versioned; preferences and approved pages stay intact.
 import { CALCULATION_VERSION } from '../src/lib/report/measurement.ts';
 export const REPORT_POLICY_VERSION=CALCULATION_VERSION;
-export const REPORT_RELEASE_ID='report-results-2026-11-09-1c';
-export const REPORT_PRESENTATION_VERSION='2026-11-09-numeric-results-1c';
+export const REPORT_RELEASE_ID='report-results-2026-11-09-1c-r2';
+export const REPORT_PRESENTATION_VERSION='2026-11-09-numeric-results-1c-r2';
 export const MONTHLY_STANDARD={name:'Monthly standard v3',presentationVersion:REPORT_PRESENTATION_VERSION,visibility:{profileActions:false},clientWords:{results:'numbers retained; subjects retained; wins first',ranks:'one actual search per row; numeric positions',kpis:'numeric results with plain labels',ai:'counts retained; fewer than five answers grouped by subject',competitors:'verified shop names only',method:'internal JSON only',cloudLinks:'Kalraj verbatim; saved counts retained under Rule 0',glossary:'final visible terms; cloud links definition required'},version:REPORT_POLICY_VERSION,calculationVersion:CALCULATION_VERSION,comparisonBasis:'monthly totals',weighting:'saved preference; Search Console impressions when volume is absent',sections:{baselineSetup:'required',aiKeywords:'when evidence or a missing-source reason exists',onpageWork:'all eligible completed work',gbp:'listing comparisons and website attribution; native actions retained internally'},scope:{listing:'monthly',posts:'weekly',clientPriority:'monthly'},goals:'proposal only'};
 export function activeSeo(p){return !!p && !p.trashedAt && !p.deletedAt && !p.archivedAt && !['inactive','archived','cancelled'].includes(p.status) && p.seo!==false && !p.isSample && !/\(sample\)/i.test(p.name??'');}
 // Fingerprint of the obsolete November 4 batch default. A deliberate owner hide or any different hidden set is retained for review.
