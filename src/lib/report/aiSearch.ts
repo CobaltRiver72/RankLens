@@ -1,3 +1,4 @@
+import { aiWords, competingShop, EARLY_WORDS, topicLabel } from './resultWords.ts';
 // ---------------------------------------------------------------------------
 // "Showing up in AI search" and "AI answers for your main searches" in the monthly client report.
 //   - the first is the questions customers ask the AI tools (src/lib/ai/report.ts): per tool, named in X of Y answers against the month before, who the
@@ -8,7 +9,7 @@
 // is not listed. Pure: the server reads the boards (server/aiApi.mjs `/api/ai/report-keywords`) and passes them in.
 // ---------------------------------------------------------------------------
 
-import { MIN_AI_READINGS, overviewWords, type OverviewCounts } from "../ai/sample.ts";
+import { MIN_AI_READINGS, type OverviewCounts } from "../ai/sample.ts";
 import type { AiReportPart } from "../ai/report.ts";
 import type { KeywordBoard, UnavailableAiCounts } from "../ai/keywords.ts";
 import { platformLabel } from "../ai/keywords.ts";
@@ -109,7 +110,6 @@ export function recountAiKeywordsPart(part:AiKeywordsPart,rows:AiKeywordRow[]):A
 }
 
 const x = (r: Rate) => `${r.hits} of ${r.of}`;
-const monthName = (m: string) => new Date(`${m}-15T00:00:00Z`).toLocaleDateString("en-US", { month: "long", timeZone: "UTC" });
 
 /** The headline lines these two parts give the report's opening. */
 export function aiHeadline(ai: AiReportPart | null | undefined, k: AiKeywordsPart | null | undefined, client: string): { s: number; t: string }[] {
@@ -159,22 +159,12 @@ export function renderAiSearchHtml(a: AiReportPart, client: string, monthLabel: 
   return `<section><h2>Showing up in AI search</h2>${blocks.join("")}</section>`;
 }
 
-const OVERVIEW_TEXT: Record<Exclude<AiOverviewWord, null>, string> = { "shown-you": "Shown, and it names you", "shown-other": "Shown, without you", none: "No AI box", unread: "Shown, not read" };
 
 /** "AI answers for your main searches". At most `max` searches; the rest are summed. */
-export function renderAiKeywordsHtml(k: AiKeywordsPart, max = 15): string {
-  const shown = k.rows.slice(0, max);
-  const answers = k.answersOn !== false;
-  const unavailableCounts=k.unavailableCounts;
-  const unavailableLine=unavailableCounts?([['failed','failed'],['unread','unread'],['noAnswer','with no readable reply'],['queued','queued'],['posted','awaiting a result']] as const).filter(([key])=>unavailableCounts[key]>0).map(([key,label])=>`${unavailableCounts[key]} ${label}`).join('; '):'';
-  const dateRange=(d:{firstAt:number;lastAt:number}|null|undefined)=>d?`${new Date(d.firstAt).toISOString().slice(0,10)} to ${new Date(d.lastAt).toISOString().slice(0,10)} UTC`:"source dates not retained";
-  const overview = k.overviewOn !== false;
-  const rest = k.rows.slice(max);
-  const cellOv = (o: AiOverviewWord) => (o ? `<td>${OVERVIEW_TEXT[o]}</td>` : `<td class="was">Not checked</td>`);
-  const restRate = {hits:rest.reduce((n,r)=>n+r.named.hits,0),of:rest.reduce((n,r)=>n+r.named.of,0)};
-  const restLine = answers && rest.length ? `<p class="sub">And ${rest.length} more search${rest.length === 1 ? "" : "es"}: ${restRate.of ? `the AI tools named you in ${x(restRate)} readable answers` : "no readable search-based AI answer was retained"}.</p>` : "";
-  return `<section><h2>AI answers for your main searches</h2><p class="sub">${answers ? `Each search typed to the AI tools (${esc(k.tools.filter((t) => !/overview/i.test(t)).join(", "))}). ${esc(monthName(k.month))}: ${k.named.of?`the AI tools named you in <strong>${esc(x(k.named))}</strong> readable answers${k.before ? `, against ${esc(x(k.before))} the month before` : ""}`:"no readable search-based AI answer was saved"}.` : ""}${overview ? " Google’s AI box is counted separately below." : ""}</p>${answers&&unavailableLine?`<p class="sub">Other stored answer attempts: ${esc(unavailableLine)}. These are outside the readable-answer mention and citation counts.</p>`:""}${answers?`<p class="sub">${esc(k.comparisonReason??"Earlier search samples have not been verified comparable.")} Source dates: ${esc(dateRange(k.sourceDates))}. ${esc(k.sourceScope??"")}</p>`:""}${table(
-    `<th>Search</th>${answers ? '<th class="n">Named by</th><th class="n">The month before</th>' : ""}${overview ? "<th>Google's AI box</th>" : ""}${answers ? "<th>Named instead</th>" : ""}`,
-    shown.map((r) => `<tr><td>${esc(r.keyword)}${r.sourceDates?`<div class="sub">${esc(dateRange(r.sourceDates))}</div>`:""}</td>${answers ? `<td class="now n">${r.named.of ? `${esc(x(r.named))}${r.sufficient ? "" : " (too few readings yet)"}` : "No readable answer"}</td><td class="was n">${r.before ? esc(x(r.before)) : r.previousObserved ? `${esc(x(r.previousObserved))} (not comparable)` : "Not asked"}</td>` : ""}${overview ? (r.overviewCounts ? `<td>${esc(overviewWords(r.overviewCounts))}</td>` : cellOv(r.overview)) : ""}${answers ? `<td>${r.instead.length ? esc(r.instead.join(", ")) : r.named.of ? '<span class="was">Nobody named</span>' : '<span class="was">No readable answer</span>'}</td>` : ""}</tr>`).join(""),
-  )}${answers&&shown.some(r=>r.platforms?.length)?`<h3>Answers by search and tool</h3>${table('<th>Search and tool</th><th class="n">Named in</th><th class="n">Cited your site</th><th>Actual source dates</th>',shown.flatMap(r=>(r.platforms??[]).map(p=>`<tr><td>${esc(r.keyword)}: ${esc(p.label)}</td><td class="n">${p.named.of ? `${esc(x(p.named))}${p.named.of<MIN_AI_READINGS?" (too few readings yet)":""}` : "No readable answer"}</td><td class="n">${p.cited.of ? esc(x(p.cited)) : "No readable answer"}</td><td>${esc(dateRange(p))}</td></tr>`)).join(''))}`:""}${answers&&k.unavailable?.length?`<h3>Searches without a readable answer</h3><p class="sub">${k.coverage?.readableSearches??k.rows.filter(r=>r.named.of>0).length} searches have readable answer evidence; ${k.unavailable.length} do not. These missing answers are outside the mention and citation counts.</p><ul>${k.unavailable.map(r=>`<li>${esc(r.keyword)}: ${esc(r.reason)}</li>`).join("")}</ul>`:""}${restLine}</section>`;
+export function renderAiKeywordsHtml(k: AiKeywordsPart, max = 15, label:(query:string)=>string=topicLabel): string {
+  const rows=[...k.rows].sort((a,b)=>Number(b.sufficient&&b.named.of>=MIN_AI_READINGS&&b.named.hits>0)-Number(a.sufficient&&a.named.of>=MIN_AI_READINGS&&a.named.hits>0)).slice(0,max);
+  const answer=(r:AiKeywordRow)=>k.answersOn!==false?aiWords(r.named,label(r.keyword),r.sufficient===true):r.overviewCounts?aiWords({hits:r.overviewCounts.named,of:r.overviewCounts.readable},label(r.keyword),undefined,"Google's AI answers"):EARLY_WORDS;
+  const all=[...rows.map(r=>({topic:label(r.keyword),text:answer(r),names:r.instead.map(competingShop).filter((name):name is string=>!!name)})),...(k.unavailable??[]).slice(0,Math.max(0,max-rows.length)).map(r=>({topic:label(r.keyword),text:EARLY_WORDS,names:[] as string[]}))];
+  const competitors=k.answersOn!==false&&all.some(r=>r.names.length);
+  return `<section><h2>AI answers for your main searches</h2>${table(`<th>Service</th><th>What this means</th>${competitors?'<th>Other shops mentioned</th>':''}`,all.map(r=>`<tr><td>${esc(r.topic)}</td><td>${esc(r.text)}</td>${competitors?`<td data-competitor-cell="true">${esc(r.names.join(', '))}</td>`:''}</tr>`).join(''))}<p>We check these services every month.</p></section>`;
 }

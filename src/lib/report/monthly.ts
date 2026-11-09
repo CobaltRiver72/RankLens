@@ -251,7 +251,7 @@ export interface ClientReport {
   dataStates?: ReportDataStates;
   readiness?: import("./health.ts").ReportReadiness;
   policy?: {version:string;name:string;comparisonBasis:string;[key:string]:unknown};
-  setup?: {asOf:string;baselineOn:string|null;keywords:number;scheduledGrids:number;completedScans:number;prompts:number;answers:number;services:{name:string;url?:string;state:string;query?:string;date?:string}[];version:string;cohort:string};
+  setup?: {asOf:string;baselineOn:string|null;keywords:number;scheduledGrids:number;completedScans:number;prompts:number;answers:number;services:{name:string;url?:string;state:string;query?:string;queries?:string[];date?:string}[];version:string;cohort:string};
   editorial?: ReportEditorial;
   glossary?: ReturnType<typeof glossaryEntries>;
   client: { id: string; name: string; domain?: string; cities?: string[]; knownQueryAreas?: string[] };

@@ -1,3 +1,4 @@
+import { CLOUD_DEFINITION } from './cloudWords.ts';
 // Shared report words. Saved once for the agency; reports freeze their resolved
 // settings so approval never changes a page when defaults are edited later.
 import { clientTextProblem, normaliseNote, type ReportPrefs, type DraftEdits } from "./custom.ts";
@@ -16,24 +17,25 @@ We believe Google is working to fix this. Part of our job is to watch for it eve
 export interface GlossaryTerm { term: string; forms: string[]; definition: string; off?: boolean }
 const seed = (term: string, definition: string, forms: string[] = []): GlossaryTerm => ({term, definition, forms});
 export const REPORT_GLOSSARY: readonly GlossaryTerm[] = [
-  seed("Ranking", "where your shop shows up on Google's list. Number 1 is the top.", ["rank", "ranks", "rankings", "position"]),
+  seed("Ranking", "where your shop shows up on Google's list. The top shop appears first.", ["rank", "ranks", "rankings", "position"]),
   seed("Average position", "Google's measured average across the search appearances it recorded. It varies by search, device, place and date."),
   seed("Appearances (impressions)", "how many times your shop showed up on someone's screen.", ["appearances", "appearance", "appeared", "impressions"]),
   seed("Clicks", "how many times someone tapped your link.", ["clicked", "click"]),
   seed("Organic", "free results, not ads."),
   seed("Google Business Profile", "your shop's listing with the map, phone number, and photos.", ["business profile", "GBP"]),
+  seed("Cloud links", CLOUD_DEFINITION, ["cloud link"]),
   seed("Links", "other websites that point to yours. Google treats them like votes of trust."),
   seed("Listings", "your shop's name, address, and phone number on sites like Yelp."),
   seed("Schema", "hidden information on your website that tells Google what your business is and what you sell."),
   seed("AI search", "tools like ChatGPT and Gemini that answer questions in a chat instead of a list of links.", ["AI tools", "AI answers", "ChatGPT", "Gemini"]),
   seed("Algorithm", "the rules Google uses to decide who shows up first."),
-  seed("Search visibility", "how well your shop shows up across Google, the Google map and AI answers for the searches we track, out of 100.", ["market share", "share of the market"]),
-  seed("Map grid", "a check of the Google map from many spots around your shop. It shows where nearby customers see you in the top 3.", ["grid"]),
-  seed("Google map top 3", "the three shops Google shows first on the map, above the regular list.", ["map pack", "top 3 on the map", "map's top 3", "map top 3"]),
+  seed("Search visibility", "how well your shop shows up across Google, the Google map and AI answers for the searches we track, each month.", ["market share", "share of the market"]),
+  seed("Map grid", "a check of the Google map from many spots around your shop. It shows where nearby customers see you near the top.", ["grid"]),
+  seed("Google map top three", "the three shops Google shows first on the map, above the regular list.", ["map pack", "top 3 on the map", "map's top 3", "map top 3", "top three on the Google map"]),
   seed("Leads", "calls, form fills and other ways a customer reached out after visiting from Google."),
   seed("Press release", "a short news story about your business, sent to news and business websites that then publish it."),
   seed("Google's AI box", "the short answer Google writes at the top of some searches.", ["AI Overview", "AI box"]),
-  seed("Page 1", "the first page of Google's regular results, the top 10."),
+  seed("First page", "the first page of Google's regular results.", ["page 1"]),
 ];
 export const termKey = (s: string) => s.trim().toLocaleLowerCase();
 export interface EditorialDefaults { note?: {text: string}; glossary?: Record<string, GlossaryTerm | null> }
@@ -115,11 +117,13 @@ function firstForm(text: string, term: GlossaryTerm): number {
 }
 export function glossaryEntries(html: string, editorial: ReportEditorial): (GlossaryTerm & {source:"agency"|"draft"; first:number})[] {
   const text = normalized(renderedText(html));
-  return editorial.glossary.flatMap(term => {
+  const terms=editorial.glossary.filter(t=>termKey(t.term)!=="cloud links");
+  terms.push(seed("Cloud links",CLOUD_DEFINITION,["cloud link"]));
+  return terms.flatMap(term => {
     const key = termKey(term.term), override = editorial.overrides[key];
-    if (term.off || override === false) return [];
+    if (termKey(term.term)!=="cloud links" && (term.off || override === false)) return [];
     const first = firstForm(text, term);
-    return Number.isFinite(first) ? [{...term, definition:typeof override === "string" ? override : term.definition, source:typeof override === "string" ? "draft" as const : "agency" as const, first}] : [];
+    return Number.isFinite(first) ? [{...term, definition:key==="cloud links"?CLOUD_DEFINITION:typeof override === "string" ? override : term.definition, source:typeof override === "string" ? "draft" as const : "agency" as const, first}] : [];
   }).sort((a,b) => a.first-b.first);
 }
 export function glossaryHtml(entries: ReturnType<typeof glossaryEntries>): string {
