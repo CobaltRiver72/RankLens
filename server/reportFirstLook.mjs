@@ -24,6 +24,6 @@ export function firstRankLook(store,project,tracked,month,devices=['mobile']){
 }
 export function firstAiLook(rows){
  const good=[...new Map(rows.filter(r=>!['failed','error','queued','posted','unread','no-answer'].includes(r.status)&&Number.isFinite(r.at)).map(r=>[r.id,r])).values()].sort((a,b)=>a.at-b.at),cycles=new Map(),groups=new Map();
- for(const r of good){if(!cycles.has(r.platform))cycles.set(r.platform,r.cycleAt);if(r.cycleAt!==cycles.get(r.platform))continue;const id=r.platform+'|'+day(r.at),g=groups.get(id)??{label:platformOf(r.platform)?.label??r.platform,hits:0,of:0,at:r.at};g.of++;if(r.mentioned)g.hits++;groups.set(id,g);}
+ for(const r of good){if(!cycles.has(r.platform))cycles.set(r.platform,{cycle:r.cycleAt,day:day(r.at)});const first=cycles.get(r.platform);if(r.cycleAt!==first.cycle||day(r.at)!==first.day)continue;const id=r.platform+'|'+day(r.at),g=groups.get(id)??{label:platformOf(r.platform)?.label??r.platform,hits:0,of:0,at:r.at};g.of++;if(r.mentioned)g.hits++;groups.set(id,g);}
  return [...groups.values()];
 }

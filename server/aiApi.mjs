@@ -344,7 +344,7 @@ export function createAiApi({ store, scheduler, vault, sendJson, marketStore = n
       }
       if(req.method==='GET' && path==='/api/ai/first-look'){
         const {p}=await load(client);
-        return sendJson(res,200,{ok:true,readings:firstAiLook(counted(p,store.rows(p.id,{from:0,to:now()})))}),true;
+        return sendJson(res,200,{ok:true,basis:'first-readable-day-v1',readings:firstAiLook(counted(p,store.rows(p.id,{from:0,to:now()})))}),true;
       }
       if (req.method === "GET" && path === "/api/ai/report") {
         const { p } = await load(client);
