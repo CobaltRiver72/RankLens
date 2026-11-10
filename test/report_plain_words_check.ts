@@ -6,6 +6,7 @@ import {CLOUD_DONE,CLOUD_NEXT,CLOUD_DEFINITION} from '../src/lib/report/cloudWor
 import {buildReport,renderReportHtml} from '../src/lib/report/monthly.ts';
 import {monthlyInput} from './lib/brandFixture.ts';
 import type {KeywordRank} from '../src/lib/report/rankings.ts';
+import {autoCards,resolvedCards} from '../src/lib/report/cards.ts';
 assert.equal(positionText(4),'#4');
 assert.equal(positionText(null,{state:'checked-not-found',value:null,depth:20}),'Not in top 20');
 assert.equal(positionText(1,{state:'failed',value:1}),'Not checked','Failed source cannot become a winning rank');
@@ -18,6 +19,19 @@ assert.match(ai,/ppf hialeah/);assert.match(ai,/1 of 5 answers/);assert.match(ai
 assert.equal(clientResultText('<p>#4; 1,240 times shown; 38 clicks; measured UTC</p>'),'<p>#4; 1,240 times shown; 38 clicks;  </p>');
 assert.equal(competingShop('local.yahoo.com'),null);
 const r=buildReport(monthlyInput());
+const polish=structuredClone(r);
+polish.search={...r.search!,totals:{...r.search!.totals,ctr:0.00449,impressions:27901},previous:{...r.search!.totals,ctr:0.00451,impressions:30000},vsPrevious:{...r.search!.vsPrevious,ctr:-0.44,impressions:-7}};
+assert.doesNotMatch(JSON.stringify(autoCards(polish)),/Shown and clicked: 0.4%, from 0.4%/);
+polish.search.previous!.ctr=0.00448;
+assert.doesNotMatch(JSON.stringify(autoCards(polish)),/Shown and clicked/,'Subprecision changes cannot produce identical percentages');
+polish.search.previous!.ctr=0.005;
+assert.match(JSON.stringify(autoCards(polish)),/Shown and clicked: 0.4%, from 0.5%/,'Changed percentages remain numeric');
+assert.match(JSON.stringify(autoCards(polish)),/27,901/);
+polish.custom={drops:[{title:'Times shown in Google: 27901, down 7%',why:'Owner reason.',whatWeDo:'Owner action.'},{title:'Shown and clicked: 0.4%, from 0.4%',why:'Owner reason.',whatWeDo:'Owner action.'}]};
+const originalPolish=JSON.stringify(polish);
+assert.equal(resolvedCards(polish).drops.length,1);assert.equal(resolvedCards(polish).drops[0].title,'Times shown in Google: 27,901, down 7%');assert.equal(JSON.stringify(polish),originalPolish);
+for(const name of ['Mr. Dentless','DecoTinting','Buffalo Car Care'])assert.deepEqual(ownerPressStatus({...r,month:'2026-10',client:{...r.client,name}}),{state:'sent',line:'Your press release was sent out on November 9, 2026. Indexing will be checked after publication.',source:'Kalraj, report polish, 2026-11-10'});
+assert.match(renderReportHtml({...r,month:'2026-10',monthLabel:'October 2026',rankings:null}),/Your rank tracking has no results for October yet\./);
 r.setup={asOf:'2026-11-09',baselineOn:null,keywords:2,scheduledGrids:1,completedScans:1,prompts:1,answers:12,version:'test',cohort:'evidence',services:[{name:'Ceramic coating',query:'coating hialeah'},{name:'Window tinting',query:'tint hialeah'}]};
 r.search={...r.search!,queryRows:[{query:'coating hialeah',impressions:1240,clicks:38,position:4,ctr:38/1240}],previousQueryRows:[{query:'coating hialeah',impressions:1000,clicks:30,position:5,ctr:.03}],previous:{...r.search!.totals},previousPeriod:{start:'2026-09-01',end:'2026-09-30'}};
 const services=serviceSearchData(r);assert.match(services,/1,240/);assert.match(services,/38/);assert.match(services,/More than September/);assert.match(services,/Most shown service/);assert.match(services,/No search data is saved yet for: window tinting/);

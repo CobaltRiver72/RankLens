@@ -5,8 +5,9 @@ import type {DropCard,WinCard} from './custom.ts';
 import {canonicalService} from '../market/markets.ts';
 import {marketReading,competingShop} from './resultWords.ts';
 import {esc} from './brand/parts.ts';
+import {formatNumber as number} from './formatNumber.ts';
+export {formatNumber as number} from './formatNumber.ts';
 const key=(s:string)=>s.toLocaleLowerCase().trim().replace(/\s+/g,' ');
-export const number=(n:number|null|undefined,digits=0)=>n==null?'Not available':n.toLocaleString('en-US',{maximumFractionDigits:digits});
 export function sentenceService(topic:string):string {
  const at=topic.indexOf(' in '),service=at<0?topic:topic.slice(0,at),area=at<0?'':topic.slice(at);
  const proper=new Set(['XPEL','3M','STEK','SunTek','LLumar','Gtechniq','Gyeon','Tesla']);
@@ -61,7 +62,7 @@ export function winningNow(r:ClientReport):WinCard[]{
  if(google)out.push({number:'#'+google.google.rank,title:'First page of Google',sentence:`${sentenceService(google.service.name)}: #${google.google.rank} on Google.`});
  if(!out.length){const rows=uniqueRankRows(r.rankings?.keywords??[]);const first=rows.find(k=>positionText(k.map.end,k.measurements?.map,k.mapRead!==false).startsWith('#')&&k.map.end!==null&&k.map.end<=3)||rows.find(k=>positionText(k.google.end,k.measurements?.google,k.computerRead!==false).startsWith('#')&&k.google.end!==null&&k.google.end<=10);if(first){const map=first.map.end!==null&&first.map.end<=3;out.push({number:'#'+(map?first.map.end:first.google.end),title:map?'Top 3 on the Google map':'First page of Google',sentence:`${searchSubject(first.keyword,first.location)}: #${map?first.map.end:first.google.end} ${map?'on the Google map':'on Google'}.`});}}
  const ai=r.ai?.platforms.find(p=>p.named.of>=5&&p.named.hits>0);
- if(ai)out.push({number:`${ai.named.hits} of ${ai.named.of}`,title:'AI tools mention your shop',sentence:`${ai.label} named your shop in ${ai.named.hits} of ${ai.named.of} answers.`});
+ if(ai)out.push({number:`${number(ai.named.hits)} of ${number(ai.named.of)}`,title:'AI tools mention your shop',sentence:`${ai.label} named your shop in ${number(ai.named.hits)} of ${number(ai.named.of)} answers.`});
  return out.slice(0,3);
 }
 const placeholder=/these (?:readings|results) do not tell us why this changed|cause is not recorded|do not (?:show|establish) (?:the cause|why)|cause (?:is not|isn't) known|no reason (?:is |was )?recorded/i;
@@ -74,10 +75,11 @@ export function groupedHonest(r:ClientReport,drops:readonly DropCard[]):DropCard
  const action=drops.map(d=>d.whatWeDo).find(s=>s&&new RegExp(`\\b${next}\\b`,'i').test(s));
  return {title,why:reason??'We do not know the reason yet.',whatWeDo:action??`We are checking it in ${next}.`};
 }
-export const OWNER_PR_OCTOBER={source:'Kalraj, PROMPT-1c, 2026-11-09',month:'2026-10',published:['407 Sunset Customs','Orlando Car Care','Harco Detailing','Miracle Auto Spa','Superior Sounds','SoFlo Suds'],dates:{'407 Sunset Customs':'2026-11-05','SoFlo Suds':'2026-11-09'}} as const;
-export function ownerPressStatus(r:ClientReport):{state:'published'|'planned';line:string;source?:string}|null {
+export const OWNER_PR_OCTOBER={source:'Kalraj, report polish, 2026-11-10',month:'2026-10',published:['407 Sunset Customs','Orlando Car Care','Harco Detailing','Miracle Auto Spa','Superior Sounds','SoFlo Suds'],sent:['Mr. Dentless','DecoTinting','Buffalo Car Care'],dates:{'407 Sunset Customs':'2026-11-05','SoFlo Suds':'2026-11-09'}} as const;
+export function ownerPressStatus(r:ClientReport):{state:'published'|'sent'|'planned';line:string;source?:string}|null {
  if(r.month!=='2026-10'||/\(sample\)/i.test(r.client.name))return null;
  const published=OWNER_PR_OCTOBER.published.some(n=>key(n)===key(r.client.name));
+ if(OWNER_PR_OCTOBER.sent.some(n=>key(n)===key(r.client.name)))return {state:'sent',line:'Your press release was sent out on November 9, 2026. Indexing will be checked after publication.',source:OWNER_PR_OCTOBER.source};
  return {state:published?'published':'planned',line:published?'Your press release is published. It is indexed in Google, Google News, Bing and Yahoo.':'Your October press release is being finalized and goes out in November.',source:OWNER_PR_OCTOBER.source};
 }
 export function methodFreeText(s:string,services:readonly string[]=[]):string {

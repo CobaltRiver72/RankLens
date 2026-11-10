@@ -3,6 +3,7 @@ import { pageName } from "./brand/plain.ts";
 import { sameLayout } from "./gridPicture.ts";
 import type { ClientReport } from "./monthly.ts";
 import type { ReportCards, DropCard, WinCard } from "./custom.ts";
+import {formatNumber} from './formatNumber.ts';
 
 const pct = (n: number) => `${Math.round(Math.abs(n) * 10) / 10}%`;
 /** Every comparison printed by the new layout has an honest, non-causal read. */
@@ -12,10 +13,12 @@ export function autoCards(r: ClientReport): Required<ReportCards> {
   const compare = (section: string, label: string, now: number | null | undefined, before: number | null | undefined, lower = false, unit = "", measuredChange?: number | null) => {
     if (gone.has(section) || now == null || before == null) return;
     const delta = measuredChange ?? (now - before);
-    if (delta === 0) return;
+    // A smaller underlying change must not produce identical displayed percentages.
+    if (delta === 0 || (unit === "%" && now === before)) return;
     const better = lower ? delta < 0 : delta > 0;
-    const title = measuredChange == null || unit === "%" ? `${label}: ${now}${unit}, from ${before}${unit}` : `${label}: ${now}${unit}, down ${lower ? `${Math.abs(measuredChange)} places` : pct(measuredChange)}`;
-    if (better && (section === "ai" || label === "Clicks from Google")) wins.push({number:section === "ai" ? `${before} to ${now}` : measuredChange == null ? before ? pct((now - before) / before * 100) : String(now) : pct(measuredChange),title:label,sentence:section === "search" ? `${now}${unit} this month. The change is shown in the Google details.` : `${now}${unit} this month, from ${before}${unit} before.`});
+    const shownNow=formatNumber(now,1),shownBefore=formatNumber(before,1);
+    const title = measuredChange == null || unit === "%" ? `${label}: ${shownNow}${unit}, from ${shownBefore}${unit}` : `${label}: ${shownNow}${unit}, down ${lower ? `${formatNumber(Math.abs(measuredChange),1)} places` : pct(measuredChange)}`;
+    if (better && (section === "ai" || label === "Clicks from Google")) wins.push({number:section === "ai" ? `${shownBefore} to ${shownNow}` : measuredChange == null ? before ? pct((now - before) / before * 100) : shownNow : pct(measuredChange),title:label,sentence:section === "search" ? `${shownNow}${unit} this month. The change is shown in the Google details.` : `${shownNow}${unit} this month, from ${shownBefore}${unit} before.`});
     else if (!better) drops.push({title,why:"These readings do not tell us why this changed.",whatWeDo:"We will check the next reading and review the related work."});
   };
   const s = r.search;
@@ -49,5 +52,13 @@ export function autoCards(r: ClientReport): Required<ReportCards> {
 }
 export function resolvedCards(r: ClientReport): Required<ReportCards> {
   const auto = autoCards(r);
-  return {wins:r.custom?.wins ?? auto.wins,drops:r.custom?.drops ?? auto.drops,priorities:r.custom?.priorities ?? auto.priorities};
+  const drops=(r.custom?.drops ?? auto.drops).filter(d=>{
+    const unchanged=/^Shown and clicked:\s*([\d,.]+)%, from ([\d,.]+)%\s*$/.exec(d.title);
+    return !unchanged || Number(unchanged[1].replaceAll(',',''))!==Number(unchanged[2].replaceAll(',',''));
+  }).map(d=>{
+    // Owner card source stays intact. Format only the numeric part of known result comparisons.
+    const comparison=/^((?:Clicks from Google|Times shown in Google|Visits from Google|Leads from Google|Page 1 on Google|Top 3 on Google|Top 3 on the Google map):\s*)((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(.*)$/.exec(d.title);
+    return comparison?{...d,title:comparison[1]+formatNumber(Number(comparison[2].replaceAll(',','')),1)+comparison[3]}:d;
+  });
+  return {wins:r.custom?.wins ?? auto.wins,drops,priorities:r.custom?.priorities ?? auto.priorities};
 }

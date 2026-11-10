@@ -1,3 +1,4 @@
+import {formatNumber} from './formatNumber.ts';
 import { competingShop } from './resultWords.ts';
 // ---------------------------------------------------------------------------
 // "Showing up in AI search" and "AI answers for your main searches" in the monthly client report.
@@ -109,7 +110,7 @@ export function recountAiKeywordsPart(part:AiKeywordsPart,rows:AiKeywordRow[]):A
   return {...part,rows,unavailableCounts:counts,coverage:{readableSearches:rows.filter(r=>r.named.of>0||(r.overviewCounts?.readable??0)>0).length,unavailableSearches:part.unavailable?.length??0},named:{hits:counted.reduce((n,r)=>n+r.named.hits,0),of:counted.reduce((n,r)=>n+r.named.of,0)},before:comparable?{hits:counted.reduce((n,r)=>n+(r.before?.hits??0),0),of:counted.reduce((n,r)=>n+(r.before?.of??0),0)}:null,sourceDates:ats.length?{firstAt:Math.min(...ats),lastAt:Math.max(...ats)}:null};
 }
 
-const x = (r: Rate) => `${r.hits} of ${r.of}`;
+const x = (r: Rate) => `${formatNumber(r.hits)} of ${formatNumber(r.of)}`;
 
 /** The headline lines these two parts give the report's opening. */
 export function aiHeadline(ai: AiReportPart | null | undefined, k: AiKeywordsPart | null | undefined, client: string): { s: number; t: string }[] {
@@ -169,6 +170,6 @@ export function renderAiKeywordsHtml(k:AiKeywordsPart,max=1000,_label?:(query:st
  const few=[...new Map([...by.values(),...(k.unavailable??[])].filter(r=>!validKeys.has(r.keyword.trim().toLowerCase().replace(/\s+/g,' '))).map(r=>[r.keyword.trim().toLowerCase().replace(/\s+/g,' '),r.keyword])).values()];
  const assistants=k.answersOn!==false&&eligible.some(r=>r.named.of>=5),overview=k.overviewOn!==false&&eligible.some(r=>(r.overviewCounts?.readable??0)>=5);
  const named=eligible.some(r=>r.instead.some(competingShop));
- const rows=eligible.map(r=>`<tr><td>${esc(r.keyword)}</td>${assistants?`<td>${r.named.of>=5?`${r.named.hits} of ${r.named.of} answers`:'—'}</td>`:''}${overview?`<td>${(r.overviewCounts?.readable??0)>=5?`${r.overviewCounts!.named} of ${r.overviewCounts!.readable} answers`:'—'}</td>`:''}${named?`<td data-competitor-cell="true">${esc([...new Set(r.instead.map(competingShop).filter(Boolean))].join(', '))}</td>`:''}</tr>`).join('');
+ const rows=eligible.map(r=>`<tr><td>${esc(r.keyword)}</td>${assistants?`<td>${r.named.of>=5?`${formatNumber(r.named.hits)} of ${formatNumber(r.named.of)} answers`:'—'}</td>`:''}${overview?`<td>${(r.overviewCounts?.readable??0)>=5?`${formatNumber(r.overviewCounts!.named)} of ${formatNumber(r.overviewCounts!.readable)} answers`:'—'}</td>`:''}${named?`<td data-competitor-cell="true">${esc([...new Set(r.instead.map(competingShop).filter(Boolean))].join(', '))}</td>`:''}</tr>`).join('');
  return `<section><h2>AI answers for your main searches</h2>${eligible.length?table(`<th>Search</th>${assistants?'<th>Named you</th>':''}${overview?"<th>Google's AI box named you</th>":''}${named?'<th>Other shops mentioned</th>':''}`,rows):''}${few.length?`<p>Too few AI answers yet for: ${esc(few.join('; '))}.</p>`:eligible.length?'':'<p>No search-based AI answers are saved for your shop this month.</p>'}</section>`;
 }
