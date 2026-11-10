@@ -13,7 +13,7 @@ await svc.build(id);await svc.build({...id,month:'2026-11'});
 const html=()=>store.get('one',id.month,{body:true}).html;
 const before=html();
 const november=store.get("one","2026-11",{body:true}).html;
-for(const [key,value,words] of [['wins',[{number:'2',title:'A saved gain',sentence:'The checks show the change.'}],'A saved gain'],['drops',[{title:'A dip',why:'The cause is not known.',whatWeDo:'Check the next reading.'}],'The cause is not known.'],['priorities',Array.from({length:3},()=>({text:'Check the page.',date:'November 20'})),'November 20']]) {
+for(const [key,value,words] of [['wins',[{number:'2',title:'A saved gain',sentence:'The checks show the change.'}],'A saved gain'],['drops',[{title:'A dip',why:'The cause is not known.',whatWeDo:'Check the next reading.'}],'We do not know the reason yet.'],['priorities',Array.from({length:3},()=>({text:'Check the page.',date:'November 20'})),'November 20']]) {
  const patch={[key]:value};
  await svc.editDraft({...id,patch,dryRun:true});assert.equal(html(),before,'dry run is read-only');
  await svc.editDraft({...id,patch});assert.ok(html().includes(words));

@@ -18,6 +18,9 @@ import type { WorkArea, WorkItem, WorkPriority, WorkStatus, WorkSubjectKind } fr
 import type { Playbook, PlaybookStep } from "./playbook.ts";
 
 export interface NewWorkInput extends Provenance {
+  packageId?:string;
+  packageQuantity?:number;
+  packageUnit?:string;
   projectId: string;
   kind: string;
   title?: string;
@@ -96,6 +99,7 @@ export function buildWorkItem(input: NewWorkInput, id: string, clock: Clock): Wo
     ...(input.keyword ? { keyword: input.keyword } : {}),
     ...(input.reason ? { reason: input.reason } : {}),
     ...(input.evidenceUrls?.length ? { evidenceUrls: input.evidenceUrls } : {}),
+    ...(input.packageId?{packageId:input.packageId,packageQuantity:input.packageQuantity,packageUnit:input.packageUnit}:{}),
     ...(input.clientLine ? { clientLine: input.clientLine } : {}),
     ...(input.check ? { check: input.check } : {}),
     ...(input.owner ? {owner:input.owner} : {}),

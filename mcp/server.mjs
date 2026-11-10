@@ -1,5 +1,5 @@
-import {registerClientPackageTools} from './tools/clientPackages.mjs';
 #!/usr/bin/env node
+import {registerClientPackageTools} from './tools/clientPackages.mjs';
 // RankLens MCP server — reads a project's data from the hosted RankLens (or
 // exported files), and, against the hosted vault, WRITES the records Claude
 // manages: work items, issues, the Game Plan, playbooks, annotations, tracked

@@ -176,7 +176,7 @@ export function ReadyToPlan({
   const lmCount = states.filter((s) => s.state === "pending").length;
   const missing = React.useMemo(() => gapRows.filter((r) => !r.present && !r.queued), [gapRows]);
   const count = lmCount + missing.length;
-  // Folded away until it is wanted: opened by its own button or by "Draft from data" in the header.
+  // Folded away until it is wanted: opened by its own button or by "Draft from package" in the header.
   const [open, setOpen] = React.useState(false);
   React.useEffect(() => {
     if (drafting) setOpen(true);
@@ -198,16 +198,16 @@ export function ReadyToPlan({
       </div>
       {open && (
         <div className="space-y-6 border-t pt-3">
-          <section className="space-y-3" aria-label="Draft from data">
+          <section className="space-y-3" aria-label="Draft from package">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h4 className="text-sm font-semibold">From the data</h4>
+              <h4 className="text-sm font-semibold">From your package</h4>
               {!drafting && (
                 <Button size="sm" variant="outline" onClick={onDraft}>
-                  Draft from data
+                  Draft from package
                 </Button>
               )}
             </div>
-            {drafting ? <DraftPlan projectId={projectId} onClose={onCloseDraft} /> : <p className="text-sm text-muted-foreground">Proposals from the last 28 days of Search Console, the open issues and the alerts, each with its reason.</p>}
+            {drafting ? <DraftPlan projectId={projectId} onClose={onCloseDraft} /> : <p className="text-sm text-muted-foreground">Monthly proposals from the saved package allowances.</p>}
           </section>
           <section className="space-y-3" aria-label="From LinkMap">
             <h4 className="text-sm font-semibold">From LinkMap · {lmCount}</h4>

@@ -210,7 +210,7 @@ const ownerSettingsApi = createOwnerSettingsApi({ settings: ownerSettings, sendJ
 const {createClientPackages,createClientPackagesApi}=await import('./clientPackages.mjs');
 const {readJsonBody:readPackageBody}=await import('./v1Api.mjs');
 const packageVault=(await import('./placementMonitor.mjs')).createInProcessVault(vault.handle,'packages');
-const clientPackages=createClientPackages({dir:VAULT_DIR,vault:packageVault});
+const clientPackages=createClientPackages({dir:VAULT_DIR,vault:packageVault,zone:()=>ownerSettings.timeZone()});
 await clientPackages.load();
 (await import('./vaultGuards.mjs')).setPackageBudgetGuard((prev,next)=>clientPackages.guard(prev,next));
 const clientPackagesApi=createClientPackagesApi({packages:clientPackages,sendJson:json,readBody:readPackageBody});
@@ -320,7 +320,7 @@ let onboardingApiHandle = null;
 const OFFSITE_DIR = path.join(STATE_DIR, "offsite");
 const MARKET_FILE = path.join(STATE_DIR, "market", "market.sqlite");
 const AI_FILE = path.join(STATE_DIR, "ai", "ai.sqlite");
-const PLACES_FILE = path.join(HERE, "data", "places.sqlite");
+const PLACES_FILE = process.env.RANKLENS_PLACES_FILE || path.join(HERE, "data", "places.sqlite");
 const REPORTS_FILE = path.join(STATE_DIR, "reports", "reports.sqlite");
 const WATCH_FILE = path.join(STATE_DIR, "watch", "watch.sqlite");
 const COSTS_FILE = path.join(STATE_DIR, "costs", "costs.sqlite");
@@ -2208,7 +2208,7 @@ async function openGa4() {
 }
 
 async function openPlaces() {
-  const file = path.join(HERE, "data", "places.sqlite");
+  const file = PLACES_FILE;
   const opened = await openPlacesStore(file);
   if (!opened.ok) {
     console.warn(`[ranklens] places store unavailable: ${opened.reason}`);

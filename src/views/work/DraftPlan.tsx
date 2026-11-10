@@ -1,3 +1,5 @@
+import {packageRequest} from '@/lib/packages/client';
+import {packagePlan} from '@/lib/packages/model';
 // ---------------------------------------------------------------------------
 // "Draft next month" (roadmap §3.4; lib/work/plan.ts): proposes a month's Work
 // Plan from the last 28 settled Search Console days against the 28 before, the
@@ -11,12 +13,8 @@ import * as React from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { Loader2 } from "lucide-react";
 import { db } from "@/lib/db";
-import { clientSearchData } from "@/lib/gsc/clientSearchData";
-import { liveStatus } from "@/lib/gsc/live";
-import { usableRange } from "@/lib/gsc/coverage";
-import { addDays, isoDay } from "@/lib/placement/results";
 import { addWork, horizonMonths, monthLabel } from "@/lib/work/store";
-import { draftPlan, needsPage, type DraftItem, type PlanDraft, type QueryRow } from "@/lib/work/plan";
+import { type DraftItem, type PlanDraft } from "@/lib/work/plan";
 import { kindLabel } from "@/lib/work/types";
 import { useTrackingLock } from "@/lib/onboarding/useOnboarding";
 import { isLockedWorkKind } from "@/lib/onboarding/lock";
@@ -47,50 +45,9 @@ export function DraftPlan({ projectId, onClose }: { projectId: string; onClose: 
     setError(null);
     setAdded(null);
     try {
-      const today = isoDay(Date.now());
-      // The last 28 days the stored, synced history covers (lib/gsc/coverage.ts).
-      const range = usableRange((await liveStatus(true)).byProject.get(projectId), today);
-      const end = range.ok ? range.to : addDays(today, -3);
-      const start = addDays(end, -27);
-      const prevEnd = addDays(start, -1);
-      const prevStart = addDays(prevEnd, -27);
-      let pagesNow: { page: string; clicks: number; impressions: number; position: number }[] = [];
-      let pagesPrev: typeof pagesNow = [];
-      let queries: QueryRow[] = [];
-      let alerts: { kind: string; severity?: string; title: string; detail?: string }[] = [];
-      let note: string | null = null;
-      try {
-        if (!range.ok) throw new Error(range.reason);
-        if (prevStart < range.from) throw new Error("The stored Search Console history doesn't cover the 56 days compared yet.");
-        const sc = clientSearchData(project);
-        pagesNow = await sc.pages(start, end);
-        pagesPrev = await sc.pages(prevStart, prevEnd);
-        queries = await sc.queries(start, end, "impressions");
-        // Which page ranks for each keyword that could become a draft (the same test the draft uses); the
-        // rest are marked as not looked up, so "no page" is never guessed for them.
-        const candidates = queries.filter(needsPage).slice(0, 30);
-        for (const k of queries) k.lookedUp = candidates.includes(k) || !needsPage(k);
-        for (const k of candidates) k.page = await sc.pageFor(start, end, k.query);
-        const a = await fetch(`/api/gsc/alerts?client=${encodeURIComponent(projectId)}`, { cache: "no-store" });
-        if (a.ok) alerts = ((await a.json()) as { alerts?: typeof alerts }).alerts ?? [];
-      } catch (e) {
-        note = `${e instanceof Error && e.message === "not-connected" ? "This client isn't connected to Search Console (connect it on Imports)." : e instanceof Error ? e.message : String(e)} Only issues, alerts and the monthly report can be drafted.`;
-        pagesNow = [];
-        pagesPrev = [];
-        queries = [];
-      }
-      const result = draftPlan({
-        month,
-        today,
-        periodLabel: `${start} to ${end} vs the 28 days before (${prevStart} to ${prevEnd})`,
-        pagesNow,
-        pagesPrev,
-        queriesNow: queries,
-        issues: issues.map((i) => ({ id: i.id, title: i.title, severity: i.severity, status: i.status, url: i.url, category: i.category, linkedWorkItemIds: i.linkedWorkItemIds })),
-        work,
-        alerts,
-      });
-      if (note) result.notes.unshift(note);
+      const pkg=await packageRequest('/api/client-package?'+new URLSearchParams({client:projectId,month}));
+      const scoped=packagePlan(pkg,month,work);
+      const result:PlanDraft={month,drafts:scoped.drafts.filter(d=>!d.existingId).map(d=>({kind:d.kind,title:d.line,subjectKind:'site',priority:'medium',plannedFor:month,reason:`${pkg.packageName}: ${d.quantity} ${d.unit}.`,evidence:`package:${pkg.packageId}`,signal:'recurring',dedupeKey:d.dedupeKey,score:0,packageId:pkg.packageId,packageQuantity:d.quantity,packageUnit:d.unit})),skipped:scoped.drafts.filter(d=>d.existingId).map(d=>({title:d.title,signal:'recurring',why:'Existing work is already saved for this allowance.'})),notes:scoped.warnings,read:{pages:0,queries:0,openIssues:0,alerts:0}};
       setPlan(result);
       setPicked(new Set(result.drafts.filter((d) => !blocked(d)).map((d) => d.dedupeKey)));
     } catch (e) {
@@ -107,11 +64,14 @@ export function DraftPlan({ projectId, onClose }: { projectId: string; onClose: 
     setError(null);
     let done = 0;
     try {
+      const pkg=await packageRequest('/api/client-package?'+new URLSearchParams({client:projectId,month:plan.month}));
+      const fresh=packagePlan(pkg,plan.month,await db.workItem.where('projectId').equals(projectId).toArray());
       const chosen = plan.drafts.filter((d) => picked.has(d.dedupeKey) && !blocked(d));
       for (const d of chosen) {
+        const allowed=fresh.drafts.find(a=>a.dedupeKey===d.dedupeKey);if(!allowed||allowed.quantity!==d.packageQuantity||allowed.unit!==d.packageUnit)throw Error('The package changed. Draft this month again before adding work.');if(allowed.existingId)continue;
         // Once per draft, even after a double click or from another tab.
         const exists = await db.workItem.where("projectId").equals(projectId).filter((w) => w.dedupeKey === d.dedupeKey).count();
-        if (!exists) await addWork({ projectId, kind: d.kind, title: d.title, subjectKind: d.subjectKind, subjectValue: d.subjectValue, priority: d.priority, plannedFor: plan.month, notes: d.reason, evidence: d.evidence, dedupeKey: d.dedupeKey });
+        if (!exists) await addWork({ projectId, kind: d.kind, title: d.title, subjectKind: d.subjectKind, subjectValue: d.subjectValue, priority: d.priority, plannedFor: plan.month, notes: d.reason, evidence: d.evidence, dedupeKey: d.dedupeKey,source:'client-package',planStatus:'proposed',packageId:d.packageId,packageQuantity:d.packageQuantity,packageUnit:d.packageUnit });
         done++;
       }
       setAdded(done);
@@ -141,7 +101,7 @@ export function DraftPlan({ projectId, onClose }: { projectId: string; onClose: 
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
           <h4 className="text-sm font-semibold">Draft a monthly plan</h4>
-          <p className="text-xs text-muted-foreground">Proposals from the last 28 days of Search Console, the open issues and the alerts. Nothing is added until you tick it and press Add.</p>
+          <p className="text-xs text-muted-foreground">Proposals from the saved package allowances. Pick which proposals to add.</p>
         </div>
         <div className="flex flex-wrap items-end gap-2">
           <Field label="For">

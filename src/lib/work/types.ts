@@ -39,6 +39,9 @@ export type WorkPriority = "low" | "medium" | "high";
 export type WorkSubjectKind = "site" | "page" | "keyword" | "domain";
 
 export interface WorkItem extends Provenance {
+  packageId?:string;
+  packageQuantity?:number;
+  packageUnit?:string;
   id: string;
   projectId: string;
   area: WorkArea;
@@ -148,6 +151,7 @@ export interface WorkKind {
  * clients and in the monthly deck, not how it is implemented.
  */
 export const WORK_KINDS: WorkKind[] = [
+  { key: "technical", label: "Technical SEO", area: "technical", subject: "site" },
   // --- on-page ---
   { key: "entity", label: "Homepage entity / about", area: "onpage", subject: "site" },
   { key: "internal-links", label: "Internal links", area: "onpage", subject: "page" },

@@ -100,25 +100,12 @@ export function registerWorkPlanDraftTools(server) {
         clientPackage,packageDraft,
         month: planMonth,
         searchConsole: client && usable ? { connected: true, period: { start, end }, previous: { start: prevStart, end: prevEnd } } : { connected: !!client, note: `${range.ok ? "The stored history doesn't cover the 56 days compared." : range.reason} Only issues, alerts and the monthly report can be drafted.` },
-        drafts: plan.drafts.map((d) => ({
-          ...d,
-          create: {
-            project: p.id,
-            kind: d.kind,
-            title: d.title,
-            subjectKind: d.subjectKind,
-            ...(d.subjectValue ? { subjectValue: d.subjectValue } : {}),
-            priority: d.priority,
-            plannedFor: d.plannedFor,
-            notes: d.reason,
-            evidence: d.evidence,
-            dedupeKey: d.dedupeKey,
-          },
-        })),
+        drafts: packageDraft.drafts.map(d=>({...d,...(d.existingId?{}:{create:{project:p.id,kind:d.kind,title:d.line,subjectKind:'site',plannedFor:planMonth,notes:`Package proposal: ${d.quantity} ${d.unit}.`,dedupeKey:d.dedupeKey}})})),
+        diagnosticIdeasCount: plan.drafts.length,
         skipped: plan.skipped,
         notes: plan.notes,
         read: plan.read,
-        next: plan.drafts.length ? "Nothing has been written. Show these to the user; for the ones they approve, call bulk_create_work_items with each item's `create` block (dryRun first)." : undefined,
+        next: packageDraft.drafts.length ? "Package drafts are proposals from saved allowances. Existing tasks are identified; nothing has been written." : "Set the client package before drafting its monthly work.",
       });
     }),
   );

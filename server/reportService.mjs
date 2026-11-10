@@ -212,7 +212,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
     const next = nextMonthOf(month);
     const goals = buildGoalsPart({ month, nextMonth: next, last: store.goals.get(clientId, month)?.goals, next: store.goals.get(clientId, next)?.goals, marketShare: base.marketShare, measurementBasis:base.setup?.cohort&&base.setup?.version?{calculationVersion:base.setup.version,cohort:base.setup.cohort}:null });
     const clientPackage=packages?.peek(clientId,base.client.name,month);
-    const decorated = { ...base, ...(clientPackage?{clientPackage,notes:[...(base.notes??[]).filter(n=>!n.startsWith("Package: ")),...clientPackage.warnings.map(w=>"Package: "+w)]}:{}), editorial:resolveEditorial(store.editorial?.get().settings, prefsFor(clientId), editsFor(clientId, month)), ...(custom ? { custom } : {}), ...(goals ? { goals } : {}) };
+    const decorated = { ...base, ...(clientPackage?{clientPackage,nextClientPackage:packages.peek(clientId,base.client.name,next),notes:[...(base.notes??[]).filter(n=>!n.startsWith("Package: ")),...clientPackage.warnings.map(w=>"Package: "+w)]}:{}), editorial:resolveEditorial(store.editorial?.get().settings, prefsFor(clientId), editsFor(clientId, month)), ...(custom ? { custom } : {}), ...(goals ? { goals } : {}) };
     const copyWarnings=copyFor(decorated,prefsFor(clientId).content,editsFor(clientId,month).content).warnings;
     decorated.readiness=reportReadiness(decorated,[...copyWarnings,...headlineNumberWarnings(decorated)]);
     decorated.glossary = glossaryEntries(renderReportHtml(decorated).split('<section id="glossary">')[0], decorated.editorial);
@@ -1024,6 +1024,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
         continue;
       }
       try {
+        if(packages&&(await packages.get(p.id,targetMonth)).effective?.reportType==='none'){out.skipped++;continue;}
         const refreshed=await build({ clientId: p.id, month:targetMonth });
         if(had && refreshed.builds===had.builds)out.skipped++;else out.built++;
       } catch (e) {
@@ -1113,6 +1114,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
       if (req.method === "POST" && p === "/api/reports/build") {
         if (!client) throw bad(400, "client-required", "?client=<project id> is required");
         const b = await readJsonBody(req, 10_000);
+        if(b.dryRun===true){if(!MONTH_RE.test(month))throw bad(400,'bad-request','month=yyyy-mm is required');if(packages&&(await packages.get(client,month)).effective?.reportType==='none')throw bad(409,'package-no-report','This client’s package has no report.');const current=store.get(client,month,{body:true});if(current?.status==='approved')throw new Locked();await project(client);return sendJson(res,200,{ok:true,dryRun:true,client,month,wouldDo:current?'rebuild draft; keep owner edits':'build draft',paidChecks:0,approvals:0,sends:0}),true;}
         if(b.background===true)return sendJson(res,202,{ok:true,job:await startBackgroundBuild({clientId:client,month,preparedBy:b.preparedBy})}),true;
         return sendJson(res, 200, { ok: true, report: one(await present("monthly", await build({ clientId: client, month, preparedBy: b.preparedBy }), "just-built")) }), true;
       }
@@ -1170,6 +1172,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
         return sendJson(res, 200, { ok: true, report: one(await present("monthly", await editHeadline({ clientId: client, month, lines: b.lines }))) }), true;
       }
       if (req.method === "POST" && p === "/api/reports/approve") {
+        if(packages&&(await packages.get(client,month)).effective?.reportType==='none')throw bad(409,'package-no-report','This client’s package has no report.');
         if (!client) throw bad(400, "client-required", "?client=<project id> is required");
         const b = await readJsonBody(req, 10_000);
         // Approving locks the report for good: it takes an explicit confirm.
@@ -1183,6 +1186,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
       if (req.method === "POST" && p === "/api/reports/share") {
         if (!client) throw bad(400, "client-required", "?client=<project id> is required");
         const b = await readJsonBody(req, 10_000);
+        if(b.action!=='revoke'&&packages&&(await packages.get(client,month)).effective?.reportType==='none')throw bad(409,'package-no-report','This client’s package has no report.');
         const r = store.setShare({ client, month, on: b.action !== "revoke" });
         if (!r) throw bad(409, "not-approved", "Only an approved report has a private link.");
         return sendJson(res, 200, { ok: true, report: one(await present("monthly", r)) }), true;

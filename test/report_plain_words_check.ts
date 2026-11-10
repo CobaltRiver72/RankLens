@@ -1,52 +1,35 @@
 import assert from 'node:assert/strict';
-import { rankWords, aiWords, competingShop, marketWords, coreResult, EARLY_WORDS, clientResultText } from '../src/lib/report/resultWords.ts';
-import { CLOUD_DONE, CLOUD_NEXT, CLOUD_DEFINITION } from '../src/lib/report/cloudWords.ts';
-import { renderAiKeywordsHtml } from '../src/lib/report/aiSearch.ts';
-import { buildReport, renderReportHtml } from '../src/lib/report/monthly.ts';
-import { glossaryEntries, resolveEditorial, renderedText } from '../src/lib/report/editorial.ts';
-import { authoredResultBlock } from '../src/lib/report/authoredResults.ts';
-import { monthlyInput } from './lib/brandFixture.ts';
-
-for(const [place,rank,words] of [
- ['mapPack',1,'top shop'],['mapPack',2,'top three'],['mapPack',3,'top three'],['mapPack',4,'just outside'],['mapPack',20,'just outside'],['mapPack',21,'not showing'],['mapPack',null,'not showing'],
- ['organic',1,'near the top'],['organic',3,'near the top'],['organic',4,'first page'],['organic',10,'first page'],['organic',11,'close to the first page'],['organic',20,'close to the first page'],['organic',21,'not on'],['organic',null,'not on'],
-] as const){assert.match(rankWords(place,rank,'window tinting'),new RegExp(words));assert.doesNotMatch(rankWords(place,rank,'window tinting'),/\d/);}
-assert.equal(rankWords('organic',null,'coating',false),EARLY_WORDS,'No check must never become a negative result');
-assert.equal(aiWords({hits:9,of:9},'coating'),EARLY_WORDS,'Even all mentions in a small sample stay uncertain');
-assert.match(aiWords({hits:1,of:10},'coating'),/mention your shop/);
-assert.match(aiWords({hits:0,of:10},'coating'),/do not mention/);
-assert.match(aiWords({hits:2,of:10},undefined,true,'ChatGPT'),/ChatGPT mentions/);
-for(const name of ['ceramicpro.com','local.yahoo.com','yelp.com','realshop.com','cid:1234567890','Ceramic Pro','Yelp','3M','https://shop.example'])assert.equal(competingShop(name),null,name);
-assert.equal(competingShop('Real Tint Shop'),'Real Tint Shop');
-assert.equal(marketWords(undefined,'coating'),EARLY_WORDS);
-assert.equal(marketWords({place:'organic',now:'not in the top 10'} as never,'coating'),EARLY_WORDS,'A shallow missing result cannot claim absence from the first pages');
-assert.equal(clientResultText('<p>readings 2026-10-29 UTC</p><a href="https://x.com/2026-10-29">shop</a>'),'<p>results October 29, 2026 </p><a href="https://x.com/2026-10-29">shop</a>','Human dates apply to visible text only');
+import {positionText,uniqueRankRows,displayedRankRows,serviceSearchData,ownerPressStatus,winningNow} from '../src/lib/report/numericResults.ts';
+import {clientResultText,competingShop} from '../src/lib/report/resultWords.ts';
+import {renderAiKeywordsHtml} from '../src/lib/report/aiSearch.ts';
+import {CLOUD_DONE,CLOUD_NEXT,CLOUD_DEFINITION} from '../src/lib/report/cloudWords.ts';
+import {buildReport,renderReportHtml} from '../src/lib/report/monthly.ts';
+import {monthlyInput} from './lib/brandFixture.ts';
+import type {KeywordRank} from '../src/lib/report/rankings.ts';
+assert.equal(positionText(4),'#4');
+assert.equal(positionText(null,{state:'checked-not-found',value:null,depth:20}),'Not in top 20');
+assert.equal(positionText(1,{state:'failed',value:1}),'Not checked','Failed source cannot become a winning rank');
+assert.equal(positionText(null,undefined,false),'Not checked');
+const rank=(endAt:number,rank:number)=>({keyword:'ceramic coating hialeah',location:'Hialeah',endAt,google:{start:null,end:rank},map:{start:null,end:1},comparable:false,startAt:null} as KeywordRank);
+assert.deepEqual(uniqueRankRows([rank(1,2),rank(2,4),rank(2,3)]).map(r=>r.google.end),[3],'Latest check wins, then better rank; no repeated search');
+assert.equal(displayedRankRows({rankings:{keywords:[rank(1,4)]},custom:{content:{'rankings/table/tbody/row.ceramic-coating-hialeah-ownerid':{hidden:true}}}} as never).length,0,'Owner omissions survive the new city and numeric columns');
+const ai=renderAiKeywordsHtml({month:'2026-10',tools:[],rows:[{keyword:'tint hialeah',named:{hits:0,of:4},instead:[]},{keyword:'coating hialeah',named:{hits:0,of:3},instead:[]},{keyword:'ppf hialeah',named:{hits:1,of:5},instead:[]},{keyword:'wrap hialeah',named:{hits:0,of:5},instead:[]}],named:{hits:1,of:17},before:null} as never);
+assert.match(ai,/ppf hialeah/);assert.match(ai,/1 of 5 answers/);assert.match(ai,/0 of 5 answers/);assert.match(ai,/Too few AI answers yet for: tint hialeah; coating hialeah\./);assert.equal((ai.match(/Too few/g)??[]).length,1);assert.doesNotMatch(ai,/Too early/);
+assert.equal(clientResultText('<p>#4; 1,240 times shown; 38 clicks; measured UTC</p>'),'<p>#4; 1,240 times shown; 38 clicks;  </p>');
+assert.equal(competingShop('local.yahoo.com'),null);
 const r=buildReport(monthlyInput());
-r.setup={asOf:'2026-11-09',baselineOn:null,keywords:2,scheduledGrids:1,completedScans:1,prompts:1,answers:12,version:'test',cohort:'evidence',services:[{name:'Ceramic coating',query:'ceramic coating near me'}]};
-r.marketShare={month:r.month,against:null,sofar:false,overall:{share:1,was:null,move:'first',markets:2},line:'internal formula',more:0,markets:[
- {id:'weak',title:'Window tinting in Town',share:0,was:null,move:'first',rows:[{place:'organic',word:'Google',now:'not in the top 20',was:null,move:'first',leader:{you:false,name:'ceramicpro.com'}}]},
- {id:'win',title:'Ceramic coating in Town',share:50,was:null,move:'first',rows:[{place:'organic',word:'Google',now:'#4',was:null,move:'first',leader:{you:false,name:'Real Tint Shop'}},{place:'mapPack',word:'map',now:'#1',was:null,move:'first',leader:null}]},
-]};
+r.setup={asOf:'2026-11-09',baselineOn:null,keywords:2,scheduledGrids:1,completedScans:1,prompts:1,answers:12,version:'test',cohort:'evidence',services:[{name:'Ceramic coating',query:'coating hialeah'},{name:'Window tinting',query:'tint hialeah'}]};
+r.search={...r.search!,queryRows:[{query:'coating hialeah',impressions:1240,clicks:38,position:4,ctr:38/1240}],previousQueryRows:[{query:'coating hialeah',impressions:1000,clicks:30,position:5,ctr:.03}],previous:{...r.search!.totals},previousPeriod:{start:'2026-09-01',end:'2026-09-30'}};
+const services=serviceSearchData(r);assert.match(services,/1,240/);assert.match(services,/38/);assert.match(services,/More than September/);assert.match(services,/Most shown service/);assert.match(services,/No search data is saved yet for: window tinting/);
+const changedQueries=structuredClone(r);changedQueries.setup!.services[0].queries=['coating hialeah','coating near me'];changedQueries.search!.previousQueryRows!.push({query:'coating near me',impressions:900,clicks:20,position:5,ctr:.02});assert.doesNotMatch(serviceSearchData(changedQueries),/More than September/);assert.match(serviceSearchData(changedQueries),/No earlier comparison is saved for: ceramic coating/,'Changed service cohorts have no direction claim');
+r.rankings={...r.rankings!,primaryDevice:'mobile',keywords:[rank(2,4)]};r.setup.services[0].query='ceramic coating hialeah';assert.match(winningNow(r)[0].sentence,/#1/);
 r.workGroups=[{area:'off',label:'Away from your site',items:[{id:'cloud',kind:'cloud-links',line:'10 cloud links delivered during the month.',doneOn:'2026-10',proven:true}]}] as never;
-r.custom={charts:{donut:true,bars:true},priorities:[{text:'Review Google listing services.',date:'In November'},{text:'Improve website details.',date:'In November'},{text:'Add 10 cloud links and 20 business listings.',date:'In November'}],blocks:[{id:'owner',title:'Owner note',text:'Keep this owner note.',after:'next'}]} as never;
-const before=JSON.stringify(r);
-const html=renderReportHtml(r),text=renderedText(html);
-assert.equal(JSON.stringify(r),before,'Rendering must preserve every owner field and every source measurement');
-assert.match(text,/Keep this owner note/);
-assert.match(text,new RegExp(CLOUD_DONE.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')));
-assert.ok(text.includes(CLOUD_NEXT));assert.ok(text.includes('Cloud links: '+CLOUD_DEFINITION));
-assert.doesNotMatch(text,/10 cloud|20 business|best measured|saved service|UTC|readings|Measured;|2026-10-|#\d|\d+ of \d+/i);
-assert.ok(html.indexOf('Ceramic coating in Town')<html.indexOf('Window tinting in Town'),'Service wins lead');
-assert.match(html,/data-competitor-cell="true">Real Tint Shop/);assert.doesNotMatch(html,/data-competitor-cell="true">ceramicpro/);
-assert.doesNotMatch(html,/Measurement status|Supporting search|Actual source dates|Average of measured/);
-assert.match(coreResult(r.setup.services[0],r).text,/top shop/);
-const forced=resolveEditorial({glossary:{'cloud links':{term:'Cloud links',forms:[],definition:'Old count wording',off:true}}},{} as never,{glossary:{'cloud links':false}} as never);
-assert.equal(glossaryEntries('<p>cloud links</p>',forced).find(t=>t.term==='Cloud links')?.definition,CLOUD_DEFINITION,'The explicit always rule overrides obsolete hidden/edited definitions');
-assert.equal(glossaryEntries('<p>no specialist terms here</p>',forced).length,0);
-const k={month:'2026-10',tools:['ChatGPT'],named:{hits:1,of:3},before:null,rows:[{keyword:'ceramic coating near me',named:{hits:1,of:3},before:null,overview:null,sufficient:false,instead:['Real Tint Shop','yelp.com']}]} as never;
-assert.match(renderedText(renderAiKeywordsHtml(k)),/Too early to tell/);assert.doesNotMatch(renderedText(renderAiKeywordsHtml(k)),/near me|UTC|3|yelp/);
-const authored={title:'Selected Google positions by service',text:'ceramic coating near me: Google 4; Maps 1.'};
-const authoredBefore=JSON.stringify(authored);assert.match(authoredResultBlock(authored,r)!,/first page/);assert.equal(JSON.stringify(authored),authoredBefore);
-console.log('report plain words: rank boundaries, missing evidence, AI sufficiency, real shop filtering, wins first, owner/source preservation, verbatim cloud copy and glossary passed');
-
-const kpiReport=structuredClone(r);kpiReport.custom!.kpis=[{id:'owner-kpi',metric:'gsc.clicks',title:'Google visits',caption:'Internal sample method: 999',after:'next',on:true}];kpiReport.kpis=[{id:'owner-kpi',metric:'gsc.clicks',period:'2026-10',against:'2026-09',value:12345,was:999}];const kpiBefore=JSON.stringify(kpiReport);const kpiHtml=renderReportHtml(kpiReport);assert.match(kpiHtml,/This improved this month/);assert.doesNotMatch(renderedText(kpiHtml),/12345|Internal sample method: 999/);assert.equal(JSON.stringify(kpiReport),kpiBefore,'Saved owner charts keep their full data while the client sees results in words');
+r.custom={...r.custom,priorities:[{text:'Build 10 cloud links and 20 business listings.',date:'November'},{text:'Review pages.',date:'November'},{text:'Update your listing.',date:'November'}]};
+const before=JSON.stringify(r),html=renderReportHtml(r);assert.equal(JSON.stringify(r),before,'Presentation leaves owner edits and source data intact');assert.ok(html.includes(CLOUD_DONE));assert.ok(html.includes(CLOUD_NEXT));assert.ok(html.includes(CLOUD_DEFINITION));assert.match(html,/10 cloud links/);assert.match(html,/20 business listings/);assert.match(html,/#4/);assert.match(html,/#1/);
+for(const name of ['407 Sunset Customs','SoFlo Suds','Orlando Car Care','Harco Detailing','Miracle Auto Spa','Superior Sounds'])assert.equal(ownerPressStatus({...r,month:'2026-10',client:{...r.client,name}})?.state,'published');assert.equal(ownerPressStatus({...r,month:'2026-10',client:{...r.client,name:'Other Shop'}})?.state,'planned');assert.equal(ownerPressStatus({...r,month:'2026-11'}),null);
+assert.ok(renderReportHtml({...r,month:'2026-10',client:{...r.client,name:'Harco Detailing'}}).includes('Your press release is published. It is indexed in Google, Google News, Bing and Yahoo.'));
+const hiddenPress=structuredClone(r);hiddenPress.client.name='Miracle Auto Spa';hiddenPress.custom={...hiddenPress.custom,content:{pr:{hidden:true}},clientContent:{pr:{hidden:true}},blocks:[{id:'press-note',title:'Press release update',text:'The October press release is published.',after:'pr'}]};assert.ok(renderReportHtml(hiddenPress).includes('Your press release is published. It is indexed in Google, Google News, Bing and Yahoo.'));
+assert.equal(clientResultText('<p>Posts about Car Detailing in Hialeah.</p>',['Car Detailing']),'<p>Posts about car detailing in Hialeah.</p>');
+const setupTwice=structuredClone(r);setupTwice.workGroups![0].items.push({id:'first-map',kind:'other',line:'Received the first completed map-grid baseline.',doneOn:'2026-10-29',proven:true} as never,{id:'usable-map',kind:'other',line:'Received the first usable Google map tracking result.',doneOn:'2026-10-29',proven:true} as never);assert.equal((renderReportHtml(setupTwice).match(/Started checking where you show up on the Google map\./g)??[]).length,1);
+const kpi=structuredClone(r);kpi.custom!.kpis=[{id:'owner-kpi',metric:'gsc.clicks',title:'Google clicks',caption:'Internal sample method: 999',after:'next',on:true}];kpi.kpis=[{id:'owner-kpi',metric:'gsc.clicks',period:'2026-10',against:'2026-09',value:12345,was:999}];assert.match(renderReportHtml(kpi),/12,345/);assert.doesNotMatch(renderReportHtml(kpi),/Internal sample method/);
+console.log('Rule 0 PASS: numeric results, latest deduped searches, checked depth, failed sources, AI 4/5 boundary, comparable service totals, numeric baseline wins, owner preservation, PR policy and verbatim cloud copy.');

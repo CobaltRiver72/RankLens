@@ -1,50 +1,49 @@
-import type { WorkItem } from '../work/types.ts';
-export const ALLOWANCES = ['cloudLinks','citations','pressReleases','gbpPostsPerWeek','technical','contentPieces'] as const;
+import type {WorkItem} from '../work/types.ts';
+export const ALLOWANCES=['cloudLinks','citations','pressReleases','gbpPostsPerWeek','technical','contentPieces'] as const;
 export type AllowanceKey=typeof ALLOWANCES[number];
 export const ALLOWANCE_LABELS:Record<AllowanceKey,string>={cloudLinks:'Cloud links / month',citations:'Business listings / month',pressReleases:'Press releases / month',gbpPostsPerWeek:'Google posts / week',technical:'Schema / technical work / month',contentPieces:'Content pieces / month'};
+export const REPORT_SECTIONS:Record<string,string>={overview:'At a glance',onpageWork:'Work completed',baselineSetup:'Core services',wins:'Wins',honest:'The honest part',next:'Next priorities',marketShare:'Service and city results',rankings:'Google positions',mapGrid:'Map results',analytics:'Visits and leads',search:'Google search',pr:'Press release and links',gbp:'Google listing',ai:'AI tools',aiKeywords:'AI searches'};
 export type ReportType='full'|'short'|'none';
 export interface PackageTerms {allowances:Partial<Record<AllowanceKey,number|null>>;technicalUnit:'hours'|'tasks'|null;monthlyLinkBudget:number|null;linkHardCap:number|null;reportType:ReportType|null;reportSections:string[]|null}
-export interface ClientPackage {client:string;name:string;state:'set'|'not-set'|'not-started';packageId:string|null;packageName:string;startDate:string|null;notes:string;overrides:Partial<PackageTerms>;effective:PackageTerms|null;warnings:string[];history?:unknown[]}
+export interface ClientPackage {client:string;name:string;state:'set'|'not-set'|'not-started';packageId:string|null;packageName:string;startDate:string|null;notes:string;overrides:Partial<PackageTerms>;effective:PackageTerms|null;warnings:string[];history?:any[];catalogHistory?:any[];scheduled?:any[]}
 export interface PackageDefinition extends PackageTerms {id:string;name:string;notes:string;archived:boolean;revision:number}
 export const EMPTY_TERMS:PackageTerms={allowances:{},technicalUnit:null,monthlyLinkBudget:null,linkHardCap:null,reportType:null,reportSections:null};
-const monthEnd=(m:string)=>new Date(Date.UTC(Number(m.slice(0,4)),Number(m.slice(5,7)),0)).toISOString().slice(0,10);
-export function resolvePackage(state:any,client:string,name:string,month?:string):ClientPackage {
- const history=(state.assignments?.[client]??[]) as any[];
- const candidates=history.filter(h=>!month||!h.after.startDate||h.after.startDate<=monthEnd(month));
- const assignment=candidates.at(-1)?.after;
- const future=!assignment&&history.length>0;
- const definition=state.packages?.find((p:any)=>p.id===assignment?.packageId);
- if(!assignment?.packageId||!definition)return {client,name,state:future?'not-started':'not-set',packageId:null,packageName:'Package not set',startDate:assignment?.startDate??null,notes:assignment?.notes??'',overrides:assignment?.overrides??{},effective:null,warnings:[future?'Package has not started for this month.':'Package not set. Confirm the client’s scope before adding work.'],history};
- const o=assignment.overrides??{};
- const effective={...EMPTY_TERMS,...definition,...o,allowances:{...definition.allowances,...o.allowances}};
- const warnings=[];if(definition.archived)warnings.push('This client uses an archived package.');
+const monthEnd=(m:string)=>{const d=new Date(m+'-01T00:00:00Z');d.setUTCMonth(d.getUTCMonth()+1);d.setUTCDate(0);return d.toISOString().slice(0,10);};
+export function assignmentAt(history:any[],through:string){return history.map((h,i)=>({...h,index:i})).filter(h=>(h.after.startDate??'')<=through).sort((a,b)=>(a.after.startDate??'').localeCompare(b.after.startDate??'')||(a.at-b.at)||a.index-b.index).pop()?.after;}
+export function resolvePackage(state:any,client:string,name:string,month?:string,today=new Date().toISOString().slice(0,10)):ClientPackage {
+ const history=state.assignments?.[client]??[],through=month?monthEnd(month):today,assignment=assignmentAt(history,through);
+ const scheduled=history.filter((h:any)=>h.after.startDate>through),pending=scheduled.sort((a:any,b:any)=>a.after.startDate.localeCompare(b.after.startDate))[0];
+ const chosen=assignment??pending?.after,definition=state.packages?.find((p:any)=>p.id===chosen?.packageId),future=!assignment&&!!pending;
+ const base={client,name,packageId:chosen?.packageId??null,packageName:definition?.name??'Package not set',startDate:chosen?.startDate??null,notes:chosen?.notes??'',overrides:chosen?.overrides??{},history,scheduled,catalogHistory:(state.history??[]).filter((h:any)=>h.kind==='catalog'&&history.some((a:any)=>a.after.packageId===h.after?.id))};
+ if(future)return {...base,state:'not-started',effective:null,warnings:[`${base.packageName} starts on ${base.startDate}. No scope is assumed before then.`]};
+ if(!chosen?.packageId||!definition)return {...base,state:'not-set',packageName:'Package not set',effective:null,warnings:['Package not set. Confirm the client’s scope before adding work.']};
+ const o=chosen.overrides??{},effective:PackageTerms={allowances:{...definition.allowances,...o.allowances},technicalUnit:o.technicalUnit??definition.technicalUnit,monthlyLinkBudget:o.monthlyLinkBudget??definition.monthlyLinkBudget,linkHardCap:o.linkHardCap??definition.linkHardCap,reportType:o.reportType??definition.reportType,reportSections:o.reportSections??definition.reportSections};
+ const warnings:string[]=[];if(definition.archived)warnings.push('This client uses an archived package.');
  for(const key of ALLOWANCES)if(effective.allowances[key]==null)warnings.push(`${ALLOWANCE_LABELS[key]} is not set.`);
  if(effective.reportType===null)warnings.push('Report type is not set.');
  if(effective.monthlyLinkBudget===null||effective.linkHardCap===null)warnings.push('Monthly link budget or hard cap is not set.');
- return {client,name,state:'set',packageId:definition.id,packageName:definition.name,startDate:assignment.startDate,notes:assignment.notes??'',overrides:o,effective,warnings,history};
+ return {...base,state:'set',effective,warnings};
 }
-const kindKey:Record<string,AllowanceKey>={'cloud-links':'cloudLinks',citation:'citations',citations:'citations','citations-campaign':'citations','press-release':'pressReleases',pr:'pressReleases','gmb-post':'gbpPostsPerWeek',schema:'technical','schema-sameas':'technical',technical:'technical','technical-seo':'technical',blog:'contentPieces',content:'contentPieces'};
+export const kindKey:Record<string,AllowanceKey>={'cloud-links':'cloudLinks',citation:'citations',citations:'citations','citations-campaign':'citations','press-release':'pressReleases',pr:'pressReleases','gmb-post':'gbpPostsPerWeek',schema:'technical','schema-sameas':'technical',technical:'technical','technical-seo':'technical',canonical:'technical',sitemap:'technical',speed:'technical',redirect:'technical',blog:'contentPieces',content:'contentPieces',copy:'contentPieces','new-page':'contentPieces','service-page':'contentPieces',faq:'contentPieces'};
 export function packageAllows(kind:string,p:ClientPackage):boolean {const key=kindKey[kind];return p.state!=='set'||!key||(p.effective?.allowances[key]??0)>0;}
-/** Proposals only; no targets, dates, allowances, completions or publishing are inferred. */
 export function packagePlan(p:ClientPackage,month:string,work:readonly WorkItem[]=[]){
  if(p.state!=='set'||!p.effective)return {drafts:[],warnings:p.warnings};
- const defs=[['cloudLinks','cloud-links','Prepare cloud links'],['citations','citations-campaign','Prepare business listings'],['pressReleases','press-release','Prepare press releases'],['gbpPostsPerWeek','gmb-post','Prepare Google listing posts'],['technical','technical','Plan schema and technical work'],['contentPieces','blog','Prepare content']] as const;
- const drafts=defs.flatMap(([key,kind,title])=>{
-  const quantity=p.effective!.allowances[key];if(quantity==null||quantity<=0)return [];
-  const duplicate=work.find(w=>w.projectId===p.client&&w.plannedFor===month&&w.kind===kind&&w.status!=='dropped');
-  return [{key,kind,title,quantity,unit:key==='gbpPostsPerWeek'?'per week':key==='technical'?p.effective!.technicalUnit??'unset':'per month',...(duplicate?{existingId:duplicate.id}:{}),dedupeKey:`package:${p.packageId}:${month}:${key}`}];
- });
- return {drafts,warnings:p.warnings};
+ const defs=[['cloudLinks','cloud-links','Prepare cloud links'],['citations','citations-campaign','Prepare business listings'],['pressReleases','pr','Prepare press releases'],['gbpPostsPerWeek','gmb-post','Prepare Google listing posts'],['technical','technical','Plan schema and technical work'],['contentPieces','blog','Prepare content']] as const;
+ const warnings=[...p.warnings];
+ const drafts=defs.flatMap(([key,kind,title])=>{const quantity=p.effective!.allowances[key];if(quantity==null||quantity<=0)return [];
+  const duplicate=work.find(w=>w.projectId===p.client&&w.plannedFor===month&&w.status!=='dropped'&&(kindKey[w.kind]===key||key==='cloudLinks'&&kindKey[w.kind]==='citations'&&/\b\d+\s+(?:new\s+)?cloud[- ]links?\b/i.test(w.title+' '+(w.clientLine??''))));
+  if(duplicate&&duplicate.packageQuantity!==quantity)warnings.push(`${title}: existing task scope needs review against the package allowance of ${quantity}.`);
+  const labels:Record<AllowanceKey,string>={cloudLinks:'cloud links',citations:'business listings',pressReleases:'press releases',gbpPostsPerWeek:'Google posts each week',technical:`${p.effective!.technicalUnit} of schema and technical work`,contentPieces:'content pieces'};
+  const label=quantity===1?labels[key].replace(/links\b/,'link').replace(/listings\b/,'listing').replace(/releases\b/,'release').replace(/posts\b/,'post').replace(/hours\b/,'hour').replace(/tasks\b/,'task').replace(/pieces\b/,'piece'):labels[key];const line=`Prepare ${quantity} ${label}.`;
+  return [{key,kind,title,line,quantity,unit:key==='gbpPostsPerWeek'?'per week':key==='technical'?p.effective!.technicalUnit??'unset':'per month',...(duplicate?{existingId:duplicate.id}:{}),dedupeKey:`package:${month}:${key}`}];
+ });return {drafts,warnings};
 }
 export function packageBudget(p:ClientPackage,items:readonly any[],candidate?:any){
- const all=candidate?[...items.filter(i=>i.id!==candidate.id),candidate]:[...items];
- const active=all.filter(i=>i.projectId===p.client&&i.status!=='cancelled');
- const usd=active.filter(i=>(i.currency??'USD')==='USD');
- const total=usd.reduce((n,i)=>n+(Number.isFinite(i.price)?i.price:0)+(Number.isFinite(i.fees)?i.fees:0),0);
- const unknown=active.filter(i=>i.price==null||(i.currency??'USD')!=='USD').length;
- const budget=p.effective?.monthlyLinkBudget??null,cap=p.effective?.linkHardCap??null;
- const warnings=[...(p.state!=='set'?p.warnings:[]),...(budget===null?['Package link budget is not set.']:total>budget?[`Planned links exceed the monthly package budget by $${(total-budget).toFixed(2)}.`]:[]),...(unknown?['Some prices are missing or are not in USD; they cannot be counted against a dollar cap.']:[])];
- const hardBlocked=cap!==null&&(total>cap||unknown>0);
- if(hardBlocked)warnings.push(total>cap!?`The $${cap!.toFixed(2)} package hard cap would be exceeded.`:'Set USD prices before adding or ordering links under a package hard cap.');
+ const all=candidate?[...items.filter(i=>i.id!==candidate.id),candidate]:[...items],active=all.filter(i=>i.projectId===p.client&&i.status!=='cancelled');
+ const cents=(n:number)=>Math.abs(Math.round(n*100)-n*100)<0.000001;
+ const valid=(i:any)=>(i.currency??'USD')==='USD'&&Number.isFinite(i.price)&&i.price>=0&&cents(i.price)&&(i.fees==null||Number.isFinite(i.fees)&&i.fees>=0&&cents(i.fees));
+ const total=Math.round(active.filter(valid).reduce((n,i)=>n+i.price+(i.fees??0),0)*100)/100,unknown=active.filter(i=>!valid(i)).length;
+ const budget=p.effective?.monthlyLinkBudget??null,cap=p.effective?.linkHardCap??null,warnings=[...(p.state!=='set'?p.warnings:[]),...(budget===null?['Package link budget is not set.']:total>budget?[`Planned links exceed the monthly package budget by $${(total-budget).toFixed(2)}.`]:[]),...(unknown?['Some prices are missing, invalid or not in USD; they cannot be counted against a dollar cap.']:[])];
+ const hardBlocked=cap!==null&&(total>cap||unknown>0);if(hardBlocked)warnings.push(total>cap!?`The $${cap!.toFixed(2)} package hard cap would be exceeded.`:'Set USD prices before adding or ordering links under a package hard cap.');
  return {client:p.client,packageName:p.packageName,currency:'USD',total,monthlyBudget:budget,hardCap:cap,unknownPrices:unknown,overBudget:budget!==null&&total>budget,hardBlocked,warnings};
 }

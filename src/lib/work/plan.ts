@@ -86,6 +86,9 @@ export interface PlanInput {
 export type DraftSignal = "page-decline" | "striking-distance" | "low-ctr" | "issue" | "alert" | "recurring";
 
 export interface DraftItem {
+  packageId?:string;
+  packageQuantity?:number;
+  packageUnit?:string;
   /** A key from WORK_KINDS. */
   kind: string;
   title: string;

@@ -1,0 +1,99 @@
+import type {ClientReport,QueryRow} from './monthly.ts';
+import type {KeywordRank} from './rankings.ts';
+import type {Measurement} from './measurement.ts';
+import type {DropCard,WinCard} from './custom.ts';
+import {canonicalService} from '../market/markets.ts';
+import {marketReading,competingShop} from './resultWords.ts';
+import {esc} from './brand/parts.ts';
+const key=(s:string)=>s.toLocaleLowerCase().trim().replace(/\s+/g,' ');
+export const number=(n:number|null|undefined,digits=0)=>n==null?'Not available':n.toLocaleString('en-US',{maximumFractionDigits:digits});
+export function sentenceService(topic:string):string {
+ const at=topic.indexOf(' in '),service=at<0?topic:topic.slice(0,at),area=at<0?'':topic.slice(at);
+ const proper=new Set(['XPEL','3M','STEK','SunTek','LLumar','Gtechniq','Gyeon','Tesla']);
+ return service.replace(/\b[A-Za-z][A-Za-z-]*\b/g,w=>proper.has(w)?w:w.toLowerCase()).replace(/\bppf\b/g,'paint protection film')+area;
+}
+export function searchSubject(query:string,location?:string|null):string {
+ const phrase=query.trim().replace(/\s+/g,' '),city=location?.split(',')[0].trim();
+ return city&&!/\d|near me|shop pin|united states|city center/i.test(city)&&!key(phrase).includes(key(city))?`${phrase} (${city})`:phrase;
+}
+export function positionText(rank:number|null,measurement?:Measurement,read=true):string {
+ if(measurement&&!['measured','checked-not-found'].includes(measurement.state)||!measurement&&!read)return 'Not checked';
+ const value=measurement?measurement.value:rank;
+ if(value!==null&&Number.isFinite(value)&&value>0)return '#'+number(value,1);
+ return measurement?.depth?`Not in top ${measurement.depth}`:'Not found';
+}
+export function uniqueRankRows(rows:readonly KeywordRank[]):KeywordRank[]{
+ const by=new Map<string,KeywordRank>();
+ for(const row of rows){const id=key(searchSubject(row.keyword,row.location)),old=by.get(id);const time=(r:KeywordRank)=>r.endAt||Date.parse(r.dates?.after??'')||0;
+  if(!old||time(row)>time(old)||time(row)===time(old)&&((row.google.end??Infinity)<(old.google.end??Infinity)||(row.google.end??Infinity)===(old.google.end??Infinity)&&(row.map.end??Infinity)<(old.map.end??Infinity)))by.set(id,row);
+ }
+ return [...by.values()];
+}
+/** Keep deliberate owner row omissions while subjects gain their city label. */
+export function displayedRankRows(r:ClientReport):KeywordRank[]{
+ const edits={...r.custom?.content,...r.custom?.clientContent,...r.custom?.draftContent};
+ const hidden=Object.entries(edits).filter(([id,e])=>/^rankings\/table\/tbody\/row\.[^/]+$/.test(id)&&e.hidden&&!e.auto).map(([id])=>id);
+ const slug=(s:string)=>s.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,90)||'item';
+ return uniqueRankRows(r.rankings?.keywords??[]).filter(k=>!hidden.some(id=>[k.keyword,k.keyword+' main'].some(q=>id.startsWith('rankings/table/tbody/row.'+slug(q)+'-'))));
+}
+export function rankNote(k:KeywordRank):string {
+ const map=k.measurements?.map?.state==='measured'||!k.measurements?.map&&k.mapRead!==false?k.map.end:null;
+ const google=k.measurements?.google?.state==='measured'||!k.measurements?.google&&k.computerRead!==false?k.google.end:null;
+ return map===1?'Top shop on the map':map!==null&&map<=3?'Top 3 on the map':google!==null&&google<=10?'First page':google!==null||map!==null?'Working to move up':'';
+}
+export function corePositions(service:NonNullable<ClientReport['setup']>['services'][number],r:ClientReport){
+ const canonical=(s:string)=>canonicalService(s.split(' in ')[0]).toLowerCase();
+ const queries=new Set([service.query,...service.queries??[]].filter((s):s is string=>!!s).map(key));
+ const rows=(r.rankings?.keywords??[]).filter(k=>queries.has(key(k.keyword)));
+ const find=(place:'google'|'map',marketPlace:'organic'|'mapPack')=>{
+  const candidates=rows.filter(k=>{const m=k.measurements?.[place];return m?['measured','checked-not-found'].includes(m.state):(place==='map'?k.mapRead:k.computerRead)!==false;}).map(k=>({rank:k.measurements?.[place]?k.measurements[place].value:k[place].end,depth:k.measurements?.[place]?.depth}));
+  for(const m of r.marketShare?.markets??[])if(canonical(m.title)===canonical(service.name)){const cell=m.rows.find(c=>c.place===marketPlace),reading=marketReading(cell);if(reading.checked)candidates.push({rank:reading.rank,depth:cell?.now.match(/^not in the top (\d+)/)?Number(cell.now.match(/^not in the top (\d+)/)![1]):undefined});}
+  const found=candidates.filter(c=>c.rank!==null).sort((a,b)=>a.rank!-b.rank!)[0];return found?{rank:found.rank,text:'#'+number(found.rank,1),checked:true}:candidates.length?{rank:null,text:candidates[0].depth?`Not in top ${candidates[0].depth}`:'Not found',checked:true}:{rank:null,text:'Not checked',checked:false};
+ };
+ const google=find('google','organic'),map=find('map','mapPack');return {google,map,win:map.rank===1?5:map.rank!==null&&map.rank<=3?4:google.rank!==null&&google.rank<=3?3:google.rank!==null&&google.rank<=10?2:0};
+}
+export function winningNow(r:ClientReport):WinCard[]{
+ const out:WinCard[]=[];
+ const results=(r.setup?.services??[]).map(s=>({service:s,...corePositions(s,r)})).sort((a,b)=>b.win-a.win);
+ const map=results.find(v=>v.map.rank!==null&&v.map.rank<=3);
+ if(map)out.push({number:'#'+map.map.rank,title:map.map.rank===1?'Top shop on the Google map':'Top 3 on the Google map',sentence:`${sentenceService(map.service.name)}: #${map.map.rank} on the Google map.`});
+ const google=results.find(v=>v.google.rank!==null&&v.google.rank<=10);
+ if(google)out.push({number:'#'+google.google.rank,title:'First page of Google',sentence:`${sentenceService(google.service.name)}: #${google.google.rank} on Google.`});
+ if(!out.length){const rows=uniqueRankRows(r.rankings?.keywords??[]);const first=rows.find(k=>positionText(k.map.end,k.measurements?.map,k.mapRead!==false).startsWith('#')&&k.map.end!==null&&k.map.end<=3)||rows.find(k=>positionText(k.google.end,k.measurements?.google,k.computerRead!==false).startsWith('#')&&k.google.end!==null&&k.google.end<=10);if(first){const map=first.map.end!==null&&first.map.end<=3;out.push({number:'#'+(map?first.map.end:first.google.end),title:map?'Top 3 on the Google map':'First page of Google',sentence:`${searchSubject(first.keyword,first.location)}: #${map?first.map.end:first.google.end} ${map?'on the Google map':'on Google'}.`});}}
+ const ai=r.ai?.platforms.find(p=>p.named.of>=5&&p.named.hits>0);
+ if(ai)out.push({number:`${ai.named.hits} of ${ai.named.of}`,title:'AI tools mention your shop',sentence:`${ai.label} named your shop in ${ai.named.hits} of ${ai.named.of} answers.`});
+ return out.slice(0,3);
+}
+const placeholder=/these (?:readings|results) do not tell us why this changed|cause is not recorded|do not (?:show|establish) (?:the cause|why)|cause (?:is not|isn't) known|no reason (?:is |was )?recorded/i;
+export function groupedHonest(r:ClientReport,drops:readonly DropCard[]):DropCard|null {
+ if(!drops.length)return null;
+ const labels=new Set(drops.map(d=>/clicks from google/i.test(d.title)?'Google clicks':/times shown/i.test(d.title)?'times shown on Google':/leads/i.test(d.title)?'leads from Google':/visits from google/i.test(d.title)?'Google visits':/named|AI|ChatGPT|Gemini|Copilot/i.test(d.title)?'AI mentions':null).filter(v=>v!==null));
+ const names=[...labels],month=r.monthLabel.replace(/\s+\d{4}$/,''),next=r.next.monthLabel.replace(/\s+\d{4}$/,'');
+ const title=names.length&&names.length<=2?`${names.join(' and ')} dipped in ${month}.`:`Some results dipped in ${month}.`;
+ const reason=drops.map(d=>d.why).find(s=>s&&!placeholder.test(s)&&!/^(?:These|The saved) (?:results|figures)/i.test(s));
+ const action=drops.map(d=>d.whatWeDo).find(s=>s&&new RegExp(`\\b${next}\\b`,'i').test(s));
+ return {title,why:reason??'We do not know the reason yet.',whatWeDo:action??`We are checking it in ${next}.`};
+}
+export const OWNER_PR_OCTOBER={source:'Kalraj, PROMPT-1c, 2026-11-09',month:'2026-10',published:['407 Sunset Customs','Orlando Car Care','Harco Detailing','Miracle Auto Spa','Superior Sounds','SoFlo Suds'],dates:{'407 Sunset Customs':'2026-11-05','SoFlo Suds':'2026-11-09'}} as const;
+export function ownerPressStatus(r:ClientReport):{state:'published'|'planned';line:string;source?:string}|null {
+ if(r.month!=='2026-10'||/\(sample\)/i.test(r.client.name))return null;
+ const published=OWNER_PR_OCTOBER.published.some(n=>key(n)===key(r.client.name));
+ return {state:published?'published':'planned',line:published?'Your press release is published. It is indexed in Google, Google News, Bing and Yahoo.':'Your October press release is being finalized and goes out in November.',source:OWNER_PR_OCTOBER.source};
+}
+export function methodFreeText(s:string,services:readonly string[]=[]):string {
+ const escaped=services.filter(Boolean).sort((a,b)=>b.length-a.length).map(s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'));
+ if(escaped.length)s=s.replace(new RegExp('\\b(for|about|around|with)\\s+('+escaped.join('|')+')\\b','gi'),(_all,prep:string,service:string)=>prep+' '+sentenceService(service));
+ return s.replace(/From the latest [A-Z][a-z]+ question check\./g,'').replace(/Received the first (?:completed map-grid baseline|usable Google map tracking result)\.?/gi,'Started checking where you show up on the Google map.').replace(/Received the first usable Google search tracking result\.?/gi,'Started checking your Google search results.').replace(/Saved the dated starting measurements\.?/gi,'Saved your starting point so we can show progress.').replace(/\b(?:best measured search|best of the saved service searches)\s*:[^.;]+[.;]?/gi,'').replace(/\bsaved service searches\b/gi,'service searches').replace(/\bNot measured\b/gi,'Not checked').replace(/\bmeasured\b/gi,'').replace(/\breadings\b/gi,'results').replace(/\bUTC\b/g,'').replace(/\b\d{4}-\d{2}-\d{2}\b/g,d=>new Date(d+'T00:00:00Z').toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric',timeZone:'UTC'}));
+}
+export function serviceSearchData(r:ClientReport):string {
+ const current=r.search?.queryRows??r.search?.topQueries??[],previous=r.search?.previousQueryRows??[];
+ const before=new Map(previous.map(q=>[key(q.query),q]));
+ const services=r.setup?.services??[];const rows: {service:string;now:QueryRow[];before:QueryRow[]|null}[]=[],missing:string[]=[];
+ for(const service of services){const accepted=new Set([service.query,...service.queries??[]].filter((s):s is string=>!!s).map(key));const now=current.filter(q=>accepted.has(key(q.query)));if(!now.length){missing.push(service.name);continue;}const old=now.map(q=>before.get(key(q.query))),oldService=previous.filter(q=>accepted.has(key(q.query))),sameQueries=oldService.length===now.length&&old.every(Boolean);rows.push({service:service.name,now,before:r.search?.previous&&sameQueries?old as QueryRow[]:null});}
+ if(!services.length)return '';
+ const sum=(qs:QueryRow[],k:'clicks'|'impressions')=>qs.reduce((n,q)=>n+q[k],0);
+ const most=Math.max(...rows.map(row=>sum(row.now,'impressions')),0),prevMonth=r.search?.previousPeriod?.start?new Date(r.search.previousPeriod.start+'T00:00:00Z').toLocaleDateString('en-US',{month:'long',timeZone:'UTC'}):'last month';
+ const body=rows.map(row=>{const shown=sum(row.now,'impressions'),clicks=sum(row.now,'clicks'),old=row.before?sum(row.before,'impressions'):null;const change=old===null?'Starting point':shown>old?'More than '+prevMonth:shown<old?'Less than '+prevMonth:'About the same';return `<tr><th scope="row">${esc(row.service)}</th><td>${number(shown)}</td><td>${number(clicks)}</td><td>${esc(change)}${shown===most&&shown>0?' · Most shown service':''}</td></tr>`;}).join('');
+ return `<h3 class="s">Your services in Google's own search data</h3>${rows.length?`<table data-service-results="true"><thead><tr><th>Service</th><th>Times shown</th><th>Clicks</th><th>What changed</th></tr></thead><tbody>${body}</tbody></table>`:''}${missing.length?`<p>No search data is saved yet for: ${esc(missing.map(sentenceService).join(', '))}.</p>`:''}${rows.some(row=>!row.before)?`<p>No earlier comparison is saved for: ${esc(rows.filter(row=>!row.before).map(row=>sentenceService(row.service)).join(', '))}.</p>`:''}`;
+}
+export {competingShop};

@@ -1,3 +1,4 @@
+import {checkPackageLink} from '@/lib/packages/client';
 // Reads and writes for the link plan in the app. The shape and rules are in
 // model.ts (shared with the MCP); this is only the Dexie side. Nothing here
 // deletes: a planned link that is not going ahead is "cancelled".
@@ -23,6 +24,10 @@ export async function setLinkBudget(projectId: string, month: string, amount: nu
 }
 
 export async function updateLinkPlanItem(id: string, patch: Partial<LinkPlanItem>): Promise<void> {
+  const previous=await db.linkPlanItem.get(id);
+  if(!previous)return;
+  const packageBudget=await checkPackageLink({...previous,...patch});
+  if(packageBudget.hardBlocked&&(patch.price!==undefined||patch.fees!==undefined||patch.month!==undefined||patch.currency!==undefined||patch.projectId!==undefined||patch.status==='ordered'))throw Error(packageBudget.warnings.join(' '));
   const now = Date.now();
   await db.transaction("rw", db.linkPlanItem, db.annotation, async () => {
     const cur = await db.linkPlanItem.get(id);
@@ -87,6 +92,8 @@ export async function addLinkPlanItem(input: NewPlanInput): Promise<string> {
     createdAt: now,
     updatedAt: now,
   };
+  const packageBudget=await checkPackageLink(item);
+  if(packageBudget.hardBlocked)throw Error(packageBudget.warnings.join(' '));
   await db.linkPlanItem.put(item);
   return item.id;
 }
