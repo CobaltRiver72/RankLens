@@ -5,7 +5,7 @@ import type { ClientReport } from "./monthly.ts";
 import type { ReportCards, DropCard, WinCard } from "./custom.ts";
 import {formatNumber} from './formatNumber.ts';
 
-const pct = (n: number) => `${Math.round(Math.abs(n) * 10) / 10}%`;
+const pct = (n: number) => `${formatNumber(Math.round(Math.abs(n) * 10) / 10,1)}%`;
 /** Every comparison printed by the new layout has an honest, non-causal read. */
 export function autoCards(r: ClientReport): Required<ReportCards> {
   const wins: WinCard[] = [], drops: DropCard[] = [];

@@ -20,13 +20,16 @@ try{
   const affected=JSON.parse(await fs.readFile(new URL('affected.json',folder),'utf8'));
   let i=0;const results=[];
   async function worker(){while(i<affected.length){const row=affected[i++],id=row.id,before=JSON.parse(await fs.readFile(new URL(id+'-before.json',folder),'utf8'));
+   if(await fs.access(new URL(id+'-rebuild-proof.json',folder)).then(()=>true,()=>false))continue;
    const preview=await call('build_client_report',{project:id,month:'2026-10',dryRun:true});assert.equal(preview.dryRun,true);
    const build=await call('build_client_report',{project:id,month:'2026-10',dryRun:false});assert.equal(build.status,'draft');
    const saved=await call('client_report',{project:id,month:'2026-10',includeHtml:true});assert.equal(saved.status,'draft');assert.equal(saved.approvedAt,before.approvedAt);assert.equal(saved.hasPrivateLink,before.hasPrivateLink);assert.equal(saved.report.builtWith.release,'report-polish-2026-11-10-r1');
    assert.deepEqual(saved.report.custom,before.report.custom);assert.deepEqual(saved.report.goals,before.report.goals);if(before.headlineEdited)assert.deepEqual(saved.report.headline,before.report.headline);
    await fs.writeFile(new URL(id+'-rebuilt.json',folder),JSON.stringify(saved,null,2));await fs.writeFile(new URL(id+'-rebuilt.html',folder),saved.html);results.push({id,name:saved.project.name,status:saved.status,builds:saved.builds,ownerCustomUnchanged:true,goalsUnchanged:true});await fs.writeFile(new URL(id+'-rebuild-proof.json',folder),JSON.stringify(results.at(-1),null,2));console.log('Rebuilt '+results.length+'/'+affected.length+' '+row.name);
   }}
-  await Promise.all([worker(),worker()]);await fs.writeFile(new URL('rebuild-results.json',folder),JSON.stringify(results,null,2));
+  await Promise.all([worker(),worker()]);
+  const completed=await Promise.all((await fs.readdir(folder)).filter(f=>f.endsWith('-rebuild-proof.json')).map(async f=>JSON.parse(await fs.readFile(new URL(f,folder),'utf8'))));
+  await fs.writeFile(new URL('rebuild-results.json',folder),JSON.stringify(completed,null,2));
  }else if(phase==='tracking'){
   const project='claude-8d311e971a8b4bab855d9afb';
   const positions=await call('positions_table',{project});
