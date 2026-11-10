@@ -122,7 +122,7 @@ export interface ReportIssue {
 export type ReportDataStates = Record<string,{state:DataState;reason:string}>;
 export interface ReportInput {
   dataStates?: ReportDataStates;
-  client: { id: string; name: string; domain?: string; cities?: string[]; knownQueryAreas?: string[] };
+  client: { id: string; name: string; domain?: string; cities?: string[]; knownQueryAreas?: string[]; seo?:boolean };
   /** yyyy-mm. */
   month: string;
   today: string;
@@ -254,9 +254,10 @@ export interface ClientReport {
   clientPackage?: import('../packages/model.ts').ClientPackage;
   nextClientPackage?: import("../packages/model.ts").ClientPackage;
   setup?: {asOf:string;baselineOn:string|null;keywords:number;scheduledGrids:number;completedScans:number;prompts:number;answers:number;services:{name:string;url?:string;state:string;query?:string;queries?:string[];date?:string}[];version:string;cohort:string};
+  firstLook?: import('./firstLook.ts').FirstLookPart;
   editorial?: ReportEditorial;
   glossary?: ReturnType<typeof glossaryEntries>;
-  client: { id: string; name: string; domain?: string; cities?: string[]; knownQueryAreas?: string[] };
+  client: { id: string; name: string; domain?: string; cities?: string[]; knownQueryAreas?: string[]; seo?:boolean };
   month: string;
   monthLabel: string;
   preparedBy?: string;

@@ -625,6 +625,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
       const built = await make(p, month, { preparedBy: prepared ?? undefined, share, hidden, selection: { ...resolved?.selection, rankings: { ...resolved?.selection?.rankings, devices: reportDevices(settingsOf(prefsFor(clientId))) } }, kpis: resolved?.kpis ?? [], shareAt });
       const contextTables=(await vault.read(["servicePage","trackedKeyword"]))?.tables??{};
       if(built.gbp)built.gbp=relevantProfileOpportunities(built.gbp,(contextTables.servicePage??[]).filter(s=>s.projectId===clientId),p.business);
+      built.client.seo=p.seo!==false && !p.isSample;
       built.policy=MONTHLY_STANDARD;
       if(!built.setup){const snap=await vault.read(['servicePage','trackedKeyword']);built.setup=buildSetupInventory(p,snap?.tables??{},built);}
       const baseline=store.baseline?.(clientId);

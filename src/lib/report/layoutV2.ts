@@ -1,4 +1,6 @@
 import {packageReport} from '../packages/report.ts';
+import {lateTrackingLine,renderFirstLook} from './firstLook.ts';
+import {seoReport,chatgptUpdateHtml} from './sharedUpdates.ts';
 import {positionText,displayedRankRows,searchSubject,rankNote,corePositions,winningNow,groupedHonest,ownerPressStatus,serviceSearchData,methodFreeText} from './numericResults.ts';
 import { authoredResultBlock } from './authoredResults.ts';
 import { cloudDone, cloudPriority } from './cloudWords.ts';
@@ -112,7 +114,11 @@ export function v2Sections(input: ClientReport, _brand?: BrandSpec): IdSection[]
     work:tile("Pieces of work finished",num(r.work.total),"From this month's Work Log.","work"),
   };
   const authored = r.builtHeadline && JSON.stringify(r.headline)!==JSON.stringify(r.builtHeadline) ? `<div class="summary-lines" data-report-scope="short">${r.headline.map(line=>`<p>${E(line)}</p>`).join("")}</div>` : "";
-  add("overview",1,"At a glance","This month at a glance",`<p class="sub">Your results for the month.</p>${tiles((r.custom?.numberStrip??["clicks","leads","visibility","ai"]).map(id=>statChoices[id]??"").join(""))}${authored}${source(`Google Search Console, Google Analytics and RankLens. ${r.monthLabel}.`)}`);
+  const strip=r.custom?.numberStrip??["clicks","leads","visibility","ai"];
+  const late=r.firstLook;
+  const stripHtml=strip.filter(id=>!late||!['visibility','ai'].includes(id)).map(id=>statChoices[id]??'').join('')+(late?`<div class="tile" style="grid-column:span 2" data-first-tracking-card="true"><p>${E(lateTrackingLine(late,r.next.monthLabel.replace(/\s+\d{4}$/, '')))}</p></div>`:'');
+  add("overview",1,"At a glance","This month at a glance",`<p class="sub">Your results for the month.</p>${tiles(stripHtml)}${authored}${source(`Google Search Console, Google Analytics and RankLens. ${r.monthLabel}.`)}`);
+  if(late)sections.push(withId('firstLook','part1',renderFirstLook(late,r.monthLabel,!(r.workGroups??[]).some(g=>g.items.some(w=>w.line==='Updated saved tracking settings during the month. Setup is separate from receiving results.')))));
   const liveLinks = (r.links?.items??[]).filter(l=>["live","verified"].includes(l.status) && (l.evidenceOn??l.liveAt)?.slice(0,7)===r.month);
   const campaigns = r.publicationCampaigns ?? [];
   // cb9 is an existing 407 October draft containing this same campaign and cloud-link copy.
@@ -122,7 +128,7 @@ export function v2Sections(input: ClientReport, _brand?: BrandSpec): IdSection[]
   // Keep month-only cloud delivery visible if the generic work list is hidden.
   const cloudDeliveries = campaigns.length>0 && !hidden.has("pr") ? eligibleWork.filter(w=>w.kind === "cloud-links" && w.doneOn.length === 7) : [];
   const workWords=new Set<string>();
-  const work = eligibleWork.filter(w=>!cloudDeliveries.includes(w)).filter(w=>{const line=methodFreeText(E(cloudDone(w.line,w.kind)));if(workWords.has(line))return false;workWords.add(line);return true;});
+  const work = eligibleWork.filter(w=>!cloudDeliveries.includes(w)).map(w=>late&&w.line==='Updated saved tracking settings during the month. Setup is separate from receiving results.'?{...w,line:`Set up tracking for ${num(late.searches)} searches on Google, the Google map and AI tools.`}:w).filter(w=>{const line=methodFreeText(E(cloudDone(w.line,w.kind)));if(workWords.has(line))return false;workWords.add(line);return true;});
   add("onpageWork",2,"Our work","What we did this month",work.length?`<ul class="check">${work.map(w=>`<li data-report-key="work.${E(w.id)}">${E(cloudDone(w.line,w.kind))}<span class="work-date">${day(w.doneOn)}</span></li>`).join("")}</ul>`:empty("No finished work was recorded for this month."));
   const setup=r.setup;
   const serviceResults=(setup?.services??[]).map(service=>({service,...corePositions(service,r)})).sort((a,b)=>b.win-a.win);
@@ -292,6 +298,10 @@ export function renderV2(input:ClientReport,brand:BrandSpec=SP_BRAND,automaticCo
   custom.blocks=custom.blocks.filter(b=>nativePressHidden||!(/press release|publication/i.test(b.title)&&/press release|publication/i.test(b.text))).map(b=>({...b,html:authoredResultBlock(b,r)??(Object.entries(copyEdits).some(([id,edit])=>(id===b.id||id.startsWith(`${b.id}/`))&&!edit.auto)?b.html:serviceQueryTable(b)??b.html)}));
   const authoredIds=new Set(custom.blocks.map(b=>b.id));
   const laid=(layOut(v2Sections(r),custom).sections as IdSection[]).map(s=>authoredIds.has(s.id)?{...s,html:s.html.replace(/<section\b/,'<section data-report-authored="true"')}:s);
+  if(seoReport(r.client)){
+    const at=laid.reduce((last,s,i)=>['ai','aiKeywords'].includes(s.id)?i:last,-1);
+    laid.splice(at<0?laid.length:at+1,0,withId('comingFromChatgpt','part2',chatgptUpdateHtml()));
+  }
   let part="";const shownParts=new Set<string>();
   const sections=laid.map(s=>{const group=s.group==="part1"||s.group==="custom"?"part1":"part2";const band=group!==part&&!shownParts.has(group)?`<div class="part${group==="part2"?" two":""}" data-report-scope="${group}">${group==="part1"?'Part 1 · The one-minute read<small>The main results, our work, the honest part and what comes next.</small>':'Part 2 · The details<small>Where drivers can find you and what comes next.</small>'}</div>`:"";part=group;shownParts.add(group);return band+s.html}).join("");
   const note=noteHtml(editorial.note);

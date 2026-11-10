@@ -1,3 +1,4 @@
+import {firstAiLook} from './reportFirstLook.mjs';
 // ---------------------------------------------------------------------------
 // /api/ai/*: the AI Visibility screen's reads and its "run now" (signed-in only; docs/LOCAL-AND-AI-PLAN.md, Phase AI).
 //
@@ -340,6 +341,10 @@ export function createAiApi({ store, scheduler, vault, sendJson, marketStore = n
         const before = keywordBoardFor({ ...base, at: Date.UTC(y, m - 1, 1) - 1, since: Date.UTC(y, m - 2, 1) });
         const part = buildAiKeywordsPart(cur.board, before.board, { month, clientKey: cur.client?.key });
         return sendJson(res, 200, { ok: true, on: keywordsOn(p.aiTracking), part: part ? guardPayload(part).payload : null }), true;
+      }
+      if(req.method==='GET' && path==='/api/ai/first-look'){
+        const {p}=await load(client);
+        return sendJson(res,200,{ok:true,readings:firstAiLook(counted(p,store.rows(p.id,{from:0,to:now()})))}),true;
       }
       if (req.method === "GET" && path === "/api/ai/report") {
         const { p } = await load(client);

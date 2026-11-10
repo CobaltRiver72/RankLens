@@ -98,6 +98,7 @@ import { gbpCompare, gbpGap, keywordsOf } from "./gbpTracker.mjs";
 import { settingsOf, reportDevices } from "../src/lib/report/settings.ts";
 import { eligibleLatest } from "./eligibleLatest.mjs";
 import { reportRankResults } from "./reportRankResults.mjs";
+import {firstRankLook} from './reportFirstLook.mjs';
 import { reportData, reportOptions } from "./reportData.mjs";
 import { marketSnapshot, specFromQuery } from "./snapshotData.mjs";
 import { reviewStats } from "../src/lib/gbp/tracking.ts";
@@ -302,8 +303,11 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
         const tracked = (tables.trackedKeyword ?? []).filter((k) => k.projectId === client);
         const profiles = (tables.profileEntry ?? []).filter((e) => e.projectId === client);
         const configured = { ...project, reportSettings: settingsOf(reportPrefs(client)) };
+        const data=reportData(store, configured, month, { ...selection, devices: reportDevices(configured.reportSettings) }, tracked, profiles);
+        const lateOctober=month==='2026-10'&&['Eclipse Auto Pros','Eco Wash Hawaii','Portland Window Tinting ENM'].includes(project.name);
         return sendJson(res, 200, { ok: true,
-          ...reportData(store, configured, month, { ...selection, devices: reportDevices(configured.reportSettings) }, tracked, profiles),
+          ...data,
+          firstLook:(!data.rankings||lateOctober)?firstRankLook(store,configured,tracked,month,reportDevices(configured.reportSettings)):null,
           workRankNotes: reportRankResults(store, configured, tracked, tables.workItem ?? [], month),
         }), true;
       }

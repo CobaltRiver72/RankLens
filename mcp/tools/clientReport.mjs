@@ -1,3 +1,5 @@
+const firstLookSoft=async f=>{try{return await f();}catch{return null;}};
+import {seoReport} from '../../src/lib/report/sharedUpdates.ts';
 import { analyticsSourceState } from "../../src/lib/report/health.ts";
 import { buildSetupInventory } from "../../src/lib/report/setup.ts";
 import { identityClassifier, IDENTITY_VERSION } from "../../src/lib/identity/classifier.ts";
@@ -139,11 +141,12 @@ export async function reportFor(p, { month, today, preparedBy, tables, withResul
   let workNotes;
   const local = await localFor(p, month, tables.trackedKeyword || [], selection.mapGrid ?? null);
   // The tracked keywords at the start of the month against the end, and notable changes in Google's results (the market store; nothing when it isn't there).
-  let rankings = null;
+  let rankings = null, firstLook = null;
   let marketChanges = [];
   try {
     const d = await market(`report-data?client=${encodeURIComponent(p.id)}&month=${encodeURIComponent(month)}${selection.rankings ? `&sel=${encodeURIComponent(JSON.stringify(selection.rankings))}` : ""}`);
     rankings = d?.rankings ?? null;
+    if(sources.ranks && seoReport(p))firstLook=d?.firstLook??null;
     workNotes = sources.ranks && withResults ? d?.workRankNotes ?? undefined : undefined;
     marketChanges = d?.market ?? [];
   } catch {
@@ -254,6 +257,12 @@ export async function reportFor(p, { month, today, preparedBy, tables, withResul
   // Why a choice of the report was not drawn (for the reviewer, never printed).
   for (const n of local.notes ?? []) gaps.push(n);
   const report = buildReport({ ...input, dataStates, gaps, ...(startDay ? { startedOn: startDay } : {}) });
+  report.client.seo=seoReport(p);
+  if(firstLook){
+    if(sources.aiAnswers){const aiFirst=await firstLookSoft(async()=>{const res=await authedFetch(`/api/ai/first-look?client=${encodeURIComponent(p.id)}`);const body=await res.json();if(!res.ok||!body.ok)throw Error('First AI results unavailable');return body.readings??[];});firstLook.ai=(aiFirst??[]).filter(a=>new Date(a.at).toLocaleDateString('en-CA',{timeZone:'America/Los_Angeles'}).slice(0,7)>month);}
+    if(firstLook.ai.length)firstLook.firstAt=Math.min(firstLook.firstAt,...firstLook.ai.map(a=>a.at));
+    report.firstLook=firstLook;
+  }
   report.setup=buildSetupInventory(p,tables,report,local);
   // The chart blocks: each metric read from what is stored for the two months (free).
   if (kpis.length) report.kpis = await kpiResults(kpis.filter((k) => reportMetricAllowed(k.metric, settings)), month, { p, shareAt, gscSummary: readers ? (s, e) => readers.summary(s, e).catch(() => null) : null });
