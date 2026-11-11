@@ -43,3 +43,10 @@ binding, corrupt images, preview/replay, tombstone refusal without partial write
 concurrent edits, approved freeze and 32-card offline PDF pagination. Live proof,
 fleet migration receipts and native HTML/PDF previews are recorded separately;
 passing fixtures alone do not establish deployment or live verification.
+
+The R3.1 follow-up changes editor loading only (same R3 presentation). Native
+draft edits can skip the extra full layout read, return saved block IDs, and
+explicitly disclose when detailed layout warnings were not loaded. The app's
+full response stays compatible. Map-grid choices use a separate metadata/aggregate
+endpoint that retains the same eligibility and metrics without loading business
+lists and predecessor scans. Malformed point JSON cannot hide valid scans.

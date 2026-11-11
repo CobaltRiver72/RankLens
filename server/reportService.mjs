@@ -1291,7 +1291,9 @@ export function createReportService({ store, vault, buildFor, available = null, 
         const common = { clientId: client, by: whoOf(b), dryRun: b.dryRun === true };
         if (p === "/api/reports/prefs") return sendJson(res, 200, { ok: true, ...(await savePrefs({ ...common, prefs: b.prefs })), layout: await layoutRead({ clientId: client, month: month || (await ownerDate()).slice(0,7) }) }), true;
         if (p === "/api/reports/edits") {
+          if (b.includeLayout !== undefined && typeof b.includeLayout !== "boolean") throw bad(400, "bad-request", "includeLayout must be true or false.");
           const result = await editDraft({ ...common, month, patch: b.patch });
+          if (b.includeLayout === false) return sendJson(res, 200, { ok: true, ...result, warningsLoaded: false, layoutWarning: "Detailed report warnings were not loaded. Read report_layout for review." }), true;
           let layout, layoutWarning;
           try { layout = await layoutRead({ clientId: client, month }); }
           catch (e) { log.warn?.(`[reports] edit layout read failed: ${e?.message || e}`); layoutWarning = "The edit response is available, but the updated layout could not be read. Read report_layout before further edits."; }

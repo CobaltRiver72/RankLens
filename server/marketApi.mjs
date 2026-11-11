@@ -99,7 +99,7 @@ import { settingsOf, reportDevices } from "../src/lib/report/settings.ts";
 import { eligibleLatest } from "./eligibleLatest.mjs";
 import { reportRankResults } from "./reportRankResults.mjs";
 import {firstRankLook} from './reportFirstLook.mjs';
-import { reportData, reportOptions } from "./reportData.mjs";
+import { reportData, reportOptions, reportGridOptions } from "./reportData.mjs";
 import { marketSnapshot, specFromQuery } from "./snapshotData.mjs";
 import { reviewStats } from "../src/lib/gbp/tracking.ts";
 import { gaveUpOf, scanSummary } from "./gridScanner.mjs";
@@ -319,6 +319,13 @@ export function createMarketApi({ store, scheduler, sendJson, spend = null, paid
         const project = readProject ? await readProject(client) : null;
         if (!project) return sendJson(res, 404, { ok: false, code: "no-such-client", message: "That client isn't in the vault (yet)." }), true;
         return sendJson(res, 200, { ok: true, ...reportOptions(store, project, month, { tracked: readTables ? (await readTables(["trackedKeyword"])).trackedKeyword.filter((k) => k.projectId === client) : [] }) }), true;
+      }
+      // Report editor choices only: aggregate current scan metrics without predecessor or business reads.
+      if (req.method === "GET" && p === "/api/market/report-grid-options") {
+        if (!needClient()) return true;
+        const project = readProject ? await readProject(client) : null;
+        if (!project) return sendJson(res, 404, { ok: false, code: "no-such-client", message: "That client isn't in the vault (yet)." }), true;
+        return sendJson(res, 200, { ok: true, grid: reportGridOptions(store, client) }), true;
       }
       // The market part of a frozen snapshot (baseline, monthly summary, "now"): server/snapshotData.mjs, src/lib/report/snapshot.ts.
       if (req.method === "GET" && p === "/api/market/snapshot") {

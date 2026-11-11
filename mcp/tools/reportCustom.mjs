@@ -20,6 +20,7 @@ const lastMonth = () => {
   return d.toISOString().slice(0, 7);
 };
 async function api(method, pathAndQuery, body) {
+  if (method === "POST" && pathAndQuery.startsWith("/edits?")) body = { ...body, includeLayout: false };
   const editWrite = method === "POST" && pathAndQuery.startsWith("/edits?") && !body?.dryRun;
   let res;
   try {
@@ -161,9 +162,11 @@ export function registerReportCustomTools(server) {
       const r = await api("POST", `/edits?client=${q(p.id)}&month=${q(m)}`, { patch, by: "claude", dryRun: !!dryRun });
       const changes = ["order", "hide", "show", "blocks", "notes", "selection", "kpis", "content", "numberStrip", "note", "glossary", "wins", "drops", "priorities"].filter((k) => JSON.stringify(r.before[k]) !== JSON.stringify(r.after[k])).map((k) => ({ field: k, before: r.before[k], after: r.after[k] }));
       if (resyncNumbers && JSON.stringify(r.headlineBefore) !== JSON.stringify(r.headlineAfter)) changes.push({field:"headline",before:r.headlineBefore,after:r.headlineAfter});
-      if (!changes.length && !r.saved) return json({ project: projectRef(p), month: m, ...writeReport("Nothing to change: the draft already has this.", { dryRun: !!dryRun, wrote: false, changes: [] }), ...(r.warning ? { warnings: [r.warning] } : {}) });
-      if (dryRun) return json({ project: projectRef(p), month: m, ...writeReport(`Would change the ${m} draft (${changes.map((c) => c.field).join(", ")}). It stays a draft: the owner reviews and approves it.`, { dryRun: true, wrote: false, changes }) });
-      return json({ project: projectRef(p), month: m, ...writeReport(`The ${m} draft edits were saved${changes.length ? ` (${changes.map((c) => c.field).join(", ")})` : ""}. It is still a draft: the owner reviews and approves it; nothing was sent.`, { dryRun: false, wrote: true, changes }), outline: r.layout?.outline, blocks: r.layout?.blocks, warnings: [...(r.layout?.warnings ?? []), ...(r.warning ? [r.warning] : []), ...(r.layoutWarning ? [r.layoutWarning] : [])] });
+      const warningsLoaded = r.warningsLoaded ?? !!r.layout;
+      const warnings = [...(r.layout?.warnings ?? []), ...(r.warning ? [r.warning] : []), ...(r.layoutWarning ? [r.layoutWarning] : []), ...(!warningsLoaded && !r.layoutWarning ? ["Detailed report warnings were not loaded. Read report_layout for review."] : [])];
+      if (!changes.length && !r.saved) return json({ project: projectRef(p), month: m, ...writeReport("Nothing to change: the draft already has this.", { dryRun: !!dryRun, wrote: false, changes: [] }), blocks: r.after?.blocks ?? [], warningsLoaded, warnings });
+      if (dryRun) return json({ project: projectRef(p), month: m, blocks: r.after?.blocks ?? [], warningsLoaded, warnings, ...writeReport(`Would change the ${m} draft (${changes.map((c) => c.field).join(", ")}). It stays a draft: the owner reviews and approves it.`, { dryRun: true, wrote: false, changes }) });
+      return json({ project: projectRef(p), month: m, ...writeReport(`The ${m} draft edits were saved${changes.length ? ` (${changes.map((c) => c.field).join(", ")})` : ""}. It is still a draft: the owner reviews and approves it; nothing was sent.`, { dryRun: false, wrote: true, changes }), outline: r.layout?.outline, blocks: r.after?.blocks ?? [], warningsLoaded, warnings });
     }),
   );
 
