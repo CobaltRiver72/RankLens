@@ -1,5 +1,5 @@
 import { nativePriorityGroups, groupedPriorityBacklog, type NativePriorityGroup } from './priorityGroups.ts';
-import { workMonthLabel } from './workDate.ts';
+import { workMonthHtml, workMonthLabel } from './workDate.ts';
 import { dayInZone, getOwnerZone } from "../ui/format.ts";
 import type { DataState } from "./measurement.ts";
 import { phoneReport } from "./phoneView.ts";
@@ -903,7 +903,7 @@ export function legacyRenderReportHtml(r: ClientReport, brand: BrandSpec = SP_BR
   // independent from generic section/copy ordering and hiding.
   const withNote = edited.replace("<!--report:note-->", noteHtml(editorial.note));
   const glossary = glossaryHtml(glossaryEntries(withNote, editorial));
-  return clientWorkVolumeHtml(withNote.replace("</main>", `${glossary}</main>`));
+  return workMonthHtml(clientWorkVolumeHtml(withNote.replace("</main>", `${glossary}</main>`)));
 }
 
 export const reportSections = v2Sections;

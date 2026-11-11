@@ -1,5 +1,5 @@
 import {packageReport} from '../packages/report.ts';
-import { workMonthLabel } from './workDate.ts';
+import { workMonthHtml, workMonthLabel } from './workDate.ts';
 import {lateTrackingLine,renderFirstLook} from './firstLook.ts';
 import {positionText,displayedRankRows,searchSubject,rankNote,corePositions,winningNow,groupedHonest,ownerPressStatus,serviceSearchData,methodFreeText} from './numericResults.ts';
 import { authoredResultBlock } from './authoredResults.ts';
@@ -316,7 +316,7 @@ export function renderV2(input:ClientReport,brand:BrandSpec=SP_BRAND,automaticCo
   const glossaryEdits = (edits:Record<string,unknown> | undefined) => Object.fromEntries(Object.entries(edits??{}).filter(([key])=>/^glossary(?:Label|Title|Entry\.)/.test(key)&&!key.startsWith("glossaryEntry.cloud%20links")));
   const finalGlossary=automaticCopy?glossary:reportCopy(glossary,glossaryEdits(r.custom?.clientContent??r.custom?.content) as never,glossaryEdits(r.custom?.draftContent) as never).html;
   const result=clientResultText(html.replace("<!--report:glossary-->",finalGlossary),r.setup?.services.map(s=>s.name)).replace(/—|&mdash;|&#8212;/g,",");
-  return internalCatalog ? catalogHtml.replace("<!--report:glossary-->",glossary) : clientWorkVolumeHtml(result);
+  return internalCatalog ? catalogHtml.replace("<!--report:glossary-->",glossary) : workMonthHtml(clientWorkVolumeHtml(result));
 }
 
 /** Internal editor catalog only: exposes original source-copy IDs; never serve as client HTML. */
