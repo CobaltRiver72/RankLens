@@ -81,6 +81,10 @@ function publicationStrip(campaigns: readonly PublicationCampaign[],selection?:{
   const rank=(list:readonly string[],item:typeof entries[number])=>{const a=list.indexOf(item.p.url),b=list.indexOf(item.c.releaseId);return Math.min(a<0?Infinity:a,b<0?Infinity:b);};
   if(highlightOrder){const order=new Map(highlightOrder.map((url,i)=>[normalizeSyndicationUrl(url)??url,i]));entries.sort((a,b)=>(order.get(normalizeSyndicationUrl(a.p.url)??a.p.url)??Infinity)-(order.get(normalizeSyndicationUrl(b.p.url)??b.p.url)??Infinity));}
   else entries.sort((a,b)=>rank(pin,a)-rank(pin,b)||(manual?rank(include,a)-rank(include,b):outletRank(a.p)-outletRank(b.p)));
+  const cleanHeadline=(headline:string)=>headline.replace(/\s*\b(?:via|distributed by|from)\s+AB\s*Newswire(?:\.com)?\b/gi,'').replace(/\bAB\s*Newswire(?:\.com)?\b/gi,'').replace(/\s{2,}/g,' ').trim();
+  const headlinesByMonth=new Map<string,Set<string>>();
+  for(const {c} of entries){const headline=cleanHeadline(c.headline);if(headline){const headlines=headlinesByMonth.get(c.campaignMonth)??new Set<string>();headlines.add(headline);headlinesByMonth.set(c.campaignMonth,headlines);}}
+  const headlines=[...new Set(entries.map(({c})=>cleanHeadline(c.headline)).filter(Boolean))];
   const links=entries.map(({c,p})=>{
     const url=normalizeSyndicationUrl(p.url)!;
     const stored=p.logoAsset;
@@ -91,11 +95,11 @@ function publicationStrip(campaigns: readonly PublicationCampaign[],selection?:{
     const logo=asset && /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(asset.dataUri) ? `<span class="publication-logo${asset.background==='dark'?' dark':''}"><img src="${asset.dataUri}" alt="" /></span>` : "";
     const month=/^\d{4}-(0[1-9]|1[0-2])$/.test(c.campaignMonth)?new Date(`${c.campaignMonth}-01T00:00:00Z`).toLocaleDateString("en-US",{month:"long",year:"numeric",timeZone:"UTC"}):c.campaignMonth;
     const indexing=indexText(p.indexing??[]);
-    const headline=c.headline.replace(/\s*\b(?:via|distributed by|from)\s+AB\s*Newswire(?:\.com)?\b/gi,'').replace(/\bAB\s*Newswire(?:\.com)?\b/gi,'').replace(/\s{2,}/g,' ').trim();
-    const campaign=`${headline?`${E(headline)} · `:''}${E(month)} campaign${c.publishedOn?` · Published ${day(c.publishedOn)}`:''}`;
+    const headline=cleanHeadline(c.headline);
+    const campaign=`${headline&&(headlinesByMonth.get(c.campaignMonth)?.size??0)>1?`${E(headline)} · `:''}${E(month)} campaign${c.publishedOn?` · Published ${day(c.publishedOn)}`:''}`;
     return `<a class="publication-outlet" data-report-key="${esc(publicationCardKey(c.releaseId,url))}" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${logo}<span>${E(p.outlet)}<small>${campaign}</small>${indexing?`<small>${esc(indexing)}</small>`:''}</span></a>`;
   }).join('');
-  return links?`<div class="publication-campaign" data-report-key="publication-gallery"><h3 class="s">Your press release appeared on</h3><div class="publication-highlight"><div class="publication-outlets">${links}</div></div></div>`:'';
+  return links?`<div class="publication-campaign" data-report-key="publication-gallery"><h3 class="s">Your press release appeared on</h3>${headlines.map(headline=>`<p class="publication-headline">${E(headline)}</p>`).join('')}<div class="publication-highlight"><div class="publication-outlets">${links}</div></div></div>`:'';
 }
 
 export function v2Sections(input: ClientReport, _brand?: BrandSpec): IdSection[] {

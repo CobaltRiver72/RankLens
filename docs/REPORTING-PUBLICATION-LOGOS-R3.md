@@ -50,3 +50,11 @@ explicitly disclose when detailed layout warnings were not loaded. The app's
 full response stays compatible. Map-grid choices use a separate metadata/aggregate
 endpoint that retains the same eligibility and metrics without loading business
 lists and predecessor scans. Malformed point JSON cannot hide valid scans.
+
+R3.2 uses presentation `2026-11-11-publication-logos-r3.2` and release
+`report-publication-logos-2026-11-11-r3.2`. The gallery prints each distinct
+campaign headline once above its cards, retaining each card's actual campaign
+month. Only distinct campaigns sharing one month repeat their titles on cards
+so readers can distinguish them. Exact links, global manual order and stable
+placement IDs are unchanged. This removes the repeated headline copy found in
+the first native DeCo PDF review.

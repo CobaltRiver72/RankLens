@@ -1239,7 +1239,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
         let bytes;
         try {
           const {reportPdf}=await import("./reportPdf.mjs");
-          bytes=await reportPdf(stored.html,{compactClosing:['2026-11-11-client-work-volume-r1','2026-11-11-client-report-words-r2','2026-11-11-publication-logos-r3'].includes(stored.report?.builtWith?.presentationVersion)});
+          bytes=await reportPdf(stored.html,{compactClosing:['2026-11-11-client-work-volume-r1','2026-11-11-client-report-words-r2','2026-11-11-publication-logos-r3','2026-11-11-publication-logos-r3.2'].includes(stored.report?.builtWith?.presentationVersion)});
         } catch(error) {
           if(error?.status===429)throw error;
           console.error("[ranklens] report PDF:",error);
