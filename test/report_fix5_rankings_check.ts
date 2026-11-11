@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict';
+import {buildRankings} from '../src/lib/report/rankings.ts';
+import {buildReport,renderReportHtml} from '../src/lib/report/monthly.ts';
+import {displayedRankRows} from '../src/lib/report/numericResults.ts';
+import {syncHeadlineNumbers} from '../src/lib/report/headlineNumbers.ts';
+import {phoneReport} from '../src/lib/report/phoneView.ts';
+const queries=Array.from({length:53},(_,i)=>`service search ${String(i).padStart(2,'0')}`);
+const organic=queries.map((keyword,i)=>({keyword,location:'City, ST',device:'mobile',checkedAt:Date.parse('2026-10-28T12:00:00Z'),items:[{type:'organic',rankGroup:i<23?i%10+1:20+i,domain:'client.example'}]}));
+const selection={devices:['mobile' as const],include:queries.slice(0,17)};
+const ranks=buildRankings(organic,[],{domain:'client.example'},'2026-10',{selection})!;
+assert.equal(ranks.keywords.length,17);assert.equal(ranks.cohortKeywords?.length,53);assert.equal(ranks.summary.tracked,53);assert.equal(ranks.summary.googlePage1Now,23);
+const report=buildReport({client:{id:'c',name:'Shop'},month:'2026-10',today:'2026-11-11',gsc:null,work:[],links:[],prReleases:[],syndication:[],issues:[],rankings:ranks});
+assert.ok(report.headline.some(s=>/23 of the 53 searches/.test(s)),'headline uses complete cohort');
+assert.match(syncHeadlineNumbers(['1 of the 17 searches we track are on page 1'],report)[0],/23 of the 53/);
+const owner={...report,headline:['1 of the 17 searches we track are on page 1. An owner note stays.']};assert.match(phoneReport(owner).headline[0],/23 of the 53.*An owner note stays/);assert.match(owner.headline[0],/1 of the 17/,'stored owner wording is not modified');
+const all=buildRankings(organic,[],{domain:'client.example'},'2026-10',{selection:{devices:['mobile']}})!;
+const services=Array.from({length:5},(_,i)=>({name:`Service ${i}`,state:'checked',queries:queries.slice(i*10,i*10+10)}));
+const source={...report,rankings:all,setup:{asOf:'',baselineOn:null,keywords:53,scheduledGrids:0,completedScans:0,prompts:0,answers:0,services,version:'1',cohort:'fixture'}};
+const original=JSON.stringify(source.rankings), chosen=displayedRankRows(source);
+for(let i=0;i<5;i++){
+ const found=chosen.filter(x=>services[i].queries.includes(x.keyword));assert.equal(found.length,3,`three representatives for service ${i}`);
+ const positions=services[i].queries.map(q=>all.keywords.find(k=>k.keyword===q)!).sort((a,b)=>a.google.end!-b.google.end!);
+ assert.deepEqual(new Set(found.map(x=>x.keyword)),new Set([positions[0],positions[4],positions[9]].map(x=>x.keyword)));
+}
+assert.equal(chosen.filter(x=>queries.slice(50).includes(x.keyword)).length,3,'unmapped rows are not guessed into another service');
+const sparse={...source,setup:{...source.setup,services:services.slice(0,1)}};assert.equal(displayedRankRows(sparse).length,6,'mapped and large unmapped pool each contribute at most three');const none={...source,setup:{...source.setup,services:[]}};assert.equal(displayedRankRows(none).length,3,'no service mapping falls back to three overall');assert.equal(JSON.stringify(source.rankings),original,'source rankings unchanged');
+const html=renderReportHtml({...source,builtHeadline:source.headline,headline:['1 of the 17 searches we track are on page 1.']});assert.ok(html.includes('23 of the 53 searches we track are on page 1'),'rendered owner headline uses full cohort');const section=html.match(/<section id="rank-sec"[\s\S]*?<\/section>/)?.[0]??'';assert.ok(section);assert.equal((section.match(/<tr>/g)??[]).length,chosen.length+1,'rendered ranking table shows exactly the selected representatives');
+const explicit={...source,custom:{order:[],hidden:[],blocks:[],notes:{},charts:{donut:true,bars:true},selection:{rankings:{include:queries.slice(0,5)}}}};
+assert.ok(queries.slice(0,5).every(q=>displayedRankRows(explicit).some(k=>k.keyword===q)),'owner-selected rows are retained');
+const desktop=organic.map((c,i)=>({...c,device:'desktop',items:[{type:'organic',rankGroup:40+i,domain:'client.example'}]}));
+const both=buildRankings([...organic,...desktop],[],{domain:'client.example'},'2026-10',{selection:{devices:['desktop','mobile'],limit:17}})!;
+const phone=phoneReport({...report,rankings:both});assert.equal(phone.rankings?.keywords.length,17);assert.equal(phone.rankings?.summary.tracked,53);assert.equal(phone.rankings?.summary.googlePage1Now,23);
+console.log('report_fix5_rankings_check: 53-search cohort, selected 17, phone conversion, mapped strong/middle/weak and explicit owner choices passed');

@@ -7,6 +7,7 @@
 // Pure: the server reads the stored bodies (mcp/tools/clientReport.mjs `gbpFor`) and passes them in; this keeps the few numbers a client reads and draws them.
 // ---------------------------------------------------------------------------
 
+import { listingVisitLabels } from './clientAnalyticsWords.ts';
 import { esc, kpi } from "./brand/parts.ts";
 import { TO_CONFIRM, plainText as P } from "./brand/plain.ts";
 import { suppressNewReviews } from "./reviewQuality.ts";
@@ -234,7 +235,7 @@ export function renderGbpHtml(g: GbpReportPart, showFakeListings = false): strin
   if (g.visits) {
     const v = g.visits;
     const ch = (b: number | null) => (b == null ? "" : `was ${fmt(b)} the month before`);
-    parts.push(`<h3>Visits from your Business Profile</h3><p class="sub">People who clicked the website link on your Google profile and landed on your site.</p><div class="kpis">${kpi("Visits from your profile", fmt(v.visits), ch(v.before))}${v.leads != null ? kpi("Leads from those visits", fmt(v.leads), v.leadsBefore == null ? "" : `was ${fmt(v.leadsBefore)} the month before`) : ""}</div>`);
+    parts.push(`<h3>Visits from your Business Profile</h3><p class="sub">People who clicked the website link on your Google profile and landed on your site.</p><div class="kpis">${kpi(listingVisitLabels.visits, fmt(v.visits), ch(v.before))}${v.leads != null ? kpi(listingVisitLabels.leads, fmt(v.leads), v.leadsBefore == null ? "" : `was ${fmt(v.leadsBefore)} the month before`) : ""}</div>`);
   }
   if (showFakeListings && g.spam) {
     const s = g.spam;

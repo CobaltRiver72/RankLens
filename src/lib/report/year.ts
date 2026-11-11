@@ -1,4 +1,4 @@
-import { clientWorkVolumeHtml } from './content.ts';
+import { clientWorkVolumeHtml, clientPresentationHtml } from './content.ts';
 // ---------------------------------------------------------------------------
 // "Year in review" (docs/DATA-PLAN.md §6): a client's monthly frozen summaries as trends, the biggest wins, what worked best for the client, and room for
 // next year's plan. It reads ONLY stored snapshots (the baseline and the monthly summaries), never today's live numbers, so it never shifts when a
@@ -292,12 +292,12 @@ ${table(`<th>Month</th>${cols.map((c) => `<th class="n">${esc(c.head)}</th>`).jo
 
   const heads = r.headline;
   const subBits = [`Work began ${esc(longDay(r.startedOn))}${r.through ? `, through ${esc(monthLabel(r.through))}` : ""}`, r.client.domain ? esc(r.client.domain) : "", `${r.monthsCovered} of 12 months covered`, r.preparedBy ? `prepared by ${esc(r.preparedBy)}` : ""].filter(Boolean);
-  return clientWorkVolumeHtml(renderBrandDoc({
+  return clientPresentationHtml(clientWorkVolumeHtml(renderBrandDoc({
     title: `${r.client.name}, year in review`,
     year: Number((r.through ?? r.startedOn).slice(0, 4)),
     cover: { eyebrow: COVER_EYEBROW, lines: [r.client.name, "Year in review"], red: "SEO Report", sub: subBits.join(" &nbsp;&middot;&nbsp; ") },
     short: { title: "The year in a few lines", bullets: heads.map(bullet), empty: "There are not yet enough stored months to say anything.", stats: "" },
     sections: sec,
     closing: { eyebrow: `{brand} &nbsp;&middot;&nbsp; ${esc(r.client.name)}`, line1: r.complete ? "A year of work." : "The work so far.", line2: "Here is what it added up to." },
-  }, brand));
+  }, brand)));
 }

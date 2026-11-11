@@ -245,3 +245,89 @@ export function clientCopyItems(items:CopyItem[]):CopyItem[] {
     return {...item,text:copyText(clientWorkVolumeHtml(wrapped))};
   });
 }
+
+/** Final client presentation: retain source text and dates in the report model. */
+export function clientPresentationHtml(html:string,startedOn?:string,month?:string,searchPeriod?:{start:string;end:string},leadAction?:string,hasVisibility=false,hasAi=false,connectedLeadDetail?:string,page1?:{value:string;detail:string}):string {
+  const root=parse(html), skip=new Set(['head','style','script','svg']);
+  const nodes=(n:Node):Node[]=>n.raw!==undefined?(/^</.test(n.raw)?[]:[n]):n.children.flatMap(nodes);
+  const erase=(n:Node)=>{n.open='';n.close='';n.children=[];};
+  const internal=/\b(?:filed .*?(?:saved|search|keyword).*?roster|updated saved tracking settings|added .*?(?:selected )?searches to (?:the )?tracking roster|stored completed monitoring results from .*?tracking sources)\b/i;
+  const startInMonth=!!startedOn&&/^\d{4}-\d{2}-\d{2}$/.test(startedOn)&&startedOn.slice(0,7)===month;
+  const preWorkCorrection=!startInMonth||searchPeriod&&searchPeriod.end<startedOn! ? null : !searchPeriod ? 'the timing of individual results varies' : searchPeriod.start>=startedOn! ? 'the monthly Google search totals were measured after our work began' : 'the monthly Google search totals include time before and after our work began';
+  function structural(n:Node,inWork=false,inSearch=false,inStep=false,inHonest=false) {
+    if(skip.has(n.tag))return;
+    const id=attr(n,'id')??'',cls=(attr(n,'class')??'').split(/\s+/);
+    inWork ||= id==='onpageWork'||attr(n,'data-report-scope')==='onpageWork';
+    inSearch ||= id==='search'||attr(n,'data-report-scope')==='search';
+    inStep ||= cls.includes('step');
+    inHonest ||= id==='honest'||attr(n,'data-report-scope')==='honest';
+    if(inHonest && preWorkCorrection && ['p','span'].includes(n.tag)) {const parts=nodes(n),raw=parts.map(x=>x.raw).join('');for(const match of [...raw.matchAll(/\bthese results (?:come|are|were) before our work(?: began| started)?\b/gi)].reverse()){const start=match.index!,end=start+match[0].length;let pos=0,inserted=false;for(const p of parts){const value=p.raw!,a=Math.max(0,start-pos),b=Math.min(value.length,end-pos);if(a<b){p.raw=value.slice(0,a)+(inserted?'':preWorkCorrection)+value.slice(b);inserted=true;}pos+=value.length;}}}
+    if(page1 && attr(n,'data-page1-tile')==='true'){for(const [className,value] of [['num',page1.value],['small',page1.detail]]){const part=n.children.find(c=>(attr(c,'class')??'').split(/\s+/).includes(className));if(part)part.children=[{tag:'raw',open:'',close:'',children:[],raw:esc(value)}];}}
+    if(connectedLeadDetail && attr(n,'data-lead-rate-tile')==='true'){for(const part of nodes(n))part.raw=part.raw!.replace(/Lead tracking is not connected\.?/gi,esc(connectedLeadDetail));}
+    if(hasVisibility && attr(n,'data-visibility-tile')==='true'){const small=n.children.find(c=>(attr(c,'class')??'').split(/\s+/).includes('small'));if(small)small.children=[{tag:'raw',open:'',close:'',children:[],raw:'Starting point. Blends your Google, map and AI results.'}];}
+    if(inWork && ['li','p'].includes(n.tag) && internal.test(textOf(n))){erase(n);return;}
+    if(inSearch && n.tag==='span'&&cls.includes('mk')){erase(n);return;}
+    if(n.tag==='tr'&&/\b(?:Property total|Remaining query clicks unavailable)\b/i.test(textOf(n))){erase(n);return;}
+    const containsTable=(x:Node):boolean=>x.tag==='table'||x.children.some(containsTable);
+    const paras=(x:Node):Node[]=>x.tag==='p'?[x]:x.children.flatMap(paras);
+    if(n.tag==='section' && (id==='aiKeywords'||/AI answers for your main searches/i.test(textOf(n.children.find(c=>/^h[1-6]$/.test(c.tag))??{tag:'',open:'',close:'',children:[]}))) && /Too few AI answers yet for:/i.test(textOf(n))&&!containsTable(n) && paras(n).every(p=>!textOf(p)||/^Too few AI answers yet for:/i.test(textOf(p)))) {erase(n);return;}
+    // Headings and the following table form one optional client-facing subsection.
+    const children:Node[]=[];
+    for(let i=0;i<n.children.length;i++){
+      const c=n.children[i];
+      if(/^h[1-6]$/.test(c.tag)&&/^(?:Carried-forward work|Which searches we can identify)$/i.test(textOf(c))){
+        for(i++;i<n.children.length;i++){const x=n.children[i];if(/^h[1-6]$/.test(x.tag)){i--;break;}if(x.tag==='table'||x.tag==='p'||x.tag==='div'||x.raw!==undefined)continue;i--;break;}
+        continue;
+      }
+      children.push(c);
+    }
+    n.children=children;
+    if(inStep && n.tag==='p') {const parts=nodes(n),raw=parts.map(x=>x.raw).join('');for(const match of [...raw.matchAll(/\bTo confirm\s*:/gi)].reverse()){const start=match.index!,end=start+match[0].length;let pos=0,inserted=false;for(const p of parts){const value=p.raw!,a=Math.max(0,start-pos),b=Math.min(value.length,end-pos);if(a<b){p.raw=value.slice(0,a)+(inserted?'':'Confirmation pending:')+value.slice(b);inserted=true;}pos+=value.length;}}}
+    if(inStep && n.raw!==undefined)n.raw=n.raw.replace(/\bTo confirm\s*:/gi,'Confirmation pending:');
+    n.children.forEach(c=>structural(c,inWork,inSearch,inStep,inHonest));
+  }
+  structural(root);
+  const months=['January','February','March','April','May','June','July','August','September','October','November','December'];
+  function monthOf(name:string):string {const i=months.findIndex(m=>m.toLowerCase().startsWith(name.slice(0,3).toLowerCase()));return i<0?name:months[i];}
+  function formatDates(text:string):string {
+    return text.replace(/\bSEO work began\s+(\d{4})-(0[1-9]|1[0-2])(?:-\d{2})?\b/gi,(_,y:string,m:string)=>`${months[Number(m)-1]} ${y} is your starting month`).replace(/\bSEO work began\s+(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)[,.]?\s+(\d{4})\b/gi,(_,m:string,y:string)=>`${monthOf(m)} ${y} is your starting month`).replace(/\bSEO work began\s+(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)[,.]?\s+\d{1,2}(?:st|nd|rd|th)?[,]?\s+\d{4}/gi,m=>{const d=/\b(Jan\w*|Feb\w*|Mar\w*|Apr\w*|May|Jun\w*|Jul\w*|Aug\w*|Sep\w*|Oct\w*|Nov\w*|Dec\w*)[,.]?\s+\d{1,2}(?:st|nd|rd|th)?[,]?\s+(\d{4})/i.exec(m)!;return `${monthOf(d[1])} ${d[2]} is your starting month`;})
+      .replace(/\bSEO work began\s+(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)[,.]?\s+(?:0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?\b(?![,\s]*\d{4})/gi,(_,m:string)=>`${monthOf(m)}${startedOn&&Number(startedOn.slice(5,7))===months.indexOf(monthOf(m))+1?` ${startedOn.slice(0,4)}`:''} is your starting month`)
+      .replace(/\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)[,.]?\s+\d{1,2}\s*[-–—]\s*\d{1,2},?\s+(\d{4})\b/gi,(_,m:string,y:string)=>`${monthOf(m)} ${y}`)
+      .replace(/\b(\d{4})-(0[1-9]|1[0-2])-\d{2}\b/g,(_,y:string,m:string)=>`${months[Number(m)-1]} ${y}`)
+      .replace(/\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)[,.]?\s+\d{1,2}(?:st|nd|rd|th)?[,]?\s+(\d{4})\b/gi,(_,m:string,y:string)=>`${monthOf(m)} ${y}`)
+      .replace(/\b(0?[1-9]|1[0-2])\/(?:0?[1-9]|[12]\d|3[01])\/(\d{4})\b/g,(_,m:string,y:string)=>`${months[Number(m)-1]} ${y}`)
+      .replace(/\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)[,.]?\s+(?:0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?\b(?![,\s]*\d{4})/gi,(_,m:string)=>monthOf(m));
+  }
+  function attributes(n:Node){if(skip.has(n.tag)&&n.tag!=='head')return;n.open=n.open.replace(/\s(?:alt|aria-label|title)="[^"]*"/g,a=>formatDates(a));n.children.forEach(attributes);}
+  attributes(root);
+  function rewrite(n:Node) {
+    if(skip.has(n.tag)&&n.tag!=='head')return;
+    n.open=n.open.replace(/\s(?:alt|aria-label|title)="[^"]*"/g,a=>formatDates(a));
+    const block=['p','li','td','th','caption','h1','h2','h3','h4','h5','figcaption','span'].includes(n.tag);
+    if(block){
+      const parts=nodes(n), raw=parts.map(x=>x.raw).join('');let visible='',offsets:number[]=[];
+      for(let i=0;i<raw.length;){const entity=/^(?:&nbsp;|&#0*160;|&#x0*a0;)/i.exec(raw.slice(i));const len=entity?.[0].length??1;visible+=entity?' ':raw[i];offsets.push(i);i+=len;}offsets.push(raw.length);
+      const pattern=/\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)[,.]?\s+\d{1,2}\s*[-–—]\s*\d{1,2},?\s+\d{4}\b|\bSEO work began\s+(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)[,.]?\s+(?:0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?\b(?![,\s]*\d{4})|\bSEO work began\s+\d{4}-(?:0[1-9]|1[0-2])(?:-\d{2})?\b|\bSEO work began\s+(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)[,.]?\s+\d{4}\b|\bSEO work began\s+(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)[,.]?\s+\d{1,2}(?:st|nd|rd|th)?[,]?\s+\d{4}|\b\d{4}-(?:0[1-9]|1[0-2])-\d{2}\b|\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)[,.]?\s+\d{1,2}(?:st|nd|rd|th)?[,]?\s+\d{4}\b|\b(?:0?[1-9]|1[0-2])\/(?:0?[1-9]|[12]\d|3[01])\/\d{4}\b|\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)[,.]?\s+(?:0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?\b(?![,\s]*\d{4})/gi;
+      for(const match of [...visible.matchAll(pattern)].reverse()){
+        const start=offsets[match.index!],end=offsets[match.index!+match[0].length],replacement=formatDates(match[0]);let pos=0,inserted=false;
+        for(const part of parts){const value=part.raw!,a=Math.max(0,start-pos),b=Math.min(value.length,end-pos);if(a<b){part.raw=value.slice(0,a)+(inserted?'':replacement)+value.slice(b);inserted=true;}pos+=value.length;}
+      }
+      return;
+    }
+    if(n.raw!==undefined){n.raw=formatDates(n.raw);return;}
+    n.children.forEach(rewrite);
+  }
+  rewrite(root);
+  const find=(n:Node,id:string):Node|undefined=>attr(n,'id')===id?n:n.children.map(c=>find(c,id)).find(Boolean);
+  const honest=find(root,'honest');
+  const ai=find(root,'ai'), aiNote='We ask AI tools the same sample questions each month. Answers change from one ask to the next, so this is a sample, not a full count.';
+  if(hasAi&&ai&&!textOf(ai).includes(aiNote))ai.children.push({tag:'p',open:'<p class="ai-sample-note">',close:'</p>',children:[{tag:'raw',open:'',close:'',children:[],raw:aiNote}]});
+  if(leadAction&&honest&&!textOf(honest).includes(leadAction))honest.children.push({tag:'p',open:'<p class="lead-next-action">',close:'</p>',children:[{tag:'raw',open:'',close:'',children:[],raw:esc(leadAction)}]});
+  if(startedOn && /^\d{4}-\d{2}-\d{2}$/.test(startedOn) && startedOn.slice(0,7)===month){
+    const name=`${months[Number(month!.slice(5,7))-1]} ${month!.slice(0,4)}`;
+    const note=!searchPeriod?`${name} is your starting month. Some results may be from before work began; others may have been checked afterward.`:searchPeriod.end<startedOn?`${name} is your starting month. The Google search results shown are from before work began.`:searchPeriod.start>=startedOn?`${name} is your starting month. The Google search results shown were measured after work began.`:`${name} is your starting month. The Google search results shown include time before and after work began.`;
+    if(honest)honest.children.push({tag:'p',open:'<p class="starting-month-note">',close:'</p>',children:[{tag:'raw',open:'',close:'',children:[],raw:esc(note)}]});
+  }
+  const draw=(n:Node):string=>n.raw!==undefined?n.raw:n.open+n.children.map(draw).join('')+n.close;
+  return draw(root);
+}

@@ -52,6 +52,8 @@ export interface KeywordRank {
   comparisonNotes?: string[];
   /** Position on Google on a PHONE (the same keyword checked on a phone): absent when no phone check of it is stored. */
   phone?: { start: number | null; end: number | null };
+  /** Readability of the phone result, when it is the secondary device. */
+  phoneMeasurement?: Measurement;
   /** False when no computer check of this keyword is stored for the period (only a phone's): its computer position is then "not checked", never "not showing". Absent in a part stored before this was kept (read as true). */
   computerRead?: boolean;
   /** The day (yyyy-mm-dd) of the check each device's "now" comes from: a computer and a phone are checked on different days and rank differently, so each says when. null: no check on that device. */
@@ -76,8 +78,13 @@ export interface RankingsPart {
   primaryDevice?: "mobile" | "desktop";
   period: { start: string; end: string };
   keywords: KeywordRank[];
+  /** Unfiltered cohort, retained for headline counts and device conversion. */
+  cohortKeywords?: KeywordRank[];
   summary: {
     tracked: number;
+    /** Active tracked searches with a usable Google reading in this period. */
+    googleChecked?: number;
+    googleMissing?: number;
     comparable: number;
     googleTop3Now: number;
     googlePage1Now: number;
@@ -154,7 +161,7 @@ const monthBounds = (month: string) => {
 };
 
 /** The first and last good check of each keyword for the month, by position. `organic` and `maps` are the stored checks (a few weeks either side of the month is enough). */
-export function buildRankings(organic: readonly RankCheck[], maps: readonly RankCheck[], id: RankIdentity, month: string, opts: { max?: number; startedOn?: string | null; selection?: SectionSelection | null } = {}): RankingsPart | null {
+export function buildRankings(organic: readonly RankCheck[], maps: readonly RankCheck[], id: RankIdentity, month: string, opts: { max?: number; startedOn?: string | null; selection?: SectionSelection | null; cohortPass?: boolean; trackedRoster?: readonly {query:string}[] } = {}): RankingsPart | null {
   const b = monthBounds(month);
   const sel = { ...opts.selection, devices: opts.selection?.devices ?? ["mobile"] };
   const onlyPhone = !!sel?.devices && sel.devices.length === 1 && sel.devices[0] === "mobile";
@@ -245,7 +252,7 @@ export function buildRankings(organic: readonly RankCheck[], maps: readonly Rank
       ...(o?.end.checkedFrom ? { from: typeof o.end.checkedFrom === "string" ? o.end.checkedFrom : o.end.checkedFrom.label } : {}),
       google: { start: o?.start ? gPos(o.start) : null, end: o ? gPos(o.end) : null },
       map: { start: m?.start ? mPos(m.start) : null, end: m ? mPos(m.end) : null },
-      ...(ph ? { phone: { start: ph.start ? gPos(ph.start) : null, end: gPos(ph.end) } } : {}),
+      ...(ph ? { phone: { start: ph.start ? gPos(ph.start) : null, end: gPos(ph.end) }, phoneMeasurement:reading(ph.end,gPos(ph.end)) } : {}),
       ...(startMs != null ? { since: { checked: !!(s0 || sp || sm), google: s0 ? gPos(s0) : null, phone: sp ? gPos(sp) : null, map: sm ? mPos(sm) : null, googleChecked:!!s0, mapChecked:!!sm } } : {}),
       googleComparable: !!o?.start, mapComparable: !!m?.start,
       measurements: {google:reading(o?.end, o ? gPos(o.end) : null), map:reading(m?.end,m ? mPos(m.end) : null)},
@@ -258,7 +265,10 @@ export function buildRankings(organic: readonly RankCheck[], maps: readonly Rank
       endAt: Math.max(o?.end.checkedAt ?? 0, m?.end.checkedAt ?? 0, ph?.end.checkedAt ?? 0),
     });
   }
-  if (!rows.length) return null;
+  const narrowed = !opts.cohortPass && !!(sel.include?.length || sel.exclude?.length || sel.limit || sel.compare || sel.items);
+  // Section choices affect rows and comparison dates, never the standard monthly cohort.
+  const cohort = narrowed ? buildRankings(organic,maps,id,month,{startedOn:opts.startedOn,selection:{devices:sel.devices},cohortPass:true,trackedRoster:opts.trackedRoster}) : null;
+  if (!rows.length) return cohort ? {...cohort,keywords:[],cohortKeywords:cohort.cohortKeywords ?? cohort.keywords} : null;
   const was = (r: KeywordRank, f: (n: number | null) => boolean) => r.comparable && f(r.google.start);
   const top3 = (n: number | null) => n != null && n <= 3;
   const p1 = (n: number | null) => n != null && n <= 10;
@@ -280,12 +290,13 @@ export function buildRankings(organic: readonly RankCheck[], maps: readonly Rank
   const mapSince = rows.filter(r=>r.since?.mapChecked);
   const mapCmp = rows.filter(r=>r.mapComparable);
   const phoneRows = rows.filter((r) => r.phone);
-  return {
+  const part: RankingsPart = {
     primaryDevice: onlyPhone ? "mobile" : "desktop",
     ...(custom ? { datesShown: true } : {}),
     period: { start: b.startDay, end: b.endDay },
-    keywords: rows.slice(0, sel?.limit ?? opts.max ?? 60),
-    summary: {
+    keywords: rows.slice(0, sel?.limit ?? opts.max ?? rows.length),
+    cohortKeywords: cohort?.cohortKeywords ?? rows,
+    summary: cohort?.summary ?? {
       tracked: rows.length,
       comparable: cmpRows.length,
       googleTop3Now: rows.filter((r) => top3(r.google.end)).length,
@@ -306,12 +317,27 @@ export function buildRankings(organic: readonly RankCheck[], maps: readonly Rank
       moves: { up: moves(movable.filter((r) => places(r) > 0).sort((a, b) => places(b) - places(a) || a.keyword.localeCompare(b.keyword))), down: moves(movable.filter((r) => places(r) < 0).sort((a, b) => places(a) - places(b) || a.keyword.localeCompare(b.keyword))) },
     },
   };
+  if (opts.trackedRoster) {
+    const roster = new Set(opts.trackedRoster.map(k=>normKey(k.query)).filter(Boolean));
+    const byQuery = new Map<string,KeywordRank>();
+    for(const row of part.cohortKeywords ?? part.keywords) {
+      const q=normKey(row.keyword); if(!roster.has(q))continue;
+      const measurement=row.measurements?.google;
+      if(measurement ? !['measured','checked-not-found'].includes(measurement.state) : row.computerRead===false) continue;
+      const previous=byQuery.get(q);
+      if(!previous || (row.measurements?.google.at ?? row.endAt) > (previous.measurements?.google.at ?? previous.endAt))byQuery.set(q,row);
+    }
+    const checked=[...byQuery.values()];
+    part.summary={...part.summary,tracked:roster.size,googleChecked:checked.length,googleMissing:Math.max(0,roster.size-checked.length),googlePage1Now:checked.filter(r=>p1(r.google.end)).length,googleTop3Now:checked.filter(r=>top3(r.google.end)).length};
+  }
+  return part;
 }
 
 /** The tracked keywords' tiers onto a rankings part: a money keyword (the owner's main searches) is tier 1, the rest tier 2. A part stored before tiers existed is returned as it was. */
 export function withTiers(part: RankingsPart, tracked: readonly { query: string; tier?: string; status?: string }[]): RankingsPart {
   const money = new Set(tracked.filter((k) => k.tier === "money" && k.status !== "retired").map((k) => String(k.query).trim().toLowerCase().replace(/\s+/g, " ")));
-  return { ...part, keywords: part.keywords.map((k) => ({ ...k, tier: money.has(k.keyword.trim().toLowerCase().replace(/\s+/g, " ")) ? (1 as const) : (2 as const) })) };
+  const tier = (k:KeywordRank) => ({ ...k, tier: money.has(k.keyword.trim().toLowerCase().replace(/\s+/g, " ")) ? (1 as const) : (2 as const) });
+  return { ...part, keywords: part.keywords.map(tier), ...(part.cohortKeywords ? {cohortKeywords:part.cohortKeywords.map(tier)} : {}) };
 }
 
 /** The keywords a report table shows: main (money) ones first, then the rest in the order they came; at most `max`. What is left out is counted, with how many of those are on page 1. */

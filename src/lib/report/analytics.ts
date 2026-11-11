@@ -32,7 +32,7 @@ export interface AnalyticsPart {
   stayed: AnalyticsFigure;
   /** Absent when no events count as leads for this client: leads are then not counted, and the report does not say 0. */
   leads: AnalyticsFigure | null;
-  /** 0–1: leads per visit. */
+  /** Leads per visit; null when leads are unconfigured or this period has no Google visits. */
   leadRate: AnalyticsFigure | null;
   topPages: { page: string; visits: number; leads: number }[];
   /** Some days of the month are approximate (Google folded, sampled or withheld some rows). */
@@ -58,7 +58,7 @@ export function buildAnalytics(a: AnalyticsInput | null | undefined): AnalyticsP
     visits: fig(m.google.visits, p?.google.visits ?? null, false),
     stayed: fig(m.google.stayed, p?.google.stayed ?? null, false),
     leads: counted ? fig(m.google.leads, p && p.leadEvents.length ? p.google.leads : null, false) : null,
-    leadRate: counted ? fig(m.google.leadRate, p && p.leadEvents.length ? p.google.leadRate : null, false) : null,
+    leadRate: counted && m.google.visits > 0 ? fig(m.google.leadRate, p && p.leadEvents.length && p.google.visits > 0 ? p.google.leadRate : null, false) : null,
     topPages: counted ? m.topPages.filter((x) => x.leads > 0).slice(0, 5) : [],
     approx: (m.approxDays ?? 0) > 0,
   };

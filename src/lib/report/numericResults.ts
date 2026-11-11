@@ -35,7 +35,31 @@ export function displayedRankRows(r:ClientReport):KeywordRank[]{
  const edits={...r.custom?.content,...r.custom?.clientContent,...r.custom?.draftContent};
  const hidden=Object.entries(edits).filter(([id,e])=>/^rankings\/table\/tbody\/row\.[^/]+$/.test(id)&&e.hidden&&!e.auto).map(([id])=>id);
  const slug=(s:string)=>s.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,90)||'item';
- return uniqueRankRows(r.rankings?.keywords??[]).filter(k=>!hidden.some(id=>[k.keyword,k.keyword+' main'].some(q=>id.startsWith('rankings/table/tbody/row.'+slug(q)+'-'))));
+ const rows=uniqueRankRows(r.rankings?.keywords??[]).filter(k=>!hidden.some(id=>[k.keyword,k.keyword+' main'].some(q=>id.startsWith('rankings/table/tbody/row.'+slug(q)+'-'))));
+ // A saved explicit include or pin is a deliberate owner selection and stays visible.
+ const selection=r.custom?.selection?.rankings;
+ const explicit=new Set([...(selection?.include??[]),...(selection?.pin??[])].map(key));
+ const groups=(r.setup?.services??[]).map(s=>new Set([s.query,...s.queries??[]].filter((q):q is string=>!!q).map(key)));
+ const assigned=new Set<KeywordRank>(),shown=new Set<KeywordRank>();
+ const score=(row:KeywordRank)=>{
+  const google=row.measurements?.google, map=row.measurements?.map;
+  const g=google ? google.state==='measured' ? google.value : null : row.computerRead===false ? null : row.google.end;
+  const m=map ? map.state==='measured' ? map.value : null : row.mapRead===false ? null : row.map.end;
+  return [g??Infinity,m??Infinity];
+ };
+ const choose=(candidates:KeywordRank[])=>{
+  const ordered=[...candidates].sort((a,b)=>{const x=score(a),y=score(b);return (x[0]-y[0]||x[1]-y[1]||key(searchSubject(a.keyword,a.location)).localeCompare(key(searchSubject(b.keyword,b.location))));});
+  if(ordered.length){shown.add(ordered[0]);shown.add(ordered[Math.floor((ordered.length-1)/2)]);shown.add(ordered[ordered.length-1]);}
+ };
+ for(const queries of groups){
+  const candidates=rows.filter(row=>!assigned.has(row)&&queries.has(key(row.keyword)));
+  for(const row of candidates)assigned.add(row);
+  choose(candidates);
+ }
+ // Do not invent a service for unmapped searches. Three examples from the
+ // unassigned pool remain, or three overall when no mappings exist.
+ choose(rows.filter(row=>!assigned.has(row)));
+ return rows.filter(row=>shown.has(row)||explicit.has(key(row.keyword)));
 }
 export function rankNote(k:KeywordRank):string {
  const map=k.measurements?.map?.state==='measured'||!k.measurements?.map&&k.mapRead!==false?k.map.end:null;

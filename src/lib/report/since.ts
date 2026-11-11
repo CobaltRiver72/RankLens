@@ -1,4 +1,4 @@
-import { clientWorkVolumeHtml } from './content.ts';
+import { clientWorkVolumeHtml, clientPresentationHtml } from './content.ts';
 // ---------------------------------------------------------------------------
 // "Since we started" (docs/DATA-PLAN.md §6): a client's baseline against today, on one page, in the monthly report's style.
 //
@@ -343,12 +343,12 @@ ${table(`<th>Where</th><th class="n">${esc(r.client.name)} named in, first round
   const heads = r.headline;
   const subBits = [`${esc(longDay(r.startedOn))} to ${esc(longDay(r.asOf))}`, r.client.domain ? esc(r.client.domain) : "", r.preparedBy ? `prepared by ${esc(r.preparedBy)}` : ""].filter(Boolean);
   void total;
-  return clientWorkVolumeHtml(renderBrandDoc({
+  return clientPresentationHtml(clientWorkVolumeHtml(renderBrandDoc({
     title: `${r.client.name}, since ${longDay(r.startedOn)}`,
     year: Number(r.asOf.slice(0, 4)),
     cover: { eyebrow: COVER_EYEBROW, lines: [r.client.name, "Since we started"], red: "SEO Report", sub: subBits.join(" &nbsp;&middot;&nbsp; ") },
     short: { title: "Where you started and where you are now", bullets: heads.map(bullet), empty: "There is not yet enough stored on both sides to compare.", stats: statRow(stats.slice(0, 4)) },
     sections: sec,
     closing: { eyebrow: `{brand} &nbsp;&middot;&nbsp; ${esc(r.client.name)}`, line1: "Where you started.", line2: "Where you are now." },
-  }, brand));
+  }, brand)));
 }

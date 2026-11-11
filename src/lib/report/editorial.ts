@@ -16,6 +16,7 @@ So this report leans on the numbers we trust most. In some places, we will tell 
 We believe Google is working to fix this. Part of our job is to watch for it every week and change how we report as things get better. We will keep watching and do our best to keep these reports accurate.`;
 export interface GlossaryTerm { term: string; forms: string[]; definition: string; off?: boolean }
 const seed = (term: string, definition: string, forms: string[] = []): GlossaryTerm => ({term, definition, forms});
+export const VISIBILITY_DEFINITION = 'A score out of 100 for how well your shop shows up. It blends Google, the Google map and AI answers for the searches we track.';
 export const REPORT_GLOSSARY: readonly GlossaryTerm[] = [
   seed("Ranking", "where your shop shows up on Google's list. The top shop appears first.", ["rank", "ranks", "rankings", "position"]),
   seed("Average position", "Google's measured average across the search appearances it recorded. It varies by search, device, place and date."),
@@ -29,7 +30,7 @@ export const REPORT_GLOSSARY: readonly GlossaryTerm[] = [
   seed("Schema", "hidden information on your website that tells Google what your business is and what you sell."),
   seed("AI search", "tools like ChatGPT and Gemini that answer questions in a chat instead of a list of links.", ["AI tools", "AI answers", "ChatGPT", "Gemini"]),
   seed("Algorithm", "the rules Google uses to decide who shows up first."),
-  seed("Search visibility", "how well your shop shows up across Google, the Google map and AI answers for the searches we track, each month.", ["market share", "share of the market"]),
+  seed("Search visibility", VISIBILITY_DEFINITION, ["market share", "share of the market"]),
   seed("Map grid", "a check of the Google map from many spots around your shop. It shows where nearby customers see you near the top.", ["grid"]),
   seed("Google map top three", "the three shops Google shows first on the map, above the regular list.", ["map pack", "top 3 on the map", "map's top 3", "map top 3", "top three on the Google map"]),
   seed("Leads", "calls, form fills and other ways a customer reached out after visiting from Google."),
@@ -117,13 +118,13 @@ function firstForm(text: string, term: GlossaryTerm): number {
 }
 export function glossaryEntries(html: string, editorial: ReportEditorial): (GlossaryTerm & {source:"agency"|"draft"; first:number})[] {
   const text = normalized(renderedText(html));
-  const terms=editorial.glossary.filter(t=>termKey(t.term)!=="cloud links");
-  terms.push(seed("Cloud links",CLOUD_DEFINITION,["cloud link"]));
+  const terms=editorial.glossary.filter(t=>!["cloud links","search visibility"].includes(termKey(t.term)));
+  terms.push(seed("Cloud links",CLOUD_DEFINITION,["cloud link"]),seed("Search visibility",VISIBILITY_DEFINITION,["market share","share of the market"]));
   return terms.flatMap(term => {
     const key = termKey(term.term), override = editorial.overrides[key];
-    if (termKey(term.term)!=="cloud links" && (term.off || override === false)) return [];
+    if (!["cloud links","search visibility"].includes(key) && (term.off || override === false)) return [];
     const first = firstForm(text, term);
-    return Number.isFinite(first) ? [{...term, definition:key==="cloud links"?CLOUD_DEFINITION:typeof override === "string" ? override : term.definition, source:typeof override === "string" ? "draft" as const : "agency" as const, first}] : [];
+    return Number.isFinite(first) ? [{...term, definition:key==="cloud links"?CLOUD_DEFINITION:key==="search visibility"?VISIBILITY_DEFINITION:typeof override === "string" ? override : term.definition, source:!["cloud links","search visibility"].includes(key) && typeof override === "string" ? "draft" as const : "agency" as const, first}] : [];
   }).sort((a,b) => a.first-b.first);
 }
 export function glossaryHtml(entries: ReturnType<typeof glossaryEntries>): string {

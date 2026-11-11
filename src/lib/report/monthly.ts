@@ -23,7 +23,7 @@ import { resolveEditorial, noteHtml, glossaryEntries, glossaryHtml, type ReportE
 // and `preparedBy` is whatever the caller passes (never added here).
 // ---------------------------------------------------------------------------
 
-import { reportCopy, clientWorkVolumeHtml } from "./content.ts";
+import { reportCopy, clientWorkVolumeHtml, clientPresentationHtml } from "./content.ts";
 import { SP_BRAND, type BrandSpec } from "./brand/brands.ts";
 import { formatMoney, spendSummary } from "../placement/costs.ts";
 import { addDays } from "../placement/results.ts";
@@ -42,6 +42,7 @@ import { renderAuthorityHtml, type AuthorityReportPart } from "./authority.ts";
 import { BRAND_CSS, COVER_EYEBROW, KIT_GROUPS, renderBrandDoc, withoutBrandFurniture } from "./brand/skin.ts";
 import { bullet, esc as brandEsc, honestBlock, indexedBars, kpi, statRow } from "./brand/parts.ts";
 import { renderRankingsHtml, rankingsHeadline } from "./rankingsHtml.ts";
+import { explainRankingCoverage } from "./headlineNumbers.ts";
 import { renderGbpHtml, gbpHeadline, gbpDeclines, type GbpReportPart } from "./gbpPart.ts";
 import { renderAiSearchHtml, renderAiKeywordsHtml, aiHeadline, aiDeclines, type AiKeywordsPart } from "./aiSearch.ts";
 import { TO_CONFIRM, figure, pageName, plainText as P, prettyLocation } from "./brand/plain.ts";
@@ -527,9 +528,9 @@ export function buildReport(i: ReportInput): ClientReport {
   }
 
   // --- rankings: the tracked keywords, start of the month against the end ---
-  const rankings = i.rankings && i.rankings.keywords.length ? i.rankings : null;
+  const rankings = i.rankings && (i.rankings.keywords.length || i.rankings.cohortKeywords?.length) ? i.rankings : null;
   if (rankings) {
-    for (const c of rankingsHeadline(rankings)) head(c.s, c.t, "rank");
+    for (const c of rankingsHeadline(rankings)) head(c.s, explainRankingCoverage(c.t,rankings.summary), "rank");
     notes.push("Rankings come from the checks we stored in the month: the first near the start and the last near the end. 'Not showing' means not in the results we read, not necessarily nowhere.");
   }
   // --- authority: Domain Rating and estimated traffic against the competitors (only what the research store holds) ---
@@ -903,7 +904,7 @@ export function legacyRenderReportHtml(r: ClientReport, brand: BrandSpec = SP_BR
   // independent from generic section/copy ordering and hiding.
   const withNote = edited.replace("<!--report:note-->", noteHtml(editorial.note));
   const glossary = glossaryHtml(glossaryEntries(withNote, editorial));
-  return workMonthHtml(clientWorkVolumeHtml(withNote.replace("</main>", `${glossary}</main>`)));
+  return clientPresentationHtml(workMonthHtml(clientWorkVolumeHtml(withNote.replace("</main>", `${glossary}</main>`))),r.startedOn,r.month,r.search?.period);
 }
 
 export const reportSections = v2Sections;

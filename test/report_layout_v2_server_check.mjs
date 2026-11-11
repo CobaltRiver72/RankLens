@@ -13,10 +13,11 @@ await svc.build(id);await svc.build({...id,month:'2026-11'});
 const html=()=>store.get('one',id.month,{body:true}).html;
 const before=html();
 const november=store.get("one","2026-11",{body:true}).html;
-for(const [key,value,words] of [['wins',[{number:'2',title:'A saved gain',sentence:'The checks show the change.'}],'A saved gain'],['drops',[{title:'A dip',why:'The cause is not known.',whatWeDo:'Check the next reading.'}],'We do not know the reason yet.'],['priorities',Array.from({length:3},()=>({text:'Check the page.',date:'November 20'})),'November 20']]) {
+for(const [key,value,words] of [['wins',[{number:'2',title:'A saved gain',sentence:'The checks show the change.'}],'A saved gain'],['drops',[{title:'A dip',why:'The cause is not known.',whatWeDo:'Check the next reading.'}],'We do not know the reason yet.'],['priorities',Array.from({length:3},()=>({text:'Check the page.',date:'November 20'})),'November']]) {
  const patch={[key]:value};
  await svc.editDraft({...id,patch,dryRun:true});assert.equal(html(),before,'dry run is read-only');
  await svc.editDraft({...id,patch});assert.ok(html().includes(words));
+ if(key==='priorities')assert.ok(!html().includes('November 20'),'Client dates hide the day while the saved edit retains it');
  assert.equal(store.get('one','2026-11',{body:true}).html,november,'isolated draft');
  await svc.build(id);assert.ok(html().includes(words),'rebuild preserves cards');
  const layout=await svc.layoutRead(id);assert.deepEqual(layout.cards.draft[key],value);

@@ -1,0 +1,18 @@
+import assert from 'node:assert/strict';
+import {reportData} from '../server/reportData.mjs';
+import {buildReport,renderReportHtml} from '../src/lib/report/monthly.ts';
+const roster=Array.from({length:53},(_,i)=>({query:`search ${i}`,status:'active',location:'City, ST'}));
+roster.push({query:'filed',status:'retired',location:'City, ST'},{query:'retired',status:'retired',stoppedAt:1,location:'City, ST'},{query:'legacy-filed',status:'active',track:false,location:'City, ST'});
+const checks=roster.map((k,i)=>({keyword:k.query,location:k.location,device:'mobile',checkedAt:Date.parse('2026-10-28T12:00:00Z'),...(i===50?{status:'failed'}:{}),items:[{type:'organic',rankGroup:i<23?i%10+1:24,domain:'client.example'}]})).filter(c=>!['search 51','search 52'].includes(c.keyword));
+const store={checksBetween:(_id,{kind})=>kind==='organic'?checks:[],events:()=>[],mapsListings:()=>[]};
+const project={id:'c',name:'Client',domain:'client.example'};
+const selected=roster.slice(0,17).map(k=>k.query);
+const {rankings}=reportData(store,project,'2026-10',{devices:['mobile'],include:selected},roster,[]);
+assert.equal(rankings.keywords.length,17);assert.equal(rankings.cohortKeywords.length,51);assert.equal(rankings.summary.tracked,53);assert.equal(rankings.summary.googleChecked,50);assert.equal(rankings.summary.googleMissing,3);assert.equal(rankings.summary.googlePage1Now,23);
+assert.ok(!rankings.cohortKeywords.some(r=>['filed','retired','legacy-filed'].includes(r.keyword)));
+const report=buildReport({client:project,month:'2026-10',today:'2026-11-11',gsc:null,work:[],links:[],prReleases:[],syndication:[],issues:[],rankings});
+assert.ok(report.headline.some(s=>s.includes('23 of the 53 tracked searches were found on page 1 among 50 checked; 3 had no usable reading')),JSON.stringify(report.headline));
+const saved={...report,builtHeadline:report.headline,headline:['3 of the 17 searches we track are on page 1 of Google. Owner note stays.']};const html=renderReportHtml(saved);
+assert.ok(html.includes('23 of the 53 tracked searches were found on page 1 among 50 checked; 3 had no usable reading'));
+assert.equal(saved.headline[0],'3 of the 17 searches we track are on page 1 of Google. Owner note stays.');
+console.log('report_fix5_source_check: active roster, filed/retired exclusion, selected 17, failed and missing checks, full denominator and honest coverage passed');

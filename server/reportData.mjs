@@ -45,6 +45,7 @@ export function clientIdentity(store, project) {
 
 /** `selection` is the rankings section's choices (src/lib/report/selection.ts), or null. */
 export function reportData(store, project, month, selection = null, tracked = [], profiles = []) {
+  const activeTracked = tracked.filter(k => k.status === "active" && k.track !== false);
   const [y, m] = month.split("-").map(Number);
   const start = Date.UTC(y, m - 1, 1);
   const end = Date.UTC(y, m, 1) - 1;
@@ -52,7 +53,7 @@ export function reportData(store, project, month, selection = null, tracked = []
   // A year-ago comparison reads back a year; a chosen day reads its own day.
   const from = Math.min(start - 12 * DAY, ...days.map((d) => d - DAY), ...(selection?.compare?.vs === "year-ago" ? [end - 380 * DAY] : []));
   const to = Math.max(end, ...days.map((d) => d + 2 * DAY));
-  const read = (kind) => eligibleChecks(store.checksBetween(project.id, { from, to, kind, items: 100, limit: 8000 }), project, tracked);
+  const read = (kind) => eligibleChecks(store.checksBetween(project.id, { from, to, kind, items: 100, limit: 8000 }), project, activeTracked);
   // The checks nearest the day the SEO work began (14 days either side), so each keyword can say where it stood then. Only when a start day is set.
   // Either field: older clients carry only `startedAt` (ms).
   const startedOn = startedDay(project) || null;
@@ -62,11 +63,11 @@ export function reportData(store, project, month, selection = null, tracked = []
     const seen = new Set(a.map((c) => `${c.keyword}|${c.location}|${c.device}|${c.checkedAt}`));
     return [...a, ...b.filter((c) => !seen.has(`${c.keyword}|${c.location}|${c.device}|${c.checkedAt}`))];
   };
-  const organic = eligibleChecks(merge(read("organic"), readStart("organic")), project, tracked);
-  const maps = eligibleChecks(merge(read("maps"), readStart("maps")), project, tracked);
+  const organic = eligibleChecks(merge(read("organic"), readStart("organic")), project, activeTracked);
+  const maps = eligibleChecks(merge(read("maps"), readStart("maps")), project, activeTracked);
   const id = clientIdentity(store, project);
   const settings = settingsOf({ settings: project.reportSettings });
-  const rankings = buildRankings(organic, maps, id, month, { startedOn, selection });
+  const rankings = buildRankings(organic, maps, id, month, { startedOn, selection, trackedRoster:activeTracked });
   if (rankings && settings.profiles) rankings.profiles = profileRanks(organic, profiles, month, selection?.devices ?? reportDevices(settings));
   // Notable changes in Google's results for this client's keywords, in words a client reads (RankLens's own wording of what changed; guarded).
   const market = store
