@@ -175,9 +175,27 @@ function SectionChoices({ s, heading, busy, onSave }: { s: LayoutSelection; head
   );
 }
 
+function PublicationChoices({ s, busy, onSave }: {s:LayoutSelection;busy:boolean;onSave:(patch:DraftPatch)=>void}) {
+ const [maximum,setMaximum]=React.useState(String(s.effective?.limit||""));
+ React.useEffect(()=>setMaximum(String(s.effective?.limit||"")),[s.effective?.limit]);
+ const campaigns=s.available?.publications??[],effective=s.effective??{},included=new Set(effective.include??[]),excluded=new Set(effective.exclude??[]);
+ const rawSelected=(s.available?.selected??[]).flatMap(c=>c.placements.map(p=>({url:p.url,outlet:p.outlet})));
+ const selected=(s.available?.selectedOrder??rawSelected.map(p=>p.url)).flatMap(url=>{const p=rawSelected.find(x=>x.url===url);return p?[p]:[];});
+ const update=(id:string,on:boolean,parent?:string)=>{const include=new Set(included),exclude=new Set(excluded);if(on){if(include.size)include.add(id);exclude.delete(id);if(parent)exclude.delete(parent);}else{include.delete(id);exclude.add(id);}onSave({selection:{pr:{include:[...include],exclude:[...exclude]}}});};
+ const move=(at:number,delta:number)=>{const order=selected.map(p=>p.url),next=at+delta;if(next<0||next>=order.length)return;[order[at],order[next]]=[order[next],order[at]];onSave({selection:{pr:{pin:order}}});};
+ if(!campaigns.length)return null;
+ return <details className="rounded-md border p-3"><summary className="cursor-pointer text-sm font-medium">Press release highlights</summary>
+  <p className="mt-2 text-xs text-muted-foreground">All saved eligible publications appear automatically, including other campaigns. Choose outlets and change their order; each keeps its campaign month.</p>
+  <div className="mt-3"><Field label="Maximum outlets (optional)"><Input type="number" min="1" step="1" disabled={busy} value={maximum} placeholder="Show all" onChange={e=>setMaximum(e.target.value)} onBlur={()=>{const n=Number(maximum);if(!maximum)onSave({selection:{pr:{limit:0}}});else if(Number.isSafeInteger(n)&&n>0)onSave({selection:{pr:{limit:n}}});else setMaximum(String(effective.limit||""));}} /></Field><Button className="mt-2" size="sm" variant="outline" disabled={busy} onClick={()=>onSave({selection:{pr:{include:[],exclude:[],limit:0}}})}>Show all outlets</Button></div>
+  {campaigns.map(c=>{const whole=!excluded.has(c.releaseId)&&(!included.size||included.has(c.releaseId));return <div key={c.releaseId} className="mt-3 space-y-1"><CheckRow checked={whole} disabled={busy} onChange={on=>update(c.releaseId,on)} label={c.headline} help={`Campaign: ${c.campaignMonth}`} />{c.placements.map(p=><div className="ml-5 space-y-1" key={p.url}><CheckRow checked={!excluded.has(c.releaseId)&&!excluded.has(p.url)&&(whole||included.has(p.url))} disabled={busy} onChange={on=>update(p.url,on,c.releaseId)} label={p.outlet} help={p.url} /><Field label="Outlet logo"><Select disabled={busy} value={effective.logos?.[p.url]??''} onChange={e=>onSave({selection:{pr:{logos:{[p.url]:e.target.value||null}}}})}><option value="">Automatic</option><option value="none">Name only</option>{p.logoOptions.map(name=><option value={name} key={name}>{name}</option>)}</Select></Field></div>)}</div>;})}
+  {selected.length>1&&<div className="mt-3 space-y-1"><p className="text-xs font-medium">Highlight order</p>{selected.map((p,i)=><div className="flex items-center gap-2" key={p.url}><span className="flex-1 text-xs">{p.outlet}</span><Button size="sm" variant="outline" disabled={busy||i===0} onClick={()=>move(i,-1)}>Up</Button><Button size="sm" variant="outline" disabled={busy||i===selected.length-1} onClick={()=>move(i,1)}>Down</Button></div>)}</div>}
+ </details>;
+}
+
 export function ChoicesEditor({ layout, busy, onSave }: { layout: ReportLayout; busy: boolean; onSave: (patch: DraftPatch) => void }) {
   const headings = new Map(layout.sections.map((x) => [x.id, x.heading]));
-  const shown = layout.selections.filter((s) => s.present && s.supports.length > 0);
+  const shown = layout.selections.filter((s) => s.section !== "pr" && s.present && s.supports.length > 0);
+  const publications=layout.selections.find(s=>s.section==="pr");
   const [k, setK] = React.useState({ metric: "share.overall", after: "short", period: "", vs: "previous-month" });
   const afterChoices = [{ id: "short", label: "The short version (first)" }, ...layout.sections.filter(s => s.id !== "note" && s.id !== "glossary").map((s) => ({ id: s.id, label: s.heading || s.id }))];
   return (
@@ -186,6 +204,7 @@ export function ChoicesEditor({ layout, busy, onSave }: { layout: ReportLayout; 
         <p className="text-sm font-medium">What goes in</p>
         <p className="text-xs text-muted-foreground">The choices behind each section: which searches, scans, platforms and items, which days, your own intro. The same choices Claude can make. The report below redraws when you save.</p>
       </div>
+      {publications && <PublicationChoices s={publications} busy={busy} onSave={onSave} />}
       {shown.map((s) => (
         <SectionChoices key={s.section} s={s} heading={headings.get(s.section) || s.section} busy={busy} onSave={(selection) => onSave({ selection })} />
       ))}

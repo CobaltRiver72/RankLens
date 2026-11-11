@@ -26,7 +26,22 @@ export function priorityDescriptionEdits(edits:ContentEdits={}):ContentEdits {
 export interface CopyItem { id: string; kind: string; auto: string; text: string; hidden: boolean; source: "auto" | "client" | "draft"; editable: boolean }
 export const copyText = (s: string): string => s.replace(/<[^>]*>/g, " ").replace(/&#(x[\da-f]+|\d+);/gi, (_, n: string) => String.fromCodePoint(n[0].toLowerCase() === "x" ? parseInt(n.slice(1), 16) : Number(n))).replace(/&(amp|lt|gt|quot|apos|#39|nbsp|middot|copy|ndash|mdash|rarr);/g, (_, n: string) => ({amp:"&",lt:"<",gt:">",quot:'"',apos:"'","#39":"'",nbsp:" ",middot:"·",copy:"©",ndash:"–",mdash:"—",rarr:"→"}[n] ?? n)).replace(/\s+/g, " ").trim();
 export function richText(text: string): string {
-  const inline = (s: string) => esc(s).replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
+  const formatted = (s: string) => esc(s).replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
+  const inline = (s: string) => {
+    let out = "", at = 0;
+    for (const m of s.matchAll(/\[([^\]\n]+)\]\(([^)\s]+)\)/g)) {
+      out += formatted(s.slice(at, m.index));
+      const raw = m[2];
+      let safe = false;
+      try {
+        const u = new URL(raw);
+        safe = /^https?:\/\//i.test(raw) && !/[\x00-\x20\x7f\\"'<>]/.test(raw) && !u.username && !u.password && (u.protocol === "http:" || u.protocol === "https:");
+      } catch { /* Keep malformed links as escaped text. */ }
+      out += safe ? `<a href="${esc(raw)}" rel="noopener noreferrer">${formatted(m[1])}</a>` : formatted(m[0]);
+      at = m.index! + m[0].length;
+    }
+    return out + formatted(s.slice(at));
+  };
   const lines = /^\s*1\.\s/.test(text) ? text.split(/\n|\s+(?=\d+\.\s)/) : text.split(/\n/);
   if (!lines.some(l => /^\s*\d+\.\s/.test(l))) return inline(text).replace(/\n/g, "<br>");
   let out = "", list = false;

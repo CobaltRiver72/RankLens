@@ -1,7 +1,11 @@
 import { reportEligibility, classificationPlan, PARKED_REPORT_CLIENTS } from "./reportEligibility.mjs";
+import { normalizeSyndicationUrl } from "../src/lib/pr/syndication.ts";
+import { OUTLET_LOGOS } from "../src/lib/pr/outletLogos.ts";
+import { publicationCampaigns, selectPublicationHighlights, arrangePublicationHighlights, selectablePublicationPlacement, publisherLogoAssets } from "../src/lib/pr/publicationEvidence.ts";
 import { approvedNames, IDENTITY_VERSION, normalizeIdentity } from "../src/lib/identity/classifier.ts";
 import { relevantProfileOpportunities } from "../src/lib/report/profileOpportunities.ts";
 import { createHash, randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { createReportPolicy, REPORT_POLICY_VERSION, REPORT_RELEASE_ID, REPORT_PRESENTATION_VERSION, MONTHLY_STANDARD } from "./reportPolicy.mjs";
 import { createReportWorkPlan } from "./reportWorkPlan.mjs";
 import { reportReadiness } from "../src/lib/report/health.ts";
@@ -220,7 +224,11 @@ export function createReportService({ store, vault, buildFor, available = null, 
     if(r.status==="approved"){const mark=markOf(r.html);const brand=mark.key && mark.key!==brandKey(cur)?mark.key.startsWith("agency:")?{kind:"agency",agencyId:mark.key.split(":")[1],name:mark.name??"an agency"}:{kind:"sp",name:SP_BRAND.name}:r.brand??brandLabel(cur);return {...r,brand};} // Exact approved HTML is immutable, including legacy pages.
     if (!r.html) return { ...r, brand: brandLabel(cur) };
     if (kind === "monthly" && r.status === "draft" && r.report) {
-      const report = decorate(r.report, r.client, r.month,!!r.headlineEdit?.length);
+      // Drafts read current stored publication evidence, including older campaigns
+      // and newly recorded outlets. A failed read retains the last saved snapshot.
+      let candidates=null;try{candidates=await publicationOptions(r.client);}catch(e){log.warn?.(`[reports] publication highlights: ${e?.message||e}`);}
+      const base=candidates ? {...r.report,publicationCandidates:candidates} : r.report;
+      const report = decorate(base, r.client, r.month,!!r.headlineEdit?.length);
       return {...r, report, html:guardedHtml(report, r.preparedBy, cur), brand:brandLabel(cur)};
     }
     const mark = markOf(r.html);
@@ -258,6 +266,42 @@ export function createReportService({ store, vault, buildFor, available = null, 
     const r = resolveCustom(prefsFor(clientId), editsFor(clientId, month));
     return { reportVersion: REPORT_POLICY_VERSION, release:REPORT_RELEASE_ID, presentationVersion:REPORT_PRESENTATION_VERSION, settings: settingsOf(prefsFor(clientId)), rankings: r?.selection?.rankings ?? null, mapGrid: r?.selection?.mapGrid ?? null, kpis: r?.kpis ?? [] };
   };
+  async function publicationOptions(clientId) {
+    const tables=(await vault.read(['prRelease','syndication']))?.tables;
+    if(!Array.isArray(tables?.prRelease)||!Array.isArray(tables?.syndication))return null;
+    return publicationCampaigns(clientId,null,await ownerDate(),tables.prRelease,tables.syndication).map(c=>({...c,placements:c.placements.filter(selectablePublicationPlacement)}));
+  }
+  function allowedLogos(url, asset = null) {
+    let host;try{host=new URL(url).hostname.toLowerCase().replace(/^www\./,'');}catch{return [];}
+    const known=Object.entries(OUTLET_LOGOS).filter(([,logo])=>logo.hosts.some(h=>host===h||host.endsWith('.'+h))).map(([name])=>name);
+    if(asset?.host===host)known.push(`stored:${host}`);return known;
+  }
+  async function publicationLibrary() {
+    const tables=(await vault.read(['prRelease','syndication']))?.tables;
+    if(!Array.isArray(tables?.prRelease)||!Array.isArray(tables?.syndication))throw bad(503,'publication-unavailable','Saved publication evidence could not be read.');
+    const day=await ownerDate(),clients=[...new Set(tables.prRelease.map(r=>r.projectId).filter(Boolean))];
+    const eligible=new Set(clients.flatMap(id=>publicationCampaigns(id,null,day,tables.prRelease,tables.syndication).flatMap(c=>c.placements.map(p=>`${id}|${p.url}`))));
+    const groups=new Map(),assets=publisherLogoAssets(tables.syndication,day);
+    for(const row of tables.syndication){const url=normalizeSyndicationUrl(row.url);if(!url)continue;const host=new URL(url).hostname.toLowerCase().replace(/^www\./,'');let item=groups.get(host);if(!item){const asset=assets.get(host),logos=allowedLogos(url,asset);item={domain:host,name:row.outletName||host,logoOptions:logos,display:logos.length?'logo':'plain-name',...(asset?{logoSourceUrl:asset.sourceUrl,logoSha256:asset.sha256}:{}),evidenceAvailable:false};groups.set(host,item);}if(eligible.has(`${row.projectId}|${url}`))item.evidenceAvailable=true;}
+    return [...groups.values()].sort((a,b)=>a.domain.localeCompare(b.domain));
+  }
+  async function validatePublications(clientId, selection) {
+    if (!selection) return;
+    const all=await publicationOptions(clientId);if(!all)throw bad(503,'publication-unavailable','Saved publication evidence could not be read. Try again before changing highlights.');
+    const allowed=new Set(all.flatMap(c=>[c.releaseId,...c.placements.map(p=>p.url)]));
+    for(const value of [...(selection.include??[]),...(selection.exclude??[]),...(selection.pin??[])]) if(!allowed.has(value)) throw bad(400,'bad-edit',`Publication selection is not eligible for this client: ${value}. Read report_layout for available evidence.`);
+    const placements=new Map(all.flatMap(c=>c.placements.map(p=>[p.url,p])));
+    for(const [url,logo] of Object.entries(selection.logos??{})) if(!placements.has(url)||logo!==null&&logo!=='none'&&!allowedLogos(url,placements.get(url)?.logoAsset).includes(logo))throw bad(400,'bad-edit',`Logo choice is not supported for this publication: ${url}.`);
+  }
+  // Approval must freeze the same evidence-backed draft that was previewed.
+  async function syncPublicationDraft(clientId,month) {
+    const cur=store.get(clientId,month,{body:true});if(!cur?.report||cur.status!=='draft')return cur;
+    const candidates=await publicationOptions(clientId);if(!candidates)return cur;
+    const report=decorate({...cur.report,publicationCandidates:candidates},clientId,month,!!cur.headlineEdit?.length);
+    const html=guardedHtml(report,cur.preparedBy,await brandOf(clientId));
+    if(html===cur.html&&JSON.stringify(report)===JSON.stringify(cur.report))return cur;
+    return store.rerender({client:clientId,month,report,html});
+  }
   /** The report with this client's preferences, this draft's edits and its goals laid on (stored in the report, so the page and an approved report keep what they were made with). */
   function decorate(report, clientId, month,ownerHeadline=false) {
     const { custom: _c, goals: _g, ...base } = report;
@@ -268,7 +312,9 @@ export function createReportService({ store, vault, buildFor, available = null, 
     const next = nextMonthOf(month);
     const goals = buildGoalsPart({ month, nextMonth: next, last: store.goals.get(clientId, month)?.goals, next: store.goals.get(clientId, next)?.goals, marketShare: base.marketShare, measurementBasis:base.setup?.cohort&&base.setup?.version?{calculationVersion:base.setup.version,cohort:base.setup.cohort}:null });
     const clientPackage=packages?.peek(clientId,base.client.name,month);
-    const decorated = { ...base, ...(clientPackage?{clientPackage,nextClientPackage:packages.peek(clientId,base.client.name,next),notes:[...(base.notes??[]).filter(n=>!n.startsWith("Package: ")),...clientPackage.warnings.map(w=>"Package: "+w)]}:{}), editorial:resolveEditorial(store.editorial?.get().settings, prefsFor(clientId), editsFor(clientId, month)), ...(custom ? { custom } : {}), ...(goals ? { goals } : {}) };
+    const arranged=base.publicationCandidates ? arrangePublicationHighlights(base.publicationCandidates,month,custom?.selection?.pr) : null;
+    const selectedPublications=arranged?.campaigns ?? base.publicationCampaigns;
+    const decorated = { ...base, ...(selectedPublications ? {publicationCampaigns:selectedPublications}:{}), ...(arranged?{publicationHighlightOrder:arranged.order}:{}), ...(clientPackage?{clientPackage,nextClientPackage:packages.peek(clientId,base.client.name,next),notes:[...(base.notes??[]).filter(n=>!n.startsWith("Package: ")),...clientPackage.warnings.map(w=>"Package: "+w)]}:{}), editorial:resolveEditorial(store.editorial?.get().settings, prefsFor(clientId), editsFor(clientId, month)), ...(custom ? { custom } : {}), ...(goals ? { goals } : {}) };
     const copyWarnings=copyFor(decorated,prefsFor(clientId).content,editsFor(clientId,month).content).warnings;
     decorated.readiness=reportReadiness(decorated,[...copyWarnings,...headlineNumberWarnings(decorated)]);
     decorated.glossary = glossaryEntries(renderReportHtml(decorated).split('<section id="glossary">')[0], decorated.editorial);
@@ -283,7 +329,8 @@ export function createReportService({ store, vault, buildFor, available = null, 
     if (JSON.stringify(cur.report.builtWith ?? { rankings: null, mapGrid: null, kpis: [] }) !== JSON.stringify(builtWithOf(clientId, month))) return build({ clientId, month });
     const want = new Set([...ownerHiddenOf(cur.report), ...(resolveCustom(prefsFor(clientId), editsFor(clientId, month))?.hidden ?? [])]);
     if (cur.report.marketShare && want.has("marketShare") !== !!cur.report.hidden?.includes("marketShare")) return build({ clientId, month });
-    const report = decorate(cur.report, clientId, month);
+    const candidates=await publicationOptions(clientId);
+    const report = decorate(candidates ? {...cur.report,publicationCandidates:candidates} : cur.report, clientId, month);
     return store.rerender({ client: clientId, month, report, html: guardedHtml(report, cur.preparedBy, await brandOf(clientId)) });
   }
 
@@ -681,6 +728,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
       const built = await make(p, month, { preparedBy: prepared ?? undefined, share, hidden, selection: { ...resolved?.selection, rankings: { ...resolved?.selection?.rankings, devices: reportDevices(settingsOf(prefsFor(clientId))) } }, kpis: resolved?.kpis ?? [], shareAt });
       const contextTables=(await vault.read(["servicePage","trackedKeyword"]))?.tables??{};
       if(built.gbp)built.gbp=relevantProfileOpportunities(built.gbp,(contextTables.servicePage??[]).filter(s=>s.projectId===clientId),p.business);
+      const candidates=await publicationOptions(clientId);if(candidates)built.publicationCandidates=candidates;
       built.client.seo=p.seo!==false && !p.isSample;
       built.policy=MONTHLY_STANDARD;
       if(!built.setup){const snap=await vault.read(['servicePage','trackedKeyword']);built.setup=buildSetupInventory(p,snap?.tables??{},built);}
@@ -704,7 +752,10 @@ export function createReportService({ store, vault, buildFor, available = null, 
   }
 
   /** Take a part out of a draft report, or put it back (the draft is rebuilt so its headline and honest part agree). An approved report is locked. */
-  async function setSection({ clientId, month, section, hidden }) {
+  async function setSection(args) {
+    return withDraftEditLock(args.clientId, args.month, () => setSectionUnlocked(args));
+  }
+  async function setSectionUnlocked({ clientId, month, section, hidden }) {
     if (!HIDEABLE.has(section)) throw bad(400, "bad-request", `section must be one of: ${[...HIDEABLE].join(", ")}`);
     const cur = store.get(clientId, month, { body: true });
     if (!cur) throw bad(404, "not-found", "That report hasn't been built yet.");
@@ -802,7 +853,9 @@ export function createReportService({ store, vault, buildFor, available = null, 
     const merged = mergeSelection(prefs.selection, edits.selection);
     const avail = report ? await availableOf(await project(clientId), month) : { rankings: [], grid: [] };
     const wk = (side) => (report?.workGroups ?? []).filter((g) => side.includes(g.side)).flatMap((g) => g.items.map((i) => ({ id: i.id, line: i.line })));
+    const publicationCandidates=(await publicationOptions(clientId))??[];
     const choices = {
+      pr: {publications:publicationCandidates.map(c=>({...c,placements:c.placements.map(p=>({...p,logoOptions:allowedLogos(p.url,p.logoAsset)}))})), selected:selectPublicationHighlights(publicationCandidates,month,merged.pr), selectedOrder:arrangePublicationHighlights(publicationCandidates,month,merged.pr).order, logoLibrary:Object.keys(OUTLET_LOGOS)},
       rankings: { keywords: avail.rankings },
       mapGrid: { scans: avail.grid },
       ai: { platforms: (report?.ai?.platforms ?? []).map((x) => x.label) },
@@ -812,7 +865,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
       links: { items: (report?.links?.items ?? []).map((l) => `${l.vendor} -> ${l.target}`) },
       googleShots: { keywords: (report?.local?.shots ?? []).map((x) => x.keyword) },
     };
-    const selections = Object.keys(SUPPORTS).map((id) => ({ section: id, supports: SUPPORTS[id], clientDefault: prefs.selection[id] ?? null, draft: edits.selection[id] ?? null, effective: merged[id] ?? null, ...(choices[id] ? { available: choices[id] } : {}), present: built.some((x) => x.id === id) }));
+    const selections = Object.keys(SUPPORTS).map((id) => ({ section: id, supports: SUPPORTS[id], clientDefault: prefs.selection[id] ?? null, draft: edits.selection[id] ?? null, effective: merged[id] ?? null, ...(choices[id] ? { available: choices[id] } : {}), present: built.some((x) => x.id === id) || (id === "pr" && publicationCandidates.length > 0) }));
     const next = nextMonthOf(month);
     const goalsNext = store.goals.get(clientId, next);
     const goalsLast = store.goals.get(clientId, month);
@@ -901,6 +954,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
         validateCopyPatch({[id]:edit},match);
       }
     }
+    if(raw?.selection?.pr)await validatePublications(clientId,next.selection.pr);
     if (dryRun) return { dryRun: true, before, after: next, drafts: store.draftMonths(clientId) };
     store.custom.savePrefs({ client: clientId, prefs: next, by, now: now() });
     if (JSON.stringify(settingsOf(before)) !== JSON.stringify(settingsOf(next))) await takeShare({ clientId, month: (await ownerDate()).slice(0,7) });
@@ -917,7 +971,27 @@ export function createReportService({ store, vault, buildFor, available = null, 
   }
 
   /** Change a DRAFT: its order, hidden sections, notes under sections, custom blocks. An approved report refuses (Locked). */
-  async function editDraft({ clientId, month, patch, by = "owner", dryRun = false }) {
+  // Validation may await external reads after taking the draft snapshot. Queue
+  // edits for the same draft so a later save cannot overwrite an earlier one.
+  const draftEditTails = new Map();
+  async function withDraftEditLock(clientId, month, run) {
+    const key = JSON.stringify([clientId, month]);
+    const previous = draftEditTails.get(key) ?? Promise.resolve();
+    let release;
+    const turn = new Promise(resolve => { release = resolve; });
+    const tail = previous.then(() => turn);
+    draftEditTails.set(key, tail);
+    await previous;
+    try { return await run(); }
+    finally {
+      release();
+      if (draftEditTails.get(key) === tail) draftEditTails.delete(key);
+    }
+  }
+  async function editDraft(args) {
+    return withDraftEditLock(args.clientId, args.month, () => editDraftUnlocked(args));
+  }
+  async function editDraftUnlocked({ clientId, month, patch, by = "owner", dryRun = false }) {
     if (!MONTH_RE.test(month)) throw bad(400, "bad-request", "month=yyyy-mm is required");
     await project(clientId);
     const cur = store.get(clientId, month, { body: true });
@@ -936,6 +1010,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
       const why = selectionProblems(mergeSelection({}, after.selection), await availableOf(await project(clientId), month));
       if (why) throw bad(400, "bad-edit", why);
     }
+    if(patch?.selection?.pr)await validatePublications(clientId,mergeSelection(prefsFor(clientId).selection,after.selection).pr);
     if (patch?.glossary) {
       const terms = new Set(glossaryOf(store.editorial?.get().settings).map(t => termKey(t.term)));
       for (const term of Object.keys(patch.glossary)) if (!terms.has(termKey(term))) throw bad(400,"bad-edit", `Unknown glossary term "${term}". Read report_layout first.`);
@@ -951,15 +1026,22 @@ export function createReportService({ store, vault, buildFor, available = null, 
     if (patch?.resyncNumbers !== undefined && typeof patch.resyncNumbers !== "boolean") throw bad(400, "bad-edit", "resyncNumbers must be true or false.");
     const headlineBefore = patch?.resyncNumbers ? cur.report.headline : undefined;
     const headlineAfter = patch?.resyncNumbers ? syncHeadlineNumbers(cur.report.headline,cur.report) : undefined;
+    // Approval can happen while validation is awaiting source data.
+    if (store.get(clientId, month)?.status === "approved") throw new Locked();
     if (dryRun) return { dryRun: true, before, after, headlineBefore, headlineAfter };
+    if (isDeepStrictEqual(JSON.parse(JSON.stringify(before)), JSON.parse(JSON.stringify(after))) && (!patch?.resyncNumbers || isDeepStrictEqual(headlineBefore, headlineAfter))) return { dryRun: false, saved: false, before, after, headlineBefore, headlineAfter };
     store.custom.saveEdits({ client: clientId, month, edits: after, by, now: now() });
-    await refreshDraft({ clientId, month });
-    if (patch?.resyncNumbers) {
-      const current = store.get(clientId, month, {body:true});
-      await editHeadline({clientId, month, lines: syncHeadlineNumbers(current.report.headline, current.report)});
-      // Re-sync an item means return its numbers to the automatic evidence too.
+    try {
+      await refreshDraft({ clientId, month });
+      if (patch?.resyncNumbers) {
+        const current = store.get(clientId, month, {body:true});
+        await editHeadline({clientId, month, lines: syncHeadlineNumbers(current.report.headline, current.report)});
+      }
+      return { dryRun: false, saved: true, before, after, headlineBefore, headlineAfter: patch?.resyncNumbers ? store.get(clientId, month, {body:true})?.report?.headline : undefined };
+    } catch (e) {
+      log.warn?.(`[reports] draft edits saved but redraw failed: ${e?.message || e}`);
+      return { dryRun: false, saved: true, before, after, headlineBefore, headlineAfter: patch?.resyncNumbers ? store.get(clientId, month, {body:true})?.report?.headline : undefined, warning: "The edits were saved, but the report could not be fully refreshed. Read report_layout and rebuild the draft before review." };
     }
-    return { dryRun: false, before, after, headlineBefore, headlineAfter };
   }
 
   /**
@@ -1136,6 +1218,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
       if(p==='/api/reports/policy' && req.method==='POST'){const body=await readJsonBody(req,4000);return sendJson(res,200,{ok:true,...await fleetMigration({dryRun:body.dryRun!==false})}),true;}
 
       const month = url.searchParams.get("month") ?? "";
+      if (p === '/api/reports/publication-library' && req.method === 'GET') return sendJson(res,200,{ok:true,outlets:await publicationLibrary(),logoLibrary:Object.keys(OUTLET_LOGOS)}),true;
       if (p === '/api/reports/classification' && req.method === 'GET') return sendJson(res,200,{ok:true,...await classificationMigration()}),true;
       if (p === '/api/reports/classification' && req.method === 'POST') { const body=await readJsonBody(req,4000); const result=client ? await setClassification({clientId:client,status:body.status,reason:body.reason,dryRun:body.dryRun!==false,reviewToken:body.reviewToken}) : await classificationMigration({dryRun:body.dryRun!==false,reviewToken:body.reviewToken}); return sendJson(res,200,{ok:true,...result}),true; }
       if (req.method === "GET" && p === "/api/reports") { const rows=await list(month); return sendJson(res, 200, { ok:true, featureVersion:"2026-11-11-roster-r2", month, reports:rows.filter(r=>r.eligibility.included), excluded:rows.filter(r=>!r.eligibility.included), months:store.months(), auto:{...state} }),true; }
@@ -1156,7 +1239,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
         let bytes;
         try {
           const {reportPdf}=await import("./reportPdf.mjs");
-          bytes=await reportPdf(stored.html,{compactClosing:['2026-11-11-client-work-volume-r1','2026-11-11-client-report-words-r2'].includes(stored.report?.builtWith?.presentationVersion)});
+          bytes=await reportPdf(stored.html,{compactClosing:['2026-11-11-client-work-volume-r1','2026-11-11-client-report-words-r2','2026-11-11-publication-logos-r3'].includes(stored.report?.builtWith?.presentationVersion)});
         } catch(error) {
           if(error?.status===429)throw error;
           console.error("[ranklens] report PDF:",error);
@@ -1207,7 +1290,13 @@ export function createReportService({ store, vault, buildFor, available = null, 
         const b = await readJsonBody(req, 40_000);
         const common = { clientId: client, by: whoOf(b), dryRun: b.dryRun === true };
         if (p === "/api/reports/prefs") return sendJson(res, 200, { ok: true, ...(await savePrefs({ ...common, prefs: b.prefs })), layout: await layoutRead({ clientId: client, month: month || (await ownerDate()).slice(0,7) }) }), true;
-        if (p === "/api/reports/edits") return sendJson(res, 200, { ok: true, ...(await editDraft({ ...common, month, patch: b.patch })), layout: await layoutRead({ clientId: client, month }) }), true;
+        if (p === "/api/reports/edits") {
+          const result = await editDraft({ ...common, month, patch: b.patch });
+          let layout, layoutWarning;
+          try { layout = await layoutRead({ clientId: client, month }); }
+          catch (e) { log.warn?.(`[reports] edit layout read failed: ${e?.message || e}`); layoutWarning = "The edit response is available, but the updated layout could not be read. Read report_layout before further edits."; }
+          return sendJson(res, 200, { ok: true, ...result, layout, layoutWarning }), true;
+        }
         return sendJson(res, 200, { ok: true, ...(await setGoals({ ...common, month, goals: b.goals })), layout: await layoutRead({ clientId: client, month }) }), true;
       }
       if (req.method === "GET" && p === "/api/reports/settings") {
@@ -1236,6 +1325,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
         const b = await readJsonBody(req, 10_000);
         // Approving locks the report for good: it takes an explicit confirm.
         if (b.confirm !== true) throw bad(409, "confirm-required", "Approving locks this report for good. Send confirm: true to approve it.");
+        await syncPublicationDraft(client,month);
         const current=store.get(client,month,{body:true});
         if(current?.report && decorate(current.report,client,month).readiness.state==="invalid")throw bad(422,"report-invalid","Resolve invalid report measurements before approval.");
         const r = store.approve({ client, month, by: "owner", now: now() });

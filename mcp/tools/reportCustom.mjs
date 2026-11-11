@@ -20,8 +20,16 @@ const lastMonth = () => {
   return d.toISOString().slice(0, 7);
 };
 async function api(method, pathAndQuery, body) {
-  const res = await authedFetch(`/api/reports${pathAndQuery}`, { method, headers: body ? { "content-type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
+  const editWrite = method === "POST" && pathAndQuery.startsWith("/edits?") && !body?.dryRun;
+  let res;
+  try {
+    res = await authedFetch(`/api/reports${pathAndQuery}`, { method, headers: body ? { "content-type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined }, editWrite ? {waitOn429:false, retryAuth:false} : undefined);
+  } catch (e) {
+    if (editWrite) throw new Error("The draft edit response was lost; it may have been saved. Read report_layout before trying again, especially before adding a block. " + String(e?.message || e));
+    throw e;
+  }
   const out = await res.json().catch(() => null);
+  if (editWrite && (res.status >= 500 || (res.ok && (!out || !out.before || !out.after)))) throw new Error("The draft edit response is uncertain; it may have been saved. Read report_layout before trying again, especially before adding a block.");
   if (!res.ok || out?.ok === false) {
     const e = new Error(out?.message || `Reports: HTTP ${res.status}${out?.code ? ` (${out.code})` : ""}`);
     e.code = out?.code;
@@ -37,7 +45,7 @@ const SECTION = z.string().min(1).max(40).describe("A section id from report_lay
 const SELECTION = z
   .record(SECTION, z.record(z.string(), z.unknown()).nullable())
   .describe(
-    "Choices per section: { sectionId: { include?, exclude?, pin?, limit?, devices?, compare?, items?, size?, text? } }. include/exclude/pin: lists of the section's items (keywords, platform names, work item ids, link keys); limit: how many; devices: [desktop|mobile] (rankings); compare: { vs: previous-month|start|year-ago } or { before: yyyy-mm-dd, after: yyyy-mm-dd } (rankings); items: PER ITEM choices keyed by keyword: { before, after } as days for rankings (days a check was made) or as scan ids for mapGrid (the same grid size, spacing and source, or it is refused); size: small|medium|large (mapGrid pictures); text: { intro: \"your own words\" } replaces the built intro, { intro: null } puts it back. A field set to null is cleared; a section set to null is cleared. report_layout lists every section's choices and what is available.",
+    "Choices per section: { sectionId: { include?, exclude?, pin?, limit?, devices?, compare?, items?, size?, text? } }. include/exclude/pin: lists of the section's items (keywords, platform names, work item ids, link keys); limit: how many; devices: [desktop|mobile] (rankings); compare: { vs: previous-month|start|year-ago } or { before: yyyy-mm-dd, after: yyyy-mm-dd } (rankings); items: PER ITEM choices keyed by keyword: { before, after } as days for rankings (days a check was made) or as scan ids for mapGrid (the same grid size, spacing and source, or it is refused); size: small|medium|large (mapGrid pictures); text: { intro: \"your own words\" } replaces the built intro, { intro: null } puts it back. A field set to null is cleared; a section set to null is cleared. For pr, all eligible saved placements across campaigns are shown by default; include chooses only listed release IDs or publication URLs, exclude hides IDs or URLs, pin orders URLs/release IDs, limit optionally sets a maximum, and logos maps eligible URLs to report_layout logoOptions or the value none. Set include and exclude to empty lists and limit to 0 to show all even over client defaults; clearing selection.pr inherits those defaults. report_layout lists eligible publications and their actual campaign months. report_layout lists every section's choices and what is available.",
   );
 const CONTENT = z.record(z.string().max(800), z.object({text:z.string().max(6000).optional(), hidden:z.boolean().optional(), auto:z.boolean().optional()}).nullable()).describe("Per-item copy: { editableId: {text?, hidden?} | null }. Use report_layout editable ids. Text supports **bold** and numbered lines. hidden hides a line, sub-part, stat, row or whole column. auto:true reverts to auto even over a client default; null removes this draft override and uses the client default. Labels, captions, honest lines, closing and competitor names all use this. Measured numbers cannot be invented.");
 const KPIS = z
@@ -57,6 +65,8 @@ const KPIS = z
 const TARGET = z.object({ target: z.number().min(0).max(100).describe("0 to 100"), note: z.string().max(140).optional().describe("One line, plain words.") });
 
 export function registerReportCustomTools(server) {
+  server.registerTool("report_publication_library", {title:"Read saved publisher library",description:"Read-only fleet inventory of saved publisher domains, host-matched bundled logo options and plain-name fallbacks. An outlet in the library does not establish publication; use report_layout for a client's eligible evidence.",inputSchema:{}},guarded(async()=>json(await api("GET","/publication-library"))));
+
   server.registerTool(
     "report_layout",
     {
@@ -151,9 +161,9 @@ export function registerReportCustomTools(server) {
       const r = await api("POST", `/edits?client=${q(p.id)}&month=${q(m)}`, { patch, by: "claude", dryRun: !!dryRun });
       const changes = ["order", "hide", "show", "blocks", "notes", "selection", "kpis", "content", "numberStrip", "note", "glossary", "wins", "drops", "priorities"].filter((k) => JSON.stringify(r.before[k]) !== JSON.stringify(r.after[k])).map((k) => ({ field: k, before: r.before[k], after: r.after[k] }));
       if (resyncNumbers && JSON.stringify(r.headlineBefore) !== JSON.stringify(r.headlineAfter)) changes.push({field:"headline",before:r.headlineBefore,after:r.headlineAfter});
-      if (!changes.length && !resyncNumbers) return json({ project: projectRef(p), month: m, ...writeReport("Nothing to change: the draft already has this.", { dryRun: !!dryRun, wrote: false, changes: [] }) });
+      if (!changes.length && !r.saved) return json({ project: projectRef(p), month: m, ...writeReport("Nothing to change: the draft already has this.", { dryRun: !!dryRun, wrote: false, changes: [] }), ...(r.warning ? { warnings: [r.warning] } : {}) });
       if (dryRun) return json({ project: projectRef(p), month: m, ...writeReport(`Would change the ${m} draft (${changes.map((c) => c.field).join(", ")}). It stays a draft: the owner reviews and approves it.`, { dryRun: true, wrote: false, changes }) });
-      return json({ project: projectRef(p), month: m, ...writeReport(`The ${m} draft is changed (${changes.map((c) => c.field).join(", ")}). It is still a draft: the owner reviews and approves it; nothing was sent.`, { dryRun: false, wrote: true, changes }), outline: r.layout?.outline, blocks: r.layout?.blocks, warnings: r.layout?.warnings });
+      return json({ project: projectRef(p), month: m, ...writeReport(`The ${m} draft edits were saved${changes.length ? ` (${changes.map((c) => c.field).join(", ")})` : ""}. It is still a draft: the owner reviews and approves it; nothing was sent.`, { dryRun: false, wrote: true, changes }), outline: r.layout?.outline, blocks: r.layout?.blocks, warnings: [...(r.layout?.warnings ?? []), ...(r.warning ? [r.warning] : []), ...(r.layoutWarning ? [r.layoutWarning] : [])] });
     }),
   );
 

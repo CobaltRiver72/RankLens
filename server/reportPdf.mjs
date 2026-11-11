@@ -20,7 +20,7 @@ export function compactClosingHtml(html,enabled=false){
   const css='<style data-pdf-closing="'+PDF_CLOSING_VERSION+'">@media print{#glossary{padding-bottom:0!important}#glossary .gloss p{margin-bottom:4px!important}.end{padding:4px 28px!important;border-bottom-width:3px!important;margin:0!important}.end h2{font-size:11pt!important;line-height:1.1!important;margin:0!important}.end p{font-size:10.5pt!important;line-height:1.1!important;margin:1px 0 0!important}.end .f{font-size:9pt!important;line-height:1.1!important;margin:1px 0 0!important}}</style>';
   return html.replace('</head>',css+'</head>');
 }
-async function launchOptions() {
+export async function launchOptions() {
   if (process.env.RANKLENS_CHROME_PATH) return {executablePath:process.env.RANKLENS_CHROME_PATH,headless:true,args:['--disable-dev-shm-usage']};
   if (process.platform === 'darwin') return {executablePath:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true,args:['--disable-gpu']};
   const {default:chromium}=await import('@sparticuz/chromium');

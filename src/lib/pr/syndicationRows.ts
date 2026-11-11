@@ -86,7 +86,7 @@ export function publicationStateOfRow(row: Syndication, asOf = dayInZone(Date.no
   const checkerState=futureCheck ? "unchecked" : checkerStateOfRow(row);
   const ev=r.publicationEvidence;
   const publicationDateAvailable = [r.publicationDate,ev?.publishedOn].every(date=>date===undefined || validDay(date) && date<=asOf);
-  const owner= r.publicationStatus !== "scheduled" && ev?.status === "published" && ev.evidenceType === "owner-confirmed" && validDay(ev.recordedOn) && ev.recordedOn <= asOf && publicationDateAvailable;
+  const owner= r.publicationStatus !== "scheduled" && ev?.status === "published" && (ev.evidenceType === "owner-confirmed" || ev.evidenceType === "automated-check") && validDay(ev.recordedOn) && ev.recordedOn <= asOf && publicationDateAvailable;
   const linkPresent=!futureCheck && !!row.linkPresent && !row.lostAt;
   // A later blocked attempt cannot erase a readable 404/410. Attestations only
   // carry day precision, so a conclusive check must be on a later day to supersede one.
@@ -95,7 +95,7 @@ export function publicationStateOfRow(row: Syndication, asOf = dayInZone(Date.no
   const laterGone=owner && readableGone && dayInZone(readableAt!)>ev.recordedOn;
   if(owner && !laterGone) {
     const code=r.lastCheckerAttempt?.statusCode ?? row.statusCode;
-    const reason: PublicationLiveReason = checkerState === "blocked" || checkerState === "unreachable" && (code===402 || code===403) ? "checker-blocked" : !futureCheck && row.lastCheckedAt && dayInZone(row.lastCheckedAt)>=ev.recordedOn && code != null && code>=200 && code<300 && !linkPresent ? "no-clickable-link" : linkPresent ? "checked-link" : "owner-confirmed";
+    const reason: PublicationLiveReason = checkerState === "blocked" || checkerState === "unreachable" && (code===402 || code===403) ? "checker-blocked" : !futureCheck && row.lastCheckedAt && dayInZone(row.lastCheckedAt)>=ev.recordedOn && code != null && code>=200 && code<300 && !linkPresent ? "no-clickable-link" : linkPresent ? "checked-link" : ev?.evidenceType === "automated-check" ? "no-clickable-link" : "owner-confirmed";
     return {state:"live",checkerState,liveReason:reason,linkPresent};
   }
   return {state:readableGone ? "gone" : checkerState,checkerState,...(checkerState === "live" && linkPresent ? {liveReason:"checked-link" as const} : {}),linkPresent};

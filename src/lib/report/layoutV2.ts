@@ -6,7 +6,7 @@ import {positionText,displayedRankRows,searchSubject,rankNote,corePositions,winn
 import { authoredResultBlock } from './authoredResults.ts';
 import { cloudDone, cloudPriority } from './cloudWords.ts';
 import { competingShop, marketWin, priorityHope, clientResultText } from './resultWords.ts';
-import { OUTLET_LOGOS } from "../pr/outletLogos.ts";
+import { findOutletLogo, publicationCardKey, verifiedOutletLogo, type VerifiedOutletLogo } from "../pr/outletLogos.ts";
 import { renderGoalsHtml } from "./goals.ts";
 import { normalizeSyndicationUrl } from "../pr/syndication.ts";
 import type { PublicationCampaign, PublicIndexObservation } from "../pr/publicationEvidence.ts";
@@ -72,29 +72,32 @@ function indexText(items: readonly PublicIndexObservation[]): string {
   const phrases = items.filter(i=>i.status!=="unknown").map(i=>`${indexNames[i.channel]}: ${i.status === "reported-indexed" ? "reported indexed" : i.status === "reported-not-indexed" ? "reported not indexed" : i.status === "indexed" ? "indexed" : "not indexed"}`);
   return phrases.length ? `Indexing: ${phrases.join("; ")}.` : "";
 }
-function distributionNote(c: PublicationCampaign): string {
-  const d=c.distributionSummary; if(!d) return "";
-  return "Your press release appeared across news and business websites. These outlets are selected highlights.";
+function publisherHost(raw:string):string {const url=normalizeSyndicationUrl(raw);return url?new URL(url).hostname.toLowerCase().replace(/^www\./,''):'';}
+const distributor=(p:{url:string;outlet:string})=>/(?:^|\.)abnewswire\.com$/i.test(publisherHost(p.url))||/\bab\s*newswire\b/i.test(p.outlet);
+const outletRank=(p:{url:string;outlet:string})=>{const host=publisherHost(p.url);return host==='apnews.com'?0:host==='usatoday.com'?1:host==='streetinsider.com'?2:findOutletLogo(p.outlet,p.url)||/\b(?:abc|cbs|nbc|fox|news|television)\b/i.test(p.outlet)||/^(?:k|w)[a-z]{3}(?:\.|\d)/i.test(host)?3:4;};
+function publicationStrip(campaigns: readonly PublicationCampaign[],selection?:{include?:string[];pin?:string[];limit?:number},highlightOrder?:readonly string[]): string {
+  const entries=campaigns.flatMap(c=>c.placements.filter(p=>normalizeSyndicationUrl(p.url)&&p.outlet.trim()&&!distributor(p)).map(p=>({c,p})));
+  const include=selection?.include??[],pin=selection?.pin??[],manual=include.length>0||pin.length>0||selection?.limit!==undefined;
+  const rank=(list:readonly string[],item:typeof entries[number])=>{const a=list.indexOf(item.p.url),b=list.indexOf(item.c.releaseId);return Math.min(a<0?Infinity:a,b<0?Infinity:b);};
+  if(highlightOrder){const order=new Map(highlightOrder.map((url,i)=>[normalizeSyndicationUrl(url)??url,i]));entries.sort((a,b)=>(order.get(normalizeSyndicationUrl(a.p.url)??a.p.url)??Infinity)-(order.get(normalizeSyndicationUrl(b.p.url)??b.p.url)??Infinity));}
+  else entries.sort((a,b)=>rank(pin,a)-rank(pin,b)||(manual?rank(include,a)-rank(include,b):outletRank(a.p)-outletRank(b.p)));
+  const links=entries.map(({c,p})=>{
+    const url=normalizeSyndicationUrl(p.url)!;
+    const stored=p.logoAsset;
+    const originOK=stored?.sourceType==='owner-file'?!!stored.provenance?.trim():stored?.sourceType==='official-url'&&!!stored.sourceUrl&&/^https:\/\//i.test(stored.sourceUrl)&&publisherHost(stored.sourceUrl)===publisherHost(url);
+    const fromStored=stored&&originOK&&/^[a-f0-9]{64}$/.test(stored.sha256)&&Number.isFinite(stored.verifiedAt)?{host:stored.host,dataUri:stored.dataUri,background:stored.background,key:`stored:${stored.host}`} as VerifiedOutletLogo:undefined;
+    const runtime=p.verifiedLogo??fromStored;
+    const asset=verifiedOutletLogo(url,runtime,p.logoKey)??findOutletLogo(p.outlet,url,p.logoKey)?.logo;
+    const logo=asset && /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(asset.dataUri) ? `<span class="publication-logo${asset.background==='dark'?' dark':''}"><img src="${asset.dataUri}" alt="" /></span>` : "";
+    const month=/^\d{4}-(0[1-9]|1[0-2])$/.test(c.campaignMonth)?new Date(`${c.campaignMonth}-01T00:00:00Z`).toLocaleDateString("en-US",{month:"long",year:"numeric",timeZone:"UTC"}):c.campaignMonth;
+    const indexing=indexText(p.indexing??[]);
+    const headline=c.headline.replace(/\s*\b(?:via|distributed by|from)\s+AB\s*Newswire(?:\.com)?\b/gi,'').replace(/\bAB\s*Newswire(?:\.com)?\b/gi,'').replace(/\s{2,}/g,' ').trim();
+    const campaign=`${headline?`${E(headline)} · `:''}${E(month)} campaign${c.publishedOn?` · Published ${day(c.publishedOn)}`:''}`;
+    return `<a class="publication-outlet" data-report-key="${esc(publicationCardKey(c.releaseId,url))}" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${logo}<span>${E(p.outlet)}<small>${campaign}</small>${indexing?`<small>${esc(indexing)}</small>`:''}</span></a>`;
+  }).join('');
+  return links?`<div class="publication-campaign" data-report-key="publication-gallery"><h3 class="s">Your press release appeared on</h3><div class="publication-highlight"><div class="publication-outlets">${links}</div></div></div>`:'';
 }
-function publicationCards(c: PublicationCampaign): string {
-  const links=c.placements.flatMap(p=>{
-      const url=normalizeSyndicationUrl(p.url);
-      if(!url || !p.outlet.trim()) return [];
-      const asset=OUTLET_LOGOS[p.outlet];
-      const logo=asset && /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(asset.dataUri) ? `<img src="${asset.dataUri}" alt="" />` : "";
-      const indexing=indexText(p.indexing ?? []);
-      return [`<a class="publication-outlet" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${logo}<span>${E(p.outlet)}${indexing ? `<small>${esc(indexing)}</small>` : ""}</span></a>`];
-    }).join("");
-  return links ? `<div class="publication-highlight"><div class="publication-outlets">${links}</div>${distributionNote(c) ? `<p class="small">${esc(distributionNote(c))}</p>` : ""}</div>` : "";
-}
-function publicationStrip(campaigns: readonly PublicationCampaign[]): string {
-  return campaigns.map(c=>{
-    const cards=publicationCards(c); if(!cards) return "";
-    const indexing=indexText(c.indexing ?? []);
-    const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(c.campaignMonth) ? new Date(`${c.campaignMonth}-01T00:00:00Z`).toLocaleDateString("en-US",{month:"long",year:"numeric",timeZone:"UTC"}) : c.campaignMonth;
-    return `<div class="publication-campaign"><h3 class="s">Your press release appeared on</h3><p class="sub">${E(c.headline)} · ${E(month)} campaign${c.publishedOn ? ` · Published ${day(c.publishedOn)}` : ""}</p>${cards}${indexing ? `<p class="small">${esc(indexing)}</p>` : ""}</div>`;
-  }).join("");
-}
+
 export function v2Sections(input: ClientReport, _brand?: BrandSpec): IdSection[] {
   const r = phoneReport(applySelection(packageReport(input))), cards = resolvedCards(r), sections: IdSection[] = [];
   const stablePriorities=!r.custom?.priorities&&!!(r.next.groups&&priorityGroupCards(r.next.groups,r.next.month));
@@ -180,8 +183,8 @@ export function v2Sections(input: ClientReport, _brand?: BrandSpec): IdSection[]
   const datedLinkTable=(items:NonNullable<ClientReport['links']>['items'])=>table(["Website","Points to","Link words","Dated evidence"],items.map(l=>row([E(l.vendor),E(pageName(l.target,{cap:true})),E(l.anchor),E(`${l.dateBasis??"Recorded date"}: ${day(l.evidenceOn??l.liveAt)}`)])).join(""));
   const press=ownerPressStatus(r),published=press?.state==='published'||(!press&&releases.some(p=>p.status==='published'));
   const prLine=press?.line??(published?'Your press release is published.':'Your press release is being prepared.');
-  const publicCampaigns=published?campaigns.map(c=>({...c,placements:c.placements.filter(p=>p.outlet!=='USA Today'),publishedOn:r.client.name==='407 Sunset Customs'?'2026-11-05':r.client.name==='SoFlo Suds'?'2026-11-09':undefined})):[];
-  add("pr",11,"Press release and links","Your press release and new links",`<p data-report-key="publication-status">${esc(prLine)}</p>${publicationStrip(publicCampaigns)}${cloudDeliveries.map(w=>`<p>${E(cloudDone(w.line,w.kind))}</p>`).join('')}${liveLinks.length?datedLinkTable(liveLinks):''}`);
+  const publicCampaigns=campaigns;
+  add("pr",11,"Press release and links","Your press release and new links",`<p data-report-key="publication-status">${esc(prLine)}</p>${publicationStrip(publicCampaigns,r.custom?.selection?.pr,(r as ClientReport & {publicationHighlightOrder?:string[]}).publicationHighlightOrder)}${cloudDeliveries.map(w=>`<p>${E(cloudDone(w.line,w.kind))}</p>`).join('')}${liveLinks.length?datedLinkTable(liveLinks):''}`);
 
   const b=r.gbp;
   const profileAttribution=b?`<h3 class="s">Website visits from your profile link</h3>${b.visits?tiles(tile(listingVisitLabels.visits,num(b.visits.visits),b.visits.before==null?noEarlier:`${num(b.visits.before)} before`,"gbp-sessions")+tile(listingVisitLabels.leads,num(b.visits.leads),"Events, not unique customers.","gbp-leads")):empty(b.visitsStatus?.reason??"Profile-link attribution is unavailable. Zero tagged visits would not prove zero profile traffic.")}${source(`Google Analytics profile-link attribution. ${period(b.visitsStatus?.period)}. ${b.visitsStatus?.timeZone??"Property time zone not recorded"}. Lead events: ${(b.visitsStatus?.leadEvents??[]).join(", ")||"not configured"}. This is separate from native profile actions.`)}`:"";
@@ -223,7 +226,7 @@ export const V2_EXTRA_CSS = `
 #baselineSetup td:not(:first-child):before,#marketShare td:not(:first-child):before,#rank-sec td:not(:first-child):before,#gbp td:not(:first-child):before{content:attr(data-label) ": ";font-weight:700}
 }
 
-.publication-campaign{margin:18px 0}.publication-outlets{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.publication-outlet{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:8px;min-height:80px;padding:12px;border:1px solid #e6e6e6;border-radius:8px;color:#111;font-weight:650;text-decoration:underline;overflow-wrap:anywhere}.publication-outlet small{display:block;font-weight:400;text-decoration:none}.publication-outlet img{max-width:150px;width:auto;height:30px;object-fit:contain;object-position:left center}.publication-outlet:focus-visible{outline:3px solid #1f5fbf}@media screen and (max-width:760px){.publication-outlets{grid-template-columns:repeat(2,minmax(0,1fr))}}@media screen and (max-width:430px){.publication-outlets{grid-template-columns:1fr}}@media print{.publication-highlight,.publication-outlets{break-inside:avoid;page-break-inside:avoid}.publication-outlet{break-inside:avoid;page-break-inside:avoid}.publication-outlets{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.publication-campaign{margin:18px 0}.publication-outlets{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.publication-outlet{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:8px;min-height:80px;padding:12px;border:1px solid #e6e6e6;border-radius:8px;color:#111;font-weight:650;text-decoration:underline;overflow-wrap:anywhere}.publication-outlet small{display:block;font-weight:400;text-decoration:none}.publication-logo{display:inline-flex;align-items:center;justify-content:flex-start;max-width:100%;padding:4px;border-radius:3px;background:#fff}.publication-logo.dark{background:#29313b}.publication-outlet img{max-width:min(150px,100%);width:auto;height:30px;object-fit:contain;object-position:left center}.publication-outlet:focus-visible{outline:3px solid #1f5fbf}@media screen and (max-width:760px){.publication-outlets{grid-template-columns:repeat(2,minmax(0,1fr))}}@media screen and (max-width:430px){.publication-outlets{grid-template-columns:1fr}}@media print{.publication-campaign,.publication-highlight,.publication-outlets{break-inside:auto!important;page-break-inside:auto!important}.publication-outlets{display:block}.publication-outlet{display:inline-flex;vertical-align:top;width:calc(33.333% - 10px);margin:0 10px 10px 0;break-inside:avoid;page-break-inside:avoid}}
 
 .num small{font:700 15px Inter,sans-serif}.tile .date-num{font:700 18px/1.3 Inter,sans-serif;display:block}
 .trend-icon{display:inline-block;width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;vertical-align:middle;margin-right:4px}.trend-icon.rise{border-bottom:8px solid currentColor}.trend-icon.fall{border-top:8px solid currentColor}
@@ -302,8 +305,7 @@ export function renderV2(input:ClientReport,brand:BrandSpec=SP_BRAND,automaticCo
   const kpiBlocks=(r.custom?.kpis??[]).filter(k=>Object.prototype.hasOwnProperty.call(METRICS,k.metric) && !/\b(?:links?|listings?|citations?|articles?|posts?|placements?|distribution network|publication copies|work|tasks?)\b/i.test(`${k.title??""} ${k.caption??""}`)).flatMap(k=>{const result=r.kpis?.find(x=>x.id===k.id);return result?[{id:k.id,title:k.title??"",text:"",after:k.after,html:renderKpiHtml({...k,caption:undefined},result,brand).replace(/<p class="sub">[\s\S]*?<\/p>/g,'')}]:[]});
   const custom={order:[],notes:{},charts:{donut:true,bars:true},...r.custom,hidden:gone,blocks:[...(r.custom?.blocks??[]),...kpiBlocks]};
   const copyEdits={...r.custom?.content,...r.custom?.clientContent,...r.custom?.draftContent};
-  const nativePressHidden=gone.includes('pr')||!!(copyEdits.pr?.hidden&&!copyEdits.pr?.auto);
-  custom.blocks=custom.blocks.filter(b=>nativePressHidden||!(/press release|publication/i.test(b.title)&&/press release|publication/i.test(b.text))).map(b=>({...b,html:authoredResultBlock(b,r)??(Object.entries(copyEdits).some(([id,edit])=>(id===b.id||id.startsWith(`${b.id}/`))&&!edit.auto)?b.html:serviceQueryTable(b)??b.html)}));
+  custom.blocks=custom.blocks.map(b=>({...b,html:authoredResultBlock(b,r)??(Object.entries(copyEdits).some(([id,edit])=>(id===b.id||id.startsWith(`${b.id}/`))&&!edit.auto)?b.html:serviceQueryTable(b)??b.html)}));
   const authoredIds=new Set(custom.blocks.map(b=>b.id));
   const laid=(layOut(v2Sections(r),custom).sections as IdSection[]).map(s=>authoredIds.has(s.id)?{...s,html:s.html.replace(/<section\b/,'<section data-report-authored="true"')}:s);
   let part="";const shownParts=new Set<string>();

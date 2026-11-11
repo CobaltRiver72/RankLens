@@ -88,7 +88,7 @@ export interface LayoutSelection {
   clientDefault: SectionSelection | null;
   draft: SectionSelection | null;
   effective: SectionSelection | null;
-  available?: { keywords?: RankOption[] | string[]; scans?: GridOption[]; platforms?: string[]; items?: ({ id: string; line: string } | string)[] };
+  available?: { publications?: (Omit<import("@/lib/pr/publicationEvidence").PublicationCampaign,"placements"> & {placements:(import("@/lib/pr/publicationEvidence").PublicationPlacement & {logoOptions:string[]})[]})[]; selected?: import("@/lib/pr/publicationEvidence").PublicationCampaign[]; selectedOrder?: string[]; logoLibrary?: string[]; keywords?: RankOption[] | string[]; scans?: GridOption[]; platforms?: string[]; items?: ({ id: string; line: string } | string)[] };
 }
 export interface ReportLayout {
   identityReview?: {query:string;clicks:number;impressions:number}[];
