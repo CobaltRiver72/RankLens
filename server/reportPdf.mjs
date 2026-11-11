@@ -11,7 +11,15 @@ import {pathToFileURL} from 'node:url';
 const puppeteer = createRequire(import.meta.url)('puppeteer-core');
 let busy = false;
 let phase='idle',startedAt=null,lastError=null;
-export const reportPdfStatus=()=>({busy,phase,startedAt,elapsedMs:busy?Date.now()-startedAt:0,lastError});
+export const PDF_CLOSING_VERSION='2026-11-11-compact-closing-r1';
+export const reportPdfStatus=()=>({busy,phase,startedAt,elapsedMs:busy?Date.now()-startedAt:0,lastError,layoutVersion:PDF_CLOSING_VERSION});
+// Print-only spacing for the current report family. Keep saved HTML, copy and
+// measurements intact; legacy approved layouts do not opt in.
+export function compactClosingHtml(html,enabled=false){
+  if(!enabled)return html;
+  const css='<style data-pdf-closing="'+PDF_CLOSING_VERSION+'">@media print{#glossary{padding-bottom:0!important}#glossary .gloss p{margin-bottom:4px!important}.end{padding:4px 28px!important;border-bottom-width:3px!important;margin:0!important}.end h2{font-size:11pt!important;line-height:1.1!important;margin:0!important}.end p{font-size:10.5pt!important;line-height:1.1!important;margin:1px 0 0!important}.end .f{font-size:9pt!important;line-height:1.1!important;margin:1px 0 0!important}}</style>';
+  return html.replace('</head>',css+'</head>');
+}
 async function launchOptions() {
   if (process.env.RANKLENS_CHROME_PATH) return {executablePath:process.env.RANKLENS_CHROME_PATH,headless:true,args:['--disable-dev-shm-usage']};
   if (process.platform === 'darwin') return {executablePath:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true,args:['--disable-gpu']};
@@ -56,8 +64,9 @@ export async function stageChromium(extracted,cache) {
   await fs.chmod(executablePath,0o700);
   return executablePath;
 }
-export async function reportPdf(html,{cli=false}={}) {
+export async function reportPdf(html,{cli=false,compactClosing=false}={}) {
   if (typeof html !== 'string' || html.length > 8_000_000) throw new Error('This report is too large to export.');
+  html=compactClosingHtml(html,compactClosing);
   if (busy) throw Object.assign(new Error('Another PDF is being prepared. Try again shortly.'),{status:429});
   busy=true;
   startedAt=Date.now();phase='preparing';
