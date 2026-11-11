@@ -42,7 +42,7 @@ try {
   // --- the service ---
   const { store } = await openReportStore(":memory:");
   let clock = Date.UTC(2026, 10, 5, 12); // 5 Nov 2026
-  const projects = [{ id: "c1", name: "Alpha" }];
+  const projects = [{ id: "c1", name: "Alpha", reportingClassification: {status:"seo"} }];
   const now = snapshotOf(FIX, { month: "2026-10", kind: "final" });
   const before = { ...JSON.parse(JSON.stringify(now)), month: "2026-09" };
   const part = buildMarketShare(now, before);

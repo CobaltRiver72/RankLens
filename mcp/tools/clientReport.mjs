@@ -321,7 +321,9 @@ export function registerClientReportTools(server) {
         if (forbidden.length) throw new Error(`outDir can't be ${forbidden[0]}: pick a folder for the reports.`);
       }
       const want = projects?.length ? new Set((await resolveProjects(projects)).map((p) => p.id)) : null;
-      const list = (await api("GET", `?month=${q(m)}`)).reports.filter((r) => !want || want.has(r.client));
+      const fleet = await api("GET", `?month=${q(m)}`);
+      const list = fleet.reports.filter((r) => !want || want.has(r.client));
+      const excluded = (fleet.excluded ?? []).filter(r => !want || want.has(r.client)).map(r => ({project:{id:r.client,name:r.name}, status:r.status, reason:r.eligibility?.reason}));
       if (outDir) await fs.mkdir(outDir, { recursive: true });
       const nameCounts = new Map();
       for (const r of list) nameCounts.set(slug(r.name), (nameCounts.get(slug(r.name)) ?? 0) + 1);
@@ -349,7 +351,7 @@ export function registerClientReportTools(server) {
         rows.push({ project: { id: r.client, name: r.name }, ...(full ? stateOf(full) : { status: r.status }), headline: full?.report?.headline ?? [], ...(file ? { file } : {}), ...(pdf ? {pdf} : {}) });
       }
       const count = (s) => rows.filter((r) => r.status === s).length;
-      return json({ month: m, clients: rows.length, notBuilt: count("none"), drafts: count("draft"), approved: count("approved"), written: outDir ? rows.filter((r) => r.file || r.pdf).length : 0, outDir: outDir ?? null, reports: rows, next: "Drafts are for the owner to review and approve in the Reports screen. Nothing was sent." });
+      return json({ month: m, clients: rows.length, notBuilt: count("none"), drafts: count("draft"), approved: count("approved"), written: outDir ? rows.filter((r) => r.file || r.pdf).length : 0, outDir: outDir ?? null, reports: rows, excluded, next: "Drafts are for the owner to review and approve in the Reports screen. Nothing was sent." });
     }),
   );
 
@@ -370,7 +372,7 @@ export function registerClientReportTools(server) {
       const m = month ?? lastMonth();
       const { report: cur } = await api("GET", `/one?client=${q(p.id)}&month=${q(m)}`);
       if (cur?.status === "approved") throw new Error("That report is approved and locked: an approved report stays exactly as it was.");
-      if (dryRun) return json({ project: projectRef(p), month: m, dryRun: true, wouldDo: cur ? "rebuild the draft (the owner's headline edits stay)" : "build a new draft", note: "Nothing was built." });
+      if (dryRun) { const preview = await api("POST", `/build?client=${q(p.id)}&month=${q(m)}`, {dryRun:true}); return json({ project: projectRef(p), ...preview, note: "Nothing was built." }); }
       const { report: r } = await api("POST", `/build?client=${q(p.id)}&month=${q(m)}`, { preparedBy });
       return json({ project: projectRef(p), month: m, ...stateOf(r), headline: r.report?.headline ?? [], note: "A DRAFT. The owner reviews and approves it in the Reports screen; nothing was sent." });
     }),

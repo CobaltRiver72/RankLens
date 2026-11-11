@@ -18,7 +18,7 @@ const isAcme = (html) => /Acme Marketing/.test(html) && !/shop\s*positioner/i.te
 // --- the service with a fake store and vault: draw on read, locked once approved, legacy pages ---------------------------------------------------
 {
   const { store } = await openReportStore(":memory:");
-  const tables = { project: [{ id: "c1", name: "Gulf Coast Tint and Detail" }, { id: "c2", name: "Second Shop" }], reportAgency: [ACME] };
+  const tables = { project: [{ id: "c1", name: "Gulf Coast Tint and Detail", reportingClassification: {status:"seo"} }, { id: "c2", name: "Second Shop", reportingClassification: {status:"seo"} }], reportAgency: [ACME] };
   const bodies = [];
   const svc = createReportService({ liveTtlMs: 0,
     store,
@@ -60,7 +60,7 @@ const isAcme = (html) => /Acme Marketing/.test(html) && !/shop\s*positioner/i.te
   ok("an approved report (and its private link) keeps its brand when the client's choice changes");
 
   // a report stored before the brands existed: drafts redraw in the current brand, approved bytes remain frozen
-  store.saveDraft({ client: "c2", month: "2026-10", report: JSON.parse(JSON.stringify(monthlyReport({ client: { id: "c2", name: "Second Shop" } }))), html: "<!doctype html><p>the old page</p>", now: 5 });
+  store.saveDraft({ client: "c2", month: "2026-10", report: JSON.parse(JSON.stringify(monthlyReport({ client: { id: "c2", name: "Second Shop", reportingClassification: {status:"seo"} } }))), html: "<!doctype html><p>the old page</p>", now: 5 });
   r = await get("c2");
   assert.ok(isSp(r.html) && !/the old page/.test(r.html), "an old draft is drawn again, in the client's brand");
   tables.project[1].reportBrand = { kind: "agency", agencyId: "ag-acme" };

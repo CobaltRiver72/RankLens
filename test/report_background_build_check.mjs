@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';import {Readable}from'node:stream';
 import {openReportStore}from'../server/reportStore.mjs';import{createReportService}from'../server/reportService.mjs';import{buildReport}from'../src/lib/report/monthly.ts';
-const{store}=await openReportStore(':memory:');const projects=['slow','sync','fail','approved','ui','pending','restart'].map(id=>({id,name:id}));let reads=0,builds=0,failNext=false;const gates=new Map();
+const{store}=await openReportStore(':memory:');const projects=['slow','sync','fail','approved','ui','pending','restart'].map(id=>({id,name:id,createdAt:1,reportingClassification:{status:'seo'}}));let reads=0,builds=0,failNext=false;const gates=new Map();
 const hold=id=>{let release;const promise=new Promise(r=>release=r);gates.set(id,{promise,release});return release;};
 const until=async fn=>{for(let i=0;i<100;i++){if(fn())return;await new Promise(r=>setImmediate(r));}throw Error('Fixture did not reach its real state');};
 const makeService=()=>createReportService({store,vault:{read:async()=>{reads++;return{tables:{project:projects}};}},now:()=>Date.parse('2026-11-06T12:00:00Z'),buildFor:async p=>{builds++;if(gates.has(p.id))await gates.get(p.id).promise;if(p.id==='fail'&&failNext)throw Error('fixture source failure');return buildReport({client:p,month:'2026-10',today:'2026-11-06',gsc:null,work:[],links:[],prReleases:[],syndication:[],issues:[]});},sendJson(res,status,body){res.statusCode=status;res.body=body;},log:{warn(){}}});

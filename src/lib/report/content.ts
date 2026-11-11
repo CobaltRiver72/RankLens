@@ -1,6 +1,7 @@
 // Every piece of report copy is addressable. Operates only on our generated HTML;
 // replacements are escaped text with a tiny bold/list format, never arbitrary HTML.
 import { esc } from "./brand/parts.ts";
+import { cloudPriority } from "./cloudWords.ts";
 export interface ContentEdit { text?: string; hidden?: boolean; auto?: boolean }
 export type ContentEdits = Record<string, ContentEdit>;
 export type ContentPatch = Record<string, ContentEdit | null>;
@@ -169,4 +170,78 @@ export function reportCopy(html: string, client: ContentEdits = {}, draft: Conte
 export function numbersAllowed(text: string, original: string): boolean {
   const tokens = (s: string) => s.replace(/^\s*\d+\.\s/gm,"").match(/\d[\d,]*(?:\.\d+)?%?/g) ?? [];
   const allowed = new Set(tokens(original)); return tokens(text).every(n=>allowed.has(n));
+}
+
+/** Presentation-only guard, applied after owner edits and custom blocks. The stored
+ * copy and evidence are never changed. Match across inline tags as well as text. */
+export function clientWorkVolumeHtml(html:string):string {
+  const root=parse(html);
+  const units='(?:cloud[- ]links?|backlinks?|links?(?:\\s+or\\s+articles?)?|business\\s+listings?|listings?|citations?|articles?|blog(?:\\s+posts?)?|posts?|press\\s+releases?|content\\s+pieces?|(?:location|service|website)\\s+pages?|(?:photos?|images?)\\s+(?:added|created|posted)|hours?|pieces?\\s+of\\s+work|work\\s+items?|tasks?|(?:published\\s+)?placements?|(?:press|publication|distribution|syndication)\\s+(?:copies|placements?|publications?|outlets?)|distribution\\s+network(?:\\s+size)?)';
+  const small='(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand)';
+  const quantity=`(?:\\d[\\d,]*(?:\\.\\d+)?|${small}(?:[\\s-]+(?:and[\\s-]+)?${small})*)`;
+  const approx='(?:(?:around|about|approximately|roughly|nearly|over|more than|up to)\\s+|~\\s*)?';
+  const qualifiers='(?:(?:new|completed|finished|planned|live|confirmed|combined|google|seo|published|distribution|news|business|different|dated|verified)\\s+)*';
+  const expression=new RegExp(`\\b${approx}${quantity}\\s+${qualifiers}${units}\\b`, 'gi');
+  const publicationUnits='(?:copies|publications?|outlets?|places|sites|websites|(?:news|business|different|independent|news and business)\\s+(?:sites|websites|outlets))';
+  const blocks=new Set(['p','li','td','th','caption','h1','h2','h3','h4','h5','figcaption']);
+  const skip=new Set(['head','style','script','svg']);
+  function textNodes(n:Node):Node[]{return n.raw!==undefined ? (/^</.test(n.raw)?[]:[n]) : n.children.flatMap(textNodes);}
+  function clean(n:Node, inPublication=false) {
+    const nodes=textNodes(n), raw=nodes.map(x=>x.raw).join('');
+    // Map decoded spaces back to raw offsets so entities spanning inline tags stay valid.
+    let joined='', offsets:number[]=[];
+    for(let i=0;i<raw.length;){const entity=/^(?:&nbsp;|&#0*160;|&#x0*a0;)/i.exec(raw.slice(i));const len=entity?.[0].length??1;joined+=entity?' ':raw[i];offsets.push(i);i+=len;}
+    offsets.push(raw.length);
+    const removals:{start:number;end:number}[]=[];
+    const contextual=inPublication||/\b(?:press release|publication|distribution|syndication)\b/i.test(joined);
+    const forward=[...joined.matchAll(expression),...(contextual?[...joined.matchAll(new RegExp(`\\b${approx}${quantity}\\s+${qualifiers}${publicationUnits}\\b`,'gi'))]:[])];
+    if(contextual)forward.push(...joined.matchAll(new RegExp(`\\b${approx}${quantity}\\s+confirmed\\s+live\\b`, 'gi')));
+    if (/\bpieces? of work (?:finished|done)\b/i.test(joined)) forward.push(...joined.matchAll(new RegExp(`\\b${quantity}\\s+other\\b`, 'gi')));
+    for(const m of forward) {const q=new RegExp(`^${approx}${quantity}\\s+`,'i').exec(m[0]);if(q)removals.push({start:offsets[m.index!],end:offsets[m.index!+q[0].length]});}
+    const reverseUnits=contextual?`(?:${units}|${publicationUnits})`:units;
+    const reverse=new RegExp(`\\b${reverseUnits}\\s+(?:(?:built|created|published|finished|completed|planned|live|confirmed)\\s*)?:\\s*(${quantity})\\b`,'gi');
+    for(const m of joined.matchAll(reverse)){const start=m.index!+m[0].lastIndexOf(m[1]);removals.push({start:offsets[start],end:offsets[start+m[1].length]});}
+    removals.sort((a,b)=>b.start-a.start);
+    for(const {start,end} of removals) {let pos=0;
+      for(const x of nodes){const value=x.raw!, a=Math.max(0,start-pos),b=Math.min(value.length,end-pos);if(a<b)x.raw=value.slice(0,a)+value.slice(b);pos+=value.length;}
+    }
+  }
+  function walk(n:Node, inNext=false, inPriority=false, inPublication=false) {
+    if(skip.has(n.tag))return;
+    inNext=inNext||(n.tag==='section'&&attr(n,'id')==='next');
+    inPublication=inPublication||(n.tag==='section' && (attr(n,'id')==='pr'||n.children.some(c=>/^h[1-6]$/.test(c.tag)&&/\b(?:press release|publication|distribution|syndication)\b/i.test(textOf(c)))));
+    inPriority=inPriority||(inNext && (attr(n,'class')??'').split(/\s+/).includes('step'));
+    if(inPriority && n.tag==='p') {const nodes=textNodes(n), original=nodes.map(x=>x.raw).join(''), updated=cloudPriority(original);if(updated!==original && nodes.length){nodes[0].raw=updated;for(const node of nodes.slice(1))node.raw='';}}
+    if(n.tag==='section' && (attr(n,'id')==='coming-from-chatgpt' || n.children.some(c=>/^h[1-6]$/.test(c.tag) && /^coming from chatgpt$/i.test(textOf(c))))) { n.open='';n.close='';n.children=[];return; }
+    // An edited KPI heading can turn a result block into a work-count block.
+    if(n.tag==='section' && n.children.some(c=>/^h[1-6]$/.test(c.tag) && /\b(?:links?|backlinks?|listings?|citations?|articles?|posts?|placements?|distribution network|publication copies|work|tasks?)\b/i.test(textOf(c))) && n.children.some(c=>/class="[^"]*\bkpis\b/.test(c.open))) { n.open='';n.close='';n.children=[];return; }
+    if(n.tag==='table') {
+      const rows:Node[]=[]; const collect=(x:Node)=>{if(x!==n&&x.tag==='table')return;if(x.tag==='tr')rows.push(x);else x.children.forEach(collect);}; collect(n);
+      const headers=rows.find(r=>r.children.some(c=>c.tag==='th'))?.children.filter(c=>c.tag==='th')??[];
+      for(const row of rows) row.children.filter(c=>c.tag==='td'||c.tag==='th').forEach((cell,i)=>{
+        if(cell.tag!=='td')return;
+        const h=textOf(headers[i]??{tag:'',open:'',close:'',children:[]});
+        const rowLabel=textOf(row.children.find(c=>c.tag==='th')??{tag:'',open:'',close:'',children:[]});
+        const tableUnits=inPublication?`(?:${units}|${publicationUnits}|places|live|different websites)`:units;
+        const volumeHeader=new RegExp(`\\b${tableUnits}\\b`,'i').test(h) || (!h || /^(?:count|total|number|quantity)$/i.test(h)) && new RegExp(`\\b${tableUnits}\\b`,'i').test(rowLabel);
+        if(volumeHeader&&/^\s*\d[\d,.]*\s*$/.test(textOf(cell))) cell.children=[];
+      });
+    }
+    if(blocks.has(n.tag)){clean(n,inPublication);return;}
+    if(n.tag!=='root' && !n.children.some(c=>c.raw===undefined) && n.children.some(c=>c.raw!==undefined)) {clean(n,inPublication);return;}
+    n.children.forEach(child=>walk(child,inNext,inPriority,inPublication));
+  }
+  walk(root);
+  const draw=(n:Node):string=>n.raw!==undefined?n.raw:n.open+n.children.map(draw).join('')+n.close;
+  return draw(root);
+}
+
+/** Keep source-derived editor IDs and automatic evidence intact, but show the
+ * same effective words a client will read. This is for internal layout output. */
+export function clientCopyItems(items:CopyItem[]):CopyItem[] {
+  return items.map(item=>{
+    const priority=/^next\/div\.steps\/priority\./.test(item.id);
+    const wrapped=priority?`<section id="next"><div class="step"><p>${esc(item.text)}</p></div></section>`:`<p>${esc(item.text)}</p>`;
+    return {...item,text:copyText(clientWorkVolumeHtml(wrapped))};
+  });
 }

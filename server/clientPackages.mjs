@@ -6,11 +6,11 @@ const date=v=>{if(typeof v!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(v)||!Number.i
 function terms(raw,override=false){
  if(!raw||typeof raw!=='object'||Array.isArray(raw))throw bad('Terms must be an object.');const out={};
  for(const [key,value]of Object.entries(raw)){
-  if(!['allowances','technicalUnit','monthlyLinkBudget','linkHardCap','reportType','reportSections'].includes(key))throw bad('Unknown package field: '+key);
+  if(!['allowances','technicalUnit','monthlyLinkBudget','linkHardCap','reportType','reportSections','scope','serviceCap','monthlyGbpOptimization'].includes(key))throw bad('Unknown package field: '+key);
   if(key==='allowances'){
    if(!value||typeof value!=='object'||Array.isArray(value))throw bad('Allowances must be an object.');out.allowances={};
    for(const [k,v]of Object.entries(value)){if(!ALLOWANCES.includes(k))throw bad('Unknown allowance: '+k);if(v!==null&&(typeof v!=='number'||!Number.isFinite(v)||v<0||v>100000||k!=='technical'&&!Number.isInteger(v)))throw bad('Allowances must be nonnegative quantities or null.');out.allowances[k]=v;}
-  }else if(['monthlyLinkBudget','linkHardCap'].includes(key)){if(value!==null&&(typeof value!=='number'||!Number.isFinite(value)||value<0||value>1000000||Math.abs(Math.round(value*100)-value*100)>0.000001))throw bad('Use nonnegative dollar amounts, to cents.');out[key]=value;}
+  }else if(key==='monthlyGbpOptimization'){if(value!==null&&typeof value!=='boolean')throw bad('Monthly Google profile optimization must be true, false or null.');out[key]=value;}else if(key==='scope'){if(!['maps-only','maps-website','full',null].includes(value))throw bad('Choose a valid scope.');out[key]=value;}else if(key==='serviceCap'){if(value!==null&&(!Number.isInteger(value)||value<1))throw bad('Service cap must be a positive integer or null.');out[key]=value;}else if(['monthlyLinkBudget','linkHardCap'].includes(key)){if(value!==null&&(typeof value!=='number'||!Number.isFinite(value)||value<0||value>1000000||Math.abs(Math.round(value*100)-value*100)>0.000001))throw bad('Use nonnegative dollar amounts, to cents.');out[key]=value;}
   else if(key==='technicalUnit'){if(!['hours','tasks',null].includes(value))throw bad('Technical unit is hours or tasks.');out[key]=value;}
   else if(key==='reportType'){if(!['full','short','none',null].includes(value))throw bad('Choose full, short or none.');out[key]=value;}
   else {if(value!==null&&(!Array.isArray(value)||value.some(v=>!Object.hasOwn(REPORT_SECTIONS,v))||value.length>40))throw bad('Report sections are a list.');out[key]=value;}
@@ -30,7 +30,7 @@ export function createClientPackages({dir,vault,now=Date.now,zone=()=> 'America/
   const action=async()=>{
    const state=await load(),next=structuredClone(state);let before,after;
    if(kind==='catalog'){
-    const allowed=['id','name','notes','archived','allowances','technicalUnit','monthlyLinkBudget','linkHardCap','reportType','reportSections'];if(Object.keys(body).some(k=>!allowed.includes(k)))throw bad('Unknown catalog field.');
+    const allowed=['id','name','notes','archived','allowances','technicalUnit','monthlyLinkBudget','linkHardCap','reportType','reportSections','scope','serviceCap','monthlyGbpOptimization'];if(Object.keys(body).some(k=>!allowed.includes(k)))throw bad('Unknown catalog field.');
     const id=body.id??'pkg-'+crypto.createHash('sha256').update(String(body.name)).digest('hex').slice(0,16);before=next.packages.find(p=>p.id===id)??null;if(body.id&&!before)throw bad('Package not found.',404);
     const {id:_id,name,notes,archived,...rest}=body;after={...(before??{...EMPTY_TERMS,id,notes:'',archived:false,revision:0}),...terms(rest),allowances:{...before?.allowances,...terms(rest).allowances},...(name!==undefined?{name:text(name,100)}:{}),...(notes!==undefined?{notes:text(notes)}:{}),...(archived!==undefined?{archived}:{}),revision:(before?.revision??0)+1};
     if(!after.name||typeof after.archived!=='boolean')throw bad('Give a package name and a valid archive flag.');if(next.packages.some(p=>p.id!==id&&p.name.toLowerCase()===after.name.toLowerCase()))throw bad('Package name is already used.');

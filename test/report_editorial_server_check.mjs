@@ -5,7 +5,7 @@ import {buildReport} from '../src/lib/report/monthly.ts';
 import {monthlyInput} from './lib/brandFixture.ts';
 import {CEO_NOTE} from '../src/lib/report/editorial.ts';
 const {store}=await openReportStore(':memory:');
-const projects=[{id:'one',name:'One Shop'},{id:'two',name:'Two Shop'}];
+const projects=[{id:'one',name:'One Shop'},{id:'two',name:'Two Shop'}].map(p=>({...p,reportingClassification:{status:'seo'}}));
 const svc=createReportService({store,vault:{read:async()=>({tables:{project:projects}})},available:async()=>({rankings:[],grid:[]}),sendJson(){},now:()=>Date.parse('2026-11-04'),buildFor:async(p,month)=>buildReport(monthlyInput({client:p,month})),log:{warn(){}}});
 const id={clientId:'one',month:'2026-10'};
 const row=()=>store.get('one',id.month,{body:true});

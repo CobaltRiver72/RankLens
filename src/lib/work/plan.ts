@@ -15,6 +15,7 @@
 // skipped, with why), or touch Search Console.
 // ---------------------------------------------------------------------------
 
+import { packageAllowsWebsite, type ClientPackage } from '../packages/model.ts';
 import { pageKey } from "../rank/trackedPositions.ts";
 import { OPEN_ISSUE_STATUSES } from "../issues/model.ts";
 import { WORK_KIND_BY_KEY } from "./types.ts";
@@ -81,6 +82,7 @@ export interface PlanInput {
   linkBudget?: { amount: number; committed: number; currency: string } | null;
   /** The most items in the draft (default 12). */
   maxItems?: number;
+  clientPackage?: ClientPackage | null;
 }
 
 export type DraftSignal = "page-decline" | "striking-distance" | "low-ctr" | "issue" | "alert" | "recurring";
@@ -351,6 +353,19 @@ export function draftPlan(input: PlanInput): PlanDraft {
   const kept: DraftItem[] = [];
   const keys = new Set<string>();
   for (const d of raw) {
+    // All diagnostic signals here concern the website; keep the report proposal.
+    if (input.clientPackage && d.signal !== "recurring") {
+      if (!packageAllowsWebsite(input.clientPackage)) {
+        skipped.push({ title: d.title, signal: d.signal, why: "Website work is outside this Maps-only package." });
+        continue;
+      }
+      // The package cap is a quantity, not a list of the owner's selected services.
+      // Do not pick a service or imply an out-of-scope task until that selection exists.
+      if (input.clientPackage.state === "set" && input.clientPackage.effective?.scope === "maps-website" && input.clientPackage.effective.serviceCap != null) {
+        skipped.push({ title: d.title, signal: d.signal, why: "Confirm the package's selected services before proposing service-specific website work." });
+        continue;
+      }
+    }
     if (keys.has(d.dedupeKey)) continue;
     keys.add(d.dedupeKey);
     const already = input.work.find((w) => w.dedupeKey === d.dedupeKey);

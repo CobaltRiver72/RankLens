@@ -11,7 +11,9 @@ export function createReportWorkPlan({vault,now=Date.now,zone=()=> 'America/Los_
       const snap=await vault.read(['project','workItem','servicePage']);
       const p=snap?.tables.project?.find(p=>p.id===clientId&&!p.trashedAt&&!p.deletedAt);
       if(!p)return {version:WORK_SCOPE_VERSION,created:0,reused:[],exceptions:[],skipped:'Client is inactive or missing.'};
+      if(p.reportScope?.off)return {version:WORK_SCOPE_VERSION,created:0,reused:[],exceptions:[],skipped:'Client work-plan scope is switched off.'};
       const result=recurringScopeCandidates(p,month,snap.tables.servicePage??[],snap.tables.workItem??[],{now:now(),today,month:today.slice(0,7)},await contextFor(p,month));
+      for(const row of result.puts)if(row.dedupeKey===`package:${month}:monthlyGbpOptimization`)row.reason='Monthly Google Business Profile optimization is included in the package.';
       if(dryRun||!result.puts.length)return {version:WORK_SCOPE_VERSION,created:0,wouldCreate:result.puts.length,...result,dryRun};
       const write=await vault.patch(result.puts.map(row=>({op:'insert',table:'workItem',keyPath:'id',row})),snap.mtimeMs);
       if(write.ok)return {version:WORK_SCOPE_VERSION,created:result.puts.length,...result,dryRun};

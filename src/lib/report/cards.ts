@@ -1,3 +1,5 @@
+import { packagePlan, packageAllowsWebsite } from '../packages/model.ts';
+import { mapsOnlyNextText } from '../packages/report.ts';
 import { priorityGroupCards } from './priorityGroups.ts';
 import { pageName } from "./brand/plain.ts";
 import { sameLayout } from "./gridPicture.ts";
@@ -60,5 +62,22 @@ export function resolvedCards(r: ClientReport): Required<ReportCards> {
     const comparison=/^((?:Clicks from Google|Times shown in Google|Visits from Google|Leads from Google|Page 1 on Google|Top 3 on Google|Top 3 on the Google map):\s*)((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(.*)$/.exec(d.title);
     return comparison?{...d,title:comparison[1]+formatNumber(Number(comparison[2].replaceAll(',','')),1)+comparison[3]}:d;
   });
-  return {wins:r.custom?.wins ?? auto.wins,drops,priorities:r.custom?.priorities ?? auto.priorities};
+  const pkg=r.nextClientPackage??r.clientPackage;
+  let priorities=r.custom?.priorities ?? auto.priorities;
+  if(pkg && !packageAllowsWebsite(pkg))priorities=priorities.map(p=>({...p,text:mapsOnlyNextText(p.text)})).filter(p=>p.text);
+  if(pkg?.state==='set' && pkg.effective) {
+    const drafts=packagePlan(pkg,r.next.month).drafts;
+    const content=drafts.filter(d=>d.key==='blogs'||d.key==='locationPages');
+    if(content.length){
+      const names=content.map(d=>d.key==='blogs'?(d.quantity===1?'an SEO blog':'SEO blogs'):(d.quantity===1?'a location page':'location pages'));
+      const text=`Proposed: Prepare ${names.join(' and ')} for your website.`;
+      if(!priorities.some(p=>p.text.includes(text))){
+        const site=priorities.findIndex(p=>/\b(?:website|web pages?|blogs?|schema|technical|location pages?)\b/i.test(p.text));
+        if(site>=0)priorities=priorities.map((p,i)=>i===site?{...p,text:`${p.text} ${text}`} : p);
+        else if(priorities.length<3)priorities=[...priorities,{text,date:`In ${r.next.monthLabel}`}];
+        else priorities=priorities.map((p,i)=>i===1?{...p,text:`${p.text} ${text}`} : p);
+      }
+    }
+  }
+  return {wins:r.custom?.wins ?? auto.wins,drops,priorities};
 }

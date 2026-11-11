@@ -49,13 +49,13 @@ export function priorityGroupCards(groups:readonly NativePriorityGroup[],month?:
   });
 }
 
-export interface PriorityBacklogRow {id:string;title:string;status:string;plannedFor?:string;dueOn?:string}
-interface PriorityPlan {month:string;groups?:NativePriorityGroup[];items:readonly {id?:string;title:string;status?:string;plannedFor?:string;dueOn?:string}[];backlog?:readonly PriorityBacklogRow[]}
+export interface PriorityBacklogRow {id:string;title:string;kind?:string;status:string;plannedFor?:string;dueOn?:string}
+interface PriorityPlan {month:string;groups?:NativePriorityGroup[];items:readonly {id?:string;title:string;kind?:string;status?:string;plannedFor?:string;dueOn?:string}[];backlog?:readonly PriorityBacklogRow[]}
 /** Older work stays visible even when a cached report previously selected it as a primary card. */
 export function groupedPriorityBacklog(plan:PriorityPlan):PriorityBacklogRow[]{
   if(!plan.groups||!priorityGroupCards(plan.groups,plan.month))return [...(plan.backlog??[])];
   const rows=new Map((plan.backlog??[]).map(row=>[row.id,{...row}]));
   const candidates=[...plan.items,...plan.groups.flatMap(g=>g.items.map(item=>({...item,title:item.displayTitle})))];
-  for(const item of candidates)if(item.id&&item.plannedFor&&item.plannedFor<plan.month&&(item.status==='planned'||item.status==='doing')&&!rows.has(item.id))rows.set(item.id,{id:item.id,title:item.title,status:item.status,plannedFor:item.plannedFor,...(item.dueOn?{dueOn:item.dueOn}:{})});
+  for(const item of candidates)if(item.id&&item.plannedFor&&item.plannedFor<plan.month&&(item.status==='planned'||item.status==='doing')&&!rows.has(item.id))rows.set(item.id,{id:item.id,title:item.title,...(item.kind?{kind:item.kind}:{}),status:item.status,plannedFor:item.plannedFor,...(item.dueOn?{dueOn:item.dueOn}:{})});
   return [...rows.values()];
 }

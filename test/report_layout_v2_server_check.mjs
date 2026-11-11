@@ -5,7 +5,7 @@ import {createInProcessFetch} from '../server/inProcessFetch.mjs';
 import {buildReport} from '../src/lib/report/monthly.ts';
 import {monthlyInput} from './lib/brandFixture.ts';
 const {store}=await openReportStore(':memory:');
-const project={id:'one',name:'One Shop'};
+const project={id:'one',name:'One Shop',reportingClassification:{status:'seo'}};
 const sendJson=(res,status,body)=>{res.statusCode=status;res.setHeader('content-type','application/json');res.end(JSON.stringify(body))};
 const svc=createReportService({store,vault:{read:async()=>({tables:{project:[project]}})},available:async()=>({rankings:[],grid:[]}),sendJson,now:()=>Date.parse('2026-11-04'),buildFor:async(p,month)=>buildReport(monthlyInput({client:p,month})),log:{warn(){}}});
 const id={clientId:'one',month:'2026-10'};

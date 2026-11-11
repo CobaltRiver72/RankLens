@@ -93,6 +93,7 @@ export function registerWorkPlanDraftTools(server) {
         alerts,
         linkBudget: budgetRow ? { amount: budgetRow.amount, committed, currency: (budgetRow.currency || "USD").toUpperCase() } : null,
         maxItems,
+        clientPackage,
       });
 
       return json({
@@ -102,10 +103,11 @@ export function registerWorkPlanDraftTools(server) {
         searchConsole: client && usable ? { connected: true, period: { start, end }, previous: { start: prevStart, end: prevEnd } } : { connected: !!client, note: `${range.ok ? "The stored history doesn't cover the 56 days compared." : range.reason} Only issues, alerts and the monthly report can be drafted.` },
         drafts: packageDraft.drafts.map(d=>({...d,...(d.existingId?{}:{create:{project:p.id,kind:d.kind,title:d.line,subjectKind:'site',plannedFor:planMonth,notes:`Package proposal: ${d.quantity} ${d.unit}.`,dedupeKey:d.dedupeKey}})})),
         diagnosticIdeasCount: plan.drafts.length,
+        diagnosticIdeas: plan.drafts,
         skipped: plan.skipped,
         notes: plan.notes,
         read: plan.read,
-        next: packageDraft.drafts.length ? "Package drafts are proposals from saved allowances. Existing tasks are identified; nothing has been written." : "Set the client package before drafting its monthly work.",
+        next: packageDraft.drafts.length ? "Package drafts are proposals from saved allowances. Existing tasks are identified; nothing has been written." : clientPackage.state==='set'?"No quantified package proposals are available; review the scope and existing work.":"Set the client package before drafting its monthly work.",
       });
     }),
   );

@@ -51,7 +51,7 @@ const rejects = async (fn, status, re) => assert.rejects(Promise.resolve().then(
   try {
     const { store } = await openReportStore(":memory:");
     let clock = Date.UTC(2026, 9, 2, 12); // Oct 2: before the 4th
-    const projects = [{ id: "c1", name: "Alpha" }, { id: "c2", name: "Beta" }, { id: "c3", name: "Gone", trashedAt: 1 }];
+    const projects = [{ id: "c1", name: "Alpha", createdAt: 1, reportingClassification: {status:"seo"} }, { id: "c2", name: "Beta", createdAt: 1, reportingClassification: {status:"seo"} }, { id: "c3", name: "Gone", trashedAt: 1 }];
     const calls = [];
     const evidenceCalls = [];
     const svc = createReportService({ liveTtlMs: 0,

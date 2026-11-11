@@ -62,7 +62,7 @@ assert.deepEqual(priorityDescriptionEdits(conflicting),conflicting,'Ambiguous hi
 assert.deepEqual(priorityDescriptionEdits({'next/div.steps/priority.0/paragraph.unrelated-task':{text:'Other saved words.'}}),{'next/div.steps/priority.0/paragraph.unrelated-task':{text:'Other saved words.'}},'Unrelated legacy cards are not retargeted by position');
 const {store}=await openReportStore(':memory:');
 try{
- const project={id:'a',name:'Fixture shop'},service=createReportService({store,vault:{read:async()=>({tables:{project:[project]}})},buildFor:async()=>buildReport(input),available:async()=>({rankings:[],grid:[]}),now:()=>Date.parse('2026-11-06T12:00:00Z'),sendJson:(res:any,status:number,body:unknown)=>{res.status=status;res.body=body;},log:{warn(){}}});
+ const project={id:'a',name:'Fixture shop',createdAt:1,reportingClassification:{status:'seo'}},service=createReportService({store,vault:{read:async()=>({tables:{project:[project]}})},buildFor:async()=>buildReport(input),available:async()=>({rankings:[],grid:[]}),now:()=>Date.parse('2026-11-06T12:00:00Z'),sendJson:(res:any,status:number,body:unknown)=>{res.status=status;res.body=body;},log:{warn(){}}});
  const ownerTemplate={prefs:{hidden:['ai']},blocks:[{id:'owner-block',title:'Owner default',text:'Keep this shared wording.'}],kpis:[],policy:{version:'previous',presentationVersion:'previous'}};
  store.templates.save({name:'Monthly standard v3',about:'Saved owner template description',spec:ownerTemplate,by:'owner',now:1});
  const target={clientId:'a',month:'2026-10'};await service.build(target);

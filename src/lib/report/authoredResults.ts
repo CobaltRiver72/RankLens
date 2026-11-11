@@ -3,7 +3,6 @@ import {renderAiKeywordsHtml,type AiKeywordsPart} from './aiSearch.ts';
 import type { ClientReport } from './monthly.ts';
 import { esc } from './brand/parts.ts';
 
-import { cloudDone, cloudPriority } from './cloudWords.ts';
 
 /** Old authored evidence tables keep their exact saved source, and use the same numeric result policy. */
 export function authoredResultBlock(block:{title:string;text:string;html?:string},r:ClientReport):string|undefined {
@@ -29,11 +28,5 @@ export function authoredResultBlock(block:{title:string;text:string;html?:string
   if(/Google visits held steady:/i.test(block.text)&&/lead events fell/i.test(block.text))return wrap(block.text.split(/\n\s*\n/).slice(0,2).map(p=>`<p>${esc(p.replace(/These figures do not establish the cause\./,''))}</p>`).join(''));
   if(/Named in \d+ answers:/i.test(block.text)){const questions=/named in (\d+) of (\d+) answers/i.exec(block.text),searches=/separate sample: (\d+) of (\d+)/i.exec(block.text);return wrap(`${questions?`<p>Customer questions: your shop was named in ${questions[1]} of ${questions[2]} answers.</p>`:''}${searches?`<p>Search phrases: your shop was named in ${searches[1]} of ${searches[2]} answers.</p>`:''}`);}
   if(ownerPressStatus(r)&&/press release|publication/i.test(block.title))return wrap(`<p>${esc(ownerPressStatus(r)!.line)}</p>`);
-  if(/cloud[- ]links?/i.test(block.text)&&/\b(?:built|delivered|released|went live)\b/i.test(block.text)) {
-    // Replace only cloud-delivery paragraphs, retaining unrelated press and owner notes.
-    const paras=block.text.split(/\n\s*\n/);
-    return wrap(paras.map(p=>`<p>${esc(/cloud[- ]links?/i.test(p)?cloudDone(p):p)}</p>`).join(''));
-  }
-  if(/cloud[- ]links?/i.test(block.text)&&/\b(?:Add|Build|Prepare)\b/i.test(block.text))return wrap(`<p>${esc(cloudPriority(block.text))}</p>`);
   return undefined;
 }

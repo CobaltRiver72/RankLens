@@ -1,6 +1,5 @@
 import {packageReport} from '../packages/report.ts';
 import {lateTrackingLine,renderFirstLook} from './firstLook.ts';
-import {seoReport,chatgptUpdateHtml} from './sharedUpdates.ts';
 import {positionText,displayedRankRows,searchSubject,rankNote,corePositions,winningNow,groupedHonest,ownerPressStatus,serviceSearchData,methodFreeText} from './numericResults.ts';
 import { authoredResultBlock } from './authoredResults.ts';
 import { cloudDone, cloudPriority } from './cloudWords.ts';
@@ -20,7 +19,7 @@ import { ORBITRON_TTF } from "./brand/assets.ts";
 import { esc } from "./brand/parts.ts";
 import { plainText, pageName } from "./brand/plain.ts";
 import { withId, layOut, type IdSection } from "./custom.ts";
-import { reportCopy, priorityDescriptionEdits } from "./content.ts";
+import { reportCopy, priorityDescriptionEdits, clientWorkVolumeHtml } from "./content.ts";
 import { serviceQueryTable } from "./serviceQueryTable.ts";
 import { groupedPriorityBacklog, priorityGroupCards } from "./priorityGroups.ts";
 import { resolveEditorial, noteHtml, glossaryEntries } from "./editorial.ts";
@@ -29,7 +28,7 @@ import { resolvedCards } from "./cards.ts";
 import { LAYOUT_V2_CSS } from "./layoutV2Css.ts";
 import { LAYOUT_V2_FONTS } from "./layoutV2Fonts.ts";
 import { sameLayout, type PicScan } from "./gridPicture.ts";
-import { renderKpiHtml } from "./kpi.ts";
+import { renderKpiHtml, METRICS } from "./kpi.ts";
 
 export const V2_ORDER = ["overview","onpageWork","baselineSetup","wins","honest","next","marketShare","rankings","mapGrid","analytics","search","pr","gbp","ai","aiKeywords","sources"];
 const E = (s: unknown) => {
@@ -116,7 +115,7 @@ export function v2Sections(input: ClientReport, _brand?: BrandSpec): IdSection[]
   const authored = r.builtHeadline && JSON.stringify(r.headline)!==JSON.stringify(r.builtHeadline) ? `<div class="summary-lines" data-report-scope="short">${r.headline.map(line=>`<p>${E(line)}</p>`).join("")}</div>` : "";
   const strip=r.custom?.numberStrip??["clicks","leads","visibility","ai"];
   const late=r.firstLook;
-  const stripHtml=strip.filter(id=>!late||!['visibility','ai'].includes(id)).map(id=>statChoices[id]??'').join('')+(late?`<div class="tile" style="grid-column:span 2" data-first-tracking-card="true"><p>${E(lateTrackingLine(late,r.next.monthLabel.replace(/\s+\d{4}$/, '')))}</p></div>`:'');
+  const stripHtml=strip.filter(id=>!['links','work'].includes(id)&&(!late||!['visibility','ai'].includes(id))).map(id=>statChoices[id]??'').join('')+(late?`<div class="tile" style="grid-column:span 2" data-first-tracking-card="true"><p>${E(lateTrackingLine(late,r.next.monthLabel.replace(/\s+\d{4}$/, '')))}</p></div>`:'');
   add("overview",1,"At a glance","This month at a glance",`<p class="sub">Your results for the month.</p>${tiles(stripHtml)}${authored}${source(`Google Search Console, Google Analytics and RankLens. ${r.monthLabel}.`)}`);
   if(late)sections.push(withId('firstLook','part1',renderFirstLook(late,r.monthLabel,!(r.workGroups??[]).some(g=>g.items.some(w=>w.line==='Updated saved tracking settings during the month. Setup is separate from receiving results.')))));
   const liveLinks = (r.links?.items??[]).filter(l=>["live","verified"].includes(l.status) && (l.evidenceOn??l.liveAt)?.slice(0,7)===r.month);
@@ -288,20 +287,16 @@ section,table,.tiles,.cards,.steps,.grids,.prcard,.vis{min-width:0}td,th{overflo
 }
 `;
 /** Same renderer serves the app, shared pages, HTML exports and headless PDF. */
-export function renderV2(input:ClientReport,brand:BrandSpec=SP_BRAND,automaticCopy=false):string {
+export function renderV2(input:ClientReport,brand:BrandSpec=SP_BRAND,automaticCopy=false,internalCatalog=false):string {
   const r=phoneReport(applySelection(packageReport(input))),editorial=r.editorial??resolveEditorial();
   const gone=[...new Set([...(r.hidden??[]),...(r.custom?.hidden??[])])];
-  const kpiBlocks=(r.custom?.kpis??[]).flatMap(k=>{const result=r.kpis?.find(x=>x.id===k.id);return result?[{id:k.id,title:k.title??"",text:"",after:k.after,html:renderKpiHtml({...k,caption:undefined},result,brand).replace(/<p class="sub">[\s\S]*?<\/p>/g,'')}]:[]});
+  const kpiBlocks=(r.custom?.kpis??[]).filter(k=>Object.prototype.hasOwnProperty.call(METRICS,k.metric) && !/\b(?:links?|listings?|citations?|articles?|posts?|placements?|distribution network|publication copies|work|tasks?)\b/i.test(`${k.title??""} ${k.caption??""}`)).flatMap(k=>{const result=r.kpis?.find(x=>x.id===k.id);return result?[{id:k.id,title:k.title??"",text:"",after:k.after,html:renderKpiHtml({...k,caption:undefined},result,brand).replace(/<p class="sub">[\s\S]*?<\/p>/g,'')}]:[]});
   const custom={order:[],notes:{},charts:{donut:true,bars:true},...r.custom,hidden:gone,blocks:[...(r.custom?.blocks??[]),...kpiBlocks]};
   const copyEdits={...r.custom?.content,...r.custom?.clientContent,...r.custom?.draftContent};
   const nativePressHidden=gone.includes('pr')||!!(copyEdits.pr?.hidden&&!copyEdits.pr?.auto);
   custom.blocks=custom.blocks.filter(b=>nativePressHidden||!(/press release|publication/i.test(b.title)&&/press release|publication/i.test(b.text))).map(b=>({...b,html:authoredResultBlock(b,r)??(Object.entries(copyEdits).some(([id,edit])=>(id===b.id||id.startsWith(`${b.id}/`))&&!edit.auto)?b.html:serviceQueryTable(b)??b.html)}));
   const authoredIds=new Set(custom.blocks.map(b=>b.id));
   const laid=(layOut(v2Sections(r),custom).sections as IdSection[]).map(s=>authoredIds.has(s.id)?{...s,html:s.html.replace(/<section\b/,'<section data-report-authored="true"')}:s);
-  if(seoReport(r.client)){
-    const at=laid.reduce((last,s,i)=>['ai','aiKeywords'].includes(s.id)?i:last,-1);
-    laid.splice(at<0?laid.length:at+1,0,withId('comingFromChatgpt','part2',chatgptUpdateHtml()));
-  }
   let part="";const shownParts=new Set<string>();
   const sections=laid.map(s=>{const group=s.group==="part1"||s.group==="custom"?"part1":"part2";const band=group!==part&&!shownParts.has(group)?`<div class="part${group==="part2"?" two":""}" data-report-scope="${group}">${group==="part1"?'Part 1 · The one-minute read<small>The main results, our work, the honest part and what comes next.</small>':'Part 2 · The details<small>Where drivers can find you and what comes next.</small>'}</div>`:"";part=group;shownParts.add(group);return band+s.html}).join("");
   const note=noteHtml(editorial.note);
@@ -311,10 +306,15 @@ export function renderV2(input:ClientReport,brand:BrandSpec=SP_BRAND,automaticCo
   // Generic edits apply before matching glossary terms. Fixed note/glossary have dedicated controls.
   const stablePriorities=!r.custom?.priorities&&!!(r.next.groups&&priorityGroupCards(r.next.groups,r.next.month));
   html=automaticCopy?html:reportCopy(html,stablePriorities?priorityDescriptionEdits(r.custom?.clientContent??r.custom?.content):r.custom?.clientContent??r.custom?.content,stablePriorities?priorityDescriptionEdits(r.custom?.draftContent):r.custom?.draftContent).html;
+  const catalogHtml=html;
   html=clientResultText(html,r.setup?.services.map(s=>s.name));
   const terms=glossaryEntries(html.replace(closing,""),editorial);
   const glossary=`<section id="glossary"><div class="ey" data-report-scope="glossaryLabel">Words used</div><h2 data-report-scope="glossaryTitle">Words used in this report</h2><div class="gloss">${terms.map(t=>`<p data-report-scope="glossaryEntry.${encodeURIComponent(t.term.toLowerCase())}"><strong>${esc(t.term)}:</strong> ${esc(t.definition)}</p>`).join("")}</div></section>`;
   const glossaryEdits = (edits:Record<string,unknown> | undefined) => Object.fromEntries(Object.entries(edits??{}).filter(([key])=>/^glossary(?:Label|Title|Entry\.)/.test(key)&&!key.startsWith("glossaryEntry.cloud%20links")));
   const finalGlossary=automaticCopy?glossary:reportCopy(glossary,glossaryEdits(r.custom?.clientContent??r.custom?.content) as never,glossaryEdits(r.custom?.draftContent) as never).html;
-  return clientResultText(html.replace("<!--report:glossary-->",finalGlossary),r.setup?.services.map(s=>s.name)).replace(/—|&mdash;|&#8212;/g,",");
+  const result=clientResultText(html.replace("<!--report:glossary-->",finalGlossary),r.setup?.services.map(s=>s.name)).replace(/—|&mdash;|&#8212;/g,",");
+  return internalCatalog ? catalogHtml.replace("<!--report:glossary-->",glossary) : clientWorkVolumeHtml(result);
 }
+
+/** Internal editor catalog only: exposes original source-copy IDs; never serve as client HTML. */
+export const renderV2CatalogHtml = (input:ClientReport,brand:BrandSpec=SP_BRAND):string => renderV2(input,brand,true,true);

@@ -1,3 +1,4 @@
+import { clientWorkVolumeHtml } from './content.ts';
 // ---------------------------------------------------------------------------
 // "Since we started" (docs/DATA-PLAN.md §6): a client's baseline against today, on one page, in the monthly report's style.
 //
@@ -303,7 +304,7 @@ ${table('<th>Search</th><th class="n">Google at the start</th><th class="n">Goog
   const side = (k: WorkGroup["side"]) =>
     r.workGroups
       .filter((g) => g.side === k)
-      .map((g) => `<h4>${esc(P(g.label))} (${g.items.length})</h4><ul class="work">${g.items.slice(0, 25).map((w) => `<li><span class="d">${esc(longDay(w.doneOn))}</span> <strong>${esc(P(w.line))}</strong>${w.proven ? ` <span class="tag">Confirmed</span>` : ""}</li>`).join("")}</ul>${g.items.length > 25 ? `<p class="sub">And ${g.items.length - 25} more.</p>` : ""}`)
+      .map((g) => `<h4>${esc(P(g.label))}</h4><ul class="work">${g.items.slice(0, 25).map((w) => `<li><span class="d">${esc(longDay(w.doneOn))}</span> <strong>${esc(P(w.line))}</strong>${w.proven ? ` <span class="tag">Confirmed</span>` : ""}</li>`).join("")}</ul>`)
       .join("");
   const siteWork = side("site");
   if (siteWork) add("onpage", `<section><h2>The on-page work</h2><p class="src">Source: our work records. What was done on your website between ${esc(longDay(r.startedOn))} and ${esc(longDay(r.asOf))}. "Confirmed" means we saw it done, not just that it was ticked off.</p>${siteWork}</section>`);
@@ -323,10 +324,6 @@ ${table('<th>Kind of problem</th><th class="n">Found</th><th class="n">Fixed</th
   const offWork = side("off");
   const otherWork = side("other");
   if (offWork || otherWork) add("offpage", `<section><h2>The off-page work</h2><p class="src">Source: our work records. Links, articles, listings and press: what was done away from your website between ${esc(longDay(r.startedOn))} and ${esc(longDay(r.asOf))}.</p>${offWork}${otherWork ? `<h3>Other work</h3>${otherWork}` : ""}</section>`);
-  if (b.links && n.links) {
-    const rd = b.links.referringDomains != null && n.links.referringDomains != null ? n.links.referringDomains - b.links.referringDomains : null;
-    add("offpage", `<section><h2>Links to your website</h2><p class="src">Source: ${esc(P(n.links.source))}. Websites linking to the site are counted by the day each was first seen; spam is left out. Links we placed count from the day they went live.</p><div class="cmp">${n.links.referringDomains != null ? kpiThen("Websites linking to the site", fmt(n.links.referringDomains), b.links.referringDomains == null ? "" : `was ${fmt(b.links.referringDomains)}`, rd == null ? "" : `${rd > 0 ? "+" : ""}${rd} since the start`, tone(rd)) : ""}${kpiThen("Links placed and live", String(n.links.planLive), `was ${b.links.planLive}`)}${kpiThen("Links checked and confirmed", String(n.links.planVerified), `was ${b.links.planVerified}`)}</div>${n.links.undated ? `<p class="sub">${fmt(n.links.undated)} more linking websites have no first-seen date, so they are in neither count.</p>` : ""}</section>`);
-  }
   if (b.ai && n.ai) {
     const rate = (x: { hits: number; of: number }) => `${x.hits} of ${x.of}`;
     const nowBy = new Map(n.ai.platforms.map((p) => [p.platform, p]));
@@ -342,16 +339,16 @@ ${table(`<th>Where</th><th class="n">${esc(r.client.name)} named in, first round
 
   // --- the short version ---
   const stat = (label: string, p: Pair | undefined, f: (v: number) => string = fmt) => (p && p.now != null ? [{ value: f(p.now), label }] : []);
-  const stats = [...stat("clicks from Google in the latest 28 days", r.figures.clicks), ...(r.figures.googlePage1.now != null && r.figures.rankCompared ? [{ value: `${r.figures.googlePage1.now} of ${r.figures.rankCompared}`, label: "tracked searches on page 1 of Google" }] : []), ...stat("leads from Google in the latest 28 days", r.figures.ga4Leads), ...stat("Google reviews", r.figures.reviews), ...stat("pieces of work finished since the start", r.figures.workDone)];
+  const stats = [...stat("clicks from Google in the latest 28 days", r.figures.clicks), ...(r.figures.googlePage1.now != null && r.figures.rankCompared ? [{ value: `${r.figures.googlePage1.now} of ${r.figures.rankCompared}`, label: "tracked searches on page 1 of Google" }] : []), ...stat("leads from Google in the latest 28 days", r.figures.ga4Leads), ...stat("Google reviews", r.figures.reviews)];
   const heads = r.headline;
   const subBits = [`${esc(longDay(r.startedOn))} to ${esc(longDay(r.asOf))}`, r.client.domain ? esc(r.client.domain) : "", r.preparedBy ? `prepared by ${esc(r.preparedBy)}` : ""].filter(Boolean);
   void total;
-  return renderBrandDoc({
+  return clientWorkVolumeHtml(renderBrandDoc({
     title: `${r.client.name}, since ${longDay(r.startedOn)}`,
     year: Number(r.asOf.slice(0, 4)),
     cover: { eyebrow: COVER_EYEBROW, lines: [r.client.name, "Since we started"], red: "SEO Report", sub: subBits.join(" &nbsp;&middot;&nbsp; ") },
     short: { title: "Where you started and where you are now", bullets: heads.map(bullet), empty: "There is not yet enough stored on both sides to compare.", stats: statRow(stats.slice(0, 4)) },
     sections: sec,
     closing: { eyebrow: `{brand} &nbsp;&middot;&nbsp; ${esc(r.client.name)}`, line1: "Where you started.", line2: "Where you are now." },
-  }, brand);
+  }, brand));
 }

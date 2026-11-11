@@ -2,7 +2,7 @@ import { nativePriorityGroups, groupedPriorityBacklog, type NativePriorityGroup 
 import { dayInZone, getOwnerZone } from "../ui/format.ts";
 import type { DataState } from "./measurement.ts";
 import { phoneReport } from "./phoneView.ts";
-import { renderV2, v2Sections } from "./layoutV2.ts";
+import { renderV2, renderV2CatalogHtml, v2Sections } from "./layoutV2.ts";
 import { resolveEditorial, noteHtml, glossaryEntries, glossaryHtml, type ReportEditorial } from "./editorial.ts";
 // ---------------------------------------------------------------------------
 // The monthly client report (roadmap §3.6): one per client, every one built from
@@ -22,7 +22,7 @@ import { resolveEditorial, noteHtml, glossaryEntries, glossaryHtml, type ReportE
 // and `preparedBy` is whatever the caller passes (never added here).
 // ---------------------------------------------------------------------------
 
-import { reportCopy } from "./content.ts";
+import { reportCopy, clientWorkVolumeHtml } from "./content.ts";
 import { SP_BRAND, type BrandSpec } from "./brand/brands.ts";
 import { formatMoney, spendSummary } from "../placement/costs.ts";
 import { addDays } from "../placement/results.ts";
@@ -53,7 +53,7 @@ import { marketShareDeclines, marketShareHeadline, renderMarketShareHtml, type M
 import { renderGoalsHtml, type GoalsPart } from "./goals.ts";
 import { CUSTOM_GROUP, layOut, withId, type IdSection, type ReportCustom } from "./custom.ts";
 import { applySelection } from "./selectionApply.ts";
-import { renderKpiHtml, type KpiResult } from "./kpi.ts";
+import { renderKpiHtml, METRICS, type KpiResult } from "./kpi.ts";
 import { analyticsHeadline, buildAnalytics, renderAnalyticsHtml, type AnalyticsInput, type AnalyticsPart } from "./analytics.ts";
 
 export interface Totals {
@@ -336,7 +336,7 @@ export interface ClientReport {
   workGroups: WorkGroup[];
   didItWork: DidItWork[];
   market: { keyword: string; day: string; text: string; kind?: string; who?: string }[];
-  next: { month: string; monthLabel: string; groups?:NativePriorityGroup[]; items: { title: string; why?: string; id?: string; status?:string; owner?:string; dueOn?:string; planStatus?:string; target?:string; cadence?:string; dueRule?:string; plannedFor?:string }[]; more: number; backlog?: {id:string;title:string;status:string;plannedFor?:string;dueOn?:string}[] };
+  next: { month: string; monthLabel: string; groups?:NativePriorityGroup[]; items: { title: string; why?: string; id?: string; kind?:string; status?:string; owner?:string; dueOn?:string; planStatus?:string; target?:string; cadence?:string; dueRule?:string; plannedFor?:string }[]; more: number; backlog?: {id:string;title:string;kind?:string;status:string;plannedFor?:string;dueOn?:string}[] };
   notes: string[];
 }
 
@@ -574,10 +574,10 @@ export function buildReport(i: ReportInput): ClientReport {
   const primary=[listing,posts,specific].filter((w):w is ReportWork=>!!w);
   const planned=[...primary,...plannedNext.filter(w=>!primary.some(p=>p.id===w.id))];
   // Keep each priority linked to its real record. Overdue items retain their original status and due date.
-  const planLines = planned.map(w=>{const why=w.reason&&!ruleBrokenBy(w.reason)?w.reason:whyOf(w);return {id:w.id,title:safeLine(w.clientLine || defaultLine(w),defaultLine(w)),...(why?{why}:{}),status:w.status,owner:w.owner || "Unassigned agency role",dueOn:w.dueOn,planStatus:w.planStatus || "recorded",target:w.subjectValue || w.targetService,cadence:w.cadence,dueRule:w.dueRule,plannedFor:w.plannedFor};});
+  const planLines = planned.map(w=>{const why=w.reason&&!ruleBrokenBy(w.reason)?w.reason:whyOf(w);return {id:w.id,kind:w.kind,title:safeLine(w.clientLine || defaultLine(w),defaultLine(w)),...(why?{why}:{}),status:w.status,owner:w.owner || "Unassigned agency role",dueOn:w.dueOn,planStatus:w.planStatus || "recorded",target:w.subjectValue || w.targetService,cadence:w.cadence,dueRule:w.dueRule,plannedFor:w.plannedFor};});
   const groups=nativePriorityGroups(i.client.id,next,i.work);
   if(groups?.some(group=>group.items.some(item=>item.planStatus!=='approved'||!item.owner||item.owner.startsWith('Unassigned'))))notes.push('Work preparation needs review: Confirm ownership and plan approval for the grouped Work Plan records. Saved work dates and statuses are unchanged.');
-  const nextPlan:ClientReport['next'] = { month: next, monthLabel: monthLabel(next), ...(groups?{groups}:{}), items: planLines.slice(0, 8), more: Math.max(0, planLines.length - 8), backlog:plannedNext.filter(w=>w.plannedFor!<next && !primary.some(p=>p.id===w.id)).map(w=>({id:w.id,title:safeLine(w.clientLine || defaultLine(w),defaultLine(w)),status:w.status,plannedFor:w.plannedFor,dueOn:w.dueOn})) };
+  const nextPlan:ClientReport['next'] = { month: next, monthLabel: monthLabel(next), ...(groups?{groups}:{}), items: planLines.slice(0, 8), more: Math.max(0, planLines.length - 8), backlog:plannedNext.filter(w=>w.plannedFor!<next && !primary.some(p=>p.id===w.id)).map(w=>({id:w.id,kind:w.kind,title:safeLine(w.clientLine || defaultLine(w),defaultLine(w)),status:w.status,plannedFor:w.plannedFor,dueOn:w.dueOn})) };
   nextPlan.backlog=groupedPriorityBacklog(nextPlan);
 
   // The biggest first (ties keep the order they were found in), at most five.
@@ -824,10 +824,10 @@ ${s.topQueries.some((q) => !q.branded) || bl?.clicks ? `<h3>Top searches</h3>${s
   const otherWork = side("other");
   if (offWork || otherWork) add("offpage", "offpageWork", `<section><h2>The off-page work</h2><p class="sub">Links, articles, listings and press: work done away from your website, on other sites and on your Google profile.</p>${offWork}${otherWork ? `<h3>Other work</h3>${otherWork}` : ""}</section>`);
   if (r.links) {
-    add("offpage", "links", `<section><h2>Links to your website</h2><div class="kpis">${kpi("Planned", String(r.links.planned))}${kpi("Live", String(r.links.live))}${kpi("Checked and confirmed", String(r.links.verified))}${kpi("Spent", r.links.committed, r.links.costPerVerified !== "\u2014" ? `${r.links.costPerVerified} per confirmed link` : "")}</div>${r.links.lostOrWrong ? `<p class="sub">${r.links.lostOrWrong} link${r.links.lostOrWrong === 1 ? " is" : "s are"} lost or ${r.links.lostOrWrong === 1 ? "points" : "point"} to the wrong page and ${r.links.lostOrWrong === 1 ? "is" : "are"} being chased.</p>` : ""}${r.links.items.length ? table('<th>Site</th><th>Page linked</th><th>Link wording</th><th>Status</th><th class="n">Cost</th>', r.links.items.map((l) => `<tr><td>${esc(l.vendor)}</td><td>${esc(pageName(l.target, { cap: true }))}</td><td>${esc(l.anchor)}</td><td>${esc(l.status.charAt(0).toUpperCase() + l.status.slice(1))}</td><td class="n">${esc(l.cost)}</td></tr>`).join("")) : ""}</section>`);
+    add("offpage", "links", `<section><h2>Links to your website</h2>${r.links.items.length ? table('<th>Site</th><th>Page linked</th><th>Link wording</th><th>Status</th>', r.links.items.map((l) => `<tr><td>${esc(l.vendor)}</td><td>${esc(pageName(l.target, { cap: true }))}</td><td>${esc(l.anchor)}</td><td>${esc(l.status.charAt(0).toUpperCase() + l.status.slice(1))}</td></tr>`).join("")) : ""}</section>`);
   }
   if (r.pr) {
-    add("offpage", "pr", `<section><h2>Press release</h2><p class="sub">${esc(r.pr.summary)}.</p>${table('<th>Release</th><th>Status</th><th class="n">Places</th><th class="n">Live</th><th class="n">Different websites</th>', r.pr.releases.map((p) => `<tr><td>${esc(p.headline)}</td><td>${esc(p.status.charAt(0).toUpperCase() + p.status.slice(1))}</td><td class="n">${p.placements}</td><td class="n">${p.live}</td><td class="n">${p.independentSources}</td></tr>`).join(""))}</section>`);
+    add("offpage", "pr", `<section><h2>Press release</h2><p class="sub">Publication details come from saved evidence.</p>${table('<th>Release</th><th>Status</th>', r.pr.releases.map((p) => `<tr><td>${esc(p.headline)}</td><td>${esc(p.status.charAt(0).toUpperCase() + p.status.slice(1))}</td></tr>`).join(""))}</section>`);
   }
   if (r.authority) add("offpage", "authority", renderAuthorityHtml(r.authority));
 
@@ -862,9 +862,7 @@ export function reportStats(input: ClientReport) {
   if (!suppressNewReviews(r.month) && me?.newReviews != null && !off("gbp")) stats.push({ value: String(me.newReviews), id: "reviews", label: "new Google reviews" });
   if (r.ai?.platforms.some(p=>p.named.of>0) && !off("ai")) stats.push({ value: `${r.ai.platforms.reduce((n, p) => n + p.named.hits, 0)} of ${r.ai.platforms.reduce((n, p) => n + p.named.of, 0)}`, id: "ai", label: "AI answers that named you" });
   if (r.analytics?.leads && !off("analytics")) stats.push({ value: figure(r.analytics.leads.now), id: "leads", label: "leads from Google" });
-  if (r.links?.verified && !off("links")) stats.push({ value: String(r.links.verified), id: "links", label: "new links confirmed live" });
   if (s && !off("search")) stats.push({ value: figure(s.totals.impressions), id: "impressions", label: "times you appeared in Google" });
-  if (r.work.total) stats.push({ value: String(r.work.total), id: "work", label: "pieces of work finished" });
   return stats;
 }
 
@@ -873,7 +871,7 @@ export function legacyRenderReportHtml(r: ClientReport, brand: BrandSpec = SP_BR
   // What the page leaves out: the owner's toggle (`hidden`) and the client's preferences and this draft's edits (`custom.hidden`).
   const gone = [...new Set([...(r.custom?.hidden ?? []), ...(r.hidden ?? [])])];
   // Chart blocks: drawn from the numbers read when the report was built, placed after their section like a text block.
-  const kpiBlocks = (r.custom?.kpis ?? []).flatMap((k) => {
+  const kpiBlocks = (r.custom?.kpis ?? []).filter(k=>Object.prototype.hasOwnProperty.call(METRICS,k.metric) && !/\b(?:links?|listings?|citations?|articles?|posts?|placements?|distribution network|publication copies|work|tasks?)\b/i.test(`${k.title??""} ${k.caption??""}`)).flatMap((k) => {
     const res = r.kpis?.find((x) => x.id === k.id);
     return res ? [{ id: k.id, title: k.title ?? "", text: "", after: k.after, html: renderKpiHtml(k, res, brand) }] : [];
   });
@@ -904,8 +902,10 @@ export function legacyRenderReportHtml(r: ClientReport, brand: BrandSpec = SP_BR
   // independent from generic section/copy ordering and hiding.
   const withNote = edited.replace("<!--report:note-->", noteHtml(editorial.note));
   const glossary = glossaryHtml(glossaryEntries(withNote, editorial));
-  return withNote.replace("</main>", `${glossary}</main>`);
+  return clientWorkVolumeHtml(withNote.replace("</main>", `${glossary}</main>`));
 }
 
 export const reportSections = v2Sections;
 export const renderReportHtml = renderV2;
+/** Internal editor catalog only; never return as a client-facing report. */
+export const renderReportCatalogHtml = renderV2CatalogHtml;
