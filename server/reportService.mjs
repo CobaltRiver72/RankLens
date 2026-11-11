@@ -110,8 +110,9 @@ export function createReportService({ store, vault, buildFor, available = null, 
     const priorities=months.map(month=>({month,rows:editsFor(p.id,month).priorities??[]})).find(x=>x.rows.some(p=>/\b(add|improve|write|prepare|update|revise|answer|build|continue)\b/i.test(p.text)));
     return {...(packages?{clientPackage:await packages.get(p.id,targetMonth)}:{}),approvedPriorities:(priorities?.rows??[]).map((priority,i)=>({...priority,id:`${priorities.month}:priority:${i}`,source:'report-draft-priority'}))};
   }}) : null;
-  async function eligibility(p, month) {
-    return reportEligibility(p, packages ? await packages.get(p.id, month) : null);
+  async function eligibility(p, month, resolvePackage = null) {
+    const pkg = !packages ? null : resolvePackage ? await resolvePackage(p,month) : packages.resolveKnownProject ? await packages.resolveKnownProject(p,month) : await packages.get(p.id,month);
+    return reportEligibility(p, pkg);
   }
   async function requireEligible(p, month) {
     const e = await eligibility(p, month);
@@ -1040,8 +1041,9 @@ export function createReportService({ store, vault, buildFor, available = null, 
     if (!MONTH_RE.test(month)) throw bad(400, "bad-request", "month=yyyy-mm is required");
     const snap = await vault.read(["project"]);
     const have = new Map(store.list(month).map((r) => [r.client, r]));
+    const resolvePackage = packages?.snapshotResolver ? await packages.snapshotResolver() : null;
     const rows = await Promise.all((snap?.tables.project ?? []).filter(p => p && !p.trashedAt && !p.deletedAt).map(async p => {
-      const r = have.get(p.id), decision = await eligibility(p, month);
+      const r = have.get(p.id), decision = await eligibility(p, month, resolvePackage);
       return { client:p.id, name:p.name, month, status:r?.status ?? 'none', eligibility:decision, ...(r ? {builtAt:r.builtAt, approvedAt:r.approvedAt, headlineEdited:r.headlineEdited, hasShare:r.hasShare} : {}) };
     }));
     return rows.sort((a,b) => a.name.localeCompare(b.name));
@@ -1136,7 +1138,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
       const month = url.searchParams.get("month") ?? "";
       if (p === '/api/reports/classification' && req.method === 'GET') return sendJson(res,200,{ok:true,...await classificationMigration()}),true;
       if (p === '/api/reports/classification' && req.method === 'POST') { const body=await readJsonBody(req,4000); const result=client ? await setClassification({clientId:client,status:body.status,reason:body.reason,dryRun:body.dryRun!==false,reviewToken:body.reviewToken}) : await classificationMigration({dryRun:body.dryRun!==false,reviewToken:body.reviewToken}); return sendJson(res,200,{ok:true,...result}),true; }
-      if (req.method === "GET" && p === "/api/reports") { const rows=await list(month); return sendJson(res, 200, { ok:true, month, reports:rows.filter(r=>r.eligibility.included), excluded:rows.filter(r=>!r.eligibility.included), months:store.months(), auto:{...state} }),true; }
+      if (req.method === "GET" && p === "/api/reports") { const rows=await list(month); return sendJson(res, 200, { ok:true, featureVersion:"2026-11-11-roster-r2", month, reports:rows.filter(r=>r.eligibility.included), excluded:rows.filter(r=>!r.eligibility.included), months:store.months(), auto:{...state} }),true; }
       if (req.method === "GET" && p === "/api/reports/one") {
         if (!client) throw bad(400, "client-required", "?client=<project id> is required");
         const r = store.get(client, month, { body: true });
@@ -1171,7 +1173,7 @@ export function createReportService({ store, vault, buildFor, available = null, 
       if (req.method === "POST" && p === "/api/reports/build") {
         if (!client) throw bad(400, "client-required", "?client=<project id> is required");
         const b = await readJsonBody(req, 10_000);
-        if(b.dryRun===true){if(!MONTH_RE.test(month))throw bad(400,'bad-request','month=yyyy-mm is required');await requireEligible(await project(client),month);const current=store.get(client,month,{body:true});if(current?.status==='approved')throw new Locked();await project(client);return sendJson(res,200,{ok:true,dryRun:true,client,month,wouldDo:current?'rebuild draft; keep owner edits':'build draft',paidChecks:0,approvals:0,sends:0}),true;}
+        if(b.dryRun===true){if(!MONTH_RE.test(month))throw bad(400,'bad-request','month=yyyy-mm is required');await requireEligible(await project(client),month);const current=store.get(client,month,{body:true});if(current?.status==='approved')throw new Locked();return sendJson(res,200,{ok:true,dryRun:true,client,month,wouldDo:current?'rebuild draft; keep owner edits':'build draft',paidChecks:0,approvals:0,sends:0}),true;}
         if(b.background===true)return sendJson(res,202,{ok:true,job:await startBackgroundBuild({clientId:client,month,preparedBy:b.preparedBy})}),true;
         return sendJson(res, 200, { ok: true, report: one(await present("monthly", await build({ clientId: client, month, preparedBy: b.preparedBy }), "just-built")) }), true;
       }

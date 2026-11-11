@@ -22,6 +22,10 @@ export function createClientPackages({dir,vault,now=Date.now,zone=()=> 'America/
  async function load(){timeZone=await zone();if(cache)return cache;try{cache=JSON.parse(await fs.readFile(file,'utf8'));if(cache.version!==1||!Array.isArray(cache.packages)||!cache.assignments)throw Error('invalid package data');}catch(e){if(e.code!=='ENOENT')throw e;cache={version:1,revision:0,packages:[],assignments:{},history:[]};}return cache;}
  async function projects(){return (await vault.read(['project']))?.tables.project??[];}
  async function get(client,month){const p=(await projects()).find(p=>p.id===client&&!p.trashedAt&&!p.deletedAt);if(!p)throw bad('Client not found.',404);return resolvePackage(await load(),client,p.name,month,today());}
+ // Resolve an already-validated project without rereading the vault. A resolver
+ // captures one loaded package revision and owner-local date for a whole request.
+ async function snapshotResolver(){const state=await load(),day=today();return (project,month)=>resolvePackage(state,project.id,project.name,month,day);}
+ async function resolveKnownProject(project,month){return (await snapshotResolver())(project,month);}
  async function list(){return structuredClone((await load()).packages);}
  async function summary(month){const s=await load();return (await projects()).filter(p=>!p.trashedAt&&!p.deletedAt&&!p.isSample).map(p=>{const {history,...r}=resolvePackage(s,p.id,p.name,month,today());return r;});}
  const stable=v=>Array.isArray(v)?v.map(stable):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,stable(v[k])])):v;
@@ -56,7 +60,7 @@ export function createClientPackages({dir,vault,now=Date.now,zone=()=> 'America/
  async function budget(client,month,candidate){if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))throw bad('A real planned month is required.');if(candidate&&(candidate.projectId!==client||candidate.month!==month))throw bad('Candidate client and month must match.');const p=await get(client,month);const items=(await vault.read(['linkPlanItem']))?.tables.linkPlanItem??[];return packageBudget(p,items.filter(i=>i.projectId===client&&i.month===month),candidate);}
  async function guard(prev,next){const p=prev.linkPlanItem??[],n=next.linkPlanItem??[];const groups=new Set(n.filter(i=>!p.some(old=>old.id===i.id&&JSON.stringify(old)===JSON.stringify(i))).map(i=>`${i.projectId}|${i.month}`));const out=[];for(const group of groups){const [client,month]=group.split('|');const pkg=await get(client,month);if(pkg.state!=='set')continue;const old=packageBudget(pkg,p.filter(i=>i.projectId===client&&i.month===month)),after=packageBudget(pkg,n.filter(i=>i.projectId===client&&i.month===month));if(after.hardBlocked&&(after.total>old.total||after.unknownPrices>old.unknownPrices||n.some(i=>i.projectId===client&&i.month===month&&i.status==='ordered'&&!['ordered','live','verified','lost','wrong-target'].includes(p.find(old=>old.id===i.id)?.status))))out.push({table:'linkPlanItem',id:group,code:'package-hard-cap',message:after.warnings[after.warnings.length-1]});}return out;}
  async function plan(client,month){if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))throw bad('A real planned month is required.');const work=(await vault.read(['workItem']))?.tables.workItem??[];return packagePlan(await get(client,month),month,work);}
- return {file,load,list,get,summary,change,budget,guard,plan,peek:(client,name,month)=>resolvePackage(cache??{packages:[],assignments:{}},client,name,month,today())};
+ return {file,load,list,get,summary,change,budget,guard,plan,snapshotResolver,resolveKnownProject,peek:(client,name,month)=>resolvePackage(cache??{packages:[],assignments:{}},client,name,month,today())};
 }
 export function createClientPackagesApi({packages,sendJson,readBody}){return async(req,res,url)=>{
  if(!url.pathname.startsWith('/api/packages')&&!url.pathname.startsWith('/api/client-package'))return false;
