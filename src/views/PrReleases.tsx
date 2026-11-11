@@ -28,6 +28,7 @@ import { CopyChecksPanel, useComparisonCopy } from "@/components/editor/CopyChec
 import { ExportBar } from "@/components/editor/ExportBar";
 import type { FileRef } from "@/lib/placement/types";
 import { monthSyndicationReport, type RowView, type SyndicationRecord } from "@/lib/pr/syndicationRows";
+import { isPreferredPrPublicationUrl } from "@/lib/pr/preferredOutlets";
 import type { ControlVerdict } from "@/lib/pr/syndication";
 import { horizonMonths, monthKey, monthLabel } from "@/lib/work/store";
 import { safeHref } from "@/lib/safeHref";
@@ -133,7 +134,7 @@ export function PrReleases() {
   const months = React.useMemo(() => [...new Set([...horizonMonths(3), ...(all ?? []).map((r) => r.month), month])].sort(), [all, month]);
   const versions = React.useMemo(() => (projectId ? releasesOfMonth(all ?? [], projectId, month) : []), [all, projectId, month]);
   const selected = versions.find((v) => v.id === pickedId) ?? currentRelease(versions);
-  const report = React.useMemo(() => monthSyndicationReport(versions, syn ?? []), [versions, syn]);
+  const report = React.useMemo(() => monthSyndicationReport(versions, (syn ?? []).filter(row => isPreferredPrPublicationUrl(row.url))), [versions, syn]);
 
   if (!projectId) {
     return (
@@ -706,6 +707,7 @@ function Placements({ release, report }: { release: PrRelease; report: ReturnTyp
 
   return (
     <Section title="Where it was published">
+      <p className="text-sm text-muted-foreground">Selected publication outlets for your reports. The full distribution list is in Backlinks.</p>
       <StatGrid cols={3}>
         <StatCard label="Placements" value={fmtInt(s.totalPlacements)} />
         <StatCard label="Live" value={fmtInt(s.live)} meta={s.liveUnverified ? `${fmtInt(s.liveUnverified)} can't be verified` : undefined} />
