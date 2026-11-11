@@ -54,6 +54,8 @@ export type SyndicationState =
   | "link-missing"
   /** 2xx, no link, and the host answers 200 for anything: may be a soft 404. */
   | "suspect-soft-404"
+  /** The control was rate-limited; no conclusion about the page. */
+  | "control-inconclusive"
   /** The page answered 404 or 410. */
   | "gone"
   /** The host refused the check (nothing concluded). */
@@ -188,7 +190,7 @@ const strip = (u: string) => u.replace(/[?#].*$/, "").replace(/\/+$/, "").replac
 /** The same page, ignoring scheme, www, a trailing slash, query and fragment. */
 export const sameUrl = (a: string, b: string): boolean => strip(a) === strip(b);
 
-const BLOCKED_STATUS = new Set([401, 403, 407, 429, 503, 999]);
+const BLOCKED_STATUS = new Set([401, 402, 403, 407, 429, 503, 999]);
 
 /** What the made-up page's answer says about the host. `hops` is how many redirects were followed to get there. */
 export function classifyControl(input: { host: string; controlUrl: string; statusCode: number | null; finalUrl?: string | null; hops?: number; checkedAt?: number }): ControlResult {
@@ -223,7 +225,7 @@ export function judgeSyndication(input: { statusCode: number | null; linkPresent
   const statusTrusted = control?.verdict === "honest-404";
   const soft = control?.verdict === "soft-200" || control?.verdict === "soft-redirect";
   // The control test said nothing (refused, errored, unreachable): the host is not shown to be honest either.
-  const untrusted = soft || control?.verdict === "blocked" || control?.verdict === "error" || control?.verdict === "unreachable";
+  const untrusted = soft || !!control?.clientLinkOnControl || (control?.verdict === "blocked" && control.statusCode !== 429) || control?.verdict === "error" || control?.verdict === "unreachable";
   if (statusCode == null) return { state: "unreachable", statusTrusted, reason: "The page could not be fetched; nothing concluded." };
   if (statusCode === 404 || statusCode === 410) return { state: "gone", statusTrusted, reason: `The page answered ${statusCode}.` };
   if (BLOCKED_STATUS.has(statusCode)) return { state: "blocked", statusTrusted, reason: `The page answered ${statusCode} to the check; nothing concluded.` };
@@ -253,6 +255,7 @@ export function judgeSyndication(input: { statusCode: number | null; linkPresent
       };
     }
     if (linkPresent) return { state: "live", statusTrusted, reason: control ? "The page is up and carries the link." : "The page carries the link (this host's status codes were not tested)." };
+    if (control?.verdict === "blocked" && control.statusCode === 429) return { state: "control-inconclusive", statusTrusted, reason: "The control check was rate limited; retry it before concluding whether the page exists." };
     if (statusTrusted) return { state: "link-missing", statusTrusted, reason: "The page is up (this host returns 404 for missing pages) and does not link to the client." };
     return { state: "suspect-soft-404", statusTrusted, reason: control ? `No link, and this host answers 200 for pages that do not exist (${control.verdict}): the page may be gone.` : "No link, and the host's status codes were not tested: the page may be gone." };
   }

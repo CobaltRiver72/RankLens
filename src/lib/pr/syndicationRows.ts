@@ -7,6 +7,7 @@
 // fields (the vault keeps unknown columns): the distribution partner, the date
 // the piece was published, and the page-template fingerprint.
 // ---------------------------------------------------------------------------
+import { dayInZone } from "../ui/format.ts";
 import type { PrRelease, Syndication } from "../placement/types.ts";
 import { groupIntoNetworks } from "./networks.ts";
 import { summarizeSyndication, type SyndicationReportRow, type SyndicationSummary } from "./report.ts";
@@ -18,6 +19,10 @@ export type SyndicationRecord = Syndication & {
   publicationDate?: string;
   publicationEvidence?: import("./publicationEvidence.ts").PublicationEvidence;
   indexObservations?: import("./publicationEvidence.ts").IndexObservation[];
+  /** Most recent blocked or unreachable attempt, without discarding the last readable check. */
+  lastCheckerAttempt?: {checkedAt: number; statusCode: number | null; state: "blocked" | "unreachable"};
+  /** Observation time for the retained readable response, distinct from a later blocked attempt. */
+  lastReadableCheckAt?: number;
   /** Who distributed it (the release's service by default, stored on the row when it was added); none for an organic pickup. */
   distributionPartner?: string;
   /** The day the piece was published, when known (ms). */
@@ -30,6 +35,8 @@ export type SyndicationRecord = Syndication & {
   templateFingerprint?: string;
 };
 
+const validDay = (s: unknown): s is string => typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s) && Number.isFinite(Date.parse(`${s}T00:00:00Z`)) && new Date(`${s}T00:00:00Z`).toISOString().slice(0,10) === s;
+export const PUBLICATION_STATE_VERSION = "2026-11-11-publication-state-v1";
 export const syndicationId = (prReleaseId: string, url: string) => `sy|${prReleaseId}|${dedupeKey(url)}`;
 
 /** The answer of server/syndication.mjs's checkSyndicationBatch for one URL. */
@@ -58,16 +65,62 @@ function controlOf(row: Pick<Syndication, "controlTest">): ControlResult | null 
   const x = c as typeof c & { finalUrl?: string; clientLinkOnControl?: boolean };
   const r = classifyControl({ host: "", controlUrl: c.url, statusCode: c.statusCode, finalUrl: x.finalUrl, hops: x.finalUrl ? 1 : 0, checkedAt: c.checkedAt });
   // The stored flag wins: the host answered a made-up page with a page.
-  const v = c.answersEverything && r.verdict !== "soft-200" && r.verdict !== "soft-redirect" ? { ...r, verdict: "soft-200" as const } : r;
+  const v = c.answersEverything && c.statusCode != null && c.statusCode >= 200 && c.statusCode < 300 && r.verdict !== "soft-200" && r.verdict !== "soft-redirect" ? { ...r, verdict: "soft-200" as const } : r;
   return x.clientLinkOnControl ? { ...v, clientLinkOnControl: true } : v;
 }
 
 export const controlVerdictOf = (row: Pick<Syndication, "controlTest">): ControlVerdict | null => controlOf(row)?.verdict ?? null;
 
-/** unchecked until a check has run; then what can honestly be said. */
-export function stateOfRow(row: Syndication): SyndicationState | "unchecked" {
+/** Raw checker result. Owner evidence never changes the check's own facts. */
+export function checkerStateOfRow(row: Syndication): SyndicationState | "unchecked" {
+  const attempt = (row as SyndicationRecord).lastCheckerAttempt;
+  if (attempt && attempt.checkedAt >= (row.lastCheckedAt ?? 0)) return attempt.state;
   if (!row.lastCheckedAt) return "unchecked";
   return judgeSyndication({ statusCode: row.statusCode ?? null, linkPresent: !!row.linkPresent, control: controlOf(row), finalUrl: (row as SyndicationRecord).pageFinalUrl ?? row.url, url: row.url }).state;
+}
+export type PublicationLiveReason = "owner-confirmed" | "checker-blocked" | "no-clickable-link" | "checked-link";
+/** Publication state is distinct from whether an actual backlink was found. */
+export function publicationStateOfRow(row: Syndication, asOf = dayInZone(Date.now())): {state: SyndicationState | "unchecked"; checkerState: SyndicationState | "unchecked"; liveReason?: PublicationLiveReason; linkPresent: boolean} {
+  const r=row as SyndicationRecord;
+  const futureCheck=!!row.lastCheckedAt && dayInZone(row.lastCheckedAt)>asOf;
+  const checkerState=futureCheck ? "unchecked" : checkerStateOfRow(row);
+  const ev=r.publicationEvidence;
+  const publicationDateAvailable = [r.publicationDate,ev?.publishedOn].every(date=>date===undefined || validDay(date) && date<=asOf);
+  const owner= r.publicationStatus !== "scheduled" && ev?.status === "published" && ev.evidenceType === "owner-confirmed" && validDay(ev.recordedOn) && ev.recordedOn <= asOf && publicationDateAvailable;
+  const linkPresent=!futureCheck && !!row.linkPresent && !row.lostAt;
+  // A later blocked attempt cannot erase a readable 404/410. Attestations only
+  // carry day precision, so a conclusive check must be on a later day to supersede one.
+  const readableAt=r.lastReadableCheckAt ?? (r.lastCheckerAttempt ? row.lostAt : row.lastCheckedAt);
+  const readableGone=(row.statusCode===404 || row.statusCode===410) && !!readableAt && dayInZone(readableAt)<=asOf;
+  const laterGone=owner && readableGone && dayInZone(readableAt!)>ev.recordedOn;
+  if(owner && !laterGone) {
+    const code=r.lastCheckerAttempt?.statusCode ?? row.statusCode;
+    const reason: PublicationLiveReason = checkerState === "blocked" || checkerState === "unreachable" && (code===402 || code===403) ? "checker-blocked" : !futureCheck && row.lastCheckedAt && dayInZone(row.lastCheckedAt)>=ev.recordedOn && code != null && code>=200 && code<300 && !linkPresent ? "no-clickable-link" : linkPresent ? "checked-link" : "owner-confirmed";
+    return {state:"live",checkerState,liveReason:reason,linkPresent};
+  }
+  return {state:readableGone ? "gone" : checkerState,checkerState,...(checkerState === "live" && linkPresent ? {liveReason:"checked-link" as const} : {}),linkPresent};
+}
+/** Consistent user-facing label, without interpreting a publication as a backlink. */
+export function publicationStatusLabel(result: ReturnType<typeof publicationStateOfRow>): string {
+  if(result.state === "live" && result.liveReason === "checker-blocked") return "Live, checker blocked";
+  if(result.state === "live" && result.liveReason === "no-clickable-link") return "Live, no clickable link";
+  if(result.state === "live" && result.liveReason === "owner-confirmed") return "Live (confirmed by Kalraj)";
+  const labels: Record<string,string>={live:"Live", "live-unverified":"Can't verify host", "link-missing":"Page up, no link", "suspect-soft-404":"May be gone", "control-inconclusive":"Control inconclusive",gone:"Gone (404)",blocked:"Blocked the check",unreachable:"Unreachable",unchecked:"Not checked"};
+  return labels[result.state] ?? "Not checked";
+}
+/** Effective publication status for all consumers. */
+export function stateOfRow(row: Syndication, asOf?: string): SyndicationState | "unchecked" { return publicationStateOfRow(row,asOf).state; }
+/** The day a live publication was observed or confirmed; never the campaign date. */
+export function publicationObservationDay(row: Syndication, asOf: string): string | null {
+  const result=publicationStateOfRow(row,asOf);
+  if(result.state!=="live") return null;
+  if(result.checkerState==="live") {
+    const at=row.firstSeenAt ?? row.lastCheckedAt;
+    const date=at ? dayInZone(at) : null;
+    return date && date<=asOf ? date : null;
+  }
+  const date=(row as SyndicationRecord).publicationEvidence?.recordedOn;
+  return date && validDay(date) && date<=asOf ? date : null;
 }
 
 interface RowContext {
@@ -113,14 +166,15 @@ export function rowFromCheck(check: CheckedUrl, ctx: RowContext, existing?: Synd
   if (check.state === "blocked" || check.state === "unreachable") {
     // (A first check that could not read the page still records what it got back.)
     const first = base.lastCheckedAt ? {} : { statusCode: check.statusCode, linkPresent: false };
-    return { ...base, ...first, lastCheckedAt: check.checkedAt, updatedBy: ctx.actor, updatedAt: ctx.now };
+    const readableAt=base.lastReadableCheckAt ?? (!base.lastCheckerAttempt ? base.lastCheckedAt : undefined);
+    return { ...base, ...first, ...(readableAt ? {lastReadableCheckAt:readableAt} : {}), lastCheckerAttempt: {checkedAt:check.checkedAt,statusCode:check.statusCode,state:check.state}, lastCheckedAt: check.checkedAt, updatedBy: ctx.actor, updatedAt: ctx.now };
   }
   const live = check.state === "live";
   const wasLinked = !!base.linkPresent && !base.lostAt;
   // The page answered and the link is not in it: gone, or the link was taken out.
-  const lost = wasLinked && (!check.linkPresent || check.state === "gone");
+  const lost = wasLinked && check.state !== "control-inconclusive" && (!check.linkPresent || check.state === "gone");
   const c = check.control;
-  const { lostAt: _lost, ...rest } = base;
+  const { lostAt: _lost, lastCheckerAttempt: _attempt, ...rest } = base;
   const rel = check.rel && RELS.has(check.rel) ? (check.rel as Syndication["rel"]) : undefined;
   const row: SyndicationRecord = {
     ...rest,
@@ -146,6 +200,7 @@ export function rowFromCheck(check: CheckedUrl, ctx: RowContext, existing?: Synd
     pageFinalUrl: check.finalUrl && check.finalUrl !== check.url ? check.finalUrl : undefined,
     ...(live && !base.firstSeenAt ? { firstSeenAt: check.checkedAt } : {}),
     lastCheckedAt: check.checkedAt,
+    lastReadableCheckAt: check.checkedAt,
     // lostAt stays only while the link is still missing (or the page gone): a
     // link found again, even on a host that can't be fully verified, clears it.
     ...(lost ? { lostAt: check.checkedAt } : (!check.linkPresent || check.state === "gone") && base.lostAt ? { lostAt: base.lostAt } : {}),
@@ -158,8 +213,8 @@ export function rowFromCheck(check: CheckedUrl, ctx: RowContext, existing?: Synd
 }
 
 /** The report's view of a stored row. */
-export function toReportRow(row: SyndicationRecord): SyndicationReportRow {
-  const state = stateOfRow(row);
+export function toReportRow(row: SyndicationRecord, asOf?: string): SyndicationReportRow {
+  const state = stateOfRow(row,asOf);
   return {
     id: row.id,
     url: row.url,
@@ -171,6 +226,7 @@ export function toReportRow(row: SyndicationRecord): SyndicationReportRow {
     state: state === "unchecked" ? null : state,
     controlVerdict: controlVerdictOf(row),
     rel: row.rel ?? null,
+    linkPresent: publicationStateOfRow(row,asOf).linkPresent,
     lostAt: row.lostAt ?? null,
   };
 }
@@ -181,10 +237,15 @@ export interface RowView {
   domain: string;
   state: SyndicationState | "unchecked";
   statusCode: number | null;
+  checkerState: SyndicationState | "unchecked";
+  statusLabel: string;
+  liveReason?: PublicationLiveReason;
+  linkPresent: boolean;
   rel: string | null;
   anchor: string | null;
   target: string | null;
   control: ControlVerdict | null;
+  controlStatusCode: number | null;
   /** indexed?.status ?? "unknown": never "indexed" unless a check said so. */
   indexed: "indexed" | "not-indexed" | "unknown";
   network: string;
@@ -205,7 +266,7 @@ export interface MonthSyndicationReport {
  * grouped into networks across ALL of them (a wave can straddle two versions),
  * with total placements beside independent sources.
  */
-export function monthSyndicationReport(releases: readonly PrRelease[], rows: readonly SyndicationRecord[]): MonthSyndicationReport {
+export function monthSyndicationReport(releases: readonly PrRelease[], rows: readonly SyndicationRecord[], asOf?: string): MonthSyndicationReport {
   const byRelease = new Map(releases.map((r) => [r.id, r]));
   // The same page recorded on two versions of the month's release is ONE pickup (a row's id includes its release's): the newest version's row stands.
   const byPage = new Map<string, SyndicationRecord>();
@@ -216,7 +277,7 @@ export function monthSyndicationReport(releases: readonly PrRelease[], rows: rea
     if (!cur || byRelease.get(r.prReleaseId)!.version > byRelease.get(cur.prReleaseId)!.version) byPage.set(k, r);
   }
   const mine = [...byPage.values()];
-  const reportRows = mine.map((r) => toReportRow(r));
+  const reportRows = mine.map((r) => toReportRow(r,asOf));
   const summary = summarizeSyndication(reportRows);
   const g = groupIntoNetworks(reportRows);
   const size = new Map(g.networks.map((n) => [n.id, n.size]));
@@ -229,12 +290,17 @@ export function monthSyndicationReport(releases: readonly PrRelease[], rows: rea
           id: r.id,
           url: r.url,
           domain: r.domain || hostOf(r.url),
-          state: stateOfRow(r),
-          statusCode: r.statusCode ?? null,
+          state: stateOfRow(r,asOf),
+          statusCode: r.lastCheckerAttempt ? r.lastCheckerAttempt.statusCode : r.statusCode ?? null,
+          checkerState: publicationStateOfRow(r,asOf).checkerState,
+          statusLabel: publicationStatusLabel(publicationStateOfRow(r,asOf)),
+          liveReason: publicationStateOfRow(r,asOf).liveReason,
+          linkPresent: publicationStateOfRow(r,asOf).linkPresent,
           rel: r.rel ?? null,
           anchor: r.anchor ?? null,
           target: r.target ?? null,
           control: controlVerdictOf(r),
+          controlStatusCode: r.controlTest?.statusCode ?? null,
           indexed: r.indexed?.status ?? "unknown",
           network,
           networkSize: size.get(network) ?? 1,

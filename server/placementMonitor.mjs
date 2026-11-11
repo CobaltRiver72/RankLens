@@ -46,7 +46,7 @@ import { Worker } from "node:worker_threads";
 import { itemAfterCheck, newLiveAt, placementAlerts } from "../src/lib/placement/diff.ts";
 import { linkLiveAnnotation } from "../src/lib/placement/results.ts";
 import { projectDomain } from "../src/lib/projectDomain.ts";
-import { rowFromCheck, stateOfRow } from "../src/lib/pr/syndicationRows.ts";
+import { rowFromCheck, checkerStateOfRow } from "../src/lib/pr/syndicationRows.ts";
 import { assertPublicUrl } from "./syndication.mjs";
 import { createPageFetch } from "./placementWorker.mjs";
 import { runScope, withDfsContext } from "./dfsClient.mjs";
@@ -318,7 +318,7 @@ function syndicationPrev(s) {
 /** The row after a check, by session C's rowFromCheck, so lostAt means "link missing" here as in the PR report. */
 function syndicationRow(row, check, ranAt, firstMissAt) {
   const probe = { ...row, statusCode: check.statusCode, linkPresent: !!check.found, lastCheckedAt: check.checkedAt };
-  const state = stateOfRow(probe); // judged with the row's own stored control test
+  const state = checkerStateOfRow({...probe,lastCheckerAttempt:undefined}); // judged with the row's own stored control test
   const checked = {
     url: row.url,
     host: hostOf(row.url),

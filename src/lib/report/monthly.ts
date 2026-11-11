@@ -1,4 +1,5 @@
 import { nativePriorityGroups, groupedPriorityBacklog, type NativePriorityGroup } from './priorityGroups.ts';
+import { workMonthLabel } from './workDate.ts';
 import { dayInZone, getOwnerZone } from "../ui/format.ts";
 import type { DataState } from "./measurement.ts";
 import { phoneReport } from "./phoneView.ts";
@@ -27,7 +28,7 @@ import { SP_BRAND, type BrandSpec } from "./brand/brands.ts";
 import { formatMoney, spendSummary } from "../placement/costs.ts";
 import { addDays } from "../placement/results.ts";
 import { publicationCampaigns, type PublicationCampaign } from "../pr/publicationEvidence.ts";
-import { monthSyndicationReport, type SyndicationRecord } from "../pr/syndicationRows.ts";
+import { publicationObservationDay, publicationStateOfRow, monthSyndicationReport, type SyndicationRecord } from "../pr/syndicationRows.ts";
 import { pageKey } from "../rank/trackedPositions.ts";
 import type { LinkPlanItem, PrRelease } from "../db.ts";
 import { OPEN_ISSUE_STATUSES } from "../issues/model.ts";
@@ -246,7 +247,7 @@ const perDay = (t: Totals | null | undefined, from: { start: string; end: string
 export const isReportableWork = (w: { kind: string; title: string }) => w.kind !== "disavow" && !/disavow/i.test(w.title);
 
 export interface ReportLinkEvidence {vendor:string;status:string;target:string;anchor:string;liveUrl?:string;cost:string;liveAt?:string;evidenceOn?:string;dateBasis?:string}
-export interface ReportPublicationUpdate {releaseId?:string;headline:string;kind:"submitted"|"verified-copy";on:string;url?:string}
+export interface ReportPublicationUpdate {releaseId?:string;headline:string;kind:"submitted"|"verified-copy"|"owner-confirmed-copy";on:string;url?:string}
 export interface ClientReport {
   dataStates?: ReportDataStates;
   readiness?: import("./health.ts").ReportReadiness;
@@ -496,7 +497,7 @@ export function buildReport(i: ReportInput): ClientReport {
   const publicationConflicts=i.prReleases.filter(r=>!publicIds.has(r.id)&&r.status==='draft'&&r.distribution?.sentAt&&(r.month===i.month||validDay(r.distribution.sentAt)?.slice(0,7)===i.month));
   for(const r of publicationConflicts)notes.push(`Publication needs review: "${r.headline}" is a draft with a recorded submission date of ${r.distribution?.sentAt}. Approval and publication are not verified.`);
   const releaseDay=(r:PrRelease)=>validDay(r.distribution?.sentAt);
-  const observationDay=(s:SyndicationRecord)=>timestampDay(s.firstSeenAt)||timestampDay(s.lastCheckedAt);
+  const observationDay=(s:SyndicationRecord)=>publicationStateOfRow(s,i.today).state === "live" ? publicationObservationDay(s,i.today) : timestampDay(s.firstSeenAt)||timestampDay(s.lastCheckedAt);
   const releasable=i.prReleases.filter(r=>['sent','published'].includes(r.status));
   const relevantIds=new Set(releasable.filter(r=>releaseDay(r)?.slice(0,7)===i.month||i.syndication.some(s=>s.prReleaseId===r.id&&observationDay(s)?.slice(0,7)===i.month)).map(r=>r.id));
   const rels=releasable.filter(r=>relevantIds.has(r.id));
@@ -506,15 +507,15 @@ export function buildReport(i: ReportInput): ClientReport {
     const submitted=releaseDay(r);
     if(submitted&&submitted>monthEnd&&submitted<=i.today)afterMonth.push({releaseId:r.id,headline:r.headline,kind:'submitted',on:submitted});
     // Network/page deduplication is shared with the existing publication evidence system.
-    const later=monthSyndicationReport([r],i.syndication.filter(s=>s.prReleaseId===r.id&&observationDay(s)!>monthEnd&&observationDay(s)!<=i.today));
-    for(const copy of later.rows.filter(s=>s.state==='live'))afterMonth.push({releaseId:r.id,headline:r.headline,kind:'verified-copy',on:timestampDay(copy.firstSeenAt??copy.lastCheckedAt??undefined)!,url:copy.url});
+    const later=monthSyndicationReport([r],i.syndication.filter(s=>s.prReleaseId===r.id&&observationDay(s)!>monthEnd&&observationDay(s)!<=i.today),i.today);
+    for(const copy of later.rows.filter(s=>s.state==='live')) {const row=i.syndication.find(s=>s.id===copy.id)!;const on=observationDay(row);if(on)afterMonth.push({releaseId:r.id,headline:r.headline,kind:publicationStateOfRow(row,i.today).checkerState==='live'?'verified-copy':'owner-confirmed-copy',on,url:copy.url});}
   }
   const undatedPublication=releasable.filter(r=>r.month<=i.month&&!releaseDay(r)).map(r=>({releaseId:r.id,headline:r.headline,status:r.status,reason:'No actual submission date is recorded; excluded from monthly sent totals.'}));
   for(const placement of i.syndication.filter(s=>!observationDay(s))){const r=releasable.find(r=>r.id===placement.prReleaseId&&r.month<=i.month);if(r)undatedPublication.push({releaseId:r.id,headline:r.headline,status:r.status,reason:'A saved placement has no verification date; excluded from dated publication totals.'});}
   let pr:ClientReport['pr']=null;
   if(rels.length||afterMonth.length||undatedPublication.length){
-    const rep=monthSyndicationReport(rels,datedMonthlyCopies);
-    pr={releases:rels.map(r=>{const mine=rep.rows.filter(row=>i.syndication.find(s=>s.id===row.id)?.prReleaseId===r.id);const verified=mine.filter(row=>row.state==='live');return {id:r.id,headline:r.headline,status:r.status,sentAt:r.distribution?.sentAt,approvedOn:timestampDay(r.approvedAt)??undefined,verifiedOn:verified.length?observationDay(i.syndication.find(s=>s.id===verified[0].id)!)??undefined:undefined,placements:mine.length,live:verified.length,independentSources:new Set(verified.map(row=>row.network)).size};}),spend:'—',summary:`${rep.summary.totalPlacements} dated places, ${rep.summary.live} confirmed live, on ${rep.summary.independentSources} different websites`,afterMonth:afterMonth.sort((a,b)=>a.on.localeCompare(b.on)),undated:undatedPublication,sourceTimeZone:getOwnerZone()};
+    const rep=monthSyndicationReport(rels,datedMonthlyCopies,i.today);
+    pr={releases:rels.map(r=>{const mine=rep.rows.filter(row=>i.syndication.find(s=>s.id===row.id)?.prReleaseId===r.id);const live=mine.filter(row=>row.state==='live');const verified=live.filter(row=>row.checkerState==='live');return {id:r.id,headline:r.headline,status:r.status,sentAt:r.distribution?.sentAt,approvedOn:timestampDay(r.approvedAt)??undefined,verifiedOn:verified.length?observationDay(i.syndication.find(s=>s.id===verified[0].id)!)??undefined:undefined,placements:mine.length,live:live.length,independentSources:new Set(live.map(row=>row.network)).size};}),spend:'—',summary:`${rep.summary.totalPlacements} dated places, ${rep.summary.live} confirmed live, on ${rep.summary.independentSources} different websites`,afterMonth:afterMonth.sort((a,b)=>a.on.localeCompare(b.on)),undated:undatedPublication,sourceTimeZone:getOwnerZone()};
     for(const warning of rep.summary.warnings)notes.push(warning);
     if(rep.summary.live)head(55,`Your press release had ${rep.summary.live} copies confirmed live in ${monthLabel(i.month)}, on ${rep.summary.independentSources} different website${rep.summary.independentSources===1?'':'s'}.`);
   }
@@ -813,7 +814,7 @@ ${s.topQueries.some((q) => !q.branded) || bl?.clicks ? `<h3>Top searches</h3>${s
   const side = (k: WorkGroup["side"]) =>
     (r.workGroups ?? [])
       .filter((g) => g.side === k)
-      .map((g) => `<h4>${esc(P(g.label))}</h4><ul class="work">${g.items.map((w) => `<li data-report-key="work.${esc(w.id)}"><span class="d">${esc(shortDay(w.doneOn))}</span> <strong>${esc(P(w.line))}</strong>${w.proven ? ` <span class="tag">Confirmed</span>` : ""}${w.beforeAfter ? `<div class="sub">${esc(w.beforeAfter)}</div>` : ""}</li>`).join("")}</ul>`)
+      .map((g) => `<h4>${esc(P(g.label))}</h4><ul class="work">${g.items.map((w) => `<li data-report-key="work.${esc(w.id)}"><span class="d">${esc(workMonthLabel(w.doneOn))}</span> <strong>${esc(P(w.line))}</strong>${w.proven ? ` <span class="tag">Confirmed</span>` : ""}${w.beforeAfter ? `<div class="sub">${esc(w.beforeAfter)}</div>` : ""}</li>`).join("")}</ul>`)
       .join("");
   const siteWork = side("site");
   if (siteWork) add("onpage", "onpageWork", `<section><h2>The on-page work</h2><p class="sub">What was done on your website itself. "Confirmed" means we saw it done (a live page, a change on Google), not just that it was ticked off.</p>${siteWork}</section>`);

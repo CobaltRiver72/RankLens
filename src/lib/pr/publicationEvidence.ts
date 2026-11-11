@@ -1,7 +1,7 @@
 // Publication evidence is separate from release approval and from link checks.
 import { dedupeKey, normalizeSyndicationUrl } from './syndication.ts';
 import type { PrRelease } from '../placement/types.ts';
-import type { SyndicationRecord } from './syndicationRows.ts';
+import { publicationObservationDay, publicationStateOfRow, type SyndicationRecord } from './syndicationRows.ts';
 
 export type IndexChannel = 'google' | 'google-news' | 'bing' | 'yahoo';
 export type EvidenceType = 'owner-confirmed' | 'automated-check';
@@ -28,15 +28,19 @@ export function publicationCampaigns(clientId: string, month: string, today: str
     const seen = new Set<string>();
     const placements: PublicationPlacement[] = [];
     for (const row of rows) {
-      if (row.projectId!==clientId || row.prReleaseId!==r.id || row.publicationStatus!=='published' || !row.outletName || !row.publicationEvidence || !day(row.publicationEvidence.recordedOn) || row.publicationEvidence.recordedOn>today) continue;
+      if (row.projectId!==clientId || row.prReleaseId!==r.id || row.publicationStatus==='scheduled' || publicationStateOfRow(row,today).state!=='live' || !publicationObservationDay(row,today)) continue;
       if (row.publicationDate && (!day(row.publicationDate) || row.publicationDate>today)) continue;
       const url=normalizeSyndicationUrl(row.url); if(!url) continue;
       const key=dedupeKey(url); if(seen.has(key)) continue; seen.add(key);
       // The legacy importer cloned campaign-level evidence into each outlet row.
       // Retain those source records, but do not turn their shared campaign date into six individual dates.
-      const copiedCampaignDate=row.publicationEvidence.campaignMonth===ev.campaignMonth && !!ev.campaignMonth && row.publicationEvidence.publishedOn===ev.publishedOn && row.publicationDate===ev.publishedOn && row.publicationEvidence.note===ev.note;
+      const copiedCampaignDate=row.publicationEvidence?.campaignMonth===ev.campaignMonth && !!ev.campaignMonth && row.publicationEvidence?.publishedOn===ev.publishedOn && row.publicationDate===ev.publishedOn && row.publicationEvidence?.note===ev.note;
       const individualDate=copiedCampaignDate?undefined:row.publicationDate;
-      placements.push({outlet:row.outletName,url,...(individualDate?{publishedOn:individualDate}:{}),indexing:publicIndex(row.indexObservations,today)});
+      const host=new URL(url).hostname.replace(/^www\./i,'');
+      const service=(r.distribution?.service ?? '').toLowerCase().replace(/[^a-z0-9]/g,'');
+      const hostKey=host.toLowerCase().replace(/[^a-z0-9]/g,'');
+      const outlet=row.outletName || (service && hostKey.includes(service) ? 'Published article' : host);
+      placements.push({outlet,url,...(individualDate?{publishedOn:individualDate}:{}),indexing:publicIndex(row.indexObservations,today)});
     }
     const ds=r.distributionSummary;
     const distributionSummary: PublicDistributionSummary | undefined = ds && ds.scope !== 'unspecified' && ['distribution-network-size','published-placement-count'].includes(ds.scope) && Number.isSafeInteger(ds.count) && ds.count > 0 && ['approximate','exact'].includes(ds.precision) && ds.evidenceType === 'owner-confirmed' && day(ds.recordedOn) && ds.recordedOn <= today ? {scope:ds.scope,count:ds.count,precision:ds.precision,basis:'owner-reported'} : undefined;

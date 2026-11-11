@@ -5,7 +5,7 @@ import {publicationCampaigns} from '../src/lib/pr/publicationEvidence.ts';
 import {buildReport,renderReportHtml} from '../src/lib/report/monthly.ts';
 import {doneLog} from '../src/lib/work/store.ts';
 import {patchWorkItem} from '../src/lib/work/model.ts';
-import {stateOfRow} from '../src/lib/pr/syndicationRows.ts';
+import {stateOfRow,checkerStateOfRow} from '../src/lib/pr/syndicationRows.ts';
 const NOW=Date.parse('2026-11-06T20:00:00Z');
 const f=JSON.parse(fs.readFileSync(new URL('../fixtures/publication/407-owner-confirmation.json',import.meta.url),'utf8'));
 const release:any={id:f.releaseId,projectId:f.projectId,month:'2026-11',version:1,status:'draft',headline:'Different draft headline',body:'Do not overwrite',links:[],images:[],createdAt:1,updatedAt:1};
@@ -14,7 +14,7 @@ const ops=publicationOps(tables,f.projectId,f,NOW);assert.equal(ops.length,7);as
 const saved=ops.find((x:any)=>x.table==='prRelease').row;
 assert.equal(saved.status,'draft');assert.equal(saved.body,release.body);assert.equal(saved.publicationEvidence.evidenceType,'owner-confirmed');
 const placements=ops.filter((x:any)=>x.table==='syndication').map((x:any)=>x.row);
-assert.equal(placements.length,6);assert.ok(placements.every((p:any)=>stateOfRow(p)==='unchecked'&&!p.indexed));
+assert.equal(placements.length,6);assert.ok(placements.every((p:any)=>checkerStateOfRow(p)==='unchecked'&&stateOfRow(p,'2026-11-06')==='live'&&!p.indexed));
 const out=publicationCampaigns(f.projectId,'2026-10','2026-11-06',[saved],placements);
 assert.equal(out.length,1);assert.equal(out[0].placements.length,6);assert.equal(out[0].publishedOn,'2026-11-05');assert.equal(out[0].campaignMonth,'2026-10');assert.equal(out[0].indexing.length,4);assert.ok(out[0].placements.every(p=>p.indexing.length===0));
 assert.ok(out[0].indexing.every(x=>x.status==='reported-indexed'));assert.ok(!JSON.stringify(out).includes('owner-confirmed'));assert.ok(!JSON.stringify(out).includes('provider index'));assert.ok(!JSON.stringify(out).includes('Different draft headline'));
@@ -69,7 +69,7 @@ assert.throws(()=>indexObservationOps({prRelease:[release],syndication:placement
 assert.equal(doneLog([work]).length,1);assert.equal(work.doneMonth,'2026-10');assert.equal(work.doneOn,undefined);assert.equal(work.doneBy,'owner');assert.equal(work.deliveredCount,10);
 const input:any={client:{id:f.projectId,name:'407'},month:'2026-10',today:'2026-11-06',gsc:null,work:[work],links:[],prReleases:[saved],syndication:placements,issues:[]};
 const report=buildReport(input);assert.equal(report.work.total,1);assert.equal(report.workGroups[0].items[0].doneOn,'2026-10');assert.equal(report.publicationCampaigns?.[0].placements.length,6);
-const html=renderReportHtml(report);assert.match(html,/10 cloud links delivered during the month/);assert.match(html,/October 2026/);assert.doesNotMatch(html,/Oct 1, 2026/);assert.doesNotMatch(html,/10 (?:verified|confirmed live) backlinks/i);
+const html=renderReportHtml(report);assert.match(html,/Stronger trust signals for your shop/);assert.match(html,/October 2026/);assert.doesNotMatch(html,/Oct 1, 2026/);assert.doesNotMatch(html,/10 (?:cloud links|verified backlinks|confirmed live backlinks)/i);
 assert.equal(buildReport({...input,startedOn:'2026-10-27'}).work.total,1);assert.equal(buildReport({...input,startedOn:'2026-11-01'}).work.total,0);assert.equal(buildReport({...input,month:'2026-11'}).work.total,0);
 assert.equal(buildReport({...input,client:{id:'other',name:'Other'}}).publicationCampaigns?.length,0);
 assert.throws(()=>monthWorkOps({workItem:[work]},f.projectId,{month:'2026-10',count:9,evidence:'x'},NOW));

@@ -1,4 +1,5 @@
 import {packageReport} from '../packages/report.ts';
+import { workMonthLabel } from './workDate.ts';
 import {lateTrackingLine,renderFirstLook} from './firstLook.ts';
 import {positionText,displayedRankRows,searchSubject,rankNote,corePositions,winningNow,groupedHonest,ownerPressStatus,serviceSearchData,methodFreeText} from './numericResults.ts';
 import { authoredResultBlock } from './authoredResults.ts';
@@ -128,7 +129,7 @@ export function v2Sections(input: ClientReport, _brand?: BrandSpec): IdSection[]
   const cloudDeliveries = campaigns.length>0 && !hidden.has("pr") ? eligibleWork.filter(w=>w.kind === "cloud-links" && w.doneOn.length === 7) : [];
   const workWords=new Set<string>();
   const work = eligibleWork.filter(w=>!cloudDeliveries.includes(w)).map(w=>late&&w.line==='Updated saved tracking settings during the month. Setup is separate from receiving results.'?{...w,line:`Set up tracking for ${num(late.searches)} searches on Google, the Google map and AI tools.`}:w).filter(w=>{const line=methodFreeText(E(cloudDone(w.line,w.kind)));if(workWords.has(line))return false;workWords.add(line);return true;});
-  add("onpageWork",2,"Our work","What we did this month",work.length?`<ul class="check">${work.map(w=>`<li data-report-key="work.${E(w.id)}">${E(cloudDone(w.line,w.kind))}<span class="work-date">${day(w.doneOn)}</span></li>`).join("")}</ul>`:empty("No finished work was recorded for this month."));
+  add("onpageWork",2,"Our work","What we did this month",work.length?`<ul class="check">${work.map(w=>`<li data-report-key="work.${E(w.id)}">${E(cloudDone(w.line,w.kind))}<span class="work-date">${workMonthLabel(w.doneOn)}</span></li>`).join("")}</ul>`:empty("No finished work was recorded for this month."));
   const setup=r.setup;
   const serviceResults=(setup?.services??[]).map(service=>({service,...corePositions(service,r)})).sort((a,b)=>b.win-a.win);
   add("baselineSetup",2,"Your services","Your core services",serviceResults.length?table(["Service","Google","Google map"],serviceResults.map(v=>row([E(v.service.name),E(v.google.text),E(v.map.text)])).join("")):empty("No service results are saved for your shop this month."));
@@ -202,6 +203,7 @@ export function v2Sections(input: ClientReport, _brand?: BrandSpec): IdSection[]
 
 export const V2_EXTRA_CSS = `
 #baselineSetup td,#marketShare td,#rank-sec td,#aiKeywords td,#ai td,#map-sec td,#gbp td{text-align:left;vertical-align:top}
+#baselineSetup th.n,#baselineSetup td.n{text-align:center}
 .hope{font-weight:600}
 @media screen and (max-width:600px){
 #baselineSetup thead,#marketShare thead,#rank-sec thead,#aiKeywords thead,#ai thead,#map-sec thead,#gbp thead{display:none}
@@ -211,7 +213,8 @@ export const V2_EXTRA_CSS = `
 #baselineSetup tr,#marketShare tr,#rank-sec tr,#aiKeywords tr,#ai tr,#map-sec tr,#gbp tr{border-bottom:1px solid #ddd;padding:12px 0}
 #baselineSetup td,#marketShare td,#rank-sec td,#aiKeywords td,#ai td,#map-sec td,#gbp td{display:block;width:auto;border:0;padding:5px 0;font-size:14px;line-height:1.5;overflow-wrap:break-word}
 #baselineSetup td:first-child,#marketShare td:first-child,#rank-sec td:first-child,#aiKeywords td:first-child,#ai td:first-child,#map-sec td:first-child,#gbp td:first-child{font-weight:700}
-#marketShare td:not(:first-child):before,#rank-sec td:not(:first-child):before,#gbp td:not(:first-child):before{content:attr(data-label) ": ";font-weight:700}
+#baselineSetup td.n{text-align:left}
+#baselineSetup td:not(:first-child):before,#marketShare td:not(:first-child):before,#rank-sec td:not(:first-child):before,#gbp td:not(:first-child):before{content:attr(data-label) ": ";font-weight:700}
 }
 
 .publication-campaign{margin:18px 0}.publication-outlets{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.publication-outlet{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:8px;min-height:80px;padding:12px;border:1px solid #e6e6e6;border-radius:8px;color:#111;font-weight:650;text-decoration:underline;overflow-wrap:anywhere}.publication-outlet small{display:block;font-weight:400;text-decoration:none}.publication-outlet img{max-width:150px;width:auto;height:30px;object-fit:contain;object-position:left center}.publication-outlet:focus-visible{outline:3px solid #1f5fbf}@media screen and (max-width:760px){.publication-outlets{grid-template-columns:repeat(2,minmax(0,1fr))}}@media screen and (max-width:430px){.publication-outlets{grid-template-columns:1fr}}@media print{.publication-highlight,.publication-outlets{break-inside:avoid;page-break-inside:avoid}.publication-outlet{break-inside:avoid;page-break-inside:avoid}.publication-outlets{grid-template-columns:repeat(3,minmax(0,1fr))}}

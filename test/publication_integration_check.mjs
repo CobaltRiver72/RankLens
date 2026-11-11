@@ -15,7 +15,8 @@ const release=distributionSummaryOps({prRelease:[initialRelease]},f.projectId,{r
 const syndication=ops.filter(o=>o.table==='syndication').map(o=>o.row);
 const work=monthWorkOps({workItem:[]},f.projectId,{month:'2026-10',count:10,evidence:'Owner confirmation'},NOW)[0].row;
 const {store}=await openReportStore(':memory:');
-const projects=[{id:f.projectId,name:'407 Sunset Customs'},{id:'other',name:'Other client'}];
+// Historical 407 data in an isolated active-client fixture, not a live roster override.
+const projects=[{id:f.projectId,name:'407 Sunset Customs',reportingClassification:{status:'seo'}},{id:'other',name:'Other client',reportingClassification:{status:'seo'}}];
 const svc=createReportService({store,vault:{read:async()=>({tables:{project:projects}})},available:async()=>({rankings:[],grid:[]}),sendJson:()=>{},now:()=>Date.UTC(2026,10,6),log:{warn(){}},buildFor:async(p,month,o)=>buildReport(await gatherReport({client:{id:p.id,name:p.name},month,today:'2026-11-06',readers:null,tables:{prRelease:[release],syndication,workItem:[work]},hidden:o.hidden??[]}))});
 const month='2026-10';
 const first=await svc.build({clientId:f.projectId,month});
@@ -23,13 +24,15 @@ assert.equal(first.report.publicationCampaigns.length,1);
 assert.equal(first.report.publicationCampaigns[0].placements.length,6);assert.ok(!first.report.publicationCampaigns[0].placements.some(p=>p.outlet==='USA Today'));
 assert.match(first.html,/Your press release appeared on/);
 for(const p of f.placements){assert.ok(first.html.includes(p.outlet)); assert.ok(first.html.includes(p.url));}
-assert.equal((first.html.match(/<img src="data:image\/png;base64/g)||[]).length,6);assert.match(first.html,/around 350 reported publication placements/);assert.match(first.html,/selected highlights/);assert.match(first.html,/Published Nov 5, 2026/);assert.match(first.html,/October 2026 campaign/);assert.match(first.html,/Google: reported indexed/);assert.doesNotMatch(first.html,/Owner supplied|provider index|Original draft|independent editorial/i);
-assert.match(first.html,/10 cloud links delivered during the month/);
-const hiddenWork=structuredClone(first.report); hiddenWork.startedOn='2026-10-27';hiddenWork.custom={...(hiddenWork.custom||{}),order:[],hidden:[],blocks:[],notes:{},charts:{donut:true,bars:true},selection:{},content:{'onpageWork/ul.check':{hidden:true,auto:false}}};const keptCloud=renderReportHtml(hiddenWork);assert.match(keptCloud,/10 cloud links delivered during the month/);assert.equal((keptCloud.match(/10 cloud links delivered during the month/g)||[]).length,1);
+assert.equal((first.html.match(/<img src="data:image\/png;base64/g)||[]).length,6);assert.match(first.html,/selected highlights/);assert.match(first.html,/Published Nov 5, 2026/);assert.match(first.html,/October 2026 campaign/);assert.match(first.html,/Google: reported indexed/);assert.doesNotMatch(first.html,/Owner supplied|provider index|Original draft|independent editorial/i);
+assert.equal(first.report.publicationCampaigns[0].distributionSummary.count,350);assert.doesNotMatch(first.html,/around 350 reported publication placements/);
+assert.match(first.html,/Stronger trust signals for your shop/);assert.doesNotMatch(first.html,/10 cloud links/);
+const hiddenWork=structuredClone(first.report); hiddenWork.startedOn='2026-10-27';hiddenWork.custom={...(hiddenWork.custom||{}),order:[],hidden:[],blocks:[],notes:{},charts:{donut:true,bars:true},selection:{},content:{'onpageWork/ul.check':{hidden:true,auto:false}}};const keptCloud=renderReportHtml(hiddenWork);assert.match(keptCloud,/Stronger trust signals for your shop/);assert.equal((keptCloud.match(/Stronger trust signals for your shop/g)||[]).length,1);
 const edits={...structuredClone(EMPTY_EDITS),blocks:[{id:'cb9',title:'Press and cloud links',text:'Existing clean PR and cloud-link copy.',after:'pr',on:true},{id:'cb10',title:'Other saved edit',text:'Keep this text.',after:'pr',on:true}],notes:{rankings:{text:'Keep this note.',on:true}}};
 store.custom.saveEdits({client:f.projectId,month,edits,by:'owner',now:1});
 const rebuilt=await svc.build({clientId:f.projectId,month});
-assert.match(rebuilt.html,/Existing clean PR and cloud-link copy/);assert.match(rebuilt.html,/Keep this text/);assert.match(rebuilt.html,/Keep this note/);assert.doesNotMatch(rebuilt.html,/Your press release appeared on/);
+// This arbitrary owner block is retained alongside the native publication section.
+assert.match(rebuilt.html,/Existing clean PR and cloud-link copy/);assert.match(rebuilt.html,/Keep this text/);assert.match(rebuilt.html,/Keep this note/);assert.match(rebuilt.html,/Your press release appeared on/);
 assert.equal(store.custom.edits(f.projectId,month).edits.blocks.find(b=>b.id==='cb9').on,true);
 const again=await svc.build({clientId:f.projectId,month});assert.match(again.html,/Existing clean PR and cloud-link copy/);assert.equal(again.report.publicationCampaigns[0].placements.length,6);
 // Switching the legacy block off is simulated only in memory; the stored text is retained.

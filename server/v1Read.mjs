@@ -1,3 +1,4 @@
+import { PUBLICATION_STATE_VERSION, publicationStateOfRow, publicationStatusLabel } from "../src/lib/pr/syndicationRows.ts";
 import { eligibleLatest } from "./eligibleLatest.mjs";
 // ---------------------------------------------------------------------------
 // The read API (docs/LINKMAP-API-CONTRACT.md §3 and §7): everything LinkMap needs to read, scope `read`.
@@ -477,11 +478,11 @@ export function createV1Read({ vault, store, sendJson, now = Date.now, gsc = () 
           facts: r.factCheck ? { result: r.factCheck.result, checkedAt: iso(r.factCheck.checkedAt), items: r.factCheck.facts.map((f) => ({ fact: f.fact, pass: f.pass, evidenceUrl: f.evidenceUrl ?? null })) } : null,
           syndication: synd
             .filter((s) => s.prReleaseId === r.id)
-            .map((s) => ({ url: s.url, domain: s.domain, statusCode: s.statusCode ?? null, linkPresent: s.linkPresent ?? null, rel: s.rel ?? null, anchor: s.anchor ?? null, target: s.target ?? null, verifiable: s.verifiable ?? null, networkGroup: s.networkGroup ?? null, indexed: s.indexed?.status ?? null, lostAt: iso(s.lostAt) })),
+            .map((s) => ({ url: s.url, domain: s.domain, publicationState: publicationStateOfRow(s).state, checkerState: publicationStateOfRow(s).checkerState, publicationLabel: publicationStatusLabel(publicationStateOfRow(s)), controlStatusCode: s.controlTest?.statusCode ?? null, lastReadableStatusCode: s.statusCode ?? null, liveReason: publicationStateOfRow(s).liveReason ?? null, statusCode: s.lastCheckerAttempt ? s.lastCheckerAttempt.statusCode : s.statusCode ?? null, linkPresent: s.linkPresent ?? null, rel: s.rel ?? null, anchor: s.anchor ?? null, target: s.target ?? null, verifiable: s.verifiable ?? null, networkGroup: s.networkGroup ?? null, indexed: s.indexed?.status ?? null, lostAt: iso(s.lostAt) })),
         };
       });
     const pg = pageOf(rows, url);
-    sendJson(res, 200, { ...envelope(p), items: pg.items, nextCursor: pg.nextCursor });
+    sendJson(res, 200, { ...envelope(p), publicationStateVersion: PUBLICATION_STATE_VERSION, items: pg.items, nextCursor: pg.nextCursor });
   });
 
   // --- /serp -------------------------------------------------------------------------------------

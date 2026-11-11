@@ -11,13 +11,14 @@ export interface SyndicationReportRow extends NetworkInput {
   state?: SyndicationState | null;
   controlVerdict?: ControlVerdict | null;
   rel?: string | null;
+  linkPresent?: boolean;
   /** Dates as ms. */
   lostAt?: number | null;
 }
 
 export interface SyndicationSummary {
   totalPlacements: number;
-  /** Placements whose page is up and carries the link, on a host whose status codes can be trusted. */
+  /** Published placements supported by a page check or owner confirmation. */
   live: number;
   /** A link is in the page, but the host answers 200 to anything: kept out of live and of the independent counts. */
   liveUnverified: number;
@@ -29,11 +30,11 @@ export interface SyndicationSummary {
   unassignedPlacements: number;
   /** Things to read before quoting the numbers. */
   warnings: string[];
-  /** Networks with at least one live placement: the honest "how many sites linked to us". */
+  /** Networks with at least one live publication, regardless of backlink availability. */
   independentLive: number;
   /** All networks, live or not. */
   independentSources: number;
-  /** Live placements that are dofollow (rel empty or "dofollow"). */
+  /** Live placements with a found link explicitly recorded as dofollow. */
   liveDofollow: number;
   networks: (Network & { live: number })[];
   /** Hosts whose status codes cannot be trusted (soft 200 / redirect). */
@@ -49,7 +50,7 @@ export function summarizeSyndication(rows: SyndicationReportRow[]): SyndicationS
   for (const r of rows) {
     if (r.state === "live") {
       live++;
-      if (!r.rel || /^dofollow$/i.test(r.rel)) liveDofollow++;
+      if (r.linkPresent !== false && !!r.rel && /^dofollow$/i.test(r.rel)) liveDofollow++;
     } else if (r.state === "live-unverified") liveUnverified++;
     else if (r.state === "link-missing") linkMissing++;
     else if (r.state === "gone") gone++;

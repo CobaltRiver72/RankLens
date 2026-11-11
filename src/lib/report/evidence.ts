@@ -13,7 +13,7 @@ import { groupedCompletions, type CompletionEvent } from "./completionEvents.ts"
 import type { LinkPlanItem, PrRelease } from "../db.ts";
 import { ruleBrokenBy } from "../placement/guards.ts";
 import { isoDay } from "../placement/results.ts";
-import { stateOfRow } from "../pr/syndicationRows.ts";
+import { checkerStateOfRow } from "../pr/syndicationRows.ts";
 import { buildWorkItem, type Clock } from "../work/model.ts";
 import type { ProofSource, WorkItem, WorkProof } from "../work/types.ts";
 
@@ -107,7 +107,7 @@ export interface RedirectResult {
   at: number;
   detail: string;
 }
-type SyndicationLike = Parameters<typeof stateOfRow>[0] & { prReleaseId?: string; firstSeenAt?: number; lastCheckedAt?: number };
+type SyndicationLike = Parameters<typeof checkerStateOfRow>[0] & { prReleaseId?: string; firstSeenAt?: number; lastCheckedAt?: number };
 
 export interface EvidenceInput {
   projectId: string;
@@ -189,11 +189,11 @@ export function reconcileEvidence(i: EvidenceInput): { puts: WorkItem[] } {
   const liveByRelease = new Map<string, { n: number; first: number }>();
   for (const s of i.syndication) {
     if (!s.prReleaseId) continue;
-    if (stateOfRow(s) !== "live") continue;
+    if (checkerStateOfRow(s) !== "live" || !s.linkPresent || s.lostAt) continue;
     const e = liveByRelease.get(s.prReleaseId) ?? { n: 0, first: Infinity };
     e.n++;
     const seenAt=s.firstSeenAt ?? s.lastCheckedAt;
-    if(!seenAt)continue;
+    if(!seenAt || seenAt>i.clock.now)continue;
     e.first = Math.min(e.first, seenAt);
     liveByRelease.set(s.prReleaseId, e);
   }
