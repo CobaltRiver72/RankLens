@@ -237,9 +237,9 @@ function create(db, now) {
       const r = q("SELECT slack_id, name, role, does FROM slack_team WHERE slack_id = ?").get(text(slackId, 40));
       return r ? { slackId: r.slack_id, name: r.name, role: r.role, does: r.does ?? "" } : null;
     },
-    /** The name requests are "for" by default: the first owner on the team list, else Kalraj. */
+    /** The name requests are "for" by default: the first owner ADDED to the team list (editing a row does not change it), else Kalraj. */
     ownerName() {
-      const r = q("SELECT name FROM slack_team WHERE role = 'owner' ORDER BY updated_at LIMIT 1").get();
+      const r = q("SELECT name FROM slack_team WHERE role = 'owner' ORDER BY rowid LIMIT 1").get();
       return r?.name || "Kalraj";
     },
 

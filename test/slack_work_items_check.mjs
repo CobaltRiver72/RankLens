@@ -389,3 +389,13 @@ const reply = () => slackCalls.filter((c) => c.method === "chat.postMessage").ma
   ok("a change to 'does' is in the very next question's context");
 }
 console.log("slack_work_items_check: all passed");
+
+// ---- requests stay "for" the first owner added, even after that owner's row is edited (2026-11-12: Kalraj, then Carlos, both owners) ----
+{
+  const { store: s } = await openSlackStore(":memory:");
+  s.setTeamMember({ slackId: "U0KAL", name: "Kalraj", role: "owner" });
+  s.setTeamMember({ slackId: "U0CAR", name: "Carlos", role: "owner" });
+  s.setTeamMember({ slackId: "U0KAL", name: "Kalraj", role: "owner", does: "everything" });
+  assert.equal(s.ownerName(), "Kalraj", "editing the first owner's row does not hand requests to the second owner");
+  console.log("  ✓ requests stay for the first owner added, after edits");
+}
