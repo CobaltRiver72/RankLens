@@ -16,6 +16,20 @@ const kinds = {
   morning: ["good morning", "Good morning RankLens ☀️", "gm", "morning boss"],
   night: ["good night", "gn ranklens", "sweet dreams"],
   hello: ["how are you?", "how's it going ranklens", "what's up"],
+  loveSeo: ["do you love SEO?", "ranklens do you love seo", "do you like rankings?"],
+  loveMost: ["who do you love most ranklens or seo or me?", "Who do you love more, SEO or me?", "who is your favourite", "who's your crush ranklens?"],
+  loveMe: ["do you love me?", "am I your favourite?"],
+  marry: ["will you marry me", "are you single?", "do you have a girlfriend"],
+  google: ["do you love google?"],
+  rivals: ["are you smarter than chatgpt?", "do you like semrush"],
+  sleep: ["do you sleep?", "are you tired"],
+  favKeyword: ["whats your favourite keyword", "what's your fav keyword?"],
+  real: ["are you real?", "are you human"],
+  maker: ["who made you?", "who's your daddy"],
+  hate: ["what do you hate?"],
+  joke: ["tell me a joke", "tell me an seo joke", "make me laugh"],
+  life: ["what is the meaning of life?"],
+  happy: ["are you happy?", "r u ok"],
 };
 for (const [k, list] of Object.entries(kinds)) for (const t of list) assert.equal(sweetKind(t), k, `"${t}" → ${k}`);
 ok("love, miss, thanks, praise, morning, night and how-are-you are recognised, with pet names, emoji and any case");
@@ -30,6 +44,11 @@ for (const t of [
   "What is the love score for ppf fresno",
   "",
   "ranklens",
+  "who do you think ranks first for ppf fresno?",
+  "are you sure about that ranking?",
+  "who ranks #1 for tint fresno?",
+  "do you have the report for nvs?",
+  "what's the ranking for ppf fresno?",
 ]) assert.equal(sweetKind(t), null, `"${t}" is a real message`);
 ok("a question or request that says love / thanks / morning goes to the AI, not the sweet reply");
 
@@ -39,8 +58,11 @@ assert.equal(sweetReply("thanks", { name: "", role: "team" }, () => 0), "Anytime
 assert.equal(sweetReply("what's the ranking for ppf fresno?", owner), null);
 for (const [k, lines] of Object.entries(SWEET_LINES)) {
   assert.ok(lines.length >= 3, `${k} has a few lines`);
-  for (const l of lines) assert.ok(l.includes("{n}"), `every line names the person: ${l}`);
+  for (const l of lines) assert.ok(l.includes("{n}") || l.includes("{maker}"), `every line names the person: ${l}`);
 }
+assert.equal(sweetReply("who made you?", owner, () => 0), "You did! Built with love (and a lot of coffee) ☕❤️");
+assert.equal(sweetReply("who made you?", team, () => 0), "Kalraj did! Built with love (and a lot of coffee) ☕❤️");
+assert.match(sweetReply("who do you love most ranklens or seo or me?", owner, () => 0), /^You, Sir\./);
 const seen = new Set(Array.from({ length: 300 }, () => sweetReply("love you", owner)));
 assert.ok(seen.size >= 6, "replies vary");
 ok("the owner is Sir, anyone else their first name; replies vary; every line names the person");

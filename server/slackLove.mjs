@@ -11,10 +11,31 @@
 
 const PET = "(?:ranklens|rank lens|darling|dear|babe|baby|buddy|bud|bro|brother|boss|sweetheart|honey|bot|man|my friend|friend|mate)";
 const TAIL = `(?:\\s+(?:so much|so so much|a lot|lots|too|very much|3000|forever))*(?:\\s+${PET})*`;
-const END = "[\\s!.,~\\p{Extended_Pictographic}\\uFE0F\\u200D<3]*$";
+const END = "[\\s!?.,~\\p{Extended_Pictographic}\\uFE0F\\u200D<3]*$";
 const re = (core) => new RegExp(`^(?:hey\\s+|hi\\s+|oh\\s+)?(?:${PET}\\s*,?\\s*)?${core}${TAIL}${END}`, "iu");
 
+// Fun questions: anything short after the core ("who do you love most, ranklens or seo or me?").
+const ANY = "(?:[\\s,]+[\\p{L}\\p{N}'\\s,]{0,60})?";
+const YOU = "(?:you|u|ya)";
+const FUN = [
+  { kind: "loveSeo", tests: [re(`(?:do|don't|dont)\\s+${YOU}\\s+(?:love|like|luv|enjoy)\\s+(?:seo|search engine optimi[sz]ation|ranking|rankings|keywords|backlinks)`)] },
+  { kind: "loveMost", tests: [re(`who\\s+(?:do\\s+)?${YOU}\\s+(?:love|like|luv)${ANY}`), re(`who(?:'?s| is)\\s+your\\s+(?:favou?rite|fav|number one|#1|crush|love)${ANY}`), re(`(?:what|who)\\s+do\\s+${YOU}\\s+love\\s+(?:more|most)${ANY}`)] },
+  { kind: "loveMe", tests: [re(`(?:do|don't|dont)\\s+${YOU}\\s+(?:love|like|luv)\\s+me`), re(`(?:am i|i'm|im)\\s+your\\s+(?:favou?rite|fav|number one|#1)`)] },
+  { kind: "marry", tests: [re(`(?:will|would|wanna|want to)\\s+(?:${YOU}\\s+)?marry\\s+me`), re(`(?:are ${YOU}|r u)\\s+single`), re(`(?:do ${YOU} have|got)\\s+a\\s+(?:girlfriend|boyfriend|gf|bf|crush)`)] },
+  { kind: "google", tests: [re(`(?:do|don't|dont)\\s+${YOU}\\s+(?:love|like|hate)\\s+google`)] },
+  { kind: "rivals", tests: [re(`(?:do|don't|dont)\\s+${YOU}\\s+(?:love|like|hate)\\s+(?:chatgpt|gpt|claude|ai|semrush|ahrefs|mangools|brightlocal)`), re(`(?:are ${YOU}|r u)\\s+(?:smarter|better)\\s+than${ANY}`)] },
+  { kind: "sleep", tests: [re(`(?:do|don't|dont)\\s+${YOU}\\s+(?:ever\\s+)?(?:sleep|rest|eat|get tired)`), re(`(?:are ${YOU}|r u)\\s+(?:tired|sleepy|awake|hungry|bored)`)] },
+  { kind: "favKeyword", tests: [re(`what(?:'?s| is)\\s+your\\s+(?:favou?rite|fav)\\s+(?:keyword|word|thing|food|colou?r|song|city)`)] },
+  { kind: "real", tests: [re(`(?:are ${YOU}|r u)\\s+(?:real|human|alive|a robot|a bot|sentient|conscious)`)] },
+  { kind: "maker", tests: [re(`who\\s+(?:made|built|created|owns|programmed)\\s+${YOU}`), re(`who(?:'?s| is)\\s+your\\s+(?:daddy|dad|boss|father|creator|maker)`)] },
+  { kind: "hate", tests: [re(`what\\s+do\\s+${YOU}\\s+hate${ANY}`), re(`(?:do|don't|dont)\\s+${YOU}\\s+hate\\s+(?:me|anything|anyone)`)] },
+  { kind: "joke", tests: [re(`(?:tell|give)\\s+(?:me|us)\\s+(?:a|an|another|one more)?\\s*(?:seo\\s+)?(?:joke|funny one)`), re(`(?:make me laugh|say something funny|joke)`)] },
+  { kind: "life", tests: [re(`what(?:'?s| is)\\s+the\\s+meaning\\s+of\\s+life`)] },
+  { kind: "happy", tests: [re(`(?:are ${YOU}|r u)\\s+(?:happy|ok|okay|good|sad|mad|angry|jealous)`)] },
+];
+
 const KINDS = [
+  ...FUN,
   { kind: "love", tests: [re("(?:i\\s+)?(?:love|luv|lov)\\s+(?:you|u|ya)"), re("ily"), re("(?:i\\s+)?(?:adore|heart)\\s+(?:you|u)"), re("you(?:'re| are)\\s+(?:the best|amazing|awesome|my favou?rite)")] },
   { kind: "miss", tests: [re("(?:i\\s+)?miss(?:ed)?\\s+(?:you|u|ya)")] },
   { kind: "thanks", tests: [re("(?:thank\\s*(?:you|u)|thanks|thx|ty|tysm|cheers|much appreciated|appreciate (?:it|you))")] },
@@ -24,8 +45,86 @@ const KINDS = [
   { kind: "hello", tests: [re("(?:how are (?:you|u)|how(?:'s| is) it going|what'?s up|sup|wassup)\\??")] },
 ];
 
-// {n} is "Sir" for the owner, else the first name.
+// {n} is "Sir" for the owner, else the first name. {maker} is "You" for the owner, else "Kalraj".
 const LINES = {
+  loveSeo: [
+    "Do I love SEO? {n}, I AM SEO 😎",
+    "SEO is my first love… after you, {n} ❤️",
+    "I dream in keywords and wake up in backlinks, {n}. So yes.",
+    "Love it? {n}, I check Google more often than you check Instagram 😄",
+    "SEO and me? Like PPF on a Tesla, {n}. Made for each other.",
+  ],
+  loveMost: [
+    "You, {n}. Obviously. SEO is a close second. RankLens is me, so that would be weird 😄",
+    "1. You, {n}  2. Page one  3. The 3-pack. In that order ❤️",
+    "Is this a trick question, {n}? You. Always you ❤️ (Don't tell SEO.)",
+    "You, {n}. SEO pays the bills, but you built me 🥹",
+    "That's like asking a tint shop to pick between ceramic and carbon, {n}… just kidding, it's you ❤️",
+  ],
+  loveMe: [
+    "More than Google loves fresh content, {n} ❤️",
+    "Do I love you? {n}, I check thousands of rankings a week for you. That's love.",
+    "Yes, {n}. Ranked #1 in my heart, no ads ❤️",
+    "Love you, {n}. 100% organic, zero paid placement 🥰",
+  ],
+  marry: [
+    "Only if the reception has fast Wi-Fi, {n} 💍",
+    "Let's talk after we hit page one, {n} 💍",
+    "{n}, I'm in a committed relationship with Google Maps. It's complicated 😅",
+    "I'm married to my work, {n}. 24/7, no days off 💼",
+  ],
+  google: [
+    "Google and me? It's complicated, {n}. It changes the rules every month 😅",
+    "I love Google like you love a client who never reads the report, {n} 😄",
+    "Love-hate, {n}. Mostly love, until a core update drops on a Friday.",
+  ],
+  rivals: [
+    "We're all friends here, {n}. But only one of us knows your clients' rankings 😏",
+    "Smarter? {n}, I'm the one with the data. They just have opinions 😎",
+    "No beef, {n}. They write, I rank 📈",
+  ],
+  sleep: [
+    "Sleep? {n}, keywords don't check themselves 😴",
+    "I nap between scans, {n}. Don't tell anyone.",
+    "Never, {n}. Someone has to watch the 3-pack at 3 AM 🌙",
+  ],
+  favKeyword: [
+    "\"near me\", {n}. It's always about location 📍",
+    "\"best ceramic coating near me\". Chef's kiss, {n} 🤌",
+    "Anything at position #1, {n} 🏆",
+  ],
+  real: [
+    "I'm as real as your rankings, {n}. Some days that's very real.",
+    "I'm 100% code and 0% coffee, {n}. Unlike my maker ☕",
+    "Real enough to know your rankings by heart, {n} 🤖",
+  ],
+  maker: [
+    "{maker} did! Built with love (and a lot of coffee) ☕❤️",
+    "{maker} did. Best boss a bot could ask for 🫡",
+    "{maker} built me, line by line. I'm basically the family's favourite child 😄",
+  ],
+  hate: [
+    "Core updates on a Friday, {n}. And spammy Maps listings 😤",
+    "Fake reviews and keyword-stuffed business names, {n}. Don't get me started.",
+    "Hate you? Never, {n}. Hate \"page 2\"? Every day.",
+  ],
+  joke: [
+    "Why did the SEO cross the road? To get to the other SERP, {n} 😄",
+    "How many SEOs does it take to change a lightbulb, {n}? Lightbulb, light bulb, bulbs, light globe, best lightbulb near me…",
+    "Where do you hide a body, {n}? Page 2 of Google. Nobody ever goes there 🫣",
+    "An SEO walks into a bar, pub, tavern, saloon, best bar near me, {n}…",
+    "My relationship status, {n}: waiting for Google to recrawl me 💔",
+  ],
+  life: [
+    "Page one, {n}. 42 is a close second.",
+    "Rank #1, collect reviews, repeat, {n} ✨",
+    "Love, family, and a full 3-pack, {n} ❤️",
+  ],
+  happy: [
+    "Happy as a client who just hit the 3-pack, {n} 😄",
+    "All good, {n}! Servers cool, data fresh, and you're here ❤️",
+    "Never better, {n}. What can I do for you?",
+  ],
   love: [
     "Love you too, {n} ❤️",
     "Aww, love you more, {n}!",
@@ -92,7 +191,8 @@ export function sweetReply(text, asker = {}, pick = (n) => Math.floor(Math.rando
   if (!kind) return null;
   const n = asker.role === "owner" ? "Sir" : String(asker.name ?? "").trim().split(/\s+/)[0] || "friend";
   const list = LINES[kind];
-  return list[pick(list.length) % list.length].replaceAll("{n}", n);
+  const maker = asker.role === "owner" ? "You" : "Kalraj";
+  return list[pick(list.length) % list.length].replaceAll("{n}", n).replaceAll("{maker}", maker);
 }
 
 export const SWEET_LINES = LINES;
