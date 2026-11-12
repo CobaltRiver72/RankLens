@@ -1384,14 +1384,6 @@ async function startSlack() {
     store: slackStore,
     baseUrl: PUBLIC_BASE_URL,
     listClients: async () => (await live()).map((p) => ({ id: p.id, name: p.name, domain: projectDomain(p) ?? null })),
-    findClient: async (q) => {
-      try {
-        const p = await kit.resolveProject(q);
-        return { id: p.id, name: p.name };
-      } catch {
-        return null;
-      }
-    },
     readReport: async (client, month) => {
       const r = await authedFetch(`/api/reports/one?client=${encodeURIComponent(client)}&month=${encodeURIComponent(month)}`);
       const b = await r.json().catch(() => null);

@@ -79,7 +79,6 @@ const tools = createSlackTools({
   store,
   baseUrl: "https://ranklens.test",
   listClients: async () => [{ id: "p1", name: "NVS Customs", domain: "nvscustoms.com" }],
-  findClient: async (q) => (/nvs/i.test(q) ? { id: "p1", name: "NVS Customs" } : null),
   readReport: async () => null,
 });
 const quiet = { warn() {}, log() {}, error() {} };
@@ -160,7 +159,7 @@ const reset = () => ((slackCalls.length = 0), (openaiCalls.length = 0), (openaiS
   assert.equal(res.code, 200, "acknowledged");
   assert.equal(openaiCalls.length, 2, "one tool round, one answer");
   assert.equal(mcpCalls[0][0], "list_tracked_keywords", "the MCP read ran in-process");
-  assert.deepEqual(mcpCalls[0][1], { positions: true, project: "NVS", summary: false });
+  assert.deepEqual(mcpCalls[0][1], { positions: true, project: "p1", summary: false });
   const p = posts();
   assert.equal(p.length, 1);
   assert.equal(p[0].params.channel, "C1");
@@ -261,7 +260,7 @@ let requestId;
   assert.equal(mcpCalls.length, 0, "no handler beside the reads was ever invoked");
   const names = openaiCalls.length ? [] : BOT_TOOLS.map((t) => t.name);
   assert.ok(!names.some((x) => /^(add|update|set|create|run|build|approve|connect|delete|upsert|apply|import|queue|grid_scan|send)/.test(x)), `bot tool names are reads: ${names}`);
-  const READS = new Set(["fleet_overview", "get_project", "onboarding_status", "list_tracked_keywords", "positions_table", "grid_results", "cost_report", "tracking_health_check"]);
+  const READS = new Set(["fleet_overview", "get_project", "onboarding_status", "list_tracked_keywords", "positions_table", "grid_results", "cost_report", "tracking_health_check", "rank_movers"]);
   for (const m of ALLOWED_MCP_READS) assert.ok(READS.has(m), `${m} is a known read`);
   // Even a handler map that holds write tools hands the AI only the allowed reads.
   const real = await captureMcpReads();

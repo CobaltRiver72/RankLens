@@ -29,6 +29,13 @@ When Kalraj marks the request done or declined (Requests screen, or Claude's `up
   window. Retries (`X-Slack-Retry-Num`), bot messages and the bot's own messages are ignored; an event id is handled once.
 - Only Kalraj changes a request's status (the app, or Claude through the MCP on his say-so). Nothing is deleted.
 
+## Naming clients and months
+
+- A client named loosely ("407", "nvs", a domain, part of the name) is matched in code (`matchClients`): exact, then the start of a word, then anywhere.
+  One match is used with no question; two or more are listed to ask about; none lists the clients.
+- "This month" is the current month so far. A stored monthly report covers a full month, so `monthly_report` with no month labels the last full month
+  and points at the current month to date (`tracked_keywords`, `rank_positions`, `rank_changes`). A named month is answered for that month only.
+
 ## Model
 
 OpenAI Chat Completions with tool calling. Default `gpt-4.1-mini`; change it in Settings → Slack bot (any model id; known prices in

@@ -19,6 +19,7 @@
 // ---------------------------------------------------------------------------
 
 import crypto from "node:crypto";
+import { monthContext } from "./slackTools.mjs";
 
 export const DEFAULT_MODEL = "gpt-4.1-mini";
 /** The models the Settings page offers (any other model id can be typed). US dollars per million tokens: input, output. */
@@ -94,10 +95,13 @@ const POLITE_NOT_READY = "I'm not fully set up yet (an AI key is missing in Rank
 const POLITE_BUSY = "I'm answering a few people at once. Please ask again in a minute.";
 const POLITE_ERROR = "Something went wrong on my side and I couldn't finish that. Please try again in a minute; if it keeps happening, tag Kalraj.";
 
-function systemPrompt({ asker, ownerName, today }) {
+function systemPrompt({ asker, ownerName, nowMs }) {
+  const mc = monthContext(nowMs);
   return [
     `You are RankLens, the assistant in Slack for a small agency's SEO team. The people asking are not developers: use short, plain words, no jargon. Keep answers brief: a few lines, or a short list. Write Slack formatting (*bold* with one asterisk, - for lists), no headings and no tables.`,
-    `Today is ${today}. Dates are Pacific time. You are talking with ${asker.name} (${asker.role === "owner" ? "the owner" : "team member"}).`,
+    `Today is ${mc.today} (Pacific time). The current month is ${mc.thisMonthName}, still running: its data is "so far". The last full month is ${mc.lastMonthName} (${mc.lastMonthStart} to ${mc.lastMonthEnd}). You are talking with ${asker.name} (${asker.role === "owner" ? "the owner" : "team member"}).`,
+    `MONTHS: when someone says "this month", they mean ${mc.thisMonthName} so far. A stored monthly report covers a FULL month, so the newest one is ${mc.lastMonthName}'s: say so ("${mc.lastMonthName} is the last full month: ...") and ALSO give ${mc.thisMonthName} to date (latest positions on computer and phone, and any change since ${mc.lastMonthName}, from tracked_keywords, rank_positions and rank_changes). Never present ${mc.lastMonthName} as this month. When they name a month, answer for that month only. Always say which month a figure belongs to.`,
+    `CLIENTS: people name clients loosely ("407", "nvs", a domain). Pass the name exactly as they said it to the tool: it finds the client. If one client fits, just use it: do NOT ask "do you mean ...?". Ask only when a tool says several clients fit, and then list them.`,
     `You can READ RankLens data with your tools: clients, keywords and their latest positions (computer and phone), map grid results, monthly reports, costs, tracking health, setup status. Use them; do not guess which client is meant if it is unclear: ask, or call list_clients.`,
     `NEVER invent a number, a position, a date or a name. If a tool returns nothing, an error or an empty answer, say plainly that the data is not there (and, if the tool said why, why). Say how recent a figure is when you know it.`,
     `You cannot change anything and you cannot spend money, run checks or scans, connect Google, approve or send a report, or delete anything. If someone asks you to DO or CHANGE something (add a keyword, build or send a report, run a scan, fix a problem, anything that is an action), do NOT do it and do not pretend to: call log_request with a one-line summary and then tell them it is logged for ${ownerName}. If they only ask a question, answer it from the data and do not log anything.`,
@@ -220,7 +224,7 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
 
   /** The reply for one question: the tool loop. */
   async function answer({ asker, ctx, history: hist }) {
-    const messages = [{ role: "system", content: systemPrompt({ asker, ownerName: store.ownerName(), today: new Date(now()).toLocaleDateString("en-US", { timeZone: "America/Los_Angeles", dateStyle: "full" }) }) }, ...hist];
+    const messages = [{ role: "system", content: systemPrompt({ asker, ownerName: store.ownerName(), nowMs: now() }) }, ...hist];
     const logged = [];
     for (let step = 0; step < MAX_STEPS; step++) {
       const r = await chat(messages);
