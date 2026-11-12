@@ -410,3 +410,13 @@ console.log("slack_work_items_check: all passed");
   assert.equal(s.personFilterIgnored, undefined);
   console.log("  ✓ no assignees anywhere: the person filter is ignored and said so; with assignees it still filters");
 }
+
+// ---- live-test fix (2026-11-12): in a thread, the AI repeated "Naveed has no tasks" without calling work_items: task questions force it ----
+{
+  const { wantsWorkItems } = await import("../server/slackBot.mjs");
+  for (const t of ["what should Naveed work on today?", "What should I do today", "what's on SoFlo's plate this month?", "check the work plan", "what's overdue for fick's", "show me Ali's tasks"])
+    assert.equal(wantsWorkItems(t), true, t);
+  for (const t of ["send the SoFlo Suds report PDF", "how are NVS rankings?", "I love you RankLens", "what is the map grid for 407?"])
+    assert.equal(wantsWorkItems(t), false, t);
+  console.log("  ✓ task questions force a fresh work_items read; reports, rankings and chat do not");
+}

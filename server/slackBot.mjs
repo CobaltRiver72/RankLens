@@ -112,6 +112,14 @@ export function teamLines(team) {
   return (team ?? []).slice(0, 30).map((m) => `- ${m.name} (${m.role === "owner" ? "owner" : "team"}): ${m.does ? `does ${m.does}` : "no notes yet on what they do"}`);
 }
 
+/** Is this a question about tasks ("what should Naveed work on", "what's on SoFlo's plate", "what's overdue", "check the work plan")? */
+export function wantsWorkItems(text) {
+  const t = String(text ?? "").toLowerCase().replace(/[’‘]/g, "'");
+  if (wantsReportPdf(t)) return false;
+  return /\bwhat (should|can|could|does|do|is|are)\b.{0,40}\b(do|doing|work on|working on|focus on|pick up|handle)\b/.test(t)
+    || /\b(plate|work ?plan|overdue|to-?do|tasks?|work items?|backlog)\b/.test(t);
+}
+
 function systemPrompt({ asker, ownerName, nowMs, isOwner = asker.role === "owner", team = [] }) {
   const mc = monthContext(nowMs);
   return [
@@ -121,6 +129,7 @@ function systemPrompt({ asker, ownerName, nowMs, isOwner = asker.role === "owner
     `CLIENTS: people name clients loosely ("407", "nvs", a domain). Pass the name exactly as they said it to the tool: it finds the client. If one client fits, just use it: do NOT ask "do you mean ...?". Ask only when a tool says several clients fit, and then list them.`,
     `REPORTS AS A FILE: when someone asks for a client's report, the PDF or the file, call report_pdf (client, and the month only if they named one; no month means the last full month). It attaches the PDF in this thread. A draft goes out marked DRAFT with a warning that it is not approved: never tell anyone it is fine to send a draft to the client. If it says exactReply, post that. You never build, approve or send a report to a client.`,
     `WORK AND TASKS: for "what's on <client>'s plate", "what's overdue", "check the work plan", "what did we finish this month" or "what should <person> do", call work_items. Give it the client when one is named; leave the client out to read every client. Tell the person how many there are and which are the most overdue first (client, task, how many days late). It shows a limited number and says how many more there are: say that, and offer to narrow it. Never make up a task or a due date; if work_items returns nothing, say there is no work like that. For "done this month" use show: done and finished_in: ${mc.thisMonth}. Most work has no assignee in RankLens: only say someone is assigned to a task when the tool shows an assignee.`,
+    `Earlier answers in this thread may be out of date or wrong: for any question about data, call the tools again; never repeat an earlier answer without checking.`,
     `THE TEAM (who does what):\n${teamLines(team).join("\n") || "- (no team list yet)"}\nA person can reach you as "@Naveed Ahmad" or just "Naveed": match them to this list by name (a first name is enough, ignore capital letters). WHAT SHOULD <PERSON> DO / WORK ON TODAY: if the person has notes on what they do, call work_items with every client, open work only (show open, no client; add kind or search words from what they do if the list is long), and pick the open tasks that match what they do, most overdue first (do NOT pass assignee for this: tasks have no assignees), across clients. Give the top few, each with the client, the task, how late it is, and a few words on why it fits ("citations: 9 days late"). If they have no notes on what they do, say so in one line (for example "I don't have notes on what Naveed does yet, so these are the most overdue overall:") and suggest the most overdue tasks across all clients. "What should I do" means the person asking. You only SUGGEST: you cannot assign, change or finish a task, and nobody can mark one done from Slack. If someone asks to assign, change, move or tick off a task, call log_request (it goes to ${ownerName}) and say it is logged.`,
     isOwner
       ? `${asker.name} is the owner: you may give a link into RankLens when it helps.`
@@ -267,8 +276,11 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
     const exact = []; // replies a tool wants said as they are (a refusal, a missing permission): not left to the AI's wording
     for (let step = 0; step < MAX_STEPS; step++) {
       // "send / pull the <client> report (PDF)": the first step must be report_pdf, never log_request (the AI read "send" as an action).
-      const forced = step === 0 && wantsReportPdf(ctx.text) && tools.definitions.some((d) => d.function?.name === "report_pdf");
-      const r = await chat(messages, forced ? { type: "function", function: { name: "report_pdf" } } : "auto");
+      // A task question ("what should Naveed work on") must read the tasks fresh: without this the AI repeated its own earlier answer in the
+      // thread ("Naveed has no tasks") instead of calling work_items.
+      const has = (n) => tools.definitions.some((d) => d.function?.name === n);
+      const force = step !== 0 ? null : wantsReportPdf(ctx.text) && has("report_pdf") ? "report_pdf" : wantsWorkItems(ctx.text) && has("work_items") ? "work_items" : null;
+      const r = await chat(messages, force ? { type: "function", function: { name: force } } : "auto");
       if (r.capped) return { text: POLITE_CAP, logged };
       if (!r.ok) {
         state.lastError = r.error;
