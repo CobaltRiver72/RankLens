@@ -67,6 +67,14 @@ export interface WorkItem extends Provenance {
   doneOn?: string;
   /** Owner-confirmed completion month when the day is unknown. */
   doneMonth?: string;
+  /** yyyy-mm-dd: the day the work started. Optional; with `startedMonth` it lets a report say "October to November 2026". */
+  startedOn?: string;
+  /** yyyy-mm: the month the work started, when the day is not known. */
+  startedMonth?: string;
+  /** yyyy-mm: which month's client report shows this item. Unset: the month it finished (doneOn's month, or doneMonth). */
+  reportMonth?: string;
+  /** The press release this item records (one work item per release). */
+  prReleaseId?: string;
   deliveredCount?: number;
   /** What changed afterwards, in the operator's own words. Self-reported. */
   observed?: string;
@@ -109,6 +117,7 @@ export interface WorkItem extends Provenance {
   policyVersion?: string;
   completionStage?: "configuration" | "first-result" | "research" | "monitoring" | "implementation" | "publication";
   originalEventIds?: string[];
+  /** The "show in client report" switch: false keeps the item out of every client report. Unset or true: shown. */
   reportEligible?: boolean;
   createdAt: number;
   updatedAt: number;

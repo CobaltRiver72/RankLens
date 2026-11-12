@@ -41,6 +41,7 @@ async function api(method, pathAndQuery, body) {
 
 const WINS = z.array(z.object({number:z.string().min(1).max(80),title:z.string().min(1).max(400),sentence:z.string().min(1).max(400)})).max(3).nullable().optional().describe("Up to three green win cards. Measured numbers only. null reverts to auto.");
 const DROPS = z.array(z.object({title:z.string().min(1).max(400),why:z.string().min(1).max(400),whatWeDo:z.string().min(1).max(400)})).max(100).nullable().optional().describe("Amber cards: title, why, whatWeDo. Explain every visible drop; do not invent causes. null reverts to auto.");
+const EXTRA_WORK = z.array(z.object({text:z.string().min(1).max(400),date:z.string().min(1).max(80)})).max(12).nullable().optional().describe('Lines this draft adds to "What we did this month": {text, date}, for example date "October 2026". A line whose words already appear in the list is shown once. null removes them.');
 const PRIORITIES = z.array(z.object({text:z.string().min(1).max(400),date:z.string().min(1).max(80)})).length(3).nullable().optional().describe("Three priorities with date pills. Dates must be agreed, never invented. null reverts to auto.");
 const SECTION = z.string().min(1).max(40).describe("A section id from report_layout (for example marketShare, rankings, ai, links, next).");
 const SELECTION = z
@@ -129,13 +130,14 @@ export function registerReportCustomTools(server) {
     "edit_report_draft",
     {
       title: "Edit one draft report: order, hide, notes, custom blocks",
-      description: "Edit ONE built monthly DRAFT; use dryRun to preview. Existing order/hide/show/blocks/notes/selection/kpis/content/numberStrip/resyncNumbers/note/glossary calls still work. New wins:[{number,title,sentence}] (up to 3), drops:[{title,why,whatWeDo}], priorities:[{text,date}] (exactly 3). Each new field accepts null to revert to auto. Cards use measured report numbers, known causes only and agreed dates. Plain words, short card sentences, no agency name, long dash, jargon, invented numbers or promised results. content uses report_layout.editable IDs: null inherits, auto:true restores automatic copy. Edits retain history and survive rebuilds; approved reports are locked. Opening note precedes Part 1; final-text glossary precedes closing. Never approves, sends or emails.",
+      description: "Edit ONE built monthly DRAFT; use dryRun to preview. Existing order/hide/show/blocks/notes/selection/kpis/content/numberStrip/resyncNumbers/note/glossary calls still work. New wins:[{number,title,sentence}] (up to 3), drops:[{title,why,whatWeDo}], priorities:[{text,date}] (exactly 3), extraWork:[{text,date}] (up to 12 lines added to \"What we did this month\"). Each new field accepts null to revert to auto. Cards use measured report numbers, known causes only and agreed dates. Plain words, short card sentences, no agency name, long dash, jargon, invented numbers or promised results. content uses report_layout.editable IDs: null inherits, auto:true restores automatic copy. Edits retain history and survive rebuilds; approved reports are locked. Opening note precedes Part 1; final-text glossary precedes closing. Never approves, sends or emails.",
       inputSchema: {
         project: PROJECT,
         month: MONTH.optional().describe("The report month (default: last month)."),
         wins: WINS,
         drops: DROPS,
         priorities: PRIORITIES,
+        extraWork: EXTRA_WORK,
         content: CONTENT.optional(),
         note: z.object({text:z.string().min(1).max(2000)}).nullable().optional().describe("This draft opening note. null reverts to the client or agency. Plain paragraphs and a **bold title**; always before the short version."),
         glossary: z.record(z.string().max(100), z.union([z.string().min(1).max(600), z.null(), z.literal(false)])).optional().describe("{ term: definition | null | false }: override a definition for this draft, revert to shared, or hide. Terms from report_layout.glossary. Final visible words choose entries automatically; glossary is before the closing panel."),
@@ -154,13 +156,13 @@ export function registerReportCustomTools(server) {
         dryRun: DRY_RUN,
       },
     },
-    guarded(async ({ project, month, order, hide, show, blocks, notes, selection, kpis, content, numberStrip, resyncNumbers, note, glossary, wins, drops, priorities, dryRun }) => {
+    guarded(async ({ project, month, order, hide, show, blocks, notes, selection, kpis, content, numberStrip, resyncNumbers, note, glossary, wins, drops, priorities, extraWork, dryRun }) => {
       const p = await resolveProject(project);
       const m = month ?? lastMonth();
-      const patch = Object.fromEntries(Object.entries({ order, hide, show, blocks, notes, selection, kpis, content, numberStrip, resyncNumbers, note, glossary, wins, drops, priorities }).filter(([, v]) => v !== undefined));
+      const patch = Object.fromEntries(Object.entries({ order, hide, show, blocks, notes, selection, kpis, content, numberStrip, resyncNumbers, note, glossary, wins, drops, priorities, extraWork }).filter(([, v]) => v !== undefined));
       if (!Object.keys(patch).length) throw new Error("Nothing to edit: give order, hide, show, blocks, notes, selection or kpis.");
       const r = await api("POST", `/edits?client=${q(p.id)}&month=${q(m)}`, { patch, by: "claude", dryRun: !!dryRun });
-      const changes = ["order", "hide", "show", "blocks", "notes", "selection", "kpis", "content", "numberStrip", "note", "glossary", "wins", "drops", "priorities"].filter((k) => JSON.stringify(r.before[k]) !== JSON.stringify(r.after[k])).map((k) => ({ field: k, before: r.before[k], after: r.after[k] }));
+      const changes = ["order", "hide", "show", "blocks", "notes", "selection", "kpis", "content", "numberStrip", "note", "glossary", "wins", "drops", "priorities", "extraWork"].filter((k) => JSON.stringify(r.before[k]) !== JSON.stringify(r.after[k])).map((k) => ({ field: k, before: r.before[k], after: r.after[k] }));
       if (resyncNumbers && JSON.stringify(r.headlineBefore) !== JSON.stringify(r.headlineAfter)) changes.push({field:"headline",before:r.headlineBefore,after:r.headlineAfter});
       const warningsLoaded = r.warningsLoaded ?? !!r.layout;
       const warnings = [...(r.layout?.warnings ?? []), ...(r.warning ? [r.warning] : []), ...(r.layoutWarning ? [r.layoutWarning] : []), ...(!warningsLoaded && !r.layoutWarning ? ["Detailed report warnings were not loaded. Read report_layout for review."] : [])];
