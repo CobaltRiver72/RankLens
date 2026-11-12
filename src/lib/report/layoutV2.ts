@@ -80,7 +80,7 @@ function indexText(items: readonly PublicIndexObservation[]): string {
 function publisherHost(raw:string):string {const url=normalizeSyndicationUrl(raw);return url?new URL(url).hostname.toLowerCase().replace(/^www\./,''):'';}
 const distributor=(p:{url:string;outlet:string})=>/(?:^|\.)abnewswire\.com$/i.test(publisherHost(p.url))||/\bab\s*newswire\b/i.test(p.outlet);
 const outletRank=(p:{url:string;outlet:string})=>{const host=publisherHost(p.url);return host==='apnews.com'?0:host==='usatoday.com'?1:host==='streetinsider.com'?2:findOutletLogo(p.outlet,p.url)||/\b(?:abc|cbs|nbc|fox|news|television)\b/i.test(p.outlet)||/^(?:k|w)[a-z]{3}(?:\.|\d)/i.test(host)?3:4;};
-function publicationStrip(campaigns: readonly PublicationCampaign[],selection?:{include?:string[];pin?:string[];limit?:number},highlightOrder?:readonly string[]): string {
+function publicationStrip(campaigns: readonly PublicationCampaign[],selection?:{include?:string[];pin?:string[];limit?:number},highlightOrder?:readonly string[],reportMonth?:string): string {
   const entries=campaigns.flatMap(c=>c.placements.filter(p=>normalizeSyndicationUrl(p.url)&&p.outlet.trim()&&!distributor(p)).map(p=>({c,p})));
   const include=selection?.include??[],pin=selection?.pin??[],manual=include.length>0||pin.length>0||selection?.limit!==undefined;
   const rank=(list:readonly string[],item:typeof entries[number])=>{const a=list.indexOf(item.p.url),b=list.indexOf(item.c.releaseId);return Math.min(a<0?Infinity:a,b<0?Infinity:b);};
@@ -101,7 +101,11 @@ function publicationStrip(campaigns: readonly PublicationCampaign[],selection?:{
     const indexing=indexText(p.indexing??[]);
     const headline=cleanHeadline(c.headline);
     // One date, the month it was published; no campaign label (the campaign month is not the date a reader cares about).
-    const campaign=`${headline&&(headlinesByMonth.get(c.campaignMonth)?.size??0)>1?`${E(headline)}${c.publishedOn?' · ':''}`:''}${c.publishedOn?`Published ${day(c.publishedOn)}`:''}`;
+    // "<Month Year> campaign · " only for an OLDER campaign shown in a later report; this month's campaign (or a later stored month) prints just the published month.
+    const older=!!reportMonth&&/^\d{4}-(0[1-9]|1[0-2])$/.test(c.campaignMonth)&&c.campaignMonth<reportMonth;
+    const campaignMonthName=older?new Date(`${c.campaignMonth}-01T00:00:00Z`).toLocaleDateString("en-US",{month:"long",year:"numeric",timeZone:"UTC"}):"";
+    const parts=[...(headline&&(headlinesByMonth.get(c.campaignMonth)?.size??0)>1?[E(headline)]:[]),...(older?[`${E(campaignMonthName)} campaign`]:[]),...(c.publishedOn?[`Published ${day(c.publishedOn)}`]:[])];
+    const campaign=parts.join(' · ');
     return `<a class="publication-outlet" data-report-key="${esc(publicationCardKey(c.releaseId,url))}" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${logo}<span>${E(p.outlet)}${campaign?`<small>${campaign}</small>`:''}${indexing?`<small>${esc(indexing)}</small>`:''}</span></a>`;
   }).join('');
   return links?`<div class="publication-campaign" data-report-key="publication-gallery"><h3 class="s">Your press release appeared on</h3>${headlines.map(headline=>`<p class="publication-headline">${E(headline)}</p>`).join('')}<div class="publication-highlight"><div class="publication-outlets">${links}</div></div></div>`:'';
@@ -200,7 +204,7 @@ export function v2Sections(input: ClientReport, _brand?: BrandSpec): IdSection[]
   const press=ownerPressStatus(r),published=press?.state==='published'||(!press&&releases.some(p=>p.status==='published'));
   const prLine=press?.line??(published?'Your press release is published.':'Your press release is being prepared.');
   const publicCampaigns=campaigns;
-  add("pr","Press release and links","Your press release and new links",`<p data-report-key="publication-status">${esc(prLine)}</p>${publicationStrip(publicCampaigns,r.custom?.selection?.pr,(r as ClientReport & {publicationHighlightOrder?:string[]}).publicationHighlightOrder)}${liveLinks.length?datedLinkTable(liveLinks):''}`);
+  add("pr","Press release and links","Your press release and new links",`<p data-report-key="publication-status">${esc(prLine)}</p>${publicationStrip(publicCampaigns,r.custom?.selection?.pr,(r as ClientReport & {publicationHighlightOrder?:string[]}).publicationHighlightOrder,r.month)}${liveLinks.length?datedLinkTable(liveLinks):''}`);
 
   const b=r.gbp;
   const profileAttribution=b?`<h3 class="s">Website visits from your profile link</h3>${b.visits?tiles(tile(listingVisitLabels.visits,num(b.visits.visits),b.visits.before==null?noEarlier:`${num(b.visits.before)} before`,"gbp-sessions")+tile(listingVisitLabels.leads,num(b.visits.leads),"Events, not unique customers.","gbp-leads")):empty(b.visitsStatus?.reason??"Profile-link attribution is unavailable. Zero tagged visits would not prove zero profile traffic.")}${source(`Google Analytics profile-link attribution. ${period(b.visitsStatus?.period)}. ${b.visitsStatus?.timeZone??"Property time zone not recorded"}. Lead events: ${(b.visitsStatus?.leadEvents??[]).join(", ")||"not configured"}. This is separate from native profile actions.`)}`:"";
