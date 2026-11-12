@@ -179,7 +179,13 @@ const LINES = {
 
 /** The kind of sweet message this is ("love", "thanks", …), or null when it is anything else (a question, a request). */
 export function sweetKind(text) {
-  const t = String(text ?? "").replace(/<@[^>]+>/g, " ").replace(/[’‘]/g, "'").replace(/\s+/g, " ").trim();
+  const t = String(text ?? "")
+    .replace(/<@[^>]+>/g, " ")
+    .replace(/[’‘]/g, "'")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^@?rank\s?lens\b[\s,:!]*/i, "") // a leading @RankLens left by Slack
+    .replace(new RegExp(`[?!.,]+\\s+(${PET})(?=[\\s!?.,]*$)`, "iu"), " $1"); // "How are you? Sweetheart!" → "How are you Sweetheart!"
   if (!t || t.length > 80 || /[?]/.test(t.replace(/\?+$/, ""))) return null;
   for (const k of KINDS) if (k.tests.some((r) => r.test(t))) return k.kind;
   return null;

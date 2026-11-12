@@ -274,7 +274,11 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
       state.botUserId = botId;
       const asker = await whoIs(event.user);
       const text = await mentionsToNames(event.text, botId);
-      const sweet = sweetReply(text, asker);
+      // "Sir" for the owner. Until an owner is set in Settings → Slack bot → Team, the owner's first name (Kalraj) stands in.
+      const noOwnerSet = !store.team().some((m) => m.role === "owner");
+      const first = (s) => String(s ?? "").trim().split(/\s+/)[0].toLowerCase();
+      const ownerLike = asker.role === "owner" || (noOwnerSet && first(asker.name) === first(store.ownerName()));
+      const sweet = sweetReply(text, ownerLike ? { ...asker, role: "owner" } : asker);
       if (sweet) return void (await post(channel, threadTs, sweet));
       if (!env.OPENAI_API_KEY) return void (await post(channel, threadTs, POLITE_NOT_READY));
       if (!text) return void (await post(channel, threadTs, "Hi! Ask me about a client's keywords, rankings, map grid, reports, costs or tracking. If you want something done, I'll log it for Kalraj."));

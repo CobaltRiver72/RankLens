@@ -15,7 +15,7 @@ const kinds = {
   praise: ["good bot", "great job", "nice work ranklens", "you rock", "well done"],
   morning: ["good morning", "Good morning RankLens ☀️", "gm", "morning boss"],
   night: ["good night", "gn ranklens", "sweet dreams"],
-  hello: ["how are you?", "how's it going ranklens", "what's up"],
+  hello: ["how are you?", "how's it going ranklens", "what's up", "How are you? Sweetheart!", "@RankLens how are you?"],
   loveSeo: ["do you love SEO?", "ranklens do you love seo", "do you like rankings?"],
   loveMost: ["who do you love most ranklens or seo or me?", "Who do you love more, SEO or me?", "who is your favourite", "who's your crush ranklens?"],
   loveMe: ["do you love me?", "am I your favourite?"],
