@@ -19,7 +19,7 @@ When Kalraj marks the request done or declined (Requests screen, or Claude's `up
 ## Hard rules (in the code)
 
 - **No spending, no writes.** The AI can only call the tools in `BOT_TOOLS` (`server/slackTools.mjs`): reads of the MCP's own functions, run
-  in-process, plus `log_request`. A name not in that table is refused; the MCP's write and paid tools are not even kept in memory.
+  in-process (`work_items` runs the MCP's `list_work_items`), plus `log_request`. A name not in that table is refused; the MCP's write and paid tools are not even kept in memory.
 - **Daily AI limit.** Every OpenAI call is reserved against the spend guard's `openaiUsd` limit (Settings → Daily limits → "Slack bot (OpenAI
   answers)", default $3/day, `MAX_OPENAI_USD_PER_DAY`) *before* it is made, then settled from the token counts OpenAI returns. At the limit the
   bot answers politely and stops.
@@ -35,6 +35,31 @@ When Kalraj marks the request done or declined (Requests screen, or Claude's `up
   One match is used with no question; two or more are listed to ask about; none lists the clients.
 - "This month" is the current month so far. A stored monthly report covers a full month, so `monthly_report` with no month labels the last full month
   and points at the current month to date (`tracked_keywords`, `rank_positions`, `rank_changes`). A named month is answered for that month only.
+
+## Tasks (`work_items`) and who does what
+
+The bot reads the **real work items**, not just counts. `work_items` runs the MCP's own `list_work_items` (one client, or every client in turn), then
+filters, sorts and caps the answer in `server/slackTools.mjs`. It is read-only; the MCP's write tools (`update_work_item`, `complete_work_item`, ...)
+are not kept in memory and a name that is not in `BOT_TOOLS` is refused.
+
+- **Each item:** client, title, kind, status (planned / in progress / done), priority, due day, overdue yes/no and by how many days, assignee (RankLens's
+  `owner` field, empty on most work), done day (or done month when only the month is known), and the page or keyword it is about.
+- **Filters:** one client (a loose name), all clients (leave the client out), `show` open (default) / overdue / done / all, `finished_in` (yyyy-mm, for "done this
+  month"), `kind` (loose: "citations", "gbp post"), `assignee` (a first name or "@Naveed Ahmad" is enough; it only matches work that has an assignee), `search`
+  (a word in the title, page or client name). Dropped items are never shown.
+- **Order and cap:** open work is most overdue first, then soonest due, then high priority first. Done work is newest first. It shows 25 by default
+  (`limit` 1 to 40) and says how many more there are (`more`); with all clients it adds a per-client count of open and overdue.
+- **If nobody has an assignee** the result says so and the bot must not pretend anyone owns a task.
+
+**Settings → Slack bot → Team** has an optional free-text **Does** per person ("link building, citations, GBP posts", up to 300 characters). It is saved in
+a nullable `does` column on `slack_team` (added to older databases when the store opens, add-only). The bot is given every person's name, role and `does`
+(never their Slack id) at each question, so a change is used at once. Add or update is the only way a person changes (the **Remove** button and
+`DELETE /api/slack/team` are gone: nothing in RankLens is deleted). A `PUT` that leaves `does` out keeps what was there; an empty `does` clears it.
+
+- **"What should Naveed work on today?"** (Slack arrives as `@Naveed Ahmad`; the bot matches it to the team list by name, a first name is enough.) With a
+  `does`, it reads open work across all clients and picks the tasks that fit, most overdue first, with a few words on why. Without one, it says it has no
+  notes on what that person does and suggests the most overdue tasks overall.
+- **It only suggests.** Assigning, changing, moving or ticking off a task is a `log_request` for the owner, as for any change. There is no "mark done" from Slack.
 
 ## Slack scopes (bot token)
 
@@ -71,4 +96,4 @@ OpenAI Chat Completions with tool calling. Default `gpt-4.1-mini`; change it in 
 
 ## Tests
 
-`node test/slack_bot_check.mjs` (fake Slack, fake OpenAI, real spend guard and store), `node test/slack_report_pdf_check.mjs` (report PDFs; a fake PDF maker, never Chrome), `node test/slack_store_check.mjs`.
+`node test/slack_bot_check.mjs` (fake Slack, fake OpenAI, real spend guard and store), `node test/slack_work_items_check.mjs` (work_items filters, sorting and cap; Team `does`, old databases upgraded, no DELETE; the team list the bot is given), `node test/slack_report_pdf_check.mjs` (report PDFs; a fake PDF maker, never Chrome), `node test/slack_store_check.mjs`.

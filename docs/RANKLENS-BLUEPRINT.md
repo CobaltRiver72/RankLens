@@ -3348,8 +3348,10 @@ RankLens's own data, but when someone asks for a change or an action it **does n
   the request was asked in (`<@asker> #12 is done: <note>`); accepted does not. If Slack can't be reached the change is saved and the server retries
   every minute. A request is never deleted; every change is kept in its history.
 - **MCP**: `list_requests` (filter from / for / status / client), `update_request` (Kalraj's action only; `dryRun` shows the Slack message first).
-- **Settings → Slack bot**: setup steps and the request URL, the AI model (default `gpt-4.1-mini`), and **Team** (Slack member id ↔ name ↔ role owner/team;
-  an unknown Slack user is team). The keys (Slack bot token and signing secret, OpenAI) are in Settings → Keys and tokens. The bot's AI spend has its own
+- **Settings → Slack bot**: setup steps and the request URL, the AI model (default `gpt-4.1-mini`), and **Team** (Slack member id ↔ name ↔ role owner/team ↔
+  **Does**, optional free text such as "link building, citations": the bot reads it to suggest tasks; **Edit** loads a person into the row below,
+  **Add or update** saves; there is no Remove; an unknown Slack user is team). The bot can list real tasks (title, client, kind, due, overdue, done) for
+  "what's on X's plate", "what's overdue" and "what should Naveed do", and only suggests: changes are Requests. The keys (Slack bot token and signing secret, OpenAI) are in Settings → Keys and tokens. The bot's AI spend has its own
   daily limit in Settings → Daily limits.
 
 ---

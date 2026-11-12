@@ -260,7 +260,7 @@ let requestId;
   assert.equal(mcpCalls.length, 0, "no handler beside the reads was ever invoked");
   const names = openaiCalls.length ? [] : BOT_TOOLS.map((t) => t.name);
   assert.ok(!names.some((x) => /^(add|update|set|create|run|build|approve|connect|delete|upsert|apply|import|queue|grid_scan|send)/.test(x)), `bot tool names are reads: ${names}`);
-  const READS = new Set(["fleet_overview", "get_project", "onboarding_status", "list_tracked_keywords", "positions_table", "grid_results", "cost_report", "tracking_health_check", "rank_movers"]);
+  const READS = new Set(["fleet_overview", "get_project", "onboarding_status", "list_tracked_keywords", "positions_table", "grid_results", "cost_report", "tracking_health_check", "rank_movers", "list_work_items"]);
   for (const m of ALLOWED_MCP_READS) assert.ok(READS.has(m), `${m} is a known read`);
   // Even a handler map that holds write tools hands the AI only the allowed reads.
   const real = await captureMcpReads();

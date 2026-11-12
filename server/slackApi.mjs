@@ -4,9 +4,9 @@
 //   GET    /api/slack/status                  what is set up (never a key), the AI model, the request URL, the last event, counts of requests
 //   PUT    /api/slack/settings                { model?, sendDraftPdfs? }   the AI model the bot answers with (empty: back to the default); whether a DRAFT
 //                                             report's PDF may be sent to the team (default on; off: the bot logs a Request for Kalraj to approve it)
-//   GET    /api/slack/team                    Settings → Team: Slack user id ↔ name ↔ role
-//   PUT    /api/slack/team                    { slackId, name, role: owner|team }
-//   DELETE /api/slack/team?slackId=
+//   GET    /api/slack/team                    Settings → Team: Slack user id ↔ name ↔ role ↔ does (what they work on)
+//   PUT    /api/slack/team                    { slackId, name, role: owner|team, does? }   add or update a person (does left out: kept as it was)
+//                                             There is no DELETE: a person is updated, never removed.
 //   GET    /api/requests?from=&for=&status=&client=&limit=&offset=     the Requests inbox (newest first) with counts by status
 //   GET    /api/requests/one?id=              one request with its history
 //   POST   /api/requests/update?id=           { status?: new|accepted|done|declined, note? }  Kalraj's action. Done or declined is posted back in the thread.
@@ -56,7 +56,6 @@ export function createSlackApi({ store, bot, sendJson, log = console }) {
       if (p === "/api/slack/team") {
         if (req.method === "GET") return sendJson(res, 200, { ok: true, team: store.team() }), true;
         if (req.method === "PUT") return sendJson(res, 200, { ok: true, team: store.setTeamMember(await body(req)) }), true;
-        if (req.method === "DELETE") return sendJson(res, 200, { ok: true, team: store.removeTeamMember(q("slackId") ?? "") }), true;
       }
       if (p === "/api/requests" && req.method === "GET") {
         const status = q("status");

@@ -1,10 +1,11 @@
 // ---------------------------------------------------------------------------
 // Settings → Slack bot: whether the RankLens bot is ready (the three keys live in Keys and tokens), the address to give Slack, the AI model it
-// answers with, and the Team list (a Slack member id ↔ a name ↔ a role). Unknown Slack people count as team. Server: server/slackApi.mjs.
+// answers with, and the Team list (a Slack member id ↔ a name ↔ a role ↔ what they do). Unknown Slack people count as team. A person is added or
+// updated here, never removed. Server: server/slackApi.mjs.
 // ---------------------------------------------------------------------------
 
 import * as React from "react";
-import { Loader2, MessageSquare, Trash2 } from "lucide-react";
+import { Loader2, MessageSquare, Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Chip } from "@/components/ui/chip";
@@ -18,7 +19,16 @@ interface Member {
   slackId: string;
   name: string;
   role: "owner" | "team";
+  /** What they work on, free text ("link building, citations"). Empty: nothing noted. */
+  does: string;
 }
+interface Draft {
+  slackId: string;
+  name: string;
+  role: "owner" | "team";
+  does: string;
+}
+const EMPTY_DRAFT: Draft = { slackId: "", name: "", role: "team", does: "" };
 interface Status {
   configured: { slackToken: boolean; signingSecret: boolean; openai: boolean };
   ready: boolean;
@@ -57,7 +67,7 @@ export function SlackSettings() {
   const [model, setModel] = React.useState("");
   const [busy, setBusy] = React.useState<string | null>(null);
   const [msg, setMsg] = React.useState<{ tone: "good" | "bad"; text: string } | null>(null);
-  const [draft, setDraft] = React.useState<{ slackId: string; name: string; role: "owner" | "team" }>({ slackId: "", name: "", role: "team" });
+  const [draft, setDraft] = React.useState<Draft>(EMPTY_DRAFT);
 
   const load = React.useCallback(async () => {
     try {
@@ -161,7 +171,7 @@ export function SlackSettings() {
         <div className="min-w-0">
           <h3 className="text-sm font-semibold">Team</h3>
           <p className="text-xs text-muted-foreground">
-            Who is who in Slack: the Slack member id (Slack → their profile → ⋮ → Copy member ID), the name requests show, and a role. Anyone not listed is treated as team, under the name Slack shows. Requests are for the owner by default.
+            Who is who in Slack: the Slack member id (Slack → their profile → ⋮ → Copy member ID), the name requests show, a role, and what they do. The bot reads "Does" when someone asks "what should Naveed work on today": it suggests open tasks that fit, most overdue first. It only suggests; changes still go to you as requests. Anyone not listed is treated as team, under the name Slack shows. Requests are for the owner by default. To change a person, use Edit or fill the row below with the same Slack member id.
           </p>
         </div>
         {st && st.team.length > 0 && (
@@ -171,10 +181,11 @@ export function SlackSettings() {
                 <div className="min-w-0">
                   <span className="font-medium">{m.name}</span> <Chip variant={m.role === "owner" ? "info" : "neutral"}>{m.role}</Chip>{" "}
                   <span className="text-xs text-muted-foreground">{m.slackId}</span>
+                  <div className="text-xs text-muted-foreground">{m.does ? `Does: ${m.does}` : "Does: not set yet"}</div>
                 </div>
-                <Button size="sm" variant="ghost" aria-label={`Remove ${m.name}`} disabled={!!busy} onClick={() => void run(`rm-${m.slackId}`, async () => void (await call(`/api/slack/team?slackId=${encodeURIComponent(m.slackId)}`, "DELETE")), "Removed.")}>
-                  <Trash2 />
-                  Remove
+                <Button size="sm" variant="ghost" aria-label={`Edit ${m.name}`} disabled={!!busy} onClick={() => setDraft({ slackId: m.slackId, name: m.name, role: m.role, does: m.does })}>
+                  <Pencil />
+                  Edit
                 </Button>
               </li>
             ))}
@@ -186,7 +197,7 @@ export function SlackSettings() {
             e.preventDefault();
             void run("team", async () => {
               await call("/api/slack/team", "PUT", draft);
-              setDraft({ slackId: "", name: "", role: "team" });
+              setDraft(EMPTY_DRAFT);
             }, "Saved.");
           }}
         >
@@ -201,6 +212,9 @@ export function SlackSettings() {
               <option value="team">Team</option>
               <option value="owner">Owner</option>
             </Select>
+          </Field>
+          <Field label="Does (what they work on)" help="Optional. For example: link building, citations, GBP posts.">
+            <Input value={draft.does} maxLength={300} onChange={(e) => setDraft({ ...draft, does: e.target.value })} placeholder="link building, citations, GBP posts" />
           </Field>
           <div>
             <Button type="submit" disabled={!!busy || !draft.slackId || !draft.name.trim()}>

@@ -5,6 +5,8 @@
 //           through the in-process transport (mcp/vaultSource.mjs setTransport), never an HTTP call to our own address (Hostinger refuses it).
 //           They are looked up BY NAME in a fixed table (BOT_TOOLS): a name that is not in it is refused, so no write tool of the MCP, and no
 //           paid one, can be reached from Slack whatever the AI asks for.
+//           work_items lists the real work items (title, client, kind, due, overdue, assignee, done date) by running the MCP's own list_work_items
+//           for one client or for every client, then filtering, sorting (most overdue first) and capping the answer here. It only reads.
 //   Writes  exactly one: log_request, which only adds a row to the Requests inbox (slackStore.mjs). It changes nothing about any client.
 //
 // report_pdf prints a STORED monthly report to PDF (the same function as the app's /api/reports/pdf route) and hands it to the bot to attach in the
@@ -15,6 +17,7 @@
 // ---------------------------------------------------------------------------
 
 import { reportFileName } from "../src/lib/reports/fileName.ts";
+import { effectiveDue } from "../src/lib/work/board.ts";
 
 /** How much of one tool's answer the AI is shown. */
 const MAX_RESULT_CHARS = 14000;
@@ -180,6 +183,27 @@ export const BOT_TOOLS = [
     pick: ["project"],
   },
   {
+    name: "work_items",
+    mcp: null,
+    mcpReads: ["list_work_items"],
+    description:
+      "The real work items from the Work Plan and Work Log: title, client, kind, status, due day, whether it is overdue (and by how many days), who it is assigned to when RankLens has that, and the day it was done. Use it for \"what is on <client>'s plate\", \"what is overdue\", \"check the work plan\", \"what did we finish this month\" and \"what should <person> do\". Leave project out to read EVERY client. show: open (default: planned and in progress), overdue, done, or all. Open work comes back most overdue first, then soonest due; done work newest first. It shows a limited number and says how many more there are: narrow it (one client, a kind, a search word) to see the rest. It never changes anything.",
+    parameters: {
+      type: "object",
+      properties: {
+        project: { ...PROJECT_PROP, description: "One client, however the person named it. Leave out for all clients." },
+        show: { type: "string", enum: ["open", "overdue", "done", "all"], description: "Default open." },
+        finished_in: { type: "string", description: "yyyy-mm. Only done work finished in that month (\"done this month\": this month, from your instructions)." },
+        kind: { type: "string", description: "A kind of work, loosely (for example \"citation\", \"link\", \"gbp post\", \"page\", \"redirect\")." },
+        assignee: { type: "string", description: "A person's name (first name is enough). Only matches work RankLens has assigned to them; most work has no assignee." },
+        search: { type: "string", description: "A word in the title, the page or keyword it is about, or the client's name." },
+        limit: { type: "integer", description: "How many to show, 1 to 40 (default 25)." },
+      },
+      additionalProperties: false,
+    },
+    pick: ["project", "show", "finished_in", "kind", "assignee", "search", "limit"],
+  },
+  {
     name: "my_requests",
     mcp: null,
     description: "The Requests logged for Kalraj from Slack, with their status (new, accepted, done, declined). Use it when someone asks what happened to a request.",
@@ -206,7 +230,7 @@ export const BOT_TOOLS = [
 ];
 
 /** The MCP read tools the bot may reach. Anything else is refused. Kept as its own list so a test can hold it to "reads only". */
-export const ALLOWED_MCP_READS = new Set(BOT_TOOLS.filter((t) => t.mcp).map((t) => t.mcp));
+export const ALLOWED_MCP_READS = new Set(BOT_TOOLS.flatMap((t) => (t.mcp ? [t.mcp] : (t.mcpReads ?? []))));
 
 /** The tool list in the shape OpenAI's Chat Completions takes. */
 export const openaiToolList = () => BOT_TOOLS.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.parameters } }));
@@ -222,6 +246,7 @@ function picked(def, args) {
     const t = def.parameters.properties[k];
     if (t.type === "string" && typeof v === "string") out[k] = clip(v);
     else if (t.type === "boolean" && typeof v === "boolean") out[k] = v;
+    else if (t.type === "integer" && typeof v === "number" && Number.isFinite(v)) out[k] = Math.round(v);
     else if (t.type === "array" && Array.isArray(v)) out[k] = v.filter((x) => typeof x === "string").slice(0, 100).map((x) => clip(x));
   }
   return out;
@@ -243,6 +268,7 @@ export async function captureMcpReads() {
     ["costs.mjs", "registerCostTools"],
     ["site.mjs", "registerSiteTools"],
     ["trackingHealthCheck.mjs", "registerTrackingHealthCheckTools"],
+    ["work.mjs", "registerWorkTools"],
   ];
   for (const [file, fn] of mods) (await import(`../mcp/tools/${file}`))[fn](fake);
   // Keep only what the bot may reach: the write tools registered beside them are dropped here, not just left unlisted.
@@ -297,6 +323,112 @@ export function createSlackTools({ handlers, store, listClients, readReport, rep
   }
   const mcp = async () => (typeof handlers === "function" ? (loaded ??= await handlers()) : handlers);
 
+  /**
+   * The work items, read with the MCP's own list_work_items (one client, or every client in turn), then filtered, sorted and capped here.
+   * Open work: most overdue first, then soonest due. Done work: newest first. The answer says how many more there are than it shows.
+   */
+  async function workItems(args) {
+    const h = (await mcp()).get("list_work_items");
+    if (!h) return { text: JSON.stringify({ error: "That read is not available on this server right now." }), isError: true, wrote: false };
+    const today = monthContext(now()).today;
+    const show = ["open", "overdue", "done", "all"].includes(args.show) ? args.show : "open";
+    const finishedIn = /^\d{4}-(0[1-9]|1[0-2])$/.test(args.finished_in ?? "") ? args.finished_in : null;
+    const limit = Math.min(Math.max(Number(args.limit) || 25, 1), 40);
+    const all = await clients();
+    const targets = args.project ? all.filter((c) => c.id === args.project) : all;
+    const status = show === "open" || show === "overdue" ? ["planned", "doing"] : show === "done" ? ["done"] : ["planned", "doing", "done"];
+    const rows = [];
+    const unread = [];
+    const readClient = async (c) => {
+      let cursor;
+      for (let page = 0; page < 6; page++) {
+        const r = textOf(await h({ project: c.id, status, ...(show === "overdue" ? { overdue: true } : {}), pageSize: 500, ...(cursor ? { cursor } : {}) }));
+        let j = null;
+        try {
+          j = JSON.parse(r.text);
+        } catch {
+          /* not JSON: counted as unread below */
+        }
+        if (r.isError || !Array.isArray(j?.rows)) return void unread.push(c.name);
+        for (const w of j.rows) rows.push({ ...w, client: c.name });
+        if (!j.nextCursor) return;
+        cursor = j.nextCursor;
+      }
+    };
+    for (let i = 0; i < targets.length; i += 6) await Promise.all(targets.slice(i, i + 6).map(readClient));
+
+    const norm = (v) => String(v ?? "").toLowerCase().replace(/^@/, "").replace(/[^a-z0-9]+/g, " ").trim();
+    const kindQ = norm(args.kind).replace(/ /g, "").replace(/s$/, ""); // "citations" finds "Citation / directory"
+    const searchQ = norm(args.search);
+    const whoQ = norm(args.assignee).split(" ").filter(Boolean);
+    const isOpen = (w) => w.status === "planned" || w.status === "doing";
+    const finishedOf = (w) => w.doneOn || w.doneMonth || null;
+    const kept = rows.filter((w) => {
+      if (w.status === "dropped") return false;
+      if (show === "overdue" && !w.overdue) return false;
+      if (finishedIn && w.status === "done" && !String(finishedOf(w) ?? "").startsWith(finishedIn)) return false;
+      if (kindQ && !`${norm(w.kind)}${norm(w.kindLabel)}`.replace(/ /g, "").includes(kindQ)) return false;
+      if (searchQ && !norm(`${w.title} ${w.subject} ${w.kindLabel} ${w.client}`).includes(searchQ)) return false;
+      if (whoQ.length) {
+        const owner = norm(w.owner).split(" ").filter(Boolean);
+        if (!owner.length || !whoQ.every((t) => owner.some((o) => o.startsWith(t) || (o.length >= 3 && t.startsWith(o))))) return false;
+      }
+      return true;
+    });
+    const dueKey = (w) => (w.dueOn || w.plannedFor ? effectiveDue(w) : "9999-99-99");
+    const rank = { high: 0, medium: 1, low: 2 };
+    kept.sort((a, b) => {
+      if (isOpen(a) !== isOpen(b)) return isOpen(a) ? -1 : 1;
+      if (!isOpen(a)) return String(finishedOf(b) ?? "").localeCompare(String(finishedOf(a) ?? "")) || a.client.localeCompare(b.client);
+      return (b.overdue ? 1 : 0) - (a.overdue ? 1 : 0) || dueKey(a).localeCompare(dueKey(b)) || (rank[a.priority] ?? 1) - (rank[b.priority] ?? 1) || a.client.localeCompare(b.client);
+    });
+    const daysLate = (w) => Math.max(0, Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${effectiveDue(w)}T00:00:00Z`)) / 86400_000));
+    const out = (w) => ({
+      client: w.client,
+      title: clip(w.title, 140),
+      kind: w.kindLabel || w.kind,
+      status: w.status === "doing" ? "in progress" : w.status,
+      priority: w.priority ?? null,
+      due: w.dueOn ?? null,
+      plannedFor: w.plannedFor ?? null,
+      overdue: isOpen(w) ? !!w.overdue : null,
+      ...(isOpen(w) && w.overdue ? { daysOverdue: daysLate(w) } : {}),
+      assignee: w.owner || null,
+      doneOn: w.status === "done" ? finishedOf(w) : null,
+      about: w.subject?.includes(": ") ? clip(w.subject, 90) : null, // "page: https://…", not just "site"
+    });
+    const shown = kept.slice(0, limit);
+    const byClient = new Map();
+    for (const w of kept) {
+      const c = byClient.get(w.client) ?? { client: w.client, open: 0, overdue: 0, done: 0 };
+      if (isOpen(w)) (c.open++, w.overdue && c.overdue++);
+      else c.done++;
+      byClient.set(w.client, c);
+    }
+    const withOwner = rows.filter((w) => w.owner).length;
+    return {
+      text: cap(
+        JSON.stringify({
+          today,
+          read: args.project ? targets[0]?.name : `all ${targets.length} clients`,
+          show,
+          ...(finishedIn ? { finishedIn: monthName(finishedIn) } : {}),
+          total: kept.length,
+          counts: { open: kept.filter(isOpen).length, overdue: kept.filter((w) => isOpen(w) && w.overdue).length, done: kept.filter((w) => w.status === "done").length },
+          shown: shown.length,
+          more: kept.length - shown.length,
+          ...(kept.length > shown.length ? { moreNote: `${kept.length - shown.length} more are not shown. Say so, and offer to narrow it (one client, a kind of work, or a word).` } : {}),
+          ...(!args.project && byClient.size > 1 ? { byClient: [...byClient.values()].sort((a, b) => b.overdue - a.overdue || b.open - a.open || a.client.localeCompare(b.client)).slice(0, 12) } : {}),
+          assignees: withOwner ? `${withOwner} of ${rows.length} items read have an assignee in RankLens.` : "None of these items has an assignee in RankLens: do not pretend anyone owns them. Match the work to what a person does instead.",
+          ...(unread.length ? { couldNotRead: unread.slice(0, 10) } : {}),
+          items: shown.map(out),
+        }),
+      ),
+      isError: false,
+      wrote: false,
+    };
+  }
+
   /** Adds a Request for the owner (the one write there is). Returns the tool result; `client` is a client row or null. */
   function addRequestFor(ctx, { summary, client, clientName = null, forName = null }) {
     const { request, created } = store.addRequest({
@@ -339,6 +471,7 @@ export function createSlackTools({ handlers, store, listClients, readReport, rep
         const r = textOf(await h(args2));
         return { text: cap(r.text), isError: r.isError, wrote: false };
       }
+      if (name === "work_items") return await workItems(args);
       if (name === "list_clients") return { text: cap(JSON.stringify({ clients: await listClients() })), isError: false, wrote: false };
       if (name === "monthly_report") {
         // args.project is already the exact client (resolved above).

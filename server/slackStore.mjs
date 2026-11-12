@@ -6,7 +6,8 @@
 //                        summary, a status (new / accepted / done / declined), the note Kalraj left, and where it was asked (channel + thread)
 //                        so the answer can be posted back there. NEVER deleted: a request is declined or done, not removed.
 //   slack_request_event  every status change (who, when, note), so nothing is ever overwritten without a trace.
-//   slack_team           Settings → Team: a Slack user id ↔ a name ↔ a role (owner / team). A Slack user not listed here is treated as team.
+//   slack_team           Settings → Team: a Slack user id ↔ a name ↔ a role (owner / team) ↔ what they do ("link building, citations"; optional,
+//                        free text). A Slack user not listed here is treated as team. A person is added or updated, never removed.
 //   slack_setting        small settings (the AI model the bot uses).
 //   slack_event          the Slack event ids already handled (Slack sends an event again when it is slow to be answered); old ones are dropped.
 //
@@ -21,6 +22,7 @@ export const ROLES = ["owner", "team"];
 /** The statuses Slack hears about: the others are Kalraj's own bookkeeping. */
 export const NOTIFY_STATUSES = ["done", "declined"];
 const MAX_TEXT = 4000;
+const MAX_DOES = 300;
 
 const SCHEMA = `
 PRAGMA journal_mode = WAL;
@@ -60,7 +62,8 @@ CREATE TABLE IF NOT EXISTS slack_team (
   slack_id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
   role TEXT NOT NULL,
-  updated_at INTEGER NOT NULL
+  updated_at INTEGER NOT NULL,
+  does TEXT                          -- what this person works on (free text, optional); added to older databases below
 );
 CREATE TABLE IF NOT EXISTS slack_event (
   event_id TEXT PRIMARY KEY,
@@ -103,6 +106,8 @@ export async function openSlackStore(file, { now = Date.now } = {}) {
     const db = new DatabaseSync(file);
     db.exec("PRAGMA busy_timeout = 5000");
     db.exec(SCHEMA);
+    // Older databases have no "does" column: add it (add-only; existing rows keep working, with nothing in it).
+    if (!db.prepare("PRAGMA table_info(slack_team)").all().some((c) => c.name === "does")) db.exec("ALTER TABLE slack_team ADD COLUMN does TEXT");
     return { ok: true, store: create(db, now) };
   } catch (e) {
     return { ok: false, reason: String(e?.message || e) };
@@ -207,24 +212,30 @@ function create(db, now) {
 
     // ---- team -----------------------------------------------------------------------------------------------------------------
     team() {
-      return q("SELECT slack_id, name, role, updated_at FROM slack_team ORDER BY (role = 'owner') DESC, lower(name)").all().map((r) => ({ slackId: r.slack_id, name: r.name, role: r.role, updatedAt: r.updated_at }));
+      return q("SELECT slack_id, name, role, does, updated_at FROM slack_team ORDER BY (role = 'owner') DESC, lower(name)").all().map((r) => ({ slackId: r.slack_id, name: r.name, role: r.role, does: r.does ?? "", updatedAt: r.updated_at }));
     },
-    setTeamMember({ slackId, name, role }) {
+    /**
+     * Adds a person or updates one (by Slack id). `does` is what they work on, free text: left out, an update keeps what was there; given (even
+     * empty), it replaces it. There is no way to remove a person.
+     */
+    setTeamMember({ slackId, name, role, does }) {
       const id = text(slackId, 40);
       if (!/^[UW][A-Z0-9]{4,}$/.test(id)) throw bad("A Slack member id looks like U01ABCDEF (Slack → the person's profile → ⋮ → Copy member ID).");
       const n = text(name, 120);
       if (!n) throw bad("A name is needed.");
       if (!ROLES.includes(role)) throw bad(`role must be one of ${ROLES.join(", ")}`);
-      q("INSERT INTO slack_team (slack_id, name, role, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(slack_id) DO UPDATE SET name = excluded.name, role = excluded.role, updated_at = excluded.updated_at").run(id, n, role, now());
-      return this.team();
-    },
-    removeTeamMember(slackId) {
-      q("DELETE FROM slack_team WHERE slack_id = ?").run(text(slackId, 40));
+      if (does !== undefined && does !== null && typeof does !== "string") throw bad("does must be text (for example: link building, citations, GBP posts).");
+      const keep = does === undefined || does === null;
+      const d = text(does, MAX_DOES).replace(/\s+/g, " ") || null;
+      q(
+        `INSERT INTO slack_team (slack_id, name, role, does, updated_at) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(slack_id) DO UPDATE SET name = excluded.name, role = excluded.role, does = CASE WHEN ? THEN slack_team.does ELSE excluded.does END, updated_at = excluded.updated_at`,
+      ).run(id, n, role, keep ? null : d, now(), keep ? 1 : 0);
       return this.team();
     },
     teamMember(slackId) {
-      const r = q("SELECT slack_id, name, role FROM slack_team WHERE slack_id = ?").get(text(slackId, 40));
-      return r ? { slackId: r.slack_id, name: r.name, role: r.role } : null;
+      const r = q("SELECT slack_id, name, role, does FROM slack_team WHERE slack_id = ?").get(text(slackId, 40));
+      return r ? { slackId: r.slack_id, name: r.name, role: r.role, does: r.does ?? "" } : null;
     },
     /** The name requests are "for" by default: the first owner on the team list, else Kalraj. */
     ownerName() {

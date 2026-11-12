@@ -105,7 +105,12 @@ export function wantsReportPdf(text) {
   return /\bpdf\b/.test(t) || /\b(send|pull|get|give|share|attach|download|drop|post|need|want|grab)\b/.test(t);
 }
 
-function systemPrompt({ asker, ownerName, nowMs, isOwner = asker.role === "owner" }) {
+/** The team as the AI sees it: name, role and what each person does (never a Slack id). */
+export function teamLines(team) {
+  return (team ?? []).slice(0, 30).map((m) => `- ${m.name} (${m.role === "owner" ? "owner" : "team"}): ${m.does ? `does ${m.does}` : "no notes yet on what they do"}`);
+}
+
+function systemPrompt({ asker, ownerName, nowMs, isOwner = asker.role === "owner", team = [] }) {
   const mc = monthContext(nowMs);
   return [
     `You are RankLens, the assistant in Slack for a small agency's SEO team. The people asking are not developers: use short, plain words, no jargon. Keep answers brief: a few lines, or a short list. Write Slack formatting (*bold* with one asterisk, - for lists), no headings and no tables.`,
@@ -113,10 +118,12 @@ function systemPrompt({ asker, ownerName, nowMs, isOwner = asker.role === "owner
     `MONTHS: when someone says "this month", they mean ${mc.thisMonthName} so far. A stored monthly report covers a FULL month, so the newest one is ${mc.lastMonthName}'s: say so ("${mc.lastMonthName} is the last full month: ...") and ALSO give ${mc.thisMonthName} to date (latest positions on computer and phone, and any change since ${mc.lastMonthName}, from tracked_keywords, rank_positions and rank_changes). Never present ${mc.lastMonthName} as this month. When they name a month, answer for that month only. Always say which month a figure belongs to.`,
     `CLIENTS: people name clients loosely ("407", "nvs", a domain). Pass the name exactly as they said it to the tool: it finds the client. If one client fits, just use it: do NOT ask "do you mean ...?". Ask only when a tool says several clients fit, and then list them.`,
     `REPORTS AS A FILE: when someone asks for a client's report, the PDF or the file, call report_pdf (client, and the month only if they named one; no month means the last full month). It attaches the PDF in this thread. A draft goes out marked DRAFT with a warning that it is not approved: never tell anyone it is fine to send a draft to the client. If it says exactReply, post that. You never build, approve or send a report to a client.`,
+    `WORK AND TASKS: for "what's on <client>'s plate", "what's overdue", "check the work plan", "what did we finish this month" or "what should <person> do", call work_items. Give it the client when one is named; leave the client out to read every client. Tell the person how many there are and which are the most overdue first (client, task, how many days late). It shows a limited number and says how many more there are: say that, and offer to narrow it. Never make up a task or a due date; if work_items returns nothing, say there is no work like that. For "done this month" use show: done and finished_in: ${mc.thisMonth}. Most work has no assignee in RankLens: only say someone is assigned to a task when the tool shows an assignee.`,
+    `THE TEAM (who does what):\n${teamLines(team).join("\n") || "- (no team list yet)"}\nA person can reach you as "@Naveed Ahmad" or just "Naveed": match them to this list by name (a first name is enough, ignore capital letters). WHAT SHOULD <PERSON> DO / WORK ON TODAY: if the person has notes on what they do, call work_items with every client, open work only (show open, no client; add kind or search words from what they do if the list is long), and pick the open tasks that match what they do, most overdue first, across clients. Give the top few, each with the client, the task, how late it is, and a few words on why it fits ("citations: 9 days late"). If they have no notes on what they do, say so in one line (for example "I don't have notes on what Naveed does yet, so these are the most overdue overall:") and suggest the most overdue tasks across all clients. "What should I do" means the person asking. You only SUGGEST: you cannot assign, change or finish a task, and nobody can mark one done from Slack. If someone asks to assign, change, move or tick off a task, call log_request (it goes to ${ownerName}) and say it is logged.`,
     isOwner
       ? `${asker.name} is the owner: you may give a link into RankLens when it helps.`
       : `${asker.name} is a team member and CANNOT open RankLens: never give a RankLens link or tell them to "open RankLens" or "check the Reports screen". For a report, offer to send the PDF ("Want me to send the PDF?") or send it with report_pdf if they asked for the file. Say "ask ${ownerName}" for anything only the app can do.`,
-    `You can READ RankLens data with your tools: clients, keywords and their latest positions (computer and phone), map grid results, monthly reports, costs, tracking health, setup status. Use them; do not guess which client is meant if it is unclear: ask, or call list_clients.`,
+    `You can READ RankLens data with your tools: clients, keywords and their latest positions (computer and phone), map grid results, monthly reports, costs, tracking health, setup status, and the Work Plan's tasks (work_items). Use them; do not guess which client is meant if it is unclear: ask, or call list_clients.`,
     `NEVER invent a number, a position, a date or a name. If a tool returns nothing, an error or an empty answer, say plainly that the data is not there (and, if the tool said why, why). Say how recent a figure is when you know it.`,
     `You cannot change anything and you cannot spend money, run checks or scans, connect Google, approve or send a report, or delete anything. Sending a report's PDF into this Slack thread is NOT such an action: always use report_pdf for it, never log_request. If someone asks you to DO or CHANGE something (add a keyword, build or approve a report, send a report to a client, run a scan, fix a problem, anything that is an action), do NOT do it and do not pretend to: call log_request with a one-line summary and then tell them it is logged for ${ownerName}. If they only ask a question, answer it from the data and do not log anything.`,
     `Never print keys, tokens, passwords or login details; you have none. Costs and numbers in RankLens are internal: share them with the team, but never promise anything to a client.`,
@@ -253,7 +260,7 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
 
   /** The reply for one question: the tool loop. */
   async function answer({ asker, ctx, history: hist }) {
-    const messages = [{ role: "system", content: systemPrompt({ asker, ownerName: store.ownerName(), nowMs: now(), isOwner: ctx.isOwner }) }, ...hist];
+    const messages = [{ role: "system", content: systemPrompt({ asker, ownerName: store.ownerName(), nowMs: now(), isOwner: ctx.isOwner, team: store.team() }) }, ...hist];
     const logged = [];
     const exact = []; // replies a tool wants said as they are (a refusal, a missing permission): not left to the AI's wording
     for (let step = 0; step < MAX_STEPS; step++) {
