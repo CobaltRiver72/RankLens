@@ -22,6 +22,8 @@ oauth_config:
       - im:write
       - users:read
       - channels:history
+      - groups:history
+      - files:write
 settings:
   event_subscriptions:
     request_url: https://saddlebrown-horse-415982.hostingersite.com/api/slack/events

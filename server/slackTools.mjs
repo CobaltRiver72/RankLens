@@ -7,9 +7,14 @@
 //           paid one, can be reached from Slack whatever the AI asks for.
 //   Writes  exactly one: log_request, which only adds a row to the Requests inbox (slackStore.mjs). It changes nothing about any client.
 //
+// report_pdf prints a STORED monthly report to PDF (the same function as the app's /api/reports/pdf route) and hands it to the bot to attach in the
+// Slack thread; it never builds, rebuilds, approves or sends one to a client.
+//
 // No tool spends money, connects Google, approves or sends a report, or deletes anything. The Slack user who asked (their name and Slack id)
 // comes from Slack's event, never from the AI's arguments.
 // ---------------------------------------------------------------------------
+
+import { reportFileName } from "../src/lib/reports/fileName.ts";
 
 /** How much of one tool's answer the AI is shown. */
 const MAX_RESULT_CHARS = 14000;
@@ -153,6 +158,14 @@ export const BOT_TOOLS = [
     pick: ["project", "month"],
   },
   {
+    name: "report_pdf",
+    mcp: null,
+    description:
+      "Sends a client's monthly report as a PDF FILE in this Slack thread. Use it whenever someone asks for the report, the PDF or the file (the team cannot open RankLens, so the PDF is how they get a report). With no month it is the last FULL month. An approved report is sent as it is; a draft is sent marked DRAFT (when the setting allows) and the comment says it is not approved. If no report is built for that month, or a draft is held back, it logs a Request for Kalraj and says so. It never builds, approves or sends a report to a client. When it says exactReply, post exactly that.",
+    parameters: { type: "object", properties: { project: PROJECT_PROP, month: MONTH_PROP }, required: ["project"], additionalProperties: false },
+    pick: ["project", "month"],
+  },
+  {
     name: "costs_this_month",
     mcp: "cost_report",
     description: "What RankLens cost in a month (default this month): the total, by category, vendor and client. Internal numbers.",
@@ -254,9 +267,10 @@ const lastMonthOf = (now) => {
  * @param {ReturnType<import("./slackStore.mjs").openSlackStore>["store"]} o.store
  * @param {() => Promise<{id:string,name:string,domain?:string|null}[]>} o.listClients
  * @param {(client: string, month: string) => Promise<object>} o.readReport  the stored report row of a client and month (the app's own route)
+ * @param {(client: string, month: string) => Promise<{ bytes: Uint8Array, stored: { status: string, report?: { client?: { name?: string } } } }>} [o.reportPdf]  prints a stored monthly report (reportService.pdfFor); throws with a status (404 no report, 429 busy, 424 Chrome failed)
  * @param {string} [o.baseUrl]
  */
-export function createSlackTools({ handlers, store, listClients, readReport, baseUrl = "", now = Date.now }) {
+export function createSlackTools({ handlers, store, listClients, readReport, reportPdf = null, baseUrl = "", now = Date.now }) {
   let loaded = null;
   // The client list, kept half a minute: a question can name a client several times.
   let clientsAt = 0;
@@ -283,7 +297,29 @@ export function createSlackTools({ handlers, store, listClients, readReport, bas
   }
   const mcp = async () => (typeof handlers === "function" ? (loaded ??= await handlers()) : handlers);
 
-  /** @param {{ fromName: string, fromSlackId: string, channel?: string, threadTs?: string, messageTs?: string, text: string }} ctx the Slack message being answered */
+  /** Adds a Request for the owner (the one write there is). Returns the tool result; `client` is a client row or null. */
+  function addRequestFor(ctx, { summary, client, clientName = null, forName = null }) {
+    const { request, created } = store.addRequest({
+      fromName: ctx.fromName,
+      fromSlackId: ctx.fromSlackId,
+      forName: forName ?? store.ownerName(),
+      clientId: client?.id,
+      clientName: client?.name ?? clientName,
+      what: ctx.text,
+      summary,
+      channel: ctx.channel,
+      threadTs: ctx.threadTs,
+      messageTs: ctx.messageTs,
+    });
+    return { request, created };
+  }
+
+  /**
+   * @param {{ fromName: string, fromSlackId: string, channel?: string, threadTs?: string, messageTs?: string, text: string,
+   *           isOwner?: boolean,
+   *           uploadFile?: (f: { filename: string, bytes: Uint8Array, title: string, comment: string }) => Promise<void>,
+   *           noteError?: (message: string) => void }} ctx the Slack message being answered (uploadFile and noteError are the bot's)
+   */
   async function run(name, rawArgs, ctx) {
     const def = BOT_TOOLS.find((t) => t.name === name);
     if (!def) return { text: JSON.stringify({ error: `There is no tool called ${clip(name, 60)}. I can only read data and log requests.` }), isError: true, wrote: false };
@@ -325,9 +361,10 @@ export function createSlackTools({ handlers, store, listClients, readReport, bas
             note: approved ? "Approved by Kalraj. The link is the client's private page." : "A DRAFT: not approved and not sent. Kalraj reviews and approves it in RankLens.",
           };
         };
-        const inRankLens = `${baseUrl}/?client=${encodeURIComponent(c.id)}&screen=reports`;
+        // The team cannot open RankLens: only the owner is given a link into the app. Everyone else is offered the PDF (report_pdf).
+        const appLink = ctx?.isOwner ? { inRankLens: `${baseUrl}/?client=${encodeURIComponent(c.id)}&screen=reports` } : { noAppLink: "This person cannot open RankLens: do NOT give any RankLens link. Offer to send the report as a PDF (the report_pdf tool), or send it if they asked for the file." };
         // A month was asked for: that month, and nothing else.
-        if (asked) return { text: cap(JSON.stringify({ client: c.name, asked: monthName(asked), report: await one(asked), inRankLens })), isError: false, wrote: false };
+        if (asked) return { text: cap(JSON.stringify({ client: c.name, asked: monthName(asked), report: await one(asked), ...appLink })), isError: false, wrote: false };
         // No month ("this month", "the report"): the last full month's report, said to be that month, and the month running now.
         const last = await one(mc.lastMonth);
         const current = await one(mc.thisMonth);
@@ -338,10 +375,61 @@ export function createSlackTools({ handlers, store, listClients, readReport, bas
               today: mc.today,
               lastFullMonth: { ...last, label: `${mc.lastMonthName} is the last full month` },
               currentMonthSoFar: { month: mc.thisMonth, monthName: mc.thisMonthName, report: current, note: `${mc.thisMonthName} is still running, so it has no finished report. For the month to date use tracked_keywords or rank_positions (latest positions, computer and phone) and rank_changes (start ${mc.thisMonthStart}, end yesterday, compareStart ${mc.lastMonthStart}, compareEnd ${mc.lastMonthEnd}).` },
-              inRankLens,
+              ...appLink,
               howToAnswer: `Say which month the report covers ("${mc.lastMonthName} is the last full month: ..."), then give ${mc.thisMonthName} so far from the live data. Never present ${mc.lastMonthName} as this month.`,
             }),
           ),
+          isError: false,
+          wrote: false,
+        };
+      }
+      if (name === "report_pdf") {
+        const c = (await clients()).find((x) => x.id === args.project);
+        const mc = monthContext(now());
+        const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(args.month ?? "") ? args.month : mc.lastMonth;
+        const label = `${c.name}, ${monthName(month)}`;
+        const owner = store.ownerName();
+        const reply = (exactReply, extra = {}) => ({ text: JSON.stringify({ sent: false, exactReply, instruction: "Post exactReply as your answer, in your own words only if you must shorten it.", ...extra }), isError: false, wrote: !!extra.requestId, exactReply, ...(extra.requestId ? { requestId: extra.requestId } : {}) });
+        const logIt = (summary) => addRequestFor(ctx, { summary, client: c }).request.id;
+        const noReport = () => {
+          const id = logIt(`Build the ${monthName(month)} report for ${c.name}: the team asked for its PDF and none is built yet.`);
+          return reply(`There is no ${monthName(month)} report for ${c.name} yet, so there is no PDF to send. I've logged a request for ${owner} to build it (#${id}).`, { requestId: id });
+        };
+        const draftHeld = () => {
+          const id = logIt(`Approve the ${monthName(month)} report for ${c.name}: the team asked for its PDF but it is still a draft.`);
+          return reply(`The ${monthName(month)} report for ${c.name} is still a draft, waiting for ${owner}'s approval, so I can't send the PDF yet. I've logged a request for ${owner} to approve it (#${id}).`, { requestId: id });
+        };
+        const draftsOk = store.setting("sendDraftPdfs") !== "0";
+        if (!reportPdf || !ctx?.uploadFile) return { text: JSON.stringify({ error: "Sending a PDF is not available here." }), isError: true, wrote: false };
+        // Cheap look first: no report, or a draft the setting holds back, needs no PDF at all.
+        const row = await readReport(c.id, month);
+        if (!row) return noReport();
+        if (row.status !== "approved" && !draftsOk) return draftHeld();
+        let made;
+        try {
+          made = await reportPdf(c.id, month);
+        } catch (e) {
+          if (e?.status === 404) return noReport();
+          ctx.noteError?.(e?.status === 429 ? "The PDF maker was busy when a report PDF was asked for." : `The report PDF could not be made: ${redact(e?.message || e)}`);
+          return reply(e?.status === 429 ? "The PDF maker is busy, try again in a minute." : "I couldn't make the PDF just now. Please try again in a minute; if it keeps happening, tag " + owner + ".");
+        }
+        const approved = made.stored?.status === "approved";
+        if (!approved && !draftsOk) return draftHeld();
+        const base = reportFileName({ kind: "monthly", client: made.stored?.report?.client?.name || c.name, month });
+        const filename = `${approved ? "" : "DRAFT-"}${base}.pdf`;
+        const comment = approved ? `${label} report (approved).` : `${label} report (DRAFT).\nThis is a DRAFT, not approved by ${owner} yet. Don't send it to the client.`;
+        try {
+          await ctx.uploadFile({ filename, bytes: made.bytes, title: filename, comment });
+        } catch (e) {
+          if (e?.slackError === "missing_scope") {
+            ctx.noteError?.("Slack refused the PDF upload: the app is missing the files:write permission.");
+            return reply(`I need the files:write permission. ${owner}: add it in the Slack app settings and reinstall.`);
+          }
+          ctx.noteError?.(`The report PDF could not be uploaded to Slack: ${redact(e?.message || e)}`);
+          return reply(`I made the PDF but couldn't attach it in Slack. Please try again in a minute; if it keeps happening, tag ${owner}.`);
+        }
+        return {
+          text: JSON.stringify({ sent: true, filename, status: approved ? "approved" : "draft", note: "The PDF is attached in this thread with its comment. Reply with ONE short line (for example: it's attached above). Do not repeat the comment and do not give any link." }),
           isError: false,
           wrote: false,
         };
@@ -366,18 +454,7 @@ export function createSlackTools({ handlers, store, listClients, readReport, bas
         // The default is the owner. A name the person gave counts only when it is on the team list.
         const owner = store.ownerName();
         const named = args.for_person ? store.team().find((m) => m.name.toLowerCase() === args.for_person.trim().toLowerCase()) : null;
-        const { request, created } = store.addRequest({
-          fromName: ctx.fromName,
-          fromSlackId: ctx.fromSlackId,
-          forName: named?.name ?? owner,
-          clientId: client?.id,
-          clientName: client?.name ?? (args.client ? clip(args.client, 120) : null),
-          what: ctx.text,
-          summary,
-          channel: ctx.channel,
-          threadTs: ctx.threadTs,
-          messageTs: ctx.messageTs,
-        });
+        const { request, created } = addRequestFor(ctx, { summary, client, clientName: args.client ? clip(args.client, 120) : null, forName: named?.name ?? owner });
         return {
           text: JSON.stringify({ ok: true, requestId: request.id, alreadyLogged: !created, reply: `Logged for ${request.for} (#${request.id})`, note: "Nothing has been done. Tell the person it is logged; do not say it is done." }),
           isError: false,
@@ -392,6 +469,14 @@ export function createSlackTools({ handlers, store, listClients, readReport, bas
   }
 
   return { run, definitions: openaiToolList() };
+}
+
+/** An error message safe to keep and show: Slack and OpenAI keys and tokens, and anything after "Bearer", are blanked; short. */
+function redact(m) {
+  return String(m ?? "")
+    .replace(/xox[a-z]-[A-Za-z0-9-]+|sk-[A-Za-z0-9_-]{8,}|Bearer\s+\S+/g, "[removed]")
+    .replace(/\s+/g, " ")
+    .slice(0, 200);
 }
 
 function cap(text) {

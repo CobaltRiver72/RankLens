@@ -1381,6 +1381,11 @@ async function startSlack() {
   const { projectDomain } = await import("../src/lib/projectDomain.ts");
   const tools = createSlackTools({
     handlers: captureMcpReads,
+    // A stored monthly report as PDF bytes, in-process (the same function as /api/reports/pdf). Reports start after the bot: looked up at each use.
+    reportPdf: async (client, month) => {
+      if (!reportsApi?.pdfFor) throw Object.assign(new Error("the reports service is not up yet"), { status: 503 });
+      return reportsApi.pdfFor({ client, month });
+    },
     store: slackStore,
     baseUrl: PUBLIC_BASE_URL,
     listClients: async () => (await live()).map((p) => ({ id: p.id, name: p.name, domain: projectDomain(p) ?? null })),
