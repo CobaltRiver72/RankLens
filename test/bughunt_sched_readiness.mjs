@@ -108,10 +108,10 @@ async function itemsOf(w) {
 {
   const noData = await itemsOf(world({ volumes: [{ keyword: "ppf naples", volume: 90 }, { keyword: "tint naples", volume: null }] }));
   assert.equal(noData.demand.status, "done", "'no data at Google' is a final answer: both are asked");
-  assert.match(noData.demand.detail, /2 tracked keywords asked: 1 with a number, 1 no data at Google/);
+  assert.match(noData.demand.detail, /2 tracked keywords asked: 1 with a number, 1 no search volume/);
   const partial = await itemsOf(world({ volumes: [{ keyword: "ppf naples", volume: null }] }));
   assert.equal(partial.demand.status, "waiting_first_data");
-  assert.match(partial.demand.detail, /1 of 2 tracked keywords asked \(0 with a number, 1 no data at Google\); tint naples still to ask/);
+  assert.match(partial.demand.detail, /1 of 2 tracked keywords asked \(0 with a number, 1 no search volume\); tint naples still to ask/);
   assert.equal((await itemsOf(world())).demand.detail, "Volumes stored for all 2 tracked keywords.");
   ok("e: Demand is done when every keyword is asked; the split into numbers and 'no data' is in words");
 }

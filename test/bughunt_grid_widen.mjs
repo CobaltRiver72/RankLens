@@ -33,7 +33,7 @@ const run = async (name, isThin) => {
   const store = (await openMarketStore(path.join(dir, `${name}.sqlite`))).store;
   const reserved = [];
   const maps = fakeMaps(isThin);
-  const scanner = createGridScanner({ store, spend: { async reserve({ dataforseoUsd }) { reserved.push(dataforseoUsd); return { ok: true }; } }, maps, log: { warn() {} } });
+  const scanner = createGridScanner({ preflight: false, store, spend: { async reserve({ dataforseoUsd }) { reserved.push(dataforseoUsd); return { ok: true }; } }, maps, log: { warn() {} } });
   assert.equal((await scanner.start(P, ["ppf fresno"])).ok, true);
   await scanner.idle();
   return { sc: store.scansOf("p")[0], reserved, maps };

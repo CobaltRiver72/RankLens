@@ -22,6 +22,7 @@ import crypto from "node:crypto";
 import { THIN_ANSWER_MIN, thinReason } from "../src/lib/grid/metrics.ts";
 import { STRAY_CHECKS } from "../src/lib/serp/strayChecks.ts";
 import { OWN_GRID_SOURCES, isImportedSource } from "../src/lib/grid/import.ts";
+import { NO_BUSINESSES_REASON, NO_RESULTS_SHARE, NO_RESULTS_STATUS, noResultsReason } from "../src/lib/grid/noResults.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { WORKSPACE_SCHEMA } from "./lmWorkspaceStore.mjs";
@@ -148,7 +149,7 @@ CREATE TABLE IF NOT EXISTS grid_scan (
   started_at INTEGER NOT NULL,
   finished_at INTEGER,
   cost REAL NOT NULL DEFAULT 0,
-  status TEXT NOT NULL,           -- running | done | partial | failed
+  status TEXT NOT NULL,           -- running | done | partial | failed | no_results (Google Maps listed no businesses at nearly every point)
   source TEXT NOT NULL DEFAULT 'manual',   -- manual | schedule | claude | brightlocal (an imported scan: never paid, never RankLens's own)
   error TEXT
 );
@@ -469,6 +470,7 @@ export async function openMarketStore(file) {
     }
     const store = createMarketStore(db, file);
     store.markGridBaselines(); // scans made before the column existed
+    store.markNoResultsScans(); // 'failed' scans whose every point says Maps listed no businesses (Fick's, 3 Nov) are an answer: no_results
     return { ok: true, store };
   } catch (e) {
     return { ok: false, reason: String(e?.message || e) };
@@ -801,6 +803,28 @@ function createMarketStore(db, file) {
       if (since.n) out.set(k, { ...(e ?? { at: 0, depth: 0 }), suspectAt: since.at, suspectCount: since.n });
     }
     return out;
+  }
+
+  /**
+   * Keywords whose newest good Google check came back with NO organic results at all: { keyword → ms of that check }. A known, final answer (the
+   * readiness item and Claude's tools say so instead of asking for the same check again). Checks that failed or were set aside never count.
+   */
+  function emptyOrganic(project) {
+    const rows = prep(
+      `SELECT c.keyword AS keyword, c.checked_at AS at,
+              (SELECT COUNT(*) FROM serp_item i WHERE i.check_id = c.id AND i.type = 'organic') AS n
+         FROM serp_check c
+        WHERE c.project = ? AND c.kind = 'organic' AND c.error IS NULL AND c.suspect IS NULL
+          AND c.checked_at = (SELECT MAX(d.checked_at) FROM serp_check d WHERE d.project = c.project AND d.kind = 'organic' AND d.error IS NULL AND d.suspect IS NULL AND d.keyword = c.keyword)`,
+    ).all(String(project));
+    const by = new Map();
+    for (const r of rows) {
+      const cur = by.get(r.keyword) ?? { at: 0, any: false };
+      cur.at = Math.max(cur.at, r.at);
+      cur.any ||= r.n > 0;
+      by.set(r.keyword, cur);
+    }
+    return new Map([...by].filter(([, v]) => !v.any).map(([k, v]) => [k, v.at]));
   }
 
   const plain = (t) => String(t ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "");
@@ -1183,7 +1207,7 @@ function createMarketStore(db, file) {
     }
   }
 
-  const scanOut = (r) => ({ id: r.id, client: r.client, keyword: r.keyword, center: { lat: r.center_lat, lng: r.center_lng }, size: r.size, spacingMiles: r.spacing, zoom: r.zoom, device: r.device, startedAt: r.started_at, finishedAt: r.finished_at, costUsd: r.cost, status: r.status, source: r.source, ...(isImportedSource(r.source) ? { imported: true, ...(r.printed_avg != null ? { printedAverageRank: r.printed_avg } : {}) } : {}), ...(r.baseline ? { baseline: true } : {}), ...(r.error ? { error: r.error } : {}), ...(r.widening ? { widening: JSON.parse(r.widening) } : {}), ...(r.aside_at != null ? { setAside: { at: r.aside_at, reason: r.aside_reason ?? null, by: r.aside_by ?? "you" } } : {}) });
+  const scanOut = (r) => ({ id: r.id, client: r.client, keyword: r.keyword, center: { lat: r.center_lat, lng: r.center_lng }, size: r.size, spacingMiles: r.spacing, zoom: r.zoom, device: r.device, startedAt: r.started_at, finishedAt: r.finished_at, costUsd: r.cost, status: r.status, source: r.source, ...(isImportedSource(r.source) ? { imported: true, ...(r.printed_avg != null ? { printedAverageRank: r.printed_avg } : {}) } : {}), ...(r.baseline ? { baseline: true } : {}), ...(r.status === NO_RESULTS_STATUS ? { noResults: true } : {}), ...(r.error ? { error: r.error } : {}), ...(r.widening ? { widening: JSON.parse(r.widening) } : {}), ...(r.aside_at != null ? { setAside: { at: r.aside_at, reason: r.aside_reason ?? null, by: r.aside_by ?? "you" } } : {}) });
 
   /**
    * A client's scans, newest first, optionally for one keyword. A scan SET ASIDE is left out unless `includeSetAside` is true: every
@@ -1304,11 +1328,12 @@ function createMarketStore(db, file) {
          SUM(CASE WHEN source IN ${OWN_SQL} AND status IN ('done', 'partial') AND aside_at IS NULL THEN 1 ELSE 0 END) AS own_n,
          MAX(CASE WHEN source NOT IN ${OWN_SQL} AND aside_at IS NULL THEN started_at END) AS imported_at,
          MAX(CASE WHEN status = 'running' THEN 1 ELSE 0 END) AS running,
+         MAX(CASE WHEN source IN ${OWN_SQL} AND status = 'no_results' AND aside_at IS NULL THEN started_at END) AS no_results_at,
          SUM(CASE WHEN aside_at IS NOT NULL THEN 1 ELSE 0 END) AS aside_n
        FROM grid_scan WHERE client = ? GROUP BY keyword`,
     )
       .all(String(client))
-      .map((r) => ({ keyword: r.keyword, lastScanAt: r.own_at ?? null, scans: Number(r.own_n) || 0, lastImportedAt: r.imported_at ?? null, running: !!r.running, ...(r.aside_n ? { setAside: Number(r.aside_n) } : {}) }));
+      .map((r) => ({ keyword: r.keyword, lastScanAt: r.own_at ?? null, scans: Number(r.own_n) || 0, lastImportedAt: r.imported_at ?? null, running: !!r.running, ...(r.no_results_at != null ? { lastNoResultsAt: r.no_results_at } : {}), ...(r.aside_n ? { setAside: Number(r.aside_n) } : {}) }));
   }
   /** When each keyword was last scanned (a finished scan counts), for the weekly switch: { keyword → ms }. */
   function lastScans(client) {
@@ -1316,6 +1341,27 @@ function createMarketStore(db, file) {
   }
   /** The newest scans of one keyword (any status), newest first: what the weekly rule reads (a failed scan counts, so it is never re-bought in a loop). */
   const recentScans = (client, keyword, limit = 8) => prep(`SELECT id, status, started_at FROM grid_scan WHERE client = ? AND keyword = ? AND source IN ${OWN_SQL} ORDER BY started_at DESC LIMIT ?`).all(String(client), kwKey(keyword), limit).map((r) => ({ id: r.id, status: r.status, startedAt: r.started_at }));
+  /** Does this keyword have a scan that worked (done or partial, RankLens's own or imported, not set aside)? The one-point check runs only without one. */
+  const hasGoodScan = (client, keyword) => !!prep("SELECT 1 FROM grid_scan WHERE client = ? AND keyword = ? AND status IN ('done', 'partial') AND aside_at IS NULL LIMIT 1").get(String(client), kwKey(keyword));
+  /**
+   * Past scans marked 'failed' whose EVERY point says "Google Maps listed no businesses" (at least 95% of the grid's points are stored, none with an
+   * answer) were an answer, not a failure: they become 'no_results' with the reason. ONLY the status and the error text change; the scan, its points,
+   * its cost and its dates stay as they were. Idempotent (a second run finds nothing). Returns the scans changed.
+   */
+  function markNoResultsScans() {
+    const rows = prep(
+      `SELECT s.id, s.size, COUNT(*) AS n, SUM(CASE WHEN p.suspect = ? THEN 1 ELSE 0 END) AS empty
+         FROM grid_scan s JOIN grid_point p ON p.scan_id = s.id
+        WHERE s.status = 'failed' GROUP BY s.id`,
+    ).all(NO_BUSINESSES_REASON);
+    const upd = prep("UPDATE grid_scan SET status = 'no_results', error = ? WHERE id = ? AND status = 'failed'");
+    let n = 0;
+    for (const r of rows) {
+      const total = r.size * r.size;
+      if (r.empty === r.n && r.n >= Math.ceil(total * NO_RESULTS_SHARE)) n += Number(upd.run(noResultsReason(r.empty, total), r.id).changes);
+    }
+    return n;
+  }
   /** A scan left "running" by a restart can never finish: mark it, keeping what it holds. */
   function failStaleScans(before, reason = "the server restarted while it ran") {
     return Number(prep("UPDATE grid_scan SET status = 'failed', finished_at = ?, error = ? WHERE status = 'running' AND started_at < ?").run(Date.now(), reason, before).changes);
@@ -1737,5 +1783,5 @@ function createMarketStore(db, file) {
     return r?.at ?? null;
   }
 
-  return { file, db, addCheck, has, latest, newestCheck, history, positions, lastChecked, failedChecks, lastDesktopBoxes, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, createScan, importGridScan, importedMeta, addGridPoints, addScanCost, setWidening, scanKeywords, addGridTasks, gridTasksOf, finishGridTask, runningScans, scanProgress, addListTask, pendingListTasks, finishListTask, taskKnown, finishScan, markGridBaselines, scansOf, asideCount, setScanAside, asideLog, deleteScan, deleteLog, businessLocations, scanById, scanPoints, lastScans, failStaleScans, recentScans, addVolumeTask, pendingVolumeTasks, volumeTasks, finishVolumeTask, putVolumes, volumesOf, checkRow, addShot, shotOf, shotsOf, shotKeywords, lastShotSetAt, putArea, areaShops, areaPulls, firstAreaPull, suspectsBefore, markSuspect, noteCheck, removeStrayChecks, goodChecksSince, organicChecksAfter, lastCheckCursor, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, mergedFor, competitorSummaries, competitorImports, competitorDomains, competitorLinks, addInternal, internalOf, close: () => db.close() };
+  return { file, db, addCheck, has, latest, newestCheck, history, positions, lastChecked, emptyOrganic, failedChecks, lastDesktopBoxes, lastGood, mapsListings, putProfile, latestProfiles, profileHistory, addReviews, reviewsOf, reviewCounts, addPosts, postsOf, postCids, gbpRuns, markGbpRun, createScan, importGridScan, importedMeta, addGridPoints, addScanCost, setWidening, scanKeywords, addGridTasks, gridTasksOf, finishGridTask, runningScans, scanProgress, addListTask, pendingListTasks, finishListTask, taskKnown, finishScan, markGridBaselines, scansOf, asideCount, setScanAside, asideLog, deleteScan, deleteLog, businessLocations, scanById, scanPoints, lastScans, failStaleScans, recentScans, hasGoodScan, markNoResultsScans, addVolumeTask, pendingVolumeTasks, volumeTasks, finishVolumeTask, putVolumes, volumesOf, checkRow, addShot, shotOf, shotsOf, shotKeywords, lastShotSetAt, putArea, areaShops, areaPulls, firstAreaPull, suspectsBefore, markSuspect, noteCheck, removeStrayChecks, goodChecksSince, organicChecksAfter, lastCheckCursor, checksBetween, addEvents, events, checkedByDay, eventExists, firstCheckAt, setNote, notes, scheduledChecks, projectsWithChecks, stats, lastImportAt, beginImport, addLinkRows, commitImport, currentImports, mergedFor, competitorSummaries, competitorImports, competitorDomains, competitorLinks, addInternal, internalOf, close: () => db.close() };
 }

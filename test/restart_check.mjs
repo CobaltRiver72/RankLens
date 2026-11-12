@@ -86,7 +86,7 @@ let scanId;
       for (const t of tasks.slice(10)) await onResult({ ...answerFor(t.item), taskId: t.taskId });
     },
   });
-  const grid = createGridScanner({ store, spend, maps, now: () => clock, log: { warn() {} } });
+  const grid = createGridScanner({ preflight: false, store, spend, maps, now: () => clock, log: { warn() {} } });
   const r = await grid.start(P, ["auto detailing"], {}, {});
   assert.equal(r.ok, true);
   scanId = r.started[0].id;
@@ -128,7 +128,7 @@ let scanId;
       await never(); // the process dies here
     },
   });
-  const gridA = createGridScanner({ store, spend, maps: mapsA, now: () => clock, log: { warn() {} } });
+  const gridA = createGridScanner({ preflight: false, store, spend, maps: mapsA, now: () => clock, log: { warn() {} } });
   const r = await gridA.start(P, ["ceramic coating"], {}, {});
   const id = r.started[0].id;
   await new Promise((res) => setTimeout(res, 50));
@@ -149,7 +149,7 @@ let scanId;
       await onResult({ id: tasks[14].id, error: "The task failed at DataForSEO", taskId: tasks[14].taskId });
     },
   });
-  const gridB = createGridScanner({ store, spend, maps: mapsB, now: () => clock, log: { warn() {} } });
+  const gridB = createGridScanner({ preflight: false, store, spend, maps: mapsB, now: () => clock, log: { warn() {} } });
   const out = await gridB.resume(async () => [P]);
   assert.deepEqual(out, { resumed: 1, finished: 0, failed: 0 });
   assert.equal((await gridB.start(P, ["ceramic coating"], {}, {})).started.length, 0, "while it is resumed, the same keyword can't be started again (and bought)");
@@ -193,7 +193,7 @@ let scanId;
       await onResult({ id: tasks[1].id, error: "Timed out waiting for DataForSEO (45 minutes). The answer stays retrievable there, free, for 30 days.", taskId: tasks[1].taskId });
     },
   });
-  const grid = createGridScanner({ store, spend, maps, now: () => clock, log: { warn() {} } });
+  const grid = createGridScanner({ preflight: false, store, spend, maps, now: () => clock, log: { warn() {} } });
   const out = await grid.resume(async () => [P, { ...P, id: "p2", trashedAt: 1 }]);
   await grid.idle();
   assert.deepEqual(out, { resumed: 1, finished: 1, failed: 2 });
@@ -212,7 +212,7 @@ let scanId;
   s2.addGridTasks("s_blip", Array.from({ length: 25 }, (_, i) => ({ row: Math.floor(i / 5), col: i % 5, taskId: `Z${i}` })), clock - 5 * MIN);
   let tries = 0;
   const flaky = Object.assign(async () => assert.fail("one-call"), { available: () => true, post: async () => assert.fail("must not buy"), poll: async (tasks, opts, onResult) => { if (++tries === 1) throw new Error("socket hang up"); for (const t of tasks) await onResult({ ...answerFor(t.item), taskId: t.taskId }); } });
-  const g2 = createGridScanner({ store: s2, spend, maps: flaky, now: () => clock, log: { warn() {} }, pollRetryMs: 10 });
+  const g2 = createGridScanner({ preflight: false, store: s2, spend, maps: flaky, now: () => clock, log: { warn() {} }, pollRetryMs: 10 });
   await g2.resume(async () => [P]);
   await g2.idle();
   assert.equal(tries, 2, "polled again after the error");
@@ -248,7 +248,7 @@ let scanId;
       for (const t of tasks) await onResult({ ...answerFor(t.item), taskId: t.taskId });
     },
   });
-  const grid = createGridScanner({ store, spend, maps, now: () => clock, log: { warn() {} } });
+  const grid = createGridScanner({ preflight: false, store, spend, maps, now: () => clock, log: { warn() {} } });
 
   // (2) no key at start-up: the scan stays running and blocks its keyword; the scheduler's pass picks it up once a key is there
   mk("s_nokey", "no key");

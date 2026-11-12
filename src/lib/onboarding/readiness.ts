@@ -7,6 +7,8 @@
 // it into the items. Pure: the server, the MCP and the tests load it.
 // ---------------------------------------------------------------------------
 
+import { NO_RESULTS_RETRY_DAYS, shortDay } from "../grid/noResults.ts";
+
 export type ItemKey =
   | "gsc"
   | "start"
@@ -64,6 +66,8 @@ export interface KeywordFact {
   hasVolume: boolean;
   /** The stored volume has a number (missing on facts made before 2026-11-02: read as the same as `hasVolume`). */
   hasVolumeNumber?: boolean;
+  /** The newest good Google check came back with NO organic results (ms of that check): a known, final answer, kept; asking again buys the same nothing. */
+  noGoogleResults?: number;
 }
 
 export interface Facts {
@@ -83,11 +87,14 @@ export interface Facts {
   grid: {
     scheduled: number;
     scans: number;
-    /** Each scheduled keyword and whether it has a good scan stored (missing on older facts: any one scan anywhere reads as done, as before). */
-    scheduledKeywords?: { keyword: string; scanned: boolean }[];
+    /**
+     * Each scheduled keyword and whether it has a good scan stored (missing on older facts: any one scan anywhere reads as done, as before).
+     * `noResults`: its newest scan says Google Maps lists no businesses for it (ms of that scan): an answer, not a wait (src/lib/grid/noResults.ts).
+     */
+    scheduledKeywords?: { keyword: string; scanned: boolean; noResults?: number }[];
   };
   /** `ownRead`: the client's OWN profile is among the reads (missing: unknown, as before; false = only other businesses' profiles, e.g. competitors', were read). */
-  gbp: { on: boolean; reads: number; ownRead?: boolean };
+  gbp: { on: boolean; reads: number; ownRead?: boolean; /** The client's own profile was read and DataForSEO had no data for it (ms of that read, and why): final, not asked again for 30 days. */ ownNoData?: { at: number; reason: string } };
   ai: { prompts: number; on: boolean; answers: number };
   aiKeywords: { on: boolean; answers: number };
   volumes: { on: boolean };
@@ -182,7 +189,9 @@ function rankings(f: Facts): Verdict {
   const due = kws.filter((k) => !k.scheduleOff);
   const waiting = due.filter((k) => !k.checked);
   if (waiting.length) return { status: "waiting_first_data", detail: `${due.length - waiting.length} of ${due.length} tracked keywords have a first Google check stored; ${list(waiting.map((k) => k.query))} still waiting.` };
-  return { status: "done", detail: `${plural(due.length, "tracked keyword")}, each with a stored Google check.` };
+  const empty = kws.filter((k) => k.noGoogleResults != null);
+  const note = empty.length ? ` No Google results for ${list(empty.map((k) => `"${k.query}"`))} (checked ${shortDay(Math.max(...empty.map((k) => k.noGoogleResults as number)))}): a known answer, kept; do not check it again.` : "";
+  return { status: "done", detail: `${plural(due.length, "tracked keyword")}, each with a stored Google check.${note}` };
 }
 
 function maps(f: Facts): Verdict {
@@ -220,19 +229,28 @@ function competitors(f: Facts): Verdict {
 
 function grid(f: Facts): Verdict {
   if (!f.grid.scheduled) return { status: "missing", detail: "No keyword is scheduled on the map grid (Map grid)." };
-  if (!f.grid.scans) return { status: "waiting_first_data", detail: `${plural(f.grid.scheduled, "keyword")} scheduled; no scan is stored yet.` };
+  const sk = f.grid.scheduledKeywords;
+  // Google Maps listing nothing for a keyword is an ANSWER (it is stored, dated, and not scanned again for 90 days): it counts as answered. When EVERY
+  // scheduled keyword is like that, nothing will ever arrive by waiting: a person has to pick a keyword that shows on Maps.
+  const empty = sk?.filter((k) => !k.scanned && k.noResults != null) ?? [];
+  const emptyWords = (xs: typeof empty) => list(xs.map((k) => `"${k.keyword}"`));
+  const emptyDay = empty.length ? shortDay(Math.max(...empty.map((k) => k.noResults as number))) : "";
+  if (sk?.length && empty.length === sk.length) return { status: "missing", detail: `Pick a grid keyword that shows on Maps: Google Maps lists no businesses for ${emptyWords(empty)} (checked ${emptyDay}), so there is nothing to scan. It is not scanned again for ${NO_RESULTS_RETRY_DAYS} days.` };
+  if (!f.grid.scans && !empty.length) return { status: "waiting_first_data", detail: `${plural(f.grid.scheduled, "keyword")} scheduled; no scan is stored yet.` };
   // EVERY scheduled keyword needs its own first scan: "done" on any one scan anywhere left a client with 6 of 8 scheduled keywords scanned reading
   // as set up, and the "before" picture of the other two was never taken.
-  const sk = f.grid.scheduledKeywords;
   if (sk?.length) {
-    const waiting = sk.filter((k) => !k.scanned);
-    if (waiting.length) return { status: "waiting_first_data", detail: `${sk.length - waiting.length} of ${sk.length} scheduled keywords have a scan; ${list(waiting.map((k) => k.keyword))} still waiting.` };
+    const waiting = sk.filter((k) => !k.scanned && k.noResults == null);
+    if (waiting.length) return { status: "waiting_first_data", detail: `${sk.length - waiting.length - empty.length} of ${sk.length} scheduled keywords have a scan${empty.length ? ` (${empty.length} with no Maps results)` : ""}; ${list(waiting.map((k) => k.keyword))} still waiting.` };
   }
-  return { status: "done", detail: `${plural(f.grid.scheduled, "keyword")} scheduled; ${plural(f.grid.scans, "scan")} stored.` };
+  const note = empty.length ? ` No Maps results for ${emptyWords(empty)} (checked ${emptyDay}); not scanned again for ${NO_RESULTS_RETRY_DAYS} days.` : "";
+  return { status: "done", detail: `${plural(f.grid.scheduled, "keyword")} scheduled; ${plural(f.grid.scans, "scan")} stored.${note}` };
 }
 
 function gbp(f: Facts): Verdict {
   if (!f.gbp.on) return { status: "missing", detail: "Business Profile tracking is off (Map grid → Business Profile)." };
+  // DataForSEO had no profile data for the client's own listing: a known, dated answer (not asked again for 30 days), not a wait.
+  if (!f.gbp.reads && f.gbp.ownNoData) return { status: "done", detail: `Tracking is on; no Business Profile data for the client's own listing (read ${shortDay(f.gbp.ownNoData.at)}: ${f.gbp.ownNoData.reason}). A known answer, not asked again for 30 days.` };
   if (!f.gbp.reads) return { status: "waiting_first_data", detail: "Business Profile tracking is on; the first read (profile, reviews, posts) is not stored yet." };
   // A competitor's profile read first is not the client's "before": the client's OWN profile has to be among the reads (unknown = as before).
   if (f.gbp.ownRead === false) return { status: "waiting_first_data", detail: `Tracking is on; ${plural(f.gbp.reads, "profile")} read (competitors), but not the client's own yet.` };
@@ -261,8 +279,8 @@ function demand(f: Facts): Verdict {
   if (!f.volumes.on && !have.length) return { status: "missing", detail: "Keyword volumes are off (SERP Tracker → Tracking setup)." };
   const withNumber = kws.filter((k) => (k.hasVolumeNumber ?? k.hasVolume) && k.hasVolume).length;
   const noData = have.length - withNumber;
-  if (have.length < kws.length) return { status: "waiting_first_data", detail: `${have.length} of ${kws.length} tracked keywords asked${have.length ? ` (${withNumber} with a number${noData ? `, ${noData} no data at Google` : ""})` : ""}; ${list(kws.filter((k) => !k.hasVolume).map((k) => k.query))} still to ask.` };
-  return { status: "done", detail: noData ? `All ${kws.length} tracked keywords asked: ${withNumber} with a number, ${noData} no data at Google (a final answer).` : `Volumes stored for all ${kws.length} tracked keywords.` };
+  if (have.length < kws.length) return { status: "waiting_first_data", detail: `${have.length} of ${kws.length} tracked keywords asked${have.length ? ` (${withNumber} with a number${noData ? `, ${noData} no search volume` : ""})` : ""}; ${list(kws.filter((k) => !k.hasVolume).map((k) => k.query))} still to ask.` };
+  return { status: "done", detail: noData ? `All ${kws.length} tracked keywords asked: ${withNumber} with a number, ${noData} no search volume (Google has no number for ${noData === 1 ? "it" : "them"}: a final answer, do not ask again).` : `Volumes stored for all ${kws.length} tracked keywords.` };
 }
 
 function ga4(f: Facts): Verdict {
