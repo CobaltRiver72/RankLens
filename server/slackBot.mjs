@@ -20,6 +20,7 @@
 
 import crypto from "node:crypto";
 import { monthContext } from "./slackTools.mjs";
+import { sweetReply } from "./slackLove.mjs";
 
 export const DEFAULT_MODEL = "gpt-4.1-mini";
 /** The models the Settings page offers (any other model id can be typed). US dollars per million tokens: input, output. */
@@ -268,12 +269,14 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
     const channel = event.channel;
     const threadTs = event.thread_ts || event.ts;
     try {
-      if (!env.OPENAI_API_KEY) return void (await post(channel, threadTs, POLITE_NOT_READY));
       if (inFlight.size > MAX_IN_FLIGHT) return void (await post(channel, threadTs, POLITE_BUSY));
       const botId = payload.authorizations?.[0]?.user_id || state.botUserId || (state.botUserId = (await slack("auth.test")).user_id);
       state.botUserId = botId;
       const asker = await whoIs(event.user);
       const text = await mentionsToNames(event.text, botId);
+      const sweet = sweetReply(text, asker);
+      if (sweet) return void (await post(channel, threadTs, sweet));
+      if (!env.OPENAI_API_KEY) return void (await post(channel, threadTs, POLITE_NOT_READY));
       if (!text) return void (await post(channel, threadTs, "Hi! Ask me about a client's keywords, rankings, map grid, reports, costs or tracking. If you want something done, I'll log it for Kalraj."));
       const hist = await history(event, botId);
       const ctx = { fromName: asker.name, fromSlackId: asker.id, channel, threadTs, messageTs: event.ts, text };
