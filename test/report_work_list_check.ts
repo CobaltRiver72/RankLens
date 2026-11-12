@@ -11,6 +11,7 @@ import { CLOUD_WORK } from "../src/lib/report/cloudWords.ts";
 import { monthSpanLabel, reportMonthOf, showsInReport, finishMonthOf } from "../src/lib/work/months.ts";
 import { buildWorkItem, patchWorkItem } from "../src/lib/work/model.ts";
 import { reconcileEvidence, type EvidenceInput } from "../src/lib/report/evidence.ts";
+import { reportReadiness } from "../src/lib/report/health.ts";
 import { pressClientLine, topOutlets } from "../src/lib/pr/pressLine.ts";
 
 const ok = (what: string) => console.log(`  ✓ ${what}`);
@@ -183,6 +184,46 @@ const headings = (html: string) => [...html.matchAll(/<div class="ey">(\d+) · [
   assert.equal(report.work.total, without.work.total, "a switched-off item is not in the Pieces of work finished count");
   assert.ok(!html.includes("nobody should read"));
   ok("October report: real work listed, ONE tracking line, no count on cloud links, range date on the press item, switch honoured, numbers 1..n");
+}
+
+// --- readiness, outlet cards, notes, the services part and print (Fix 7B) ----------------------------------------------------
+{
+  const report = soflo();
+  const exceptions = (r: typeof report) => reportReadiness(r).exceptions.filter((e) => ["work-dates", "unsupported-completed-work", "work-total"].includes(e.id)).map((e) => e.id);
+  assert.deepEqual(exceptions(report), [], "an October press item finished in November is in period; single tracking line, hidden lines and reportEligible:false do not fire the work checks");
+  const lines = report.workGroups.flatMap((g) => g.items);
+  assert.ok(lines.some((l) => l.reportMonth === "2026-10" && l.doneOn === "2026-11-11"), "the press line carries its report month");
+  const bad = (items: object[], over: object = {}) => ({ ...report, ...over, workGroups: [{ key: "x", label: "x", side: "off", items }], work: { ...report.work, total: items.length } }) as typeof report;
+  assert.deepEqual(exceptions(bad([{ id: "a", line: "A.", doneOn: "2026-11-11", reportMonth: "2026-11", proven: false }])), ["work-dates"], "a line whose report month is another month is invalid");
+  assert.deepEqual(exceptions(bad([{ id: "a", line: "A.", doneOn: "2026-11-11", proven: false }])), ["work-dates"], "no report month: the finish month must match");
+  assert.deepEqual(exceptions(bad([{ id: "a", line: "A.", doneOn: "2026-10-02", proven: false }])), ["work-dates"], "finished before the client start, no report month of its own: invalid");
+  assert.deepEqual(exceptions(bad([{ id: "a", line: "A.", doneOn: "2026-10-02", reportMonth: "2026-10", proven: false }])), [], "an explicit report month is in period");
+  const html = renderReportHtml(report);
+  // print
+  assert.match(html, /@media print\{ul\.check li,\.work-date\{break-inside:avoid;page-break-inside:avoid\}/, "a work line and its date stay on one page");
+  // the services-in-search-data part is not in the automatic report; an old draft that hides it gets no warning
+  assert.ok(!html.includes("Your services in Google's own search data"));
+  const partId = "search/part.your-services-in-google-s-own-search-data";
+  assert.deepEqual(reportCopy(html, {}, { [partId]: { hidden: true } }).warnings.filter((x) => x.includes("your-services")), []);
+  // a section note that repeats the section's own words is printed once
+  const aiWords = "We ask AI tools the same sample questions each month. Answers change from one ask to the next, so this is a sample, not a full count.";
+  const withNote = renderReportHtml({ ...report, custom: resolveCustom(normalisePrefs({}), applyPatch(EMPTY_EDITS, { notes: { ai: aiWords } }))! });
+  assert.equal(withNote.split("this is a sample, not a full count").length - 1, 1, "the AI sentence appears once");
+  const other = renderReportHtml({ ...report, custom: resolveCustom(normalisePrefs({}), applyPatch(EMPTY_EDITS, { notes: { ai: "A different note." } }))! });
+  assert.ok(other.includes("A different note."), "a note with other words is kept");
+  // outlet cards: one date, no campaign label
+  const camp = { releaseId: "r1", campaignMonth: "2026-10", headline: "H", publishedOn: "2026-11-11", placements: [{ url: "https://apnews.com/a", outlet: "AP News" }], indexing: [] } as never;
+  const cards = renderReportHtml({ ...report, publicationCampaigns: [camp] });
+  assert.ok(cards.includes("Published November 2026"), "one Published label");
+  assert.equal(cards.split("Published November 2026").length - 1, 1);
+  assert.ok(!/campaign ·|October 2026 campaign|November 2026 campaign/.test(cards), "no campaign label on the cards");
+  // an older campaign in a later report keeps its campaign month; this month's (or a later stored month) does not
+  const older = renderReportHtml({ ...report, publicationCampaigns: [{ ...(camp as object), campaignMonth: "2026-09", publishedOn: "2026-09-15" } as never] });
+  assert.ok(older.includes("September 2026 campaign · Published September 2026"), "older campaign: month label before the published month");
+  const later = renderReportHtml({ ...report, publicationCampaigns: [{ ...(camp as object), campaignMonth: "2026-11" } as never] });
+  assert.ok(!/2026 campaign/.test(later) && later.includes("Published November 2026"), "campaign month after the report month: published month only");
+  assert.ok(!/October 2026 campaign/.test(cards), "same month: published month only");
+  ok("readiness uses the report month (still strict otherwise); one Published label per card; AI note once; services-in-search part gone; print rule present");
 }
 
 // --- later months: housekeeping never reaches the client; the press item shows in the results section only -------------

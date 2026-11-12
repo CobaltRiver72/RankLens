@@ -439,6 +439,9 @@ function withIntro(html: string, text: string): string {
 }
 /** A note goes at the end of its section, in the report's own panel. */
 function withNote(html: string, text: string): string {
+  // A note that says the same words as text already in the section is printed once (the section's own words stay).
+  const flat = (x: string) => x.replace(/<[^>]*>/g, " ").replace(/&amp;/g, "&").replace(/&#39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, " ").trim().toLowerCase();
+  if (flat(html).includes(flat(plainText(text)))) return html;
   const at = html.lastIndexOf("</section>");
   const panel = `<div class="panel"><p>${esc(plainText(text))}</p></div>`;
   return at < 0 ? html + panel : html.slice(0, at) + panel + html.slice(at);
