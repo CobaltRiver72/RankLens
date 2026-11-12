@@ -221,6 +221,16 @@ export function WorkDetail({
                 <Input id={`doneon-${item.id}`} type="date" value={item.doneOn ?? ""} max={todayIso()} onChange={(e) => e.target.value && void run({ doneOn: e.target.value })} aria-label={`Date ${item.title} was completed`} />
               </Field>
             )}
+            <Field label="Started (month)" help="When the work began, if before it finished. A report then says, for example, October to November 2026.">
+              <Input id={`started-${item.id}`} type="month" value={item.startedOn?.slice(0, 7) ?? item.startedMonth ?? ""} onChange={(e) => void run({ startedMonth: e.target.value || undefined, startedOn: undefined })} aria-label={`Month ${item.title} started`} />
+            </Field>
+            <Field label="Report month" help="Which month's client report shows this work. Empty: the month it was finished.">
+              <Input id={`reportmonth-${item.id}`} type="month" value={item.reportMonth ?? ""} onChange={(e) => void run({ reportMonth: e.target.value || undefined })} aria-label={`Report month for ${item.title}`} />
+            </Field>
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={item.reportEligible !== false} onChange={(e) => void run({ reportEligible: e.target.checked ? undefined : false })} />
+              Show in the client report
+            </label>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {done ? (

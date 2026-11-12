@@ -48,6 +48,7 @@ import { renderAiSearchHtml, renderAiKeywordsHtml, aiHeadline, aiDeclines, type 
 import { TO_CONFIRM, figure, pageName, plainText as P, prettyLocation } from "./brand/plain.ts";
 import { buildDidItWork, buildWorkGroups, defaultLine, groupPhrase, type DidItWork, type WorkGroup } from "./workGroups.ts";
 import { safeLine } from "./evidence.ts";
+import { reportMonthOf, showsInReport } from "../work/months.ts";
 import { isReviewReplyLine, suppressNewReviews } from "./reviewQuality.ts";
 import { settingsOf } from "./settings.ts";
 import { ruleBrokenBy } from "../placement/guards.ts";
@@ -104,6 +105,13 @@ export interface ReportWork {
   plannedFor?: string;
   doneOn?: string;
   doneMonth?: string;
+  startedOn?: string;
+  startedMonth?: string;
+  /** Which month's report shows the item (default: the month it finished). */
+  reportMonth?: string;
+  /** false: never in a client report. */
+  reportEligible?: boolean;
+  prReleaseId?: string;
   deliveredCount?: number;
   observed?: string;
   notes?: string;
@@ -361,7 +369,7 @@ export function buildReport(i: ReportInput): ClientReport {
   const head = (s: number, t: string, g?: string) => void cand.push({ s, t, ...(g ? { g } : {}) });
   const next = nextMonthOf(i.month);
 
-  const work = i.work.filter(w => !i.startedOn || !w.doneOn || w.doneOn >= i.startedOn).filter(isReportableWork).filter((w) => !suppressNewReviews(i.month) || !isReviewReplyLine(w.clientLine || defaultLine(w)));
+  const work = i.work.filter(w => !i.startedOn || !w.doneOn || w.doneOn >= i.startedOn).filter(isReportableWork).filter(showsInReport).filter((w) => !suppressNewReviews(i.month) || !isReviewReplyLine(w.clientLine || defaultLine(w)));
   const plannedNext = work.filter((w) => (w.status === "planned" || w.status === "doing") && !!w.plannedFor && w.plannedFor <= next).sort((a,b)=>Number(a.planStatus==="proposed")-Number(b.planStatus==="proposed") || Number(a.source==="monthly-standard-v3")-Number(b.source==="monthly-standard-v3"));
 
   // --- Search Console ---
@@ -445,9 +453,9 @@ export function buildReport(i: ReportInput): ClientReport {
   }
 
   // --- work done in the month ---
-  const unsupported = work.filter(w=>w.status==='done' && w.doneOn?.startsWith(i.month) && w.doneBy==='evidence' && (!w.proof?.at || !w.proof.source || ['gbp-change','gbp-replies','recorded-external'].includes(w.proof.source) && w.proof.ownership!=='agency'));
+  const unsupported = work.filter(w=>w.status==='done' && reportMonthOf(w)===i.month && w.doneBy==='evidence' && (!w.proof?.at || !w.proof.source || ['gbp-change','gbp-replies','recorded-external'].includes(w.proof.source) && w.proof.ownership!=='agency'));
   if(unsupported.length)notes.push(`Completed-work evidence needs review: ${unsupported.length} saved records lack dated agency evidence and are excluded from completed totals.`);
-  const done = work.filter((w) => w.status === "done" && (w.doneOn?.startsWith(i.month) || (!w.doneOn && w.doneBy === "owner" && w.doneMonth === i.month && i.month <= i.today.slice(0,7) && (!i.startedOn || i.startedOn.slice(0,7) <= i.month))) && !unsupported.some(x=>x.id===w.id));
+  const done = work.filter((w) => w.status === "done" && (reportMonthOf(w) === i.month) && (!!w.doneOn || (w.doneBy === "owner" && !!w.doneMonth && i.month <= i.today.slice(0,7) && (!i.startedOn || i.startedOn.slice(0,7) <= i.month))) && !unsupported.some(x=>x.id===w.id));
   const areaOf = (w: ReportWork) => (w.area as WorkArea | undefined) ?? "onpage";
   const byArea = AREA_ORDER.map((area) => ({
     area,

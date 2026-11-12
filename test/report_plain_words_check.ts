@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {positionText,uniqueRankRows,displayedRankRows,serviceSearchData,ownerPressStatus,winningNow} from '../src/lib/report/numericResults.ts';
 import {clientResultText,competingShop} from '../src/lib/report/resultWords.ts';
 import {renderAiKeywordsHtml} from '../src/lib/report/aiSearch.ts';
-import {CLOUD_DONE,CLOUD_NEXT,CLOUD_DEFINITION} from '../src/lib/report/cloudWords.ts';
+import {CLOUD_WORK,CLOUD_NEXT,CLOUD_DEFINITION} from '../src/lib/report/cloudWords.ts';
 import {buildReport,renderReportHtml} from '../src/lib/report/monthly.ts';
 import {monthlyInput} from './lib/brandFixture.ts';
 import type {KeywordRank} from '../src/lib/report/rankings.ts';
@@ -40,7 +40,7 @@ const changedQueries=structuredClone(r);changedQueries.setup!.services[0].querie
 r.rankings={...r.rankings!,primaryDevice:'mobile',keywords:[rank(2,4)]};r.setup.services[0].query='ceramic coating hialeah';assert.match(winningNow(r)[0].sentence,/#1/);
 r.workGroups=[{area:'off',label:'Away from your site',items:[{id:'cloud',kind:'cloud-links',line:'10 cloud links delivered during the month.',doneOn:'2026-10',proven:true}]}] as never;
 r.custom={...r.custom,priorities:[{text:'Build 10 cloud links and 20 business listings.',date:'November'},{text:'Review pages.',date:'November'},{text:'Update your listing.',date:'November'}]};
-const before=JSON.stringify(r),html=renderReportHtml(r);assert.equal(JSON.stringify(r),before,'Presentation leaves owner edits and source data intact');assert.ok(html.includes(CLOUD_DONE));assert.ok(html.includes(CLOUD_NEXT));assert.ok(html.includes(CLOUD_DEFINITION));assert.doesNotMatch(html,/\b10 cloud links\b/);assert.doesNotMatch(html,/\b20 business listings\b/);assert.match(html,/#4/);assert.match(html,/#1/);
+const before=JSON.stringify(r),html=renderReportHtml(r);assert.equal(JSON.stringify(r),before,'Presentation leaves owner edits and source data intact');assert.ok(html.includes(CLOUD_WORK));assert.ok(html.includes(CLOUD_NEXT));assert.ok(html.includes(CLOUD_DEFINITION));assert.doesNotMatch(html,/\b10 cloud links\b/);assert.doesNotMatch(html,/\b20 business listings\b/);assert.match(html,/#4/);assert.match(html,/#1/);
 for(const name of ['407 Sunset Customs','SoFlo Suds','Orlando Car Care','Harco Detailing','Miracle Auto Spa','Superior Sounds'])assert.equal(ownerPressStatus({...r,month:'2026-10',client:{...r.client,name}})?.state,'published');assert.equal(ownerPressStatus({...r,month:'2026-10',client:{...r.client,name:'Other Shop'}})?.state,'planned');assert.equal(ownerPressStatus({...r,month:'2026-11'}),null);
 assert.ok(renderReportHtml({...r,month:'2026-10',client:{...r.client,name:'Harco Detailing'}}).includes('Your press release is published. It is indexed in Google, Google News, Bing and Yahoo.'));
 const hiddenPress=structuredClone(r);hiddenPress.client.name='Miracle Auto Spa';hiddenPress.custom={...hiddenPress.custom,content:{pr:{hidden:true}},clientContent:{pr:{hidden:true}},blocks:[{id:'press-note',title:'Press release update',text:'The October press release is published.',after:'pr'}]};assert.ok(renderReportHtml(hiddenPress).includes('The October press release is published.'),'An enabled owner block remains visible with its saved words when the native press section is hidden.');

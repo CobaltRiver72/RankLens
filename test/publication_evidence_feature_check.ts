@@ -69,7 +69,7 @@ assert.throws(()=>indexObservationOps({prRelease:[release],syndication:placement
 assert.equal(doneLog([work]).length,1);assert.equal(work.doneMonth,'2026-10');assert.equal(work.doneOn,undefined);assert.equal(work.doneBy,'owner');assert.equal(work.deliveredCount,10);
 const input:any={client:{id:f.projectId,name:'407'},month:'2026-10',today:'2026-11-06',gsc:null,work:[work],links:[],prReleases:[saved],syndication:placements,issues:[]};
 const report=buildReport(input);assert.equal(report.work.total,1);assert.equal(report.workGroups[0].items[0].doneOn,'2026-10');assert.equal(report.publicationCampaigns?.[0].placements.length,6);
-const html=renderReportHtml(report);assert.match(html,/Stronger trust signals for your shop/);assert.match(html,/October 2026/);assert.doesNotMatch(html,/Oct 1, 2026/);assert.doesNotMatch(html,/10 (?:cloud links|verified backlinks|confirmed live backlinks)/i);
+const html=renderReportHtml(report);assert.match(html,/Added cloud links that tell Google who you are and what you do\./);assert.match(html,/October 2026/);assert.doesNotMatch(html,/Oct 1, 2026/);assert.doesNotMatch(html,/10 (?:cloud links|verified backlinks|confirmed live backlinks)/i);
 assert.equal(buildReport({...input,startedOn:'2026-10-27'}).work.total,1);assert.equal(buildReport({...input,startedOn:'2026-11-01'}).work.total,0);assert.equal(buildReport({...input,month:'2026-11'}).work.total,0);
 assert.equal(buildReport({...input,client:{id:'other',name:'Other'}}).publicationCampaigns?.length,0);
 assert.throws(()=>monthWorkOps({workItem:[work]},f.projectId,{month:'2026-10',count:9,evidence:'x'},NOW));

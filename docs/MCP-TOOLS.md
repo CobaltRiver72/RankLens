@@ -24,6 +24,12 @@ Add one item to a client's Work Plan (or, with status done, to the Work Log). Id
 | `dueOn` | string |  | yyyy-mm-dd: the day it is due, inside the planned month. Once set, the item counts as overdue from the day after it; without one, from the month turning. |
 | `status` | `planned` \| `doing` \| `done` \| `dropped` |  | Default planned. |
 | `doneOn` | string |  | With status done: when it was done. Default today. |
+| `doneMonth` | string |  | yyyy-mm: the month it was finished when the exact day is unknown. Not with doneOn (a day wins). |
+| `startedOn` | string |  | yyyy-mm-dd: the day the work started. |
+| `startedMonth` | string |  | yyyy-mm: the month the work started, when the day is unknown. With a later finish month the client report says, for example, "October to November 2026". |
+| `reportMonth` | string |  | yyyy-mm: which month's client report shows this work. Default: the month it was finished (doneOn's month, or doneMonth). |
+| `reportEligible` | boolean |  | The show-in-report switch: false keeps the item out of every client report; true (or never set) shows it. |
+| `deliveredCount` | integer |  | How many were delivered. Kept on the item; the client report does not print counts for links or listings. |
 | `observed` | string |  | What changed afterwards (self-reported). |
 | `notes` | string |  |  |
 | `clientLine` | string |  | The plain sentence the client reads about this in their report (one sentence a shop owner understands; never the agency's name or the word disavow). Optional: a standard line is used when the item is done by evidence. |
@@ -34,7 +40,7 @@ Add one item to a client's Work Plan (or, with status done, to the Work Log). Id
 
 ### `bulk_create_work_items`
 
-Add up to 500 work items in one write (one read and one precondition round trip). Each item may name its own project; otherwise the top-level project is used. Idempotent per dedupeKey. TRACKING FIRST: if any item is website, Business Profile or link work for a client whose tracking is not ready (and not unlocked by Kalraj), the WHOLE call is refused naming the client and what is missing; nothing is written.
+Add up to 500 work items in one write (one read and one precondition round trip). Each item takes the same fields as create_work_item, including doneMonth, startedOn / startedMonth, reportMonth, reportEligible and deliveredCount. Each item may name its own project; otherwise the top-level project is used. Idempotent per dedupeKey. TRACKING FIRST: if any item is website, Business Profile or link work for a client whose tracking is not ready (and not unlocked by Kalraj), the WHOLE call is refused naming the client and what is missing; nothing is written.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -44,7 +50,7 @@ Add up to 500 work items in one write (one read and one precondition round trip)
 
 ### `update_work_item`
 
-Change a work item's status, priority, month, due day, subject, notes. Moving to done stamps doneOn; moving off done clears it. status dropped retires it. status doing is "In progress" in the app. dueOn sets the day it is due inside the month (null clears it); moving the item to another month drops the old day.
+Change a work item's status, priority, month, due day, subject, notes, and what a client report reads: doneOn / doneMonth (a day wins over a month; doneOn null clears the day so doneMonth can be used), startedOn / startedMonth, reportMonth (which month's report shows it; default the month it finished), reportEligible (false keeps it out of every client report), deliveredCount and clientLine. dryRun previews. Moving to done stamps doneOn; moving off done clears it. status dropped retires it. status doing is "In progress" in the app. dueOn sets the day it is due inside the month (null clears it); moving the item to another month drops the old day.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -57,7 +63,13 @@ Change a work item's status, priority, month, due day, subject, notes. Moving to
 | `subjectKind` | `site` \| `page` \| `keyword` \| `domain` |  |  |
 | `subjectValue` | string |  |  |
 | `notes` | string |  |  |
-| `doneOn` | string |  | yyyy-mm-dd |
+| `doneOn` | string \| null |  | yyyy-mm-dd. null clears the day (use with doneMonth when the day is unknown). |
+| `doneMonth` | string |  | yyyy-mm: the finish month when the day is unknown. Refused while the item has a doneOn unless doneOn is null in the same call. |
+| `startedOn` | string |  | yyyy-mm-dd: the day the work started. |
+| `startedMonth` | string |  | yyyy-mm: the month the work started. |
+| `reportMonth` | string |  | yyyy-mm: which month's client report shows this work (default: the month it finished). |
+| `reportEligible` | boolean |  | false keeps the item out of every client report; true shows it. |
+| `deliveredCount` | integer |  | How many were delivered (not printed in the report). |
 | `observed` | string |  |  |
 | `clientLine` | string |  | The plain sentence the client reads about this in their report. Never the agency's name or the word disavow. |
 | `evidence` | string |  | What this is based on: a vault file path, a URL, or a short note. |
@@ -1538,6 +1550,7 @@ Write (dryRun: true first, show the owner). Changes ONE client's DRAFT monthly r
 | `note` | { text: string } \| null |  | This draft opening note. null reverts to the client or agency. Plain paragraphs and a **bold title**; always before the short version. |
 | `glossary` | object |  | { term: definition \| null \| false }: override a definition for this draft, revert to shared, or hide. Terms from report_layout.glossary. Final visible words choose entries automatically; glossary is always last. |
 | `numberStrip` | `clicks` \| `page1` \| `reviews` \| `ai` \| `leads` \| `links` \| `impressions` \| `work`[] \| null |  | Numbers to show, in order; null uses the client default. |
+| `extraWork` | { text: string, date: string }[] \| null |  | Up to 12 lines this draft adds to "What we did this month" (the sentence and its date words, for example "October 2026"). A line whose words already appear in the list is shown once. null removes them. |
 | `resyncNumbers` | boolean |  | Refresh recognized ranking, traffic and AI counts in edited headline lines from the current sections, preserving the rest of the wording. |
 | `order` | string[] \| null |  | This draft's section order (the listed ones first), or null for the client's usual order. |
 | `hide` | string[] |  |  |

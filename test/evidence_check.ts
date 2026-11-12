@@ -57,7 +57,9 @@ const lp = (id: string, o: Record<string, unknown> = {}) => ({ id, projectId: "c
   assert.equal(r.puts.length, 1, "the draft has no item");
   assert.equal(r.puts[0].doneOn, "2026-10-02");
   assert.equal(r.puts[0].proof?.source, "press");
-  assert.match(r.puts[0].clientLine ?? "", /Published a press release, "Shop opens a second bay", and it is live on 2 sites\./);
+  assert.match(r.puts[0].clientLine ?? "", /^Wrote and sent your press release about your business\. It went live on local TV news sites\.$/, "the press line has no count");
+  assert.equal(r.puts[0].prReleaseId, "r1");
+  assert.equal(r.puts[0].reportMonth, "2026-10");
   assert.equal(reconcileEvidence(base({ prReleases: [rel], syndication: [live("s1", "r1")], work: apply([], r.puts) })).puts.length, 0);
   assert.equal(reconcileEvidence(base({ prReleases: [rel], syndication: [] })).puts.length, 0, "no copy live: nothing");
   ok("a press release is done when its copies are seen live (the first day), the line says how many; a draft or no live copy gives nothing");

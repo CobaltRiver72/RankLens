@@ -8,6 +8,7 @@
 
 import { VERDICT_TEXT, type WorkVerdict } from "../work/results.ts";
 import { kindLabel } from "../work/types.ts";
+import { startMonthOf } from "../work/months.ts";
 import { clientKindLabel } from "./brand/plain.ts";
 import { pageLabel, safeLine } from "./evidence.ts";
 
@@ -19,6 +20,9 @@ export interface GroupWork {
   subjectValue?: string;
   doneOn?: string;
   doneMonth?: string;
+  startedOn?: string;
+  startedMonth?: string;
+  reportMonth?: string;
   observed?: string;
   clientLine?: string;
   doneBy?: string;
@@ -51,6 +55,8 @@ export interface WorkLine {
   kind?: string;
   line: string;
   doneOn: string;
+  /** yyyy-mm: the month the work started, when it was recorded (the report prints a range when it is before the finish month). */
+  startedMonth?: string;
   /** "Title: old → new" kept with the item: from the proof, or the owner's own note. */
   beforeAfter?: string;
   /** Marked done because RankLens (or LinkMap) saw it, not because someone ticked it. */
@@ -82,7 +88,7 @@ export function buildWorkGroups(done: readonly GroupWork[]): WorkGroup[] {
           // A redirect or a placed link keeps page addresses in its proof: the client line already says it in words, so the addresses are left off the page.
           const wordsOnly = w.proof?.source === "redirect" || w.proof?.source === "placement";
           const ba = !wordsOnly && (w.proof?.before || w.proof?.after) ? `${w.proof?.before ? `${w.proof.before} → ` : ""}${w.proof?.after ?? ""}` : "";
-          return { id: w.id, kind: w.kind, line: safeLine(w.clientLine || defaultLine(w), defaultLine(w)), doneOn: (w.doneOn || w.doneMonth) as string, ...(ba ? { beforeAfter: ba } : {}), proven: w.doneBy === "evidence", ...(w.proof?{proof:w.proof}:{}) };
+          return { id: w.id, kind: w.kind, line: safeLine(w.clientLine || defaultLine(w), defaultLine(w)), doneOn: (w.doneOn || w.doneMonth) as string, ...(startMonthOf(w) ? { startedMonth: startMonthOf(w) } : {}), ...(ba ? { beforeAfter: ba } : {}), proven: w.doneBy === "evidence", ...(w.proof?{proof:w.proof}:{}) };
         }),
     }))
     .filter((g) => g.items.length);
