@@ -149,6 +149,8 @@ export function patchWorkItem(cur: WorkItem, patch: Partial<WorkItem>, clock: Cl
   if (patch.deliveredCount != null && !(Number.isInteger(patch.deliveredCount) && patch.deliveredCount >= 0)) throw new Error("deliveredCount must be a whole number.");
   if (patch.doneMonth && !patch.doneOn && cur.doneOn && !("doneOn" in patch)) throw new Error(`This item has an exact day (${cur.doneOn}); a day beats a month. Clear doneOn (doneOn: null) to use doneMonth instead.`);
   const next: WorkItem = { ...cur, ...patch, updatedAt: clock.now };
+  // An emptied startedOn, startedMonth, reportMonth or doneMonth is cleared, not stored as "" (the report then falls back to the finish month).
+  for (const k of ["startedOn", "startedMonth", "reportMonth", "doneMonth"] as const) if (next[k] === "") next[k] = undefined;
   // The due day lives inside the planned month. A new due day is checked against the month it will have; moving the item to another
   // month without a new day drops the old one (a day in the wrong month would say "overdue" about the wrong thing).
   if (patch.dueOn) checkDueOn(patch.dueOn, next.plannedFor);

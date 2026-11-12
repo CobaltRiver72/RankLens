@@ -54,6 +54,13 @@ const text = (html: string) => html.replace(/<style[\s\S]*?<\/style>/g, "").repl
   assert.throws(() => patchWorkItem(row, { reportMonth: "2026-13" }, clock), /yyyy-mm/);
   assert.throws(() => patchWorkItem(row, { startedOn: "2026-02-30" }, clock), /real day/);
   assert.throws(() => buildWorkItem({ projectId: "p", kind: "pr", deliveredCount: -1 }, "x", clock), /whole number/);
+  // an emptied date field (the Work Plan screen sends "") clears it and the report falls back to the finish month
+  const full = buildWorkItem({ projectId: "p", kind: "pr", status: "done", doneOn: "2026-11-11", startedOn: "2026-10-09", reportMonth: "2026-10" }, "wi4", clock);
+  const emptied = patchWorkItem(full, { startedOn: "", reportMonth: "", startedMonth: "" }, clock);
+  assert.deepEqual([emptied.startedOn, emptied.reportMonth, emptied.startedMonth], [undefined, undefined, undefined]);
+  assert.equal(reportMonthOf(emptied), "2026-11", "an emptied report month falls back to the finish month");
+  assert.equal(monthSpanLabel(emptied.startedMonth, emptied.doneOn), "November 2026");
+  assert.equal(patchWorkItem(full, { doneOn: "" }, clock).doneOn, "2026-11-11", "an emptied done date keeps the day (F14)");
   const old = buildWorkItem({ projectId: "p", kind: "citation", status: "done", doneOn: "2026-10-20" }, "wi3", clock);
   for (const k of ["startedOn", "startedMonth", "reportMonth", "reportEligible", "prReleaseId"]) assert.equal(k in old, false, `an old-style row has no ${k}`);
   ok("new fields round-trip; doneOn clears doneMonth; bad dates refused; rows without the fields are unchanged");

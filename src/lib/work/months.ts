@@ -45,8 +45,8 @@ export function monthSpanLabel(start: string | undefined, finish: string | undef
   return sameYear ? `${NAMES[Number(s.slice(5)) - 1]} to ${monthName(f)}` : `${monthName(s)} to ${monthName(f)}`;
 }
 
-/** Throws the sentence a person should read when a date field is not a date. Only the fields given are checked. */
+/** An empty string means "not given / cleared" (the Work Plan screen sends an emptied date that way), so it is never an error. Throws the sentence a person should read when a date field is not a date. Only the fields given are checked. */
 export function checkWorkMonths(w: Partial<Record<"startedOn" | "startedMonth" | "reportMonth" | "doneMonth" | "doneOn", unknown>>): void {
-  for (const k of ["startedMonth", "reportMonth", "doneMonth"] as const) if (w[k] != null && !isMonth(w[k])) throw new Error(`${k} must be a month written yyyy-mm.`);
-  for (const k of ["startedOn", "doneOn"] as const) if (w[k] != null && !isDay(w[k])) throw new Error(`${k} must be a real day written yyyy-mm-dd.`);
+  for (const k of ["startedMonth", "reportMonth", "doneMonth"] as const) if (w[k] != null && w[k] !== "" && !isMonth(w[k])) throw new Error(`${k} must be a month written yyyy-mm.`);
+  for (const k of ["startedOn", "doneOn"] as const) if (w[k] != null && w[k] !== "" && !isDay(w[k])) throw new Error(`${k} must be a real day written yyyy-mm-dd.`);
 }
