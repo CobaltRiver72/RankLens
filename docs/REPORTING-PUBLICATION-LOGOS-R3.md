@@ -58,3 +58,9 @@ month. Only distinct campaigns sharing one month repeat their titles on cards
 so readers can distinguish them. Exact links, global manual order and stable
 placement IDs are unchanged. This removes the repeated headline copy found in
 the first native DeCo PDF review.
+
+R3.3 is an app preview interaction repair with the same R3.2 report presentation.
+A parent-owned handler opens HTTP(S) report links after a trusted user click,
+using a separate tab with noopener/noreferrer. Both preview variants retain their
+existing sandbox restrictions; no child scripts or popup permissions are added.
+Native exported HTML and PDF content is unchanged.
