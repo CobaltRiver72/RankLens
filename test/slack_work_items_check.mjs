@@ -399,3 +399,14 @@ console.log("slack_work_items_check: all passed");
   assert.equal(s.ownerName(), "Kalraj", "editing the first owner's row does not hand requests to the second owner");
   console.log("  ✓ requests stay for the first owner added, after edits");
 }
+
+// ---- live-test fix (2026-11-12): "what should Naveed work on?" answered "Naveed has no tasks" because no task has an assignee ----
+{
+  const r = await run({ project: "Busy Bee", assignee: "naveed" });
+  assert.ok(r.total > 0, "with no assignees anywhere, the person filter is ignored and every task is read");
+  assert.match(r.personFilterIgnored, /NOT filtered to naveed/);
+  const s = await run({ project: "SoFlo Suds", assignee: "naveed" });
+  assert.deepEqual(titles(s), ["Guest post for the blog"], "where assignees exist, the filter still works");
+  assert.equal(s.personFilterIgnored, undefined);
+  console.log("  ✓ no assignees anywhere: the person filter is ignored and said so; with assignees it still filters");
+}

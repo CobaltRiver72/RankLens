@@ -360,7 +360,12 @@ export function createSlackTools({ handlers, store, listClients, readReport, rep
     const norm = (v) => String(v ?? "").toLowerCase().replace(/^@/, "").replace(/[^a-z0-9]+/g, " ").trim();
     const kindQ = norm(args.kind).replace(/ /g, "").replace(/s$/, ""); // "citations" finds "Citation / directory"
     const searchQ = norm(args.search);
-    const whoQ = norm(args.assignee).split(" ").filter(Boolean);
+    const withOwner = rows.filter((w) => w.owner).length;
+    // No task has an assignee in RankLens (today none does): a person filter would always answer "nothing for Naveed". Read every task instead
+    // and say so, so the AI matches the work to what the person does.
+    const askedWho = norm(args.assignee).split(" ").filter(Boolean);
+    const whoQ = withOwner ? askedWho : [];
+    const whoIgnored = askedWho.length > 0 && !withOwner;
     const isOpen = (w) => w.status === "planned" || w.status === "doing";
     const finishedOf = (w) => w.doneOn || w.doneMonth || null;
     const kept = rows.filter((w) => {
@@ -405,7 +410,6 @@ export function createSlackTools({ handlers, store, listClients, readReport, rep
       else c.done++;
       byClient.set(w.client, c);
     }
-    const withOwner = rows.filter((w) => w.owner).length;
     return {
       text: cap(
         JSON.stringify({
@@ -420,6 +424,7 @@ export function createSlackTools({ handlers, store, listClients, readReport, rep
           ...(kept.length > shown.length ? { moreNote: `${kept.length - shown.length} more are not shown. Say so, and offer to narrow it (one client, a kind of work, or a word).` } : {}),
           ...(!args.project && byClient.size > 1 ? { byClient: [...byClient.values()].sort((a, b) => b.overdue - a.overdue || b.open - a.open || a.client.localeCompare(b.client)).slice(0, 12) } : {}),
           assignees: withOwner ? `${withOwner} of ${rows.length} items read have an assignee in RankLens.` : "None of these items has an assignee in RankLens: do not pretend anyone owns them. Match the work to what a person does instead.",
+          ...(whoIgnored ? { personFilterIgnored: `No task in RankLens has an assignee, so this list is NOT filtered to ${args.assignee}: it is every task. Never say "${args.assignee} has no tasks". Pick the ones that fit what ${args.assignee} does (THE TEAM list), most overdue first; with no notes on what they do, give the most overdue overall.` } : {}),
           ...(unread.length ? { couldNotRead: unread.slice(0, 10) } : {}),
           items: shown.map(out),
         }),

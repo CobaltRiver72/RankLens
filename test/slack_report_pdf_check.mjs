@@ -302,7 +302,7 @@ console.log("slack report pdf check: ok");
   const { wantsReportPdf } = await import("../server/slackBot.mjs");
   for (const t of ["send the SoFlo Suds report PDF", "pull the 407 report", "can I get the NVS pdf?", "share october's report for fick's", "need the soflo report"])
     assert.equal(wantsReportPdf(t), true, t);
-  for (const t of ["build the soflo report", "approve the 407 report", "what does the nvs report say about clicks?", "how are rankings for 407?", "make a new report for nvs"])
+  for (const t of ["build the soflo report", "approve the 407 report", "what does the nvs report say about clicks?", "how are rankings for 407?", "make a new report for nvs", "Okay, good, now I want to send a short message as well, to the client, So I can share the reports, So yeah give me a short message", "write an email to send the 407 report"])
     assert.equal(wantsReportPdf(t), false, t);
   console.log("  ✓ asking for a report file forces report_pdf; build / approve / questions about a report do not");
 }
