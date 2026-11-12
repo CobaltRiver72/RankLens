@@ -37,4 +37,12 @@ ok("bot_ai_spend answers with the bot's own cost, says it is not DataForSEO, wri
 for (const t of ["Check How much ChatGPT spent?", "how much did openai cost this month", "what's the GPT bill", "how much have you... the bot spent on tokens?"]) assert.equal(wantsAiSpend(t), true, t);
 for (const t of ["how much did the ChatGPT visibility checks cost?", "what did dataforseo cost", "what should Naveed work on", "send the 407 report"]) assert.equal(wantsAiSpend(t), false, t);
 ok("a ChatGPT / OpenAI cost question forces bot_ai_spend; the DataForSEO ChatGPT checker and other questions do not");
+{
+  const { store: fresh } = await openSlackStore(":memory:");
+  fresh.addAiUsage({ day: "2026-11-12", usd: 0.0015 });
+  const t2 = createSlackTools({ handlers: {}, store: fresh, listClients: async () => [], readReport: async () => null, now: () => NOW });
+  const k = JSON.parse((await t2.run("bot_ai_spend", {}, { fromName: "K", fromSlackId: "U1", text: "x" })).text);
+  assert.match(k["October 2026"], /^not counted/, "a month before counting started is 'not counted', never $0");
+  ok("a month before counting started says 'not counted', not $0");
+}
 console.log("slack_ai_spend_check: all passed");

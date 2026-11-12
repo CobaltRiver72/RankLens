@@ -592,7 +592,8 @@ export function createSlackTools({ handlers, store, listClients, readReport, rep
             note: rows.length ? `Counted from ${rows[0].day}. Anything earlier is only on platform.openai.com -> Usage.` : "Nothing counted yet: the count started 2026-11-12. Earlier cost is on platform.openai.com -> Usage.",
             today: usd(sum((r) => r.day === mc.today)),
             [mc.thisMonthName]: usd(sum((r) => r.day.startsWith(mc.thisMonth))),
-            [mc.lastMonthName]: usd(sum((r) => r.day.startsWith(mc.lastMonth))),
+            // Before counting started there is no figure, not $0 ("no spending in October" was wrong).
+            [mc.lastMonthName]: !rows.length || rows[0].day > `${mc.lastMonth}-31` ? `not counted (counting started ${rows[0]?.day ?? "2026-11-12"}; see platform.openai.com -> Usage)` : usd(sum((r) => r.day.startsWith(mc.lastMonth))),
             total: usd(sum(() => true)),
             dailyLimitWhere: "RankLens -> Settings -> Daily limits -> Slack bot (OpenAI answers)",
             lastDays: rows.slice(-7).map((r) => ({ day: r.day, dollars: `$${r.usd.toFixed(4)}`, aiCalls: r.calls })),
