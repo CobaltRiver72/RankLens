@@ -179,7 +179,7 @@ export function reportCopy(html: string, client: ContentEdits = {}, draft: Conte
     return open + children + n.close;
   }
   const result = walk(root,"report",false);
-  for (const id of Object.keys(edits)) if (!seen.has(id)) warnings.push(`${id}: this item is not present in the current automatic report; its edit is kept.`);
+  for (const id of Object.keys(edits)) if (!seen.has(id) && !/^search\/part\.your-services-in-google-s-own-search-data/.test(id)) warnings.push(`${id}: this item is not present in the current automatic report; its edit is kept.`);
   return {html:result,items,warnings};
 }
 export function numbersAllowed(text: string, original: string): boolean {

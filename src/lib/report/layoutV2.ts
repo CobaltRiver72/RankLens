@@ -2,7 +2,7 @@ import { leadRateWords, listingVisitLabels, leadDropAction } from './clientAnaly
 import {packageReport} from '../packages/report.ts';
 import { workMonthHtml, workDateLabel, dedupeWorkList } from './workDate.ts';
 import {lateTrackingLine,renderFirstLook} from './firstLook.ts';
-import {positionText,displayedRankRows,searchSubject,rankNote,corePositions,winningNow,groupedHonest,ownerPressStatus,serviceSearchData,methodFreeText} from './numericResults.ts';
+import {positionText,displayedRankRows,searchSubject,rankNote,corePositions,winningNow,groupedHonest,ownerPressStatus,methodFreeText} from './numericResults.ts';
 import { authoredResultBlock } from './authoredResults.ts';
 import { cloudDone, cloudPriority } from './cloudWords.ts';
 import { competingShop, marketWin, priorityHope, clientResultText } from './resultWords.ts';
@@ -98,11 +98,11 @@ function publicationStrip(campaigns: readonly PublicationCampaign[],selection?:{
     const runtime=p.verifiedLogo??fromStored;
     const asset=verifiedOutletLogo(url,runtime,p.logoKey)??findOutletLogo(p.outlet,url,p.logoKey)?.logo;
     const logo=asset && /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(asset.dataUri) ? `<span class="publication-logo${asset.background==='dark'?' dark':''}"><img src="${asset.dataUri}" alt="" /></span>` : "";
-    const month=/^\d{4}-(0[1-9]|1[0-2])$/.test(c.campaignMonth)?new Date(`${c.campaignMonth}-01T00:00:00Z`).toLocaleDateString("en-US",{month:"long",year:"numeric",timeZone:"UTC"}):c.campaignMonth;
     const indexing=indexText(p.indexing??[]);
     const headline=cleanHeadline(c.headline);
-    const campaign=`${headline&&(headlinesByMonth.get(c.campaignMonth)?.size??0)>1?`${E(headline)} · `:''}${E(month)} campaign${c.publishedOn?` · Published ${day(c.publishedOn)}`:''}`;
-    return `<a class="publication-outlet" data-report-key="${esc(publicationCardKey(c.releaseId,url))}" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${logo}<span>${E(p.outlet)}<small>${campaign}</small>${indexing?`<small>${esc(indexing)}</small>`:''}</span></a>`;
+    // One date, the month it was published; no campaign label (the campaign month is not the date a reader cares about).
+    const campaign=`${headline&&(headlinesByMonth.get(c.campaignMonth)?.size??0)>1?`${E(headline)}${c.publishedOn?' · ':''}`:''}${c.publishedOn?`Published ${day(c.publishedOn)}`:''}`;
+    return `<a class="publication-outlet" data-report-key="${esc(publicationCardKey(c.releaseId,url))}" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${logo}<span>${E(p.outlet)}${campaign?`<small>${campaign}</small>`:''}${indexing?`<small>${esc(indexing)}</small>`:''}</span></a>`;
   }).join('');
   return links?`<div class="publication-campaign" data-report-key="publication-gallery"><h3 class="s">Your press release appeared on</h3>${headlines.map(headline=>`<p class="publication-headline">${E(headline)}</p>`).join('')}<div class="publication-highlight"><div class="publication-outlets">${links}</div></div></div>`:'';
 }
@@ -194,7 +194,7 @@ export function v2Sections(input: ClientReport, _brand?: BrandSpec): IdSection[]
   else add("analytics","Visits and leads","Visits and leads from Google",empty(r.dataStates?.analytics?.reason??"No eligible Google Analytics source period is available for this month."));
   const pageRows=[...(s?.pageRows??[])].sort((a,b)=>b.clicks-a.clicks||b.impressions-a.impressions).slice(0,8);
   const pageEvidence=pageRows.length?`<h3 class="s">Google results by page</h3>${table(["Page","Clicks","Times shown","Clicked","Average place"],pageRows.map(p=>row([E(pageName(p.page,{cap:true})),num(p.clicks),num(p.impressions),`${num(p.impressions?p.clicks/p.impressions*100:0,1)}%`,num(p.position,1)])).join(""))}`:"";
-  if (s) add("search","Google search","What Google sent you",`<p class="sub">Clicks are people who tapped your site in Google's results.</p>${tiles(tile("Clicks",num(s.totals.clicks),change(s.vsPrevious?.clicks),"clicks")+tile("Times shown",num(s.totals.impressions),change(s.vsPrevious?.impressions),"impressions")+tile("Shown and clicked",s.totals.ctr==null?"Not available yet":`${num(s.totals.ctr*100,1)}%`,change(s.vsPrevious?.ctr),"ctr")+tile("Average place",num(s.totals.position,1),change(s.vsPrevious?.position,true," places"),"position"))}<p class="small">Average place is where your site appeared in Google on average.</p><h3 class="s">Top searches that found you</h3>${s.topQueries.length?table(["Search","Clicks","Times shown","Place"],s.topQueries.map(q=>row([`${E(q.query)}`,num(q.clicks),num(q.impressions),num(q.position,1)])).join("")):empty("No local searches were recorded this month.")}${serviceSearchData(r)}${pageEvidence}${source(`Google Search Console. ${period(s.period)}. Far-away searches outside your area are left out of this table. Totals include all searches. Changes compare monthly totals. Earlier period: ${period(s.previousPeriod)}. Pacific source days; all recorded devices.`)}`);
+  if (s) add("search","Google search","What Google sent you",`<p class="sub">Clicks are people who tapped your site in Google's results.</p>${tiles(tile("Clicks",num(s.totals.clicks),change(s.vsPrevious?.clicks),"clicks")+tile("Times shown",num(s.totals.impressions),change(s.vsPrevious?.impressions),"impressions")+tile("Shown and clicked",s.totals.ctr==null?"Not available yet":`${num(s.totals.ctr*100,1)}%`,change(s.vsPrevious?.ctr),"ctr")+tile("Average place",num(s.totals.position,1),change(s.vsPrevious?.position,true," places"),"position"))}<p class="small">Average place is where your site appeared in Google on average.</p><h3 class="s">Top searches that found you</h3>${s.topQueries.length?table(["Search","Clicks","Times shown","Place"],s.topQueries.map(q=>row([`${E(q.query)}`,num(q.clicks),num(q.impressions),num(q.position,1)])).join("")):empty("No local searches were recorded this month.")}${pageEvidence}${source(`Google Search Console. ${period(s.period)}. Far-away searches outside your area are left out of this table. Totals include all searches. Changes compare monthly totals. Earlier period: ${period(s.previousPeriod)}. Pacific source days; all recorded devices.`)}`);
   else add("search","Google search","What Google sent you",empty(r.dataStates?.search?.reason??"No eligible Google Search Console source period is available for this month."));
   const datedLinkTable=(items:NonNullable<ClientReport['links']>['items'])=>table(["Website","Points to","Link words","Dated evidence"],items.map(l=>row([E(l.vendor),E(pageName(l.target,{cap:true})),E(l.anchor),E(`${l.dateBasis??"Recorded date"}: ${day(l.evidenceOn??l.liveAt)}`)])).join(""));
   const press=ownerPressStatus(r),published=press?.state==='published'||(!press&&releases.some(p=>p.status==='published'));
@@ -254,6 +254,7 @@ export const V2_EXTRA_CSS = `
 
 .num small{font:700 15px Inter,sans-serif}.tile .date-num{font:700 18px/1.3 Inter,sans-serif;display:block}
 .trend-icon{display:inline-block;width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;vertical-align:middle;margin-right:4px}.trend-icon.rise{border-bottom:8px solid currentColor}.trend-icon.fall{border-top:8px solid currentColor}
+@media print{ul.check li,.work-date{break-inside:avoid;page-break-inside:avoid}.work-date{break-before:avoid;page-break-before:avoid}}
 ul.check li:after{content:"";position:absolute;left:12px;top:10px;width:6px;height:11px;border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg)}
 .up{color:var(--green);font-weight:700}.dn{color:var(--amber);font-weight:700}.flat{color:var(--muted)}
 .chip b.missing-count{font-size:18px}.chip-reason{display:block;font-size:11px;margin-top:4px}
