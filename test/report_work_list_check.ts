@@ -87,6 +87,43 @@ const text = (html: string) => html.replace(/<style[\s\S]*?<\/style>/g, "").repl
   ok("a Work Plan press item is completed instead of a second one; created only when none; linked to the release; start = campaign month, finish = live day; no count");
 }
 
+// --- press items already live are backfilled once, owner choices survive, never a second item ---------------------------
+{
+  const rel = (campaignMonth?: string) => ({ id: "r1", projectId: "c1", month: "2026-11", headline: "H", focusService: "Tint", status: "published", version: 1, createdAt: 1, updatedAt: 1, ...(campaignMonth ? { publicationEvidence: { status: "published", campaignMonth } } : {}) }) as never;
+  const syn = [{ id: "a", projectId: "c1", prReleaseId: "r1", url: "https://apnews.com/a", outletName: "AP News", statusCode: 200, linkPresent: true, firstSeenAt: Date.UTC(2026, 10, 11), lastCheckedAt: Date.UTC(2026, 10, 11, 5) }] as never;
+  const run = (work: EvidenceInput["work"], campaignMonth?: string) => reconcileEvidence({ projectId: "c1", work, linkPlan: [], prReleases: [rel(campaignMonth)], syndication: syn, gbp: null, redirects: {}, clock });
+  const doneOld = { ...buildWorkItem({ projectId: "c1", kind: "pr", status: "done", doneOn: "2026-11-11", clientLine: "Owner words.", dedupeKey: "ev:pr:r1" }, "old-pr", clock) };
+  const first = run([doneOld], "2026-10");
+  assert.equal(first.puts.length, 1);
+  assert.deepEqual([first.puts[0].id, first.puts[0].prReleaseId, first.puts[0].startedMonth, first.puts[0].reportMonth, first.puts[0].clientLine], ["old-pr", "r1", "2026-10", "2026-10", "Owner words."]);
+  assert.equal(run([first.puts[0]], "2026-10").puts.length, 0, "the backfill happens once");
+  // no explicit campaign month: only the link is added
+  const linkOnly = run([doneOld]);
+  assert.deepEqual([linkOnly.puts[0].prReleaseId, linkOnly.puts[0].reportMonth], ["r1", undefined]);
+  // the campaign month equals the finish month: nothing to say about months
+  assert.equal(run([doneOld], "2026-11").puts[0].reportMonth, undefined);
+  // owner choices survive
+  const mine = { ...doneOld, prReleaseId: "r1", reportMonth: "2026-12", reportEligible: false as const };
+  assert.equal(run([mine], "2026-10").puts.length, 0, "an owner's reportMonth and switch are never overwritten");
+  const startedSet = { ...doneOld, prReleaseId: "r1", startedOn: "2026-10-09" };
+  assert.equal(run([startedSet], "2026-10").puts.length, 0, "a start the owner set blocks the backfill");
+  // never a second item for the same release, whichever route finds it
+  assert.equal(run([doneOld, ...run([doneOld], "2026-10").puts]).puts.every((p) => p.id === "old-pr"), true);
+  const linkedOnly = { ...doneOld, dedupeKey: undefined, prReleaseId: "r1" };
+  assert.equal(run([linkedOnly]).puts.length, 0, "an item linked by prReleaseId counts as the release's item");
+  // a completion event never flips the owner's off switch back on (linked path), nor touches an existing event item
+  const off = buildWorkItem({ projectId: "c1", kind: "tracking-setup", status: "planned", reportEligible: false }, "off-item", clock);
+  const ev = { id: "e1", projectId: "c1", action: "x", at: Date.UTC(2026, 9, 20), source: "activity", actor: "claude", ownership: "agency", stage: "configuration", line: "Saved settings.", evidence: "activity:1", workItemId: "off-item" } as never;
+  const withEv = (work: EvidenceInput["work"]) => reconcileEvidence({ projectId: "c1", work, linkPlan: [], prReleases: [], syndication: [], gbp: null, redirects: {}, completions: [ev], clock });
+  const done1 = withEv([off]).puts[0];
+  assert.equal(done1.status, "done");
+  assert.equal(done1.reportEligible, false, "the reconciler keeps reportEligible: false");
+  const fresh = withEv([]).puts[0];
+  assert.equal(fresh.reportEligible, undefined, "a new evidence item is shown by default (unset), never forced");
+  assert.equal(withEv([done1]).puts.length, 0);
+  ok("press backfill once and only where unset; owner reportMonth, start and switch survive; no second item; reportEligible false is never flipped");
+}
+
 // --- the October report for a shop shaped like SoFlo Suds -----------------------------------------------------------
 const w = (o: Partial<ReportWork> & { id: string; kind: string }): ReportWork => ({ projectId: "c1", title: o.id, status: "done", doneBy: "owner", ...o });
 const pressLine = "Wrote and sent your press release about ceramic coating in Fort Lauderdale. It went live on AP News, USA Today and local TV news sites.";
@@ -135,6 +172,9 @@ const headings = (html: string) => [...html.matchAll(/<div class="ey">(\d+) · [
   const nextText = text(/id="next"[\s\S]*?<\/section>/.exec(html)![0]);
   assert.ok(!/internal-only/i.test(nextText));
   assert.ok(!soflo().workGroups.flatMap((g) => g.items).some((i) => i.id === "hidden"));
+  const without = soflo({ work: work.filter((x) => x.id !== "hidden") });
+  assert.equal(report.work.total, without.work.total, "a switched-off item is not in the Pieces of work finished count");
+  assert.ok(!html.includes("nobody should read"));
   ok("October report: real work listed, ONE tracking line, no count on cloud links, range date on the press item, switch honoured, numbers 1..n");
 }
 

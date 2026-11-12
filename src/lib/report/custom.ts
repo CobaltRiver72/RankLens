@@ -101,9 +101,9 @@ export interface DropCard { title: string; why: string; whatWeDo: string }
 export interface PriorityCard { text: string; date: string }
 /** A line this draft adds to "What we did this month": the sentence and its date words (for example "October 2026"). */
 export interface ExtraWorkLine { text: string; date: string }
-export interface ReportCards { wins?: WinCard[]; drops?: DropCard[]; priorities?: PriorityCard[]; extraWork?: ExtraWorkLine[] }
+export interface ReportCards { wins?: WinCard[]; drops?: DropCard[]; priorities?: PriorityCard[] }
 /** null restores data-derived cards. Each field is independently reversible. */
-export function cardField(key: keyof ReportCards, raw: unknown): WinCard[] | DropCard[] | PriorityCard[] | ExtraWorkLine[] | undefined {
+export function cardField(key: keyof ReportCards | "extraWork", raw: unknown): WinCard[] | DropCard[] | PriorityCard[] | ExtraWorkLine[] | undefined {
   if (raw === null) return undefined;
   const fields = key === "wins" ? ["number", "title", "sentence"] : key === "drops" ? ["title", "why", "whatWeDo"] : ["text", "date"];
   const limit = key === "drops" ? 100 : key === "extraWork" ? 12 : 3;
@@ -235,6 +235,8 @@ export interface SectionNote {
   on: boolean;
 }
 export interface DraftEdits extends ReportCards {
+  /** Lines this draft adds to "What we did this month" (not a card: it is not in `ReportCards`). */
+  extraWork?: ExtraWorkLine[];
   note?: { text: string };
   glossary?: GlossaryEdits;
   content?: ContentEdits;
@@ -378,6 +380,7 @@ export function prefsOf(raw: unknown): ReportPrefs {
 
 /** What `renderReportHtml` reads, stored in the report so a rebuilt-in-another-brand draft and an approved page keep exactly what they were made with. */
 export interface ReportCustom extends ReportCards {
+  extraWork?: ExtraWorkLine[];
   content?: ContentEdits;
   numberStrip?: string[];
   clientContent?: ContentEdits;

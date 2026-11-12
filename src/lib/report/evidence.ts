@@ -166,7 +166,7 @@ export function reconcileEvidence(i: EvidenceInput): { puts: WorkItem[] } {
     const source:ProofSource=event.source==="activity"?"saved-action":event.source==="stored-result"?"stored-result":event.source==="baseline"?"baseline":"recorded-external";
     const proof:WorkProof={source,at,eventId:event.id,eventIds:event.eventIds,targets:event.targets,actor:event.actor,ownership:event.ownership,stage:event.stage,evidence:event.evidence,note:event.line,...(event.url?{url:event.url}:{})};
     const kind=event.source==="baseline"?"baseline-saved":event.stage==="configuration"?"tracking-setup":event.stage==="research"?"keyword-research":event.stage==="first-result"?"tracking-first-result":event.stage==="monitoring"?"monitoring-summary":"audit";
-    const extra={completionStage:event.stage,originalEventIds:event.eventIds,owner:event.actor,reportEligible:true};
+    const extra={completionStage:event.stage,originalEventIds:event.eventIds,owner:event.actor};
     const linked=event.workItemId?current(event.workItemId):undefined;
     if(linked)done(linked,proof,safeLine(event.line,"Recorded completed work."),extra);
     else create(`wi|ev|${i.projectId}|completion|${event.id}`,key,kind,event.line,{kind:event.subjectKind??"site",value:event.subjectValue},proof,safeLine(event.line,"Recorded completed work."),extra);
@@ -216,6 +216,15 @@ export function reconcileEvidence(i: EvidenceInput): { puts: WorkItem[] } {
     const have = byKey.get(key) ?? mine.find((w) => w.prReleaseId === r.id);
     if (have) {
       if (have.status !== "done") done(have, proof, line, dates);
+      else {
+        // An item already done keeps everything the owner set. Backfill only what is missing: the link to the release, and (when both are unset and the
+        // owner attested a campaign month that differs from the finish month) the start and report month.
+        const explicit = r.publicationEvidence?.campaignMonth && r.publicationEvidence.campaignMonth !== (have.doneOn ?? have.doneMonth ?? "").slice(0, 7) ? r.publicationEvidence.campaignMonth : undefined;
+        const fill: Partial<WorkItem> = {};
+        if (!have.prReleaseId) fill.prReleaseId = r.id;
+        if (explicit && !have.reportMonth && !have.startedMonth && !have.startedOn) Object.assign(fill, { startedMonth: explicit, reportMonth: explicit });
+        if (Object.keys(fill).length) puts.set(have.id, { ...have, ...fill, updatedAt: i.clock.now, updatedBy: "evidence" });
+      }
       continue;
     }
     const plan = mine
