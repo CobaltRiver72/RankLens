@@ -36,6 +36,12 @@ When Kalraj marks the request done or declined (Requests screen, or Claude's `up
 - "This month" is the current month so far. A stored monthly report covers a full month, so `monthly_report` with no month labels the last full month
   and points at the current month to date (`tracked_keywords`, `rank_positions`, `rank_changes`). A named month is answered for that month only.
 
+## Slack scopes (bot token)
+
+`app_mentions:read`, `chat:write`, `im:history`, `im:read`, `im:write`, `users:read`, `channels:history`, `groups:history`, `files:write`
+(all in `docs/SLACK-APP-MANIFEST.yml`). `groups:history` is needed for **private channels** (for example #seo-chat): without it the bot cannot read
+a thread's earlier messages there. `files:write` is needed to attach report PDFs. After adding a scope in the Slack app settings, reinstall the app.
+
 ## Report PDFs in the thread (`report_pdf`)
 
 The team cannot open RankLens, so "send me the SoFlo Suds report" gets the **PDF as a file in the thread**.
