@@ -16,6 +16,7 @@ import type { Provenance } from "../provenance.ts";
 import { WORK_KIND_BY_KEY } from "./types.ts";
 import type { WorkArea, WorkItem, WorkPriority, WorkStatus, WorkSubjectKind } from "./types.ts";
 import type { Playbook, PlaybookStep } from "./playbook.ts";
+import { checkWorkMonths } from "./months.ts";
 
 export interface NewWorkInput extends Provenance {
   packageId?:string;
@@ -34,6 +35,16 @@ export interface NewWorkInput extends Provenance {
   status?: WorkStatus;
   /** Explicit completion date, for logging work finished before it was recorded. */
   doneOn?: string;
+  /** Owner-confirmed completion month when the day is unknown (never with doneOn). */
+  doneMonth?: string;
+  startedOn?: string;
+  startedMonth?: string;
+  /** yyyy-mm: which month's client report shows the item (default: the month it finished). */
+  reportMonth?: string;
+  /** false: never shown in a client report. */
+  reportEligible?: boolean;
+  deliveredCount?: number;
+  prReleaseId?: string;
   observed?: string;
   notes?: string;
   /** Items that came from LinkMap (lib/linkmap/decisions.ts): the mark, why, the keyword and the pages it pointed at. */
@@ -75,6 +86,8 @@ export function buildWorkItem(input: NewWorkInput, id: string, clock: Clock): Wo
   const dueOn = input.dueOn || undefined;
   const plannedFor = input.plannedFor || (dueOn ? dueOn.slice(0, 7) : clock.month);
   if (dueOn) checkDueOn(dueOn, plannedFor);
+  checkWorkMonths(input);
+  if (input.deliveredCount != null && !(Number.isInteger(input.deliveredCount) && input.deliveredCount >= 0)) throw new Error("deliveredCount must be a whole number.");
   return {
     id,
     projectId: input.projectId,
@@ -92,7 +105,14 @@ export function buildWorkItem(input: NewWorkInput, id: string, clock: Clock): Wo
     // date) — there, but visible nowhere.
     plannedFor,
     ...(dueOn ? { dueOn } : {}),
-    doneOn: status === "done" ? input.doneOn || clock.today : undefined,
+    doneOn: status === "done" ? input.doneOn || (input.doneMonth ? undefined : clock.today) : undefined,
+    ...(status === "done" && !input.doneOn && input.doneMonth ? { doneMonth: input.doneMonth, doneBy: "owner" as const } : {}),
+    ...(input.startedOn ? { startedOn: input.startedOn } : {}),
+    ...(input.startedMonth ? { startedMonth: input.startedMonth } : {}),
+    ...(input.reportMonth ? { reportMonth: input.reportMonth } : {}),
+    ...(input.reportEligible !== undefined ? { reportEligible: input.reportEligible } : {}),
+    ...(input.deliveredCount != null ? { deliveredCount: input.deliveredCount } : {}),
+    ...(input.prReleaseId ? { prReleaseId: input.prReleaseId } : {}),
     observed: input.observed?.trim() || undefined,
     notes: input.notes,
     ...(input.source ? { source: input.source } : {}),
@@ -125,6 +145,9 @@ export function buildWorkItem(input: NewWorkInput, id: string, clock: Clock): Wo
  * a false intervention date next to the rank data.
  */
 export function patchWorkItem(cur: WorkItem, patch: Partial<WorkItem>, clock: Clock): WorkItem {
+  checkWorkMonths(patch);
+  if (patch.deliveredCount != null && !(Number.isInteger(patch.deliveredCount) && patch.deliveredCount >= 0)) throw new Error("deliveredCount must be a whole number.");
+  if (patch.doneMonth && !patch.doneOn && cur.doneOn && !("doneOn" in patch)) throw new Error(`This item has an exact day (${cur.doneOn}); a day beats a month. Clear doneOn (doneOn: null) to use doneMonth instead.`);
   const next: WorkItem = { ...cur, ...patch, updatedAt: clock.now };
   // The due day lives inside the planned month. A new due day is checked against the month it will have; moving the item to another
   // month without a new day drops the old one (a day in the wrong month would say "overdue" about the wrong thing).
@@ -132,7 +155,7 @@ export function patchWorkItem(cur: WorkItem, patch: Partial<WorkItem>, clock: Cl
   else if (!next.dueOn || (next.plannedFor && !next.dueOn.startsWith(`${next.plannedFor}-`))) next.dueOn = undefined;
   if (patch.status && patch.status !== cur.status) {
     if (patch.status === "done") {
-      next.doneOn = patch.doneOn || cur.doneOn || clock.today;
+      next.doneOn = patch.doneOn || (patch.doneMonth ? undefined : cur.doneOn || clock.today);
       // A person's tick is the owner's word, never evidence (evidence is written by the reconciler, with its proof).
       if (!patch.doneBy) next.doneBy = "owner";
     } else {

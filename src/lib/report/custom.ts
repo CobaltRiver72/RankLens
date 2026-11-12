@@ -99,12 +99,14 @@ function stripIds(raw: unknown): string[] {
 export interface WinCard { number: string; title: string; sentence: string }
 export interface DropCard { title: string; why: string; whatWeDo: string }
 export interface PriorityCard { text: string; date: string }
-export interface ReportCards { wins?: WinCard[]; drops?: DropCard[]; priorities?: PriorityCard[] }
+/** A line this draft adds to "What we did this month": the sentence and its date words (for example "October 2026"). */
+export interface ExtraWorkLine { text: string; date: string }
+export interface ReportCards { wins?: WinCard[]; drops?: DropCard[]; priorities?: PriorityCard[]; extraWork?: ExtraWorkLine[] }
 /** null restores data-derived cards. Each field is independently reversible. */
-export function cardField(key: keyof ReportCards, raw: unknown): WinCard[] | DropCard[] | PriorityCard[] | undefined {
+export function cardField(key: keyof ReportCards, raw: unknown): WinCard[] | DropCard[] | PriorityCard[] | ExtraWorkLine[] | undefined {
   if (raw === null) return undefined;
   const fields = key === "wins" ? ["number", "title", "sentence"] : key === "drops" ? ["title", "why", "whatWeDo"] : ["text", "date"];
-  const limit = key === "drops" ? 100 : 3;
+  const limit = key === "drops" ? 100 : key === "extraWork" ? 12 : 3;
   if (!Array.isArray(raw) || raw.length > limit || (key === "priorities" && raw.length !== 3)) throw new Error(`${key} needs ${key === "priorities" ? "exactly three" : `at most ${limit}`} cards, or null to revert to auto.`);
   return raw.map(card => {
     if (!card || typeof card !== "object" || Object.keys(card).some(k => !fields.includes(k))) throw new Error(`${key} cards use ${fields.join(", ")}.`);
@@ -114,10 +116,10 @@ export function cardField(key: keyof ReportCards, raw: unknown): WinCard[] | Dro
       const bad = clientTextProblem(text, {label:`${key}.${field}`, max: field === "number" || field === "date" ? 80 : 400});
       if (bad) throw new Error(bad);
       if (/<[^>]*>/.test(text)) throw new Error(`${key}.${field} needs plain words, not HTML.`);
-      if (text.split(/[.!?](?:\s|$)/).some(line => line.trim().split(/\s+/).length >= 15)) throw new Error(`${key}.${field}: keep each sentence under 15 words.`);
+      if (key !== "extraWork" && text.split(/[.!?](?:\s|$)/).some(line => line.trim().split(/\s+/).length >= 15)) throw new Error(`${key}.${field}: keep each sentence under 15 words.`);
       return [field, text];
     }));
-  }) as unknown as WinCard[] | DropCard[] | PriorityCard[];
+  }) as unknown as WinCard[] | DropCard[] | PriorityCard[] | ExtraWorkLine[];
 }
 
 // --- preferences (per client) ---------------------------------------------------------------------------------------------------------------------------
@@ -258,6 +260,8 @@ export interface DraftPatch {
   wins?: WinCard[] | null;
   drops?: DropCard[] | null;
   priorities?: PriorityCard[] | null;
+  /** Lines this draft adds to "What we did this month" (up to 12); null removes them. */
+  extraWork?: ExtraWorkLine[] | null;
   note?: { text: string } | null;
   glossary?: Record<string, string | null | false>;
   content?: ContentPatch;
@@ -283,9 +287,9 @@ const nextBlockId = (blocks: CustomBlock[]) => `cb${blocks.reduce((n, b) => Math
 export function applyPatch(cur: DraftEdits, raw: unknown): DraftEdits {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("A draft edit is an object: { order?, hide?, show?, blocks?, notes? }.");
   const p = raw as DraftPatch;
-  for (const k of Object.keys(p)) if (!["order", "hide", "show", "blocks", "notes", "selection", "kpis", "content", "resyncNumbers", "numberStrip", "note", "glossary", "wins", "drops", "priorities"].includes(k)) throw new Error(`Unknown edit "${k}": use order, hide, show, blocks, notes, selection, kpis.`);
+  for (const k of Object.keys(p)) if (!["order", "hide", "show", "blocks", "notes", "selection", "kpis", "content", "resyncNumbers", "numberStrip", "note", "glossary", "wins", "drops", "priorities", "extraWork"].includes(k)) throw new Error(`Unknown edit "${k}": use order, hide, show, blocks, notes, selection, kpis.`);
   const out: DraftEdits = { order: cur.order ? [...cur.order] : null, hide: [...cur.hide], show: [...cur.show], blocks: cur.blocks.map((b) => ({ ...b })), notes: Object.fromEntries(Object.entries(cur.notes).map(([k, v]) => [k, { ...v }])), selection: JSON.parse(JSON.stringify(cur.selection ?? {})), kpis: (cur.kpis ?? []).map((k) => ({ ...k })) };
-  for (const key of ["wins", "drops", "priorities"] as const) Object.assign(out, {[key]:p[key] !== undefined ? cardField(key, p[key]) : cur[key]});
+  for (const key of ["wins", "drops", "priorities", "extraWork"] as const) Object.assign(out, {[key]:p[key] !== undefined ? cardField(key, p[key]) : cur[key]});
   out.note = p.note !== undefined ? normaliseNote(p.note) as {text:string} | undefined : cur.note;
   out.glossary = p.glossary !== undefined ? patchGlossary(cur.glossary, p.glossary) : cur.glossary;
   if (p.numberStrip !== undefined) out.numberStrip = p.numberStrip === null ? undefined : stripIds(p.numberStrip);
@@ -360,7 +364,7 @@ export function applyPatch(cur: DraftEdits, raw: unknown): DraftEdits {
 /** Edits as stored (a row written by an older shape, or nothing) made whole. */
 export function editsOf(raw: unknown): DraftEdits {
   const r = (raw && typeof raw === "object" ? raw : {}) as Partial<DraftEdits>;
-  return { ...Object.fromEntries(["wins", "drops", "priorities"].filter(k => Array.isArray(r[k as keyof DraftEdits])).map(k => [k,r[k as keyof DraftEdits]])), ...(r.note ? {note:r.note} : {}), ...(r.glossary ? {glossary:r.glossary} : {}), ...(r.numberStrip ? {numberStrip:r.numberStrip} : {}), ...(r.content ? {content: r.content} : {}), selection: r.selection && typeof r.selection === "object" ? (r.selection as Selection) : {}, kpis: Array.isArray(r.kpis) ? (r.kpis as KpiSpec[]) : [], order: Array.isArray(r.order) ? r.order.map(String) : null, hide: Array.isArray(r.hide) ? r.hide.map(String) : [], show: Array.isArray(r.show) ? r.show.map(String) : [], blocks: Array.isArray(r.blocks) ? r.blocks.map((b) => ({ id: String(b.id), title: String(b.title), text: String(b.text), after: String(b.after), on: b.on !== false })) : [], notes: r.notes && typeof r.notes === "object" ? Object.fromEntries(Object.entries(r.notes).map(([k, v]) => [k, { text: String((v as SectionNote).text ?? ""), on: (v as SectionNote).on !== false }])) : {} };
+  return { ...Object.fromEntries(["wins", "drops", "priorities", "extraWork"].filter(k => Array.isArray(r[k as keyof DraftEdits])).map(k => [k,r[k as keyof DraftEdits]])), ...(r.note ? {note:r.note} : {}), ...(r.glossary ? {glossary:r.glossary} : {}), ...(r.numberStrip ? {numberStrip:r.numberStrip} : {}), ...(r.content ? {content: r.content} : {}), selection: r.selection && typeof r.selection === "object" ? (r.selection as Selection) : {}, kpis: Array.isArray(r.kpis) ? (r.kpis as KpiSpec[]) : [], order: Array.isArray(r.order) ? r.order.map(String) : null, hide: Array.isArray(r.hide) ? r.hide.map(String) : [], show: Array.isArray(r.show) ? r.show.map(String) : [], blocks: Array.isArray(r.blocks) ? r.blocks.map((b) => ({ id: String(b.id), title: String(b.title), text: String(b.text), after: String(b.after), on: b.on !== false })) : [], notes: r.notes && typeof r.notes === "object" ? Object.fromEntries(Object.entries(r.notes).map(([k, v]) => [k, { text: String((v as SectionNote).text ?? ""), on: (v as SectionNote).on !== false }])) : {} };
 }
 export function prefsOf(raw: unknown): ReportPrefs {
   try {
@@ -402,7 +406,7 @@ export function resolveCustom(prefs: ReportPrefs, edits: DraftEdits): ReportCust
   const kpis = (edits.kpis ?? []).filter((k) => k.on);
   const content = {...prefs.content, ...edits.content};
   const numberStrip = edits.numberStrip ?? prefs.numberStrip;
-  const cards = {wins:edits.wins, drops:edits.drops, priorities:edits.priorities};
+  const cards = {wins:edits.wins, drops:edits.drops, priorities:edits.priorities, extraWork:edits.extraWork};
   const plain = !Object.values(cards).some(Boolean) && !numberStrip && !Object.keys(content).length && !prefs.settings && !hidden.length && !order.length && !blocks.length && !Object.keys(notes).length && prefs.charts.donut && prefs.charts.bars && !Object.keys(selection).length && !kpis.length;
   return plain ? null : { ...cards, numberStrip, content, clientContent: prefs.content ?? {}, draftContent: edits.content ?? {}, order, hidden, blocks, notes, charts: { ...prefs.charts }, ...(prefs.settings ? { settings: settingsOf(prefs) } : {}), ...(Object.keys(selection).length ? { selection } : {}), ...(kpis.length ? { kpis } : {}) };
 }

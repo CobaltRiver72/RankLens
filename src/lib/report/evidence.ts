@@ -14,6 +14,7 @@ import type { LinkPlanItem, PrRelease } from "../db.ts";
 import { ruleBrokenBy } from "../placement/guards.ts";
 import { isoDay } from "../placement/results.ts";
 import { checkerStateOfRow } from "../pr/syndicationRows.ts";
+import { pressClientLine } from "../pr/pressLine.ts";
 import { buildWorkItem, type Clock } from "../work/model.ts";
 import type { ProofSource, WorkItem, WorkProof } from "../work/types.ts";
 
@@ -197,15 +198,33 @@ export function reconcileEvidence(i: EvidenceInput): { puts: WorkItem[] } {
     e.first = Math.min(e.first, seenAt);
     liveByRelease.set(s.prReleaseId, e);
   }
+  // One work item per press release. A Work Plan "pr" item for the campaign (planned for the campaign month, not yet linked to another release) is completed
+  // instead of a second item being made; an item is created only when there is none. The item is linked to the release, starts in the campaign month,
+  // finishes on the live day and is shown in the campaign month's report.
+  const linkedPr = new Set(mine.map((w) => w.prReleaseId).filter(Boolean) as string[]);
   for (const r of i.prReleases.filter((x) => x.projectId === i.projectId && x.status !== "superseded" && x.status !== "draft")) {
     const live = liveByRelease.get(r.id);
     if (!live) continue;
     const key = `ev:pr:${r.id}`;
+    const campaignMonth = r.publicationEvidence?.campaignMonth && /^\d{4}-(0[1-9]|1[0-2])$/.test(r.publicationEvidence.campaignMonth) ? r.publicationEvidence.campaignMonth : r.month;
     const proof: WorkProof = { source: "press", at: isoDay(live.first), note: `${live.n} cop${live.n === 1 ? "y" : "ies"} seen live` };
-    const line = lines.press(r.headline, live.n);
-    const have = byKey.get(key);
-    if (have) done(have, proof, line);
-    else create(`wi|ev|${i.projectId}|pr|${r.id}`, key, "pr", `Press release: ${r.headline}`, { kind: "site" }, proof, line);
+    const placements = i.syndication
+      .filter((s) => s.prReleaseId === r.id && checkerStateOfRow(s) === "live" && s.linkPresent && !s.lostAt)
+      .map((s) => ({ url: s.url, outlet: (s as { outletName?: string }).outletName || "" }));
+    const line = pressClientLine(r, placements);
+    const dates = { prReleaseId: r.id, startedMonth: campaignMonth, reportMonth: campaignMonth };
+    const have = byKey.get(key) ?? mine.find((w) => w.prReleaseId === r.id);
+    if (have) {
+      if (have.status !== "done") done(have, proof, line, dates);
+      continue;
+    }
+    const plan = mine
+      .filter((w) => w.kind === "pr" && (w.status === "planned" || w.status === "doing") && !w.prReleaseId && !linkedPr.has(w.id) && [campaignMonth, r.month].includes(w.plannedFor ?? ""))
+      .sort((a, b) => a.createdAt - b.createdAt)[0];
+    if (plan) {
+      done(plan, proof, line, dates);
+      linkedPr.add(plan.id);
+    } else create(`wi|ev|${i.projectId}|pr|${r.id}`, key, "pr", `Press release: ${r.headline}`, { kind: "site" }, proof, line, { ...dates });
   }
 
   // 3. A Google Business Profile change the owner logged, seen by the GBP change log.

@@ -1,6 +1,7 @@
 // Work Plan / Work Log, Game Plan, Playbooks and Campaigns — read and write.
 import { z } from "zod";
 import { WORK_KINDS, WORK_KIND_BY_KEY, kindLabel } from "../../src/lib/work/types.ts";
+import { reportMonthOf, showsInReport } from "../../src/lib/work/months.ts";
 import { lineProblem } from "../../src/lib/report/evidence.ts";
 import { effectiveDue } from "../../src/lib/work/board.ts";
 import { buildWorkItem, isOverdue, patchWorkItem, playbookCandidates, activeSteps, withStepAdded, withStepRemoved } from "../../src/lib/work/model.ts";
@@ -49,6 +50,10 @@ export function showWork(i, month = clock().month, today = clock().today) {
     dueOn: i.dueOn ?? null,
     owner:i.owner??null, planStatus:i.planStatus??"recorded", targetService:i.targetService??null, cadence:i.cadence??null, dueRule:i.dueRule??null,
     policyVersion:i.policyVersion??null, completionStage:i.completionStage??null, originalEventIds:i.originalEventIds??[], reportEligible:i.reportEligible??null,
+    startedOn: i.startedOn ?? null, startedMonth: i.startedMonth ?? null, reportMonth: i.reportMonth ?? null,
+    // The month a client report shows it in: reportMonth, else the month it finished. showsInReport: false when switched off.
+    reportsIn: reportMonthOf(i) ?? null, showsInReport: showsInReport(i),
+    ...(i.prReleaseId ? { prReleaseId: i.prReleaseId } : {}),
     subject: i.subjectValue ? `${i.subjectKind}: ${i.subjectValue}` : i.subjectKind,
     doneOn: i.doneOn ?? null,
     doneMonth: i.doneMonth ?? null,
@@ -73,6 +78,16 @@ export function showWork(i, month = clock().month, today = clock().today) {
   };
 }
 
+// The dates and switches a client report reads (src/lib/work/months.ts).
+const DATE_FIELDS = {
+  doneMonth: MONTH.optional().describe("yyyy-mm: the month it was finished when the exact day is unknown. Not with doneOn (a day wins)."),
+  startedOn: DAY.optional().describe("yyyy-mm-dd: the day the work started."),
+  startedMonth: MONTH.optional().describe("yyyy-mm: the month the work started, when the day is unknown. With a later finish month the report says, for example, \"October to November 2026\"."),
+  reportMonth: MONTH.optional().describe("yyyy-mm: which month's client report shows this work. Default: the month it was finished."),
+  reportEligible: z.boolean().optional().describe("The show-in-report switch: false keeps the item out of every client report; true (or never set) shows it."),
+  deliveredCount: z.number().int().min(0).max(100000).optional().describe("How many were delivered (kept on the item; the client report does not print counts for links or listings)."),
+};
+
 const WORK_FIELDS = {
   kind: KIND,
   title: z.string().max(300).optional().describe("Defaults to the kind's label."),
@@ -86,6 +101,7 @@ const WORK_FIELDS = {
   planStatus:z.enum(["proposed","approved","recorded"]).optional().describe("An approved commitment requires the owner's recorded decision; generated scope stays proposed."),
   targetService:z.string().max(240).optional(),cadence:z.string().max(160).optional(),dueRule:z.string().max(240).optional(),
   doneOn: DAY.optional().describe("With status done: when it was done. Default today."),
+  ...DATE_FIELDS,
   observed: z.string().max(4000).optional().describe("What changed afterwards (self-reported)."),
   notes: z.string().max(4000).optional(),
   clientLine: z.string().max(240).optional().describe("The plain sentence the client reads about this in their report (one sentence a shop owner understands; never the agency's name or the word disavow). Optional: a standard line is used when the item is done by evidence."),
@@ -182,7 +198,8 @@ export function registerWorkTools(server) {
     subjectKind: SUBJECT_KIND.optional(),
     subjectValue: z.string().max(1000).optional(),
     notes: z.string().max(4000).optional(),
-    doneOn: DAY.optional(),
+    doneOn: DAY.nullable().optional().describe("yyyy-mm-dd. null clears the day (use with doneMonth when the day is unknown)."),
+    ...DATE_FIELDS,
     observed: z.string().max(4000).optional(),
     clientLine: z.string().max(240).optional().describe("The plain sentence the client reads about this in their report. Never the agency's name or the word disavow."),
     owner:z.string().max(160).optional(),planStatus:z.enum(["proposed","approved","recorded"]).optional(),targetService:z.string().max(240).optional(),cadence:z.string().max(160).optional(),dueRule:z.string().max(240).optional(),
@@ -194,6 +211,7 @@ export function registerWorkTools(server) {
     const clean = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
     // null clears the due day: the key stays, with no value, so the patch overwrites it.
     if (clean.dueOn === null) clean.dueOn = undefined;
+    if (clean.doneOn === null) clean.doneOn = undefined;
     if (clean.clientLine !== undefined) {
       const bad = lineProblem(clean.clientLine);
       if (bad) throw new Error(`clientLine: ${bad}`);
@@ -219,7 +237,7 @@ export function registerWorkTools(server) {
     {
       title: "Update a work item",
       description:
-        "Change a work item's status, priority, month, due day, subject, notes. Moving to done stamps doneOn; moving off done clears it. status dropped retires it. status doing is \"In progress\" in the app. dueOn sets the day it is due inside the month (null clears it); moving the item to another month drops the old day.",
+        "Change a work item's status, priority, month, due day, subject, notes, and what a client report reads: doneOn/doneMonth (a day wins over a month), startedOn/startedMonth, reportMonth (which month's report shows it; default the month it finished), reportEligible (false keeps it out of every client report), deliveredCount and clientLine. dryRun previews. Moving to done stamps doneOn; moving off done clears it. status dropped retires it. status doing is \"In progress\" in the app. dueOn sets the day it is due inside the month (null clears it); moving the item to another month drops the old day.",
       inputSchema: UPDATE_FIELDS,
     },
     guarded((args) => updateWorkItem(args, (w, dry) => `${dry ? "Would set the work item to" : "Work item is now"} ${w.status}.`)),
