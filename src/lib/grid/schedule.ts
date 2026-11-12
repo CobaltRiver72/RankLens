@@ -86,12 +86,13 @@ export const GRID_MAX_FAILS_IN_A_ROW = 2;
  * scanned again for 90 days, then once more (noResults.ts): that is an answer, not a failure, and it is never counted as one.
  */
 export function gridScanDue(
-  scans: readonly { status: string; startedAt: number }[],
+  scans: readonly { status: string; startedAt: number; setAside?: unknown }[],
   now: number,
   everyDays = 7,
 ): { due: boolean; why?: "running" | "failed" | "backoff" | "fresh" | "no_results"; stopped?: true } {
   if (scans.some((s) => s.status === "running")) return { due: false, why: "running" };
-  const answered = scans.find((s) => s.status === "done" || s.status === "partial" || s.status === NO_RESULTS_STATUS);
+  // A no_results scan the owner set aside no longer holds the keyword back.
+  const answered = scans.find((s) => s.status === "done" || s.status === "partial" || (s.status === NO_RESULTS_STATUS && !s.setAside));
   if (answered?.status === NO_RESULTS_STATUS && now - answered.startedAt < NO_RESULTS_RETRY_DAYS * DAY) return { due: false, why: "no_results" };
   // After 90 days the retry is one more scan like any other: failures are counted since the last answer (a good scan, or the expired no_results one).
   const ok = answered?.status === NO_RESULTS_STATUS ? undefined : answered;

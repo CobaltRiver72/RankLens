@@ -16,8 +16,8 @@
 //     − 2, never wider than 10), each re-check reserved through the spend guard ($0.0006 a point). The first answer with enough
 //     businesses is kept, marked with the zoom it used; still thin at the widest, it stays left out ("few businesses here").
 //   - "Google Maps lists no businesses here" is an answer, not a failure (src/lib/grid/noResults.ts): a scan where nearly every point listed none is
-//     stored `no_results`, and a keyword with no good scan yet is checked at ONE point (the shop's) first: nothing listed there and the grid is
-//     never bought. The schedule leaves a `no_results` keyword alone for 90 days (gridScanDue).
+//     stored `no_results` (kept like any scan, never counted as a failure). The schedule, the app and Claude leave a `no_results` keyword alone
+//     for 90 days (gridScanDue, noResultsHold); only `force` scans it sooner.
 // ---------------------------------------------------------------------------
 
 import crypto from "node:crypto";
@@ -32,7 +32,7 @@ import { rosterKey } from "../src/lib/rank/types.ts";
 import { GRID_CADENCE_DAYS, gridCadenceOf, gridScanDue, gridSchedule, keywordGridOf } from "../src/lib/grid/schedule.ts";
 import { runScope } from "./dfsClient.mjs";
 import { clientCid } from "../src/lib/client/listingId.ts";
-import { NO_BUSINESSES_REASON, NO_RESULTS_STATUS, isNoResultsGrid, noResultsHold, noResultsPreflightReason, noResultsReason } from "../src/lib/grid/noResults.ts";
+import { NO_BUSINESSES_REASON, NO_RESULTS_STATUS, isNoResultsGrid, noResultsHold, noResultsReason } from "../src/lib/grid/noResults.ts";
 
 const DAY = 86_400_000;
 const BATCH = 100;
@@ -111,7 +111,7 @@ export function scanSummary(store, scan, { leaders = 0 } = {}) {
  *   log?: Console,
  * }} o
  */
-export function createGridScanner({ store, spend, maps, now = Date.now, log = console, pollRetryMs = POLL_RETRY_MS, preflight = true }) {
+export function createGridScanner({ store, spend, maps, now = Date.now, log = console, pollRetryMs = POLL_RETRY_MS }) {
   const inflight = new Map(); // scanId → promise
   const busy = new Set(); // `${client}|${keyword}` being scanned
 
@@ -267,24 +267,6 @@ export function createGridScanner({ store, spend, maps, now = Date.now, log = co
     store.finishScan(scan.id, { status: ok === 0 ? "failed" : pr.failed || missing ? "partial" : "done", finishedAt: now(), error: pr.failed || missing ? `${pr.failed + missing} of ${pr.total} points had no usable answer` : null });
   }
 
-  /**
-   * Before a whole grid is bought for a keyword with no good scan yet: ask ONE point, the shop's own, and see whether Google Maps lists anything
-   * there. Returns true only when it answered and listed NO businesses (a failed or missing answer proves nothing: the grid goes ahead).
-   */
-  async function nothingAtShop(project, scan, cfg, keyword, device) {
-    const searchPlaces = project.mapsSchedule?.searchPlaces === false ? { searchPlaces: false } : {};
-    let answers;
-    try {
-      answers = await askOnce([{ id: "shop", keyword, locationCoordinate: mapsCoordinate(scan.center, cfg.zoom), device, depth: GRID_DEPTH, ...searchPlaces }]);
-    } catch (e) {
-      log.warn?.(`[grid] ${scan.id}: the one-point check: ${e?.message || e}`);
-      return false;
-    }
-    const r = answers.get("shop");
-    if (!r || r.error) return false;
-    return readAnswer(project, { row: 0, col: 0, lat: scan.center.lat, lng: scan.center.lng }, r).point.suspect === NO_BUSINESSES_REASON;
-  }
-
   /** The requests of a scan, point by point. */
   function requestsOf(project, scan, cfg, keyword, device) {
     const pts = gridPoints(scan.center, cfg);
@@ -318,25 +300,7 @@ export function createGridScanner({ store, spend, maps, now = Date.now, log = co
   }
 
   /** Run one keyword's scan to the end: post the points (the task ids are written down at once), then read each answer as it arrives and save it. */
-  async function execute(project, scan, cfg, keyword, device, { onePointFirst = false, perKeywordUsd = 0 } = {}) {
-    if (onePointFirst) {
-      // One point first (a keyword with no good scan yet): nothing listed at the shop's point and the grid is not bought at all.
-      const onePointUsd = gridScanCost(1, GRID_DEPTH);
-      if (await nothingAtShop(project, scan, cfg, keyword, device)) {
-        const saved = Math.max(0, perKeywordUsd - onePointUsd);
-        store.finishScan(scan.id, { status: NO_RESULTS_STATUS, finishedAt: now(), error: noResultsPreflightReason(saved) });
-        log.info?.(`[grid] ${scan.id}: Google Maps lists no businesses at the shop's point for "${keyword}": the ${cfg.size}×${cfg.size} grid was not bought (saved about $${saved.toFixed(4)})`);
-        return;
-      }
-      // Something is listed there: now the rest of the grid, reserved through the spend guard like the whole scan was.
-      const rest = +(perKeywordUsd - onePointUsd).toFixed(6);
-      const verdict = await spend.reserve({ dataforseoUsd: rest });
-      if (!verdict.ok) {
-        store.finishScan(scan.id, { status: "failed", finishedAt: now(), error: `The daily spend limit stopped the rest of the grid after the one-point check (${verdict.reason || "spend ceiling"}).` });
-        return;
-      }
-      store.addScanCost(scan.id, rest);
-    }
+  async function execute(project, scan, cfg, keyword, device) {
     const { reqs, byId, ptOf } = requestsOf(project, scan, cfg, keyword, device);
     const ctx = { project, scan, ptOf };
     if (typeof maps.post === "function" && typeof maps.poll === "function") {
@@ -472,21 +436,18 @@ export function createGridScanner({ store, spend, maps, now = Date.now, log = co
         continue;
       }
       busy.add(key); // before the reserve: two starts at once must not both pass
-      // A keyword with no good scan yet starts with ONE point (the shop's); the rest of the grid is reserved only once something is listed there.
-      const onePointFirst = preflight && !store.hasGoodScan(project.id, keyword);
-      const firstUsd = onePointFirst ? gridScanCost(1, GRID_DEPTH) : pl.cost.perKeywordUsd;
-      const verdict = await spend.reserve({ dataforseoUsd: firstUsd });
+      const verdict = await spend.reserve({ dataforseoUsd: pl.cost.perKeywordUsd });
       if (!verdict.ok) {
         busy.delete(key);
         return { ok: started.length > 0, code: "spend-ceiling", reason: verdict.reason || "the daily DataForSEO spend ceiling", started, ...(skipped.length ? { skipped } : {}), costUsd: +spent.toFixed(6), cfg: pl.cfg, cost: pl.cost };
       }
-      spent += firstUsd;
+      spent += pl.cost.perKeywordUsd;
       const startedAt = now();
       const scan = { id: `gs_${startedAt.toString(36)}_${crypto.randomBytes(4).toString("hex")}`, keyword, center: pl.home, size: pl.cfg.size, startedAt, finishedAt: null };
-      store.createScan({ id: scan.id, client: project.id, keyword, center: pl.home, size: pl.cfg.size, spacing: pl.cfg.spacingMiles, zoom: pl.cfg.zoom, device, startedAt, cost: firstUsd, source });
+      store.createScan({ id: scan.id, client: project.id, keyword, center: pl.home, size: pl.cfg.size, spacing: pl.cfg.spacingMiles, zoom: pl.cfg.zoom, device, startedAt, cost: pl.cost.perKeywordUsd, source });
       // Its own run for the spend ledger: a scan outlives the pass (or the click) that started it, so its balance is read before and after it alone.
       const asked = source === "schedule" ? "schedule" : source === "claude" ? "claude-mcp" : "person";
-      const p = runScope({ client: project.id, feature: "map-grid", action: "Map grid scan", label: `Map grid: ${keyword}`, source: asked, fresh: true }, () => execute(project, scan, pl.cfg, keyword, device, { onePointFirst, perKeywordUsd: pl.cost.perKeywordUsd }))
+      const p = runScope({ client: project.id, feature: "map-grid", action: "Map grid scan", label: `Map grid: ${keyword}`, source: asked, fresh: true }, () => execute(project, scan, pl.cfg, keyword, device))
         .catch((e) => {
           log.warn?.(`[grid] scan ${scan.id}: ${e?.message || e}`);
           try {
@@ -501,7 +462,7 @@ export function createGridScanner({ store, spend, maps, now = Date.now, log = co
           inflight.delete(scan.id);
         });
       inflight.set(scan.id, p);
-      started.push({ id: scan.id, keyword, ...(onePointFirst ? { onePointFirst: true } : {}) });
+      started.push({ id: scan.id, keyword });
     }
     return { ok: true, started, ...(skipped.length ? { skipped } : {}), costUsd: +spent.toFixed(6), cfg: pl.cfg, cost: pl.cost };
   }

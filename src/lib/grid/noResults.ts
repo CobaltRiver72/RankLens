@@ -6,8 +6,6 @@
 //   - the Map grid page says so in plain words and asks for another keyword;
 //   - the setup gate counts the keyword as answered (readiness.ts) and says "pick a grid keyword that shows on Maps" when ALL of them are empty;
 //   - Claude's tools say "do not re-scan" and grid_scan refuses it unless `force: true` (mcp/tools/grid.mjs).
-// Before a whole grid is bought for a keyword with no good scan yet, ONE point (the shop's) is checked first; if Maps lists nothing there the
-// grid is not bought (gridScanner.mjs).
 //
 // Pure: the app, the server and the MCP load it.
 // ---------------------------------------------------------------------------
@@ -38,20 +36,21 @@ export function isNoResultsGrid(points: readonly { suspect?: string | null }[], 
 /** The reason stored on a no_results scan: "Google Maps listed no businesses at 81 of 81 points." */
 export const noResultsReason = (empty: number, total: number): string => `Google Maps listed no businesses at ${empty} of ${total} points.`;
 
-/** The reason stored when ONE point (the shop's) was checked first and listed nothing, so the grid was never bought. */
-export const noResultsPreflightReason = (savedUsd: number): string => `Google Maps listed no businesses at the shop's own point, so the rest of the grid was not bought (saved about $${savedUsd.toFixed(4)}).`;
-
 /** "3 Nov" for the sentences below (UTC, so the server and the app agree on the day). */
 export function shortDay(ms: number): string {
   return new Date(ms).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
 }
 
+/** The plain words for a point, a scan or a keyword where Maps listed nothing (the Map grid, the keyword page, the log and Claude's tools all use them). */
+export const NO_BUSINESSES_TEXT = "No businesses found on Maps here";
+
 /** The Map grid page's sentence, plain. */
-export const noResultsPageText = (checkedAt: number): string => `Google Maps shows no businesses for this search here (checked ${shortDay(checkedAt)}). Pick another keyword for the grid.`;
+export const noResultsPageText = (checkedAt: number): string => `${NO_BUSINESSES_TEXT}: Google Maps lists no businesses for this search around the shop (checked ${shortDay(checkedAt)}), so there is no rank to show. Pick another keyword for the grid.`;
 
 /** Where a keyword's newest answer says "no results": { at, until } (the day it may be scanned again), or null. A newer good scan clears it. */
-export function noResultsHold(scans: readonly { status: string; startedAt: number }[], now: number): { at: number; until: number; expired: boolean } | null {
-  const newest = scans.find((s) => s.status === "done" || s.status === "partial" || s.status === NO_RESULTS_STATUS);
+export function noResultsHold(scans: readonly { status: string; startedAt: number; setAside?: unknown }[], now: number): { at: number; until: number; expired: boolean } | null {
+  // A scan the owner SET ASIDE (kept, hidden) no longer holds the keyword back: it was judged wrong or not wanted.
+  const newest = scans.find((s) => !s.setAside && (s.status === "done" || s.status === "partial" || s.status === NO_RESULTS_STATUS));
   if (!newest || newest.status !== NO_RESULTS_STATUS) return null;
   const until = newest.startedAt + NO_RESULTS_RETRY_DAYS * DAY;
   return { at: newest.startedAt, until, expired: now >= until };

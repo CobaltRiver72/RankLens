@@ -1,6 +1,7 @@
 // The pieces of a Map grid scan that the Map grid tab and the Keyword page both draw: one of the four numbers, and the dots on the map.
 // Lifted out of MapGrid.tsx so a keyword's latest scan looks the same on both screens and reads the same numbers.
 
+import { NO_BUSINESSES_REASON, NO_BUSINESSES_TEXT } from "@/lib/grid/noResults";
 import { StatCard } from "@/components/ui/stat-card";
 import type { PinMarker } from "@/components/PinMap";
 import type { GridScanDetail } from "@/lib/grid/client";
@@ -55,7 +56,8 @@ export function gridMarkers(detail: GridScanDetail | null, cmpDetail: GridScanDe
   return pts.map((p) => {
     const r = rk(p);
     const c = ch?.get(`${p.row}:${p.col}`);
-    let text = p.suspect ? "!" : r == null ? "–" : String(r);
+    const empty = String(p.suspect ?? "") === NO_BUSINESSES_REASON; // Maps lists no businesses here: an answer, shown as a dash (not the "!" of a failed check)
+    let text = empty ? "–" : p.suspect ? "!" : r == null ? "–" : String(r);
     let color = p.suspect ? DOT.muted : BAND_COLOR[rankBand(r)];
     if (ch) {
       if (!c) (text = "?"), (color = DOT.unknown);
@@ -64,7 +66,9 @@ export function gridMarkers(detail: GridScanDetail | null, cmpDetail: GridScanDe
     // The rank there, where it is from the shop and who holds #1 there (the dot's tooltip; a click lists the point's top 10).
     const where = whereFromShop(p.row, p.col, size, detail?.scan.spacingMiles ?? fallback.spacingMiles);
     const first = p.top[0] ? detail?.businesses[p.top[0]]?.title ?? null : null;
-    const label = p.suspect
+    const label = empty
+      ? `${NO_BUSINESSES_TEXT} · left out of the numbers (nothing to rank against) · ${where}`
+      : p.suspect
       ? `Left out of the numbers: ${p.suspect} · ${where}`
       : `${r == null ? `Not in the top ${detail?.scan.depth ?? 20} from here` : `#${r} from here`}${c && ch ? ` (${c.label})` : ""} · ${where}${first ? ` · #1 here: ${p.rank === 1 && !key ? "you" : first}` : ""}${p.widenedZoom != null ? ` · widened to zoom ${p.widenedZoom} (too few businesses closer in)` : ""}`;
     // Ringed: the shop's own point; or, looking at a business, the points where it beats you (its winning points).

@@ -30,6 +30,7 @@ import { Toolbar } from "@/components/ui/toolbar";
 import { PinMap, type PinMarker } from "@/components/PinMap";
 import { gridAside, gridBusinesses, gridDelete, gridKeywords, gridOverview, type GridBusiness, type GridOverviewRow, gridPlan, gridScan, gridScans, gridStart, type GridKeywordState, type GridLeader, type GridPlan, type GridScanDetail, type GridScanRow } from "@/lib/grid/client";
 import { gaveUpText, keywordOptions } from "@/lib/grid/keywordStatus";
+import { NO_BUSINESSES_REASON, NO_BUSINESSES_TEXT, noResultsRetryText } from "@/lib/grid/noResults";
 import { GRID_SIZES, ZOOM_CHOICES, gridSpanMiles, savedGrid, scanCost, spacingLabel, spacingOptions, zoomLabel, type GridConfig } from "@/lib/grid/geometry";
 import { importLabel, scanLabel } from "@/lib/grid/import";
 import { comparePicker } from "@/lib/grid/compare";
@@ -235,6 +236,7 @@ export function MapGrid() {
   const mapRef = React.useRef<HTMLDivElement | null>(null);
   // "All keywords": every keyword's newest scan at a glance (read again after a scan ends, a set-aside or a delete).
   const [overview, setOverview] = React.useState<GridOverviewRow[] | null>(null);
+  const [overviewNoResults, setOverviewNoResults] = React.useState<NonNullable<Awaited<ReturnType<typeof gridOverview>>["noResults"]>>([]);
   const [overviewError, setOverviewError] = React.useState("");
   // "Show businesses": where each competitor is on the map (read when the switch is on).
   const [showBiz, setShowBiz] = React.useState(false);
@@ -313,6 +315,8 @@ export function MapGrid() {
   }, [projectId, keyword, !!home, tick]);
   const runningScan = (scans ?? []).find((s) => s.status === "running");
   const running = !!runningScan;
+  // The keyword's newest answer is "Google Maps lists no businesses" (the keyword list says so, with the day).
+  const kwNoResults = keyword ? kwStates.find((x) => rosterKey(x.keyword) === rosterKey(keyword))?.noResults : undefined;
   React.useEffect(() => {
     if (!running) return;
     const t = setInterval(() => setTick((n) => n + 1), 5000);
@@ -375,7 +379,7 @@ export function MapGrid() {
     if (!projectId || !home) return;
     let alive = true;
     gridOverview(projectId).then(
-      (r) => alive && (setOverview(r.keywords), setOverviewError("")),
+      (r) => alive && (setOverview(r.keywords), setOverviewNoResults(r.noResults ?? []), setOverviewError("")),
       (e) => alive && (setOverview((cur) => cur ?? []), setOverviewError(e instanceof Error ? e.message : String(e))),
     );
     return () => {
@@ -570,7 +574,7 @@ export function MapGrid() {
 
   return (
     <div className="space-y-6">
-      <GridOverview rows={overview} loading={overview === null} error={overviewError} selected={rosterKey(keyword)} onPick={(k) => pickKeyword(k)} />
+      <GridOverview rows={overview} loading={overview === null} error={overviewError} selected={rosterKey(keyword)} onPick={(k) => pickKeyword(k)} noResults={overviewNoResults} />
 
       {/* One toolbar: the keyword, the scan on the map, what to compare it with; on the right what to do with it, then Scan now. */}
       <Toolbar
@@ -654,6 +658,9 @@ export function MapGrid() {
 
       {/* A scheduled keyword whose scans gave up after two failed ones: nothing else on screen said so, and the schedule never retries it. */}
       {keyword && gaveUpText(kwStates.find((s) => rosterKey(s.keyword) === rosterKey(keyword))) && <Note tone="warning">{gaveUpText(kwStates.find((s) => rosterKey(s.keyword) === rosterKey(keyword)))}</Note>}
+
+      {/* Google Maps lists no businesses for this keyword: a real answer, kept (never an error, never bought again for 90 days). */}
+      {keyword && kwNoResults && pickable.length > 0 && !running && <Note tone="info">{kwNoResults.text} {kwNoResults.retryDue ? "The schedule tries it again on its next pass." : noResultsRetryText(kwNoResults.at)} The map below is the last scan that did find businesses.</Note>}
 
       {asking && shownRow && !shownRow.setAside && <SetAsidePrompt scan={shownRow} busy={asideBusy} onSetAside={(reason) => (void setAside(shownRow.id, true, reason), setAsking(false))} onCancel={() => setAsking(false)} />}
 
@@ -836,7 +843,7 @@ export function MapGrid() {
       {scans === null ? (
         <TableFrame rows={0} loading>{null}</TableFrame>
       ) : !pickable.length && !runningScan ? (
-        <EmptyState icon={MapPin} title={asideScans.length ? "Every scan is set aside" : "Not scanned yet"} description={asideScans.length ? `${asideScans.length} scan${asideScans.length === 1 ? " is" : "s are"} set aside (kept, never deleted). Press “Show set aside” above to see ${asideScans.length === 1 ? "it" : "them"} and bring ${asideScans.length === 1 ? "it" : "them"} back, or scan again.` : `A scan asks Google Maps for “${keyword}” from ${eff.size * eff.size} points around your shop and draws where you rank at each. It costs ${fmtMoney(cost.perKeywordUsd)} and takes a few minutes. Press “Scan now” above.`} />
+        <EmptyState icon={MapPin} title={asideScans.length ? "Every scan is set aside" : kwNoResults ? NO_BUSINESSES_TEXT : "Not scanned yet"} description={asideScans.length ? `${asideScans.length} scan${asideScans.length === 1 ? " is" : "s are"} set aside (kept, never deleted). Press “Show set aside” above to see ${asideScans.length === 1 ? "it" : "them"} and bring ${asideScans.length === 1 ? "it" : "them"} back, or scan again.` : kwNoResults ? `${kwNoResults.text} ${kwNoResults.retryDue ? "The schedule tries it again on its next pass." : noResultsRetryText(kwNoResults.at)} “Scan now” asks again anyway.` : `A scan asks Google Maps for “${keyword}” from ${eff.size * eff.size} points around your shop and draws where you rank at each. It costs ${fmtMoney(cost.perKeywordUsd)} and takes a few minutes. Press “Scan now” above.`} />
       ) : !detail && detailFailed ? (
         <EmptyState icon={MapPin} title="This scan didn’t load" description={`${detailFailed} Pick another scan, or reload the page.`} />
       ) : !detail ? (
@@ -845,15 +852,27 @@ export function MapGrid() {
         <>
           {detail.scan.status === "running" && <Note tone="info">Showing the {detail.points.length} point{detail.points.length === 1 ? "" : "s"} answered so far. The numbers and the dots change as the rest come in.</Note>}
           {(() => {
-            // Every point left out: a failed check, or a thin answer (too few businesses to rank against, counted when the scan is read).
+            // Every point left out: a failed check, a thin answer (too few businesses to rank against, counted when the scan is read), or a point where
+            // Google Maps listed no businesses at all (said as its own thing: it is an answer, not a failure).
             const out = detail.points.filter((p) => p.suspect);
             if (!out.length) return null;
+            const empty = out.filter((p) => String(p.suspect) === NO_BUSINESSES_REASON).length;
             const thin = out.filter((p) => /thin answer/.test(String(p.suspect))).length;
+            const bad = out.length - empty;
             return (
-              <Note tone="warning">
-                {out.length} of {detail.points.length} points had no usable answer{thin ? ` (${thin} of them a thin answer: Google listed too few businesses to rank against, even asked wider)` : ""}. Those points are marked “!” and left out of the numbers.
-                {thin > detail.points.length / 4 ? " Too many points are thin: try a wider Zoom in Scan settings (Wide area or Rural), then scan again." : ""}
-              </Note>
+              <>
+                {empty > 0 && (
+                  <Note tone="info">
+                    {NO_BUSINESSES_TEXT} at {empty} of {detail.points.length} points: Google Maps lists no businesses for this search from there, so there is nothing to rank against. Those points are greyed out and left out of the numbers.
+                  </Note>
+                )}
+                {bad > 0 && (
+                  <Note tone="warning">
+                    {bad} of {detail.points.length} points had no usable answer{thin ? ` (${thin} of them a thin answer: Google listed too few businesses to rank against, even asked wider)` : ""}. Those points are marked “!” and left out of the numbers.
+                    {thin > detail.points.length / 4 ? " Too many points are thin: try a wider Zoom in Scan settings (Wide area or Rural), then scan again." : ""}
+                  </Note>
+                )}
+              </>
             );
           })()}
           {detail.scan.widening && detail.scan.widening.state !== "asking" && (
@@ -938,7 +957,7 @@ export function MapGrid() {
                   <div className="text-xs text-muted-foreground">{offset(pickedPoint)}</div>
                   {pickedPoint.widenedZoom != null && !pickedPoint.suspect && <p className="text-xs text-muted-foreground">Asked again at zoom {pickedPoint.widenedZoom}: at zoom {detail.scan.zoom} Google listed too few businesses here.</p>}
                   {pickedPoint.suspect ? (
-                    <p>Left out of the numbers: {pickedPoint.suspect}.</p>
+                    <p>{String(pickedPoint.suspect) === NO_BUSINESSES_REASON ? `${NO_BUSINESSES_TEXT}: Google Maps lists no businesses for this search from here. Left out of the numbers (there is nothing to rank against).` : `Left out of the numbers: ${pickedPoint.suspect}.`}</p>
                   ) : imported ? (
                     <p>{pickedPoint.rank == null ? `You were not found here (not in the top ${detail.scan.depth ?? 20}).` : `You were #${pickedPoint.rank} here.`} The tool did not give the other businesses at each point.</p>
                   ) : (

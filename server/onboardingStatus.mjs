@@ -196,11 +196,13 @@ export function createOnboardingStatus(deps) {
 
     let gridScans = 0;
     const scannedKeys = new Set(); // keywords with a good scan (their own, or one imported from another tool)
+    const noResultsAt = new Map(); // keywords whose newest answer is "Google Maps lists no businesses for it" → ms of that scan (an answer, not a wait)
     if (m) {
       try {
         for (const k of m.scanKeywords(p.id)) {
           gridScans += (k.scans || 0) + (k.lastImportedAt ? 1 : 0);
           if ((k.scans || 0) > 0 || k.lastImportedAt) scannedKeys.add(rosterKey(String(k.keyword)));
+          if (k.lastNoResultsAt != null) noResultsAt.set(rosterKey(String(k.keyword)), k.lastNoResultsAt);
         }
       } catch {
         gridScans = 0;
@@ -253,7 +255,7 @@ export function createOnboardingStatus(deps) {
       maps: { on: mapsOn, results: mapsResults },
       cities,
       competitorDomains: domains.size,
-      grid: { scheduled: gridSchedule(p.mapGrid).length, scans: gridScans, scheduledKeywords: gridSchedule(p.mapGrid).map((g) => ({ keyword: g.keyword, scanned: scannedKeys.has(rosterKey(g.keyword)) })) },
+      grid: { scheduled: gridSchedule(p.mapGrid).length, scans: gridScans, scheduledKeywords: gridSchedule(p.mapGrid).map((g) => ({ keyword: g.keyword, scanned: scannedKeys.has(rosterKey(g.keyword)), ...(noResultsAt.has(rosterKey(g.keyword)) ? { noResults: noResultsAt.get(rosterKey(g.keyword)) } : {}) })) },
       gbp: { on: !!p.gbpTracking?.on, reads: gbpReads, ...(gbpOwnRead !== undefined ? { ownRead: gbpOwnRead } : {}) },
       ai: { prompts, on: !!p.aiTracking?.on, answers: aiDone },
       aiKeywords: { on: !!p.aiTracking?.keywords, answers: aiKwDone },

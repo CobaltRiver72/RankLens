@@ -16,7 +16,10 @@ export interface GridScanRow {
   startedAt: number;
   finishedAt: number | null;
   costUsd: number;
-  status: "running" | "done" | "partial" | "failed";
+  /** `no_results`: Google Maps lists no businesses for this search around the shop: an answer, kept, not a failure (noResults.ts). */
+  status: "running" | "done" | "partial" | "failed" | "no_results";
+  /** True for a `no_results` scan. */
+  noResults?: boolean;
   /** Who made the scan: RankLens ("manual", "schedule", "claude") or an import tool ("brightlocal": another tool's grid, free, never mixed into a RankLens comparison). */
   source: "manual" | "schedule" | "claude" | "brightlocal";
   imported?: boolean;
@@ -89,6 +92,10 @@ export interface GridKeywordState {
   gaveUp?: boolean;
   gaveUpError?: string | null;
   gaveUpAt?: number | null;
+  /** The newest answer is "Google Maps lists no businesses for this keyword": its day, the day the schedule tries again, the plain sentence for the page and Claude's. */
+  noResults?: { at: number; until: number; retryDue: boolean; text: string; claudeText: string };
+  /** The newest such scan's day (the keyword list's own field). */
+  lastNoResultsAt?: number;
 }
 export const gridKeywords = (projectId: string) => call<{ ok: true; keywords: GridKeywordState[] }>("GET", `keywords?client=${c(projectId)}`);
 export const gridScans = (projectId: string, keyword?: string, includeSetAside = false) =>
@@ -99,7 +106,7 @@ export const gridScan = (projectId: string, id: string) => call<{ ok: true } & G
 /** What a scan would be and cost; nothing is posted or spent. */
 export const gridPlan = (projectId: string, keywords: string[], g: Partial<GridConfig>) => call<{ ok: true } & GridPlan>("GET", `plan?client=${c(projectId)}&keywords=${c(keywords.join("|"))}${cfgQ(g)}`);
 /** Start scans. SPENDS (about $0.03 a keyword for 7×7): call only after the second click. They run in the background. */
-export const gridStart = (projectId: string, keywords: string[], g: Partial<GridConfig>) => call<{ ok: true; started: { id: string; keyword: string }[]; costUsd: number }>("POST", `scan?client=${c(projectId)}&keywords=${c(keywords.join("|"))}${cfgQ(g)}&confirm=1`);
+export const gridStart = (projectId: string, keywords: string[], g: Partial<GridConfig>) => call<{ ok: true; started: { id: string; keyword: string }[]; costUsd: number }>("POST", `scan?client=${c(projectId)}&keywords=${c(keywords.join("|"))}${cfgQ(g)}&force=1&confirm=1`);
 
 /** One keyword in "All keywords": its newest scan, the four numbers and the change, a thumbnail of the grid (ranks row by row: -1 no usable answer, 0 not found), who owns it. */
 export interface GridOverviewRow {
@@ -120,7 +127,7 @@ export interface GridOverviewRow {
   cells: number[];
   owner: { name: string; you?: boolean; shareTop3?: number | null; avgRank?: number | null } | null;
 }
-export const gridOverview = (projectId: string) => call<{ ok: true; keywords: GridOverviewRow[]; setAsideCount: number }>("GET", `overview?client=${c(projectId)}`);
+export const gridOverview = (projectId: string) => call<{ ok: true; keywords: GridOverviewRow[]; setAsideCount: number; noResults?: { keyword: string; at: number; until: number; retryDue: boolean; text: string }[] }>("GET", `overview?client=${c(projectId)}`);
 
 /** A business on a scan's map: its pin (when known), its share of the top 3, and the points where it was #1. */
 export interface GridBusiness {

@@ -108,7 +108,7 @@ function fakeMaps({ failRow = null, down = false } = {}) {
   let ceiling = false;
   const spend = { async reserve({ dataforseoUsd }) { reserved.push(dataforseoUsd); return ceiling ? { ok: false, reason: "daily DataForSEO ceiling reached" } : { ok: true }; } };
   const maps = fakeMaps();
-  const scanner = createGridScanner({ preflight: false, store, spend, maps, now: () => clock });
+  const scanner = createGridScanner({ store, spend, maps, now: () => clock });
 
   // No confirmed pin, no scan: and nothing is reserved or posted.
   const noPin = scanner.plan({ ...P0, homePoint: { ...HOME, source: "gbp" } }, ["auto detailing"]);
@@ -162,7 +162,7 @@ function fakeMaps({ failRow = null, down = false } = {}) {
 
   // The same keyword is not scanned twice at once.
   clock += 3_600_000;
-  const slow = createGridScanner({ preflight: false, store, spend, maps: Object.assign(async (items) => { await new Promise((r) => setTimeout(r, 30)); return fakeMaps()(items); }, { available: () => true }), now: () => clock });
+  const slow = createGridScanner({ store, spend, maps: Object.assign(async (items) => { await new Promise((r) => setTimeout(r, 30)); return fakeMaps()(items); }, { available: () => true }), now: () => clock });
   const a = await slow.start(confirmed, ["ceramic coating"]);
   const b = await slow.start(confirmed, ["ceramic coating"]);
   assert.equal(a.started.length, 1);
@@ -171,7 +171,7 @@ function fakeMaps({ failRow = null, down = false } = {}) {
 
   // A point that failed is kept, flagged, and left out of the numbers.
   clock += DAY;
-  const partial = createGridScanner({ preflight: false, store, spend, maps: fakeMaps({ failRow: 0 }), now: () => clock });
+  const partial = createGridScanner({ store, spend, maps: fakeMaps({ failRow: 0 }), now: () => clock });
   await partial.start(confirmed, ["partial kw"]);
   await partial.idle();
   const ps = store.scansOf("p", { keyword: "partial kw" })[0];
@@ -182,7 +182,7 @@ function fakeMaps({ failRow = null, down = false } = {}) {
   assert.equal(clientMetrics(pp).points, 42);
 
   // DataForSEO down: every point fails, the scan is failed (and the cost reserved is on the record).
-  const down = createGridScanner({ preflight: false, store, spend, maps: fakeMaps({ down: true }), now: () => clock });
+  const down = createGridScanner({ store, spend, maps: fakeMaps({ down: true }), now: () => clock });
   await down.start(confirmed, ["down kw"]);
   await down.idle();
   assert.equal(store.scansOf("p", { keyword: "down kw" })[0].status, "failed");
@@ -196,7 +196,7 @@ function fakeMaps({ failRow = null, down = false } = {}) {
   assert.equal(maps.calls.length, calls);
   assert.equal(store.scansOf("p", { keyword: "over the ceiling" }).length, 0, "no scan record for one that was never started");
   ceiling = false;
-  const noKey = await createGridScanner({ preflight: false, store, spend, maps: Object.assign(async () => [], { available: () => false }) }).start(confirmed, ["k"]);
+  const noKey = await createGridScanner({ store, spend, maps: Object.assign(async () => [], { available: () => false }) }).start(confirmed, ["k"]);
   assert.equal(noKey.code, "no-key");
 
   // A restart leaves a scan "running": it is marked, never left spinning.
@@ -229,7 +229,7 @@ function fakeMaps({ failRow = null, down = false } = {}) {
   let clock = Date.parse("2026-10-07T12:00:00Z");
   const reserved = [];
   const spend = { async reserve({ dataforseoUsd }) { reserved.push(dataforseoUsd); return { ok: true }; } };
-  const scanner = createGridScanner({ preflight: false, store, spend, maps: fakeMaps({ down: true }), now: () => clock });
+  const scanner = createGridScanner({ store, spend, maps: fakeMaps({ down: true }), now: () => clock });
   const proj = { ...confirmed, mapGrid: { weekly: ["auto detailing"], size: 5 } };
   const pass = async () => {
     const r = {};
@@ -256,7 +256,7 @@ function fakeMaps({ failRow = null, down = false } = {}) {
   // Two starts at once buy one scan.
   const s2 = (await openMarketStore(path.join(dir, "race.sqlite"))).store;
   const slowSpend = { async reserve({ dataforseoUsd }) { reserved.push(dataforseoUsd); await new Promise((r) => setTimeout(r, 25)); return { ok: true }; } };
-  const racer = createGridScanner({ preflight: false, store: s2, spend: slowSpend, maps: fakeMaps(), now: () => clock });
+  const racer = createGridScanner({ store: s2, spend: slowSpend, maps: fakeMaps(), now: () => clock });
   const before = reserved.length;
   const [a, b] = await Promise.all([racer.start(confirmed, ["race kw"]), racer.start(confirmed, ["race kw"])]);
   await racer.idle();
@@ -267,7 +267,7 @@ function fakeMaps({ failRow = null, down = false } = {}) {
   const s3 = (await openMarketStore(path.join(dir, "pos.sqlite"))).store;
   const gappy = async (items) => items.map((it) => ({ id: it.id, items: [{ type: "maps", rankGroup: 1, title: "Alpha", cid: "A" }, { type: "maps", rankGroup: 2, title: "Alpha again", cid: "A" }, { type: "maps", rankGroup: 4, title: "So Fresh Test Detailers", domain: "sofresh.invalid", cid: "42" }, { type: "maps", rankGroup: 5, title: "Echo", cid: "E" }], itemTypes: ["maps"] }));
   gappy.available = () => true;
-  const gs = createGridScanner({ preflight: false, store: s3, spend, maps: gappy, now: () => clock });
+  const gs = createGridScanner({ store: s3, spend, maps: gappy, now: () => clock });
   await gs.start({ ...confirmed, mapGrid: { size: 5 } }, ["gap kw"]);
   await gs.idle();
   const gp = s3.scanPoints(s3.scansOf("p")[0].id).points[0];
@@ -287,7 +287,7 @@ function fakeMaps({ failRow = null, down = false } = {}) {
   const reserved = [];
   const spend = { async reserve({ dataforseoUsd }) { reserved.push(dataforseoUsd); return { ok: true }; } };
   const maps = fakeMaps();
-  const scanner = createGridScanner({ preflight: false, store, spend, maps, now: () => clock });
+  const scanner = createGridScanner({ store, spend, maps, now: () => clock });
   const proj = (extra = {}) => ({ ...confirmed, ...extra });
   const run = async (project) => {
     const r = {};
@@ -328,7 +328,7 @@ function fakeMaps({ failRow = null, down = false } = {}) {
   let clock = Date.parse("2026-10-07T12:00:00Z");
   const reserved = [];
   const spend = { async reserve({ dataforseoUsd }) { reserved.push(dataforseoUsd); return { ok: true }; } };
-  const scanner = createGridScanner({ preflight: false, store, spend, maps: fakeMaps(), now: () => clock });
+  const scanner = createGridScanner({ store, spend, maps: fakeMaps(), now: () => clock });
   let project = { ...P0, homePoint: { ...HOME, source: "gbp", confirmedAt: 1, cid: "42" } };
   const sent = [];
   const api = createMarketApi({ store, sendJson: (res, status, body) => (sent.push({ status, body }), undefined), spend, grid: scanner, readProject: async (id) => (id === "p" ? project : null), now: () => clock });
