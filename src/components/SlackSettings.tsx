@@ -40,6 +40,7 @@ interface Status {
   lastEventAt: number | null;
   lastReplyAt: number | null;
   lastError: string | null;
+  aiSpend?: { since: string | null; today: { usd: number; calls: number }; thisMonth: { usd: number; calls: number }; lastMonth: { usd: number; calls: number }; allTime: { usd: number; calls: number } };
   eventsHandled: number;
   team: Member[];
   requests: Record<string, number>;
@@ -122,6 +123,14 @@ export function SlackSettings() {
                 {st.lastReplyAt ? ` · last reply ${fmtAgo(st.lastReplyAt)}` : ""}
               </span>
             </div>
+            {st.aiSpend && (
+              <p className="text-sm">
+                <span className="font-medium">ChatGPT cost of the bot's answers:</span> today ${st.aiSpend.today.usd.toFixed(2)} · this month ${st.aiSpend.thisMonth.usd.toFixed(2)} ({st.aiSpend.thisMonth.calls} AI calls) · last month ${st.aiSpend.lastMonth.usd.toFixed(2)}
+                <span className="block text-xs text-muted-foreground">
+                  {st.aiSpend.since ? `Counted from ${st.aiSpend.since}.` : "Counted from 12 Nov 2026."} Earlier days are on platform.openai.com → Usage. Not the DataForSEO ChatGPT checks.
+                </span>
+              </p>
+            )}
             {st.lastError && <Note tone="warning">The last problem: {st.lastError}</Note>}
             <Field label="Request URL (give this to Slack: Event Subscriptions)">
               <Input readOnly value={st.requestUrl} onFocus={(e) => e.currentTarget.select()} />

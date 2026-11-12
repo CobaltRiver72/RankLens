@@ -112,12 +112,34 @@ export function teamLines(team) {
   return (team ?? []).slice(0, 30).map((m) => `- ${m.name} (${m.role === "owner" ? "owner" : "team"}): ${m.does ? `does ${m.does}` : "no notes yet on what they do"}`);
 }
 
+/** Is this a question about the bot's own ChatGPT / OpenAI cost ("how much did ChatGPT spend?")? Not the DataForSEO ChatGPT checker. */
+export function wantsAiSpend(text) {
+  const t = String(text ?? "").toLowerCase();
+  if (/\b(visibility|checker|dataforseo|ai checks?)\b/.test(t)) return false;
+  const who = /\b(chat ?gpt|openai|open ai|gpt|the bot|slack bot|your answers)\b/;
+  const money = /\b(spend|spent|spending|cost|costs|costing|bill|billed|usage|tokens?)\b/;
+  return who.test(t) && money.test(t);
+}
+
 /** Is this a question about tasks ("what should Naveed work on", "what's on SoFlo's plate", "what's overdue", "check the work plan")? */
 export function wantsWorkItems(text) {
   const t = String(text ?? "").toLowerCase().replace(/[’‘]/g, "'");
   if (wantsReportPdf(t)) return false;
   return /\bwhat (should|can|could|does|do|is|are)\b.{0,40}\b(do|doing|work on|working on|focus on|pick up|handle)\b/.test(t)
     || /\b(plate|work ?plan|overdue|to-?do|tasks?|work items?|backlog)\b/.test(t);
+}
+
+/** The bot's own OpenAI (ChatGPT) cost: today, this month, last month, all kept days. */
+export function aiSpendSummary(rows, mc) {
+  const sum = (f) => rows.filter(f).reduce((a, r) => ({ usd: a.usd + r.usd, calls: a.calls + r.calls }), { usd: 0, calls: 0 });
+  const r2 = (o) => ({ usd: Math.round(o.usd * 10000) / 10000, calls: o.calls });
+  return {
+    since: rows[0]?.day ?? null,
+    today: r2(sum((r) => r.day === mc.today)),
+    thisMonth: r2(sum((r) => r.day.startsWith(mc.thisMonth))),
+    lastMonth: r2(sum((r) => r.day.startsWith(mc.lastMonth))),
+    allTime: r2(sum(() => true)),
+  };
 }
 
 function systemPrompt({ asker, ownerName, nowMs, isOwner = asker.role === "owner", team = [] }) {
@@ -130,6 +152,7 @@ function systemPrompt({ asker, ownerName, nowMs, isOwner = asker.role === "owner
     `REPORTS AS A FILE: when someone asks for a client's report, the PDF or the file, call report_pdf (client, and the month only if they named one; no month means the last full month). It attaches the PDF in this thread. A draft goes out marked DRAFT with a warning that it is not approved: never tell anyone it is fine to send a draft to the client. If it says exactReply, post that. You never build, approve or send a report to a client.`,
     `WORK AND TASKS: for "what's on <client>'s plate", "what's overdue", "check the work plan", "what did we finish this month" or "what should <person> do", call work_items. Give it the client when one is named; leave the client out to read every client. Tell the person how many there are and which are the most overdue first (client, task, how many days late). It shows a limited number and says how many more there are: say that, and offer to narrow it. Never make up a task or a due date; if work_items returns nothing, say there is no work like that. For "done this month" use show: done and finished_in: ${mc.thisMonth}. Most work has no assignee in RankLens: only say someone is assigned to a task when the tool shows an assignee.`,
     `Earlier answers in this thread may be out of date or wrong: for any question about data, call the tools again; never repeat an earlier answer without checking.`,
+    `CHATGPT / OPENAI / GPT COST: when someone asks what ChatGPT, OpenAI, GPT or "the bot" / "you" cost or spent, they mean YOUR OWN answers in Slack (the OpenAI key): call bot_ai_spend. That is NOT the DataForSEO "ChatGPT" AI-visibility checks (those are part of costs_this_month): never answer a ChatGPT-cost question with DataForSEO figures, unless they ask for the AI visibility checks by name.`,
     `THE TEAM (who does what):\n${teamLines(team).join("\n") || "- (no team list yet)"}\nA person can reach you as "@Naveed Ahmad" or just "Naveed": match them to this list by name (a first name is enough, ignore capital letters). WHAT SHOULD <PERSON> DO / WORK ON TODAY: if the person has notes on what they do, call work_items with every client, open work only (show open, no client; add kind or search words from what they do if the list is long), and pick the open tasks that match what they do, most overdue first (do NOT pass assignee for this: tasks have no assignees), across clients. Give the top few, each with the client, the task, how late it is, and a few words on why it fits ("citations: 9 days late"). If they have no notes on what they do, say so in one line (for example "I don't have notes on what Naveed does yet, so these are the most overdue overall:") and suggest the most overdue tasks across all clients. "What should I do" means the person asking. You only SUGGEST: you cannot assign, change or finish a task, and nobody can mark one done from Slack. If someone asks to assign, change, move or tick off a task, call log_request (it goes to ${ownerName}) and say it is logged.`,
     isOwner
       ? `${asker.name} is the owner: you may give a link into RankLens when it helps.`
@@ -266,6 +289,12 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
     if (!res.ok || !j?.choices?.[0]?.message) return { ok: false, error: `OpenAI answered HTTP ${res.status}${j?.error?.message ? `: ${String(j.error.message).slice(0, 160)}` : ""}` };
     const actual = costOf(m, j.usage);
     if (actual > estimate) await spend.record({ openaiUsd: +(actual - estimate).toFixed(6) });
+    // The real cost, kept by day for "how much has ChatGPT cost" (Slack: bot_ai_spend; Settings -> Slack bot). Never fails an answer.
+    try {
+      store.addAiUsage?.({ day: monthContext(now()).today, usd: actual, tokensIn: j.usage?.prompt_tokens, tokensOut: j.usage?.completion_tokens });
+    } catch {
+      /* the store is busy: the answer still goes out */
+    }
     return { ok: true, message: j.choices[0].message, finish: j.choices[0].finish_reason, usd: actual };
   }
 
@@ -279,7 +308,7 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
       // A task question ("what should Naveed work on") must read the tasks fresh: without this the AI repeated its own earlier answer in the
       // thread ("Naveed has no tasks") instead of calling work_items.
       const has = (n) => tools.definitions.some((d) => d.function?.name === n);
-      const force = step !== 0 ? null : wantsReportPdf(ctx.text) && has("report_pdf") ? "report_pdf" : wantsWorkItems(ctx.text) && has("work_items") ? "work_items" : null;
+      const force = step !== 0 ? null : wantsReportPdf(ctx.text) && has("report_pdf") ? "report_pdf" : wantsAiSpend(ctx.text) && has("bot_ai_spend") ? "bot_ai_spend" : wantsWorkItems(ctx.text) && has("work_items") ? "work_items" : null;
       const r = await chat(messages, force ? { type: "function", function: { name: force } } : "auto");
       if (r.capped) return { text: POLITE_CAP, logged };
       if (!r.ok) {
@@ -465,6 +494,7 @@ export function createSlackBot({ store, spend, tools, env = process.env, fetchIm
         configured: { slackToken: !!token(), signingSecret: !!env.SLACK_SIGNING_SECRET, openai: !!env.OPENAI_API_KEY },
         ready: !!token() && !!env.SLACK_SIGNING_SECRET && !!env.OPENAI_API_KEY,
         model: model(),
+        aiSpend: aiSpendSummary(store.aiUsage?.() ?? [], monthContext(now())),
         sendDraftPdfs: store.setting("sendDraftPdfs") !== "0",
         defaultModel: DEFAULT_MODEL,
         models: Object.entries(MODEL_PRICES).map(([id, p]) => ({ id, inPerMillion: p.in, outPerMillion: p.out })),

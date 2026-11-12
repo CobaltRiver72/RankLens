@@ -69,6 +69,14 @@ CREATE TABLE IF NOT EXISTS slack_event (
   event_id TEXT PRIMARY KEY,
   at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS slack_ai_usage (
+  day TEXT PRIMARY KEY,              -- yyyy-mm-dd, Pacific time: the Slack bot's own OpenAI (ChatGPT) cost, kept from 2026-11-12
+  usd REAL NOT NULL DEFAULT 0,
+  calls INTEGER NOT NULL DEFAULT 0,
+  tokens_in INTEGER NOT NULL DEFAULT 0,
+  tokens_out INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS slack_setting (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL,
@@ -172,6 +180,17 @@ function create(db, now) {
       return { total, requests: rows.map(rowOut) };
     },
     /** Counts by status, for the sidebar badge and the Requests header. */
+    /** Adds one OpenAI call's real cost to its day (Pacific). */
+    addAiUsage({ day, usd = 0, tokensIn = 0, tokensOut = 0 }) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(String(day))) return;
+      q("INSERT INTO slack_ai_usage (day, usd, calls, tokens_in, tokens_out, updated_at) VALUES (?, ?, 1, ?, ?, ?) ON CONFLICT(day) DO UPDATE SET usd = usd + excluded.usd, calls = calls + 1, tokens_in = tokens_in + excluded.tokens_in, tokens_out = tokens_out + excluded.tokens_out, updated_at = excluded.updated_at").run(
+        String(day), Number(usd) || 0, Math.round(Number(tokensIn) || 0), Math.round(Number(tokensOut) || 0), now(),
+      );
+    },
+    /** The bot's OpenAI cost by day, oldest first (all days kept). */
+    aiUsage() {
+      return q("SELECT day, usd, calls, tokens_in, tokens_out FROM slack_ai_usage ORDER BY day").all().map((r) => ({ day: r.day, usd: r.usd, calls: r.calls, tokensIn: r.tokens_in, tokensOut: r.tokens_out }));
+    },
     counts() {
       const out = Object.fromEntries(REQUEST_STATUSES.map((s) => [s, 0]));
       for (const r of q("SELECT status, count(*) AS n FROM slack_request GROUP BY status").all()) out[r.status] = r.n;

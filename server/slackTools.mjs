@@ -183,6 +183,14 @@ export const BOT_TOOLS = [
     pick: ["project"],
   },
   {
+    name: "bot_ai_spend",
+    mcp: null,
+    description:
+      "What the Slack bot's OWN ChatGPT / OpenAI answers have cost (the OpenAI key): today, this month, last month and in total, with the number of AI calls. Use it for \"how much did ChatGPT / OpenAI / GPT / you spend\". It is not DataForSEO's ChatGPT checker (that is in costs_this_month).",
+    parameters: { type: "object", properties: {}, additionalProperties: false },
+    pick: [],
+  },
+  {
     name: "work_items",
     mcp: null,
     mcpReads: ["list_work_items"],
@@ -568,6 +576,27 @@ export function createSlackTools({ handlers, store, listClients, readReport, rep
         }
         return {
           text: JSON.stringify({ sent: true, filename, status: approved ? "approved" : "draft", note: "The PDF is attached in this thread with its comment. Reply with ONE short line (for example: it's attached above). Do not repeat the comment and do not give any link." }),
+          isError: false,
+          wrote: false,
+        };
+      }
+      if (name === "bot_ai_spend") {
+        const rows = store.aiUsage?.() ?? [];
+        const mc = monthContext(now());
+        const sum = (f) => rows.filter(f).reduce((a, r) => ({ usd: a.usd + r.usd, calls: a.calls + r.calls }), { usd: 0, calls: 0 });
+        const usd = (o) => ({ dollars: `$${o.usd.toFixed(o.usd < 1 ? 4 : 2)}`, aiCalls: o.calls });
+        return {
+          text: JSON.stringify({
+            what: "The Slack bot's own ChatGPT (OpenAI) cost: every answer it wrote. Not DataForSEO.",
+            countedSince: rows[0]?.day ?? null,
+            note: rows.length ? `Counted from ${rows[0].day}. Anything earlier is only on platform.openai.com -> Usage.` : "Nothing counted yet: the count started 2026-11-12. Earlier cost is on platform.openai.com -> Usage.",
+            today: usd(sum((r) => r.day === mc.today)),
+            [mc.thisMonthName]: usd(sum((r) => r.day.startsWith(mc.thisMonth))),
+            [mc.lastMonthName]: usd(sum((r) => r.day.startsWith(mc.lastMonth))),
+            total: usd(sum(() => true)),
+            dailyLimitWhere: "RankLens -> Settings -> Daily limits -> Slack bot (OpenAI answers)",
+            lastDays: rows.slice(-7).map((r) => ({ day: r.day, dollars: `$${r.usd.toFixed(4)}`, aiCalls: r.calls })),
+          }),
           isError: false,
           wrote: false,
         };
